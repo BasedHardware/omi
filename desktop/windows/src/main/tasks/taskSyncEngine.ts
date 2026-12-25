@@ -22,8 +22,12 @@
 //              stays unsynced (retried at next sync). NEVER reverted.
 //   - toggle : flip local → PATCH; on success absorb the server echo; on failure
 //              REVERT the local completion.
-//   - update : edit local → PATCH; on failure keep-local (next sync reconciles).
-//   - delete : HARD-delete local → DELETE; on failure keep-local-deleted.
+//   - update : edit local → PATCH; on failure keep-local, re-sent by the next sync.
+//   - delete : HARD-delete local → DELETE; on failure keep-local-deleted, re-sent by
+//              the next sync.
+// Edits, ticks and deletes are recorded as unsent (taskStore's unsent_task_changes)
+// until the backend confirms them, so they survive a missing session, an outage and
+// an app restart, and no server copy overwrites them in the meantime.
 //
 // SYNC MODEL (the Firestore-read fix): local reads NEVER trigger a backend
 // listing. A single throttled background sync (≤1 per 5 min + in-flight dedup)
@@ -41,21 +45,27 @@
 // returned deleted ids. App startup wires the embedding index's evictor to it.
 import { BrowserWindow, net } from 'electron'
 import {
+  clearUnsentTaskChanges,
   deleteActionItemByBackendId,
+  getActionItemByBackendId,
   getAppMeta,
   getFilteredActionItems,
   getLocalActionItems,
   getSyncedActionItemIds,
+  getUnsentTaskChanges,
   getUnsyncedActionItems,
   hardDeleteAbsentTasks,
   hardDeleteAbsentCompletedTasks,
   insertLocalActionItem,
+  isTaskDeleteUnsent,
   markSyncedActionItem,
+  markUnsentTaskChanges,
   setAppMeta,
   syncTaskActionItems,
   updateActionItemFields,
   updateCompletionStatus
 } from '../ipc/db'
+import type { UnsentTaskField } from '../ipc/taskStore'
 import {
   fetchWithFreshToken,
   getAbortSignal,
@@ -148,56 +158,23 @@ let syncTimer: NodeJS.Timeout | null = null
 // 30s (that would re-bill full scans every 30s on a partially-failing backend).
 let roundServedBackendRead = false
 
-// --- Pending-delete tombstones ----------------------------------------------
-// A user delete is a HARD local delete + a fire-and-forget backend DELETE. Without
-// this guard, a hydrate GET that raced the delete (or ran while the DELETE was
-// dropped by a 429 storm) re-inserts the row from a list that still contains it —
-// the "delete then the row comes back" divergence. We tombstone the deleted
-// backend_id so syncTaskActionItems skips re-inserting it until the DELETE settles.
-// TTL-bounded so a lost confirmation can't wedge a row as permanently invisible.
-const TOMBSTONE_TTL_MS = 10 * 60_000
-const pendingDeletes = new Map<string, number>() // backendId -> expiresAt (epoch ms)
-// An ambiguous delete (DELETE failed AND the verify GET was also inconclusive) is
-// re-verified a few times across the TTL window, so a storm that outlasts the first
-// GET still resolves before the tombstone expires. Initial verify + 3 re-verifies.
-const MAX_DELETE_VERIFY_ATTEMPTS = 4
-const VERIFY_BACKOFF_BASE_MS = 15_000 // 15s, 30s, 60s (+ up to 5s jitter) — inside the TTL
+// --- Pending deletes ---------------------------------------------------------
+// A user delete is a HARD local delete + a fire-and-forget backend DELETE. Until the
+// backend confirms it, a hydrate GET would re-insert the row from a list that still
+// contains it — the "delete then the row comes back" divergence. The unsent delete is
+// the tombstone: syncTaskActionItems skips the id while one is recorded.
+const isTombstoned = (backendId: string): boolean => isTaskDeleteUnsent(backendId)
 
-function tombstoneDelete(backendId: string): void {
-  pendingDeletes.set(backendId, Date.now() + TOMBSTONE_TTL_MS)
-}
-function clearTombstone(backendId: string): void {
-  pendingDeletes.delete(backendId)
-}
-/** True while a delete for this backend_id is unresolved. Lazily evicts on expiry. */
-function isTombstoned(backendId: string): boolean {
-  const expiresAt = pendingDeletes.get(backendId)
-  if (expiresAt === undefined) return false
-  if (expiresAt <= Date.now()) {
-    pendingDeletes.delete(backendId)
-    return false
-  }
-  return true
-}
-
-/** Drop all per-session sync state: pending-delete tombstones plus the sync /
- *  reconcile throttle stamps. Called on sign-out (core/session reset listener) so
- *  one account's in-flight deletes or throttle windows never gate the next
- *  account — a fresh sign-in syncs immediately and reconciles against its own
- *  baseline (cross-account hygiene). */
-export function resetPendingDeletes(): void {
-  pendingDeletes.clear()
+/** Drop all per-session sync state: the sync / reconcile throttle stamps. Called on
+ *  sign-out (core/session reset listener) so one account's throttle windows never
+ *  gate the next account — a fresh sign-in syncs immediately and reconciles against
+ *  its own baseline. Unsent changes live in the database and go with the sign-out
+ *  wipe (dbWipe.ts), like every other task row. */
+export function resetTaskSyncState(): void {
   lockedItemSkips.clear()
   lastSyncAt = 0
   lastReconcileAt = 0
   lastCompletedReconcileAt = 0
-}
-export function __resetTombstonesForTest(): void {
-  resetPendingDeletes()
-}
-/** Test-only: inspect whether a backend_id is currently tombstoned. */
-export function __isTombstonedForTest(backendId: string): boolean {
-  return isTombstoned(backendId)
 }
 
 // --- Backend item shape + mapping -------------------------------------------
@@ -249,6 +226,13 @@ class HttpError extends Error {
     super(`HTTP ${status}`)
     this.name = 'HttpError'
   }
+}
+
+/** Worth sending again later: no answer, or an answer about the moment (expired
+ *  sign-in, rate limit, server trouble) rather than about this change. */
+function isTransient(e: unknown): boolean {
+  if (!(e instanceof HttpError)) return true
+  return e.status === 401 || e.status === 408 || e.status === 429 || e.status >= 500
 }
 
 /** name/status only — never a raw body (repo logging-security rule): a JSON parse
@@ -646,6 +630,7 @@ async function doBackgroundSync(): Promise<void> {
     const now0 = Date.now()
     const lookupQueue = toFetch.filter((id) => {
       const skipUntil = lockedItemSkips.get(id)
+      if (isTombstoned(id)) return false // deleted here; the backend doesn't know yet
       if (skipUntil === undefined) return true
       if (skipUntil > now0) return false
       lockedItemSkips.delete(id)
@@ -791,9 +776,11 @@ async function pushCreate(localId: number, fields: TaskCreateFields, epoch: numb
 }
 
 /** Toggle completion: flip locally, PATCH in the background. On success absorb the
- *  server echo; on FAILURE REVERT the local completion (Mac behavior). */
+ *  server echo; on FAILURE REVERT the local completion (Mac behavior). With no
+ *  session yet, the tick is kept and sent by the next sync. */
 export function toggleTask(backendId: string, completed: boolean): void {
   updateCompletionStatus(backendId, completed, Date.now())
+  markUnsentTaskChanges(backendId, ['completed'])
   broadcastTasksChanged()
   void pushToggle(backendId, completed, getSessionEpoch())
   // Event-driven promote (Mac TasksStore.swift:1225): completing a task vacates a
@@ -808,34 +795,60 @@ export function toggleTask(backendId: string, completed: boolean): void {
 }
 
 async function pushToggle(backendId: string, completed: boolean, epoch: number): Promise<void> {
-  const session = getBackendSession()
-  if (!session) return
-  const external = getAbortSignal()
+  if (!getBackendSession()) return // stays unsent — the next sync sends it
   try {
-    const res = await apiFetch(
-      'PATCH',
-      `/v1/action-items/${encodeURIComponent(backendId)}`,
-      { completed },
-      external
-    )
-    if (!res.ok) throw new HttpError(res.status)
-    const item = (await res.json()) as BackendActionItem
-    if (getSessionEpoch() !== epoch) return
-    syncTaskActionItems([mapBackendItem(item, Date.now())], { now: Date.now(), isTombstoned })
-    broadcastTasksChanged()
+    await sendTaskFields(backendId, { completed }, epoch)
   } catch (e) {
     console.warn('[tasks] toggle sync failed — reverting:', errName(e))
     // Re-check the epoch: never revert into a different user's DB after sign-out.
     if (getSessionEpoch() !== epoch) return
     updateCompletionStatus(backendId, !completed, Date.now())
+    clearUnsentTaskChanges(backendId, ['completed'])
     broadcastTasksChanged()
   }
 }
 
+/** PATCH a task's fields and absorb the server echo. Throws when the backend did not
+ *  take them. */
+async function sendTaskFields(
+  backendId: string,
+  fields: TaskUpdateFields,
+  epoch: number
+): Promise<void> {
+  const res = await apiFetch(
+    'PATCH',
+    `/v1/action-items/${encodeURIComponent(backendId)}`,
+    updateBody(fields),
+    getAbortSignal()
+  )
+  if (!res.ok) throw new HttpError(res.status)
+  const item = (await res.json()) as BackendActionItem
+  if (getSessionEpoch() !== epoch) return
+  // A field edited again while this request was out is newer than what was sent, so
+  // it stays unsent (and the echo below leaves it alone).
+  const row = getActionItemByBackendId(backendId)
+  const sent = unsentFields(fields).filter(
+    (f) => !row || row[f] === (f === 'dueAt' && fields.clearDueAt ? null : fields[f])
+  )
+  clearUnsentTaskChanges(backendId, sent)
+  syncTaskActionItems([mapBackendItem(item, Date.now())], { now: Date.now(), isTombstoned })
+  broadcastTasksChanged()
+}
+
+/** The fields of an edit that the backend stores (the rest are Windows-local-only). */
+function unsentFields(fields: TaskUpdateFields): UnsentTaskField[] {
+  const out: UnsentTaskField[] = []
+  if (fields.description !== undefined) out.push('description')
+  if (fields.completed !== undefined) out.push('completed')
+  if (fields.clearDueAt || fields.dueAt !== undefined) out.push('dueAt')
+  return out
+}
+
 /** Edit task fields: apply locally, PATCH the mappable fields in the background. On
- *  FAILURE keep the local edit (the next sync reconciles) — no revert. */
+ *  FAILURE keep the local edit — no revert — and send it again with the next sync. */
 export function updateTask(backendId: string, fields: TaskUpdateFields): void {
   updateActionItemFields(backendId, fields, Date.now())
+  markUnsentTaskChanges(backendId, unsentFields(fields))
   broadcastTasksChanged()
   void pushUpdate(backendId, fields, getSessionEpoch())
 }
@@ -845,37 +858,27 @@ async function pushUpdate(
   fields: TaskUpdateFields,
   epoch: number
 ): Promise<void> {
-  const session = getBackendSession()
-  if (!session) return
-  const body = updateBody(fields)
-  if (Object.keys(body).length === 0) return // only Windows-local-only fields changed
-  const external = getAbortSignal()
+  if (!getBackendSession()) return // stays unsent — the next sync sends it
+  if (unsentFields(fields).length === 0) return // only Windows-local-only fields changed
   try {
-    const res = await apiFetch(
-      'PATCH',
-      `/v1/action-items/${encodeURIComponent(backendId)}`,
-      body,
-      external
-    )
-    if (!res.ok) throw new HttpError(res.status)
-    const item = (await res.json()) as BackendActionItem
-    if (getSessionEpoch() !== epoch) return
-    syncTaskActionItems([mapBackendItem(item, Date.now())], { now: Date.now(), isTombstoned })
-    broadcastTasksChanged()
+    await sendTaskFields(backendId, fields, epoch)
   } catch (e) {
     console.warn('[tasks] update sync failed (kept local):', errName(e))
+    if (getSessionEpoch() !== epoch || isTransient(e)) return
+    // The backend refused this edit; asking again would get the same answer.
+    clearUnsentTaskChanges(backendId, unsentFields(fields))
   }
 }
 
 /** Delete a task: HARD-delete locally and evict its embeddings (FIX ii), then DELETE
- *  in the background. On FAILURE keep the local deletion (Mac behavior) — the row is
- *  already gone locally. */
+ *  in the background. On FAILURE keep the local deletion (Mac behavior) and send it
+ *  again with the next sync. */
 export function deleteTask(backendId: string): void {
   // Tombstone AFTER the local delete SUCCEEDS (so a delete that throws leaves no
   // stuck tombstone) but BEFORE any broadcast/hydrate — this is all synchronous, so
-  // nothing can interleave and resurrect the row in the gap (see pendingDeletes).
+  // nothing can interleave and resurrect the row in the gap.
   const deletedIds = deleteActionItemByBackendId(backendId, 'user')
-  tombstoneDelete(backendId)
+  markUnsentTaskChanges(backendId, ['delete'])
   emitDeletions(deletedIds)
   broadcastTasksChanged()
   void pushDelete(backendId, getSessionEpoch())
@@ -885,116 +888,51 @@ export function deleteTask(backendId: string): void {
 }
 
 async function pushDelete(backendId: string, epoch: number): Promise<void> {
-  const session = getBackendSession()
-  if (!session) return // offline: tombstone holds; a later reconcile/launch resolves it
-  const external = getAbortSignal()
+  if (!getBackendSession()) return // stays unsent — the next sync sends it
   try {
-    const res = await apiFetch(
-      'DELETE',
-      `/v1/action-items/${encodeURIComponent(backendId)}`,
-      undefined,
-      external
-    )
-    // 204 on success; 404 = already gone on the server — both confirm the row is
-    // gone, so retire the tombstone and keep the local deletion.
-    if (res.ok || res.status === 404) {
-      clearTombstone(backendId)
-      return
-    }
-    // Ambiguous (429 storm / 5xx / other 4xx): the DELETE may or may not have
-    // landed. Verify against the backend before deciding, so we never leave a zombie.
-    await verifyDeleteOutcome(backendId, epoch, external)
+    await sendDelete(backendId)
+    if (getSessionEpoch() === epoch) clearUnsentTaskChanges(backendId)
   } catch (e) {
-    // Network drop / timeout — also ambiguous. Verify if the session still stands.
-    console.warn('[tasks] delete request failed, verifying:', errName(e))
-    if (getSessionEpoch() !== epoch) return
-    await verifyDeleteOutcome(backendId, epoch, external)
+    console.warn('[tasks] delete request failed:', errName(e))
+    if (getSessionEpoch() !== epoch || isTransient(e)) return
+    await restoreRefusedDelete(backendId, epoch)
   }
 }
 
-/** Honestly restore a task whose delete failed but which is still on the server:
- *  re-insert it through the normal sync path and tell the user, so a failed delete
- *  is never a silent zombie. Clears the tombstone FIRST so the guard doesn't block
- *  our own insert. */
-function restoreDeletedRow(backendId: string, item: BackendActionItem): void {
-  clearTombstone(backendId)
-  const now = Date.now()
-  syncTaskActionItems([mapBackendItem(item, now)], { now, isTombstoned })
-  broadcastTasksChanged()
-  emitTaskOpFailed({ op: 'delete', message: 'Could not delete task — it has been restored.' })
+async function sendDelete(backendId: string): Promise<void> {
+  const res = await apiFetch(
+    'DELETE',
+    `/v1/action-items/${encodeURIComponent(backendId)}`,
+    undefined,
+    getAbortSignal()
+  )
+  // 404 = already gone on the server, which is what the user asked for.
+  if (!res.ok && res.status !== 404) throw new HttpError(res.status)
 }
 
-/**
- * Resolve an ambiguous delete: GET the item by id.
- *   - 404 → the delete actually stuck → keep it deleted, retire the tombstone.
- *   - 200 → it's still on the server → the delete failed → RESTORE the row and tell
- *     the user. Overrides the engine's usual keep-local-deleted asymmetry, which only
- *     holds when the delete definitively succeeded.
- *   - inconclusive (still 429/5xx) or the GET itself threw → schedule a bounded,
- *     epoch-guarded, jittered RE-VERIFY (a storm that outlasts the first GET still
- *     resolves before the tombstone TTL-expires). On exhaustion the tombstone is left
- *     to TTL-expire — we never confirmed the row still exists, so a spurious restore
- *     would show a phantom for a genuinely-deleted task; the re-verify window covers
- *     transient storms, and a total outage spanning the whole TTL is the residual.
- */
-async function verifyDeleteOutcome(
-  backendId: string,
-  epoch: number,
-  external?: AbortSignal,
-  attempt = 0
-): Promise<void> {
+/** The backend refused the delete, so asking again won't help: put the task back
+ *  through the normal sync path and tell the user, so a refused delete is never a
+ *  silent zombie. If the task can't be read now, the next sync tries again. */
+async function restoreRefusedDelete(backendId: string, epoch: number): Promise<void> {
   try {
-    const res = await apiFetch(
-      'GET',
-      `/v1/action-items/${encodeURIComponent(backendId)}`,
-      undefined,
-      external
-    )
+    const item = await fetchItemById(backendId, getAbortSignal())
     if (getSessionEpoch() !== epoch) return
-    if (res.status === 404) {
-      clearTombstone(backendId) // delete stuck after all
-      return
-    }
-    if (res.ok) {
-      const item = (await res.json()) as BackendActionItem
-      if (getSessionEpoch() !== epoch) return
-      restoreDeletedRow(backendId, item)
-      return
-    }
-    scheduleDeleteReVerify(backendId, epoch, attempt, res.status)
+    // Cleared FIRST so the tombstone doesn't block our own insert.
+    clearUnsentTaskChanges(backendId)
+    if (!item) return // gone after all
+    const now = Date.now()
+    syncTaskActionItems([mapBackendItem(item, now)], { now, isTombstoned })
+    broadcastTasksChanged()
+    emitTaskOpFailed({ op: 'delete', message: 'Could not delete task — it has been restored.' })
   } catch (e) {
-    if (getSessionEpoch() !== epoch) return
-    scheduleDeleteReVerify(backendId, epoch, attempt, errName(e))
+    console.warn('[tasks] could not read a task whose delete was refused:', errName(e))
   }
 }
 
-/** Schedule the next re-verify of an inconclusive delete, or give up (keeping the
- *  tombstone to TTL-expire) once the attempt budget is spent. The timer re-checks the
- *  epoch and that the tombstone is still live before firing, so a sign-out / account
- *  switch or an already-resolved delete self-cancels it. */
-function scheduleDeleteReVerify(
-  backendId: string,
-  epoch: number,
-  attempt: number,
-  reason: number | string
-): void {
-  const next = attempt + 1
-  if (next >= MAX_DELETE_VERIFY_ATTEMPTS) {
-    console.warn('[tasks] delete verify exhausted (tombstone will TTL-expire):', backendId, reason)
-    return
-  }
-  const delayMs = VERIFY_BACKOFF_BASE_MS * 2 ** attempt + Math.random() * 5_000
-  setTimeout(() => {
-    if (getSessionEpoch() !== epoch) return // account switch — drop
-    if (!isTombstoned(backendId)) return // already resolved or reset
-    void verifyDeleteOutcome(backendId, getSessionEpoch(), getAbortSignal(), next)
-  }, delayMs)
-}
+// --- Retry unsent changes ----------------------------------------------------
 
-// --- Retry unsynced creates --------------------------------------------------
-
-/** Re-POST every unsynced local create (a create whose background POST never
- *  landed — offline at creation, or app killed before markSynced). Guarded against
+/** Send everything the backend does not have yet: local creates, then edits, ticks and
+ *  deletes (offline or no session at the time, or app closed first). Guarded against
  *  re-entry. Called at the start of each background sync and explicit reconcile. */
 export async function retryUnsynced(): Promise<void> {
   if (retrying) return
@@ -1032,6 +970,23 @@ export async function retryUnsynced(): Promise<void> {
       }
     }
     if (changed) broadcastTasksChanged()
+    for (const { backendId, changes } of getUnsentTaskChanges()) {
+      if (getSessionEpoch() !== epoch) break
+      if (changes.includes('delete')) {
+        await pushDelete(backendId, epoch)
+        continue
+      }
+      const row = getActionItemByBackendId(backendId)
+      if (!row) {
+        clearUnsentTaskChanges(backendId) // the task itself is gone
+        continue
+      }
+      const fields: TaskUpdateFields = {}
+      if (changes.includes('description')) fields.description = row.description
+      if (changes.includes('completed')) fields.completed = row.completed
+      if (changes.includes('dueAt')) fields.dueAt = row.dueAt
+      await pushUpdate(backendId, fields, epoch)
+    }
   } finally {
     retrying = false
   }

@@ -46,6 +46,12 @@ import {
   updateActionItemFieldsOn,
   deleteActionItemByBackendIdOn,
   markSyncedActionItemOn,
+  markUnsentTaskChangesOn,
+  clearUnsentTaskChangesOn,
+  getUnsentTaskChangesOn,
+  isTaskDeleteUnsentOn,
+  getActionItemByBackendIdOn,
+  type UnsentTaskChange,
   syncTaskActionItemsOn,
   hardDeleteAbsentTasksOn,
   hardDeleteAbsentCompletedTasksOn,
@@ -2118,6 +2124,26 @@ export function deleteActionItemByBackendId(
   deletedBy?: string | null
 ): number[] {
   return deleteActionItemByBackendIdOn(taskStoreDb(), backendId, deletedBy)
+}
+
+export function markUnsentTaskChanges(backendId: string, changes: UnsentTaskChange[]): void {
+  markUnsentTaskChangesOn(taskStoreDb(), backendId, changes)
+}
+
+export function clearUnsentTaskChanges(backendId: string, changes?: UnsentTaskChange[]): void {
+  clearUnsentTaskChangesOn(taskStoreDb(), backendId, changes)
+}
+
+export function getUnsentTaskChanges(): { backendId: string; changes: UnsentTaskChange[] }[] {
+  return getUnsentTaskChangesOn(taskStoreDb())
+}
+
+export function isTaskDeleteUnsent(backendId: string): boolean {
+  return isTaskDeleteUnsentOn(taskStoreDb(), backendId)
+}
+
+export function getActionItemByBackendId(backendId: string): ActionItemRecord | null {
+  return getActionItemByBackendIdOn(taskStoreDb(), backendId)
 }
 
 export function markSyncedActionItem(

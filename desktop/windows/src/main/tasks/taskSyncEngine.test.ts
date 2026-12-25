@@ -18,9 +18,19 @@ const h = vi.hoisted(() => {
   // Mutable app_meta store keyed by flag name. A holder object (not a reassigned
   // binding) so the getAppMeta implementation below always reads the current
   // values across tests.
+  // Unsent deletes, the tombstones the real store keeps in unsent_task_changes. The
+  // whole unsent path runs against the real store in taskSyncEngine.unsent.test.ts.
+  const unsentDeletes = new Set<string>()
   const appMeta = { values: { tasksFullSyncCompleted_v2_u1: '1' } as Record<string, string> }
   return {
     jsonResponse,
+    unsentDeletes,
+    markUnsentTaskChanges: vi.fn((id: string, changes: string[]) => {
+      if (changes.includes('delete')) unsentDeletes.add(id)
+    }),
+    clearUnsentTaskChanges: vi.fn((id: string, changes?: string[]) => {
+      if (!changes) unsentDeletes.delete(id)
+    }),
     // Routed by HTTP method; individual tests override for failures/echoes.
     serverItems: [] as unknown[],
     // The ID census (GET /v1/action-items/ids?completed=…) per bucket.
@@ -71,6 +81,11 @@ vi.mock('../ipc/db', () => ({
   updateCompletionStatus: h.updateCompletionStatus,
   updateActionItemFields: h.updateActionItemFields,
   deleteActionItemByBackendId: h.deleteActionItemByBackendId,
+  markUnsentTaskChanges: h.markUnsentTaskChanges,
+  clearUnsentTaskChanges: h.clearUnsentTaskChanges,
+  getUnsentTaskChanges: () => [],
+  isTaskDeleteUnsent: (id: string) => h.unsentDeletes.has(id),
+  getActionItemByBackendId: () => null,
   markSyncedActionItem: h.markSyncedActionItem,
   syncTaskActionItems: h.syncTaskActionItems,
   hardDeleteAbsentTasks: h.hardDeleteAbsentTasks,
@@ -168,6 +183,7 @@ async function freshEngine(): Promise<{
 
 beforeEach(() => {
   vi.clearAllMocks()
+  h.unsentDeletes.clear()
   h.serverItems = [backendItem()]
   h.censusIncomplete = []
   h.censusCompleted = []
@@ -488,7 +504,7 @@ describe('optimistic delete', () => {
     expect(h.insertLocalActionItem).not.toHaveBeenCalled()
   })
 
-  it('a background sync during an in-flight delete does not resurrect the row (passes the tombstone guard)', async () => {
+  it('a background sync during an in-flight delete does not resurrect the row', async () => {
     h.deleteActionItemByBackendId.mockReturnValue([9])
     // DELETE never resolves → the tombstone stays set while the sync runs.
     h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
@@ -501,19 +517,17 @@ describe('optimistic delete', () => {
     const { engine } = await freshEngine()
     engine.deleteTask('b1') // sets the tombstone
     await engine.scheduleBackgroundSync()
-    // The sync's item fetch carries a guard that reports the deleted id as pending,
-    // so the storage insert branch skips it (proven against a real DB in dbTasks.test).
-    const lastSync = h.syncTaskActionItems.mock.calls.at(-1) as unknown as
-      | [unknown, { isTombstoned?: (id: string) => boolean }]
-      | undefined
-    expect(lastSync?.[1]?.isTombstoned?.('b1')).toBe(true)
+    // The deleted id is still in the census, but the sync neither fetches nor stores it.
+    expect(censusCalls()).toHaveLength(2)
+    expect(byIdCalls()).toHaveLength(0)
+    expect(h.syncTaskActionItems).not.toHaveBeenCalled()
   })
 
-  it('verify: a failed delete whose task is still on the server restores the row + signals failure', async () => {
+  it('a refused delete restores the row + signals failure', async () => {
     h.deleteActionItemByBackendId.mockReturnValue([9])
     h.netFetch.mockImplementation(async (_u: string, init?: { method?: string }) => {
       const method = init?.method ?? 'GET'
-      if (method === 'DELETE') return h.jsonResponse({}, false, 429) // storm: delete rejected
+      if (method === 'DELETE') return h.jsonResponse({}, false, 403)
       if (method === 'GET') return h.jsonResponse(backendItem({ id: 'b1' })) // still present
       return h.jsonResponse({})
     })
@@ -527,14 +541,14 @@ describe('optimistic delete', () => {
     expect(restore?.[0]?.[0]?.backendId).toBe('b1')
     // …and the failure is surfaced (not silent), and the tombstone retired.
     expect(h.send).toHaveBeenCalledWith('tasks:opFailed', expect.objectContaining({ op: 'delete' }))
-    expect(engine.__isTombstonedForTest('b1')).toBe(false)
+    expect(h.unsentDeletes.has('b1')).toBe(false)
   })
 
-  it('verify: a failed delete whose task is GONE stays deleted and clears the tombstone', async () => {
+  it('a refused delete whose task is GONE stays deleted and clears the tombstone', async () => {
     h.deleteActionItemByBackendId.mockReturnValue([9])
     h.netFetch.mockImplementation(async (_u: string, init?: { method?: string }) => {
       const method = init?.method ?? 'GET'
-      if (method === 'DELETE') return h.jsonResponse({}, false, 429)
+      if (method === 'DELETE') return h.jsonResponse({}, false, 403)
       if (method === 'GET') return h.jsonResponse({ detail: 'not found' }, false, 404) // gone
       return h.jsonResponse({})
     })
@@ -543,89 +557,18 @@ describe('optimistic delete', () => {
     await flush()
     expect(h.syncTaskActionItems).not.toHaveBeenCalled() // no restore
     expect(h.send).not.toHaveBeenCalledWith('tasks:opFailed', expect.anything())
-    expect(engine.__isTombstonedForTest('b1')).toBe(false) // guard cleared (delete stuck)
+    expect(h.unsentDeletes.has('b1')).toBe(false) // guard cleared (delete stuck)
   })
 
-  // MAJOR fix: when the DELETE AND the first verify GET are both inconclusive (429
-  // storm), the delete must be RE-VERIFIED later — not left to silently resurrect at
-  // TTL. Both later outcomes are exercised: still-present → restore + toast;
-  // gone → stays deleted. Uses fake timers to cross the re-verify backoff.
-  describe('inconclusive-delete re-verify (MAJOR)', () => {
-    it('re-verifies a 429/429 delete and RESTORES + signals when it is later still present', async () => {
-      vi.useFakeTimers()
-      const rnd = vi.spyOn(Math, 'random').mockReturnValue(0) // deterministic backoff
-      h.deleteActionItemByBackendId.mockReturnValue([9])
-      let getCount = 0
-      h.netFetch.mockImplementation(async (_u: string, init?: { method?: string }) => {
-        const method = init?.method ?? 'GET'
-        if (method === 'DELETE') return h.jsonResponse({}, false, 429)
-        if (method === 'GET') {
-          getCount++
-          if (getCount === 1) return h.jsonResponse({}, false, 429) // first verify inconclusive
-          return h.jsonResponse(backendItem({ id: 'b1' })) // re-verify: still present
-        }
-        return h.jsonResponse({})
-      })
-      const { engine } = await freshEngine()
-      engine.deleteTask('b1')
-      await vi.advanceTimersByTimeAsync(0) // DELETE 429 → verify 429 → schedule re-verify
-      expect(engine.__isTombstonedForTest('b1')).toBe(true) // held, not resolved
-      expect(h.send).not.toHaveBeenCalledWith('tasks:opFailed', expect.anything())
-
-      await vi.advanceTimersByTimeAsync(16_000) // fire the re-verify (15s + jitter)
-      expect(h.syncTaskActionItems).toHaveBeenCalled() // restored
-      expect(h.send).toHaveBeenCalledWith(
-        'tasks:opFailed',
-        expect.objectContaining({ op: 'delete' })
-      )
-      expect(engine.__isTombstonedForTest('b1')).toBe(false)
-
-      rnd.mockRestore()
-      vi.useRealTimers()
-    })
-
-    it('re-verifies a 429/429 delete and STAYS deleted when it is later confirmed gone', async () => {
-      vi.useFakeTimers()
-      const rnd = vi.spyOn(Math, 'random').mockReturnValue(0)
-      h.deleteActionItemByBackendId.mockReturnValue([9])
-      let getCount = 0
-      h.netFetch.mockImplementation(async (_u: string, init?: { method?: string }) => {
-        const method = init?.method ?? 'GET'
-        if (method === 'DELETE') return h.jsonResponse({}, false, 429)
-        if (method === 'GET') {
-          getCount++
-          if (getCount === 1) return h.jsonResponse({}, false, 429) // inconclusive
-          return h.jsonResponse({ detail: 'not found' }, false, 404) // re-verify: gone
-        }
-        return h.jsonResponse({})
-      })
-      const { engine } = await freshEngine()
-      engine.deleteTask('b1')
-      await vi.advanceTimersByTimeAsync(0)
-      expect(engine.__isTombstonedForTest('b1')).toBe(true)
-
-      await vi.advanceTimersByTimeAsync(16_000) // re-verify → 404
-      expect(h.syncTaskActionItems).not.toHaveBeenCalled() // no restore
-      expect(h.send).not.toHaveBeenCalledWith('tasks:opFailed', expect.anything())
-      expect(engine.__isTombstonedForTest('b1')).toBe(false) // cleared, stays deleted
-
-      rnd.mockRestore()
-      vi.useRealTimers()
-    })
-  })
-
-  it('resetPendingDeletes drops tombstones (cross-account hygiene on sign-out)', async () => {
+  it('a delete that only failed for now (429 storm) stays deleted and unsent, with no message', async () => {
     h.deleteActionItemByBackendId.mockReturnValue([9])
-    // Keep the DELETE pending so the tombstone stays set.
-    h.netFetch.mockImplementation(async (_u: string, init?: { method?: string }) => {
-      if ((init?.method ?? 'GET') === 'DELETE') return new Promise(() => {})
-      return h.jsonResponse({})
-    })
+    h.netFetch.mockImplementation(async () => h.jsonResponse({}, false, 429))
     const { engine } = await freshEngine()
     engine.deleteTask('b1')
-    expect(engine.__isTombstonedForTest('b1')).toBe(true)
-    engine.resetPendingDeletes()
-    expect(engine.__isTombstonedForTest('b1')).toBe(false)
+    await flush()
+    expect(h.unsentDeletes.has('b1')).toBe(true)
+    expect(h.syncTaskActionItems).not.toHaveBeenCalled()
+    expect(h.send).not.toHaveBeenCalledWith('tasks:opFailed', expect.anything())
   })
 })
 
@@ -1012,9 +955,9 @@ describe('failure retry floor + timer', () => {
     const { engine, session } = await freshEngine()
     const pending = engine.scheduleBackgroundSync()
     // Sign-out: epoch bump + the app-wired reset (index.ts onSessionReset →
-    // resetPendingDeletes) zeroes the throttle stamps.
+    // resetTaskSyncState) zeroes the throttle stamps.
     session.setBackendSession(null)
-    engine.resetPendingDeletes()
+    engine.resetTaskSyncState()
     await pending.catch(() => {})
 
     // The next account signs in and reads: its first sync must run immediately.
@@ -1064,7 +1007,11 @@ describe('explicit reconcile (strong path, tasks:reconcile)', () => {
 
     // The strong path pages both full listings for content…
     expect(listingCalls().length).toBeGreaterThanOrEqual(2)
-    expect(listingCalls().map(urlOf).every((u) => u.includes('limit=100'))).toBe(true)
+    expect(
+      listingCalls()
+        .map(urlOf)
+        .every((u) => u.includes('limit=100'))
+    ).toBe(true)
     // …censuses for the sweep keep-set (uncapped, unlike the 2000-doc listing
     // cap), and its reconciles are forced (run even at t0, where a throttled
     // call would have skipped).

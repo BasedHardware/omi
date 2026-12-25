@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Editing or deleting a task while offline now reaches your account once you are back online, instead of being undone."
+  ]
+}

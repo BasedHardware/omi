@@ -110,7 +110,7 @@ import { registerAiUserProfileHandlers } from './ipc/aiUserProfile'
 import { registerTaskHandlers } from './ipc/tasks'
 import { registerBackendDegradedIpc, resetBackendDegraded } from './observability/backendDegraded'
 import {
-  resetPendingDeletes,
+  resetTaskSyncState,
   scheduleBackgroundSync,
   setTaskDeletionListener,
   startTaskBackgroundSync
@@ -1001,10 +1001,10 @@ app.whenReady().then(async () => {
   // 429-storm degraded-mode: pull channel so a window that mounts mid-storm can sync
   // the current state (the transitions themselves broadcast on `backend:degraded`).
   registerBackendDegradedIpc()
-  // Cross-account hygiene: drop per-user tombstones + storm state on sign-out so they
+  // Cross-account hygiene: drop per-user sync throttles + storm state on sign-out so they
   // never bleed into the next account that signs in.
   onSessionReset(() => {
-    resetPendingDeletes()
+    resetTaskSyncState()
     resetBackendDegraded()
   })
   // FIX (ii): keep the in-memory task-embedding index consistent — every hard-delete
