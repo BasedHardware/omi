@@ -116,7 +116,8 @@ void main() {
     expect(find.textContaining('remain active until'), findsNothing);
     await captureRenderFrame(tester, '001-mobile-ios-cancel-unpaid-period');
     await tester.tap(button(l10n.cancelSubscription));
-    await tester.pump(const Duration(seconds: 6)); // two sentences stay up long enough to read
+    await settleRenderFrames(tester, frames: 12);
+    await tester.pump(const Duration(seconds: 5)); // two sentences stay up long enough to read
     expect(find.text(_after), findsOneWidget);
     expect(find.text(l10n.subscriptionSetToCancel), findsNothing);
     await captureRenderFrame(tester, '002-mobile-ios-cancel-started-payment');
@@ -131,7 +132,7 @@ void main() {
     final date = OmiDateFormat.of(tester.element(find.byType(Navigator))).date(today);
     expect(find.text(l10n.cancelBillingPeriodInfo(date)), findsOneWidget);
     await tester.tap(button(l10n.cancelSubscription));
-    await tester.pump(const Duration(milliseconds: 500));
+    await settleRenderFrames(tester, frames: 12);
     expect(find.text(l10n.subscriptionSetToCancel), findsOneWidget);
     await tester.pumpAndSettle(const Duration(seconds: 1));
   });
@@ -156,7 +157,7 @@ void main() {
     expect(await callbacks.onCallback(SuperwallCancelPage.offerCallback, {'reason': 'other'}),
         {'offer': 'none', 'notice': _before});
     await callbacks.onCallback(SuperwallCancelPage.confirmCallback, null);
-    await tester.pump(const Duration(milliseconds: 500));
+    await settleRenderFrames(tester, frames: 12);
     expect(find.text(_after), findsOneWidget);
     await tester.pumpAndSettle(const Duration(seconds: 1));
   });
