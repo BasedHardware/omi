@@ -17,7 +17,7 @@ func TestAudioOfAnEpochGoContinuedComesBackOnce(t *testing.T) {
 	f.exec(`INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',2);` + goReceipt(2, true) + ";" + goReceipt(3, true))
 	f.exec(`INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at,capture_start_s,capture_end_s)
 		VALUES ('owner','elsewhere',now(),now(),5000,5040)`)
-	if owners := f.due(); !slices.Equal(owners, []string{"owner"}) {
+	if owners := f.due(); len(owners) != 0 {
 		t.Fatalf("due = %v", owners)
 	}
 	first := f.release("one", fullCover, false)
@@ -120,6 +120,11 @@ func TestOldRowsDoNotHoldUpARelease(t *testing.T) {
 	for n := 2; n <= 2*oldChecks; n++ { // all but the latest old copy
 		f.bucket.changed[session.IdempotencyKey(fmt.Sprintf("%064d", n))] = 0
 	}
+	f.automatic = true // a schedule neither looks at them nor counts them
+	if got := f.release("review", fullCover, true); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 1, Reopened: 1}) || f.bucket.lookups != 1 {
+		t.Fatalf("review = %+v after %d lookups", got, f.bucket.lookups)
+	}
+	f.automatic, f.bucket.lookups = false, 0
 	first := f.release("one", fullCover, false)
 	if first.Reopened != 2 || first.OverLimit == 0 || f.bucket.lookups != copyChecks {
 		t.Fatalf("first = %+v after %d lookups", first, f.bucket.lookups)

@@ -50,7 +50,7 @@ const markGoneSQL = `UPDATE session_chunks c SET metadata=COALESCE(c.metadata,'{
  FROM unnest($2::text[],$3::bigint[]) AS r(chunk_key,generation)
  WHERE c.uid=$1 AND c.chunk_key=r.chunk_key AND c.object_generation=r.generation AND c.state='failed'`
 
-const oldExpired = ` FROM session_chunks c WHERE c.uid=$1 AND ` + expiredHold + ` AND ` + oldCopy + ` AND NOT ` + guessedTime + ` AND NOT ` + copyGone
+const oldExpired = ` FROM session_chunks c WHERE c.uid=$1 AND $3::bool AND ` + expiredHold + ` AND ` + oldCopy + ` AND NOT ` + guessedTime + ` AND NOT ` + copyGone
 
 // expiredSQL lists the owner's expired chunks whose copy may still be read: every one
 // with a recent copy, oldest first, then the latest $2 old ones. An old copy counts
@@ -93,6 +93,7 @@ type stagedCopy struct {
 // expiredCopies is what a release learned about the owner's expired chunks before it
 // took any lock.
 type expiredCopies struct {
+	older bool // the call asked for older audio
 	found map[stagedCopy]bool
 	keys  []string // of the found copies
 	old   map[session.IdempotencyKey]bool
@@ -111,13 +112,13 @@ type expiredCopies struct {
 // rule skips; under another hold a copy of any age stays closed. Chunks that were sent
 // again are not looked up. It stops after the first batch that found a copy, so missing
 // ones never hide the rest.
-func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (expiredCopies, error) {
-	out := expiredCopies{found: make(map[stagedCopy]bool), old: make(map[session.IdempotencyKey]bool)}
+func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting, older bool) (expiredCopies, error) {
+	out := expiredCopies{older: older, found: make(map[stagedCopy]bool), old: make(map[session.IdempotencyKey]bool)}
 	done, err := otherAudio(ctx, s.pool, a.Tenant())
 	if err != nil {
 		return out, err
 	}
-	rows, err := s.pool.Query(ctx, expiredSQL, a.Tenant(), oldChecks)
+	rows, err := s.pool.Query(ctx, expiredSQL, a.Tenant(), oldChecks, older)
 	if err != nil {
 		return out, err
 	}
@@ -147,7 +148,7 @@ func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (expiredCo
 			break
 		}
 	}
-	return out, s.pool.QueryRow(ctx, oldBehindSQL, a.Tenant(), oldChecks).Scan(&out.unread)
+	return out, s.pool.QueryRow(ctx, oldBehindSQL, a.Tenant(), oldChecks, older).Scan(&out.unread)
 }
 
 // lookUp asks the bucket for one batch of copies.

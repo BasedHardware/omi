@@ -26,6 +26,12 @@ const erasedTime = `EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.u
  AND (p.fenced_at IS NULL AND (p.capture_start_s IS NULL OR p.capture_end_s IS NULL)
   OR p.capture_start_s<=c.capture_end_s+120 AND p.capture_end_s>=c.capture_start_s-120))`
 
+// erasedSince says a recording that Go did not make was deleted after a chunk was recorded. Its
+// deletion stores no time, and the chunk may be its file. A chunk that names one iPhone is compared
+// with the recording itself (recordedSeconds). The fence of a single deleted chunk is no recording.
+const erasedSince = `(NOT ` + oneIPhone + ` AND EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id<>''
+ AND p.conversation_id NOT LIKE 'chunk/%' AND p.capture_start_s IS NULL AND p.enqueued_at>=to_timestamp(c.capture_start_s)))`
+
 // sealFrom is one owner's sealed epochs, and whether Go still has work of them. It
 // is read once for a query: the same for every chunk, it walks the owner's chunks.
 // Audio that a release brought back into a finished epoch does not make it unfinished.
@@ -42,12 +48,16 @@ const sameOwnerPrivacy = `(c.kind='external_upload' AND NOT EXISTS (SELECT FROM 
 // still Go's while one of its chunks is unsettled, and when Go itself took every
 // epoch since: a handback gives the next one to Python (batch_engine_pin.py). It
 // reads the query's own seal (sealFrom).
-const expiredFence = `(` + sameOwnerPrivacy + ` AND NOT ` + erasedTime + `
- AND NOT EXISTS (SELECT FROM seal e WHERE e.uid=c.uid AND NOT e.open
-  AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1)
-  AND (` + guessedTime + ` OR EXISTS (
-   SELECT FROM generate_series(COALESCE((c.metadata->>'engine_epoch')::bigint,1)+1,e.sealed_through+1) AS later(epoch)
-   WHERE NOT EXISTS (SELECT FROM session_external_receipts r WHERE r.uid=e.uid AND r.committed AND r.epoch=later.epoch)))))`
+//
+// Older audio, of a finished epoch or with an old copy, needs a call that asks for it ($3)
+// and Go's receipts whatever else the epoch has left to do.
+const expiredFence = `(` + sameOwnerPrivacy + ` AND NOT ` + erasedTime + ` AND (NOT ` + olderAudio + ` OR $3::bool
+ AND NOT ` + guessedTime + ` AND NOT ` + erasedSince + `
+ AND NOT EXISTS (SELECT FROM seal e,generate_series(COALESCE((c.metadata->>'engine_epoch')::bigint,1)+1,e.sealed_through+1) AS later(epoch)
+  WHERE e.uid=c.uid AND NOT EXISTS (SELECT FROM session_external_receipts r WHERE r.uid=e.uid AND r.committed AND r.epoch=later.epoch))))`
+
+const olderAudio = `(` + oldCopy + ` OR EXISTS (SELECT FROM seal e WHERE e.uid=c.uid AND NOT e.open
+ AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1)))`
 
 // coverable is a held or expired chunk a covered owner may have transcribed. A
 // deleted, refused or retained recording is never one.
@@ -72,7 +82,7 @@ const coveredSQL = `WITH ` + ownerSeal + `
  SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
  ` + chunkSource + `,COALESCE(c.metadata->>'client_device_id',''),
  c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
- AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false),` + givenBack +
+ AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false),` + givenBack + `,c.state='failed' AND ` + olderAudio +
 	ownerCoverable + ` AND (c.state='pending' OR c.chunk_key=ANY($2))` + oldestFirst
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
@@ -117,7 +127,7 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 	if err != nil {
 		return pick, out, err
 	}
-	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid, copies.keys)
+	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid, copies.keys, copies.older)
 	if err != nil {
 		return pick, out, err
 	}
@@ -128,6 +138,8 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 		switch {
 		case c.expired && !copies.found[stagedCopy{c.key, c.generation}]:
 			changed++
+		case seconds == inUnsealed:
+			out.Unsealed++
 		case seconds > 0:
 			pick.aside, pick.recorded = append(pick.aside, string(c.key)), append(pick.recorded, seconds)
 			out.Recorded++
@@ -158,9 +170,10 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 
 // releaseCovered releases what the edge's signed allowance decision covers:
 // chunks still held, and chunks that expired while held whose audio exists, unless
-// the owner's conversations already have that audio. A finite decision is charged to
-// its month's receipt, once.
-func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, dryRun bool) (PaidRelease, error) {
+// the owner's conversations already have that audio. older adds the expired audio that
+// expiredFence keeps for a call that asks. A finite decision is charged to its month's
+// receipt, once.
+func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, older, dryRun bool) (PaidRelease, error) {
 	var out PaidRelease
 	if err := a.Err(); err != nil {
 		return out, err
@@ -169,7 +182,7 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 		return out, session.ErrInvalid
 	}
 	uid := a.Tenant()
-	copies, err := s.expiredCopies(ctx, a)
+	copies, err := s.expiredCopies(ctx, a, older)
 	if err != nil {
 		return out, err
 	}
@@ -276,7 +289,7 @@ type CoverDueOwner struct {
 // is the last owner it looked at, or empty at the end. The edge decides which of
 // them are covered.
 func (s *Store) CoverDue(ctx context.Context, after string, limit int) (due []CoverDueOwner, next string, err error) {
-	rows, err := s.pool.Query(ctx, coverDueSQL, after, limit)
+	rows, err := s.pool.Query(ctx, coverDueSQL, after, limit, false)
 	if err != nil {
 		return nil, "", err
 	}

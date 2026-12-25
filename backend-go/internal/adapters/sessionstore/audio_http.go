@@ -136,8 +136,9 @@ type PaidRelease struct {
 	// was deleted, its age says it is about to be, or it is under a hold that is not ours. SentAgain more had expired and
 	// the owner's other audio covers their time. NotConsidered more had expired and
 	// this call did not look at them, nor does it ask for another. These are
-	// counted only for a release under the edge's allowance decision.
-	Reopened, OverLimit, Gone, SentAgain, NotConsidered int64
+	// counted only for a release under the edge's allowance decision. Unsealed more, of
+	// older audio, stay closed: a conversation stores them without proof of its words.
+	Reopened, OverLimit, Gone, SentAgain, NotConsidered, Unsealed int64
 	// Recorded more were set aside: the owner's conversations already have
 	// RecordedSeconds of them. LeftSeconds of them were in no conversation.
 	Recorded                     int64
@@ -153,6 +154,16 @@ type PaidRelease struct {
 // The edge's signed allowance decision, when it sent one, replaces the plan read
 // here, and audio that expired while held is released too if Copies still finds it.
 func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session.AllowanceClaim, dryRun bool) (PaidRelease, error) {
+	return s.releasePaid(ctx, uid, key, claim, false, dryRun)
+}
+
+// ReleaseOlder is ReleasePaid that also releases older expired audio (expiredFence).
+// Nothing calls it by itself: every such release names its owner.
+func (s *Store) ReleaseOlder(ctx context.Context, uid, key string, claim *session.AllowanceClaim, dryRun bool) (PaidRelease, error) {
+	return s.releasePaid(ctx, uid, key, claim, true, dryRun)
+}
+
+func (s *Store) releasePaid(ctx context.Context, uid, key string, claim *session.AllowanceClaim, older, dryRun bool) (PaidRelease, error) {
 	out := PaidRelease{State: "unpaid"}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		a := sc.Admitting()
@@ -164,7 +175,7 @@ func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session
 			return err
 		}
 		if bindClaim(&plan, claim); plan.Claim != nil {
-			out, err = s.releaseCovered(ctx, a, key, plan, dryRun)
+			out, err = s.releaseCovered(ctx, a, key, plan, older, dryRun)
 			return err
 		}
 		if !plan.paid() {

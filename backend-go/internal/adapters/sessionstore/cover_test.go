@@ -22,6 +22,7 @@ import (
 )
 
 type coverFixture struct {
+	automatic bool // release as a schedule does, without older audio
 	*Store
 	t      *testing.T
 	bucket *stagingBucket
@@ -104,7 +105,11 @@ func (f coverFixture) one(query string) (n float64) {
 func (f coverFixture) release(key string, claim session.AllowanceClaim, dryRun bool) PaidRelease {
 	f.t.Helper()
 	claim.Period = "2026-12"
-	got, err := f.ReleasePaid(f.t.Context(), "owner", key, &claim, dryRun)
+	call := f.ReleaseOlder
+	if f.automatic {
+		call = f.ReleasePaid
+	}
+	got, err := call(f.t.Context(), "owner", key, &claim, dryRun)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -474,7 +479,7 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 				if owners := f.due(); len(owners) != 0 {
 					t.Fatalf("expired %t: listed = %v", expired, owners)
 				}
-				got, err := f.ReleasePaid(t.Context(), "owner", "review", &session.AllowanceClaim{Funded: true}, false)
+				got, err := f.ReleaseOlder(t.Context(), "owner", "review", &session.AllowanceClaim{Funded: true}, false)
 				if name == "owner refused" {
 					if !errors.Is(err, queue.ErrErased) { // the whole owner is refused before any audio is read
 						t.Fatalf("expired %t: refused owner = %+v %v", expired, got, err)

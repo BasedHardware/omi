@@ -116,8 +116,9 @@ func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
 }
 
 // The route asks the bucket itself. An outage is a 503 that the caller retries, and a missing copy is not.
+// Audio of an epoch that Go continued comes back only when the call asks for older audio.
 func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
-	for _, deleted := range []bool{false, true} {
+	for name, deleted := range map[string]bool{"stored": false, "deleted": true, "older": false} {
 		k := newKeptAudio(t, true)
 		now := time.Now()
 		db := docstoretest.Open(t)
@@ -132,12 +133,23 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 		if leases, err := k.gpu.store.Claim(t.Context(), session.GPU, 1, 7200, time.Minute); err != nil || len(leases) != 0 {
 			t.Fatalf("expired hold was claimed: %+v %v", leases, err)
 		}
+		body := `{"key":"cover-release:a"}`
 		release := func() (int, string) {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPaidRelease, strings.NewReader(`{"key":"cover-release:a"}`))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPaidRelease, strings.NewReader(body))
 			sessionHTTP{queue: k.gpu.queue, store: k.gpu.store}.paidRelease(w, r,
 				sessionOwnerProof{uid: "owner", allowance: &session.AllowanceClaim{Funded: true, Period: now.UTC().Format("2006-01")}})
 			return w.Code, w.Body.String()
+		}
+		if name == "older" {
+			if _, err := k.pool.Exec(t.Context(), `INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',1);
+				INSERT INTO session_external_receipts(uid,content_id,epoch,handle,committed,keys) VALUES ('owner',repeat('a',64),2,'handle',true,ARRAY['key'])`); err != nil {
+				t.Fatal(err)
+			}
+			if code, got := release(); code != http.StatusOK || !strings.Contains(got, `"state":"none"`) {
+				t.Fatalf("not asked for = %d %s", code, got)
+			}
+			body = `{"key":"cover-release:a","older":true}`
 		}
 		k.bucket.down = true
 		if code, body := release(); code != http.StatusServiceUnavailable {
@@ -151,7 +163,7 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 			state, answer = session.Failed, `"state":"none"`
 		}
 		if code, body := release(); code != http.StatusOK || !strings.Contains(body, answer) {
-			t.Fatalf("deleted %t: %d %s", deleted, code, body)
+			t.Fatalf("%s: %d %s", name, code, body)
 		}
 		k.want(state, session.GPU)
 	}
