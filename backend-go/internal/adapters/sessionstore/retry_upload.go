@@ -27,7 +27,7 @@ const retrySQL = `SELECT c.chunk_key,COALESCE(c.session_id,''),COALESCE(s.conver
  c.state='failed',COALESCE(c.object_generation,0)
  FROM session_external_receipts r JOIN session_chunks c ON c.uid=r.uid AND c.chunk_key=ANY(r.keys)
  LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
- WHERE r.uid=$1 AND r.content_id=$2 AND r.epoch=$3 AND r.handle=$4 AND r.committed AND NOT r.cancelled
+ WHERE r.uid=$1 AND r.content_id=$2 AND r.epoch=$3 AND r.handle=$4 AND r.committed
  AND r.handle=ANY(c.upload_ids) AND r.keys=$5::text[] AND c.kind='external_upload'
  AND NOT EXISTS (SELECT FROM session_engine_seals WHERE uid=r.uid AND sealed_through>=r.epoch)
  AND NOT EXISTS (SELECT FROM session_owner_privacy WHERE uid=r.uid AND (refused OR deleting OR purge_staging))
@@ -106,14 +106,7 @@ func checkRetrySpans(ctx context.Context, tx pgx.Tx, uid string, parts []retryPa
 		}
 		spans = append(spans, pg.SessionCapture{Start: p.Start, End: p.End, ChunkKey: string(p.Key), Target: p.Target})
 	}
-	blocked, err := pg.SessionCaptureBlocked(ctx, tx, uid, spans, session.CaptureGap.Seconds())
-	if err != nil {
-		return err
-	}
-	if blocked {
-		return queue.ErrErased
-	}
-	return nil
+	return refuseBlocked(ctx, tx, uid, spans)
 }
 
 func commitRetry(ctx context.Context, tx pgx.Tx, uid string, parts []retryPart, refs map[session.IdempotencyKey]session.ObjectRef) error {
@@ -147,6 +140,15 @@ func (s *Store) retryManifest(ctx context.Context, tx pgx.Tx, uid, content, hand
 	parts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[retryPart])
 	if err != nil {
 		return nil, err
+	}
+	// Purged parts are gone for good. Repair the ones that are left.
+	kept, err := replayKeys(ctx, tx, uid, handle, session.UploadDetails{ContentID: content, EngineEpoch: epoch})
+	if err != nil {
+		return nil, err
+	}
+	if kept != nil {
+		slices.Sort(kept)
+		keys = kept
 	}
 	if len(parts) != len(keys) {
 		// A manifest may be ineligible for ordinary reasons such as a

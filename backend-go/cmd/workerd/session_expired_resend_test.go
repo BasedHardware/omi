@@ -72,7 +72,7 @@ func newResendFixture(t *testing.T) *resendFixture {
 }
 
 func clipAt(start float64) session.Audio {
-	return session.Audio{Bytes: []byte("clip"), CaptureStart: start, Duration: 10, Route: session.GPU, Metadata: json.RawMessage(`{"engine_epoch":1}`)}
+	return session.Audio{Bytes: []byte("clip"), CaptureStart: start, Duration: 10, Route: session.GPU, Metadata: json.RawMessage(`{"engine_epoch":1,"client_device_id":"ios_0123abcd"}`)}
 }
 
 func (f *resendFixture) send(left int64, clips ...session.Audio) (session.UploadReceipt, error) {
