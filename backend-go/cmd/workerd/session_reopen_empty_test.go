@@ -171,7 +171,7 @@ func TestHeldAudioReleasedDaysLaterGetsItsConversation(t *testing.T) {
 		received_at=received_at-interval '5 days'`); err != nil {
 		t.Fatal(err)
 	}
-	held, err := f.store.PublicationTargets(ctx, time.Now(), 10)
+	held, err := f.privacy.PublicationTargets(ctx, time.Now(), 10)
 	if err != nil || len(held) != 0 {
 		t.Fatalf("held audio was attempted: %v %v", held, err)
 	}

@@ -61,13 +61,6 @@ const (
 	CauseCancelled FetchCause = "cancelled"
 )
 
-// FetchCauses lists every FetchCause value.
-func FetchCauses() []FetchCause {
-	return []FetchCause{
-		CauseNone, CauseBreakerOpen, CauseTransport, CauseRateLimited, CauseStatus, CauseNotJSON, CauseCancelled,
-	}
-}
-
 // Refresh is the result of one refresh of a release list from GitHub.
 type Refresh struct {
 	Outcome Fetch
@@ -95,11 +88,6 @@ const (
 	// last good.
 	ListPartial
 )
-
-// ListSources lists every ListSource value.
-func ListSources() []ListSource {
-	return []ListSource{ListFresh, ListLastGood, ListEmpty, ListPartial}
-}
 
 // ListPlan is what to serve and what to cache after a refresh.
 type ListPlan struct {
@@ -169,9 +157,6 @@ const (
 	// MissLastGoodInvalid: the last-known-good copy does not validate either.
 	MissLastGoodInvalid Miss = "lkg_invalid"
 )
-
-// Misses lists every Miss value.
-func Misses() []Miss { return []Miss{MissAbsent, MissInvalid, MissLastGoodInvalid} }
 
 // PointerRelease is a channel pointer together with the manifest it names.
 type PointerRelease struct {

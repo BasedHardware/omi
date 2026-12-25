@@ -77,8 +77,8 @@ func TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay(t *testing.T) {
 	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
 		t.Fatal(err)
 	}
-	if age, err := s.OldestPendingAge(ctx); age != 0 || err != nil {
-		t.Fatalf("pending purge age = %v, %v", age, err)
+	if ages, err := s.OldestPendingAges(ctx); ages.Oldest() != 0 || err != nil {
+		t.Fatalf("pending purge ages = %v, %v", ages, err)
 	}
 }
 

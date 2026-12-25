@@ -51,8 +51,8 @@ func TestCohortErasureGap(t *testing.T) {
 			} else if err := q.EraseQueue(ctx, "erase"); err != nil {
 				t.Fatal(err)
 			}
-			if age, err := privacy.OldestPendingAge(ctx); err != nil || age != 0 {
-				t.Fatalf("pending age=%v err=%v", age, err)
+			if ages, err := privacy.OldestPendingAges(ctx); err != nil || ages.Oldest() != 0 {
+				t.Fatalf("pending ages=%v err=%v", ages, err)
 			}
 			conn, err := pool.Acquire(ctx)
 			if err != nil {
@@ -331,9 +331,9 @@ func TestCohortDeletionNeverFailsPurge(t *testing.T) {
 			}
 		}
 		if purgeErr == nil {
-			var age time.Duration
-			if age, purgeErr = privacy.OldestPendingAge(runCtx); purgeErr == nil && age != 0 {
-				purgeErr = fmt.Errorf("purge pending for %s", age)
+			var ages sessionprivacy.PendingAges
+			if ages, purgeErr = privacy.OldestPendingAges(runCtx); purgeErr == nil && ages.Oldest() != 0 {
+				purgeErr = fmt.Errorf("purge pending for %s", ages.Oldest())
 			}
 		}
 		results <- outcome{"conversation purge", purgeErr}

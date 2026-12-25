@@ -265,19 +265,6 @@ func Tracked(ids []string) string {
 	return BodyCodec + ":" + hex.EncodeToString(sum[:])
 }
 
-// LiveIDs is live_ids for a stored transcript value: a manifest's parts, nothing for an
-// inline value, and an error for any other map, whose children cannot be proven unreferenced.
-func LiveIDs(cid string, value any) ([]string, error) {
-	if _, isMap := value.(map[string]any); !isMap {
-		return nil, nil
-	}
-	m, err := Parse(cid, value)
-	if err != nil {
-		return nil, err
-	}
-	return m.Parts(), nil
-}
-
 func compactSet(values []string) map[string]bool {
 	set := make(map[string]bool, len(values))
 	for _, v := range values {

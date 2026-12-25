@@ -237,9 +237,6 @@ const (
 	OfferNoURL
 )
 
-// OfferFaults lists every OfferFault value.
-func OfferFaults() []OfferFault { return []OfferFault{OfferOK, OfferNoBin, OfferNoOTAZip, OfferNoURL} }
-
 // FirmwareOffer builds the response for a selected release. Glass firmware is the first
 // ".bin" asset; every other device takes the first OTA zip.
 func FirmwareOffer(d Device, release Release) (Offer, OfferFault) {

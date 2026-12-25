@@ -103,20 +103,6 @@ func TestAppChannelIsBetaStoreOrUnknown(t *testing.T) {
 	}
 }
 
-func TestPythonTimestampsAreRenderedWithMicrosecondsOnlyWhenPresent(t *testing.T) {
-	t.Parallel()
-	whole := time.Date(2026, 12, 10, 12, 0, 5, 0, time.UTC)
-	if got := rules.PyISOFormat(whole); got != "2026-12-10T12:00:05+00:00" {
-		t.Errorf("whole second: %s", got)
-	}
-	if got := rules.PyISOFormat(whole.Add(123456789 * time.Nanosecond)); got != "2026-12-10T12:00:05.123456+00:00" {
-		t.Errorf("fraction: %s", got)
-	}
-	if got := rules.RFC3339Z(whole.In(time.FixedZone("x", 3600))); got != "2026-12-10T12:00:05Z" {
-		t.Errorf("zulu: %s", got)
-	}
-}
-
 func TestWindowsNoticeAppearsOnlyWhenAnotherChannelWasServed(t *testing.T) {
 	t.Parallel()
 	if got := rules.WindowsNotice(rules.Beta, rules.Beta); got != "" {
@@ -125,30 +111,5 @@ func TestWindowsNoticeAppearsOnlyWhenAnotherChannelWasServed(t *testing.T) {
 	want := "No beta build is published right now &mdash; serving the latest stable release instead."
 	if got := rules.WindowsNotice(rules.Beta, rules.Stable); got != want {
 		t.Errorf("fallback: %q", got)
-	}
-}
-
-func TestPointerMismatchesNameEachFieldThatDisagreesWithTheLegacyRelease(t *testing.T) {
-	t.Parallel()
-	entry := func(channel rules.Channel, build, zip, dmg string) rules.Entry {
-		return rules.Entry{
-			Channel: channel, Version: rules.DesktopVersion{Build: build},
-			Release: rules.Release{PublishedAt: "2026-12-01T00:00:00Z", Assets: []rules.Asset{{Name: "Omi.zip", URL: zip}, {Name: "omi.dmg", URL: dmg}}},
-		}
-	}
-	pointers := []rules.Entry{entry(rules.Stable, "10", "z1", "d1"), entry(rules.Beta, "12", "z2", "d2")}
-	legacy := []rules.Entry{entry(rules.Stable, "11", "z1", "dX")}
-	got := rules.PointerMismatches(pointers, legacy)
-	want := []rules.Mismatch{{rules.Stable, "build"}, {rules.Stable, "dmg_url"}, {rules.Beta, "missing"}}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("got %v, want %v", got, want)
-		}
-	}
-	if len(rules.PointerMismatches(pointers[:1], []rules.Entry{entry(rules.Stable, "10", "z1", "d1")})) != 0 {
-		t.Error("an agreeing pointer has no mismatch")
 	}
 }

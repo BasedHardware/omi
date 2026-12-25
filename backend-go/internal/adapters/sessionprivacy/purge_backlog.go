@@ -17,12 +17,6 @@ func (a PendingAges) Oldest() time.Duration {
 	return max(a.Account, a.Conversation, a.Staging, a.Text)
 }
 
-// OldestPendingAge reports the age of the oldest unfinished purge of any kind.
-func (s Store) OldestPendingAge(ctx context.Context) (time.Duration, error) {
-	ages, err := s.OldestPendingAges(ctx)
-	return ages.Oldest(), err
-}
-
 // OldestPendingAges keeps the original age clocks and reads all kinds at one snapshot. A legal hold
 // or an account deletion that is not final is a correct wait, so it has no pending age.
 func (s Store) OldestPendingAges(ctx context.Context) (PendingAges, error) {

@@ -303,7 +303,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 
 // Exercise both migrations together at the adapter composition boundary.
 func TestFinishedRecordingPublicationTargets(t *testing.T) {
-	store, _, pool, _ := openSessionHTTPTestStores(t)
+	store, privacy, pool, _ := openSessionHTTPTestStores(t)
 	ctx := t.Context()
 	if err := store.Ready(ctx); err != nil {
 		t.Fatal(err)
@@ -314,7 +314,7 @@ func TestFinishedRecordingPublicationTargets(t *testing.T) {
  FROM (VALUES ('finished'),('open')) AS recordings(id)`); err != nil {
 		t.Fatal(err)
 	}
-	targets, err := store.PublicationTargets(ctx, time.Now(), 10)
+	targets, err := privacy.PublicationTargets(ctx, time.Now(), 10)
 	if err != nil || len(targets) != 1 || targets[0].ID != "finished" {
 		t.Fatalf("only the finished recording skips the debounce: %+v %v", targets, err)
 	}

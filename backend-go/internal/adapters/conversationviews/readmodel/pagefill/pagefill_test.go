@@ -129,25 +129,6 @@ func checkWindows(t *testing.T, c oracleCase, src *fakeSource) {
 	}
 }
 
-// TestPlanIsPythonsFirstWindow: Plan's first query is the window Python streams first.
-func TestPlanIsPythonsFirstWindow(t *testing.T) {
-	o := loadOracle(t)
-	for _, c := range o.Cases {
-		if c.Expect.Error != nil || len(c.Expect.Windows) == 0 {
-			continue
-		}
-		t.Run(c.Name, func(t *testing.T) {
-			r, m, cur := request(c)
-			plan := Plan(r, m, nil, cur)
-			w := c.Expect.Windows[0]
-			sameShape(t, "plan", plan[0], w)
-			if !isArchiveScan(c) && plan[0].Limit != *w.Limit {
-				t.Errorf("plan limit: got %d, want %d", plan[0].Limit, *w.Limit)
-			}
-		})
-	}
-}
-
 // TestBudgetCutLandsOnPythonsRow: a document budget that ends mid-page stops on the same row as
 // Python, charges the same documents, and reads no row Python did not read.
 func TestBudgetCutLandsOnPythonsRow(t *testing.T) {

@@ -35,13 +35,8 @@ func (m Manifest) BuildNumber() int64 {
 	return n
 }
 
-// Tier and Passed are the evidence class the manifest was admitted on.
+// Tier is the evidence class the manifest was admitted on.
 func (m Manifest) Tier() string { return m.text("qualification_tier") }
-
-// Passed is the evidence truth recorded with Tier.
-func (m Manifest) Passed() bool {
-	return boolOf(m.fields["qualification_passed"])
-}
 
 // Equal reports whether two manifests are the same document.
 func (m Manifest) Equal(o Manifest) bool {

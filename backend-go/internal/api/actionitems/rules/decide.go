@@ -19,9 +19,6 @@ const (
 	AccessLocked
 )
 
-// Accesses lists every Access value.
-func Accesses() []Access { return []Access{AccessAllowed, AccessMissing, AccessLocked} }
-
 // Admit decides access to one row. Missing wins over locked: a soft-deleted or hidden locked
 // row is reported as not found, never as payable.
 func Admit(found bool, f Fields) Access {
@@ -221,9 +218,6 @@ const (
 	// ShareLocked means the tasks exist but all need a paid plan: 402.
 	ShareLocked
 )
-
-// ShareVerdicts lists every ShareVerdict value.
-func ShareVerdicts() []ShareVerdict { return []ShareVerdict{ShareAcceptable, ShareGone, ShareLocked} }
 
 // JudgeShare decides whether a share can be accepted from the sharer's rows, and which of
 // them may be copied. A nil entry is a task that no longer exists; a hidden one counts as gone.

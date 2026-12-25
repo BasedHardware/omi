@@ -21,11 +21,6 @@ const (
 	DownloadNoInstaller
 )
 
-// DownloadOutcomes lists every DownloadOutcome value.
-func DownloadOutcomes() []DownloadOutcome {
-	return []DownloadOutcome{DownloadFound, DownloadNoLive, DownloadNoInstaller}
-}
-
 // EffectiveIdentity resolves the identity and channel of a download request. A request
 // that names only a channel asks for that channel's identity, so the public beta link
 // serves the beta-identity installer; asking for the beta identity always means the beta

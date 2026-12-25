@@ -87,7 +87,7 @@ func TestSessionPollPlans(t *testing.T) {
 	pgtest.CheckPlan(t, s.pool, "expiry", expireAuthorizedSQL, DefaultMaxAttempts, true)
 	pgtest.CheckPlan(t, s.pool, "promotion", promotionTargetsSQL, 32)
 	pgtest.CheckPlan(t, s.pool, "summary", summaryTargetsSQL, now.Add(-rules.SummaryIdle), now, 32)
-	pgtest.CheckPlan(t, s.pool, "publication", publicationTargetsSQL, now, 32)
+	pgtest.CheckPlan(t, s.pool, "publication", "SELECT uid, session_id FROM session_publication_targets($1, $2)", now, 32)
 
 	// Production shape: the oldest pending chunks are parked. The age probe must not walk them.
 	_, err = s.pool.Exec(ctx, `UPDATE session_chunks SET allowance_deadline=now()+interval '6 days'

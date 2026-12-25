@@ -111,13 +111,8 @@ func TestAPointerManifestWithoutAPublicationTimeIsServedByItsCreationTime(t *tes
 func TestEveryClosedSetListsEachOfItsValuesOnce(t *testing.T) {
 	t.Parallel()
 	counts := map[string][2]int{
-		"Eligibilities": {len(rules.Eligibilities()), 9}, "Devices": {len(rules.Devices()), 5},
-		"OfferFaults": {len(rules.OfferFaults()), 4}, "Channels": {len(rules.Channels()), 2},
-		"Platforms": {len(rules.Platforms()), 3}, "Sources": {len(rules.Sources()), 6},
-		"DownloadOutcomes": {len(rules.DownloadOutcomes()), 3}, "Refusals": {len(rules.Refusals()), 7},
-		"Fetches":     {len(rules.Fetches()), 4},
-		"ListSources": {len(rules.ListSources()), 4}, "Misses": {len(rules.Misses()), 3},
-		"FetchCauses": {len(rules.FetchCauses()), 7},
+		"Devices": {len(rules.Devices()), 5}, "Channels": {len(rules.Channels()), 2},
+		"Refusals": {len(rules.Refusals()), 7}, "Fetches": {len(rules.Fetches()), 4},
 	}
 	for name, count := range counts {
 		if count[0] != count[1] {

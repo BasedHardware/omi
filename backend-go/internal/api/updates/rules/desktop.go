@@ -28,9 +28,6 @@ const (
 	Linux   Platform = "linux"
 )
 
-// Platforms lists every Platform.
-func Platforms() []Platform { return []Platform{MacOS, Windows, Linux} }
-
 // Source says where a live desktop release came from. The set is closed.
 type Source string
 
@@ -43,13 +40,6 @@ const (
 	SourceLegacyFallback Source = "legacy_fallback"
 	SourceLegacyForced   Source = "legacy_forced"
 )
-
-// Sources lists every Source.
-func Sources() []Source {
-	return []Source{
-		SourcePointerCache, SourcePointer, SourcePointerLKG, SourceLegacy, SourceLegacyFallback, SourceLegacyForced,
-	}
-}
 
 // Asset names that are part of the release contract.
 const (
@@ -300,35 +290,4 @@ func WindowsFeedURL(release Release) string {
 		return ""
 	}
 	return "https://github.com/BasedHardware/omi/releases/download/" + release.Tag + "/"
-}
-
-// Mismatch names one field on which a channel's pointer and its legacy release disagree.
-type Mismatch struct {
-	Channel Channel
-	// Field is "missing" (no legacy release in the channel), "build", "zip_url" or "dmg_url".
-	Field string
-}
-
-// PointerMismatches compares each pointer with the newest legacy release of its channel.
-// It observes a migration; it never changes what is served.
-func PointerMismatches(pointers, legacy []Entry) []Mismatch {
-	byChannel := newestByChannel(legacy)
-	var out []Mismatch
-	for _, pointer := range pointers {
-		old, ok := byChannel[pointer.Channel]
-		if !ok {
-			out = append(out, Mismatch{pointer.Channel, "missing"})
-			continue
-		}
-		if pointer.Version.Build != old.Version.Build {
-			out = append(out, Mismatch{pointer.Channel, "build"})
-		}
-		if pointer.Release.assetURL(assetSparkleZip) != old.Release.assetURL(assetSparkleZip) {
-			out = append(out, Mismatch{pointer.Channel, "zip_url"})
-		}
-		if pointer.Release.assetURL(assetDMG) != old.Release.assetURL(assetDMG) {
-			out = append(out, Mismatch{pointer.Channel, "dmg_url"})
-		}
-	}
-	return out
 }

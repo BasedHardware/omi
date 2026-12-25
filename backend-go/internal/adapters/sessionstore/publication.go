@@ -14,24 +14,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
 )
 
-// PublicationTarget identifies an owner and session due for publication.
-type PublicationTarget struct {
-	UID, ID string
-}
-
 const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
     AND c.state IN ('pending','reserved'))`
-
-const publicationTargetsSQL = `SELECT uid, session_id FROM session_publication_targets($1, $2)`
-
-// PublicationTargets lists sessions due for publication.
-func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, publicationTargetsSQL, now, limit)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[PublicationTarget])
-}
 
 // InitRecovery recovers a conversation target from an earlier initialization attempt.
 // On ErrMissingBinding a nonempty live ID identifies a committed device match

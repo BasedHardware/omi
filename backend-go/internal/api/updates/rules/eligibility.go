@@ -82,15 +82,6 @@ const (
 	IneligibleOutsideCohort
 )
 
-// Eligibilities lists every Eligibility value.
-func Eligibilities() []Eligibility {
-	return []Eligibility{
-		Eligible, IneligibleBlocked, IneligibleBootloader, IneligibleAudienceMalformed,
-		IneligibleAudienceExcluded, IneligibleRolloutMalformed, IneligibleRolloutZero,
-		IneligibleNoIdentifier, IneligibleOutsideCohort,
-	}
-}
-
 // ReleaseEligibility decides one release for one caller. A release with no policy is
 // offered to everyone; a malformed policy fails closed so a typo cannot widen a rollout.
 // explicit is true for a request that names a version: it ignores the audience and the

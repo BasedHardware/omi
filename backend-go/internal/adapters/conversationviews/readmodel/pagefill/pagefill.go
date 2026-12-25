@@ -80,36 +80,6 @@ func truthy(v any) bool {
 	return true
 }
 
-// Plan returns the first window of each branch the page reads, in Python's filter order and in
-// the order Fill reads them. A page one or a recent cursor on a v3 Home reads the recent slice,
-// then the tail; a tail cursor reads only the tail. Each Limit is the page size, an upper bound:
-// Fill asks the tail only for the rows the recent slice left, and asks the archive scan (which
-// Python streams with no limit) only for the rows the page still needs.
-func Plan(r readmodel.ListRequest, m readmodel.HomeMode, a *readmodel.Anchor, cur *readmodel.Position) []readmodel.Query {
-	_ = a // C8 is cut; the anchor is always nil
-	if m.Restart {
-		cur = nil
-	}
-	if m.Cutoff == nil {
-		q := base(r, "", nil)
-		q.Limit, q.After = r.Limit, cur
-		return []readmodel.Query{q}
-	}
-	recent := base(r, branchRecent, m.Cutoff)
-	recent.Limit = r.Limit
-	tail := base(r, branchTail, m.Cutoff)
-	tail.Limit, tail.At = r.Limit, m.Cutoff
-	switch {
-	case cur == nil:
-	case recentPosition(cur, m.Cutoff):
-		recent.After = cur
-	default:
-		tail.At, tail.After = nil, cur
-		return []readmodel.Query{tail}
-	}
-	return []readmodel.Query{recent, tail}
-}
-
 // recentPosition says which Home branch issued a cursor. The integration decodes the token
 // against the recent scope, then the tail scope, and sends a token neither issued back to a
 // legacy page one (Python's HomeCursorInvalid). Every recent row has created_at > cutoff and

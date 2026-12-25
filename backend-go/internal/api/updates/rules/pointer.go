@@ -32,20 +32,3 @@ func Generation(value any) (int64, bool) {
 	n, err := strconv.ParseInt(text, 10, 64)
 	return n, err == nil
 }
-
-// PyISOFormat renders an instant as Python's datetime.isoformat() does for a UTC value:
-// microseconds, omitted when zero, and "+00:00".
-func PyISOFormat(t time.Time) string {
-	t = t.UTC()
-	layout := "2006-01-02T15:04:05"
-	if t.Nanosecond()/1000 != 0 {
-		layout += ".000000"
-	}
-	return t.Format(layout) + "+00:00"
-}
-
-// RFC3339Z renders an instant as PyISOFormat with "Z" in place of the offset.
-func RFC3339Z(t time.Time) string {
-	text := PyISOFormat(t)
-	return text[:len(text)-len("+00:00")] + "Z"
-}
