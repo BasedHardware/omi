@@ -10,13 +10,13 @@
       "budget_p50_minutes": 30,
       "display_name": "Build and publish Android internal",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 8,
+      "expected_runs_per_day": 9,
       "if": "github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main' && vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA == 'true'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "Release",
-      "rationale": "Opt-in release build; forecast 30 minutes per app-changing three-hour batch before measuring Linux builds. Allowlisted and manual runs can add volume.",
+      "rationale": "Opt-in release build; forecast 30 minutes per app-changing three-hour batch before measuring Linux builds. Allowlisted and manual runs can add volume. 2026-12-25: plus at most one manual build_only signature check a day while the upload key changes.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4607,10 +4607,15 @@
     "android_internal_build.yml": {
       "name": "Android internal build",
       "owner": "Release",
-      "rationale": "SCA-6956 moves optional Android internal builds from Codemagic to standard Ubuntu runners.",
+      "rationale": "SCA-6956 moves optional Android internal builds from Codemagic to standard Ubuntu runners. 2026-12-25: build_only checks the upload signature without a Play upload.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
+            "build_only": {
+              "default": "false",
+              "description": "Build and check the signature, upload nothing to Google Play",
+              "type": "boolean"
+            },
             "source_sha": {
               "description": "Full source commit on main to build and distribute",
               "required": "true",
