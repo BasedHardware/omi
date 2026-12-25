@@ -16,8 +16,10 @@ import {
   Star,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import {
+  ApiHttpError,
   getApp,
   reprocessConversation,
   testConversationPrompt,
@@ -79,6 +81,12 @@ async function generateEmojiIcon(emoji: string): Promise<File> {
   });
 }
 
+/** A suggested template that was removed is simply left out. */
+function nullIfGone(err: unknown): null {
+  if (err instanceof ApiHttpError && err.status === 404) return null;
+  throw err;
+}
+
 type ViewMode = 'apps' | 'prompt' | 'result' | 'create' | 'save';
 
 export function GenerateSummaryButton({
@@ -93,6 +101,8 @@ export function GenerateSummaryButton({
   const [apps, setApps] = useState<App[]>([]); // Suggested templates
   const [userTemplates, setUserTemplates] = useState<App[]>([]); // User's enabled templates
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [generating, setGenerating] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [customPrompt, setCustomPrompt] = useState('');
@@ -124,15 +134,16 @@ export function GenerateSummaryButton({
 
     async function fetchApps() {
       setLoading(true);
+      setLoadFailed(false);
       try {
         // Fetch suggested apps and user's installed templates in parallel
         const [suggestedResults, installedResponse] = await Promise.all([
           // Fetch suggested apps
           availableAppIds.length > 0
-            ? Promise.all(availableAppIds.map((id) => getApp(id).catch(() => null)))
+            ? Promise.all(availableAppIds.map((id) => getApp(id).catch(nullIfGone)))
             : Promise.resolve([]),
           // Fetch user's installed apps
-          getInstalledApps().catch(() => ({ data: [] })),
+          getInstalledApps(),
         ]);
 
         // Set suggested apps
@@ -146,13 +157,14 @@ export function GenerateSummaryButton({
         setUserTemplates(memoryTemplates);
       } catch (err) {
         console.error('Failed to fetch apps:', err);
+        setLoadFailed(true);
       } finally {
         setLoading(false);
       }
     }
 
     fetchApps();
-  }, [isOpen, availableAppIds.join(',')]);
+  }, [isOpen, attempt, availableAppIds.join(',')]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -548,7 +560,14 @@ export function GenerateSummaryButton({
                 )}
 
                 {/* Empty state for templates */}
-                {!loading && !hasApps && userTemplates.length === 0 && (
+                {!loading && loadFailed && (
+                  <LoadError
+                    what="Templates"
+                    onRetry={() => setAttempt((n) => n + 1)}
+                    className="m-2"
+                  />
+                )}
+                {!loading && !loadFailed && !hasApps && userTemplates.length === 0 && (
                   <div className="p-4 text-center text-text-tertiary text-sm">
                     No templates available. Create one above!
                   </div>

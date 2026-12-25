@@ -39,6 +39,7 @@ import { DEFAULT_PLAN_FEATURES } from '@/lib/planFeatures';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Toggle } from './SettingsToggle';
 import { Card } from '@/components/settings/SettingsCard';
+import { LoadError } from '@/components/ui/LoadError';
 import { RedeemCodeCard } from './RedeemCodeCard';
 import {
   SECTION_INFO,
@@ -560,39 +561,50 @@ function ProfileSection({
 function PrivacySection({
   recordingPermission,
   trainingDataOptIn,
+  onRetry,
   onRecordingChange,
   onTrainingDataChange,
 }: {
-  recordingPermission: boolean;
-  trainingDataOptIn: boolean;
+  /** null: not known, so there is no switch to show or tap. */
+  recordingPermission: boolean | null;
+  trainingDataOptIn: boolean | null;
+  onRetry: () => void;
   onRecordingChange: (enabled: boolean) => void;
   onTrainingDataChange: (enabled: boolean) => void;
 }) {
   return (
     <div className="space-y-6">
       <Card>
-        <SettingRow
-          label="Store Recordings"
-          description="Allow storing audio recordings for improved accuracy"
-        >
-          <Toggle
-            enabled={recordingPermission}
-            onChange={onRecordingChange}
+        {recordingPermission === null ? (
+          <LoadError what="Store Recordings" onRetry={onRetry} className="mb-4" />
+        ) : (
+          <SettingRow
             label="Store Recordings"
-          />
-        </SettingRow>
+            description="Allow storing audio recordings for improved accuracy"
+          >
+            <Toggle
+              enabled={recordingPermission}
+              onChange={onRecordingChange}
+              label="Store Recordings"
+            />
+          </SettingRow>
+        )}
 
-        <SettingRow
-          label="Training Data"
-          description="Help improve Omi by contributing anonymous usage data"
-        >
-          <Toggle
-            enabled={trainingDataOptIn}
-            onChange={onTrainingDataChange}
-            disabled={trainingDataOptIn}
+        {trainingDataOptIn === null ? (
+          <LoadError what="Training Data" onRetry={onRetry} />
+        ) : (
+          <SettingRow
             label="Training Data"
-          />
-        </SettingRow>
+            description="Help improve Omi by contributing anonymous usage data"
+          >
+            <Toggle
+              enabled={trainingDataOptIn}
+              onChange={onTrainingDataChange}
+              disabled={trainingDataOptIn}
+              label="Training Data"
+            />
+          </SettingRow>
+        )}
       </Card>
 
       <Card className="border-white/25">
@@ -1773,8 +1785,11 @@ export function SettingsPage() {
   // null until the settings are known: the save sends the whole object, so a
   // default must not be written over the user's delivery time.
   const [dailySummary, setDailySummary] = useState<DailySummarySettings | null>(null);
-  const [recordingPermission, setRecordingPermissionState] = useState(false);
-  const [trainingDataOptIn, setTrainingDataOptInState] = useState(false);
+  const [recordingPermission, setRecordingPermissionState] = useState<boolean | null>(
+    null,
+  );
+  const [trainingDataOptIn, setTrainingDataOptInState] = useState<boolean | null>(null);
+  const [privacyAttempt, setPrivacyAttempt] = useState(0);
   const [allUsage, setAllUsage] = useState<AllUsageData | null>(null);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const subscriptionRead = useRef(0);
@@ -1802,11 +1817,13 @@ export function SettingsPage() {
         switch (section) {
           case 'privacy':
             const [recording, training] = await Promise.all([
-              getRecordingPermission().catch(() => ({ enabled: false })),
-              getTrainingDataOptIn().catch(() => ({ opted_in: false })),
+              getRecordingPermission().catch(() => null),
+              getTrainingDataOptIn().catch(() => null),
             ]);
-            setRecordingPermissionState(recording.enabled);
-            setTrainingDataOptInState(training.opted_in);
+            setRecordingPermissionState(recording?.enabled ?? null);
+            setTrainingDataOptInState(training?.opted_in ?? null);
+            // Not loaded: read again on the next visit.
+            if (!recording || !training) return;
             break;
           case 'account': {
             const read = ++subscriptionRead.current;
@@ -1843,7 +1860,7 @@ export function SettingsPage() {
     };
 
     loadSectionData();
-  }, [activeSection]);
+  }, [activeSection, privacyAttempt]);
 
   // Handlers
   const handleLanguageChange = async (newLanguage: string) => {
@@ -1989,6 +2006,7 @@ export function SettingsPage() {
           <PrivacySection
             recordingPermission={recordingPermission}
             trainingDataOptIn={trainingDataOptIn}
+            onRetry={() => setPrivacyAttempt((n) => n + 1)}
             onRecordingChange={handleRecordingPermissionChange}
             onTrainingDataChange={handleTrainingDataChange}
           />

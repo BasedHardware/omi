@@ -35,6 +35,7 @@ export function useDeveloperSettings() {
   const [apiKeysError, setApiKeysError] = useState(false);
   const [mcpKeysError, setMcpKeysError] = useState(false);
   const [webhooks, setWebhooks] = useState<DeveloperWebhooks>({});
+  const [webhooksError, setWebhooksError] = useState(false);
   // The last save of each webhook, which the next one waits for
   const webhookSaves = useRef<Record<string, Promise<void>>>({});
   // The last "off" asked for each webhook, unless it failed or was turned on since
@@ -57,52 +58,52 @@ export function useDeveloperSettings() {
     }
   };
 
+  // The switches and addresses are one answer: an "off" switch or an empty address that
+  // stands for a failed read would hide a webhook that is still receiving data.
+  const loadWebhooks = async () => {
+    try {
+      // Note: Status API returns boolean fields, URL API returns {url: string}
+      const [webhookStatus, memoryUrl, transcriptUrl, audioBytesUrl, daySummaryUrl] =
+        await Promise.all([
+          getDeveloperWebhooksStatus(),
+          getDeveloperWebhook('memory_created'),
+          getDeveloperWebhook('realtime_transcript'),
+          getDeveloperWebhook('audio_bytes'),
+          getDeveloperWebhook('day_summary'),
+        ]);
+      const statusMap = webhookStatus as Record<string, boolean>;
+      setWebhooks({
+        memory_created: {
+          url: memoryUrl?.url || '',
+          enabled: statusMap['memory_created'] ?? false,
+        },
+        transcript_received: {
+          url: transcriptUrl?.url || '',
+          enabled: statusMap['realtime_transcript'] ?? false,
+        },
+        audio_bytes: {
+          url: audioBytesUrl?.url || '',
+          enabled: statusMap['audio_bytes'] ?? false,
+        },
+        day_summary: {
+          url: daySummaryUrl?.url || '',
+          enabled: statusMap['day_summary'] ?? false,
+        },
+      });
+      setWebhooksError(false);
+    } catch {
+      setWebhooksError(true);
+    }
+  };
+
   useEffect(() => {
     const load = async () => {
       try {
-        // Fetch API keys, MCP keys, webhook status, and individual webhook URLs in parallel
-        // Note: Status API returns boolean fields, URL API returns {url: string}
-        const [
-          ,
-          ,
-          webhookStatus,
-          memoryUrl,
-          transcriptUrl,
-          audioBytesUrl,
-          daySummaryUrl,
-        ] = await Promise.all([
-          loadApiKeys(),
-          loadMcpKeys(),
-          getDeveloperWebhooksStatus().catch(() => ({})),
-          getDeveloperWebhook('memory_created').catch(() => ({ url: '' })),
-          getDeveloperWebhook('realtime_transcript').catch(() => ({ url: '' })),
-          getDeveloperWebhook('audio_bytes').catch(() => ({ url: '' })),
-          getDeveloperWebhook('day_summary').catch(() => ({ url: '' })),
-        ]);
+        await Promise.all([loadApiKeys(), loadMcpKeys(), loadWebhooks()]);
         // Full MCP key is only returned at creation time; keep secrets in memory for this session only.
         if (typeof window !== 'undefined') {
           localStorage.removeItem('omi_mcp_api_key_secrets');
         }
-        // Combine status (booleans) with URLs
-        const statusMap = webhookStatus as Record<string, boolean>;
-        setWebhooks({
-          memory_created: {
-            url: memoryUrl?.url || '',
-            enabled: statusMap['memory_created'] ?? false,
-          },
-          transcript_received: {
-            url: transcriptUrl?.url || '',
-            enabled: statusMap['realtime_transcript'] ?? false,
-          },
-          audio_bytes: {
-            url: audioBytesUrl?.url || '',
-            enabled: statusMap['audio_bytes'] ?? false,
-          },
-          day_summary: {
-            url: daySummaryUrl?.url || '',
-            enabled: statusMap['day_summary'] ?? false,
-          },
-        });
       } catch (error) {
         console.error('Failed to load developer settings:', error);
       } finally {
@@ -286,8 +287,10 @@ export function useDeveloperSettings() {
     mcpKeys,
     mcpKeysError,
     webhooks,
+    webhooksError,
     loadApiKeys,
     loadMcpKeys,
+    loadWebhooks,
     handleCreateApiKey,
     handleDeleteApiKey,
     handleCreateMcpKey,

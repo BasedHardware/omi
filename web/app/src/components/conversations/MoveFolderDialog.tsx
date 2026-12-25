@@ -4,10 +4,14 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Loader2, FolderInput, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Folder } from '@/types/folder';
+import { LoadError } from '@/components/ui/LoadError';
 
 interface MoveFolderDialogProps {
   isOpen: boolean;
   folders: Folder[];
+  /** The folders could not be read, so an empty list does not mean there are none. */
+  loadError?: boolean;
+  onRetry?: () => void;
   selectedCount: number;
   onClose: () => void;
   onSelectFolder: (folderId: string) => Promise<void>;
@@ -19,6 +23,8 @@ interface MoveFolderDialogProps {
 export function MoveFolderDialog({
   isOpen,
   folders,
+  loadError = false,
+  onRetry = () => {},
   selectedCount,
   onClose,
   onSelectFolder,
@@ -83,7 +89,9 @@ export function MoveFolderDialog({
 
             {/* Folder list */}
             <div className="space-y-2 mb-4 max-h-64 overflow-y-auto">
-              {folders.length === 0 ? (
+              {folders.length === 0 && loadError ? (
+                <LoadError what="Folders" onRetry={onRetry} />
+              ) : folders.length === 0 ? (
                 <p className="text-sm text-text-tertiary py-4 text-center">
                   No folders yet. Create one to organize your conversations.
                 </p>

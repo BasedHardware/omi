@@ -3,8 +3,9 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Clock, Calendar, MessageSquare, ExternalLink } from 'lucide-react';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
-import { getConversation } from '@/lib/api';
+import { ApiHttpError, getConversation } from '@/lib/api';
 import type { Conversation } from '@/types/conversation';
 import { selectConversationSummary } from '@/lib/conversationSummarySelection';
 import { conversationDisplayTitle } from '@/lib/conversationTitle';
@@ -52,6 +53,8 @@ export function ConversationPreviewPanel({
 }: ConversationPreviewPanelProps) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   // Fetch all conversations when panel opens
   useEffect(() => {
@@ -60,18 +63,19 @@ export function ConversationPreviewPanel({
 
     const fetchAllConversations = async () => {
       setLoading(true);
-      try {
-        const results = await Promise.all(
-          conversationIds.map((id) => getConversation(id).catch(() => null)),
-        );
-        if (!current) return;
-        setConversations(results.filter((c): c is Conversation => c !== null));
-      } catch (err) {
-        console.error('Failed to fetch conversations:', err);
-        if (current) setConversations([]);
-      } finally {
-        if (current) setLoading(false);
-      }
+      const results = await Promise.allSettled(
+        conversationIds.map((id) => getConversation(id)),
+      );
+      if (!current) return;
+      setConversations(results.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])));
+      setLoadFailed(
+        results.some(
+          (r) =>
+            r.status === 'rejected' &&
+            !(r.reason instanceof ApiHttpError && r.reason.status === 404),
+        ),
+      );
+      setLoading(false);
     };
 
     fetchAllConversations();
@@ -79,7 +83,7 @@ export function ConversationPreviewPanel({
     return () => {
       current = false;
     };
-  }, [conversationIds, isOpen]);
+  }, [conversationIds, isOpen, attempt]);
 
   // Reset when panel closes
   useEffect(() => {
@@ -123,6 +127,12 @@ export function ConversationPreviewPanel({
 
             {/* Conversation List */}
             <div className="flex-1 space-y-2 overflow-y-auto p-3">
+              {loadFailed && !loading && (
+                <LoadError
+                  what="Some conversations"
+                  onRetry={() => setAttempt((n) => n + 1)}
+                />
+              )}
               {loading ? (
                 // Loading skeletons
                 [...Array(Math.min(conversationIds.length, 5))].map((_, i) => (
@@ -196,7 +206,7 @@ export function ConversationPreviewPanel({
                     </motion.button>
                   );
                 })
-              ) : (
+              ) : loadFailed ? null : (
                 <div className="flex h-32 items-center justify-center">
                   <p className="text-sm text-text-tertiary">No conversations found</p>
                 </div>

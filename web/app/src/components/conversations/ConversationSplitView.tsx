@@ -37,6 +37,7 @@ import {
   FolderDialog,
   DeleteFolderDialog,
 } from '@/components/conversations/FolderDialog';
+import { LoadError } from '@/components/ui/LoadError';
 import { MoveFolderDialog } from '@/components/conversations/MoveFolderDialog';
 import { RecapDetailPanel } from '@/components/recaps/RecapDetailPanel';
 import { GenerateRecapAction } from '@/components/recaps/GenerateRecapAction';
@@ -150,6 +151,7 @@ export function ConversationSplitView() {
   // Folder state
   const [folders, setFolders] = useState<Folder[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(true);
+  const [foldersError, setFoldersError] = useState(false);
   const [selectedFolderId, setSelectedFolderId] = useState<string>(FOLDER_ALL);
   const [folderSwitching, setFolderSwitching] = useState(false);
   const [showFolderDialog, setShowFolderDialog] = useState(false);
@@ -730,31 +732,24 @@ export function ConversationSplitView() {
   // Folder handlers
   // ============================================================================
 
-  // Fetch folders on mount
-  useEffect(() => {
-    const fetchFolders = async () => {
-      setFoldersLoading(true);
-      try {
-        const data = await getFolders();
-        setFolders(data);
-      } catch (error) {
-        console.error('Failed to fetch folders:', error);
-      } finally {
-        setFoldersLoading(false);
-      }
-    };
-    fetchFolders();
-  }, []);
-
-  // Refresh folders after any folder action
+  // Read the folders, on mount and after any folder action. A failed read keeps the
+  // folders on screen.
   const refreshFolders = useCallback(async () => {
     try {
       const data = await getFolders();
       setFolders(data);
+      setFoldersError(false);
     } catch (error) {
-      console.error('Failed to refresh folders:', error);
+      console.error('Failed to load folders:', error);
+      setFoldersError(true);
+    } finally {
+      setFoldersLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    void refreshFolders();
+  }, [refreshFolders]);
 
   const handleCreateFolder = useCallback(() => {
     setEditingFolder(null);
@@ -862,6 +857,9 @@ export function ConversationSplitView() {
                 onDeleteFolder={(folder) => setDeletingFolder(folder)}
                 loading={folderActionLoading}
               />
+            )}
+            {foldersError && (
+              <LoadError className="mt-2" what="Folders" onRetry={refreshFolders} />
             )}
           </div>
         }
@@ -990,9 +988,12 @@ export function ConversationSplitView() {
             </div>
           )}
           {listError && !isSearching && (
-            <div className="m-5 rounded-section border border-error/20 bg-error/10 p-4 text-sm text-error">
-              {listError}
-            </div>
+            <LoadError
+              className="m-5"
+              what="Conversations"
+              retrying={listLoading}
+              onRetry={refresh}
+            />
           )}
 
           {failurePlacement && selectedFolderId === FOLDER_ACTIVITY && (
@@ -1210,6 +1211,8 @@ export function ConversationSplitView() {
       <MoveFolderDialog
         isOpen={showMoveDialog}
         folders={folders}
+        loadError={foldersError}
+        onRetry={refreshFolders}
         selectedCount={selectedIds.size}
         onClose={() => setShowMoveDialog(false)}
         onSelectFolder={handleMoveToFolder}

@@ -17,6 +17,7 @@ import {
   ChevronUp,
   RefreshCw,
 } from 'lucide-react';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import { formatTime, formatDuration } from '@/lib/utils';
 import ReactMarkdown from 'react-markdown';
@@ -559,6 +560,8 @@ export function ConversationDetailPanel({
   const audioPlayerRef = useRef<AudioPlayerRef>(null);
   const [originals, setOriginals] = useState<{ sourceKey: string; ids: string[] }>();
   const [audioAvailable, setAudioAvailable] = useState(false);
+  const [audioFailed, setAudioFailed] = useState(false);
+  const [audioAttempt, setAudioAttempt] = useState(0);
   const [playback, setPlayback] = useState<{ id: string; files: PlaybackFile[] }>();
 
   const [currentPlaybackTime, setCurrentPlaybackTime] = useState<number | undefined>(
@@ -587,6 +590,7 @@ export function ConversationDetailPanel({
     setOriginals(undefined);
     setPlayback(undefined);
     setAudioAvailable(false);
+    setAudioFailed(false);
     setCurrentPlaybackTime(undefined);
     if (!sourceKey) return;
     const id = sourceKey;
@@ -649,9 +653,14 @@ export function ConversationDetailPanel({
       setAudioAvailable(false);
     }
 
-    checkAudioAvailability();
+    checkAudioAvailability().catch((err) => {
+      if (signal.aborted) return;
+      console.error('Error fetching audio URLs:', err);
+      setAudioAvailable(false);
+      setAudioFailed(true);
+    });
     return () => abortController.abort();
-  }, [conversationId, sourceKey, hasAudioFiles]);
+  }, [conversationId, sourceKey, hasAudioFiles, audioAttempt]);
 
   const handleAudioTimeUpdate = useCallback((time: number | undefined) => {
     setCurrentPlaybackTime(time);
@@ -1080,6 +1089,12 @@ export function ConversationDetailPanel({
                     audioFiles={fetchedAudioFiles}
                     onTimeUpdate={handleAudioTimeUpdate}
                     className="sticky top-0 z-10"
+                  />
+                )}
+                {audioFailed && (
+                  <LoadError
+                    what="The recording"
+                    onRetry={() => setAudioAttempt((n) => n + 1)}
                   />
                 )}
                 {/* Loading state while fetching signed URLs */}

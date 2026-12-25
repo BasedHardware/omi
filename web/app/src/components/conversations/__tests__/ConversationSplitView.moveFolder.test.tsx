@@ -208,6 +208,23 @@ describe('ConversationSplitView move to folder', () => {
   });
 });
 
+it('says that folders could not be read, on the page and in Move, and reads them again', async () => {
+  harness.getFolders.mockRejectedValue(new Error('offline'));
+  render(<ConversationSplitView />);
+  await screen.findByText('Folders couldn’t load. Try again.');
+  fireEvent.doubleClick(screen.getByRole('button', { name: 'team-sync' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+  expect(screen.getAllByText('Folders couldn’t load. Try again.')).toHaveLength(2);
+  expect(screen.queryByText(/No folders yet/)).toBeNull();
+
+  harness.getFolders.mockResolvedValue([workFolder]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[1]);
+  expect((await screen.findAllByRole('button', { name: /Work/ })).length).toBeGreaterThan(
+    0,
+  );
+  expect(screen.queryByText(/couldn’t load/)).toBeNull();
+});
+
 const row = (id: string) => conversation(id, '2026-08-11T12:00:00Z');
 const button = (name: string) => screen.getByRole('button', { name });
 

@@ -17,6 +17,7 @@ import { GoalCard } from './GoalCard';
 import { GoalComposer } from './GoalComposer';
 import { GoalDetailSheet } from './GoalDetailSheet';
 import { HomeTaskList } from './HomeTaskList';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import type { MessageFile } from '@/types/conversation';
 
@@ -70,6 +71,8 @@ export function HomePage() {
     goals,
     loading: goalsLoading,
     error: goalsError,
+    loadFailed: goalsLoadFailed,
+    refresh: refreshGoals,
     addGoal,
     editGoal,
     setProgress,
@@ -289,6 +292,8 @@ export function HomePage() {
                         />
                       ))}
                     </div>
+                  ) : goalsLoadFailed ? (
+                    <LoadError what="Goals" onRetry={refreshGoals} className="mt-4" />
                   ) : goals.length === 0 ? (
                     <button
                       type="button"
@@ -314,7 +319,9 @@ export function HomePage() {
                       ))}
                     </ul>
                   )}
-                  {goalsError && <p className="mt-3 text-sm text-error">{goalsError}</p>}
+                  {goalsError && !goalsLoadFailed && (
+                    <p className="mt-3 text-sm text-error">{goalsError}</p>
+                  )}
                 </section>
               </motion.section>
               {(exchangeStart !== null || isStreaming) && (

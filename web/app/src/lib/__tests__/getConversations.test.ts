@@ -6,7 +6,7 @@ const { getWebDeviceIdHash } = vi.hoisted(() => ({ getWebDeviceIdHash: vi.fn() }
 vi.mock('@/lib/firebase', () => ({ getIdToken }));
 vi.mock('@/lib/clientDevice', () => ({ getWebDeviceIdHash }));
 
-import { getConversations } from '@/lib/api';
+import { getConversations, getFolders } from '@/lib/api';
 
 describe('getConversations', () => {
   beforeEach(() => {
@@ -57,6 +57,35 @@ describe('getConversations', () => {
 
     const onPage = vi.fn();
     await getConversations({ onPage });
-    expect(onPage).toHaveBeenCalledWith({ storageRows: 200, hasMore: true });
+    expect(onPage).toHaveBeenCalledWith({
+      storageRows: 200,
+      hasMore: true,
+      truncated: false,
+    });
+  });
+
+  it('says when the server stopped early', async () => {
+    const answer = new Response('[]', {
+      headers: { 'content-type': 'application/json', 'X-Omi-List-Truncated': 'true' },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => answer),
+    );
+    const onPage = vi.fn();
+    await getConversations({ onPage });
+    expect(onPage).toHaveBeenCalledWith({
+      storageRows: 0,
+      hasMore: true,
+      truncated: true,
+    });
+  });
+
+  it('throws when folders cannot be read, instead of answering that there are none', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 503 })),
+    );
+    await expect(getFolders()).rejects.toThrow();
   });
 });

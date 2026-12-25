@@ -19,6 +19,8 @@ export interface UseGoalsReturn {
   goals: Goal[];
   loading: boolean;
   error: string | null;
+  /** The last read failed, so an empty `goals` does not mean there are none. */
+  loadFailed: boolean;
   refresh: () => Promise<void>;
   addGoal: (params: CreateGoalParams) => Promise<Goal | null>;
   editGoal: (id: string, updates: UpdateGoalParams) => Promise<boolean>;
@@ -43,6 +45,7 @@ export function createGoalsStore() {
   const goals = createSignal<Goal[]>([]);
   const loading = createSignal(true);
   const error = createSignal<string | null>(null);
+  const loadFailed = createSignal(false);
   const mutationTails = new Map<string, Promise<void>>();
 
   const enqueueMutation = <T>(id: string, mutation: () => Promise<T>): Promise<T> => {
@@ -63,9 +66,11 @@ export function createGoalsStore() {
     loading.set(true);
     try {
       goals.set(await getGoals());
+      loadFailed.set(false);
       error.set(null);
     } catch (err) {
       console.error('Failed to load goals:', err);
+      loadFailed.set(true);
       error.set(messageFor(err, 'Failed to load goals'));
     } finally {
       loading.set(false);
@@ -134,7 +139,7 @@ export function createGoalsStore() {
       }
     });
 
-  return { goals, loading, error, load, optimistic, add, remove };
+  return { goals, loading, error, loadFailed, load, optimistic, add, remove };
 }
 
 export function useGoals(): UseGoalsReturn {
@@ -150,6 +155,7 @@ export function useGoals(): UseGoalsReturn {
   const goals = useSignalValue(store.goals);
   const loading = useSignalValue(store.loading);
   const error = useSignalValue(store.error);
+  const loadFailed = useSignalValue(store.loadFailed);
 
   const editGoal = useCallback(
     (id: string, updates: UpdateGoalParams) =>
@@ -184,6 +190,7 @@ export function useGoals(): UseGoalsReturn {
     goals: sorted,
     loading,
     error,
+    loadFailed,
     refresh: store.load,
     addGoal: store.add,
     editGoal,

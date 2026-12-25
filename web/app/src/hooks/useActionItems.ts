@@ -61,6 +61,8 @@ export interface UseActionItemsReturn {
   groupedItems: GroupedActionItems;
   loading: boolean;
   error: string | null;
+  /** The last read failed, so an empty `items` does not mean there are none. */
+  loadFailed: boolean;
 
   // Flat sorted list for list view (pending sorted by due date, no-date items last)
   sortedFlatList: {
@@ -679,6 +681,7 @@ export function useActionItems(): UseActionItemsReturn {
     groupedItems,
     loading,
     error: actionError ?? loadError,
+    loadFailed: loadError !== null,
     sortedFlatList,
     stats,
     weekData,

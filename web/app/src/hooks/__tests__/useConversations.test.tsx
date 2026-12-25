@@ -266,11 +266,11 @@ describe('useConversations', () => {
   it('follows the server past hidden rows instead of counting what it can see', async () => {
     vi.mocked(getConversations)
       .mockImplementationOnce(async (params) => {
-        params?.onPage?.({ storageRows: 200, hasMore: true });
+        params?.onPage?.({ storageRows: 200, hasMore: true, truncated: false });
         return page(0, 3) as never;
       })
       .mockImplementationOnce(async (params) => {
-        params?.onPage?.({ storageRows: 7, hasMore: false });
+        params?.onPage?.({ storageRows: 7, hasMore: false, truncated: false });
         return page(200, 5) as never;
       });
     const { result } = renderHook(() => useConversations({ limit: 50 }));
@@ -284,12 +284,59 @@ describe('useConversations', () => {
     expect(result.current.hasMore).toBe(false);
   });
 
+  describe('when the server stops early', () => {
+    const cutShort = (rows: unknown[], storageRows = rows.length) =>
+      vi.mocked(getConversations).mockImplementationOnce(async (params) => {
+        params?.onPage?.({ storageRows, hasMore: true, truncated: true });
+        return rows as never;
+      });
+
+    it('keeps the loaded conversations and adds the new ones', async () => {
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+      cutShort(page(-2, 10));
+      await act(() => result.current.refresh());
+      expect(ids(result.current.conversations)).toEqual(ids(page(-2, 52) as never));
+      expect(result.current.hasMore).toBe(true);
+      await act(() => result.current.loadMore());
+      expect(vi.mocked(getConversations).mock.calls.at(-1)![0]?.offset).toBe(50);
+      expect(result.current.conversations).toHaveLength(102);
+    });
+
+    it('does not bring back a conversation that the returned rows skip', async () => {
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+      cutShort(page(0, 10).filter((row) => row.id !== 'c3'));
+      await act(() => result.current.refresh());
+      expect(result.current.conversations).toHaveLength(49);
+      expect(ids(result.current.conversations)).not.toContain('c3');
+    });
+
+    it('shows a short first page and still offers the rest', async () => {
+      cutShort(page(0, 10));
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(10));
+      expect(result.current.hasMore).toBe(true);
+      await act(() => result.current.loadMore());
+      expect(result.current.conversations).toHaveLength(60);
+    });
+
+    it('never calls an account empty when it could read nothing', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      cutShort([]);
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.error).toBe('Failed to load conversations');
+      log.mockRestore();
+    });
+  });
+
   describe('when the first page holds only hidden rows', () => {
     // Pages 0..hidden-1 show nothing; the one after them ends the list with `rows`.
     function serve(hidden: number, rows: unknown[]) {
       vi.mocked(getConversations).mockImplementation(async (params) => {
         const hasMore = (params?.offset ?? 0) < hidden * 200;
-        params?.onPage?.({ storageRows: 200, hasMore });
+        params?.onPage?.({ storageRows: 200, hasMore, truncated: false });
         return (hasMore ? [] : rows) as never;
       });
     }

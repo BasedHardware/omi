@@ -65,6 +65,16 @@ function setToCache(
 // How many pages in a row may hold only hidden rows before the load gives up.
 const MAX_HIDDEN_PAGES = 10;
 
+// What is shown after the server stopped early on the first page. Such a page is the
+// newest rows and nothing about the older ones, so those stay.
+function mergeCutShortPage(shown: Conversation[], page: Conversation[]): Conversation[] {
+  const time = (row: Conversation) => new Date(row.created_at).getTime();
+  const oldest = Math.min(...page.map(time));
+  const returned = new Set(page.map((row) => row.id));
+  const older = shown.filter((row) => !returned.has(row.id) && time(row) <= oldest);
+  return [...page, ...older];
+}
+
 interface UseConversationsOptions extends GetConversationsParams {
   enabled?: boolean;
 }
@@ -105,6 +115,8 @@ export function useConversations(
   const [offset, setOffset] = useState(cachedEntry?.nextOffset || 0);
   const [hasMore, setHasMore] = useState(cachedEntry?.hasMore ?? true);
   const [hasProcessing, setHasProcessing] = useState(false);
+  const listRef = useRef({ conversations, offset, hasMore });
+  listRef.current = { conversations, offset, hasMore };
 
   // Track previous params to detect changes
   const prevStartDate = useRef(params.startDate?.getTime());
@@ -178,9 +190,12 @@ export function useConversations(
         let data: Conversation[] = [];
         let nextOffset = currentOffset;
         let hasMoreData = true;
+        let cutShort = false;
         // A page of hidden rows is empty but not the end: read on to something to show.
         for (let i = 0; i < MAX_HIDDEN_PAGES && !data.length && hasMoreData; i++) {
-          let serverPage: { storageRows: number; hasMore: boolean } | undefined;
+          let serverPage:
+            | { storageRows: number; hasMore: boolean; truncated?: boolean }
+            | undefined;
           data = await getConversations({
             onPage: (page) => (serverPage = page),
             limit,
@@ -198,11 +213,17 @@ export function useConversations(
           // This answer may be older than what the reload is for. Keep what is shown.
           if (reloadQueuedRef.current) return;
 
+          cutShort = serverPage?.truncated === true;
           // A page that moved past nothing cannot be continued, whatever it says.
           hasMoreData = serverPage
             ? serverPage.hasMore && serverPage.storageRows > 0
             : data.length === limit;
           nextOffset += serverPage?.storageRows ?? limit;
+          // Stopping early says nothing about the end of the list.
+          if (cutShort && !hasMoreData) {
+            hasMoreData = true;
+            break;
+          }
         }
         // Still nothing to show and not at the end: the list is not known to be empty.
         if (!data.length && hasMoreData && !append)
@@ -216,12 +237,22 @@ export function useConversations(
           return dateB.getTime() - dateA.getTime();
         });
 
+        const keepShown = cutShort && !append && listRef.current.conversations.length > 0;
+        if (keepShown) {
+          nextOffset = Math.max(listRef.current.offset, nextOffset);
+          hasMoreData = listRef.current.hasMore;
+        }
         setHasMore(hasMoreData);
         setOffset(nextOffset);
 
         // Use functional update to avoid conversations in dependency array
         setConversations((prev) => {
-          const newConversations = append ? [...prev, ...sorted] : sorted;
+          const known = new Set(prev.map((row) => row.id));
+          const newConversations = append
+            ? [...prev, ...sorted.filter((row) => !known.has(row.id))]
+            : keepShown
+            ? mergeCutShortPage(prev, sorted)
+            : sorted;
           // Save to cache
           setToCache(key, newConversations, nextOffset, hasMoreData);
           return newConversations;

@@ -202,7 +202,7 @@ export interface GetConversationsParams {
    * How far the server moved through stored rows, and whether more follow. It skips
    * hidden rows, so the number of conversations returned says neither.
    */
-  onPage?: (page: { storageRows: number; hasMore: boolean }) => void;
+  onPage?: (page: { storageRows: number; hasMore: boolean; truncated: boolean }) => void;
 }
 
 /** Flags owned by Omi's flag store for this account; unlisted keys keep reading PostHog. */
@@ -233,6 +233,11 @@ export async function retryAttentionItem(
 
 export async function getClientFlags(): Promise<ClientFlagsResponse> {
   return fetchWithAuth<ClientFlagsResponse>('/v1/flags?surface=web-app');
+}
+
+/** The server ran out of time and sent only the start of the page. */
+function isTruncated(response: Response): boolean {
+  return response.headers.get('X-Omi-List-Truncated')?.toLowerCase() === 'true';
 }
 
 export async function getConversations(
@@ -278,8 +283,13 @@ export async function getConversations(
   );
   const storageRows = response.headers.get('X-Omi-Conversation-Page-Size');
   const hasMore = response.headers.get('X-Omi-Has-More');
-  if (storageRows !== null && hasMore !== null)
-    onPage?.({ storageRows: Number(storageRows), hasMore: hasMore === 'true' });
+  const truncated = isTruncated(response);
+  if ((storageRows !== null && hasMore !== null) || truncated)
+    onPage?.({
+      storageRows: Number(storageRows ?? data.length),
+      hasMore: truncated || hasMore === 'true',
+      truncated,
+    });
   return data;
 }
 
@@ -671,7 +681,7 @@ export async function getMemoriesPage(
   return {
     memories: normalizeKnowledgeLedgerMemories(raw),
     nextCursor: response.headers.get('X-Omi-Memory-Next-Cursor'),
-    truncated: response.headers.get('X-Omi-List-Truncated')?.toLowerCase() === 'true',
+    truncated: isTruncated(response),
   };
 }
 
@@ -1762,52 +1772,14 @@ export async function generateAppDescriptionAndEmoji(
   }
 }
 
-/**
- * Get proactive notification scopes
- * Note: This endpoint may not exist in all API versions, returns empty array on 404
- */
+/** Get the notification scopes an app can ask for. */
 export async function getNotificationScopes(): Promise<NotificationScope[]> {
-  try {
-    const token = await getIdToken();
-    if (!token) return [];
-
-    const response = await fetch(`${API_BASE_URL}/v1/app/proactive-notification-scopes`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-App-Platform': 'web',
-      },
-    });
-
-    if (!response.ok) return [];
-    return response.json();
-  } catch {
-    return [];
-  }
+  return fetchWithAuth<NotificationScope[]>('/v1/app/proactive-notification-scopes');
 }
 
-/**
- * Get available payment plans
- * Note: This endpoint may not exist in all API versions, returns empty array on 404
- */
+/** Get available payment plans */
 export async function getPaymentPlans(): Promise<PaymentPlan[]> {
-  try {
-    const token = await getIdToken();
-    if (!token) return [];
-
-    const response = await fetch(`${API_BASE_URL}/v1/app/plans`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-App-Platform': 'web',
-      },
-    });
-
-    if (!response.ok) return [];
-    return response.json();
-  } catch {
-    return [];
-  }
+  return fetchWithAuth<PaymentPlan[]>('/v1/app/plans');
 }
 
 // ============================================================================
@@ -2855,20 +2827,12 @@ export async function getConversationAudioUrls(
   signal?: AbortSignal,
   onOriginals?: (ids: string[]) => void,
 ): Promise<PlaybackFile[]> {
-  try {
-    const response = await fetchWithAuth<AudioUrlsResponse>(
-      `/v1/sync/audio/${conversationId}/urls`,
-      { signal },
-    );
-    if (!signal?.aborted) onOriginals?.(response.original_file_ids ?? []);
-    return playbackFiles(response);
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      return []; // Silently return empty for aborted requests
-    }
-    console.error('Error fetching audio URLs:', error);
-    return [];
-  }
+  const response = await fetchWithAuth<AudioUrlsResponse>(
+    `/v1/sync/audio/${conversationId}/urls`,
+    { signal },
+  );
+  if (!signal?.aborted) onOriginals?.(response.original_file_ids ?? []);
+  return playbackFiles(response);
 }
 
 /**
@@ -2983,12 +2947,8 @@ function mapFolderResponse(folder: Folder): Folder {
  * Get all folders for the current user
  */
 export async function getFolders(): Promise<Folder[]> {
-  try {
-    const folders = await fetchWithAuth<Folder[]>('/v1/folders');
-    return folders.map(mapFolderResponse);
-  } catch {
-    return [];
-  }
+  const folders = await fetchWithAuth<Folder[]>('/v1/folders');
+  return folders.map(mapFolderResponse);
 }
 
 /**
