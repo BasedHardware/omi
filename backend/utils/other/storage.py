@@ -2975,7 +2975,7 @@ def delete_unlinked_upload_archives(
                 belongs_to_upload = blob.name in paths or metadata.get('sync_job_id') == sync_job_id
                 if linked is False and belongs_to_upload:
                     unlinked.append(blob)
-                else:
+                elif belongs_to_upload or metadata.get('reason') != 'before_account_created':  # Kept without a job.
                     unresolved |= not paths or belongs_to_upload
         return unlinked, unresolved
 
