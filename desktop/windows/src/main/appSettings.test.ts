@@ -163,7 +163,6 @@ describe('appSettings', () => {
       meeting: { mode: 'ask', endGraceMinutes: 2, perApp: {}, firstRunToastShown: false },
       lastShownChangelogVersion: null,
       betaUpdatesEnabled: false,
-      aiProfileEnabled: true,
       focusEnabled: true,
       focusNotificationsEnabled: true,
       focusCooldownMinutes: 10,
@@ -232,10 +231,6 @@ describe('appSettings', () => {
     expect(sanitizeAppSettings({ glowOverlayEnabled: 'yes' } as never).glowOverlayEnabled).toBe(
       false
     )
-    // The AI user profile is opt-OUT now that Focus consumes it: on unless the
-    // user explicitly turns it off.
-    expect(sanitizeAppSettings({ aiProfileEnabled: false }).aiProfileEnabled).toBe(false)
-    expect(sanitizeAppSettings({ aiProfileEnabled: 'yes' } as never).aiProfileEnabled).toBe(true)
     // Focus master flags are opt-OUT; cooldown and excluded-apps sanitize.
     expect(sanitizeAppSettings({ focusEnabled: false }).focusEnabled).toBe(false)
     expect(

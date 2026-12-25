@@ -27,9 +27,6 @@ function normalizeFontScale(p: Preferences): void {
 }
 
 export type Preferences = {
-  captionIntervalMs: number
-  showRecordingBadge: boolean
-  reduceMotion: boolean
   // Set during the startup wizard.
   displayName?: string
   language: string
@@ -144,9 +141,6 @@ export type Preferences = {
 }
 
 const defaults: Preferences = {
-  captionIntervalMs: 2000,
-  showRecordingBadge: true,
-  reduceMotion: false,
   language: DEFAULT_LANGUAGE,
   // Infinite by default: one ongoing conversation that persists across launches
   // and is accessible from the beginning (the Home thread windows it in as you
