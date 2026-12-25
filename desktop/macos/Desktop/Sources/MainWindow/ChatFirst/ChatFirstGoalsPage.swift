@@ -26,6 +26,14 @@ struct ChatFirstGoalsPage: View {
     return detail.goal.goalId == goalsStore.primaryFocusedGoal?.goalId ? detail : nil
   }
 
+  private var wantedGoalID: String? { pendingGoalID ?? goalsStore.primaryFocusedGoal?.goalId }
+
+  /// Why the goal this page is meant to show is not on screen.
+  private var missingDetailError: String? {
+    guard displayedDetail == nil, let wantedGoalID else { return nil }
+    return goalsStore.detailErrors[wantedGoalID]
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       header
@@ -41,10 +49,12 @@ struct ChatFirstGoalsPage: View {
             goalContent
           }
         default:
-          if !ChatFirstGoalPresentationPolicy.shouldShowGoalContent(
-            activeGoalCount: goalsStore.activeGoals.count,
-            displayedGoalID: displayedDetail?.goal.goalId
-          ) {
+          if missingDetailError == nil,
+            !ChatFirstGoalPresentationPolicy.shouldShowGoalContent(
+              activeGoalCount: goalsStore.activeGoals.count,
+              displayedGoalID: displayedDetail?.goal.goalId
+            )
+          {
             emptyState
           } else {
             goalContent
@@ -101,7 +111,15 @@ struct ChatFirstGoalsPage: View {
             onVisible: acknowledgeVisibleGoal
           )
           .id(detail.goal.goalId)
-        } else if goalsStore.primaryFocusedGoal != nil || pendingGoalID != nil {
+        } else if let missingDetailError {
+          GlassErrorState(
+            title: "Couldn’t Show This Goal",
+            message: missingDetailError,
+            placement: .scrolling,
+            retryAccessibilityIdentifier: "chat-first-goal-detail-retry",
+            retry: { Task { await loadDetailForCurrentFocus() } }
+          )
+        } else if wantedGoalID != nil {
           GlassLoadingState(label: "Loading goal…", placement: .scrolling)
         }
 
@@ -163,9 +181,8 @@ struct ChatFirstGoalsPage: View {
   }
 
   private func loadDetailForCurrentFocus() async {
-    let goalID = pendingGoalID ?? goalsStore.primaryFocusedGoal?.goalId
-    guard let goalID else { return }
-    _ = await goalsStore.loadDetail(goalID: goalID)
+    guard let wantedGoalID else { return }
+    await goalsStore.loadDetail(goalID: wantedGoalID)
   }
 
   private func acknowledgeVisibleGoal(_ goalID: String) {
@@ -203,7 +220,8 @@ struct ChatFirstGoalsPage: View {
       setFocus: { [goalsStore] in
         guard let goalID = goalsStore.otherActiveGoals.first?.goalId else { return false }
         guard await goalsStore.setAsFocus(goalID: goalID) else { return false }
-        return await goalsStore.loadDetail(goalID: goalID) != nil
+        guard case .loaded = await goalsStore.loadDetail(goalID: goalID) else { return false }
+        return true
       },
       openRelatedTasks: { [navigation, goalsStore] in
         guard let goalID = goalsStore.selectedGoalDetail?.goal.goalId else { return false }

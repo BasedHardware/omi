@@ -536,14 +536,21 @@ struct GoalLinkView: View {
       defer { isOpening = false }
       // Validate through the root-owned canonical projection. The actual
       // destination remains a typed shell focus, never a display-string URL.
-      let detail = await goalsStore.loadDetail(goalID: goalID)
+      let load = await goalsStore.loadDetail(goalID: goalID)
       guard navigation.isCurrentGoalLinkResolution(resolutionGeneration) else { return }
-      guard detail != nil else {
-        let isGone = goalsStore.detailIsGone
-        isUnavailable = isGone
-        if !isGone { ChatFirstConversationLinkPolicy.showRetryNotice("goal") }
+      switch load {
+      case .loaded:
+        break
+      case .gone:
+        isUnavailable = true
         AnalyticsManager.shared.chatFirst(
-          .richBlock(kind: .goalLink, outcome: isGone ? .stalePlaceholder : .rejected, action: .open)
+          .richBlock(kind: .goalLink, outcome: .stalePlaceholder, action: .open)
+        )
+        return
+      case .failed:
+        ChatFirstConversationLinkPolicy.showRetryNotice("goal")
+        AnalyticsManager.shared.chatFirst(
+          .richBlock(kind: .goalLink, outcome: .rejected, action: .open)
         )
         return
       }
