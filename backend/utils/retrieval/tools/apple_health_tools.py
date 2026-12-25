@@ -40,6 +40,18 @@ def _health_period_context(integration: Dict[str, Any], clock: DisplayClock, per
     return "\n".join(lines)
 
 
+def _recorded(section: Any, total_key: str) -> Dict[str, Any]:
+    """The section, or empty when its total is zero.
+
+    The phone sends zero both when nothing was recorded and when Apple Health does not let Omi read it, and
+    Apple does not say which. "0.0 hours of sleep" would state a fact nobody measured.
+    """
+    return section if isinstance(section, dict) and section.get(total_key) else {}
+
+
+NOT_RECORDED = "Either nothing was recorded or Omi may not read it in Apple Health; this does not mean zero.\n"
+
+
 def _workout_timestamp(workout: Dict[str, Any]) -> float:
     """Return a sortable epoch value for HealthKit's millisecond startDate."""
     value = workout.get('startDate')
@@ -137,13 +149,13 @@ def get_apple_health_steps_tool(
 
     try:
         health_data: Dict[str, Any] = integration.get('health_data', {})
-        steps_data: Dict[str, Any] = health_data.get('steps', {})
+        steps_data = _recorded(health_data.get('steps'), 'total')
         period_days = steps_data.get('period_days', health_data.get('period_days', 7))
         daily_steps: List[Dict[str, Any]] = steps_data.get('daily', [])
         context = _health_period_context(integration, clock, period_days)
 
         if not steps_data:
-            return "No step data found. Make sure Apple Health is synced from your iPhone.\n" + context
+            return "No step data found. Make sure Apple Health is synced from your iPhone.\n" + NOT_RECORDED + context
 
         total_steps = steps_data.get('total', 0)
         avg_per_day = steps_data.get('average_per_day', 0)
@@ -198,11 +210,11 @@ def get_apple_health_sleep_tool(
 
     try:
         health_data: Dict[str, Any] = integration.get('health_data', {})
-        sleep_data: Dict[str, Any] = health_data.get('sleep', {})
+        sleep_data = _recorded(health_data.get('sleep'), 'total_sleep_hours')
         context = _health_period_context(integration, clock, health_data.get('period_days', 7))
 
         if not sleep_data:
-            return "No sleep data found. Make sure Apple Health is synced from your iPhone.\n" + context
+            return "No sleep data found. Make sure Apple Health is synced from your iPhone.\n" + NOT_RECORDED + context
 
         total_sleep_hours = sleep_data.get('total_sleep_hours', 0)
         daily_sleep: List[Dict[str, Any]] = sleep_data.get('daily', [])
@@ -410,7 +422,7 @@ def get_apple_health_summary_tool(
         result = f"Apple Health Summary\n{context}\n\n"
 
         # Steps with daily breakdown
-        steps: Dict[str, Any] = health_data.get('steps', {})
+        steps = _recorded(health_data.get('steps'), 'total')
         if steps:
             result += f"STEPS\n"
             result += f"  Total: {steps.get('total', 0):,}\n"
@@ -424,7 +436,7 @@ def get_apple_health_summary_tool(
             result += "\n"
 
         # Active Energy with daily breakdown
-        active_energy: Dict[str, Any] = health_data.get('active_energy', {})
+        active_energy = _recorded(health_data.get('active_energy'), 'total')
         if active_energy:
             total_cal = active_energy.get('total', 0)
             avg_cal = active_energy.get('average_per_day', 0)
@@ -440,7 +452,7 @@ def get_apple_health_summary_tool(
             result += "\n"
 
         # Sleep with daily breakdown
-        sleep: Dict[str, Any] = health_data.get('sleep', {})
+        sleep = _recorded(health_data.get('sleep'), 'total_sleep_hours')
         if sleep:
             result += f"SLEEP\n"
             result += f"  Total Hours: {sleep.get('total_sleep_hours', 0):.1f}\n"
@@ -476,6 +488,12 @@ def get_apple_health_summary_tool(
                 types[t] = types.get(t, 0) + 1
             for t, count in types.items():
                 result += f"  - {t}: {count}\n"
+
+        missing = [
+            name for name, data in (('steps', steps), ('active energy', active_energy), ('sleep', sleep)) if not data
+        ]
+        if missing:
+            result += f"\nNO DATA: {', '.join(missing)}. {NOT_RECORDED}"
 
         return result.strip()
 
