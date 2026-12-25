@@ -4,7 +4,7 @@ Tools for accessing Google Calendar events.
 
 import asyncio
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 from urllib.parse import quote
 
@@ -13,6 +13,7 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 from langchain_core.runnables import RunnableConfig
 
 from utils.model_text import (
+    DisplayClock,
     UNTRUSTED_LEGEND,
     count_header,
     format_date,
@@ -50,7 +51,7 @@ from utils.retrieval.tools.google_utils import refresh_google_token
 from utils.log_sanitizer import sanitize, sanitize_pii, sanitize_provider_error
 import logging
 
-from utils.retrieval.tools.calendar_render import render_calendar_event
+from utils.retrieval.tools.calendar_render import all_day_date, render_calendar_event
 from utils.retrieval.tools import device_calendar_events
 from utils.retrieval.google_calendar_selection import event_path, event_reference, read_ids
 from utils.retrieval import google_calendar_catalog_cache
@@ -1158,6 +1159,44 @@ async def create_calendar_event_tool(
         return "An unexpected error occurred while creating the calendar event. Please try again later."
 
 
+def _event_edge(event: Dict[str, Any], edge: str, clock: DisplayClock) -> Optional[datetime]:
+    value = event.get(edge) or {}
+    day = all_day_date(value.get('date'), clock) if 'dateTime' not in value else None
+    return datetime.combine(day[0], time.min, tzinfo=clock.tz) if day else coerce_utc_datetime(value.get('dateTime'))
+
+
+def _events_to_delete(
+    events: List[Dict[str, Any]],
+    event_title: Optional[str],
+    time_min: Optional[datetime],
+    time_max: Optional[datetime],
+    clock: DisplayClock,
+) -> Tuple[List[Dict[str, Any]], str]:
+    """The events to delete, and a note listing the ones left alone.
+
+    Google returns every event that overlaps the range, so clearing one hour would also
+    match a two-week entry. Without a title, only events wholly inside the range go.
+    """
+    if event_title:
+        return [e for e in events if event_title.lower() in e.get('summary', '').lower()], ""
+    inside: List[Dict[str, Any]] = []
+    kept: List[Dict[str, Any]] = []
+    # A day is often asked for as 00:00 to 23:59; its last event and an all-day entry end at midnight.
+    last_end = time_max + timedelta(minutes=1) if time_max else None
+    for event in events:
+        start, end = _event_edge(event, 'start', clock), _event_edge(event, 'end', clock)
+        whole = time_min and last_end and start and end and time_min <= start and end <= last_end
+        (inside if whole else kept).append(event)
+    if not kept:
+        return inside, ""
+    note = (
+        "Not deleted, because these events reach outside that range. Ask the user first, then delete by event ID:\n\n"
+    )
+    for i, event in enumerate(kept, 1):
+        note += f"{render_calendar_event(event, i, clock).rstrip()}\n   Event ID: {event.get('id')}\n\n"
+    return inside, note + UNTRUSTED_LEGEND
+
+
 @tool
 async def delete_calendar_event_tool(
     event_title: Optional[str] = None,
@@ -1179,7 +1218,8 @@ async def delete_calendar_event_tool(
     You can delete events by:
     1. Event ID (if you have it from a previous search)
     2. Event title and date range (searches for matching events and deletes them)
-    3. Date range only (deletes all events in that range - use carefully)
+    3. Date range only (deletes the events that start and end in that range; the ones that only overlap it are
+       listed, so ask the user about them)
 
     Date/time formatting:
     - Dates should be in ISO format with timezone: YYYY-MM-DDTHH:MM:SS+HH:MM
@@ -1298,12 +1338,11 @@ async def delete_calendar_event_tool(
                 title_info = f" matching '{event_title}'" if event_title else ""
                 return f"No calendar events found{title_info}{date_info}."
 
-            # Filter events by title if provided
-            matching_events: List[Dict[str, Any]] = events
-            if event_title:
-                matching_events = [e for e in events if event_title.lower() in e.get('summary', '').lower()]
+            matching_events, kept_note = _events_to_delete(events, event_title, time_min, time_max, clock)
 
             if not matching_events:
+                if kept_note:
+                    return kept_note
                 date_info = ""
                 if time_min and time_max:
                     date_info = f" between {format_instant(time_min, clock)} and {format_instant(time_max, clock)}"
@@ -1331,7 +1370,7 @@ async def delete_calendar_event_tool(
                     logger.error("Failed to delete calendar event: %s", sanitize_provider_error(e))
                     mutation_result.failed.append((event_title_found, "could not delete this event"))
 
-            return format_deleted_calendar_events(mutation_result)
+            return f"{format_deleted_calendar_events(mutation_result)}\n\n{kept_note}".strip()
 
         except GoogleAPIError as e:
             _log_failure("Google API error searching events to delete", e)
@@ -1361,11 +1400,11 @@ async def delete_calendar_event_tool(
                         if not events:
                             return f"No calendar events found matching '{event_title}'{date_info_retry}."
 
-                        matching_events = events
-                        if event_title:
-                            matching_events = [e for e in events if event_title.lower() in e.get('summary', '').lower()]
+                        matching_events, kept_note = _events_to_delete(events, event_title, time_min, time_max, clock)
 
                         if not matching_events:
+                            if kept_note:
+                                return kept_note
                             return f"No calendar events found matching '{event_title}'{date_info_retry}."
 
                         mutation_result = CalendarMutationResult()
@@ -1383,7 +1422,7 @@ async def delete_calendar_event_tool(
                                     )
                                     mutation_result.failed.append((event_title_found, "could not delete this event"))
 
-                        return format_deleted_calendar_events(mutation_result)
+                        return f"{format_deleted_calendar_events(mutation_result)}\n\n{kept_note}".strip()
                     except Exception as retry_error:
                         _log_failure("Error after token refresh deleting events", retry_error)
                         return "Error deleting calendar events. Please try again."
