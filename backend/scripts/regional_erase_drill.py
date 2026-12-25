@@ -248,12 +248,12 @@ class Ops:
         delete_privacy_conversation_audio(uid, cid)
 
     def erase_account(self, uid: str) -> None:
-        from database.legal_holds import destructive_operation_gate
+        from database.legal_holds import assert_account_deletion_permitted, destructive_operation_gate
         from utils.batch_pipeline.record_wal_erasure import purge_record_wal_owner
         from utils.other.storage import delete_all_user_storage_objects
 
         with destructive_operation_gate(uid, kind='account_deletion'):
-            delete_all_user_storage_objects(uid)
+            delete_all_user_storage_objects(uid, before_page=lambda: assert_account_deletion_permitted(uid))
             purge_record_wal_owner(uid)
 
     def is_hold_refusal(self, error: BaseException) -> bool:

@@ -43,6 +43,8 @@ FIELD_SITES = {
     # A user's Retry clears a recording's failure once its words are saved and no live audio is owed.
     'utils/conversations/recording_retry.py': [
         ('_changes', 'finalization_status', "'completed'", ('finalization_status', 'summary_retryable')),
+        # A copy that asks what the recording would owe once closed. Nothing is stored.
+        ('_owes_audio', 'record_audio_closed', 'True', ('record_audio_closed',)),
     ],
     # Redis End receipt outcomes are independent of conversation and job status.
     'utils/conversations/end_checkpoint_receipt.py': [

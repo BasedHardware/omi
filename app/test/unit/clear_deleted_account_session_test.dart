@@ -64,6 +64,17 @@ void main() {
     expect(order, ['siri-pending', 'firebase']);
   });
 
+  test('an Apple sign-in that does not finish leaves nobody saved as signed in', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'user-1', 'authToken': 'old-token', 'email': 'user-1@example.test'});
+    await SharedPreferencesUtil.init();
+    final service = AuthService.forTesting(tokenGateway: _DeletionGateway(Completer<RefreshedAuthToken?>()));
+    // The test host has no Apple sheet, so the credential request throws, as a cancel does.
+    await expectLater(service.signInWithAppleMobile(), throwsA(anything));
+    expect(SharedPreferencesUtil().uid, isEmpty);
+    expect(SharedPreferencesUtil().email, isEmpty);
+    expect(SharedPreferencesUtil().authToken, isEmpty);
+  });
+
   for (final preparation in ['throws', 'hangs']) {
     for (final path in ['manual', 'switch', 'expiry', 'delete-account']) {
       test('$path Firebase sign-out and cleanup finish when Siri preparation $preparation', () async {
