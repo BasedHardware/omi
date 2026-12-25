@@ -32,7 +32,10 @@ const reopenSummarySQL = `UPDATE sessions s SET
 	summary_at=CASE WHEN o.capped THEN s.summary_at END
 FROM (SELECT COALESCE(summary_attempts,0) AS made,summary_at IS NOT NULL AND COALESCE(summary_attempts,0)>=$4 AS capped
 	FROM sessions WHERE uid=$1 AND session_id=$2) o
-WHERE s.uid=$1 AND s.session_id=$2 AND (s.summary_at IS NOT NULL OR s.summary_disposition='reopened')`
+WHERE s.uid=$1 AND s.session_id=$2 AND (s.summary_at IS NOT NULL OR s.summary_disposition='reopened')
+ AND (s.kind<>'native_record' OR EXISTS (SELECT FROM session_chunks c
+ WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.result_revision>$6 AND ` + transcribed + `
+ AND c.result->'words'->0 IS NOT NULL))`
 
 const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL AND s.summary_at IS NULL
  AND (s.summary_retry_at IS NULL OR s.summary_retry_at <= $2)
@@ -47,10 +50,10 @@ const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL 
 // days old, so the retry time carries the quiet period and moves with every flush.
 func reopenSummary(ctx context.Context, tx pgx.Tx, row session.Session, chunks []rules.Captured[session.Chunk], now time.Time) error {
 	late := func(c rules.Captured[session.Chunk]) bool { return c.Value.ResultRevision > row.Flushed }
-	if row.Kind != session.ExternalUpload || !slices.ContainsFunc(chunks, late) {
+	if (row.Kind != session.ExternalUpload && row.Kind != session.NativeRecord) || !slices.ContainsFunc(chunks, late) {
 		return nil
 	}
-	_, err := tx.Exec(ctx, reopenSummarySQL, row.UID, row.ID, now.Add(rules.SummaryIdle), lateSummaryLimit, lateSummaryGap)
+	_, err := tx.Exec(ctx, reopenSummarySQL, row.UID, row.ID, now.Add(rules.SummaryIdle), lateSummaryLimit, lateSummaryGap, row.Flushed)
 	return err
 }
 
