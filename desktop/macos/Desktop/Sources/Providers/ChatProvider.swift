@@ -4630,7 +4630,9 @@ class ChatProvider: ObservableObject {
         let aiMessages = messages.filter { $0.sender == .ai && !$0.isStreaming }
         if let lastAI = aiMessages.last, let ctx = lastAI.notificationContext {
           notificationContext = ctx
-          if effectiveImageData == nil, let screenshotData = lastAI.notificationScreenshot {
+          if effectiveImageData == nil, ChatToolExecutor.isChatScreenshotSharingEnabled,
+            let screenshotData = lastAI.notificationScreenshot
+          {
             effectiveImageData = screenshotData
           }
         }
@@ -4647,7 +4649,10 @@ class ChatProvider: ObservableObject {
           turnOwner: turnOwner,
           onboardingActive: !UserDefaults.standard.bool(forKey: DefaultsKey.hasCompletedOnboarding),
           hasAttachments: hasAttachments
-        )
+        ),
+        // With "Screen Sharing in Chat" off nothing about the screen rides along with an ordinary
+        // question. A question about the screen still gets the reason, so the answer is honest.
+        screenContextReason.isExplicitScreenRequest || ChatToolExecutor.isChatScreenshotSharingEnabled
       {
         let screenRecordingGranted = CGPreflightScreenCaptureAccess()
         if !screenRecordingGranted && !screenContextReason.isExplicitScreenRequest {

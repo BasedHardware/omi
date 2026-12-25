@@ -177,6 +177,7 @@ final class LocalEmbeddingFoundationTests: XCTestCase {
         XCTAssertEqual(topK, 20)
         return [(2, 0.3), (1, 0.75)]
       },
+      textSearch: { _, _, _, _, _ in [] },
       screenshot: { id in
         XCTAssertEqual(id, 1, "legacy 0.3 threshold must filter before loading a screenshot")
         return Screenshot(
@@ -190,6 +191,32 @@ final class LocalEmbeddingFoundationTests: XCTestCase {
     XCTAssertTrue(result.contains("Editor - Plan (screenshot_id: 1, similarity: 0.75)"))
     XCTAssertTrue(result.contains("Content: budget review"))
     XCTAssertFalse(result.contains("hybrid"))
+  }
+
+  /// New captures get no vector, so their words have to find them even when older frames match by
+  /// vector. A frame found both ways is listed once.
+  func testChatSemanticSearchFindsNewFramesByWordsBesideStoredVectors() async throws {
+    let runtime = LocalEmbeddingRuntime(
+      engines: [],
+      killSwitches: LocalEmbeddingKillSwitches(isDisabled: true, forcedEngineRaw: nil), record: { _, _ in })
+    @Sendable func frame(_ id: Int64) -> Screenshot {
+      Screenshot(
+        id: id, timestamp: Date(timeIntervalSince1970: 1_789_000_000 + Double(id)), appName: "Editor",
+        windowTitle: "Frame \(id)", ocrText: "budget")
+    }
+    let dependencies = ChatToolExecutor.SemanticSearchDependencies(
+      runtime: runtime,
+      policy: ScreenEmbeddingPolicy(
+        plan: .operator, status: .active, localRoute: .disabled, killSwitches: runtime.killSwitches),
+      legacySearch: { _, _, _, _, _ in [(1, 0.75), (9, 0.6)] },
+      textSearch: { _, _, _, _, _ in [frame(9)] },
+      screenshot: { frame($0) })
+    let result = await ChatToolExecutor.executeSemanticSearch(
+      ["query": "budget"], runID: nil, attemptID: nil, expectedOwnerID: nil, dependencies: dependencies)
+    XCTAssertTrue(result.hasPrefix("Found 2 screenshot(s)"), result)
+    let newFrame = try XCTUnwrap(result.range(of: "screenshot_id: 9, match: text"))
+    let oldFrame = try XCTUnwrap(result.range(of: "screenshot_id: 1, similarity: 0.75"))
+    XCTAssertLessThan(newFrame.lowerBound, oldFrame.lowerBound)
   }
 
   func testChatSemanticSearchFailureReturnsErrorPrefixedResult() async {

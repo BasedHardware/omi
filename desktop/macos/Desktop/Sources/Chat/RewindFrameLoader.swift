@@ -90,12 +90,19 @@ final class RewindFrameLoader {
   /// and the frame is published only if the owner hasn't switched meanwhile.
   /// Capture and encode are injectable so hermetic tests can arm the
   /// boundary without a window server.
+  /// Nothing is captured while screen sharing is off or an excluded app is in front, and the
+  /// frame held from an earlier summon is dropped.
   @MainActor
   func recordSummonBoundary(
+    sharingBlock: @Sendable () -> ScreenSharingBlock? = { ScreenSharingGate.currentBlock() },
     granted: @escaping @Sendable () -> Bool = { CGPreflightScreenCaptureAccess() },
     capture: @escaping @Sendable () -> CGImage? = { ScreenCaptureManager.captureScreenImage() },
     encode: @escaping @Sendable (CGImage) -> Data? = { ScreenCaptureManager.jpegData(from: $0, quality: 0.7) }
   ) {
+    guard sharingBlock() == nil else {
+      summonBoundary = nil
+      return
+    }
     guard granted() else { return }
     let outgoingAppName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
     let capturedAt = Date()
@@ -130,7 +137,10 @@ final class RewindFrameLoader {
   /// sides of the comparison, and its boundary is as valid as anyone's.
   @MainActor
   func currentSummonBoundary() -> LoadedRewindFrame? {
-    guard summonBoundaryOwnerID == RuntimeOwnerIdentity.currentOwnerId() else { return nil }
+    guard summonBoundaryOwnerID == RuntimeOwnerIdentity.currentOwnerId(),
+      let summonBoundary,
+      !environment.excludedApps().contains(summonBoundary.appName)
+    else { return nil }
     return summonBoundary
   }
 

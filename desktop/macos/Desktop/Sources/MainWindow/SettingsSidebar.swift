@@ -66,7 +66,7 @@ struct SettingsSearchItem: Identifiable {
       keywords: ["frames", "storage", "disk", "space", "gb"], section: .rewind,
       icon: "clock.arrow.circlepath", settingId: "rewind.storage"),
     SettingsSearchItem(
-      name: "Excluded Apps", subtitle: "Screen capture is paused when these apps are active",
+      name: "Excluded Apps", subtitle: "Omi takes no pictures while one of these apps is in front",
       keywords: ["exclude", "ignore", "block apps", "blocklist", "reset to defaults"],
       section: .rewind, icon: "clock.arrow.circlepath", settingId: "rewind.excludedapps"),
     SettingsSearchItem(
@@ -78,7 +78,7 @@ struct SettingsSearchItem: Identifiable {
       keywords: ["retention", "storage", "delete old", "keep data"], section: .rewind,
       icon: "clock.arrow.circlepath", settingId: "rewind.retention"),
     SettingsSearchItem(
-      name: "Meeting Screenshots", subtitle: "Add screenshots of what was on screen to meeting notes",
+      name: "Meeting Screenshots", subtitle: "Send screenshots from meetings to pick the best for your notes",
       keywords: ["meeting", "screenshots", "notes", "banner", "photos"], section: .rewind,
       icon: "photo.on.rectangle.angled", settingId: "rewind.meetingnotescreenshots"),
 
@@ -303,7 +303,7 @@ struct SettingsSearchItem: Identifiable {
       icon: "sparkles", settingId: "floatingbar.typedvoiceanswers"),
     SettingsSearchItem(
       name: "Screen Sharing in Chat",
-      subtitle: "Let Ask Omi capture your screen when you ask about it",
+      subtitle: "Let chat, voice and dictation use your screen",
       keywords: ["screenshot", "screen", "capture", "share screen", "vision", "see my screen"],
       section: .floatingBar, icon: "camera.viewfinder", settingId: "floatingbar.screenshare"),
     SettingsSearchItem(

@@ -67,14 +67,14 @@ actor RewindIndexer {
 
   /// Both capture variants use this boundary after storing OCR. The caller schedules
   /// it off the capture path; no plan fetch or engine asset request blocks capture.
+  /// Vectors are made on this Mac only: screen text is never sent out to be embedded.
   nonisolated static func indexScreenshotEmbeddings(
-    id: Int64, timestamp: Date, ocrText: String, appName: String, windowTitle: String?,
+    id: Int64, ocrText: String, appName: String, windowTitle: String?,
     ownerSnapshot: RewindCaptureOwnerSnapshot,
     runtime: LocalEmbeddingRuntime = .makeDefault(),
     policy: @Sendable (LocalEmbeddingRuntime.Selection, LocalEmbeddingKillSwitches) -> ScreenEmbeddingPolicy = {
       ScreenEmbeddingPolicy.cached(localRoute: $0, killSwitches: $1)
     },
-    cloud: OCREmbeddingService = .shared,
     localIndexer: LocalEmbeddingIndexer = .shared,
     record: @Sendable (ScreenEmbeddingPolicy) -> Void = { $0.recordRoute() }
   ) async {
@@ -83,11 +83,6 @@ actor RewindIndexer {
     guard ownerSnapshot.isCurrent(), !Task.isCancelled else { return }
     let decision = policy(selection, runtime.killSwitches)
     record(decision)
-    if decision.shouldEmbedWithGemini {
-      await cloud.embedScreenshot(
-        id: id, timestamp: timestamp, ocrText: ocrText, appName: appName,
-        windowTitle: windowTitle, ownerSnapshot: ownerSnapshot)
-    }
     if decision.shouldIndexLocally, case .engine(let engine) = selection {
       await localIndexer.indexScreenshot(
         id: id, ocrText: ocrText, appName: appName, windowTitle: windowTitle,
@@ -157,10 +152,7 @@ actor RewindIndexer {
     // Set up power monitor to backfill OCR when AC reconnects
     setupPowerMonitorCallback()
 
-    // Kick off OCR embedding backfill in background
-    Task(priority: .background) {
-      await OCREmbeddingService.shared.backfillIfNeeded()
-    }
+    // Kick off on-device embedding backfill in background
     Task(priority: .background) {
       await LocalEmbeddingIndexer.shared.backfillIfNeeded()
     }
@@ -372,7 +364,7 @@ actor RewindIndexer {
       if let ocrText = ocrText, !ocrText.isEmpty, let id = inserted.id {
         Task(priority: .utility) {
           await Self.indexScreenshotEmbeddings(
-            id: id, timestamp: frame.captureTime, ocrText: ocrText, appName: frame.appName,
+            id: id, ocrText: ocrText, appName: frame.appName,
             windowTitle: frame.windowTitle,
             ownerSnapshot: snapshot.ownerSnapshot)
         }
@@ -494,7 +486,7 @@ actor RewindIndexer {
       if let ocrText = ocrText, !ocrText.isEmpty, let id = inserted.id {
         Task(priority: .utility) {
           await Self.indexScreenshotEmbeddings(
-            id: id, timestamp: captureTime, ocrText: ocrText, appName: appName, windowTitle: windowTitle,
+            id: id, ocrText: ocrText, appName: appName, windowTitle: windowTitle,
             ownerSnapshot: snapshot.ownerSnapshot)
         }
       }

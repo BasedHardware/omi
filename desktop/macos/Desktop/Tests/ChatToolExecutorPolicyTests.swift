@@ -61,6 +61,32 @@ final class ChatToolExecutorPolicyTests: XCTestCase {
       .satisfied)
   }
 
+  func testScreenHistoryToolsFollowTheSwitch() {
+    for toolName in ["semantic_search", "search_screen_history", "get_work_context"] {
+      XCTAssertEqual(
+        ChatToolExecutor.physicalExecutionPrecondition(toolName: toolName, screenHistoryAllowed: true),
+        .satisfied, toolName)
+      guard
+        case .failed(let message) = ChatToolExecutor.physicalExecutionPrecondition(
+          toolName: toolName, screenHistoryAllowed: false)
+      else {
+        return XCTFail("\(toolName) reads the screen and must obey Screen Sharing in Chat")
+      }
+      XCTAssertTrue(message.contains("\"reason\":\"screenshot_sharing_disabled\""), message)
+    }
+    XCTAssertEqual(
+      ChatToolExecutor.physicalExecutionPrecondition(
+        toolName: "search_conversations", screenHistoryAllowed: false),
+      .satisfied)
+  }
+
+  func testDailyRecapStillWorksWithoutTheScreen() async {
+    let result = await ChatToolExecutor.execute(
+      ToolCall(name: "get_daily_recap", arguments: ["days_ago": 0], thoughtSignature: nil),
+      screenHistoryAllowed: false)
+    XCTAssertFalse(result.hasPrefix("EXECUTION_PRECONDITION_FAILED:"), "conversations and tasks still work")
+  }
+
   func testScreenshotToolsDeniedWhenSettingDisabled() {
     UserDefaults.standard.set(false, forKey: screenshotKey)
     for toolName in ["capture_screen", "get_screenshot"] {

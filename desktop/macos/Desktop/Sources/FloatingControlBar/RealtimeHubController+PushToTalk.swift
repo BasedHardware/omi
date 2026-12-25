@@ -692,11 +692,9 @@ extension RealtimeHubController {
     s.commitInputTurn()
     AnalyticsManager.shared.floatingBarQuerySent(
       messageLength: turnTranscript.count,
-      // A PTT turn does carry a screenshot whenever the pre-overlay capture produced usable
-      // pixels. Hard-coding false made every screen-grounded voice turn look screenshot-free.
-      // Only a Gemini session attaches the pre-overlay frame to the turn
-      // (`attachTurnScreenFrameIfNeeded`); elsewhere the image is not sent.
-      hasScreenshot: sessionProvider == .gemini && screenEvidence?.descriptor.canVerifyCurrentScreen == true,
+      // No picture is sent with a voice question. The model asks for one through the
+      // `screenshot` tool, which reports its own delivery.
+      hasScreenshot: false,
       source: .pttRealtime,
       attemptID: turnID.description
     )

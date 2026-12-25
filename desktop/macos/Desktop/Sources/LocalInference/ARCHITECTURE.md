@@ -15,9 +15,12 @@ Owner transitions invalidate receipts, including same-user reauthentication;
 late subscription replies cannot repopulate a replacement session's cache.
 Free, Plus, mobile-only Unlimited-v2, missing and unknown plans never authorize
 Gemini embeddings. Active Pro (`operator`), Architect (including legacy `pro`),
-and Neo (`unlimited`) before its server-reported desktop grandfather deadline
-retain Gemini upload plus local desktop retrieval. BYOK does not grant cloud
-screen-vector storage.
+and Neo (`unlimited`) before its server-reported desktop grandfather deadline may
+embed a search query with Gemini to search the vectors already stored on this Mac.
+
+**Screen text is never sent out to be embedded, on any plan.** There is no cloud
+document embedding, no backfill and no switch to bring them back. Capture makes
+on-device vectors only, and stored vectors are never uploaded.
 
 TODO(#21488 follow-up): replace the temporary plan derivation with the server's
 `cloud_screen_vectors` capability when the subscription wire supplies it. Main
@@ -32,45 +35,28 @@ and kill switches. Missing assets or a failed/slow engine use FTS-only without
 calling Gemini for plans lacking cloud vectors. A query failure after selection
 also remains FTS-only. Rewind UI and chat use `ScreenHistorySearchRoute`.
 
-Capture schedules local indexing after OCR without awaiting it. The Gemini queue,
-flush, every backfill batch, and the final single/batch HTTP dispatch recheck
-entitlement. A downgrade drops queued cloud projection work; OCR remains intact
-and local backfill can recover vectors. Backfill is AC-bounded. Local vectors live
-only in `local_embeddings`, keyed by source kind, source id and model id; they
-are never uploaded as Gemini vectors. Hybrid search fuses FTS and cosine via RRF.
+Capture schedules local indexing after OCR without awaiting it; local backfill is
+AC-bounded. Local vectors live only in `local_embeddings`, keyed by source kind,
+source id and model id. Hybrid search fuses FTS and cosine via RRF. On a paid plan
+without an on-device engine, search compares the query with the vectors stored
+before cloud embedding stopped; newer captures are found by keyword search.
 
-Every outbound single/batch embedding requires an explicit runtime owner
-snapshot. OCR pins it when queued, backfill/search before reads, and task
-backfill before loading rows. Authority is checked after auth and immediately
-before HTTP; owner transition or missing authorization cannot use the next
-account's token, regardless of a cached paid plan. Local writes retain owner
+Every outbound embedding (search queries and task titles) requires an explicit
+runtime owner snapshot, pinned before reads. Authority is checked after auth and
+immediately before HTTP; owner transition or missing authorization cannot use the
+next account's token, regardless of a cached paid plan. Local writes retain owner
 mutation commit leases.
 
-Both sync paths deliver vectorless OCR and retain durable optional-projection
-receipts. Legacy cursor delivery waits for completed five-minute buckets and
-skips empty captures; pending text advances its cursor independently of vectors.
-A `textSynced` row with a later Gemini vector is selected independently of that
-cursor, and becomes `fullySynced` only after vector delivery succeeds. Free/Plus
-strip stored cloud vectors while keeping text-first state for a later upgrade;
-they do not repeatedly upload those rows. Failed/revoked pushes never acknowledge
+Both sync paths deliver OCR text only and retain a durable receipt per row.
+Legacy cursor delivery waits for completed five-minute buckets and skips empty
+captures. A delivered row is `textSynced` (`fullySynced` marks rows older versions
+sent with a vector) and is never sent again. Failed/revoked pushes never acknowledge
 rows. Sync headers and acknowledgement commits bind the captured owner. The
 legacy cursor has owner-keyed persistence and monotonic saves under a session
 mutation lease. A missing owner key starts at zero; the unowned historical cursor
 is never adopted or claimed. Legacy pending rows may be re-delivered once in
 100-row batches rather than risk skipping another owner's history.
 Cloud screen rows remain readable by time/app even without vectors.
-
-Cloud embedding recovery is coalesced in `OCREmbeddingService` for both startup
-callers and every sync tick. Missing/expired grants, battery power, transport
-errors and interrupted runs retain a 60-second retry floor. Completion schedules
-a five-minute missing-vector probe so rows captured during a later unknown grant
-can recover, including Stable's legacy path with an old completed marker. The
-legacy rearm uses the existing missing-embedding index and an existence query;
-lossless retains its completed-bucket winner rearm. Progress commits after each
-batch. Attempted documents, including failed batches, share one process-launch
-budget (500 lossless / 5000 legacy); retries and owner resets cannot replenish
-it. Batch calls are at most 100 documents and stop on battery or revoked authority.
-No per-frame polling or recovery telemetry is added.
 
 ## Kill switches and capability signal
 

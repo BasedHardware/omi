@@ -7,10 +7,10 @@ extension ChatToolExecutor {
     var count = 0
   }
 
-  /// Vector search only sees frames whose OCR text has been embedded, and embeddings flush in
-  /// 60-second batches. A question about something read a moment ago ("the riddle on the first
-  /// page") therefore misses the frame that has it. This searches the exact-text FTS index, which
-  /// is written with the frame, newest first, so "seen seconds ago" is answerable.
+  /// Vector search only sees frames that have a vector. A question about something read a moment
+  /// ago ("the riddle on the first page") can miss the frame that has it. This searches the
+  /// exact-text FTS index, which is written with the frame, newest first, so "seen seconds ago"
+  /// is answerable.
   static func screenTextFallback(
     query: String, appFilter: String?, startDate: Date, endDate: Date, limit: Int
   ) async -> ScreenTextFallback {

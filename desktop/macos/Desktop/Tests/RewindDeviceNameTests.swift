@@ -76,7 +76,7 @@ final class RewindDeviceNameTests: XCTestCase {
     XCTAssertEqual(payload["appName"] as? String, "Safari")
     XCTAssertEqual(payload["windowTitle"] as? String, "GitHub")
     XCTAssertEqual(payload["ocrText"] as? String, "review thread")
-    XCTAssertEqual(payload["embedding"] as? [Double], [1.25, -2.5])
+    XCTAssertNil(payload["embedding"], "a stored vector of screen text never leaves this Mac")
   }
 
   func testSyncPayloadOmitsDeviceNameWhenUnknown() throws {

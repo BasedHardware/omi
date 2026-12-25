@@ -68,8 +68,7 @@ final class RewindCaptureExclusionGenerationTests: XCTestCase {
     }
   }
 
-  func testOwnerTransitionInvalidatesSameOwnerSessionAndRejectsDelayedEmbedding() async {
-    await OCREmbeddingService.shared.reset()
+  func testOwnerTransitionInvalidatesSameOwnerSession() async {
     guard let ownerSnapshot = RewindCaptureOwnerSnapshot.capture() else {
       XCTFail("expected an active Rewind owner")
       return
@@ -78,14 +77,6 @@ final class RewindCaptureExclusionGenerationTests: XCTestCase {
     RewindCaptureOwnerGeneration.beginTransition()
     XCTAssertFalse(ownerSnapshot.isCurrent())
     XCTAssertNil(RewindCaptureOwnerSnapshot.capture())
-    await OCREmbeddingService.shared.embedScreenshot(
-      id: 42,
-      ocrText: "stale owner OCR text that must never enter the next owner batch",
-      appName: "Example",
-      windowTitle: "Private",
-      ownerSnapshot: ownerSnapshot)
-    let pendingCount = await OCREmbeddingService.shared.pendingCount
-    XCTAssertEqual(pendingCount, 0)
     RewindCaptureOwnerGeneration.endTransition()
 
     guard let resumed = RewindCaptureOwnerSnapshot.capture() else {
@@ -94,7 +85,6 @@ final class RewindCaptureExclusionGenerationTests: XCTestCase {
     }
     XCTAssertNotEqual(ownerSnapshot.generation, resumed.generation)
     XCTAssertTrue(resumed.isCurrent())
-    await OCREmbeddingService.shared.reset()
   }
 
   /// #11572: launch / CI window where `auth_userId` is set but RewindDatabase

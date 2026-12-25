@@ -4,7 +4,15 @@ import CWebP
 class ScreenCaptureManager {
   /// Returns a CGImage for the requested display, or the display under the mouse cursor
   /// for legacy callers that do not have an explicit capture target.
+  ///
+  /// Every chat, voice, and dictation picture starts here, so this is where "Screen Sharing in
+  /// Chat" and Excluded Apps are enforced. Callers that need to explain the refusal ask
+  /// `ScreenSharingGate` themselves first.
   static func captureScreenImage(displayID requestedDisplayID: CGDirectDisplayID? = nil) -> CGImage? {
+    if let block = ScreenSharingGate.currentBlock() {
+      log("ScreenCaptureManager: capture skipped reason=\(block)")
+      return nil
+    }
     guard CGPreflightScreenCaptureAccess() else {
       log("ScreenCaptureManager: Screen recording permission not granted, skipping capture")
       return nil

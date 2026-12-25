@@ -109,6 +109,6 @@ final class ScreenCloudEntitlementService: @unchecked Sendable {
       plan: response?.subscription.plan, status: response?.subscription.status,
       localRoute: .none, killSwitches: .enabled,
       desktopGrandfatherUntil: response?.desktopGrandfatherUntil.map(Double.init), now: now()
-    ).shouldEmbedWithGemini
+    ).allowsCloudEmbeddings
   }
 }

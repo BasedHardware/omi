@@ -7,14 +7,13 @@ private struct ScreenActivityRowsPayload: @unchecked Sendable {
 
 struct ScreenActivitySyncCandidate: @unchecked Sendable {
   let id: Int64
-  let priorState: ScreenActivitySyncState
-  let hasEmbedding: Bool
   let payload: [String: Any]
 }
 
 enum ScreenActivitySyncState: Int {
   case pending = 0
   case textSynced = 1
+  /// Written by versions that also uploaded a vector of the text. Never written now.
   case fullySynced = 2
   case compacted = 3
 }
@@ -40,13 +39,12 @@ enum ScreenActivityLosslessSyncFeature {
   }
 }
 
-/// Syncs screenshot metadata + embeddings from the local GRDB database
-/// to the backend API (`POST /v1/screen-activity/sync`), which stores them
-/// in Firestore + Pinecone so the normal Flutter chat can answer screen
-/// activity questions.
+/// Syncs screenshot metadata and OCR text from the local GRDB database to the
+/// backend API (`POST /v1/screen-activity/sync`), which stores them in Firestore
+/// so the normal Flutter chat can answer screen activity questions. Vectors of
+/// screen text never leave this Mac.
 ///
-/// The lossless path uses durable per-row delivery state and treats embeddings as an optional,
-/// later projection. The legacy cursor remains only as the flag-off rollback path.
+/// The lossless path uses durable per-row delivery state. The legacy cursor remains only as the flag-off rollback path.
 actor ScreenActivitySyncService {
   static let shared = ScreenActivitySyncService()
 
@@ -96,13 +94,6 @@ actor ScreenActivitySyncService {
   private let batchSize = 100
   private let baseSyncInterval: UInt64 = 60_000_000_000  // 60s in nanoseconds
   private let maxSyncInterval: UInt64 = 300_000_000_000  // 300s max backoff
-
-  private let compactionDelay: TimeInterval = 5 * 60
-  /// How long a closed bucket's winner waits for its embedding before shipping text-only.
-  /// Without it every row ships twice: once when compaction sweeps it, and again when the
-  /// vector lands — a second byte-identical Firestore document write plus a full rewrite of
-  /// its index entries, for no data change.
-  private let embeddingGrace: TimeInterval = 15 * 60
 
   // MARK: - Public API
 
@@ -163,15 +154,11 @@ actor ScreenActivitySyncService {
     if cursorOwner != authorization { loadCursor(authorization: authorization) }
     let lossless = await MainActor.run { ScreenActivityLosslessSyncFeature.isEnabled }
     guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) else { return }
-    // The OCR actor owns coalescing, retry cooldowns and the process-wide launch budget.
-    // Cold/expired entitlement must not consume a once-per-launch scheduling flag.
-    Task(priority: .utility) { await OCREmbeddingService.shared.backfillIfNeeded() }
     let mutation = LocalMutationAuthorization { RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) }
     do {
       let cursor = try await Self.deliverPeriodicBatch(
         database: dbPool, afterId: lossless ? nil : lastSyncedId, limit: batchSize, now: Date(),
         authorizationIsCurrent: { RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) },
-        cloudAllowed: { ScreenCloudEntitlementService.shared.allowsCloud(authorization) },
         mutation: mutation,
         push: { rows in
           await self.pushRows(rows, authorizationSnapshot: authorization, periodic: true)
@@ -186,60 +173,43 @@ actor ScreenActivitySyncService {
     }
   }
 
-  /// Durable optional-projection receipt. Text can advance the legacy cursor while a later
-  /// vector remains eligible independently of that cursor. A failed/revoked push never acks.
+  /// Deliver one batch of finalized OCR rows. A failed/revoked push never acks.
   static func deliverPeriodicBatch(
     database: any DatabaseWriter, afterId: Int64?, limit: Int, now: Date,
     authorizationIsCurrent: @escaping @Sendable () -> Bool,
-    cloudAllowed: @escaping @Sendable () -> Bool,
     mutation: LocalMutationAuthorization,
     push: ([[String: Any]]) async -> Bool,
     isolation: isolated (any Actor)? = #isolation
   ) async throws -> Int64? {
     guard authorizationIsCurrent() else { throw LocalMutationAuthorizationError.revoked }
-    let allowsCloud = cloudAllowed()
     let candidates: [ScreenActivitySyncCandidate] = try await mutation.withCommitLease {
       try await database.write { db in
         try mutation.require()
         if let afterId {
-          return try fetchLegacySyncRows(db: db, afterId: afterId, limit: limit, now: now, cloudAllowed: allowsCloud)
+          return try fetchLegacySyncRows(db: db, afterId: afterId, limit: limit, now: now)
             .compactMap(syncCandidate(from:))
         }
         try compactClosedBuckets(db: db, now: now, slack: 300)
-        return try fetchSyncCandidates(
-          db: db, limit: limit, now: now, slack: 300,
-          embeddingGrace: allowsCloud ? 900 : 300, cloudAllowed: allowsCloud)
+        return try fetchSyncCandidates(db: db, limit: limit, now: now, slack: 300)
       }
     }
     guard authorizationIsCurrent() else { throw LocalMutationAuthorizationError.revoked }
-    // Re-project at the last non-suspending boundary before transport. Fresh downgrades beat
-    // stored vectors, but keep their local blob for a later upgrade.
-    let includeVectors = cloudAllowed()
-    let delivery = candidates.compactMap { candidate -> ScreenActivitySyncCandidate? in
-      if candidate.priorState == .textSynced && !includeVectors { return nil }
-      var payload = candidate.payload
-      if !includeVectors { payload.removeValue(forKey: "embedding") }
-      return ScreenActivitySyncCandidate(
-        id: candidate.id, priorState: candidate.priorState,
-        hasEmbedding: includeVectors && candidate.hasEmbedding, payload: payload)
-    }
-    guard !delivery.isEmpty else { return nil }
-    guard authorizationIsCurrent() else { throw LocalMutationAuthorizationError.revoked }
-    guard await push(delivery.map(\.payload)) else { throw URLError(.cannotConnectToHost) }
+    guard !candidates.isEmpty else { return nil }
+    guard await push(candidates.map(\.payload)) else { throw URLError(.cannotConnectToHost) }
     guard authorizationIsCurrent() else { throw LocalMutationAuthorizationError.revoked }
     try await mutation.withCommitLease {
       try await database.write { db in
         try mutation.require()
-        try markCandidatesSynced(db: db, candidates: delivery)
+        try markCandidatesSynced(db: db, candidates: candidates)
       }
     }
-    return delivery.map(\.id).max()
+    return candidates.map(\.id).max()
   }
 
   /// Push a just-finished meeting's OCR text now, before its notes are written.
   ///
   /// The periodic lossless path holds a row until its five-minute bucket has closed plus five
-  /// minutes of slack (fifteen without an embedding), so at finalization the backend's screen-text
+  /// minutes of slack, so at finalization the backend's screen-text
   /// digest is missing the last ten to twenty minutes of the call — usually where the decisions
   /// are. This closes the meeting's own rows early: one winner per `(app, window, bucket)` inside
   /// the meeting interval, shipped text-first like any other winner. Rows of the same bucket
@@ -258,7 +228,6 @@ actor ScreenActivitySyncService {
       interval, database: dbPool,
       push: { await self.pushRows($0, authorizationSnapshot: authorization.snapshot) },
       authorizationIsCurrent: { authorization.isCurrent },
-      cloudAllowed: { authorization.snapshot.map { ScreenCloudEntitlementService.shared.allowsCloud($0) } ?? false },
       // INV-AUTH-1: each sync-state write holds an owner mutation lease through its commit, and
       // re-requires the owner inside the transaction, so a pool opened for the owner who was
       // signed in when this began can never mutate a replacement owner's rows.
@@ -297,7 +266,6 @@ actor ScreenActivitySyncService {
     database: any DatabaseWriter,
     push: ([[String: Any]]) async -> Bool,
     authorizationIsCurrent: () -> Bool = { true },
-    cloudAllowed: () -> Bool = { true },
     mutation: LocalMutationAuthorization = .unrestricted,
     shouldContinue: () -> Bool,
     recordFallback: (String) -> Void,
@@ -320,16 +288,8 @@ actor ScreenActivitySyncService {
         }
       }
       while true {
-        let fetched = try await database.read { db in
+        let candidates = try await database.read { db in
           try fetchMeetingWindowCandidates(db: db, interval: interval, limit: batchSize)
-        }
-        let includeVectors = cloudAllowed()
-        let candidates = fetched.map { candidate in
-          var payload = candidate.payload
-          if !includeVectors { payload.removeValue(forKey: "embedding") }
-          return ScreenActivitySyncCandidate(
-            id: candidate.id, priorState: candidate.priorState,
-            hasEmbedding: includeVectors && candidate.hasEmbedding, payload: payload)
         }
         guard !candidates.isEmpty else { break }
         guard authorizationIsCurrent() else {
@@ -415,8 +375,7 @@ actor ScreenActivitySyncService {
     let rows = try Row.fetchAll(
       db,
       sql: """
-        SELECT id, timestamp, appName, windowTitle, ocrText, embedding, deviceName, clientDeviceId,
-               screenActivitySyncState
+        SELECT id, timestamp, appName, windowTitle, ocrText, deviceName, clientDeviceId
         FROM screenshots
         WHERE screenActivitySyncState = ?
           AND ocrText IS NOT NULL
@@ -436,23 +395,21 @@ actor ScreenActivitySyncService {
     }
   }
 
-  /// Deliver finalized OCR independently of vectors. The cursor waits for open
+  /// Deliver finalized OCR. The cursor waits for open
   /// buckets; rows with no OCR are valid empty captures and must not stall it.
   static func fetchLegacySyncRows(
-    db: Database, afterId: Int64, limit: Int, now: Date, cloudAllowed: Bool = true
+    db: Database, afterId: Int64, limit: Int, now: Date
   ) throws -> [Row] {
     try Row.fetchAll(
       db,
       sql: """
-        SELECT id, timestamp, appName, windowTitle, ocrText, embedding, deviceName, clientDeviceId,
-               screenActivitySyncState
+        SELECT id, timestamp, appName, windowTitle, ocrText, deviceName, clientDeviceId
         FROM screenshots
-        WHERE (screenActivitySyncState = 0 AND id > ? AND ocrText IS NOT NULL AND LENGTH(TRIM(ocrText)) > 0
+        WHERE screenActivitySyncState = 0 AND id > ? AND ocrText IS NOT NULL AND LENGTH(TRIM(ocrText)) > 0
           AND id < COALESCE((SELECT MIN(id) FROM screenshots WHERE id > ? AND
-            (CAST(strftime('%s', timestamp) AS INTEGER) / 300 + 1) * 300 > ?), 9223372036854775807))
-          OR (screenActivitySyncState = 1 AND embedding IS NOT NULL AND ?)
-        ORDER BY CASE screenActivitySyncState WHEN 1 THEN 0 ELSE 1 END, id ASC LIMIT ?
-        """, arguments: [afterId, afterId, now.timeIntervalSince1970, cloudAllowed, max(0, min(limit, 100))])
+            (CAST(strftime('%s', timestamp) AS INTEGER) / 300 + 1) * 300 > ?), 9223372036854775807)
+        ORDER BY id ASC LIMIT ?
+        """, arguments: [afterId, afterId, now.timeIntervalSince1970, max(0, min(limit, 100))])
   }
 
   static let compactionBucketSeconds = 300
@@ -499,64 +456,46 @@ actor ScreenActivitySyncService {
   }
 
   static func fetchSyncCandidates(
-    db: Database, limit: Int, now: Date, slack: TimeInterval, embeddingGrace: TimeInterval, cloudAllowed: Bool = true
+    db: Database, limit: Int, now: Date, slack: TimeInterval
   ) throws -> [ScreenActivitySyncCandidate] {
     let rows = try Row.fetchAll(
       db,
       sql: """
-        SELECT id, timestamp, appName, windowTitle, ocrText, embedding, deviceName, clientDeviceId,
-               screenActivitySyncState
+        SELECT id, timestamp, appName, windowTitle, ocrText, deviceName, clientDeviceId
         FROM screenshots
-        WHERE (
-          screenActivitySyncState = ?
+        WHERE screenActivitySyncState = ?
           AND ocrText IS NOT NULL
           AND LENGTH(TRIM(ocrText)) > 0
           AND (CAST(strftime('%s', timestamp) AS INTEGER) / ? + 1) * ? <= ?
-          AND (
-            embedding IS NOT NULL
-            OR (CAST(strftime('%s', timestamp) AS INTEGER) / ? + 1) * ? <= ?
-          )
-        ) OR (
-          screenActivitySyncState = ?
-          AND embedding IS NOT NULL AND ?
-        )
-        ORDER BY CASE screenActivitySyncState WHEN 0 THEN 0 ELSE 1 END, id ASC
+        ORDER BY id ASC
         LIMIT ?
         """,
       arguments: [
         ScreenActivitySyncState.pending.rawValue,
         Self.compactionBucketSeconds, Self.compactionBucketSeconds,
         Self.bucketEligibilityCutoffEpoch(now: now, slack: slack),
-        Self.compactionBucketSeconds, Self.compactionBucketSeconds,
-        Self.bucketEligibilityCutoffEpoch(now: now, slack: embeddingGrace),
-        ScreenActivitySyncState.textSynced.rawValue, cloudAllowed, limit,
+        limit,
       ])
 
     return rows.compactMap(syncCandidate(from:))
   }
 
   static func syncCandidate(from row: Row) -> ScreenActivitySyncCandidate? {
-    guard let id = row["id"] as? Int64,
-      let stateRaw = row["screenActivitySyncState"] as? Int64,
-      let state = ScreenActivitySyncState(rawValue: Int(stateRaw)),
-      let payload = payloadRow(from: row)
-    else { return nil }
-    let blobValue = row["embedding"] as DatabaseValue
-    let hasEmbedding: Bool
-    if case .blob = blobValue.storage { hasEmbedding = true } else { hasEmbedding = false }
-    return ScreenActivitySyncCandidate(id: id, priorState: state, hasEmbedding: hasEmbedding, payload: payload)
+    guard let id = row["id"] as? Int64, let payload = payloadRow(from: row) else { return nil }
+    return ScreenActivitySyncCandidate(id: id, payload: payload)
   }
 
   static func markCandidatesSynced(db: Database, candidates: [ScreenActivitySyncCandidate]) throws {
     for candidate in candidates {
-      let nextState: ScreenActivitySyncState = candidate.hasEmbedding ? .fullySynced : .textSynced
       try db.execute(
         sql: """
           UPDATE screenshots
           SET screenActivitySyncState = ?
           WHERE id = ? AND screenActivitySyncState = ?
           """,
-        arguments: [nextState.rawValue, candidate.id, candidate.priorState.rawValue])
+        arguments: [
+          ScreenActivitySyncState.textSynced.rawValue, candidate.id, ScreenActivitySyncState.pending.rawValue,
+        ])
     }
   }
 
@@ -577,19 +516,6 @@ actor ScreenActivitySyncService {
     }
     if let clientDeviceId = row["clientDeviceId"] as? String, !clientDeviceId.isEmpty {
       dict["clientDeviceId"] = clientDeviceId
-    }
-
-    let blobValue = row["embedding"] as DatabaseValue
-    if case .blob(let data) = blobValue.storage {
-      let floatCount = data.count / MemoryLayout<Float>.size
-      let floats = data.withUnsafeBytes { ptr in
-        Array(
-          UnsafeBufferPointer(
-            start: ptr.baseAddress?.assumingMemoryBound(to: Float.self),
-            count: floatCount
-          ))
-      }
-      dict["embedding"] = floats.map { Double($0) }
     }
     return dict
   }
@@ -677,11 +603,6 @@ actor ScreenActivitySyncService {
 
       if let authorizationSnapshot {
         guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) else { return false }
-        if rows.contains(where: { $0["embedding"] != nil }),
-          !ScreenCloudEntitlementService.shared.allowsCloud(authorizationSnapshot)
-        {
-          return false
-        }
       }
       var (data, response) = try await URLSession.shared.data(for: request)
       if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) { return false }
@@ -693,11 +614,6 @@ actor ScreenActivitySyncService {
         if let authorizationSnapshot {
           guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) else {
             log("ScreenActivitySync: signed-in account changed during auth refresh; not retried")
-            return false
-          }
-          if rows.contains(where: { $0["embedding"] != nil }),
-            !ScreenCloudEntitlementService.shared.allowsCloud(authorizationSnapshot)
-          {
             return false
           }
         }

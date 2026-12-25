@@ -904,7 +904,7 @@ const swiftToolSurfacePatches: Record<string, OmiToolSurfacePatch> = {
     ]),
     executor: { kind: "swiftTool", executorName: "realtimeHub" },
     voice: {
-      realtimeDescription: "Take a fresh capture of the user's screen. A turn may include the screen as it was when the user pressed the key; call this when no image arrived or the user says the screen changed. Capture may be unavailable: never claim you read or remembered missing screen contents.",
+      realtimeDescription: "Take a fresh capture of the user's screen. No image arrives with a turn, so call this first for any question that may be about what is on the screen, including short ones like what does this mean or what should I answer here. Do not call it for questions that do not need the screen. Capture may be unavailable: never claim you read or remembered missing screen contents.",
     },
   },
   report_screen_observation: {

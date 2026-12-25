@@ -465,10 +465,10 @@ extension SettingsContentView {
           }
 
           VStack(alignment: .leading, spacing: OmiSpacing.xs) {
-            privacyBullet("Anonymous tracking with randomly generated IDs")
-            privacyBullet("No personal info stored in analytics")
-            privacyBullet("Data is never sold or shared with third parties")
-            privacyBullet("Opt out of tracking at any time")
+            privacyBullet("Usage analytics are linked to your account, including your name and email")
+            privacyBullet(
+              "AI providers process your data to run Omi. On paid plans Omi finds tasks and memories on your screen by itself. This is on by default and sends screen text and pictures."
+            )
           }
         }
       }

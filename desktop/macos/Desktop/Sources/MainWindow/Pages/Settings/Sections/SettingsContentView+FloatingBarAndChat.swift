@@ -116,9 +116,11 @@ extension SettingsContentView {
             Text("Screen Sharing in Chat")
               .scaledFont(size: OmiType.subheading, weight: .semibold)
               .foregroundColor(Ink.primary)
-            Text("Let Ask Omi capture your screen when you ask about what's on it.")
-              .scaledFont(size: OmiType.body)
-              .foregroundColor(Ink.secondary)
+            Text(
+              "Let chat, voice and dictation use your screen. Omi sends a picture when you ask about it, and can also send app names and text from the screen."
+            )
+            .scaledFont(size: OmiType.body)
+            .foregroundColor(Ink.secondary)
           }
           Spacer()
           Toggle("", isOn: $chatScreenshotSharingEnabled)

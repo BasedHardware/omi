@@ -31,7 +31,7 @@ final class ScreenActivityCursorStoreTests: XCTestCase {
       defaults.integer(forKey: .screenActivitySyncLegacyCursor), 900_000, "unowned storage is never claimed")
   }
 
-  func testOwnerStoresRemainSeparateAndLateVectorCannotRollBackCursor() async throws {
+  func testOwnerStoresRemainSeparateAndAnOlderSaveCannotRollBackCursor() async throws {
     let defaults = try makeIsolatedDefaults()
     let a = EmbeddingTestAuthorization(ownerID: "synthetic-a")
     let b = EmbeddingTestAuthorization(ownerID: "synthetic-b")

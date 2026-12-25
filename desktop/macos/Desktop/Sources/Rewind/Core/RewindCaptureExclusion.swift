@@ -158,6 +158,12 @@ enum RewindCaptureExclusionGeneration {
     NotificationCenter.default.post(name: .screenCaptureExclusionChanged, object: appName)
   }
 
+  static func isExcluded(_ appName: String) -> Bool {
+    state.condition.lock()
+    defer { state.condition.unlock() }
+    return state.excludedApps.contains(appName)
+  }
+
   /// Seeds the in-memory state once during settings initialization.
   static func setInitialExcludedApps(_ apps: Set<String>) {
     state.condition.lock()

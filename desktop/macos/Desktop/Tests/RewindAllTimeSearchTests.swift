@@ -159,7 +159,10 @@ final class RewindAllTimeSearchTests: XCTestCase {
     if let embedding {
       let id = try XCTUnwrap(
         inserted.id, "a freshly inserted screenshot must carry the row id its embedding is keyed by")
-      try await RewindDatabase.shared.updateScreenshotEmbedding(id: id, embedding: embedding)
+      let database = await RewindDatabase.shared.getDatabaseQueue()
+      try await XCTUnwrap(database).write { db in
+        try db.execute(sql: "UPDATE screenshots SET embedding = ? WHERE id = ?", arguments: [embedding, id])
+      }
     }
     return inserted
   }

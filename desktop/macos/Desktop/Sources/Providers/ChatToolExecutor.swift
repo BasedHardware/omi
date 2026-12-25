@@ -225,6 +225,7 @@ class ChatToolExecutor {
     isOnboardingSurface: Bool = false,
     expectedOwnerID: String? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil,
+    screenHistoryAllowed: Bool = isChatScreenshotSharingEnabled,
     backendAPIClient: APIClient = .shared
   ) async -> String {
     let pinnedOwnerID = expectedOwnerID ?? RuntimeOwnerIdentity.currentOwnerId()
@@ -265,6 +266,7 @@ class ChatToolExecutor {
         originatingUserText: originatingUserText,
         isOnboardingSurface: isOnboardingSurface,
         expectedOwnerID: pinnedOwnerID,
+        screenHistoryAllowed: screenHistoryAllowed,
         backendAPIClient: backendAPIClient)
       guard isExpectedOwnerCurrent(pinnedOwnerID) else {
         return authorizedOwnerChangedResult()
@@ -286,6 +288,7 @@ class ChatToolExecutor {
     originatingUserText: String?,
     isOnboardingSurface: Bool,
     expectedOwnerID: String?,
+    screenHistoryAllowed: Bool,
     backendAPIClient: APIClient
   ) async -> String {
     log("Executing tool: \(toolCall.name) with args: \(redactedArgumentSummary(for: toolCall))")
@@ -294,7 +297,9 @@ class ChatToolExecutor {
       runId: originatingRunId
     )
 
-    if case .failed(let message) = physicalExecutionPrecondition(toolName: toolCall.name) {
+    if case .failed(let message) = physicalExecutionPrecondition(
+      toolName: toolCall.name, screenHistoryAllowed: screenHistoryAllowed)
+    {
       log("Tool \(toolCall.name) failed its physical execution precondition")
       if ScreenContextToolTelemetry.isScreenContextTool(toolCall.name) {
         ScreenContextToolTelemetry.trackToolResult(
@@ -310,7 +315,10 @@ class ChatToolExecutor {
 
     switch GeneratedToolExecutors.chatDispatch(for: toolCall.name) {
     case .executeSql:
-      return await executeSQL(toolCall.arguments, expectedOwnerID: expectedOwnerID)
+      return await executeSQL(
+        toolCall.arguments,
+        expectedOwnerID: expectedOwnerID,
+        screenHistoryAllowed: screenHistoryAllowed)
 
     case .semanticSearch:
       return await executeSemanticSearch(
@@ -324,7 +332,8 @@ class ChatToolExecutor {
         toolCall.arguments,
         runID: originatingRunId,
         attemptID: originatingAttemptId,
-        expectedOwnerID: expectedOwnerID)
+        expectedOwnerID: expectedOwnerID,
+        screenHistoryAllowed: screenHistoryAllowed)
 
     case .searchTasks:
       return await executeSearchTasks(toolCall.arguments, expectedOwnerID: expectedOwnerID)
@@ -833,8 +842,11 @@ class ChatToolExecutor {
     case failed(String)
   }
 
+  /// `screenHistoryAllowed` is the switch itself for Omi's own chat, voice, and agents. Only the
+  /// local API an outside agent was connected to by hand passes something else.
   nonisolated static func physicalExecutionPrecondition(
-    toolName: String
+    toolName: String,
+    screenHistoryAllowed: Bool = isChatScreenshotSharingEnabled
   ) -> PhysicalExecutionPrecondition {
     switch toolName {
     case "capture_screen", "get_screenshot", "show_rewind_evidence":
@@ -849,12 +861,25 @@ class ChatToolExecutor {
             "Screenshot sharing is turned off. The user can enable \"Screen Sharing in Chat\" in Settings → Floating Bar to let Omi see the screen."
         ))
 
+    case "semantic_search", "search_screen_history", "get_work_context":
+      if screenHistoryAllowed {
+        return .satisfied
+      }
+      return .failed(screenHistoryDisabledResult(toolName: toolName))
+
     default:
       return .satisfied
     }
   }
 
-  /// User-facing grant for `desktop.context.screenshot_image`. Stored in
+  nonisolated static func screenHistoryDisabledResult(toolName: String) -> String {
+    executionPreconditionFailedMessage(
+      toolName: toolName,
+      reason: "screenshot_sharing_disabled",
+      message: screenHistoryDisabledMessage)
+  }
+
+  /// User-facing grant for the screen in chat, voice, and dictation. Stored in
   /// UserDefaults so the nonisolated policy check can read it synchronously;
   /// absent key means enabled (default on).
   nonisolated static var isChatScreenshotSharingEnabled: Bool {
@@ -927,6 +952,21 @@ class ChatToolExecutor {
     expectedOwnerID: String?
   ) async -> String {
     guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
+    if ScreenSharingGate.currentBlock() == .appExcluded {
+      ScreenContextToolTelemetry.trackToolResult(
+        toolName: "capture_screen",
+        context: context,
+        ok: false,
+        failureCode: .appExcluded,
+        permissionTCCGranted: CGPreflightScreenCaptureAccess()
+      )
+      return executionPreconditionFailedMessage(
+        toolName: "capture_screen",
+        reason: ScreenContextFailureCode.appExcluded.rawValue,
+        message:
+          "The app in front is on the user's Excluded Apps list, so no picture was taken. Tell the user you do not look at that app because it is excluded in Settings → Rewind. Do not guess what is on the screen."
+      )
+    }
     guard CGPreflightScreenCaptureAccess() else {
       ScreenContextToolTelemetry.trackToolResult(
         toolName: "capture_screen",
@@ -1186,16 +1226,19 @@ class ChatToolExecutor {
   /// Execute a SQL query on omi.db
   private static func executeSQL(
     _ args: [String: Any],
-    expectedOwnerID: String?
+    expectedOwnerID: String?,
+    screenHistoryAllowed: Bool
   ) async -> String {
-    return await executeSQL(args, dbQueue: nil, expectedOwnerID: expectedOwnerID)
+    return await executeSQL(
+      args, dbQueue: nil, expectedOwnerID: expectedOwnerID, screenHistoryAllowed: screenHistoryAllowed)
   }
 
   static func executeSQL(
     _ args: [String: Any],
     dbQueue: DatabasePool?,
     expectedOwnerID: String?,
-    timeZone: TimeZone = .current
+    timeZone: TimeZone = .current,
+    screenHistoryAllowed: Bool = isChatScreenshotSharingEnabled
   ) async -> String {
     guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
     guard let query = args["query"] as? String, !query.isEmpty else {
@@ -1263,13 +1306,15 @@ class ChatToolExecutor {
           parameters: parameters,
           dbQueue: databaseQueue,
           expectedOwnerID: expectedOwnerID,
-          timeZone: timeZone)
+          timeZone: timeZone,
+          screenHistoryAllowed: screenHistoryAllowed)
       } else if !readOnly && (isInsert || isUpdate || isDelete) {
         return try await executeWriteQuery(
           trimmed,
           parameters: parameters,
           dbQueue: databaseQueue,
-          expectedOwnerID: expectedOwnerID)
+          expectedOwnerID: expectedOwnerID,
+          screenHistoryAllowed: screenHistoryAllowed)
       } else {
         return "Error: only SELECT, INSERT, UPDATE, DELETE statements are allowed"
       }
@@ -1370,7 +1415,8 @@ class ChatToolExecutor {
     parameters: [String],
     dbQueue: DatabasePool,
     expectedOwnerID: String?,
-    timeZone: TimeZone
+    timeZone: TimeZone,
+    screenHistoryAllowed: Bool
   )
     async throws -> String
   {
@@ -1386,11 +1432,16 @@ class ChatToolExecutor {
     }
 
     let query = finalQuery
-    let formatted = try await dbQueue.read { db -> (text: String, count: Int) in
-      let rows = try Row.fetchAll(db, sql: query, arguments: StatementArguments(parameters))
+    let formatted = try await dbQueue.read { db -> (text: String, count: Int)? in
+      guard
+        let statement = try authorizedStatement(
+          query, parameters: parameters, in: db, screenHistoryAllowed: screenHistoryAllowed)
+      else { return nil }
+      let rows = try Row.fetchAll(statement)
       return SQLQueryResultProjection.format(rows: rows, query: query, timeZone: timeZone)
     }
     guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
+    guard let formatted else { return screenHistoryDisabledResult(toolName: "execute_sql") }
 
     log("Tool execute_sql returned \(formatted.count) rows")
     return formatted.text
@@ -1402,6 +1453,7 @@ class ChatToolExecutor {
     parameters: [String] = [],
     dbQueue: DatabasePool,
     expectedOwnerID: String?,
+    screenHistoryAllowed: Bool = isChatScreenshotSharingEnabled,
     ownerIsCurrent: @escaping @Sendable (String?) -> Bool = { isExpectedOwnerCurrent($0) }
   ) async throws
     -> String
@@ -1410,12 +1462,16 @@ class ChatToolExecutor {
     let authorization = LocalMutationAuthorization {
       ownerIsCurrent(expectedOwnerID)
     }
-    let changes: Int
+    let writtenRows: Int?
     do {
-      changes = try await authorization.withCommitLeaseSuppressingSupersededResult {
-        try await dbQueue.write { db -> Int in
+      writtenRows = try await authorization.withCommitLeaseSuppressingSupersededResult {
+        try await dbQueue.write { db -> Int? in
           try authorization.require()
-          try db.execute(sql: query, arguments: StatementArguments(parameters))
+          guard
+            let statement = try authorizedStatement(
+              query, parameters: parameters, in: db, screenHistoryAllowed: screenHistoryAllowed)
+          else { return nil }
+          try statement.execute()
           try authorization.require()
           return db.changesCount
         }
@@ -1424,6 +1480,7 @@ class ChatToolExecutor {
       return authorizedOwnerChangedResult()
     }
     guard ownerIsCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
+    guard let changes = writtenRows else { return screenHistoryDisabledResult(toolName: "execute_sql") }
 
     log("Tool execute_sql write: \(changes) row(s) affected")
 
@@ -1583,7 +1640,8 @@ class ChatToolExecutor {
     _ args: [String: Any],
     runID: String?,
     attemptID: String?,
-    expectedOwnerID: String?
+    expectedOwnerID: String?,
+    screenHistoryAllowed: Bool
   ) async -> String {
     guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
     let daysAgo = max(0, (args["days_ago"] as? Int) ?? 1)
@@ -1600,18 +1658,22 @@ class ChatToolExecutor {
 
     do {
       let result = try await dbQueue.read { db in
-        // Q1: App usage
-        let apps = try Row.fetchAll(
-          db,
-          sql: """
-            SELECT appName, COUNT(*) as screenshots, ROUND(COUNT(*) * 10.0 / 60, 1) as minutes,
-                MIN(timestamp) AS firstSeenAt, MAX(timestamp) AS lastSeenAt
-            FROM screenshots
-            WHERE timestamp >= \(lowerBound)
-                AND timestamp < \(upperBound)
-                AND appName IS NOT NULL AND appName != ''
-            GROUP BY appName ORDER BY screenshots DESC
-            """)
+        // Q1: App usage. The screen-derived parts (apps, focus, observations) stay out of the
+        // recap when screen sharing is off.
+        let apps =
+          !screenHistoryAllowed
+          ? []
+          : try Row.fetchAll(
+            db,
+            sql: """
+              SELECT appName, COUNT(*) as screenshots, ROUND(COUNT(*) * 10.0 / 60, 1) as minutes,
+                  MIN(timestamp) AS firstSeenAt, MAX(timestamp) AS lastSeenAt
+              FROM screenshots
+              WHERE timestamp >= \(lowerBound)
+                  AND timestamp < \(upperBound)
+                  AND appName IS NOT NULL AND appName != ''
+              GROUP BY appName ORDER BY screenshots DESC
+              """)
 
         // Q2: Conversations
         let convos = try Row.fetchAll(
@@ -1638,14 +1700,17 @@ class ChatToolExecutor {
             """)
 
         // Q4: Focus sessions
-        let focusSessions = try Row.fetchAll(
-          db,
-          sql: """
-            SELECT status, appOrSite, description, durationSeconds FROM focus_sessions
-            WHERE createdAt >= \(lowerBound)
-                AND createdAt < \(upperBound)
-            ORDER BY createdAt DESC
-            """)
+        let focusSessions =
+          !screenHistoryAllowed
+          ? []
+          : try Row.fetchAll(
+            db,
+            sql: """
+              SELECT status, appOrSite, description, durationSeconds FROM focus_sessions
+              WHERE createdAt >= \(lowerBound)
+                  AND createdAt < \(upperBound)
+              ORDER BY createdAt DESC
+              """)
 
         // Q5: Memories created
         let memories = try Row.fetchAll(
@@ -1659,22 +1724,30 @@ class ChatToolExecutor {
             """)
 
         // Q6: Observations (screen context summaries)
-        let observations = try Row.fetchAll(
-          db,
-          sql: """
-            SELECT appName, currentActivity, contextSummary FROM observations
-            WHERE createdAt >= \(lowerBound)
-                AND createdAt < \(upperBound)
-            ORDER BY createdAt DESC
-            LIMIT 20
-            """)
+        let observations =
+          !screenHistoryAllowed
+          ? []
+          : try Row.fetchAll(
+            db,
+            sql: """
+              SELECT appName, currentActivity, contextSummary FROM observations
+              WHERE createdAt >= \(lowerBound)
+                  AND createdAt < \(upperBound)
+              ORDER BY createdAt DESC
+              LIMIT 20
+              """)
 
         var sources = [DailyRecapSource]()
         var typedSections = [
           DailyRecapSection(
             name: "summary",
             total: 1,
-            items: [DailyRecapItem(title: "\(dateLabel) recap")])
+            items: [
+              DailyRecapItem(
+                title: "\(dateLabel) recap",
+                summary: screenHistoryAllowed
+                  ? nil : "Apps, focus, and screen activity are left out. \(screenHistoryDisabledMessage)")
+            ])
         ]
         func note(
           kind: ChatCitationReference.Kind,
@@ -1855,6 +1928,11 @@ class ChatToolExecutor {
         try await OCREmbeddingService.shared.searchSimilar(
           query: query, startDate: start, endDate: end, appFilter: app, topK: topK)
       }
+    var textSearch: @Sendable (String, Date, Date, String?, Int) async throws -> [Screenshot] = {
+      query, start, end, app, limit in
+      try await RewindDatabase.shared.search(
+        query: query, appFilter: app, startDate: start, endDate: end, limit: limit)
+    }
     var screenshot: @Sendable (Int64) async throws -> Screenshot? = { id in
       try await RewindDatabase.shared.getScreenshot(id: id)
     }
@@ -1901,12 +1979,19 @@ class ChatToolExecutor {
             relevance: "hybrid: \($0.matchedBy.rawValue)", isLocal: true)
         }
       } legacy: {
-        let results = try await dependencies.legacySearch(query, startDate, endDate, appFilter, max(limit * 2, 20))
-        return results.map {
-          ScreenHistorySearchResult(
-            screenshotId: $0.screenshotId, score: Double($0.similarity),
-            relevance: "similarity: \(String(format: "%.2f", $0.similarity))", isLocal: false)
+        // Frames captured since document embeddings stopped have no stored vector, so words
+        // matched on this Mac come first and stored vectors only add what the words missed.
+        let vectors = try await dependencies.legacySearch(query, startDate, endDate, appFilter, max(limit * 2, 20))
+        let words = ((try? await dependencies.textSearch(query, startDate, endDate, appFilter, limit)) ?? [])
+          .compactMap(\.id)
+        return words.map {
+          ScreenHistorySearchResult(screenshotId: $0, score: 1, relevance: "match: text", isLocal: true)
         }
+          + vectors.filter { !words.contains($0.screenshotId) }.map {
+            ScreenHistorySearchResult(
+              screenshotId: $0.screenshotId, score: Double($0.similarity),
+              relevance: "similarity: \(String(format: "%.2f", $0.similarity))", isLocal: false)
+          }
       }
       guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
 
@@ -1978,7 +2063,7 @@ class ChatToolExecutor {
           expectedOwnerID: expectedOwnerID)
       }
 
-      let matchNote = matchedByText ? " (exact text match; newest frames may not be embedded yet)" : ""
+      let matchNote = matchedByText ? " (exact text match)" : ""
       lines.insert("Found \(count) screenshot(s) matching \"\(query)\"\(matchNote):", at: 0)
 
       log("Tool semantic_search returned \(count) results")

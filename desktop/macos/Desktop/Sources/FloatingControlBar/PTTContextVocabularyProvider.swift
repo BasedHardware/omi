@@ -128,6 +128,7 @@ enum PTTContextVocabularyProvider {
   }
 
   private static func captureFrontmostScreenText() async -> String? {
+    guard ScreenSharingGate.currentBlock() == nil else { return nil }
     let screenCaptureService = ScreenCaptureService()
     let activeWindowInfo = await ScreenCaptureService.getActiveWindowInfoAsync()
     let activeAppName = activeWindowInfo.appName?.lowercased() ?? ""

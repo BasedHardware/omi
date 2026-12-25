@@ -61,7 +61,7 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
     }
   }
 
-  func testRowUnreadyAtFirstSweepIsDeliveredAfterOCRAndEmbeddingCanFollowLater() throws {
+  func testRowUnreadyAtFirstSweepIsDeliveredOnceAfterOCR() throws {
     let queue = try makeLegacyQueue()
     let cutoff = Date(timeIntervalSince1970: 1_700_001_000)
     try queue.write { db in
@@ -75,14 +75,13 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
 
       try ScreenActivitySyncService.compactClosedBuckets(db: db, now: cutoff, slack: 0)
       XCTAssertTrue(
-        try ScreenActivitySyncService.fetchSyncCandidates(db: db, limit: 100, now: cutoff, slack: 0, embeddingGrace: 0)
+        try ScreenActivitySyncService.fetchSyncCandidates(db: db, limit: 100, now: cutoff, slack: 0)
           .isEmpty)
 
       try db.execute(sql: "UPDATE screenshots SET ocrText = ? WHERE id = 1", arguments: ["OCR arrived later"])
       let textCandidates = try ScreenActivitySyncService.fetchSyncCandidates(
-        db: db, limit: 100, now: cutoff, slack: 0, embeddingGrace: 0)
+        db: db, limit: 100, now: cutoff, slack: 0)
       XCTAssertEqual(textCandidates.map(\.id), [1])
-      XCTAssertFalse(textCandidates[0].hasEmbedding)
       try ScreenActivitySyncService.markCandidatesSynced(db: db, candidates: textCandidates)
       XCTAssertEqual(
         try Int.fetchOne(db, sql: "SELECT screenActivitySyncState FROM screenshots WHERE id = 1"),
@@ -90,14 +89,9 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
 
       let embedding = [Float(0.25), Float(-0.5)].withUnsafeBytes { Data($0) }
       try db.execute(sql: "UPDATE screenshots SET embedding = ? WHERE id = 1", arguments: [embedding])
-      let vectorCandidates = try ScreenActivitySyncService.fetchSyncCandidates(
-        db: db, limit: 100, now: cutoff, slack: 0, embeddingGrace: 0)
-      XCTAssertEqual(vectorCandidates.map(\.id), [1])
-      XCTAssertTrue(vectorCandidates[0].hasEmbedding)
-      try ScreenActivitySyncService.markCandidatesSynced(db: db, candidates: vectorCandidates)
-      XCTAssertEqual(
-        try Int.fetchOne(db, sql: "SELECT screenActivitySyncState FROM screenshots WHERE id = 1"),
-        ScreenActivitySyncState.fullySynced.rawValue)
+      XCTAssertTrue(
+        try ScreenActivitySyncService.fetchSyncCandidates(db: db, limit: 100, now: cutoff, slack: 0).isEmpty,
+        "a stored vector never sends the row again")
     }
   }
 
@@ -125,7 +119,7 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
       try ScreenActivitySyncService.compactClosedBuckets(db: db, now: midway, slack: 0)
       XCTAssertTrue(
         try ScreenActivitySyncService.fetchSyncCandidates(
-          db: db, limit: 100, now: midway, slack: 0, embeddingGrace: 0
+          db: db, limit: 100, now: midway, slack: 0
         ).isEmpty,
         "an open bucket must ship nothing")
 
@@ -133,7 +127,7 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
       let afterClose = bucketStart.addingTimeInterval(301)
       try ScreenActivitySyncService.compactClosedBuckets(db: db, now: afterClose, slack: 0)
       let candidates = try ScreenActivitySyncService.fetchSyncCandidates(
-        db: db, limit: 100, now: afterClose, slack: 0, embeddingGrace: 0)
+        db: db, limit: 100, now: afterClose, slack: 0)
       XCTAssertEqual(candidates.map(\.id), [2], "the longest row wins, and it wins alone")
       try ScreenActivitySyncService.markCandidatesSynced(db: db, candidates: candidates)
 
@@ -142,7 +136,7 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
       try ScreenActivitySyncService.compactClosedBuckets(db: db, now: later, slack: 0)
       XCTAssertTrue(
         try ScreenActivitySyncService.fetchSyncCandidates(
-          db: db, limit: 100, now: later, slack: 0, embeddingGrace: 0
+          db: db, limit: 100, now: later, slack: 0
         ).isEmpty,
         "a closed bucket must not ship again")
     }
@@ -174,7 +168,7 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
       try ScreenActivitySyncService.compactClosedBuckets(db: db, now: now, slack: 300)
       XCTAssertTrue(
         try ScreenActivitySyncService.fetchSyncCandidates(
-          db: db, limit: 100, now: now, slack: 300, embeddingGrace: 900
+          db: db, limit: 100, now: now, slack: 300
         ).isEmpty)
 
       try ScreenActivitySyncService.compactMeetingWindow(db: db, interval: meeting)
@@ -376,58 +370,6 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
     XCTAssertTrue(ScreenActivitySyncService.deliversFrameRequests(ownerBoundPush: false))
   }
 
-  /// A row whose vector is still pending must not ship text-only and then ship again unchanged:
-  /// the second push is a byte-identical Firestore document write plus a full index rewrite.
-  func testARowWaitsForItsEmbeddingRatherThanShippingTwice() throws {
-    let queue = try makeLegacyQueue()
-    let bucketStart = Date(timeIntervalSince1970: 1_700_000_000)
-    try queue.write { db in
-      try RewindDatabase.installScreenActivitySyncStateSchema(db)
-      try db.execute(
-        sql: "INSERT INTO screenshots (timestamp, appName, windowTitle, ocrText) VALUES (?, ?, ?, ?)",
-        arguments: [bucketStart, "SyntheticApp", "SyntheticWindow", "awaiting its vector"])
-
-      // Bucket closed, but the grace period for the embedding has not expired.
-      let justClosed = bucketStart.addingTimeInterval(301)
-      XCTAssertTrue(
-        try ScreenActivitySyncService.fetchSyncCandidates(
-          db: db, limit: 100, now: justClosed, slack: 0, embeddingGrace: 900
-        ).isEmpty,
-        "must wait for the vector rather than shipping text-only")
-
-      // The vector lands: one push, straight to fullySynced.
-      let embedding = [Float(0.25), Float(-0.5)].withUnsafeBytes { Data($0) }
-      try db.execute(sql: "UPDATE screenshots SET embedding = ? WHERE id = 1", arguments: [embedding])
-      let candidates = try ScreenActivitySyncService.fetchSyncCandidates(
-        db: db, limit: 100, now: justClosed, slack: 0, embeddingGrace: 900)
-      XCTAssertEqual(candidates.map(\.id), [1])
-      XCTAssertTrue(candidates[0].hasEmbedding)
-      try ScreenActivitySyncService.markCandidatesSynced(db: db, candidates: candidates)
-      XCTAssertEqual(
-        try Int.fetchOne(db, sql: "SELECT screenActivitySyncState FROM screenshots WHERE id = 1"),
-        ScreenActivitySyncState.fullySynced.rawValue,
-        "one push, not two")
-    }
-  }
-
-  /// Losslessness still wins if the vector never arrives: the grace period is a delay, not a gate.
-  func testARowWithoutAnEmbeddingStillShipsOnceTheGraceExpires() throws {
-    let queue = try makeLegacyQueue()
-    let bucketStart = Date(timeIntervalSince1970: 1_700_000_000)
-    try queue.write { db in
-      try RewindDatabase.installScreenActivitySyncStateSchema(db)
-      try db.execute(
-        sql: "INSERT INTO screenshots (timestamp, appName, windowTitle, ocrText) VALUES (?, ?, ?, ?)",
-        arguments: [bucketStart, "SyntheticApp", "SyntheticWindow", "never embedded"])
-
-      let afterGrace = bucketStart.addingTimeInterval(1_500)
-      let candidates = try ScreenActivitySyncService.fetchSyncCandidates(
-        db: db, limit: 100, now: afterGrace, slack: 0, embeddingGrace: 900)
-      XCTAssertEqual(candidates.map(\.id), [1])
-      XCTAssertFalse(candidates[0].hasEmbedding)
-    }
-  }
-
   func testCompactionKeepsLongestOCRTextPerAppWindowAndFiveMinuteBucket() throws {
     let queue = try makeLegacyQueue()
     let base = Date(timeIntervalSince1970: 1_700_000_000)
@@ -445,7 +387,7 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
 
       try ScreenActivitySyncService.compactClosedBuckets(db: db, now: cutoff, slack: 0)
       let candidates = try ScreenActivitySyncService.fetchSyncCandidates(
-        db: db, limit: 100, now: cutoff, slack: 0, embeddingGrace: 0)
+        db: db, limit: 100, now: cutoff, slack: 0)
 
       XCTAssertEqual(candidates.map(\.id), [2, 4])
       XCTAssertEqual(
@@ -487,63 +429,5 @@ final class ScreenActivityLosslessSyncTests: XCTestCase {
       }
     }
     return queue
-  }
-}
-
-final class ScreenshotEmbeddingBackfillRecoveryTests: XCTestCase {
-  private var testUserID = ""
-  private var userDirectory: URL?
-
-  override func setUp() async throws {
-    try await super.setUp()
-    testUserID = "screen-backfill-recovery-\(UUID().uuidString)"
-    await RewindDatabase.shared.close()
-    await RewindDatabase.shared.configure(userId: testUserID)
-    try await RewindDatabase.shared.initialize()
-
-    let appSupport = try XCTUnwrap(
-      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first)
-    userDirectory =
-      appSupport.appendingPathComponent("Omi", isDirectory: true)
-      .appendingPathComponent("users", isDirectory: true)
-      .appendingPathComponent(testUserID, isDirectory: true)
-  }
-
-  override func tearDown() async throws {
-    await RewindDatabase.shared.close()
-    RewindDatabase.currentUserId = nil
-    if let userDirectory { try? FileManager.default.removeItem(at: userDirectory) }
-    try await super.tearDown()
-  }
-
-  func testCompletedZeroProgressBackfillRearmsWhenCompactedWinnerIsMissing() async throws {
-    _ = try await RewindDatabase.shared.insertScreenshot(
-      Screenshot(
-        timestamp: Date(timeIntervalSince1970: 1_700_000_000),
-        appName: "SyntheticApp",
-        windowTitle: "SyntheticWindow",
-        ocrText: "synthetic OCR text long enough to require an embedding",
-        isIndexed: true))
-    let databasePool = await RewindDatabase.shared.getDatabaseQueue()
-    let pool = try XCTUnwrap(databasePool)
-    try await pool.write { db in
-      try db.execute(
-        sql: """
-          UPDATE migration_status
-          SET completed = 1, processedCount = 0, completedAt = datetime('now')
-          WHERE name = 'screenshot_embedding_backfill'
-          """)
-    }
-
-    let rearmed = try await RewindDatabase.shared.rearmScreenshotEmbeddingBackfillIfNeeded(
-      olderThan: Date(timeIntervalSince1970: 1_700_001_000))
-    let status = try await RewindDatabase.shared.getScreenshotEmbeddingBackfillStatus()
-    let winners = try await RewindDatabase.shared.getCompactedScreenshotsMissingEmbeddings(
-      limit: 100, olderThan: Date(timeIntervalSince1970: 1_700_001_000))
-
-    XCTAssertTrue(rearmed)
-    XCTAssertFalse(status.completed)
-    XCTAssertEqual(status.processedCount, 0)
-    XCTAssertEqual(winners.count, 1)
   }
 }
