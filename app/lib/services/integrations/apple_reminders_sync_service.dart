@@ -199,11 +199,8 @@ class AppleRemindersSyncService {
     final batchUpdates = <Map<String, dynamic>>[];
 
     for (final item in pendingItems) {
-      final calendarItemId = await _remindersService.addReminder(
-        title: item.description,
-        notes: 'From Omi',
-        dueDate: item.dueAt,
-      );
+      // Finds the reminder an earlier pass made when the server never recorded it.
+      final calendarItemId = await _remindersService.exportTaskReminder(item, ownerUid: SharedPreferencesUtil().uid);
 
       if (calendarItemId != null) {
         batchUpdates.add({
@@ -308,6 +305,7 @@ class AppleRemindersSyncService {
             item.appleReminderId!,
             title: needsTitleUpdate ? item.description : null,
             dueDate: needsDueUpdate ? item.dueAt : null,
+            clearDueDate: needsDueUpdate && item.dueAt == null,
           );
           stats['titleDuePushed'] = stats['titleDuePushed']! + 1;
         }
