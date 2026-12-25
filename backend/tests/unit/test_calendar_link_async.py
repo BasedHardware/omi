@@ -18,21 +18,14 @@ assert the offload stays in place.
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import dotted_direct_calls, dotted_offloads
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 CONV_ROUTER = BACKEND_DIR / "routers" / "conversations.py"
 
 _HANDLERS = {"link_calendar_event", "auto_link_calendar_event"}
 # Synchronous Firestore-backed calls that must be offloaded, not run on the loop.
 _BLOCKING = {"_get_valid_conversation_by_id", "users_db.get_integration", "conversations_db.update_conversation"}
-
-
-def _dotted(func):
-    """Render a Call.func as ``name`` or ``obj.attr``; None if it is neither."""
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}"
-    return None
 
 
 def _handler_nodes():
@@ -43,34 +36,10 @@ def _handler_nodes():
     return nodes
 
 
-def _direct_calls(node):
-    return {name for sub in ast.walk(node) if isinstance(sub, ast.Call) and (name := _dotted(sub.func))}
-
-
-def _offloaded_via_run_blocking(node):
-    """Names passed as the function argument to an AWAITED ``run_blocking(executor, fn, ...)``.
-
-    The run_blocking call must be the operand of an ``await``. A bare ``run_blocking(...)``
-    without ``await`` returns a coroutine that never runs, so the offload would silently break
-    while still passing a looser wrapped-in-run_blocking check. Requiring the await closes that
-    regression gap.
-    """
-    offloaded = set()
-    for sub in ast.walk(node):
-        if not (isinstance(sub, ast.Await) and isinstance(sub.value, ast.Call)):
-            continue
-        call = sub.value
-        if _dotted(call.func) == "run_blocking" and len(call.args) >= 2:
-            name = _dotted(call.args[1])
-            if name:
-                offloaded.add(name)
-    return offloaded
-
-
 class TestCalendarLinkOffloadsFirestore:
     def test_no_blocking_firestore_call_runs_directly_in_the_handlers(self):
         for node in _handler_nodes():
-            leaked = _BLOCKING & _direct_calls(node)
+            leaked = _BLOCKING & dotted_direct_calls(node)
             assert not leaked, (
                 f"{node.name} runs blocking Firestore calls directly on the event loop: {sorted(leaked)}. "
                 f"Offload them with await run_blocking(db_executor, ...)."
@@ -79,7 +48,7 @@ class TestCalendarLinkOffloadsFirestore:
     def test_every_blocking_call_is_offloaded_via_run_blocking(self):
         offloaded = set()
         for node in _handler_nodes():
-            offloaded |= _offloaded_via_run_blocking(node)
+            offloaded |= dotted_offloads(node)
         missing = _BLOCKING - offloaded
         assert not missing, f"these blocking calls are not offloaded via run_blocking: {sorted(missing)}"
 

@@ -13,6 +13,8 @@ coroutine (offloaded but not awaited).
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import awaited_run_blocking_offloads, direct_calls
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 APP_INTEGRATIONS = BACKEND_DIR / 'utils' / 'app_integrations.py'
 
@@ -32,48 +34,19 @@ def _load_function(name):
     raise AssertionError(f'{name} not found in {APP_INTEGRATIONS}')
 
 
-def _ref_name(node):
-    """Name for an ast.Name (.id) or ast.Attribute (.attr); None otherwise."""
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    return None
-
-
-def _direct_calls(fn_node, callee):
-    return [n for n in ast.walk(fn_node) if isinstance(n, ast.Call) and _ref_name(n.func) == callee]
-
-
-def _awaited_run_blocking_offloads(fn_node):
-    """Yield (executor_name, target_name) for each AWAITED run_blocking(executor, target, ...) call.
-
-    Only awaited calls count: a bare run_blocking(...) without await is a dangling coroutine that
-    never runs, so the offload would silently do nothing.
-    """
-    for node in ast.walk(fn_node):
-        if not isinstance(node, ast.Await):
-            continue
-        call = node.value
-        if not isinstance(call, ast.Call) or _ref_name(call.func) != 'run_blocking':
-            continue
-        if len(call.args) >= 2:
-            yield _ref_name(call.args[0]), _ref_name(call.args[1])
-
-
 def test_blocking_calls_are_not_called_directly():
     for fn_name, blocking in TARGETS.items():
         fn = _load_function(fn_name)
         for callee in blocking:
             assert (
-                _direct_calls(fn, callee) == []
+                direct_calls(fn, callee) == []
             ), f'{callee} is called directly in {fn_name}; it must be offloaded via run_blocking'
 
 
 def test_blocking_calls_are_offloaded_and_awaited():
     for fn_name, blocking in TARGETS.items():
         fn = _load_function(fn_name)
-        targets = [target for _executor, target in _awaited_run_blocking_offloads(fn)]
+        targets = [target for _executor, target in awaited_run_blocking_offloads(fn)]
         for callee in blocking:
             assert callee in targets, (
                 f'{callee} must be offloaded via an AWAITED run_blocking(db_executor, {callee}, ...) '
@@ -85,7 +58,7 @@ def test_offloads_use_db_executor():
     all_blocking = {callee for calls in TARGETS.values() for callee in calls}
     for fn_name in TARGETS:
         fn = _load_function(fn_name)
-        for executor, target in _awaited_run_blocking_offloads(fn):
+        for executor, target in awaited_run_blocking_offloads(fn):
             if target in all_blocking:
                 assert executor == 'db_executor', (
                     f'{target} is a Firestore call and must be offloaded on db_executor (Firestore/Redis '

@@ -14,6 +14,8 @@ coroutine (offloaded but not awaited).
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import awaited_run_blocking_offloads, direct_calls
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 TASK_SYNC = BACKEND_DIR / 'utils' / 'task_sync.py'
 BLOCKING_CALLS = (
@@ -28,46 +30,17 @@ def _module():
     return ast.parse(TASK_SYNC.read_text(encoding='utf-8'))
 
 
-def _ref_name(node):
-    """Name for an ast.Name (.id) or ast.Attribute (.attr); None otherwise."""
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    return None
-
-
-def _direct_calls(tree, callee):
-    return [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _ref_name(n.func) == callee]
-
-
-def _awaited_run_blocking_offloads(tree):
-    """Yield (executor_name, target_name) for each AWAITED run_blocking(executor, target, ...) call.
-
-    Only awaited calls count: a bare run_blocking(...) without await is a dangling coroutine that
-    never runs, so the offload would silently do nothing.
-    """
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Await):
-            continue
-        call = node.value
-        if not isinstance(call, ast.Call) or _ref_name(call.func) != 'run_blocking':
-            continue
-        if len(call.args) >= 2:
-            yield _ref_name(call.args[0]), _ref_name(call.args[1])
-
-
 def test_blocking_calls_are_not_called_directly():
     tree = _module()
     for callee in BLOCKING_CALLS:
         assert (
-            _direct_calls(tree, callee) == []
+            direct_calls(tree, callee) == []
         ), f'{callee} is called directly in task_sync.py; it must be offloaded via run_blocking'
 
 
 def test_blocking_calls_are_offloaded_and_awaited():
     tree = _module()
-    targets = [target for _executor, target in _awaited_run_blocking_offloads(tree)]
+    targets = [target for _executor, target in awaited_run_blocking_offloads(tree)]
     for callee in BLOCKING_CALLS:
         assert callee in targets, (
             f'{callee} must be offloaded via an AWAITED run_blocking(db_executor, ...); '
@@ -77,7 +50,7 @@ def test_blocking_calls_are_offloaded_and_awaited():
 
 def test_offloads_use_db_executor():
     tree = _module()
-    for executor, target in _awaited_run_blocking_offloads(tree):
+    for executor, target in awaited_run_blocking_offloads(tree):
         if target in BLOCKING_CALLS:
             assert executor == 'db_executor', (
                 f'{target} is a Firestore call and must be offloaded on db_executor (Firestore/Redis '

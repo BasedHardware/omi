@@ -15,19 +15,13 @@ actually awaited (a bare call would be a dangling coroutine that never runs).
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import dotted_direct_calls, dotted_offloads
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 CALENDAR_LINKING = BACKEND_DIR / "utils" / "conversations" / "calendar_linking.py"
 
 _HELPERS = {"get_overlapping_calendar_event", "write_conversation_link_to_calendar_event"}
 _BLOCKING = "users_db.get_integration"
-
-
-def _dotted(func):
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}"
-    return None
 
 
 def _helper_nodes():
@@ -38,40 +32,17 @@ def _helper_nodes():
     return nodes
 
 
-def _direct_calls(node):
-    return {name for sub in ast.walk(node) if isinstance(sub, ast.Call) and (name := _dotted(sub.func))}
-
-
-def _offloaded_via_awaited_run_blocking(node):
-    """Names passed as the function arg to an AWAITED ``run_blocking(executor, fn, ...)`` call.
-
-    The run_blocking call must be the operand of an ``await``: a bare ``run_blocking(...)``
-    without ``await`` returns a coroutine that never runs, so the offload would silently break
-    while still passing a looser wrapped-in-run_blocking check.
-    """
-    offloaded = set()
-    for sub in ast.walk(node):
-        if not (isinstance(sub, ast.Await) and isinstance(sub.value, ast.Call)):
-            continue
-        call = sub.value
-        if _dotted(call.func) == "run_blocking" and len(call.args) >= 2:
-            name = _dotted(call.args[1])
-            if name:
-                offloaded.add(name)
-    return offloaded
-
-
 class TestCalendarLinkingHelpersOffloadFirestore:
     def test_get_integration_is_not_called_directly_in_the_helpers(self):
         for node in _helper_nodes():
-            assert _BLOCKING not in _direct_calls(node), (
+            assert _BLOCKING not in dotted_direct_calls(node), (
                 f"{node.name} runs {_BLOCKING} directly on the event loop. "
                 f"Offload it with await run_blocking(db_executor, ...)."
             )
 
     def test_get_integration_is_offloaded_via_awaited_run_blocking_in_both(self):
         for node in _helper_nodes():
-            offloaded = _offloaded_via_awaited_run_blocking(node)
+            offloaded = dotted_offloads(node)
             assert _BLOCKING in offloaded, f"{node.name} does not offload {_BLOCKING} via an awaited run_blocking call"
 
     def test_helpers_are_async(self):

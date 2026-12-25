@@ -16,19 +16,13 @@ These AST checks assert the offload stays in place. The check is scoped to
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import dotted, dotted_direct_calls, dotted_offloads
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 INTEGRATIONS_ROUTER = BACKEND_DIR / "routers" / "integrations.py"
 
 _HANDLER = "handle_oauth_callback"
 _BLOCKING = "users_db.set_integration"
-
-
-def _dotted(func):
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}"
-    return None
 
 
 def _handler_node():
@@ -41,40 +35,16 @@ def _handler_node():
     return node
 
 
-def _direct_calls(node):
-    return {name for sub in ast.walk(node) if isinstance(sub, ast.Call) and (name := _dotted(sub.func))}
-
-
-def _offloaded_via_run_blocking(node):
-    """Names passed as the function arg to an AWAITED ``run_blocking(executor, fn, ...)`` call.
-
-    The ``run_blocking`` call must be the operand of an ``await``. A bare ``run_blocking(...)``
-    without ``await`` returns a coroutine that never runs, so the offload would silently break
-    while still passing a looser "is it wrapped in run_blocking" check. Requiring the await
-    closes that regression gap.
-    """
-    offloaded = set()
-    for sub in ast.walk(node):
-        if not (isinstance(sub, ast.Await) and isinstance(sub.value, ast.Call)):
-            continue
-        call = sub.value
-        if _dotted(call.func) == "run_blocking" and len(call.args) >= 2:
-            name = _dotted(call.args[1])
-            if name:
-                offloaded.add(name)
-    return offloaded
-
-
 class TestOAuthCallbackOffloadsFirestore:
     def test_set_integration_is_not_called_directly_in_the_async_handler(self):
-        leaked = _BLOCKING in _direct_calls(_handler_node())
+        leaked = _BLOCKING in dotted_direct_calls(_handler_node())
         assert not leaked, (
             f"{_HANDLER} runs {_BLOCKING} directly on the event loop. "
             f"Offload it with await run_blocking(db_executor, ...)."
         )
 
     def test_set_integration_is_offloaded_via_run_blocking(self):
-        offloaded = _offloaded_via_run_blocking(_handler_node())
+        offloaded = dotted_offloads(_handler_node())
         assert _BLOCKING in offloaded, f"{_BLOCKING} is not offloaded via run_blocking in {_HANDLER}"
 
     def test_offload_is_awaited_not_a_dangling_coroutine(self):
@@ -85,9 +55,9 @@ class TestOAuthCallbackOffloadsFirestore:
         awaited = any(
             isinstance(sub, ast.Await)
             and isinstance(sub.value, ast.Call)
-            and _dotted(sub.value.func) == "run_blocking"
+            and dotted(sub.value.func) == "run_blocking"
             and len(sub.value.args) >= 2
-            and _dotted(sub.value.args[1]) == _BLOCKING
+            and dotted(sub.value.args[1]) == _BLOCKING
             for sub in ast.walk(node)
         )
         assert awaited, f"the run_blocking({_BLOCKING}) call must be awaited, not a dangling coroutine"

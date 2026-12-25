@@ -19,6 +19,8 @@ outright.
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import dotted
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
 _GATES = frozenset({"enforce_chat_quota", "enforce_desktop_chat_quota"})
@@ -30,14 +32,6 @@ _ROUTERS = (
 )
 
 
-def _dotted(func):
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}"
-    return None
-
-
 def _async_handlers(path):
     tree = ast.parse((BACKEND_DIR / path).read_text(encoding="utf-8"))
     return [n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)]
@@ -46,8 +40,8 @@ def _async_handlers(path):
 def _direct_gate_calls(node):
     found = []
     for sub in ast.walk(node):
-        if isinstance(sub, ast.Call) and _dotted(sub.func) in _GATES:
-            found.append((_dotted(sub.func), sub.lineno))
+        if isinstance(sub, ast.Call) and dotted(sub.func) in _GATES:
+            found.append((dotted(sub.func), sub.lineno))
     return found
 
 
@@ -57,10 +51,10 @@ def _offloaded_gates(node):
         if not (isinstance(sub, ast.Await) and isinstance(sub.value, ast.Call)):
             continue
         call = sub.value
-        if _dotted(call.func) == "run_blocking" and len(call.args) >= 2:
-            name = _dotted(call.args[1])
+        if dotted(call.func) == "run_blocking" and len(call.args) >= 2:
+            name = dotted(call.args[1])
             if name in _GATES:
-                offloaded[name] = _dotted(call.args[0])
+                offloaded[name] = dotted(call.args[0])
     return offloaded
 
 

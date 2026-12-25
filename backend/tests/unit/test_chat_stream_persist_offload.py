@@ -15,20 +15,14 @@ the executor and the awaited-yield shape were established here.
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import dotted
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 CHAT_ROUTER = BACKEND_DIR / "utils" / "chat_turn.py"
 
 _GENERATOR = "generate_stream"
 _EMITTER = "emit_done_frame"
 _PERSIST = "process_message"
-
-
-def _dotted(func):
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}"
-    return None
 
 
 def _tree():
@@ -58,7 +52,7 @@ def test_the_done_frame_emitter_is_async():
 
 def test_the_answer_is_not_persisted_on_the_event_loop():
     node = _find(_EMITTER)
-    direct = [sub.lineno for sub in ast.walk(node) if isinstance(sub, ast.Call) and _dotted(sub.func) == _PERSIST]
+    direct = [sub.lineno for sub in ast.walk(node) if isinstance(sub, ast.Call) and dotted(sub.func) == _PERSIST]
     assert not direct, (
         f"{_EMITTER} calls {_PERSIST} directly at line(s) {direct}. "
         f"Offload it with await run_blocking(db_executor, {_PERSIST}, ...)."
@@ -72,8 +66,8 @@ def test_the_answer_is_persisted_through_an_awaited_run_blocking():
         if not (isinstance(sub, ast.Await) and isinstance(sub.value, ast.Call)):
             continue
         call = sub.value
-        if _dotted(call.func) == "run_blocking" and len(call.args) >= 2:
-            offloaded[_dotted(call.args[1])] = _dotted(call.args[0])
+        if dotted(call.func) == "run_blocking" and len(call.args) >= 2:
+            offloaded[dotted(call.args[1])] = dotted(call.args[0])
 
     assert _PERSIST in offloaded, f"{_PERSIST} is not offloaded via an awaited run_blocking call"
     assert offloaded[_PERSIST] == "db_executor", f"{_PERSIST} offloads to {offloaded[_PERSIST]}, not db_executor"
@@ -86,7 +80,7 @@ def test_every_done_frame_yield_awaits_the_emitter():
         if not isinstance(sub, ast.Yield) or sub.value is None:
             continue
         value = sub.value
-        if isinstance(value, ast.Call) and _dotted(value.func) == _EMITTER:
+        if isinstance(value, ast.Call) and dotted(value.func) == _EMITTER:
             bare.append(sub.lineno)
 
     assert not bare, (
