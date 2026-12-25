@@ -31,12 +31,36 @@ after `ensureStorageAdmission`. None of them uploads, polls or deletes on its ow
 | Native recordings (`native_recording_intake.dart`) | `audio_omibatch*` files written by iOS/Android native code | see below | see below |
 
 LittleFS multi-file sync uses a temporary packet spool while its durable WAL writer runs. It
-reserves the maximum remaining spool bytes through the same disk-admission gate before requesting
-BLE data, enforces that limit per packet, and releases the reservation after cleanup. WAL service
-startup removes leftover spool audio after a killed transfer. Spool bytes confer no custody or
-permission to delete the pendant copy. An owner-scoped pending cursor records the expected chunk
+reserves the maximum remaining spool bytes through the same disk-admission gate, and writes the spool at
+full size before requesting BLE data, so a full disk cannot interrupt a read. A link with a small MTU
+cuts the pendant's 440-byte blocks into several packets; the spool puts them back together. This firmware
+deletes a file by itself once it has sent all of it, so the spool can be the only copy: one left by a
+killed app or a full disk stays, named for its account, and is saved before the next read. Account
+deletion removes it. Spool bytes confer no custody or permission to delete the pendant copy.
+An older app version left a spool without an owner in the temporary folder. It stays there, is never
+published, and goes with any account deletion.
+A file is deleted only when exactly the listed length arrived, no block came twice in a row, a continued
+read went on in the block the last one stopped in, and the pendant sent its end byte (a timeout is not one).
+All of this is checked once more after the phone stopped listening. Otherwise what arrived is saved, nothing is deleted, and the
+next read starts at zero. A checkpoint without a version is from an app that could stop inside a block, so its
+read starts at zero too.
+Lists, reads and deletes take turns. File numbers shift after every delete, so a DELETE follows a fresh
+LIST and names a saved file by its start and size; a file that is missing there, not unique, or undated in
+a list that did not show every file, is left alone. An owner-scoped pending cursor records the expected chunk
 before index registration. After a restart, the cursor can advance only when the durable index
 and the matching file digest prove the chunk was registered.
+
+SD cards before 3.0.16 report how much they sent, not how much a phone saved, so that position is ignored.
+A read continues only from this account's own checkpoint: committed after each saved chunk, never past a
+packet that did not arrive whole, and checked by the digest of its last packet. Without one, or when
+the card says it never sent that far, it starts at 0. What is left after a checkpoint stays listed, however short.
+A read starts once nothing has arrived for half a second, so late packets of an earlier one cannot count.
+CLEAR needs exactly the size that was read, without a packet that came twice in a row or is out of number, on the link it was read on, and counts only after the pendant's 200 answer.
+
+Beside each checkpoint, `DeviceFileLog` notes which frames were saved, with their digest, and which reads
+failed. Audio that is read again is compared with it and not saved twice. A file or card that fails does not
+hold up the others. The app reads it three times, then once a day, until its size changes or a read gets
+further than all before it. A person can always ask for it.
 
 An ordinary live pendant shutdown can retain a tail even when every frame was sent over the socket.
 When automatic cloud sync is allowed, that tail joins the pending WAL queue and stays off Home's manual list.
