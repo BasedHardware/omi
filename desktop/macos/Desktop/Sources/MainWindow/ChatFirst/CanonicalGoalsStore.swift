@@ -57,6 +57,8 @@ final class CanonicalGoalsStore: ObservableObject {
   @Published private(set) var availability: Availability = .inactive
   @Published private(set) var error: String?
   @Published private(set) var focusMutationGoalID: String?
+  /// Whether the last `loadDetail` failure proves the goal no longer exists, rather than a request that can be retried.
+  private(set) var detailIsGone = false
 
   private let client: any CanonicalGoalsClient
   private let ownerIDProvider: () -> String?
@@ -191,6 +193,7 @@ final class CanonicalGoalsStore: ObservableObject {
   /// in `TasksStore`.
   @discardableResult
   func loadDetail(goalID: String) async -> OmiAPI.GoalDetailProjection? {
+    detailIsGone = false
     guard let scope = captureScope(), let normalizedGoalID = normalized(goalID) else { return nil }
     do {
       let detail = try await client.getCanonicalGoalDetail(
@@ -212,7 +215,9 @@ final class CanonicalGoalsStore: ObservableObject {
       // A missing/revoked target must remain an inert link or an honest page
       // state; do not substitute a legacy-goal record.
       selectedGoalDetail = nil
-      self.error = "This goal is no longer available."
+      detailIsGone = ChatFirstConversationLinkPolicy.recordIsGone(error)
+      self.error =
+        detailIsGone ? "This goal is no longer available." : "Couldn't load this goal. Try again."
       return nil
     }
   }
