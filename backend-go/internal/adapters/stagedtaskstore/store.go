@@ -99,8 +99,8 @@ func (l legacySources) conversations(row stagedtasks.Document) []string {
 
 // onScreen reports whether the owner's screen showed the task too. That capture is a source of its own.
 func onScreen(row stagedtasks.Document) bool {
-	refs, _ := row["evidence_refs"].([]any)
-	return slices.ContainsFunc(refs, func(ref any) bool { return object(ref)["kind"] == "local_screen" })
+	refs, ok := row["evidence_refs"].([]any)
+	return ok && slices.ContainsFunc(refs, func(ref any) bool { return object(ref)["kind"] == "local_screen" })
 }
 
 // gone reports whether a conversation of the Candidate is deleted and none of its sources is left.

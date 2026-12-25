@@ -319,16 +319,17 @@ func taskDeleted(row map[string]any, tasks map[string]string, deleted docstore.D
 	return deletedSince(row, newest)
 }
 
-func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
-	page := review.ChangesPage{Changes: make([]review.Change, 0, min(journalSize, len(rows)))}
+func applied(row map[string]any) bool {
+	phase, present := row["phase"]
+	return !present || phase == "applied"
+}
+
+// visibleChanges keeps the applied changes that this reader may see and that show nothing of a deleted conversation.
+func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) ([]map[string]any, error) {
 	var shown []map[string]any
 	var sources []string
-	for _, row := range rows[:min(journalSize, len(rows))] {
-		phase, present := row["phase"]
-		if present && phase != "applied" {
-			continue
-		}
-		if !showDream && requiresAudience(row) {
+	for _, row := range rows {
+		if !applied(row) || !showDream && requiresAudience(row) {
 			continue
 		}
 		shown = append(shown, row)
@@ -339,25 +340,39 @@ func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 	}
 	tasks, err := taskConversations(tx, shown)
 	if err != nil {
-		return review.ChangesPage{}, err
+		return nil, err
 	}
 	deleted, err := tx.DeletedConversations(slices.AppendSeq(sources, maps.Values(tasks)))
 	if err != nil {
-		return review.ChangesPage{}, err
+		return nil, err
 	}
 	newest := sync.OnceValues(tx.NewestDeletion)
+	var visible []map[string]any
 	for _, row := range shown {
-		if sourceDeleted(row, deleted) {
-			continue
+		hidden := sourceDeleted(row, deleted)
+		if !hidden {
+			if hidden, err = taskDeleted(row, tasks, deleted, newest); err != nil {
+				return nil, err
+			}
 		}
-		if hidden, err := taskDeleted(row, tasks, deleted, newest); err != nil {
-			return review.ChangesPage{}, err
-		} else if hidden {
+		if hidden {
 			continue
 		}
 		if err := dropUnnamedSpeech(row, deleted, newest); err != nil {
-			return review.ChangesPage{}, err
+			return nil, err
 		}
+		visible = append(visible, row)
+	}
+	return visible, nil
+}
+
+func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
+	visible, err := visibleChanges(tx, rows[:min(journalSize, len(rows))], showDream)
+	if err != nil {
+		return review.ChangesPage{}, err
+	}
+	page := review.ChangesPage{Changes: make([]review.Change, 0, len(visible))}
+	for _, row := range visible {
 		change, err := projectChange(row)
 		if err != nil {
 			return review.ChangesPage{}, err
