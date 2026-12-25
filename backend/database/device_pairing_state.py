@@ -12,7 +12,6 @@ from database._client import get_firestore_client, run_transactional
 from models.pre_pairing_quarantine import hash_device_key, utc_datetime
 
 _MAX_PAIRED_PENDANTS = 50
-_FIRST_USE_SAMPLE = 20
 
 
 def _iso_utc(dt: datetime | None) -> str | None:
@@ -81,51 +80,22 @@ def _has_prior_non_untrusted_conversation(user_ref: Any) -> bool:
     return False
 
 
-def _first_omi_use(user_ref: Any, now_utc: datetime) -> datetime | None:
-    """When an account that is only now asking about a pendant can first have used an Omi.
-
-    Its earliest dated Omi conversation, else now. None when the oldest rows cannot tell.
-    """
-    query = user_ref.collection('conversations').select(['capture_time_trust', 'source', 'created_at', 'started_at'])
-    rows = [doc.to_dict() or {} for doc in query.order_by('created_at').limit(_FIRST_USE_SAMPLE).stream()]
-    used = [
-        at
-        for row in rows
-        if row.get('capture_time_trust') != 'untrusted' and row.get('source') in (None, 'omi', 'friend')
-        for at in (utc_datetime(row.get('created_at')), utc_datetime(row.get('started_at')))
-        if at is not None
-    ]
-    if used:
-        return min(now_utc, *used)
-    return now_utc if len(rows) < _FIRST_USE_SAMPLE else None
-
-
-def read_first_omi_use(uid: str, *, firestore_client: Any = None) -> datetime | None:
-    """The earliest moment recorded for the account's first Omi connection, if one was."""
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    snap = client.collection('users').document(uid).get()
-    raw = snap.to_dict() if getattr(snap, 'exists', False) else None
-    user_data = raw if isinstance(raw, Mapping) else {}
-    seen = [utc_datetime(user_data.get(field)) for field in ('first_pairing_seen_at', 'first_omi_use_at')]
-    return min((at for at in seen if at is not None), default=None)
-
-
-def _stamp_first(client: Any, user_ref: Any, field: str, at: datetime) -> datetime:
+def _stamp_first_pairing_seen(client: Any, user_ref: Any, now_utc: datetime) -> datetime:
     @transactional
     def _stamp(transaction):
         snap = user_ref.get(transaction=transaction)
         exists = bool(getattr(snap, 'exists', False))
         raw = snap.to_dict() if exists else None
         user_data = raw if isinstance(raw, Mapping) else {}
-        existing = utc_datetime(user_data.get(field))
-        if existing is not None:
-            return existing
-        updates = {field: at}
+        existing_seen = utc_datetime(user_data.get('first_pairing_seen_at'))
+        if existing_seen is not None:
+            return existing_seen
+        updates = {'first_pairing_seen_at': now_utc}
         if exists:
             transaction.update(user_ref, updates)
         else:
             transaction.set(user_ref, updates, merge=True)
-        return at
+        return now_utc
 
     return run_transactional(client, _stamp, transient=True)
 
@@ -161,13 +131,9 @@ def get_or_update_device_pairing_state(
         elif _has_prior_non_untrusted_conversation(user_ref):
             is_first_time_buyer = False
             first_pairing_seen_at = None
-            if utc_datetime(user_data.get('first_omi_use_at')) is None:
-                first_use = _first_omi_use(user_ref, utc_datetime(now) or datetime.now(timezone.utc))
-                if first_use is not None:
-                    _stamp_first(client, user_ref, 'first_omi_use_at', first_use)
         else:
             now_utc = utc_datetime(now) or datetime.now(timezone.utc)
-            persisted_seen = _stamp_first(client, user_ref, 'first_pairing_seen_at', now_utc)
+            persisted_seen = _stamp_first_pairing_seen(client, user_ref, now_utc)
             is_first_time_buyer = True
             first_pairing_seen_at = _iso_utc(persisted_seen)
 
