@@ -176,7 +176,8 @@ entire conversation. Raw and projection discovery read the committed frame
 table, never treating a media-only orphan as custody. Percent 0 restores the
 per-pause writer while readers retain support for existing framed objects.
 
-`AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT` defaults to 0. For admitted owners the
+`AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT` defaults to 0. Keep it at 0 until merge-guard
+enforcement is live on SCA-10644 and every manifest reader serves this change. For admitted owners the
 manifest JSON is gzipped before encryption, and object metadata carries
 `manifest_encoding=gzip`. `Content-Encoding` is never set, so storage cannot
 transcode the object. The metadata digest and the receipt's `manifest_sha256`
@@ -584,7 +585,8 @@ pack, including the check after the write that erases only the new generation.
 
 ### Operate and roll back
 
-`AUDIO_CUSTODY_SINGLE_PCM_PERCENT` defaults to 0. Set the same value on
+`AUDIO_CUSTODY_SINGLE_PCM_PERCENT` defaults to 0. Keep it at 0 until merge-guard
+enforcement is live on SCA-10644. Set the same value on
 backend-listen and pusher. It removes the pack, manifest and read-back for windows
 whose original Listen has confirmed.
 Set 0 on both to restore the previous writer; open sockets keep their admission
