@@ -2376,10 +2376,12 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             if plan.action == "refuse":
                 raise TrainError(plan.reason)
             if plan.action == "supersede":
-                weekly_hold = android_weekly_hold(production, candidate)
-                if weekly_hold:
+                hold = android_weekly_hold(production, candidate) or promote.submission_hold(
+                    "android", candidate.version, candidate.version_code
+                )
+                if hold:
                     promote.discard_play_edit(client, edit_id)
-                    return f"android=hold ({candidate.version} ({candidate.version_code}): {weekly_hold})"
+                    return f"android=hold ({candidate.version} ({candidate.version_code}): {hold})"
                 if not _sampling_ready(candidate.version_code, platform="android", dry_run=dry_run):
                     promote.discard_play_edit(client, edit_id)
                     return f"android=hold (unverified PostHog sampling for {candidate.version_code})"
@@ -2645,10 +2647,12 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             f"TRAIN_PIN_ANDROID {'none' if pin.is_none else f'{pin.version}/{pin.build}'} does not match the selected "
             f"candidate {candidate.version}/{candidate.version_code}; refusing to release an unaudited build"
         )
-    weekly_hold = android_weekly_hold(production, candidate)
-    if weekly_hold:
+    hold = android_weekly_hold(production, candidate) or promote.submission_hold(
+        "android", candidate.version, candidate.version_code
+    )
+    if hold:
         promote.discard_play_edit(client, edit_id)
-        return f"android=hold ({candidate.version} ({candidate.version_code}): {weekly_hold})"
+        return f"android=hold ({candidate.version} ({candidate.version_code}): {hold})"
     if not _sampling_ready(candidate.version_code, platform="android", dry_run=dry_run):
         promote.discard_play_edit(client, edit_id)
         return f"android=hold (unverified PostHog sampling for {candidate.version_code})"

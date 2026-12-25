@@ -103,12 +103,13 @@ class DispatchTests(unittest.TestCase):
                 self.assertNotIn("IOS_PENDING_RELEASE_HOLD", variables)
 
     def test_allowed_build_reaches_every_submitting_mode_and_never_as_an_empty_value(self):
-        with patch.dict(os.environ, {"IOS_SUBMIT_ALLOWED_BUILD": "1.0.622/1942"}):
+        allowed = {"IOS_SUBMIT_ALLOWED_BUILD": "1.0.622/1942", "ANDROID_SUBMIT_ALLOWED_BUILD": "1.0.622/1943"}
+        with patch.dict(os.environ, allowed):
             for options in ({}, {"mode": "ios-cycle"}, {"platform": "ios", "pin_ios": "1.0.622/1942"}):
                 with self.subTest(options=options):
                     variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
-                    self.assertEqual(variables["IOS_SUBMIT_ALLOWED_BUILD"], "1.0.622/1942")
-        with patch.dict(os.environ, {"IOS_SUBMIT_ALLOWED_BUILD": ""}):
+                    self.assertEqual({key: variables[key] for key in allowed}, allowed)
+        with patch.dict(os.environ, dict.fromkeys(allowed, "")):
             self.assertNotIn("", dispatcher.build_payload("app", dry_run=False)["environment"]["variables"].values())
 
     def test_submit_during_phase_travels_only_with_an_exact_scoped_ios_pin(self):

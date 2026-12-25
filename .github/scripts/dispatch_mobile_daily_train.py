@@ -135,7 +135,7 @@ def rollout_settings() -> dict[str, str]:
     # Codemagic drops a variables map containing an empty value.
     return {key: os.environ[key] for key in (
         "IOS_PHASED_JUMP_HOURS", "ANDROID_THIN_LIMIT_HOURS", "IOS_SUBMIT_IMMEDIATELY", "CRASHLYTICS_BQ_PROJECT",
-        "IOS_SUBMIT_ALLOWED_BUILD",
+        "IOS_SUBMIT_ALLOWED_BUILD", "ANDROID_SUBMIT_ALLOWED_BUILD",
     ) if os.environ.get(key)}
 
 

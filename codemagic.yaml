@@ -3079,6 +3079,7 @@ workflows:
         BRAKE_NOTES_LINE: "unset"
         ANDROID_WEEKLY_EXCEPTION: "unset"
         ANDROID_RELEASE_STARTED: "unset"
+        ANDROID_SUBMIT_ALLOWED_BUILD: "unset"
         CONFIRM: "not-confirmed"
     working_directory: app
     scripts:
@@ -3107,6 +3108,7 @@ workflows:
         PROMOTE_IOS_BUILD: "0"
         PROMOTE_ANDROID_BUILD: "0"
         IOS_SUBMIT_ALLOWED_BUILD: "unset"
+        ANDROID_SUBMIT_ALLOWED_BUILD: "unset"
     working_directory: app
     scripts:
       - name: Submit explicitly selected existing builds
@@ -3162,6 +3164,7 @@ workflows:
         # "true" promotes the exact newest processed iOS build to TestFlight external group Everyone.
         TRAIN_PROMOTE_BETA: "false"
         IOS_SUBMIT_ALLOWED_BUILD: "unset"
+        ANDROID_SUBMIT_ALLOWED_BUILD: "unset"
     working_directory: app
     scripts:
       - name: Release the newest internal builds through the stores

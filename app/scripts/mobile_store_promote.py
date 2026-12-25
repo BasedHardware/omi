@@ -831,6 +831,8 @@ def main() -> int:
             raise PromotionError("Android build supplied for iOS-only promotion")
         if ios and (hold := submission_hold("ios", args.version, args.ios_build)):
             raise PromotionError(hold)
+        if android and (hold := submission_hold("android", args.version, args.android_build)):
+            raise PromotionError(hold)
         release = Path(__file__).resolve().parents[1] / "changelog/releases" / f"{args.version}.json"
         ios_notes = require_notes(release, args.version, "ios") if ios else ""
         android_notes = require_notes(release, args.version, "android") if android else ""

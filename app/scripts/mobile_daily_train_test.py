@@ -46,7 +46,9 @@ _APPROVED_BUILD = patch.object(train, "ios_version_build", return_value={"id": "
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
 _ANDROID_INSTALLS = patch.object(train, "_android_installs", return_value=({}, 1000))
 _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
-_SUBMIT_ALLOWED = patch.dict(train.os.environ, {"IOS_SUBMIT_ALLOWED_BUILD": "1.0.554/1334"})
+_SUBMISSION_HOLD = promote.submission_hold
+# The Android tests submit many builds; the allowed-build tests restore the real check.
+_SUBMIT_ALLOWED = patch.object(promote, "submission_hold", return_value=None)
 _PAYWALL_LOOKUP = train.ios_paywall_hidden
 _PAYWALL_CLEAR = patch.object(train, "ios_paywall_hidden", return_value=False)
 
@@ -545,6 +547,7 @@ class RunIOSTests(unittest.TestCase):
         phase.assert_not_called()
         soak.assert_not_called()
 
+    @patch.object(promote, "submission_hold", _SUBMISSION_HOLD)
     def test_only_the_allowed_build_is_submitted_on_every_route(self):
         scoped = {"TRAIN_PLATFORM": "ios", "TRAIN_PIN_IOS": "1.0.554/1334"}
         routes = {
@@ -578,6 +581,7 @@ class RunIOSTests(unittest.TestCase):
                     else:
                         self.assertRegex(result, r"^ios=hold \(IOS_SUBMIT_ALLOWED_BUILD is .*, not 1\.0\.554/1334; nothing submitted\)$")
 
+    @patch.object(promote, "submission_hold", _SUBMISSION_HOLD)
     def test_a_missing_allowed_build_ends_a_pinned_run_green_and_does_not_block_a_release(self):
         env = {
             "IOS_SUBMIT_ALLOWED_BUILD": "", "IOS_SUBMIT_IMMEDIATELY": "false", "TRAIN_PLATFORM": "ios",
@@ -1722,6 +1726,23 @@ class AndroidTests(unittest.TestCase):
         ):
             summary = train.run_android(dry_run=False, release_date="2026-12-25")
         self.assertIn("android=hold (1.0.554 (1340): weekly limit: unknown when 1.0.553 (1300) passed a 5% share", summary)
+        client.edits().tracks().update.assert_not_called()
+
+    @patch.object(promote, "submission_hold", _SUBMISSION_HOLD)
+    def test_held_mode_supersede_needs_the_exact_allowed_build(self):
+        client = Mock()
+        self.production["releases"].append({
+            "name": train._staged_name_with_receipt("1.0.553"), "versionCodes": ["1300"],
+            "status": "inProgress", "userFraction": 0.10,
+        })
+        tracks = {"internal": self.internal, "alpha": self.alpha, "production": self.production}
+        with patch.object(promote, "CHANGES_NOT_SENT_FOR_REVIEW", True), patch.object(
+            promote, "play_edit", return_value=(client, "edit")
+        ), patch.object(promote, "play_track", side_effect=lambda c, e, name: tracks[name]), patch.object(
+            train, "android_weekly_hold", return_value=None
+        ), patch.dict(train.os.environ, {"TRAIN_PIN_ANDROID": "1.0.554/1340", "ANDROID_SUBMIT_ALLOWED_BUILD": "1.0.554/1339"}):
+            summary = train.run_android(dry_run=False, release_date="2026-12-25")
+        self.assertIn("ANDROID_SUBMIT_ALLOWED_BUILD is '1.0.554/1339', not 1.0.554/1340; nothing submitted", summary)
         client.edits().tracks().update.assert_not_called()
 
     def test_held_mode_supersede_retains_a_multi_code_completed_base(self):
@@ -3600,6 +3621,24 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
                 self.assertIsNone(train.android_weekly_hold(self.production, candidate))
         with patch.dict(train.os.environ, {"ANDROID_WEEKLY_EXCEPTION": "1.0.554/1340>crash: ANR on start"}):
             self.assertIn("automatic review commit accepted", self.run_train())
+
+    @patch.object(promote, "submission_hold", _SUBMISSION_HOLD)
+    def test_a_new_production_version_needs_the_exact_allowed_build(self):
+        env = train.os.environ
+        for value in ("", "unset", "1.0.554", "1.0.554/1341", "1.0.555/1340"):
+            with self.subTest(value=value), patch.dict(env, {"ANDROID_SUBMIT_ALLOWED_BUILD": value}):
+                self.assertRegex(
+                    self.run_train(), r"^android=hold .*ANDROID_SUBMIT_ALLOWED_BUILD is .*not 1\.0\.554/1340; nothing submitted"
+                )
+        self.client.edits().tracks().update.assert_not_called()
+        for value in ("1.0.554/1340", " 1.0.554/1340\n"):
+            with self.subTest(value=value), patch.dict(env, {"ANDROID_SUBMIT_ALLOWED_BUILD": value}):
+                self.assertIn("automatic review commit accepted", self.run_train())
+
+    @patch.object(promote, "submission_hold", _SUBMISSION_HOLD)
+    def test_a_rollout_in_flight_advances_without_an_allowed_build(self):
+        with patch.dict(train.os.environ, {"ANDROID_SUBMIT_ALLOWED_BUILD": ""}):
+            self._slow_rollout(datetime(2026, 12, 1, 10, tzinfo=timezone.utc), 0.10, (30, "inProgress", 0.10), (72.5, "inProgress", 0.50))
 
     def _slow_rollout(self, began, share, *steps):
         """Run the ladder at the given ages in hours; return the last written release."""
