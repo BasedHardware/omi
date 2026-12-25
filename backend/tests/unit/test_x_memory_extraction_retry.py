@@ -70,7 +70,7 @@ def test_pending_x_source_is_acknowledged_only_after_memory_writes_succeed(monke
     acknowledgements = []
     memory = Memory(content='User prefers tea', category=MemoryCategory.interesting)
 
-    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args: [memory])
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args, **kwargs: [memory])
     monkeypatch.setattr(
         x_connector.x_posts_db,
         'mark_memory_extraction_completed',
@@ -91,7 +91,7 @@ def test_pending_x_source_is_acknowledged_only_after_memory_writes_succeed(monke
 
     assert acknowledgements == []
 
-    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args: [])
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args, **kwargs: [])
     assert x_connector._extract_and_index('uid-1', [post]) == 0
     assert acknowledgements == [('uid-1', ['post-1'])]
 

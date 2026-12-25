@@ -471,22 +471,16 @@ def perform_merge_async(
         # Its created webhook is held until a failure can no longer roll the record back.
         created_webhook_sends: List[Callable[[], None]] = []
         if reprocess or new_conversation.manual_end:
-            try:
-                with lifecycle_service.processing_admission_guard(uid, new_conversation_id, rollback_on_failure=False):
-                    processed_conversation = process_conversation(
-                        uid,
-                        new_conversation.language or "en",
-                        new_conversation,
-                        trigger=ProcessingTrigger.MERGE,
-                        created_webhook_observer=created_webhook_sends.append,
-                    )
-            except FinalizationOwnedElsewhere:
-                raise
-            except Exception as e:
-                logger.error(f"Error processing merged conversation: {e}")
-                # Even if processing fails, continue with cleanup
-                # Mark conversation as completed
-                lifecycle_service.complete(uid, new_conversation_id)
+            # A failure here propagates to the rollback below: the sources still hold the only
+            # title, notes and tasks these recordings have, so they outlive a blank merge.
+            with lifecycle_service.processing_admission_guard(uid, new_conversation_id, rollback_on_failure=False):
+                process_conversation(
+                    uid,
+                    new_conversation.language or "en",
+                    new_conversation,
+                    trigger=ProcessingTrigger.MERGE,
+                    created_webhook_observer=created_webhook_sends.append,
+                )
         else:
             # If not reprocessing, just mark as completed
             lifecycle_service.complete(uid, new_conversation_id)

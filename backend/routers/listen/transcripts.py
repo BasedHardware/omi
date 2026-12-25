@@ -1140,8 +1140,35 @@ class TranscriptProcessor:
                         raw['audio_capture_start'] = float(abs_start)
                         raw['audio_capture_end'] = float(abs_end)
             missing_capture_windows = any(raw.get('_capture_window_unavailable') for raw in raw_segments)
-            data = await self.cache.get(self.host.state.current_conversation_id)
+            read_error: Optional[Exception] = None
+            data: Optional[Dict[str, Any]] = None
+            try:
+                data = await self.cache.get(self.host.state.current_conversation_id)
+            except asyncio.CancelledError:
+                self._requeue_legacy_persist(legacy_retry_segments, photos)
+                raise
+            except Exception as error:
+                read_error = error
             if not data:
+                # The buffers are already drained, so an unread row must put the words back.
+                self._requeue_legacy_persist(legacy_retry_segments, photos)
+                self._legacy_persist_failures += 1
+                self._legacy_retry_until = time.monotonic() + min(
+                    8.0, 0.5 * 2 ** min(self._legacy_persist_failures - 1, 4)
+                )
+                logger.error(
+                    'Live conversation read failed; retained %d segment(s) for retry type=%s',
+                    len(legacy_retry_segments or []),
+                    type(read_error).__name__ if read_error else 'missing',
+                )
+                if read_error is None and conversation_id:
+                    # The row is gone, not unreadable: the same rollover a refused write takes.
+                    try:
+                        await self.host.conversations.create_new_in_progress_conversation(rollover=True)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as error:
+                        logger.error('Live transcript rollover failed type=%s', type(error).__name__)
                 continue
             finished_at = datetime.now(timezone.utc)
             started_at: Optional[datetime] = None

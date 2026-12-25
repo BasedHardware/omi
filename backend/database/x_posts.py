@@ -30,6 +30,9 @@ KIND_TWEET = 'tweet'
 KIND_BOOKMARK = 'bookmark'
 KIND_LIKE = 'like'
 
+# `fetched_from` of a post stored by the short public-timeline fallback while the official API was failing.
+SOURCE_PUBLIC_TIMELINE = 'rapidapi'
+
 
 def _posts_ref(uid: str) -> Any:
     return db.collection(users_collection).document(uid).collection(x_posts_collection)
@@ -176,10 +179,15 @@ def get_newest_tweet_id(uid: str) -> Optional[str]:
     Tweet ids are snowflake ids — lexicographically larger ids are newer once
     zero-padded, but they're numeric strings of equal-ish length so we compare
     as ints to be safe.
+
+    Posts from the public-timeline fallback do not move the cursor: it returns only
+    the latest few, so counting them would skip every older post it did not return.
     """
     docs = list(_posts_ref(uid).where(filter=FieldFilter('kind', '==', KIND_TWEET)).stream())
     best: Optional[int] = None
     for d in docs:
+        if (d.to_dict() or {}).get('fetched_from') == SOURCE_PUBLIC_TIMELINE:
+            continue
         try:
             v = int(d.id)
         except (TypeError, ValueError):

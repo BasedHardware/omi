@@ -843,7 +843,12 @@ class ListenSessionRuntime:
             if await self.wait(60):
                 break
             await self.persistence.call(flush_session_census)
-            transcription_seconds = await self._flush_usage(final=False)
+            try:
+                transcription_seconds = await self._flush_usage(final=False)
+            except Exception as error:
+                # The unrecorded seconds stay owed: the billing mark only moves on success.
+                transcription_seconds = 0
+                logger.error('Live usage flush failed type=%s', type(error).__name__)
             if self.use_custom_stt:
                 continue
             now = time.time()
@@ -888,7 +893,11 @@ class ListenSessionRuntime:
                         self.state.fair_use_dg_budget_exhausted = True
                 except Exception as error:
                     logger.error('Fair-use listen check failed type=%s', type(error).__name__)
-            await self._refresh_credits(transcription_seconds=transcription_seconds)
+            try:
+                await self._refresh_credits(transcription_seconds=transcription_seconds)
+            except Exception as error:
+                # Keep the last known balance; losing the recording is worse than a stale one.
+                logger.error('Live credit refresh failed type=%s', type(error).__name__)
 
     async def _refresh_credits(self, *, transcription_seconds: int = 0) -> None:
         admission = getattr(getattr(self, 'receiver', None), 'cap_admission', None)
@@ -1484,7 +1493,11 @@ class ListenSessionRuntime:
         except Exception as error:
             logger.error('STT finish failed type=%s', type(error).__name__)
         if not owner_persistence_blocked:
-            await self._flush_usage(final=True)
+            try:
+                await self._flush_usage(final=True)
+            except Exception as error:
+                # The rest of this teardown is what finalizes the recording.
+                logger.error('Final usage flush failed type=%s', type(error).__name__)
         await self._observe_pending_client_close()
         if self.request.websocket.client_state == WebSocketState.CONNECTED and not self.state.stt_terminal_failure:
             try:

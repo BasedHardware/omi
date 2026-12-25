@@ -111,6 +111,7 @@ def process_external_integration_memory(
             memory_data.text,
             memory_data.text_source_spec if memory_data.text_source_spec else memory_data.text_source.value,
             language=language,
+            strict=True,
         )
 
         if extracted_memories and len(extracted_memories) > 0:

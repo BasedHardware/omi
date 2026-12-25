@@ -420,6 +420,8 @@ def rebuild_knowledge_graph(
     require_generated_compute(uid, 'knowledge_graph')
     staged = _StagedRebuild()
     node_lock = threading.Lock()
+    provider_errors: List[Exception] = []
+    unparsed: List[str] = []
 
     def process_memory(memory: Dict[str, Any]) -> None:
         memory_id = memory.get('id', str(uuid.uuid4()))
@@ -446,13 +448,15 @@ def rebuild_knowledge_graph(
                 extraction: KnowledgeGraphExtraction = parser.parse(cast(str, cast(Any, response).content))
             except Exception as e:
                 logger.error(f"KG extraction parse failed for memory {memory_id}: {type(e).__name__}")
-                extraction = KnowledgeGraphExtraction(nodes=[], edges=[])
+                unparsed.append(memory_id)
+                return
 
             with node_lock:
                 staged.apply(extraction, memory_id)
 
-        except Exception:
+        except Exception as e:
             logging.exception(f"Error extracting knowledge graph from memory_id: {memory_id}")
+            provider_errors.append(e)
 
     futures: List[Any] = []
     for m in memories:
@@ -471,7 +475,15 @@ def rebuild_knowledge_graph(
             logging.exception("Error in concurrent memory extraction")
 
     # Only now is the replacement graph fully known. Anything that interrupts the
-    # extraction above leaves the account's stored graph untouched.
+    # extraction above leaves the account's stored graph untouched, and so does a
+    # provider that never answered: "no reply" is not "nothing in this memory".
+    # One unreadable reply does not hold up the rebuild; a rebuild of only those does.
+    if provider_errors:
+        raise RuntimeError(f'knowledge graph extraction failed for {len(provider_errors)} memories') from (
+            provider_errors[0]
+        )
+    if unparsed and not staged.nodes():
+        raise RuntimeError(f'knowledge graph extraction was unreadable for {len(unparsed)} memories')
     require_generated_compute(uid, 'knowledge_graph')
     kg_db.delete_knowledge_graph(uid, db_client=db_client)
     # `upsert_knowledge_node` resolves a node it does not find by id against label
