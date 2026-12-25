@@ -52,6 +52,35 @@ func TestValidation(t *testing.T) {
 	}
 }
 
+// The cases of the Python test for the same rule (backend/tests/unit/test_desktop_realtime.py).
+func TestOlderThanMinimum(t *testing.T) {
+	for _, tc := range []struct {
+		minimum, platform, version string
+		want                       bool
+	}{
+		{"0.13.0", "macos", "0.12.598", true},
+		{"0.13.0", "macOS", "0.12.598+12598", true},
+		{"0.13.0", "macos", "0.13.0", false},
+		{"0.13.0", "macos", "0.13.0+1", false},
+		{"0.9.10", "macos", "0.10.0", false},
+		{"0.13.0", "macos", "", false},
+		{"0.13.0", "macos", "unknown", false},
+		{"0.13.0", "", "0.12.598", false},
+		{"0.13.0", "windows", "0.12.598", false},
+		{"0.13.0", "ios", "0.12.598", false},
+		{"", "macos", "0.12.598", false},
+		{"soon", "macos", "0.12.598", false},
+	} {
+		p := Ports{OpenAIMinVersions: map[string]string{"macos": tc.minimum}}
+		if got := p.olderThanMinimum(tc.platform, tc.version); got != tc.want {
+			t.Errorf("%+v got %v", tc, got)
+		}
+	}
+	if (Ports{}).olderThanMinimum("macos", "0.1.0") {
+		t.Error("refused with no minimum set")
+	}
+}
+
 func TestJournalSchemas(t *testing.T) {
 	for _, raw := range []string{
 		`{"type":"questionCard","question_id":"q","text":"?","subject":{"kind":"goal","id":"g"},"options":[{"label":"yes","option_id":"a","prepared_answer":"yes"}]}`,

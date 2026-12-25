@@ -2,11 +2,12 @@ import hashlib
 import json
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Header, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StrictInt, StrictStr
 
@@ -28,6 +29,13 @@ _GEMINI_AUTH_TOKENS_URL = "https://generativelanguage.googleapis.com/v1alpha/aut
 # Desktop apps connect with the model named in the mint answer, so changing it here changes it for them.
 _OPENAI_REALTIME_MODEL = "gpt-realtime-2.1"
 _GEMINI_LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
+# The first release per platform that connects with the model named in the mint answer. Older apps always
+# connect with gpt-realtime-2 and stop working when it ends. While unset, every app is served.
+_MIN_VERSION_SETTINGS = {
+    "macos": "OMI_REALTIME_OPENAI_MIN_MACOS_VERSION",
+    "windows": "OMI_REALTIME_OPENAI_MIN_WINDOWS_VERSION",
+}
+_APP_VERSION = re.compile(r"([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:\+[0-9]+)?")
 _SESSION_START_WINDOW_MIN = 2
 _SESSION_MAX_MIN = 30
 
@@ -175,8 +183,23 @@ async def _persist_session(uid: str, token: str, provider: str, model: str, expi
         logger.warning("realtime session-record write failed for uid=%s", uid)
 
 
+def _older_than_minimum(platform: str | None, version: str | None) -> bool:
+    """False unless the platform has a minimum and both versions can be read."""
+    setting = _MIN_VERSION_SETTINGS.get((platform or "").lower())
+    minimum = _APP_VERSION.fullmatch(os.getenv(setting, "").strip()) if setting else None
+    current = _APP_VERSION.fullmatch(version or "")
+    if minimum is None or current is None:
+        return False
+    return [int(part) for part in current.groups()] < [int(part) for part in minimum.groups()]
+
+
 @router.post("/v2/realtime/session")
-async def mint_session(request: MintRequest, uid: str = Depends(get_current_user_uid)) -> JSONResponse:
+async def mint_session(
+    request: MintRequest,
+    uid: str = Depends(get_current_user_uid),
+    x_app_platform: Annotated[str | None, Header(alias="X-App-Platform")] = None,
+    x_app_version: Annotated[str | None, Header(alias="X-App-Version")] = None,
+) -> JSONResponse:
     # The hub only ever mints Omi's own provider token, so a user's BYOK key
     # (Anthropic, for desktop chat) must not exempt them from the cap here.
     await run_blocking(db_executor, enforce_desktop_chat_quota, uid, "desktop", byok_exempt=False)
@@ -184,7 +207,8 @@ async def mint_session(request: MintRequest, uid: str = Depends(get_current_user
         await run_blocking(db_executor, require_generated_compute, uid, 'desktop_chat_realtime', allow_byok=False)
     if request.provider == "openai":
         key = os.getenv("OPENAI_API_KEY", "").strip()
-        if not key:
+        # On this answer, installed apps switch to Gemini and keep live voice.
+        if not key or _older_than_minimum(x_app_platform, x_app_version):
             return _error(503, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", retryable=True)
         data, error = await _post_json(
             _OPENAI_CLIENT_SECRETS_URL,

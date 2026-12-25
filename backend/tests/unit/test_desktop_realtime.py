@@ -277,3 +277,76 @@ async def test_usage_blocks_quota_before_recording(monkeypatch):
         )
 
     assert error.value.status_code == 402
+
+
+@pytest.mark.parametrize(
+    "minimum, platform, version, refused",
+    [
+        ("0.13.0", "macos", "0.12.598", True),
+        ("0.13.0", "macOS", "0.12.598+12598", True),
+        ("0.13.0", "macos", "0.13.0", False),
+        ("0.13.0", "macos", "0.13.0+1", False),
+        ("0.9.10", "macos", "0.10.0", False),
+        ("0.13.0", "macos", None, False),
+        ("0.13.0", "macos", "unknown", False),
+        ("0.13.0", None, "0.12.598", False),
+        ("0.13.0", "windows", "0.12.598", False),
+        ("0.13.0", "ios", "0.12.598", False),
+        (None, "macos", "0.12.598", False),
+        ("", "macos", "0.12.598", False),
+        ("soon", "macos", "0.12.598", False),
+    ],
+)
+def test_openai_mint_is_refused_only_for_apps_older_than_the_minimum(monkeypatch, minimum, platform, version, refused):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    minted = []
+
+    async def run(_executor, _function, *_args, **_kwargs):
+        return None
+
+    async def mint(_url, provider, *_args):
+        minted.append(provider)
+        return {"value": "ek_synthetic", "name": "auth_tokens/synthetic"}, None
+
+    monkeypatch.setenv("OPENAI_API_KEY", "platform-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "platform-key")
+    if minimum is None:
+        monkeypatch.delenv("OMI_REALTIME_OPENAI_MIN_MACOS_VERSION", raising=False)
+    else:
+        monkeypatch.setenv("OMI_REALTIME_OPENAI_MIN_MACOS_VERSION", minimum)
+    monkeypatch.delenv("OMI_REALTIME_OPENAI_MIN_WINDOWS_VERSION", raising=False)
+    monkeypatch.setattr(desktop_realtime, "generated_compute_configured", lambda: False)
+    monkeypatch.setattr(desktop_realtime, "run_blocking", run)
+    monkeypatch.setattr(desktop_realtime, "_post_json", mint)
+    app = FastAPI()
+    app.include_router(desktop_realtime.router)
+    app.dependency_overrides[desktop_realtime.get_current_user_uid] = lambda: "synthetic-owner"
+    sent = {"X-App-Platform": platform, "X-App-Version": version}
+    headers = {name: value for name, value in sent.items() if value is not None}
+
+    with TestClient(app) as client:
+        openai = client.post("/v2/realtime/session", json={"provider": "openai"}, headers=headers)
+        gemini = client.post("/v2/realtime/session", json={"provider": "gemini"}, headers=headers)
+
+    assert gemini.status_code == 200
+    assert minted == (["gemini"] if refused else ["openai", "gemini"])
+    assert openai.status_code == (503 if refused else 200)
+    if refused:
+        assert openai.json() == {
+            "error": "OpenAI realtime is not configured",
+            "reason": "provider_not_configured",
+            "backend_route": "/v2/realtime/session",
+            "retryable": True,
+            "provider": "OpenAI",
+        }
+
+
+def test_each_platform_has_its_own_minimum(monkeypatch):
+    monkeypatch.setenv("OMI_REALTIME_OPENAI_MIN_MACOS_VERSION", "0.13.0")
+    monkeypatch.setenv("OMI_REALTIME_OPENAI_MIN_WINDOWS_VERSION", "1.0.36")
+    assert desktop_realtime._older_than_minimum("windows", "1.0.35")
+    assert not desktop_realtime._older_than_minimum("windows", "1.0.36")
+    assert desktop_realtime._older_than_minimum("macos", "0.12.598")
+    assert not desktop_realtime._older_than_minimum("macos", "1.0.35")

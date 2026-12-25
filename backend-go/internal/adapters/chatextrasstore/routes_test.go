@@ -196,6 +196,14 @@ func TestSessionAndQuota(t *testing.T) {
 		t.Fatal(a.stub.mint)
 	}
 	a.check(t, session, `{"provider":"other"}`, 400, "bad_provider")
+	a.p.OpenAIMinVersions = map[string]string{"macos": "0.13.0"}
+	a.headers = map[string]string{"X-App-Platform": "macos", "X-App-Version": "0.12.598"}
+	a.check(t, session, body, 503, `{"backend_route":"/v2/realtime/session","error":"OpenAI realtime is not configured","provider":"OpenAI","reason":"provider_not_configured","retryable":true}`)
+	a.check(t, session, `{"provider":"gemini"}`, 200, "ephemeral")
+	a.headers["X-App-Version"] = "0.13.0"
+	a.check(t, session, body, 200, "ephemeral")
+	a.headers = map[string]string{}
+	a.check(t, session, body, 200, "ephemeral")
 	a.p.Gemini = false
 	a.check(t, session, `{"provider":"gemini"}`, 503, "provider_not_configured")
 	a.stub.secret = cx.Secret{Status: 429, Code: "quota", Message: "slow"}

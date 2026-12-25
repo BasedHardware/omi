@@ -29,6 +29,9 @@ type Ports struct {
 	Limits         map[string]int64
 	Shadow         bool
 	OpenAI, Gemini bool
+	// OpenAIMinVersions holds, per platform ("macos", "windows"), the first app release that
+	// connects with the model named in the mint answer. Without an entry every app is served.
+	OpenAIMinVersions map[string]string
 }
 
 // Store owns counters and fenced writes.
@@ -63,6 +66,8 @@ func Unit(p Ports) apix.Unit {
 			headers = []string{"Content-Type"}
 		case "/v1/screen-task/gate", "/v1/screen-task/admission":
 			headers = []string{"X-App-Platform", "X-App-Build", "X-App-Version", "User-Agent"}
+		case "/v2/realtime/session":
+			headers = []string{"X-App-Platform", "X-App-Version"}
 		case "/v2/chat/generate-reply":
 			headers = []string{"X-App-Platform"}
 		}

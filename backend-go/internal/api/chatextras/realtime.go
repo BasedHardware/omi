@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,6 +78,32 @@ func authenticationFailure(s string) bool {
 	return false
 }
 
+var appVersion = regexp.MustCompile(`^([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:\+[0-9]+)?$`)
+
+// parseVersion reads three version parts. The build after a plus sign is not compared.
+func parseVersion(text string) ([]int, bool) {
+	match := appVersion.FindStringSubmatch(text)
+	if match == nil {
+		return nil, false
+	}
+	parts := make([]int, 0, 3)
+	for _, digits := range match[1:] {
+		n, err := strconv.Atoi(digits)
+		if err != nil {
+			return nil, false
+		}
+		parts = append(parts, n)
+	}
+	return parts, true
+}
+
+// olderThanMinimum is false unless the platform has a minimum and both versions can be read.
+func (p Ports) olderThanMinimum(platform, version string) bool {
+	minimum, set := parseVersion(strings.TrimSpace(p.OpenAIMinVersions[strings.ToLower(platform)]))
+	current, known := parseVersion(version)
+	return set && known && slices.Compare(current, minimum) < 0
+}
+
 func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
 	var req struct {
 		Provider *string `json:"provider"`
@@ -90,7 +119,8 @@ func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Ou
 	missing := "openai mint: no client secret in response"
 	switch r.Provider {
 	case "openai":
-		if !p.OpenAI {
+		// On this answer, installed apps switch to Gemini and keep live voice.
+		if !p.OpenAI || p.olderThanMinimum(in.Header("X-App-Platform"), in.Header("X-App-Version")) {
 			return response(problem(503, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", true))
 		}
 		r.Model = "gpt-realtime-2.1"
