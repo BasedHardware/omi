@@ -8,6 +8,7 @@ import 'package:calendar_date_picker2/calendar_date_picker2.dart';
 import 'package:provider/provider.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/schema/schema.dart';
@@ -72,6 +73,7 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
   String? _projectId;
   String? _savedProject;
   String? _draftProjectName;
+  final _createKey = const Uuid().v4();
 
   @override
   void initState() {
@@ -180,6 +182,8 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
           workstreamId: _projectId ?? automatic?.ref.entityId,
           dueAt: _selectedDueDate,
           completed: _isCompleted,
+          // Saving the same task again after a lost answer must not add a second one.
+          idempotencyKey: const Uuid().v5(_createKey, '$text|$_selectedDueDate|$_projectId|$_isCompleted'),
         );
         created = item;
         saved = item != null;
