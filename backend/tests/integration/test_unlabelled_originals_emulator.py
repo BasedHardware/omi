@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import json
 import time
 
+from google.cloud import firestore
 import pytest
 
 from database import batch_unlabelled_originals as originals, conversations
@@ -15,12 +16,14 @@ from database.batch_kept_files import KEPT_FIELD, STATE_FIELD
 from database.sync_content_documents import sync_content_document
 from tests.integration.test_conversation_batch_purge_emulator import plane, route  # noqa: F401
 from tests.integration.test_deleted_recording_text_emulator import (  # noqa: F401
+    ALL,
     AT,
     MINUTE,
     OTHER,
     RID,
     SECRET,
     _batch,
+    _batch_left,
     _card,
     _claim,
     _finish,
@@ -150,6 +153,26 @@ def test_an_original_that_another_upload_names_waits_for_its_living_recording(
     _finish(world, monkeypatch, OTHER)
     assert not blob.exists() and _noted(world) == [] == _noted(world, OTHER)
     assert _settled(world) == _settled(world, OTHER) == 'erased'
+
+
+def test_the_original_of_an_upload_that_never_landed_stays_for_the_living_recording_that_names_it(
+    world, archive, delete, monkeypatch  # noqa: F811
+):
+    """The first upload was sent to the deleted recording and names no destination. The second one landed elsewhere."""
+    _spoken(world, RID, 'card', 'unit')
+    _spoken(world, OTHER, 'living', 'living-unit')
+    blob = _original(world, archive)
+    _upload(world, blob, [RID])
+    _upload(world, blob, [OTHER], segment='living-unit')
+    for table in ('jobs', 'results'):
+        sent = {'conversation_id': RID, 'conversation_ids': firestore.DELETE_FIELD}
+        world.client.collection(f'batch_pipeline_prod_{table}').document('unit').update(sent)
+    delete('card')
+    _finish(world, monkeypatch)
+    assert blob.exists() and _batch_left(world, world.files, 'living-unit') == ALL('living-unit')
+    assert not _batch_left(world, world.files, 'unit') and SECRET in _said(world, OTHER)
+    assert _noted(world) == [(blob.name, 'content-unit', 'kept_other_conversation')]
+    assert _settled(world) == 'files_kept'
 
 
 @pytest.mark.parametrize(

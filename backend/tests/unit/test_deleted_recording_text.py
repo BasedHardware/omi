@@ -193,6 +193,18 @@ def _both(*ids):
         # An upload into this very recording that never got further.
         ({'conversation_id': 'gone'}, {}, None, None, None),
         ({'conversation_id': 'gone', 'projection_binding': {}}, _both('living'), None, None, LIVING),
+        # The same upload, but a living recording is its target or its source.
+        (
+            {'conversation_id': 'gone', 'projection_binding': {'target_conversation_id': 'living'}},
+            {},
+            None,
+            None,
+            LIVING,
+        ),
+        ({'conversation_id': 'gone', 'capture_source_conversation_id': 'living'}, {}, None, None, LIVING),
+        ({**_both('gone'), 'capture_source_conversation_id': 'living'}, {}, None, None, LIVING),
+        ({'conversation_id': 'gone', 'capture_source_conversation_id': 'unknown'}, {}, None, None, UNPROVEN),
+        ({**_both('gone'), 'projection_binding': {'target_conversation_id': 'unknown'}}, {}, None, None, None),
     ],
 )
 def test_the_id_of_the_capture_time_is_no_conversation_once_the_speech_has_one(job, result, row, record, reason):

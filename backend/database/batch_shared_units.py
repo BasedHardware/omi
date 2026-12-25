@@ -7,7 +7,7 @@ stays owed. A conversation that is no raw recording is purged as before: this ne
 A conversation without a row is unneeded only if its owner deleted it. A merge removes rows too, so otherwise nobody
 knows, and the unit stays. The exception is the id a unit gets from its capture time, before anyone knows whose
 speech it holds: once ``conversation_ids`` names where the speech went, that id is no conversation unless a row or a
-deletion record has it.
+deletion record has it. The same goes for the target and the capture source an upload was sent with.
 """
 
 from typing import Any, Iterable, Mapping
@@ -67,7 +67,10 @@ class SharedUnits:
         captured: set[Any] = set()
         spoken: set[Any] = set()  # Named by a job or a result as a place where its speech went.
         for row in rows:
-            first = {row.get('conversation_id'), (row.get('item') or {}).get('conversation_id')} - {None}
+            first: set[Any] = {(row.get('projection_binding') or {}).get('target_conversation_id')}
+            for sent in (row, row.get('item') or {}):
+                first |= {sent.get('conversation_id'), sent.get('capture_source_conversation_id')}
+            first -= {None}
             went: set[Any] = set(row.get('conversation_ids') or ())
             for receipt in (row.get('projection') or {}, *(row.get('projection_parts') or {}).values()):
                 went.add(receipt.get('conversation_id'))

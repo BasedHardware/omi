@@ -815,6 +815,40 @@ def test_an_upload_into_the_recording_that_never_landed_goes_with_it(world, dele
     assert _row(world, RID).get().to_dict()[STATE_FIELD] == 'erased'
 
 
+@pytest.mark.parametrize('dispatched', [True, False])
+@pytest.mark.parametrize(
+    'also',
+    [
+        {'projection_binding': {'target_conversation_id': OTHER}},
+        {'capture_source_conversation_id': OTHER},
+        {'source_conversation_ids': [RID, OTHER]},
+    ],
+    ids=['its target', 'its capture source', 'a source of its text'],
+)
+def test_an_upload_into_the_recording_stays_while_a_living_recording_needs_its_file(
+    world, delete, monkeypatch, also, dispatched
+):
+    """Like the upload above, it was sent to the deleted recording and has no ``conversation_ids``."""
+    monkeypatch.setattr(cloud_tasks, 'is_conversation_batch_purge_dispatch_configured', lambda: dispatched)
+    for rid, cid in ((RID, 'card'), (OTHER, 'living')):
+        _recording(world, [_claim(cid, 0, 5)], [_line(rid, 0)], rid=rid)
+        _card(world, cid, 0, 5, recordings=(rid,))
+    _batch(world, world.files, RID, 'unit')
+    tables = {name: world.client.collection(f'batch_pipeline_prod_{name}') for name in ('jobs', 'results', 'artifacts')}
+    sent = {'conversation_id': RID, 'conversation_ids': firestore.DELETE_FIELD}
+    binding = {'projection_binding': {'target_conversation_id': RID}}
+    tables['jobs'].document('unit').update({**sent, 'state': 'committed', **binding, **also})
+    tables['results'].document('unit').update({**sent, 'projection_state': 'ready'})
+    tables['artifacts'].document('unit-result').update({'conversation_ids': [RID]})
+    delete('card')
+    _finish(world, monkeypatch)
+    assert SECRET not in _said(world) and SECRET in _said(world, OTHER)
+    assert _batch_left(world, world.files, 'unit') == ALL('unit')
+    row = _row(world, RID).get().to_dict()
+    assert row[STATE_FIELD] == 'files_kept'
+    assert [(kept['unit'], kept['reason']) for kept in row[KEPT_FIELD]] == [('unit', 'kept_other_conversation')]
+
+
 @pytest.mark.parametrize(
     'names, reason',
     [
