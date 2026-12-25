@@ -4,6 +4,7 @@ from types import ModuleType
 from unittest.mock import patch
 
 import pytest
+from fastapi import HTTPException
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-fake-for-unit-tests')
 os.environ.setdefault(
@@ -174,3 +175,27 @@ def test_regenerate_records_nothing_for_a_normal_day():
         _regenerate(users_router, [_conversation(i, 2_000) for i in range(4)])
 
     recorded.assert_not_called()
+
+
+def test_regenerate_can_be_retried_at_once_after_an_empty_day():
+    import routers.users as users_router
+
+    cache = {}
+    with patch.object(users_router, 'enforce_chat_quota'), patch.object(
+        users_router, 'daily_summaries_db'
+    ) as summaries_db, patch.object(users_router, 'notification_db') as notif_db, patch.object(
+        users_router, 'conversations_db'
+    ) as convs_db, patch.object(
+        users_router, 'get_generic_cache', side_effect=cache.get
+    ), patch.object(
+        users_router, 'set_generic_cache', side_effect=lambda key, data, ttl: cache.update({key: data})
+    ), patch.object(
+        users_router, 'delete_generic_cache', side_effect=cache.pop, create=True
+    ):
+        summaries_db.get_daily_summary.return_value = {'id': 's1', 'date': '2026-09-01'}
+        notif_db.get_user_time_zone.return_value = 'UTC'
+        convs_db.get_conversations.return_value = []
+        for _ in range(2):
+            with pytest.raises(HTTPException) as refused:
+                users_router.regenerate_daily_summary('s1', uid='u1', x_app_platform='ios')
+            assert refused.value.status_code == 400
