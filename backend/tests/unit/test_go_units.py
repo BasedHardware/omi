@@ -89,7 +89,7 @@ class World:
         )
 
     def resolve_flag(self, key, uid):
-        assert key == go_unit_slots.FLAG_KEY
+        assert key == go_unit_slots.GO_UNIT_SPEAKER_CHECKS_FLAG_KEY
         return self.rule and omi_flags.evaluate(omi_flags.FlagRule.from_doc(key, self.rule), uid)
 
     # workerd

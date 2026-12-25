@@ -18,7 +18,7 @@ from prometheus_client import Counter
 from database.redis_connection import create_bounded_redis_client
 from utils import omi_flags
 
-FLAG_KEY = 'go_unit_speaker_checks'
+GO_UNIT_SPEAKER_CHECKS_FLAG_KEY = 'go_unit_speaker_checks'
 DEFAULT_RUNNING, MAX_RUNNING = 2, 32
 SLOTS_KEY = 'go_unit_speaker_checks:running'
 LEASE_MS = 15_000  # A check stops within 10 seconds. Only a process that died leaves its slot to expire.
@@ -46,13 +46,13 @@ return 1
 
 
 def admitted(uid: str) -> bool:
-    rule = omi_flags.resolve(FLAG_KEY, uid)
+    rule = omi_flags.resolve(GO_UNIT_SPEAKER_CHECKS_FLAG_KEY, uid)
     return rule is not None and rule.enabled
 
 
 def running(uid: str) -> int:
     """How many checks may run at once. 0 as soon as the rule no longer admits the account."""
-    rule = omi_flags.resolve(FLAG_KEY, uid)
+    rule = omi_flags.resolve(GO_UNIT_SPEAKER_CHECKS_FLAG_KEY, uid)
     if rule is None or not rule.enabled:
         return 0
     try:
