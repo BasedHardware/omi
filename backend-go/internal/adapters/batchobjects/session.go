@@ -165,15 +165,15 @@ func releasable(marks map[string]string) bool {
 }
 
 func (s SessionObjects) lookup(ctx context.Context, loc address, generation int64) (session.StoredCopy, error) {
-	object, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation", "temporaryHold", "metadata").Context(ctx).Do()
+	object, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation", "temporaryHold", "eventBasedHold", "metadata").Context(ctx).Do()
 	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound {
 		return session.StoredCopy{}, nil
 	}
 	if err != nil {
 		return session.StoredCopy{}, ErrStorageCall
 	}
-	ours := releasable(object.Metadata)
-	return session.StoredCopy{Found: true, Held: object.TemporaryHold && ours, Barred: object.TemporaryHold && !ours}, nil
+	ours := object.TemporaryHold && !object.EventBasedHold && releasable(object.Metadata)
+	return session.StoredCopy{Found: true, Held: ours, Barred: underHold(object) && !ours}, nil
 }
 
 // OpenResult reads the result object for a chunk.
