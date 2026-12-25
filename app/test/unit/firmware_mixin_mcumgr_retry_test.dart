@@ -415,6 +415,8 @@ class _Manager extends Fake implements mcumgr.FirmwareUpdateManager {
     mcumgr.FirmwareUpgradeConfiguration configuration = const mcumgr.FirmwareUpgradeConfiguration(),
   }) async {
     updates++;
+    // Mute, name and mic gain live in the settings; an update must not reset them.
+    expect(configuration.eraseAppSettings, isFalse);
     if (emitState != null) states.add(emitState!);
     if (sendProgress) progress.add(mcumgr.ProgressUpdate(1, 2, DateTime.now()));
     if (errorCode != null) throw PlatformException(code: errorCode!);
