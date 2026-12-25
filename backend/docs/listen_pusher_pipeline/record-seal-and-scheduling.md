@@ -92,6 +92,25 @@ Closed metrics: `omi_record_audio_partial_reruns_total{phase,outcome}` on the CP
 `omi_record_audio_partial_finishes` by reason. Repair row/pass logs count partial separately from complete seals. The durable marker is the
 census.
 
+### Exact-membership repair hold
+
+The guard is disabled when both the expected revision and manifest are absent.
+When enabled, repair writers
+require an exact path list from the dedicated Secret named by
+`recordRepairHold.secretName`; `recordRepairHold.revision` must match the
+manifest's revision. Missing, malformed or mismatched input refuses the
+affected write. The hold checks exact `users/{uid}/conversations/{cid}` paths
+at the seal, no-job backfill, partial-finish, partial continuation and atomic
+continuation-admission boundaries. It adds no recording marker and emits no
+membership paths. Deleted and privacy-blocked rows retain their existing
+handling. Phone late-upload acceptance remains on its separate path.
+
+There is no time-based expiry. Keep the hold enabled until late-file acceptance
+is proven, then remove it with a new reviewed revision. Roll the guard-aware
+repair CronJob, sweeper, seal worker and batch worker before activation; verify
+no older repair process remains in flight. The operator supplies the exact
+membership privately. The code and chart defaults contain no incident paths.
+
 Release order: keep `recordSealRules.partialEnabled=false` until every old pusher has drained. Roll pusher first; require rollout completion
 **and** an authoritative PodList with zero old-image pusher instances, including terminating ones. Roll all CPU admission/projection hosts
 and API, then the batch worker and repair image. Existing Jobs retain startup env, so wait for or stop every old/previously enabled repair
