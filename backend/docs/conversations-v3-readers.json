@@ -1218,5 +1218,9 @@
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Merge custody: reads only the Go session binding, scoped to the owner, to decide whether a merged source keeps its redirect. Never returned on product reads."
+  },
+  "backend/scripts/mark_go_session_audio.py:collection": {
+    "policy": "operator",
+    "reason": "Reads by id whether the conversation a recording would be saved in is still live. No text."
   }
 }

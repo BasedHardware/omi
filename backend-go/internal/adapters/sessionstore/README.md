@@ -39,6 +39,10 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+A recording published before saves existed owes nothing until something sets `audio_retry_at`; that is all it needs.
+`audio_marks.sql` holds the operator statements that do so, for `backend/scripts/mark_go_session_audio.py`. Tests:
+`session_audio_marks_test.go` in workerd.
+
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |
 | `saved` | Stored, or already there with the same start, length and content. Where a stored object is proven to be the first part of the piece, only the rest is added | No |
