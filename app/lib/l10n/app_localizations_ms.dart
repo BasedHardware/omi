@@ -16118,6 +16118,40 @@ class AppLocalizationsMs extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat · pemprosesan dijeda';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count nota lama',
+      one: '1 nota lama',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Lebih 30 hari · tidak dipadamkan';
+
+  @override
+  String get olderNotesTitle => 'Lebih lama daripada 30 hari';
+
+  @override
+  String get olderNotesPlan =>
+      'Pelan percuma menunjukkan nota daripada 30 hari terakhir. Pro menunjukkan semula nota yang lebih lama.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Nota lama akan memerlukan Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Mulai $date, pelan percuma menunjukkan nota daripada $days hari terakhir. Nota yang lebih lama disembunyikan, bukan dipadamkan. Pro menunjukkan semuanya semula. Anda boleh mengeksport nota anda pada bila-bila masa dalam Tetapan, di bawah $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Perubahan ini tidak memadamkan apa-apa. Anda boleh mengeksport nota anda dalam Tetapan, di bawah $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Mengambil masa lebih lama daripada biasa';
 
   @override

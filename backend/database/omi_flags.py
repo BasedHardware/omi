@@ -21,7 +21,7 @@ from functools import lru_cache
 from typing import Any
 
 from google.cloud import firestore
-from google.cloud.firestore_v1.base_query import FieldFilter
+from google.cloud.firestore_v1 import FieldFilter
 
 from database.redis_connection import create_bounded_redis_client
 from utils.staging_fence import PROD_FIRESTORE_PROJECT

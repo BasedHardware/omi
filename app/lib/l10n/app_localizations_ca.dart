@@ -16158,6 +16158,40 @@ class AppLocalizationsCa extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Desat de forma segura · processament en pausa';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count notes més antigues',
+      one: '1 nota més antiga',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Més de 30 dies · no s\'ha suprimit';
+
+  @override
+  String get olderNotesTitle => 'Més antigues de 30 dies';
+
+  @override
+  String get olderNotesPlan =>
+      'El pla gratuït mostra les notes dels últims 30 dies. Pro torna a mostrar les més antigues.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Les notes més antigues necessitaran Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'A partir del dia $date, el pla gratuït mostra les notes dels últims $days dies. Les notes més antigues s\'amaguen, no se suprimeixen. Pro les torna a mostrar totes. Pots exportar les teves notes en qualsevol moment a Configuració, a $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Aquest canvi no suprimeix res. Pots exportar les teves notes a Configuració, a $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Està trigant més del normal';
 
   @override

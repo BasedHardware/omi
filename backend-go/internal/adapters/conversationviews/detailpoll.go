@@ -18,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/detailread"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
@@ -76,10 +77,11 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 		}
 	}
 	query := readmodel.DetailQuery{ID: q.ID, Source: q.Source, IncludeDiscarded: q.IncludeDiscarded, StatusPoll: q.StatusPoll}
+	history := s.freeHistory(ctx, call, q)
 	var row readmodel.Row
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
-		row, err = s.detailRow(ctx, tx, owner, query)
+		row, err = s.detailRow(ctx, tx, owner, query, history)
 		return err
 	})
 	if err != nil {
@@ -88,9 +90,56 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 	return convwire.Encode(readmodel.Served(row))
 }
 
+// historyRule is the free-history rule for one request.
+type historyRule struct {
+	historygate.Settings
+	client historygate.Client
+}
+
+// freeHistory is the free-history rule for this owner on this client, or nil when it hides nothing.
+func (s *Store) freeHistory(ctx context.Context, call apix.Call, q conversations.DetailRead) *historyRule {
+	if s.list.cfg.FreeHistory == nil {
+		return nil
+	}
+	payload, on := s.list.cfg.FreeHistory(ctx, call)
+	if !on {
+		return nil
+	}
+	settings, ok := historygate.ParseSettings(payload)
+	client := historygate.ClientOf(settings, q.Platform, q.AppVersion)
+	if !ok || !settings.Hide || client == historygate.ClientOld {
+		return nil
+	}
+	return &historyRule{settings, client}
+}
+
+// hiddenHistory reads the account only for an old conversation. A failed read shows it, as Python does.
+func hiddenHistory(tx docstore.TenantReadTx, history *historyRule, row map[string]any, now time.Time) bool {
+	if history == nil || !historygate.Old(history.Settings, row, now) {
+		return false
+	}
+	var user map[string]any
+	if _, err := tx.Get(nil, &user); err != nil || !historygate.Applies(history.Settings, user, now) {
+		return false
+	}
+	return history.client == historygate.ClientReady || ownerHasApp(tx, history.Settings)
+}
+
+// ownerHasApp reports, for a reader that is not one of the apps, whether one of the owner's
+// devices has run an app version that can word a hidden note.
+func ownerHasApp(tx docstore.TenantReadTx, settings historygate.Settings) bool {
+	ready := false
+	devices := docstore.Stream{Collection: "client_devices", Fields: []string{"platform", "app_version"}, Limit: 200}
+	err := tx.StreamChildren(devices, func(row docstore.ScanRow) (bool, error) {
+		ready = historygate.ClientOf(settings, row.Fields["platform"], row.Fields["app_version"]) == historygate.ClientReady
+		return !ready, nil
+	})
+	return err == nil && ready
+}
+
 // detailRow is the read and projection inside one snapshot. Python's detail path has no read
 // budget, so its budget cannot run out and rowfacts and voicefacts get none.
-func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery) (readmodel.Row, error) {
+func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, history *historyRule) (readmodel.Row, error) {
 	l := s.list
 	now := l.clk.Now()
 	b := &readmodel.Budget{MaxDocuments: math.MaxInt}
@@ -106,6 +155,9 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	stored, err := detailread.Resolve(sub, owner, q, now, blobAbsent)
 	if err != nil {
 		return nil, sub.lockAnswer(err)
+	}
+	if hiddenHistory(tx, history, stored.Fields, now) {
+		return nil, conversations.ErrHistory
 	}
 	t := storedcodec.Transcript(s.codec, owner, stored.Fields, s.parts(ctx, tx, stored.ID, b, new(error)))
 	if t.Outcome == "unavailable" {

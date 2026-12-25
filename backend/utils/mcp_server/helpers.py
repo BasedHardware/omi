@@ -166,7 +166,7 @@ def card_revision(card: Dict[str, Any]) -> str:
 
 # Optional card fields: present only on documents that store them (conversations v3);
 # ``fields`` may still name them. kind and shown_on_home are on every card (kind unless unknown).
-OPTIONAL_CARD_FIELDS = ('kind', 'shown_on_home', 'summary_covers_through')
+OPTIONAL_CARD_FIELDS = ('kind', 'shown_on_home', 'summary_covers_through', 'lock_reason')
 CONVERSATION_KINDS = ('conversation', 'voice_work', 'media', 'background')
 
 
@@ -197,6 +197,8 @@ def conversation_state_fields(conversation: Dict[str, Any]) -> Dict[str, Any]:
     if kind in CONVERSATION_KINDS:
         fields['kind'] = kind
     fields['shown_on_home'] = conversation.get('home_hidden') is not True
+    if conversation.get('lock_reason'):
+        fields['lock_reason'] = conversation['lock_reason']
     covers = conversation.get('summary_covers_through')
     if covers is not None:
         fields['summary_covers_through'] = covers

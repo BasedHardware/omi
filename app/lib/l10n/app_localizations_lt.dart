@@ -16102,6 +16102,39 @@ class AppLocalizationsLt extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Saugiai išsaugota · apdorojimas pristabdytas';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Senesni užrašai: $count',
+      one: '1 senesnis užrašas',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Senesnis nei 30 dienų · neištrinta';
+
+  @override
+  String get olderNotesTitle => 'Senesni nei 30 dienų';
+
+  @override
+  String get olderNotesPlan => 'Nemokamas planas rodo pastarųjų 30 dienų užrašus. „Pro“ vėl rodo senesnius.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Senesniems užrašams reikės „Pro“';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Nuo $date nemokamas planas rodo pastarųjų $days dienų užrašus. Senesni užrašai paslepiami, o ne ištrinami. „Pro“ vėl rodo juos visus. Savo užrašus bet kada galite eksportuoti nustatymuose, skiltyje „$page“.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Šis pakeitimas nieko neištrina. Savo užrašus galite eksportuoti nustatymuose, skiltyje „$page“.';
+  }
+
+  @override
   String get homeTakingLonger => 'Trunka ilgiau nei įprasta';
 
   @override

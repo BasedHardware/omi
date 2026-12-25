@@ -46,6 +46,9 @@ type ListConfig struct {
 	LiveRecapSet    bool
 	// ExperimentEnabled resolves the owner's pending-audio experiment on plain detail.
 	ExperimentEnabled func(context.Context, apix.Call, string) bool
+	// FreeHistory is the free-history-30d rule's payload when it admits the owner, for the
+	// detail route only (readmodel/historygate). Nil hides nothing.
+	FreeHistory func(context.Context, apix.Call) (payload string, on bool)
 	// LeanSkip is OMI_LIST_LEAN_SKIP_ENABLED (unset, or anything but 0/false/off/no, is on):
 	// a budgeted read without include_discarded refills through pagefill.Scout.
 	LeanSkip bool

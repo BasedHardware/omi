@@ -16129,6 +16129,40 @@ class AppLocalizationsKn extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'ಸುರಕ್ಷಿತವಾಗಿದೆ · ಪ್ರಕ್ರಿಯೆ ಸದ್ಯಕ್ಕೆ ನಿಂತಿದೆ';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ಹಳೆಯ ಟಿಪ್ಪಣಿಗಳು',
+      one: '1 ಹಳೆಯ ಟಿಪ್ಪಣಿ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 ದಿನಗಳಿಗಿಂತ ಹಳೆಯದು · ಅಳಿಸಿಲ್ಲ';
+
+  @override
+  String get olderNotesTitle => '30 ದಿನಗಳಿಗಿಂತ ಹಳೆಯವು';
+
+  @override
+  String get olderNotesPlan =>
+      'ಉಚಿತ ಯೋಜನೆಯು ಕಳೆದ 30 ದಿನಗಳ ಟಿಪ್ಪಣಿಗಳನ್ನು ತೋರಿಸುತ್ತದೆ. Pro ಹಳೆಯವುಗಳನ್ನು ಮತ್ತೆ ತೋರಿಸುತ್ತದೆ.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'ಹಳೆಯ ಟಿಪ್ಪಣಿಗಳಿಗೆ Pro ಬೇಕಾಗುತ್ತದೆ';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date ರಿಂದ, ಉಚಿತ ಯೋಜನೆಯು ಕಳೆದ $days ದಿನಗಳ ಟಿಪ್ಪಣಿಗಳನ್ನು ತೋರಿಸುತ್ತದೆ. ಹಳೆಯ ಟಿಪ್ಪಣಿಗಳನ್ನು ಮರೆಮಾಡಲಾಗುತ್ತದೆ, ಅಳಿಸುವುದಿಲ್ಲ. Pro ಅವೆಲ್ಲವನ್ನೂ ಮತ್ತೆ ತೋರಿಸುತ್ತದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ $page ಅಡಿಯಲ್ಲಿ ನೀವು ಯಾವಾಗ ಬೇಕಾದರೂ ನಿಮ್ಮ ಟಿಪ್ಪಣಿಗಳನ್ನು ರಫ್ತು ಮಾಡಬಹುದು.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'ಈ ಬದಲಾವಣೆಯು ಯಾವುದನ್ನೂ ಅಳಿಸುವುದಿಲ್ಲ. ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ $page ಅಡಿಯಲ್ಲಿ ನೀವು ನಿಮ್ಮ ಟಿಪ್ಪಣಿಗಳನ್ನು ರಫ್ತು ಮಾಡಬಹುದು.';
+  }
+
+  @override
   String get homeTakingLonger => 'ಸಾಮಾನ್ಯಕ್ಕಿಂತ ಹೆಚ್ಚು ಸಮಯ ತೆಗೆದುಕೊಳ್ಳುತ್ತಿದೆ';
 
   @override

@@ -16195,6 +16195,40 @@ class AppLocalizationsTa extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'பாதுகாப்பாக உள்ளது · செயலாக்கம் இடைநிறுத்தப்பட்டது';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count பழைய குறிப்புகள்',
+      one: '1 பழைய குறிப்பு',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 நாட்களுக்கு மேல் பழையது · நீக்கப்படவில்லை';
+
+  @override
+  String get olderNotesTitle => '30 நாட்களுக்கு மேல் பழையவை';
+
+  @override
+  String get olderNotesPlan =>
+      'இலவசத் திட்டம் கடந்த 30 நாட்களின் குறிப்புகளைக் காட்டுகிறது. Pro பழையவற்றை மீண்டும் காட்டும்.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'பழைய குறிப்புகளுக்கு Pro தேவைப்படும்';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date முதல், இலவசத் திட்டம் கடந்த $days நாட்களின் குறிப்புகளைக் காட்டும். பழைய குறிப்புகள் மறைக்கப்படும், நீக்கப்படாது. Pro அவை அனைத்தையும் மீண்டும் காட்டும். அமைப்புகளில் $page பகுதியில் எப்போது வேண்டுமானாலும் உங்கள் குறிப்புகளை ஏற்றுமதி செய்யலாம்.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'இந்த மாற்றம் எதையும் நீக்காது. அமைப்புகளில் $page பகுதியில் உங்கள் குறிப்புகளை ஏற்றுமதி செய்யலாம்.';
+  }
+
+  @override
   String get homeTakingLonger => 'வழக்கத்திற்கு மாறாக அதிக நேரம் எடுக்கிறது';
 
   @override

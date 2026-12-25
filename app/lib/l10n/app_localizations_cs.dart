@@ -16077,6 +16077,39 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Bezpečně uloženo · zpracování pozastaveno';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Starší poznámky: $count',
+      one: '1 starší poznámka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Starší než 30 dní · nesmazáno';
+
+  @override
+  String get olderNotesTitle => 'Starší než 30 dní';
+
+  @override
+  String get olderNotesPlan => 'Bezplatný tarif zobrazuje poznámky za posledních 30 dní. Pro znovu zobrazí i starší.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Starší poznámky budou vyžadovat Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Od $date zobrazuje bezplatný tarif poznámky za posledních $days dní. Starší poznámky jsou skryté, ne smazané. Pro je znovu zobrazí všechny. Své poznámky můžete kdykoli exportovat v Nastavení, v části $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Tato změna nic nemaže. Své poznámky můžete exportovat v Nastavení, v části $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Trvá to déle než obvykle';
 
   @override

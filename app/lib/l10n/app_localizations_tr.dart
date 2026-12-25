@@ -16090,6 +16090,39 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Güvende · işleme duraklatıldı';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count eski not',
+      one: '1 eski not',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 günden eski · silinmedi';
+
+  @override
+  String get olderNotesTitle => '30 günden eski';
+
+  @override
+  String get olderNotesPlan => 'Ücretsiz plan son 30 günün notlarını gösterir. Pro eskileri yeniden gösterir.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Eski notlar için Pro gerekecek';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date tarihinden itibaren ücretsiz plan son $days günün notlarını gösterir. Eski notlar gizlenir, silinmez. Pro hepsini yeniden gösterir. Notlarını istediğin zaman Ayarlar\'da, $page bölümünden dışa aktarabilirsin.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Bu değişiklik hiçbir şeyi silmez. Notlarını Ayarlar\'da, $page bölümünden dışa aktarabilirsin.';
+  }
+
+  @override
   String get homeTakingLonger => 'Normalden daha uzun sürüyor';
 
   @override
