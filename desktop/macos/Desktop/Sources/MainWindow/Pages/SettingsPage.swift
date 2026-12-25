@@ -78,13 +78,15 @@ struct SettingsPage: View {
         VStack(spacing: 0) {
           // The selected sidebar row already names the destination. Repeating
           // it as a large page title consumed a row without adding context.
-          SettingsContentView(
-            appState: appState,
-            selectedSection: $selectedSection,
-            highlightedSettingId: $highlightedSettingId,
-            chatProvider: chatProvider,
-            showResetOnboardingConfirm: $showResetOnboardingConfirm
-          )
+          AccountScopedContent {
+            SettingsContentView(
+              appState: appState,
+              selectedSection: $selectedSection,
+              highlightedSettingId: $highlightedSettingId,
+              chatProvider: chatProvider,
+              showResetOnboardingConfirm: $showResetOnboardingConfirm
+            )
+          }
           .padding(.horizontal, SettingsGlassMetrics.paneHorizontalPadding)
           .padding(.top, SettingsGlassMetrics.paneTopPadding)
           .padding(.bottom, SettingsGlassMetrics.paneBottomPadding)
@@ -274,6 +276,7 @@ struct SettingsContentView: View {
   /// read it. A failed save puts the toggle back; see `updateDailySummarySettings(enabled:)`.
   @State var savedDailySummaryEnabled: Bool?
   @State var dailySummaryEnabledError: String?
+  @State var dailySummaryEnabledSaving = false
   @State var dailySummaryHour: Int = 22
   /// The hour the account last confirmed; a failed save puts it back.
   @State var savedDailySummaryHour: Int?
@@ -298,6 +301,7 @@ struct SettingsContentView: View {
   @State var recordingPermissionEnabled: Bool = false
   @State var savedRecordingPermissionEnabled: Bool?
   @State var recordingPermissionError: String?
+  @State var recordingPermissionSaving = false
   @State var privateCloudSyncSetting = PrivateCloudSyncSetting()
   @State var privateCloudSyncAuthorization: RuntimeOwnerAuthorizationSnapshot?
   @State var isTrackingExpanded: Bool = false

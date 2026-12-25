@@ -23,16 +23,28 @@ extension SettingsContentView {
     NSWorkspace.shared.open(url)
   }
 
+  /// The sign-in a save was tapped in. A tap while the account is changing has none, and must fail.
+  private func signIn(
+    _ authorization: RuntimeOwnerAuthorizationSnapshot?
+  ) throws -> RuntimeOwnerAuthorizationSnapshot {
+    guard let authorization else { throw AuthError.userChangedDuringRequest }
+    return authorization
+  }
+
   func updateDailySummarySettings(enabled: Bool? = nil, hour: Int? = nil) {
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     guard let enabled else {
       Task {
         do {
-          try await APIClient.shared.updateDailySummarySettings(hour: hour)
+          try await APIClient.shared.updateDailySummarySettings(
+            hour: hour, authorizationSnapshot: signIn(authorization))
           savedDailySummaryHour = hour
         } catch {
           logError("Failed to update daily summary settings", error: error)
-          // A newer choice has its own save.
-          guard let saved = savedDailySummaryHour, hour == dailySummaryHour else { return }
+          // A newer choice has its own save, and the next account has its own hour.
+          guard let saved = savedDailySummaryHour, hour == dailySummaryHour,
+            RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization
+          else { return }
           dailySummaryHour = saved
           dailySummaryTime = SettingsControlMetrics.dailySummaryDate(forHour: saved, referenceDate: Date())
           OmiToastCenter.shared.notice(
@@ -43,12 +55,17 @@ extension SettingsContentView {
     }
 
     dailySummaryEnabledError = nil
-    AccountSwitchSync.dailySummary.save { isLatest in
+    dailySummaryEnabled = enabled
+    dailySummaryEnabledSaving = true
+    let save = AccountSwitchSync.dailySummary.save { isLatest in
       let outcome = await BooleanSettingSaver.save(
         enabled,
         description: "daily summary settings",
         lastConfirmed: { savedDailySummaryEnabled },
-        write: { try await APIClient.shared.updateDailySummarySettings(enabled: $0, hour: hour) }
+        write: {
+          try await APIClient.shared.updateDailySummarySettings(
+            enabled: $0, hour: hour, authorizationSnapshot: signIn(authorization))
+        }
       )
       switch outcome {
       case .saved(let stored):
@@ -59,6 +76,10 @@ extension SettingsContentView {
         dailySummaryEnabledError = "Couldn't save. Try again."
       }
     }
+    Task {
+      await save.value
+      dailySummaryEnabledSaving = false
+    }
   }
 
   func updateDailySummaryDepth(_ depth: DailySummaryDepth) {
@@ -66,9 +87,11 @@ extension SettingsContentView {
     dailySummaryDepthSaving = true
     dailySummaryDepthRevision += 1
     dailySummaryDepthError = nil
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     Task {
       do {
-        try await APIClient.shared.updateDailySummarySettings(depth: depth)
+        try await APIClient.shared.updateDailySummarySettings(
+          depth: depth, authorizationSnapshot: signIn(authorization))
         savedDailySummaryDepth = depth
       } catch {
         logError("Failed to update daily summary depth", error: error)
@@ -102,12 +125,18 @@ extension SettingsContentView {
 
   func updateRecordingPermission(_ enabled: Bool) {
     recordingPermissionError = nil
-    AccountSwitchSync.storeRecordings.save { isLatest in
+    recordingPermissionEnabled = enabled
+    recordingPermissionSaving = true
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    let save = AccountSwitchSync.storeRecordings.save { isLatest in
       let outcome = await BooleanSettingSaver.save(
         enabled,
         description: "recording permission",
         lastConfirmed: { savedRecordingPermissionEnabled },
-        write: { try await APIClient.shared.setRecordingPermission(enabled: $0) }
+        write: {
+          try await APIClient.shared.setRecordingPermission(
+            enabled: $0, authorizationSnapshot: signIn(authorization))
+        }
       )
       switch outcome {
       case .saved(let stored):
@@ -117,6 +146,10 @@ extension SettingsContentView {
         if let restore { recordingPermissionEnabled = restore }
         recordingPermissionError = "Couldn't save. Try again."
       }
+    }
+    Task {
+      await save.value
+      recordingPermissionSaving = false
     }
   }
 
@@ -134,24 +167,32 @@ extension SettingsContentView {
       guard !Task.isCancelled else { return }
       logError("Settings: failed to load recording permission", error: error)
       guard savedRecordingPermissionEnabled == nil else { return }
-      recordingPermissionError = "Couldn't load this setting. Reopen Settings to try again."
+      recordingPermissionError = "Couldn't load this setting."
     }
   }
 
   func loadDailySummaryEnabled() async {
     do {
       try await AccountSwitchSync.dailySummary.load {
-        try await APIClient.shared.getDailySummarySettings().enabled
-      } apply: { enabled in
-        savedDailySummaryEnabled = enabled
-        dailySummaryEnabled = enabled
+        try await APIClient.shared.getDailySummarySettings()
+      } apply: { settings in
+        // The time and depth appear with the switch. Once shown they may hold a newer choice.
+        if savedDailySummaryEnabled == nil {
+          dailySummaryHour = settings.hour
+          savedDailySummaryHour = settings.hour
+          dailySummaryTime = SettingsControlMetrics.dailySummaryDate(forHour: settings.hour, referenceDate: Date())
+          savedDailySummaryDepth = settings.depth
+          dailySummaryDepth = settings.depth
+        }
+        savedDailySummaryEnabled = settings.enabled
+        dailySummaryEnabled = settings.enabled
         dailySummaryEnabledError = nil
       }
     } catch {
       guard !Task.isCancelled else { return }
       logError("Settings: failed to load daily summary", error: error)
       guard savedDailySummaryEnabled == nil else { return }
-      dailySummaryEnabledError = "Couldn't load this setting. Reopen Settings to try again."
+      dailySummaryEnabledError = "Couldn't load this setting."
     }
   }
 

@@ -902,6 +902,7 @@ extension SettingsContentView {
   func loadBackendSettings() {
     guard !isLoadingSettings else { return }
     isLoadingSettings = true
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
 
     // Load local transcription settings first (these are used immediately)
     transcriptionLanguage = AssistantSettings.shared.transcriptionLanguage
@@ -931,6 +932,11 @@ extension SettingsContentView {
         )
 
         await MainActor.run {
+          // The answer is also stored on this Mac, where the next account would inherit it.
+          guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+            isLoadingSettings = false
+            return
+          }
           dailySummaryHour = dailySummary.hour
           savedDailySummaryHour = dailySummary.hour
           if dailySummaryDepthRevision == dailySummaryDepthRevisionAtLoadStart {
@@ -1003,6 +1009,10 @@ extension SettingsContentView {
         }
         let availablePlans = try? await APIClient.shared.getAvailablePlans()
         await MainActor.run {
+          guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+            isLoadingSubscription = false
+            return
+          }
           userSubscription = subscription
           subscriptionError = nil
           subscriptionConfirmation = SubscriptionPlanPresentation.confirmation(
@@ -1047,10 +1057,16 @@ extension SettingsContentView {
     chatUsageQuota = nil
     overageInfo = nil
 
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     Task {
       async let quota = APIClient.shared.fetchChatUsageQuota()
       async let overageInfo = fetchOverageInfoForPlanUsage()
       let (quotaValue, overageInfoValue) = await (quota, overageInfo)
+      guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+        isLoadingChatUsage = false
+        isLoadingOverage = false
+        return
+      }
       applyPlanUsageDetails(
         requestID: requestID,
         quota: quotaValue,

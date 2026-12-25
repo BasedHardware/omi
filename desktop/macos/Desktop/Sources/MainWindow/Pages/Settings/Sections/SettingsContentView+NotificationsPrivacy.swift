@@ -191,19 +191,7 @@ extension SettingsContentView {
 
             Spacer()
 
-            Toggle(
-              "",
-              isOn: Binding(
-                get: { dailySummaryEnabled },
-                set: { newValue in
-                  dailySummaryEnabled = newValue
-                  updateDailySummarySettings(enabled: newValue)
-                }
-              )
-            )
-            .toggleStyle(OmiToggleStyle())
-            .labelsHidden()
-            .task { await loadDailySummaryEnabled() }
+            dailySummarySwitch
           }
 
           Text("Receive a daily summary of your conversations and activities")
@@ -217,7 +205,7 @@ extension SettingsContentView {
               .accessibilityIdentifier("notifications-dailysummary-save-error")
           }
 
-          if dailySummaryEnabled {
+          if savedDailySummaryEnabled != nil && dailySummaryEnabled {
             GlassSeparator()
 
             settingRow(
@@ -348,16 +336,7 @@ extension SettingsContentView {
         VStack(alignment: .leading, spacing: OmiSpacing.lg) {
           settingsCardHeader(icon: "shield", title: "Data Controls")
 
-          privacyToggleRow(
-            icon: "mic.fill",
-            title: "Store Recordings",
-            subtitle: "Allow Omi to store audio recordings of your conversations",
-            isOn: $recordingPermissionEnabled,
-            errorText: recordingPermissionError
-          ) { newValue in
-            updateRecordingPermission(newValue)
-          }
-          .task { await loadRecordingPermission() }
+          storeRecordingsRow
 
           GlassSeparator()
 
@@ -512,10 +491,6 @@ extension SettingsContentView {
       }
     }
     .onAppear(perform: loadPrivateCloudSync)
-    .onReceive(NotificationCenter.default.publisher(for: .runtimeOwnerDidChange)) { _ in
-      resetPrivateCloudSync()
-      loadPrivateCloudSync()
-    }
   }
 
   private var privateCloudSyncPhase: PrivateCloudSyncSetting.Phase {
