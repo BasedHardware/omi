@@ -589,7 +589,7 @@ def test_unfinished_response_audio_purge_stays_owed_and_the_runner_erases_it(pla
     assert _erasure(plane, 'c1') is not None  # the row is gone; its audio is owed, not only logged
 
     assert _drain_erasures(plane, cascade, passes=1)[0] == []  # not due before the redrive delay
-    _advance(plane, conversations.AUDIO_PURGE_REDRIVE_SECONDS)
+    _advance(plane, purge_jobs.INTERRUPTED_DELETE_SECONDS)
     outcomes, _ = _drain_erasures(plane, cascade, passes=1)
     assert outcomes == ['erased'] and _erasure(plane, 'c1') is None
     assert len(attempts) == 2 and attempts[-1] == 'c1'
@@ -642,6 +642,8 @@ def test_failed_response_audio_purge_without_dispatch_only_logs(plane, cascade, 
         conversations, 'delete_privacy_conversation_audio', MagicMock(side_effect=StoragePrefixPurgeError('x'))
     )
     monkeypatch.setattr(conversations, 'accepts_conversation_deletes', lambda: False)
+    monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: False)
+    monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', MagicMock())
     assert _accept_behind_peer(cascade).status_code == 204
     assert _erasure(plane, 'c1') is None  # dev/local: nothing would ever dispatch it
 

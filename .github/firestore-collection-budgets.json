@@ -185,6 +185,17 @@
       "reviewed": "2026-11-13"
     },
     {
+      "collection": "conversation_partial_erasure_jobs",
+      "owner": "backend conversation deletion (interrupted deletes that keep the tasks)",
+      "unit": "conversation delete that keeps the tasks",
+      "reads_per_unit_budget": 10,
+      "reads_per_day_budget": 60000,
+      "basis": "planning-bound",
+      "source": "Read path in database/conversation_tombstones.py: 1 in the commit of the deletion record and 1 when the request retires it. Only an interrupted delete is dispatched: due scan, claim, begin and finish, 4 more. Empty scans by the reconciler: 1,440/day. Volume: omi_listen_epoch_bump_total{writer=\"user_delete\",phase=\"pre\"} read at most 26,524 a day over the 11 days to 2026-12-23, an upper bound for all deletes, so 53,048 reads, 54,488 with the idle scans.",
+      "retention": "No TTL: a row is an erasure still owed. The request that wrote it deletes it when it is done; otherwise the erasure runner does.",
+      "reviewed": "2026-12-25"
+    },
+    {
       "collection": "session_audio_purge_jobs",
       "owner": "Go Batch playable audio (SCA-7612)",
       "unit": "delete of a conversation or recording, a source or rolled-back target a manual merge removes, or a playable-audio save that died, failed or lost its target",

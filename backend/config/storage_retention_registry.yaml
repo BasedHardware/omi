@@ -67,6 +67,7 @@ firestore_collections:
   client_telemetry_signal_memberships: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   conversation_batch_purge_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   conversation_erasure_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  conversation_partial_erasure_jobs: {"retention_class": "user_data", "owner": "backend conversation deletion", "notes": "Interrupted deletes that keep the tasks. No text: ids, times, merged audio source ids. A finished delete removes its row in the same request, otherwise the erasure runner removes it. A legal hold keeps it until release."}
   conversation_finalization_projection_shards: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   conversation_recovery_state: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   counts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

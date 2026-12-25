@@ -221,6 +221,7 @@ BODY_DIGEST = {
     'database.conversations_v3.commit_projection': '028c2117018a0a65d744be549eb8c79a85a9dd09eef21d9880fa21ab502b3ee5',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
+    'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
     # due_jobs past rows outside the reason restriction or owner share; census in late_sweep_backlog.
@@ -514,9 +515,25 @@ _add(
         'database.conversation_batch_purge_jobs.due_jobs',
         neutrals={'now': _NOW, 'limit': _LIMIT},
         domains={
-            'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs', 'session_audio_purge_jobs'],
+            'collection': [
+                'conversation_batch_purge_jobs',
+                'conversation_erasure_jobs',
+                'conversation_partial_erasure_jobs',
+                'session_audio_purge_jobs',
+            ],
             'post_window': [False, True],
         },
+    )
+)
+# Daily count of deletes that left the conversation: one collection-group ``deleted_at`` range.
+_add(DriverEntry('database.delete_leftovers.count_leftovers', neutrals={'now': _NOW}))
+_add(
+    CoveredByEntry(
+        'database.delete_leftovers.publish_delete_leftovers',
+        ('database.delete_leftovers.count_leftovers',),
+        'The Redis-admitted publisher delegates its only Firestore reads to the count.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.delete_leftovers.publish_delete_leftovers'],
     )
 )
 # Paid-release intents (F6): one single-field ``due_at`` range, oldest first.

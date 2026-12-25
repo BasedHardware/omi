@@ -21,6 +21,7 @@ os.environ.setdefault(
 )
 
 from database import conversations as conversations_db
+from database.conversation_tombstones import DeleteScope
 from database.legal_holds import LegalHoldActive
 from database.memory_app_key_grants import build_app_key_scope_grant_contract_state
 import dependencies
@@ -718,7 +719,7 @@ def test_dev_delete_cascade_conflict_returns_503_before_media_or_doc_delete(monk
 
     assert resp.status_code == 503
     assert resp.json()['detail'] == 'Conversation memory retraction is busy, please retry'
-    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True)
+    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True, owes=DeleteScope.WITH_MEMORIES)
     mock_audio.assert_not_called()
     mock_frames.assert_not_called()
     mock_evidence.assert_not_called()
@@ -812,6 +813,6 @@ def test_dev_delete_cascade_skips_retraction_when_scope_empty(monkeypatch):
 
     assert resp.status_code == 200
     assert resp.json() == {'success': True}
-    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True)
+    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True, owes=DeleteScope.WITH_MEMORIES)
     mock_retract.assert_not_called()
     mock_evidence.assert_called_once_with(UID, 'conv-1')

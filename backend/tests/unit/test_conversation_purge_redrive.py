@@ -79,3 +79,15 @@ def test_late_queue_response_cannot_replace_another_schedule(queue, race, pendin
     (queue.tasks.get_task if pending else queue.tasks.create_task).side_effect = concurrent_write
     reconcile.reconcile_conversation_batch_purges()
     assert queue.row == winner
+
+
+def test_a_partial_erasure_has_its_own_task_name_and_kind(monkeypatch):
+    sent = []
+    monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', lambda *args, **kwargs: sent.append(args))
+    monkeypatch.setattr(cloud_tasks, 'conversation_erasure_queues', lambda: ('queue',))
+    monkeypatch.setattr(cloud_tasks, '_conversation_batch_purge_handler_url', lambda: 'https://handler')
+    monkeypatch.setattr(cloud_tasks, '_invoker_sa', lambda: 'sa')
+    cloud_tasks.enqueue_conversation_batch_purge('job', 3, partial_erasure=True)
+    cloud_tasks.enqueue_conversation_batch_purge('job', 3, erasure=True)
+    assert sent[0][2] != sent[1][2]
+    assert sent[0][3] == {'job_id': 'job', 'generation': 3, 'kind': 'partial_erasure'}
