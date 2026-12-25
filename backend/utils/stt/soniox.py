@@ -266,6 +266,7 @@ class SafeSonioxSocket(STTSocket):
         # Each response carries every current non-final token; any text there
         # is output the provider still owes for audio it already received.
         self._nonfinal_pending = False
+        self._text_delivered = False
         self._connection_cause: Optional[str] = None
         self._done_event = asyncio.Event()
         # Odd-length s16le frames would split a sample across messages; carry the
@@ -291,6 +292,14 @@ class SafeSonioxSocket(STTSocket):
     def connection_cause(self) -> Optional[str]:
         """Content-free transport cause behind an untyped death, if one was seen."""
         return self._connection_cause
+
+    @property
+    def refused_unheard(self) -> bool:
+        """Soniox counts a connection about a second after it opens, so its 429 can follow accepted audio.
+
+        True only when none of that audio became text, so sending it elsewhere cannot repeat words.
+        """
+        return self._typed_death_reason == PROVIDER_RATE_LIMITED and not self._text_delivered
 
     def has_pending_provider_output(self) -> bool:
         """Whether received audio still has non-final or unflushed final text."""
@@ -803,6 +812,7 @@ class SafeSonioxSocket(STTSocket):
         segment = self._pending_segment
         self._pending_segment = None
         if segment is not None and segment['text'].strip():
+            self._text_delivered = True
             segment['text'] = segment['text'].strip()
             segment.pop('_language_mixed', None)
             if ready is not None:
