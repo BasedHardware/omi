@@ -461,3 +461,6 @@ tests/unit/test_batch_go_engine.py::test_two_hour_capture_uses_bounded_posts_wit
 tests/unit/test_producer_proof_contract_probe.py::test_probe_static_scan_passes_on_current_tree
 # Parses every backend source file to prove each subcollection is declared for the data export (~20s CPU).
 tests/unit/test_data_export_registry.py::test_every_subcollection_in_the_backend_is_declared
+# Synthetic maximum-pair containment loop (6 iterations) measures algorithmic bound;
+# call-phase CPU can reach ~0.34s under saturated parallel runners (chip task_61501c5d, #20942).
+tests/unit/test_capture_containment.py::test_whole_pair_decision_cpu_stays_bounded[maximum]
