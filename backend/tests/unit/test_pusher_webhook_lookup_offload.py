@@ -13,19 +13,13 @@ makes this an omission rather than a choice.
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import dotted
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 PUSHER_ROUTER = BACKEND_DIR / "routers" / "pusher.py"
 
 _HANDLER = "_run_websocket_util_trigger"
 _BLOCKING = "get_audio_bytes_webhook_seconds"
-
-
-def _dotted(func):
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}"
-    return None
 
 
 def _handler_node():
@@ -44,8 +38,8 @@ def _offloaded(node):
         if not (isinstance(sub, ast.Await) and isinstance(sub.value, ast.Call)):
             continue
         call = sub.value
-        if _dotted(call.func) == "run_blocking" and len(call.args) >= 2:
-            offloaded[_dotted(call.args[1])] = _dotted(call.args[0])
+        if dotted(call.func) == "run_blocking" and len(call.args) >= 2:
+            offloaded[dotted(call.args[1])] = dotted(call.args[0])
     return offloaded
 
 
@@ -55,7 +49,7 @@ def test_the_trigger_handler_is_async():
 
 def test_the_webhook_lookup_does_not_run_on_the_event_loop():
     node = _handler_node()
-    direct = [sub.lineno for sub in ast.walk(node) if isinstance(sub, ast.Call) and _dotted(sub.func) == _BLOCKING]
+    direct = [sub.lineno for sub in ast.walk(node) if isinstance(sub, ast.Call) and dotted(sub.func) == _BLOCKING]
     assert not direct, (
         f"{_HANDLER} runs {_BLOCKING} directly on the event loop at line(s) {direct}. "
         f"Offload it with await run_blocking(db_executor, {_BLOCKING}, uid)."

@@ -17,20 +17,14 @@ that never runs).
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import dotted_direct_calls, dotted_offloads
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 TTS_ROUTER = BACKEND_DIR / "routers" / "tts.py"
 
 _HANDLER = "tts_synthesize"
 _BLOCKING = "redis_db.check_tts_rate_limit_for_user"
 _NEVER_ON_THE_LOOP = ("redis_db.check_tts_rate_limit", _BLOCKING)
-
-
-def _dotted(func):
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}"
-    return None
 
 
 def _handler_node():
@@ -43,32 +37,9 @@ def _handler_node():
     return node
 
 
-def _direct_calls(node):
-    return {name for sub in ast.walk(node) if isinstance(sub, ast.Call) and (name := _dotted(sub.func))}
-
-
-def _offloaded_via_awaited_run_blocking(node):
-    """Names passed as the function arg to an AWAITED ``run_blocking(executor, fn, ...)`` call.
-
-    The run_blocking call must be the operand of an ``await``: a bare ``run_blocking(...)``
-    without ``await`` returns a coroutine that never runs, so the offload would silently break
-    while still passing a looser wrapped-in-run_blocking check.
-    """
-    offloaded = set()
-    for sub in ast.walk(node):
-        if not (isinstance(sub, ast.Await) and isinstance(sub.value, ast.Call)):
-            continue
-        call = sub.value
-        if _dotted(call.func) == "run_blocking" and len(call.args) >= 2:
-            name = _dotted(call.args[1])
-            if name:
-                offloaded.add(name)
-    return offloaded
-
-
 class TestTtsRateLimitOffload:
     def test_rate_limit_check_is_not_called_directly_in_the_async_handler(self):
-        called = _direct_calls(_handler_node())
+        called = dotted_direct_calls(_handler_node())
         for name in _NEVER_ON_THE_LOOP:
             assert name not in called, (
                 f"{_HANDLER} runs {name} directly on the event loop. "
@@ -76,7 +47,7 @@ class TestTtsRateLimitOffload:
             )
 
     def test_rate_limit_check_is_offloaded_via_awaited_run_blocking(self):
-        offloaded = _offloaded_via_awaited_run_blocking(_handler_node())
+        offloaded = dotted_offloads(_handler_node())
         assert _BLOCKING in offloaded, f"{_BLOCKING} is not offloaded via an awaited run_blocking call"
 
     def test_handler_is_async(self):

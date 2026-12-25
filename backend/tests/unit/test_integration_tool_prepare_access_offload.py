@@ -13,6 +13,8 @@ choice. This asserts the offload across every async tool in both modules.
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import dotted
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
 _GUARDED = "prepare_access"
@@ -22,21 +24,13 @@ _TOOL_MODULES = (
 )
 
 
-def _dotted(func):
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}"
-    return None
-
-
 def _async_defs(path):
     tree = ast.parse((BACKEND_DIR / path).read_text(encoding="utf-8"))
     return [n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)]
 
 
 def _direct_calls(node):
-    return [sub.lineno for sub in ast.walk(node) if isinstance(sub, ast.Call) and _dotted(sub.func) == _GUARDED]
+    return [sub.lineno for sub in ast.walk(node) if isinstance(sub, ast.Call) and dotted(sub.func) == _GUARDED]
 
 
 def _offload_executor(node):
@@ -44,8 +38,8 @@ def _offload_executor(node):
         if not (isinstance(sub, ast.Await) and isinstance(sub.value, ast.Call)):
             continue
         call = sub.value
-        if _dotted(call.func) == "run_blocking" and len(call.args) >= 2 and _dotted(call.args[1]) == _GUARDED:
-            return _dotted(call.args[0])
+        if dotted(call.func) == "run_blocking" and len(call.args) >= 2 and dotted(call.args[1]) == _GUARDED:
+            return dotted(call.args[0])
     return None
 
 

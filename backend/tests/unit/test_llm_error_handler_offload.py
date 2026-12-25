@@ -18,6 +18,8 @@ bodies only rather than banning it outright.
 import ast
 from pathlib import Path
 
+from tests.support.offload_ast import dotted
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
 _SYNC_HANDLER = "handle_llm_error"
@@ -26,14 +28,6 @@ _MODULES = (
     "utils/llm/clients.py",
     "utils/retrieval/agentic.py",
 )
-
-
-def _dotted(func):
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}"
-    return None
 
 
 def _async_defs(path):
@@ -46,7 +40,7 @@ def test_no_async_function_calls_the_sync_llm_error_handler():
     for path in _MODULES:
         for node in _async_defs(path):
             for sub in ast.walk(node):
-                if isinstance(sub, ast.Call) and _dotted(sub.func) == _SYNC_HANDLER:
+                if isinstance(sub, ast.Call) and dotted(sub.func) == _SYNC_HANDLER:
                     offenders.append(f"{path}:{sub.lineno} {node.name}")
     assert not offenders, f"use await {_ASYNC_HANDLER}(...) instead: " + "; ".join(offenders)
 
@@ -62,7 +56,7 @@ def test_the_async_embedding_paths_still_report_provider_errors():
             for sub in ast.walk(handlers[name])
             if isinstance(sub, ast.Await)
             and isinstance(sub.value, ast.Call)
-            and _dotted(sub.value.func) == _ASYNC_HANDLER
+            and dotted(sub.value.func) == _ASYNC_HANDLER
         ]
         assert awaited, f"{name} no longer reports provider errors through {_ASYNC_HANDLER}"
 
@@ -74,7 +68,7 @@ def test_the_async_handler_is_awaited_everywhere_it_is_used():
             id(sub.value) for sub in ast.walk(tree) if isinstance(sub, ast.Await) and isinstance(sub.value, ast.Call)
         }
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and _dotted(node.func) == _ASYNC_HANDLER:
+            if isinstance(node, ast.Call) and dotted(node.func) == _ASYNC_HANDLER:
                 assert id(node) in awaited, (
                     f"{path}:{node.lineno} calls {_ASYNC_HANDLER} without await, "
                     f"which leaves a coroutine that never runs"
