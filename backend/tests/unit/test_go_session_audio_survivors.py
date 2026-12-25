@@ -80,6 +80,14 @@ def test_merging_twice_keeps_the_stricter_setting(monkeypatch, first, go_first):
     assert _merged_flag(monkeypatch, *([GO | ON, merged] if go_first else [merged, GO | ON])) is False
 
 
+@pytest.mark.parametrize('go', [GO, GO | ON])  # Before and after Go wrote the flag.
+@pytest.mark.parametrize('off_first', [True, False])
+def test_a_source_that_is_off_joining_two_merged_go_conversations_changes_nothing(monkeypatch, go, off_first):
+    merged = {'private_cloud_sync_enabled': _merged_flag(monkeypatch, go, go)}
+    assert merged == ON
+    assert _merged_flag(monkeypatch, *([OFF, merged] if off_first else [merged, OFF])) is True
+
+
 @pytest.mark.parametrize(
     'survivor, donor, expected',
     [

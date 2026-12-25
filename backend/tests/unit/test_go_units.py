@@ -70,7 +70,9 @@ class World:
         self.reply, self.calls, self.embedded = deepcopy(FIXTURE['reply']), [], 0
         self.down, self.during = False, lambda: None
         self.objects, self.rule, self.saved = {}, {'active': True, 'rollout_percentage': 100}, []
-        self.redis = fakeredis.FakeRedis()
+        self.redis, self.redis_down = fakeredis.FakeRedis(), False
+        self.answered = lambda reply, asked: reply
+        self.reads = batch.load_reference
         self.client = StrictFirestore(
             {
                 ('users', UID): {'data_protection_level': 'standard'},
@@ -104,7 +106,12 @@ class World:
         if not asked.get('results'):
             for piece in pieces:
                 piece.pop('result', None)
-        return {**self.reply, 'pieces': pieces}
+        return self.answered({**self.reply, 'pieces': pieces}, asked)
+
+    def connect(self):
+        if self.redis_down:
+            raise ConnectionError
+        return self.redis
 
     # The staging bucket
     @property
@@ -140,6 +147,7 @@ def world(monkeypatch):
         'BATCH_ORIGINAL_IDENTITY_EVIDENCE_ENABLED': 'true',
         'BATCH_FINAL_PASS_ENABLED': 'false',
         'CONVERSATION_SPEAKER_RESOLUTION_ENABLED': 'true',
+        'HOSTED_SPEAKER_EMBEDDING_API_URL': 'http://voices.invalid',
     }.items():
         monkeypatch.setenv(name, value)
     world = World()
@@ -152,18 +160,15 @@ def world(monkeypatch):
     monkeypatch.setattr(go_session, '_call', world.call)
     monkeypatch.setattr(batch, 'FirestoreStore', lambda *_: world.store)
     monkeypatch.setattr(batch, 'artifacts_for', lambda _: world)
-    monkeypatch.setattr(batch, 'current_stage', lambda: 'dev')
+    monkeypatch.setattr(batch, 'load_reference', lambda *args, **options: world.reads(*args, **options))
     # StrictFirestore models transaction ordering, not the transport's deadlines.
     monkeypatch.setattr(batch_pipeline_reads, 'read_snapshot', lambda store, body, budget: store.run(body))
     monkeypatch.setattr(stage.conversations_db, 'get_manual_speaker_receipt', lambda *_: {})
-    monkeypatch.setattr(stage.speaker_evidence, 'begin', lambda *_: None)
-    monkeypatch.setattr(stage.speaker_evidence, 'finish', lambda *_: None)
-    monkeypatch.setattr(stage, 'speaker_embedding_configured', lambda: True)
     monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', lambda *_, **__: {'user': np.eye(1, 256)[0]})
     monkeypatch.setattr(stage, 'download_speaker_embedding_cache', lambda *_: None)
     monkeypatch.setattr(stage, 'upload_speaker_embedding_cache', lambda *_: world.saved.append(1))
     monkeypatch.setattr(omi_flags, 'resolve', world.resolve_flag)
-    monkeypatch.setattr(go_unit_slots, '_redis', lambda: world.redis)
+    monkeypatch.setattr(go_unit_slots, '_redis', world.connect)
     monkeypatch.setattr(stage, 'extract_embedding_from_bytes', world.embed)
     return world
 
@@ -302,9 +307,8 @@ def test_no_more_checks_run_at_once_than_the_rule_allows(world):
 
 
 @pytest.mark.parametrize('payload', ['{"running": 0}', 'redis down'])
-def test_no_slot_means_no_check(world, monkeypatch, payload):
-    if payload == 'redis down':
-        monkeypatch.setattr(go_unit_slots, '_redis', lambda: (_ for _ in ()).throw(ConnectionError()))
+def test_no_slot_means_no_check(world, payload):
+    world.redis_down = payload == 'redis down'
     world.rule['payload'] = payload
     with pytest.raises(TimeoutError):
         with go_unit_slots.slot(UID, time.monotonic() + 0.2):
@@ -329,8 +333,11 @@ def test_changed_words_are_not_matched_to_the_old_card(world):
     assert world.resolve() == []
 
 
-def test_a_unit_python_transcribed_never_asks_workerd(world, monkeypatch):
-    monkeypatch.setattr(batch, 'load_reference', lambda *_, **__: (_ for _ in ()).throw(RuntimeError('read failed')))
+def test_a_unit_python_transcribed_never_asks_workerd(world):
+    def failed(*_, **__):
+        raise RuntimeError('read failed')
+
+    world.reads = failed
     assert world.resolve() == []
     assert not world.calls
 
@@ -358,10 +365,8 @@ def test_a_card_joined_with_one_recorded_with_sync_off_is_not_listened_to(world,
     )
     binding = ProjectionBinding(owner_id=UID, job_id='job', content_id=unit, segment_ids=(unit,))
     off = (item, 'result', binding, ProjectionPolicy())
-    read = batch.load_reference
-    monkeypatch.setattr(
-        batch, 'load_reference', lambda _s, _u, name, *a, **kw: off if name == unit else read(_s, _u, name, *a, **kw)
-    )
+    read = world.reads
+    world.reads = lambda _s, _u, name, *a, **kw: off if name == unit else read(_s, _u, name, *a, **kw)
     stops = []
     monkeypatch.setattr(batch_identity_evidence, 'resolver_counts', lambda **counts: stops.append(counts))
     assert world.resolve() == []
@@ -369,17 +374,16 @@ def test_a_card_joined_with_one_recorded_with_sync_off_is_not_listened_to(world,
     assert 'private_cloud_disabled' in [counts.get('stop_reason') for counts in stops]
 
 
-def test_words_left_out_of_a_full_answer_are_asked_for_alone(world, monkeypatch):
-    def call(method, path, uid, body=None, **options):
-        reply = world.call(method, path, uid, body, **options)
-        if json.loads(body).get('results'):
+def test_words_left_out_of_a_full_answer_are_asked_for_alone(world):
+    def answered(reply, asked):
+        if asked.get('results'):
             for piece in reply['pieces'][1:] if len(reply['pieces']) > 1 else []:
                 piece.pop('result')
             reply['pieces'].sort(key=lambda piece: piece['key'])
         return reply
 
     world.reply['pieces'].reverse()  # The first piece answered isn't the one asked for.
-    monkeypatch.setattr(go_session, '_call', call)
+    world.answered = answered
     assert len(world.resolve()) == 2
 
 
