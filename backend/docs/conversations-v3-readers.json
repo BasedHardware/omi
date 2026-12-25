@@ -303,6 +303,10 @@
     "policy": "storage",
     "reason": "Reads bounded owner-scoped retained donors and their erasure fences before publishing the merge binding."
   },
+  "backend/database/recording_cuts.py:collection": {
+    "policy": "both",
+    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
   "backend/database/recording_sessions.py:collection": {
     "policy": "both",
     "reason": "Explicit capture, recording, sync, finalization, custody, export or lifecycle-metadata storage exception."

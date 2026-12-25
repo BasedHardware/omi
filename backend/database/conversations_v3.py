@@ -74,7 +74,7 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
-from database import go_conversation_purge, session_audio_purge_jobs
+from database import go_conversation_purge, recording_cuts, session_audio_purge_jobs
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
@@ -3153,90 +3153,6 @@ def commit_projection(
     return moved
 
 
-def release_claims(uid, row, *, firestore_client=None):
-    """Idempotent claim release after durable delete intent, before hard erasure.
-
-    A purge obligation lives on the recording. Live/pending recordings are never
-    eligible for reclaim. The builder sees the deleted interval even after the
-    conversation document has gone.
-    """
-    if row.get('v3_claims_transferred_to'):
-        return
-    if not row.get('v3_derived') and not row.get('recording_pieces'):
-        return
-    client = firestore_client or get_firestore_client()
-    coll = user_conversations(client, uid)
-
-    @firestore.transactional
-    def remove(tx):
-        intent = (
-            client.collection('users')
-            .document(uid)
-            .collection('deleted_conversations')
-            .document(row['id'])
-            .get(transaction=tx)
-        )
-        if not intent.exists:
-            raise Conflict('delete_intent_required')
-        # The delete caller may have read the card before a sync custody move
-        # committed. Once intent exists, no such move may change its links.
-        current = coll.document(row['id']).get(transaction=tx).to_dict() or row
-        if current.get('v3_claims_transferred_to'):
-            return
-        ids = set(current.get('v3_recording_ids') or []) | {
-            p['recording_id'] for p in current.get('recording_pieces') or []
-        }
-        snapshots = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
-        for rid, snapshot in snapshots:
-            recording = snapshot.to_dict() or {}
-            if not recording.get('recording'):
-                continue
-            claims = [c for c in recording.get('claims') or [] if c['conversation_id'] != row['id']]
-            spans = list(recording.get('deleted_spans') or [])
-            if not any(s.get('conversation_id') == row['id'] for s in spans):
-                removed = [c for c in recording.get('claims') or [] if c['conversation_id'] == row['id']]
-                intervals = [
-                    (c.get('start', row['started_at']), c.get('end', row['finished_at'])) for c in removed
-                ] or [(row['started_at'], row['finished_at'])]
-                for claim in claims:
-                    protected_start, protected_end = claim.get('start'), claim.get('end')
-                    if protected_start is None or protected_end is None:
-                        # Unknown surviving coverage is not permission to erase.
-                        intervals = []
-                        break
-                    remaining = []
-                    for start, end in intervals:
-                        if end <= protected_start or start >= protected_end:
-                            remaining.append((start, end))
-                        else:
-                            if start < protected_start:
-                                remaining.append((start, protected_start))
-                            if end > protected_end:
-                                remaining.append((protected_end, end))
-                    intervals = remaining
-                spans.extend({'conversation_id': row['id'], 'start': start, 'end': end} for start, end in intervals)
-            deleted_copies = list(recording.get('v3_backfill_deleted_copies') or [])
-            if recording.get('v3_backfill_run') and row['id'] not in deleted_copies:
-                # Undo must see this deletion even when surviving claims cover the interval (no span).
-                deleted_copies.append(row['id'])
-            tx.update(
-                coll.document(rid),
-                {
-                    'claims': claims,
-                    'deleted_spans': spans,
-                    **({'v3_backfill_deleted_copies': deleted_copies} if deleted_copies else {}),
-                    # A backfill donor is a legacy conversation hidden only for the spot check: deleting
-                    # a backfilled copy never erases the donor's audio or tombstones it; undo restores it.
-                    'v3_audio_purge_pending': not claims
-                    and not recording.get('v3_pending')
-                    and not recording.get('v3_backfill_run')
-                    and recording.get('status') == 'completed',
-                },
-            )
-
-    remove(client.transaction())
-
-
 # Fields the backfill conversion (and the claim/purge machinery that follows it) may write on a
 # legacy donor. Their original values are kept on the donor so undo restores it exactly.
 BACKFILL_TRACKED = (
@@ -3883,8 +3799,12 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     return replace(purge, custody_invalidated=custody_invalidated) if purge else False
 
 
-def transfer_claims(uid, sources, target, *, firestore_client=None):
-    """Replace source claims with the durable merged window before source erase."""
+def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=None):
+    """Replace source claims with the durable merged window before source erase.
+
+    A card lists recordings it no longer holds, and they can be erased. A resumed merge passes
+    over those: its result is already final, and a refusal would keep its sources for good.
+    """
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
     ids = {rid for row in sources for rid in row.get('v3_recording_ids') or []}
@@ -3893,12 +3813,18 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
     @firestore.transactional
     def transfer(tx):
         target_row = coll.document(target['id']).get(transaction=tx).to_dict() or {}
+        target_mark = (
+            client.collection('users').document(uid).collection('deleted_conversations').document(target['id'])
+        )
+        target_deleted = target_row.get('deleted') or target_mark.get(transaction=tx).exists
         source_rows = [(r['id'], coll.document(r['id']).get(transaction=tx)) for r in sources]
         records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
-        if not target_row or target_row.get('deleted'):
+        if not target_row or target_deleted:
             raise Conflict('merge_target_unavailable')
         if any(holds_original(snap.to_dict()) for _, snap in source_rows):
             raise Conflict('merge_original_unavailable')
+        if resumed:
+            records = [(rid, snap) for rid, snap in records if snap.exists and not snap.to_dict().get('deleted')]
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
             if row.get('deleted'):
@@ -3912,7 +3838,9 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
                 if claim['conversation_id'] in source_ids
             )
             unique = {(c['conversation_id'], c['start'], c['end']): c for c in claims}
-            tx.update(coll.document(rid), {'claims': list(unique.values())})
+            # The merged card is live and holds these intervals now, even if a source was deleted meanwhile.
+            unblocked = recording_cuts.lift_blocks(row, source_ids)
+            tx.update(coll.document(rid), {'claims': list(unique.values()), **unblocked})
         for cid, snapshot in source_rows:
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})

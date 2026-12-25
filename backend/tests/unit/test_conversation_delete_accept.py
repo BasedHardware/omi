@@ -301,6 +301,17 @@ def test_a_delete_that_meets_a_peer_only_at_the_gate_says_it_too(plane, cascade,
     assert cascade.erased == [] and _tombstone(plane, 'c1')['erases_voice_samples'] is voices_too
 
 
+@pytest.mark.parametrize('platform, voices_too', [('ios', True), ('windows', False)])
+def test_a_delete_whose_recording_has_no_room_for_the_cut_says_it_too(
+    plane, cascade, monkeypatch, platform, voices_too
+):
+    owed = MagicMock(side_effect=conversation_tombstones.RecordingCutOwed)
+    monkeypatch.setattr(conversation_tombstones, 'record_deletion', owed)
+    _delete_from(cascade, platform)
+    owed.assert_called_once()
+    assert cascade.erased == [] and _tombstone(plane, 'c1')['erases_voice_samples'] is voices_too
+
+
 def test_a_later_tap_adds_the_voice_samples_and_nothing_takes_them_back(plane, cascade):
     plane.docs[GATE_PATH] = _gate_doc()
     _delete_from(cascade, 'windows')
