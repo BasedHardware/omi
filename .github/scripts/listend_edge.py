@@ -293,8 +293,8 @@ def change(mode, image, number):
         if entry["name"] == EDGE:
             entry["value"] = str(target)
     source = subprocess.check_output(["git", "-C", CHART, "rev-parse", "--verify", "HEAD"], text=True).strip()
-    deployment = expected["Deployment"]
-    for obj in (deployment, deployment["spec"]["template"]):
+    expected_deployment = expected["Deployment"]
+    for obj in (expected_deployment, expected_deployment["spec"]["template"]):
         obj["metadata"].setdefault("annotations", {})["omi.ai/chart-source-commit"] = source
     values["image"] = image
     values["edgePercent"] = target
