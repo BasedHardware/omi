@@ -175,7 +175,12 @@ class World:
         if seconds >= 300 or self.go.poll() is not None:
             self.kill_go()
             self.start_go()
-        self.go_call('POST', f'age/{seconds}')
+        try:
+            self.go_call('POST', f'age/{seconds}')
+        except OSError:  # it was dying of the last fault and had not gone yet
+            self.kill_go()
+            self.start_go()
+            self.go_call('POST', f'age/{seconds}')
         self.tasks.wait(seconds)
         self.step('home', 'wait', seconds)
 
