@@ -27,12 +27,19 @@ NEW_ID = {'X-Device-Id-Hash': '87654321'}
 
 
 def counts(metric, *labels):
-    return {
-        tuple(sample.labels[name] for name in labels): sample.value
-        for family in metric.collect()
-        for sample in family.samples
-        if sample.name.endswith('_total') and sample.value
-    }
+    totals = {}
+    for family in metric.collect():
+        for sample in family.samples:
+            if sample.name.endswith('_total') and sample.value:
+                key = tuple(sample.labels[name] for name in labels)
+                totals[key] = totals.get(key, 0) + sample.value
+    return totals
+
+
+def settled():
+    """The comparison runs after the reply. Its slot is free once it has finished."""
+    assert shadow._slot.acquire(timeout=10)
+    shadow._slot.release()
 
 
 def counted(action):
@@ -52,7 +59,7 @@ def phone(rollover, monkeypatch):  # noqa: F811
     memo = {}
     redis = SimpleNamespace(
         get=memo.get,
-        set=lambda key, value, **_: memo.setdefault(key, value),
+        set=lambda key, value, **_: None if key in memo else (memo.update({key: value}) or True),
         pttl=lambda key: 1000 if key in memo else -2,
     )
     monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: redis)
@@ -65,6 +72,15 @@ def phone(rollover, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(socket.socket, 'connect', offline)
     rollover.memo = memo
+    post = rollover.post
+
+    def post_and_settle(*args, **kwargs):
+        response = post(*args, **kwargs)
+        settled()
+        return response
+
+    rollover.reply = post
+    rollover.post = post_and_settle
     return rollover
 
 
@@ -186,13 +202,13 @@ def test_a_record_still_transcribing_is_compared_once_it_is_ready(phone):
 def test_a_broken_or_busy_comparison_never_changes_the_answer(phone, monkeypatch):
     before = deepcopy(phone.rows)
     with monkeypatch.context() as patch:
-        patch.setattr(shadow, 'cached_coverage_wait', lambda _: 1 / 0)
+        patch.setattr(shadow, 'submit_with_context', lambda *_: 1 / 0)
         response, results, _ = counted(lambda: phone.post(headers=NEW_ID))
         refused_unchanged(phone, response, before)
         assert results == {('check_failed', '-'): 1}
     assert shadow._slot.acquire(blocking=False)
     try:
-        response, results, _ = counted(lambda: phone.post(headers=NEW_ID))
+        response, results, _ = counted(lambda: phone.reply(headers=NEW_ID))
         refused_unchanged(phone, response, before)
         assert results == {('skipped_busy', '-'): 1}
     finally:
@@ -202,57 +218,80 @@ def test_a_broken_or_busy_comparison_never_changes_the_answer(phone, monkeypatch
     assert results == {('full', 'rollover'): 1}
 
 
-def test_a_stuck_comparison_cannot_hold_the_refusal_or_free_its_slot(phone, monkeypatch):
-    before = deepcopy(phone.rows)
-    release, deadlines = threading.Event(), []
+def test_the_reply_never_waits_for_the_comparison(phone, monkeypatch):
+    before, compare = deepcopy(phone.rows), shadow._compare
+    release, files = threading.Event(), []
 
-    def stuck(*args, **_):
-        deadlines.append(args[6].deadline)
-        release.wait(10)
-        return record_wal_packet_diff.PacketDiff('matched', 0.2)
+    def slow(store, uid, cid, paths, *rest):
+        assert release.wait(10)
+        files.extend(paths)
+        return compare(store, uid, cid, paths, *rest)
 
-    monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.5)
-    monkeypatch.setattr(record_wal_packet_diff, 'verdict', stuck)
-    # Its own slot: the abandoned task may outlive this test's event loop.
-    monkeypatch.setattr(shadow, '_slot', threading.BoundedSemaphore(1))
-    started = time.monotonic()
+    monkeypatch.setattr(shadow, '_compare', slow)
     try:
-        response, results, seconds = counted(lambda: phone.post(headers=NEW_ID))
-        assert time.monotonic() - started < 5
+        response, results, _ = counted(lambda: phone.reply(headers=NEW_ID))
+        # Answered while the comparison is still held, and nothing is counted yet.
         refused_unchanged(phone, response, before)
-        assert results == {('timed_out', '-'): 1} and not seconds and not phone.memo
-        # Its thread still reads, under the deadline set before it was queued.
-        assert deadlines and deadlines[0] < time.monotonic()
-        assert not shadow._slot.acquire(blocking=False)
+        assert not results and not shadow._slot.acquire(blocking=False)
     finally:
-        release.set()
+        _, results, _ = counted(lambda: (release.set(), settled()))
+    # The upload's own files are gone by then; the comparison read its links, and they are removed too.
+    assert results == {('full', 'rollover'): 1} and phone.rows == before
+    assert files and not any(shadow.Path(path).parent.exists() for path in files)
 
 
-def test_time_queued_for_a_worker_counts_against_the_limit(phone, monkeypatch):
-    before = deepcopy(phone.rows)
-    run = shadow.run_blocking
+def seen(action):
+    before = counts(shadow.results, 'result', 'seen')
+    action()
+    after = counts(shadow.results, 'result', 'seen')
+    return {key: value - before.get(key, 0) for key, value in after.items() if value != before.get(key, 0)}
 
-    async def queued(executor, *args, **kwargs):
-        if executor is shadow.sync_executor:
-            await shadow.asyncio.sleep(10)
-        return await run(executor, *args, **kwargs)
 
-    monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.5)
-    monkeypatch.setattr(record_wal_packet_diff, 'verdict', lambda *a, **kw: pytest.fail('compared after the limit'))
-    monkeypatch.setattr(shadow, 'run_blocking', queued)
-    monkeypatch.setattr(shadow, '_slot', threading.BoundedSemaphore(1))
-    started = time.monotonic()
-    response, results, seconds = counted(lambda: phone.post(headers=NEW_ID))
-    assert time.monotonic() - started < 5
-    refused_unchanged(phone, response, before)
-    assert results == {('timed_out', '-'): 1} and not seconds
+def test_a_file_is_counted_first_once_and_a_failed_check_does_not_mark_it(phone, monkeypatch):
+    offer = lambda: phone.post(headers=NEW_ID)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            record_wal_packet_diff, 'verdict', lambda *a, **kw: record_wal_packet_diff.PacketDiff('timed_out')
+        )
+        assert seen(offer) == {('timed_out', 'first'): 1}
+        assert seen(offer) == {('timed_out', 'repeat'): 1}
+    assert seen(offer) == {('full', 'first'): 1}
+    # Days later the 6-hour marker is gone and the phone offers the file again, now with a third id.
+    for key in [key for key in phone.memo if 'record_coverage_wait' in key]:
+        del phone.memo[key]
+    assert seen(lambda: phone.post(headers={'X-Device-Id-Hash': '11223344'})) == {('full', 'repeat'): 1}
+    # No readable id reaches Redis, and without Redis the file is counted as neither.
+    assert not any(name in key for key in phone.memo for name in (UID, CID, ORIGIN))
+    phone.memo.clear()
+    monkeypatch.setattr(shadow, 'cached_coverage_wait', lambda _: False)
+    monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: 1 / 0)
+    assert seen(offer) == {('full', '-'): 1}
+
+
+def test_a_comparison_over_its_limits_does_not_mark_the_file(phone, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            record_wal_packet_diff, 'verdict', lambda *a, **kw: record_wal_packet_diff.PacketDiff('over_limit')
+        )
+        assert seen(lambda: phone.post(headers=NEW_ID)) == {('over_limit', 'first'): 1}
+    monkeypatch.setattr(shadow, 'cached_coverage_wait', lambda _: False)
+    assert seen(lambda: phone.post(headers=NEW_ID)) == {('full', 'first'): 1}
+
+
+def test_an_answer_with_a_failed_playback_check_does_not_mark_the_file(phone, listed, monkeypatch):
+    listed(0, 0.24)
+    with monkeypatch.context() as patch:
+        patch.setattr(shadow.storage, 'list_audio_chunks', lambda *_, **__: 1 / 0)
+        assert seen(lambda: phone.post(headers=NEW_ID)) == {('full', 'first'): 1}
+    monkeypatch.setattr(shadow, 'cached_coverage_wait', lambda _: False)
+    assert seen(lambda: phone.post(headers=NEW_ID)) == {('full', 'first'): 1}
 
 
 def test_only_an_expired_upload_whose_device_alone_differs_is_compared(phone, monkeypatch):
-    async def unexpected(**_):
+    def unexpected(**_):
         pytest.fail('not a changed device')
 
-    monkeypatch.setattr(shadow, 'observe', unexpected)
+    monkeypatch.setattr(shadow, 'launch', unexpected)
     assert phone.post().status_code == 202
     monkeypatch.setattr(live, 'record_wait_expired', lambda _: False)
     assert phone.post(headers=NEW_ID).status_code == 503

@@ -948,8 +948,8 @@ async def _registered_record_response(
         or row.get('client_device_id') != client_device_id
     ):
         if expired and not row.get('deleted') and row.get('source') == source:
-            # Only the device differs. Count what the server holds; the answer never changes.
-            await record_wal_device_shadow.observe(
+            # Only the device differs. Count what the server holds, after this answer, which never changes.
+            record_wal_device_shadow.launch(
                 store=store,
                 uid=uid,
                 cid=conversation_id,

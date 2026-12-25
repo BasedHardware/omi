@@ -4,16 +4,19 @@ A phone's device id can change on an app re-sign or OS update, and its older rec
 This compares those files with the target's committed audio by exact packet hash and counts the answer.
 Even a full match changes nothing: the caller still answers 409 and the phone keeps its copy, because a
 shared platform cannot prove it is the same phone. It writes no audio, record or job; one Redis marker
-keeps a retried file from being compared, and counted, again within the coverage memo's lifetime.
+keeps a retried file from being compared, and counted, again within the coverage memo's lifetime, and one more says
+whether a counted file was counted before. It runs after the refusal is decided, so the phone never waits for it.
 """
 
-import asyncio
 import hashlib
 import json
 import logging
+import os
+import shutil
 import threading
 import time
 from collections import Counter as Counts
+from pathlib import Path
 
 from prometheus_client import Counter
 
@@ -21,13 +24,18 @@ from config import audio_archive
 from config.batch_pipeline_record_wal_handoff import device_shadow_enabled
 from config.record_audio import record_identity
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
-from database.sync_record_wait_cache import cached_coverage_wait, remember_coverage_wait
+from database.sync_record_wait_cache import (
+    cached_coverage_wait,
+    claim_device_shadow_file,
+    remember_coverage_wait,
+)
 from utils.audio_timeline import windows_covered
 from utils.batch_pipeline import record_wal_packet_diff as packets
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.batch_pipeline.record_wal_rollover import lifecycle_blocked
-from utils.executors import db_executor, run_blocking, sync_executor
+from utils.executor_marks import no_provider_call
+from utils.executors import submit_with_context, sync_executor
 from utils.other import storage
 
 logger = logging.getLogger(__name__)
@@ -40,13 +48,14 @@ _RETRY = packets.RETRYABLE | {'authority_refused', 'skip_not_ready'}
 results = Counter(
     'omi_record_wal_handoff_device_shadow_total',
     'Expired uploads refused only for their device id: exact packets the record already holds (full, partial, none), '
-    'or why that is unknown. session: the recording id names this conversation (bound) or an earlier one (rollover)',
-    ['result', 'session'],
+    'or why that is unknown. session: the recording id names this conversation (bound) or an earlier one (rollover). '
+    'seen: the first such count of this file in 35 days, a repeat, or not known (-)',
+    ['result', 'session', 'seen'],
 )
 audio_seconds = Counter(
     'omi_record_wal_handoff_device_shadow_audio_seconds_total',
     'Audio seconds in those compared uploads that the record holds (matched) or lacks (unmatched)',
-    ['outcome'],
+    ['outcome', 'seen'],
 )
 details = Counter(
     'omi_record_wal_handoff_device_shadow_detail_total',
@@ -57,11 +66,12 @@ details = Counter(
     'hold (phone_extra), or no packet pins the file (-). '
     'playback: the recording lists every second of it and those pieces are stored now (listed), the list lacks some '
     '(missing), a listed piece is not stored (gone), the list has no spans (unknown), or the check failed (error)',
-    ['result', 'overlap', 'order', 'playback'],
+    ['result', 'overlap', 'order', 'playback', 'seen'],
 )
 for _result in _ANSWERS.values():
     for _session in ('bound', 'rollover'):
-        results.labels(_result, _session)
+        for _file in ('first', 'repeat'):
+            results.labels(_result, _session, _file)
 
 # Separate from the packet diff's slot: this must never make a real upload's proof answer busy.
 _slot = threading.BoundedSemaphore(1)
@@ -250,58 +260,78 @@ def _compare(store, uid, cid, paths, source, device, session_id, artifacts, dead
         return 'check_failed', session, None, None
 
 
-async def observe(**upload) -> str | None:
-    """Count one refused upload. Never raises, and the caller's answer never depends on the result.
+def _seen(uid, cid, content_id, result, detail) -> str:
+    """``first`` or ``repeat`` for this file, so rates can count each file once however often a phone offers it.
 
-    The refusal waits at most ``DEADLINE_SECONDS`` in all, including time spent queued for a worker or on Redis.
+    Only an answer marks the file as answered. A failed check has its own marker, so the file still counts later.
     """
-    if not device_shadow_enabled():
-        return None
-    seconds = packets.DEADLINE_SECONDS
-    try:
-        async with asyncio.timeout(seconds):
-            return await _observe(deadline=time.monotonic() + seconds, **upload)
-    except TimeoutError:
-        results.labels('timed_out', '-').inc()
-        return 'timed_out'
-    except Exception as error:
-        logger.info('event=record_wal_device_shadow outcome=not_run exception_type=%s', type(error).__name__)
-        results.labels('check_failed', '-').inc()
-        return 'check_failed'
+    failed = result in _RETRY or result == 'over_limit' or bool(detail and detail[-1] == 'error')
+    # ``content_id`` is keyed with a server secret, so the marker cannot be traced to an account or a file.
+    file = hashlib.sha256(json.dumps([uid, cid, content_id]).encode()).hexdigest()
+    return claim_device_shadow_file('failed' if failed else 'answered', file)
 
 
-async def _observe(*, store, uid, cid, content_id, paths, source, device, session_id, artifacts, deadline):
+@no_provider_call
+def _run(store, uid, cid, content_id, paths, source, device, session_id, artifacts) -> None:
+    """Compare and count one refused upload, after its answer."""
     scope = json.dumps([uid, cid, content_id, device, session_id])
     key = 'device_shadow_v1:' + hashlib.sha256(scope.encode()).hexdigest()
-    if await run_blocking(db_executor, cached_coverage_wait, key):
-        return None
-    if not _slot.acquire(blocking=False):
-        results.labels('skipped_busy', '-').inc()
-        return 'skipped_busy'
-    task = asyncio.ensure_future(
-        run_blocking(sync_executor, _compare, store, uid, cid, paths, source, device, session_id, artifacts, deadline)
-    )
-    # A cancelled or timed-out request must not free the slot while its thread still reads.
-    task.add_done_callback(lambda _: _slot.release())
-    result, session, verdict, detail = await asyncio.shield(task)
+    if cached_coverage_wait(key):
+        return
+    deadline = time.monotonic() + packets.DEADLINE_SECONDS
+    result, session, verdict, detail = _compare(store, uid, cid, paths, source, device, session_id, artifacts, deadline)
     if result not in _RETRY:
-        # Before the count: a timeout here must not count one upload twice.
-        await run_blocking(db_executor, remember_coverage_wait, key)
-    results.labels(result, session).inc()
+        remember_coverage_wait(key)
+    seen = _seen(uid, cid, content_id, result, detail)
+    results.labels(result, session, seen).inc()
     if detail is not None:
-        details.labels(result, *detail).inc()
+        details.labels(result, *detail, seen).inc()
     matched = unmatched = 0.0
     if verdict is not None and result in _ANSWERS.values():
         matched, unmatched = verdict.matched_seconds, verdict.unmatched_seconds
-        audio_seconds.labels('matched').inc(matched)
-        audio_seconds.labels('unmatched').inc(unmatched)
+        audio_seconds.labels('matched', seen).inc(matched)
+        audio_seconds.labels('unmatched', seen).inc(unmatched)
     logger.info(
         'event=record_wal_device_shadow result=%s session=%s matched_seconds=%.1f unmatched_seconds=%.1f '
-        'overlap=%s order=%s playback=%s',
+        'overlap=%s order=%s playback=%s seen=%s',
         result,
         session,
         matched,
         unmatched,
         *(detail or ('-', '-', '-')),
+        seen,
     )
-    return result
+
+
+def launch(*, store, uid, cid, content_id, paths, source, device, session_id, artifacts) -> None:
+    """Count one refused upload after its answer. Never raises, and the phone never waits for it.
+
+    Synchronous on purpose, as in ``refused_speech``: with no await, a cancelled request cannot stop between taking
+    the slot and handing the files over. The links keep the staged files until the future's callback removes them.
+    """
+    if not device_shadow_enabled():
+        return
+    if not _slot.acquire(blocking=False):
+        # Nothing was read, and asking Redis here would hold the reply.
+        results.labels('skipped_busy', '-', '-').inc()
+        return
+    directory = Path('syncing') / f'.device-shadow-{os.getpid()}'
+
+    def finish(_=None):
+        shutil.rmtree(directory, ignore_errors=True)
+        _slot.release()
+
+    try:
+        directory.mkdir(parents=True)
+        links = [str(directory / Path(path).name) for path in paths]
+        for path, link in zip(paths, links):
+            os.link(path, link)
+        future = submit_with_context(
+            sync_executor, _run, store, uid, cid, content_id, links, source, device, session_id, artifacts
+        )
+    except Exception as error:
+        finish()
+        results.labels('check_failed', '-', '-').inc()
+        logger.info('event=record_wal_device_shadow outcome=not_run exception_type=%s', type(error).__name__)
+        return
+    future.add_done_callback(finish)

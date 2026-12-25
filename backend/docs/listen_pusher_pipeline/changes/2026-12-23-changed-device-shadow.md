@@ -16,15 +16,15 @@ id, so a shared platform cannot prove one phone. Nothing is archived, appended, 
 
 ## Reading it
 
-- `omi_record_wal_handoff_device_shadow_total{result,session}`. `full`, `partial` and `none` are answers.
+- `omi_record_wal_handoff_device_shadow_total{result,session,seen}`. `full`, `partial` and `none` are answers.
   `no_live_packets`, `unsupported` and `not_attested` mean there was nothing exact to compare. `skip_*` names
   the check that stopped it. `authority_refused`, `over_limit`, `timed_out`, `check_failed` and `skipped_busy`
   are errors.
 - `session="rollover"` means the phone's id is bound to an earlier conversation of the same recording. Those
   files also need the [rollover identity rule](https://github.com/BasedHardware/omi/pull/29719).
-- `omi_record_wal_handoff_device_shadow_audio_seconds_total{outcome}`: `unmatched` is audio not proven to be
+- `omi_record_wal_handoff_device_shadow_audio_seconds_total{outcome,seen}`: `unmatched` is audio not proven to be
   on the server. It is an upper bound on missing audio.
-- `omi_record_wal_handoff_device_shadow_detail_total{result,overlap,order,playback}` describes the same compared
+- `omi_record_wal_handoff_device_shadow_detail_total{result,overlap,order,playback,seen}` describes the same compared
   files. Only `order` `exact` or `paused` with `playback="listed"` could ever be confirmed.
   - `overlap`: frame times overlap in the live packs. `empty` is at a packet without audio, stamped on arrival
     before [2026-12-18](2026-12-18-empty-archive-frame-clock.md); `audio` is between two packets with audio.
@@ -42,6 +42,11 @@ id, so a shared platform cannot prove one phone. Nothing is archived, appended, 
   the next retry checks again.
 - Other counts are comparisons, not people. A file is compared again after the coverage memo expires (6 hours by
   default).
+- **For rates by distinct file, use only `seen="first"`** and leave out `playback="error"`. Phones offer the same file
+  for weeks. `first` is a file's first answer in 35 days, whatever id or conversation session the phone sends.
+  `repeat` is every later one. A failed check never marks a file as answered: errors, `skip_not_ready` and
+  `playback="error"` have their own `first` and `repeat`. `-` means the check never started (`skipped_busy`) or
+  Redis could not say.
 
 ## Overlapping frame times
 
@@ -54,12 +59,11 @@ Recordings held by Go never reach this path. `omi_record_wal_handoff_go_mismatch
 ## Bounds
 
 One comparison per process with its own slot, so it cannot make a real upload's packet proof busy. At most
-5 seconds, 48 MiB and 600 objects, plus about 25 Firestore reads and two per unit. The refusal waits for it, and
-the 5 seconds include time queued for a worker or on Redis. A file whose packets all match adds one listing of the
+5 seconds, 48 MiB and 600 objects, plus about 25 Firestore reads and two per unit. It runs after
+the refusal is decided, on links to the staged files, so the phone never waits for it. A file whose packets all match adds one listing of the
 recording's `chunks/` and `raw-live/` files. That listing reads one manifest at a time, stops at the same 5 seconds and
 4096 entries, and isn't charged to the 48 MiB and 600 objects.
 
-An answer is remembered for 6 hours, so a file offered every day counts once a day. Failed checks count on every offer.
 Read `paused` only where `overlap` isn't `audio`: there it can mean shifted packet times.
 
 Set the switch to `false` to stop it. Tests: `tests/unit/test_record_wal_device_shadow.py`.
