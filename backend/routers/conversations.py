@@ -344,8 +344,6 @@ def _get_valid_conversation_by_id(
         if not conversation or conversations_db.is_soft_deleted(conversation):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
-    if not follow_sync_bridge:
-        _require_shareable_conversation(uid, conversation_id)
     visible = (
         media_disclosure.is_visible(uid, conversation.get('id'), conversation)
         if follow_sync_bridge
@@ -1446,9 +1444,6 @@ def _log_abandoned_list_page_failure(future: Future) -> None:
     if future.cancelled():
         return
     error = future.exception()
-    if isinstance(error, ConversationMarkersUnavailable) and error.budget_or_timeout:
-        # The wall deadline already handled this abandoned read.
-        return
     if error is not None and not isinstance(error, ListReadBudgetExhausted):
         logger.error(
             'conversation_list_abandoned_work_failed',
@@ -1566,9 +1561,6 @@ def get_conversations(
     )
     budget = list_read_budget_for_request(request, route='conversations', **budget_options)
     wall_budget = wall_budget and budget is not None
-    if budget is not None:
-        budget.large_conversation_page = limit > 50
-        budget.standard_conversation_page = limit == 50
     read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
     finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
     day_cursor_opt_in = request is not None and request.headers.get('X-Omi-Day-Cursor') == '1'
@@ -1676,18 +1668,11 @@ def get_conversations(
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
         rows = [row for row, _ in scanned if row is not None] if scanned else raw
-    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
+    except ListReadBudgetExhausted as error:
         # The worker can still be running. Only on_prepared checkpoints have
         # passed visibility and preparation, including during a lean refill.
         scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
-        if isinstance(error, ConversationMarkersUnavailable):
-            if not scanned or not error.budget_or_timeout:
-                raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
-            budget.mark_partial()
-        elif budget.visibility_pending and not scanned:
-            raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
-        else:
-            budget.mark_exhausted(error.reason)
+        budget.mark_exhausted(error.reason)
         record_fallback(
             component='firestore_read',
             from_mode='complete_page',
@@ -1779,9 +1764,10 @@ def get_conversations(
     # Some released clients replace their local index on a short page.
     # A standard Home page at the hidden-row cap still has a valid storage
     # advance. Only a budget interruption invalidates that checkpoint.
-    if budget is not None and (
-        (budget.truncated and (limit > 50 or budget.used_deadline_queries))
-        or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
+    if (
+        budget is not None
+        and limit > 50
+        and (budget.truncated or (len(conversations) < limit and page_result.get('has_more')))
     ):
         raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
 
@@ -3168,7 +3154,6 @@ def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
 def get_conversation_share_recipients(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Who the meeting summary could be sent to: calendar-detected participants minus the owner."""
     conversation = _get_valid_conversation_by_id(uid, conversation_id)
-    _require_shareable_conversation(uid, conversation_id)
     recipients = share_email.get_share_recipients(uid, conversation)
     return {'recipients': recipients}
 
@@ -3194,7 +3179,6 @@ def send_conversation_share_email(
     share link) so the emailed link resolves.
     """
     conversation = _get_valid_conversation_by_id(uid, conversation_id)
-    _require_shareable_conversation(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
         raise HTTPException(status_code=400, detail='A valid recipient email is required')
@@ -3267,6 +3251,7 @@ def send_conversation_share_email(
         # repeat a no-op. Recording it is the last step, so no failure after a
         # successful dispatch can trigger the visibility rollback (a delivered
         # email keeps a live link).
+        # The row was read before the reservation and the publish, so check once more.
         _require_shareable_conversation(uid, conversation_id)
         share_email.send_summary_email(uid=uid, conversation=conversation, recipient_emails=to_dispatch)
         # Viral-loop telemetry: summary shares feed the admin K-factor. Emitted
@@ -3510,7 +3495,6 @@ async def _browse_speaker_conversations(
                     start_date=start_dt,
                     end_date=end_dt,
                     budget=budget,
-                    matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
                 ),
                 search_request.speaker_id,
                 page=browse_page,
@@ -3561,10 +3545,6 @@ async def search_conversations_endpoint(
     try:
         async with asyncio.timeout(timeout_seconds):
             return await _search_conversation_page(search_request, uid, request, response, request_budget=budget)
-    except ConversationMarkersUnavailable as exc:
-        raise HTTPException(
-            status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}
-        ) from exc
     except (TimeoutError, ListReadBudgetExhausted) as exc:
         error = tag_raise_site(
             HTTPException(status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}),

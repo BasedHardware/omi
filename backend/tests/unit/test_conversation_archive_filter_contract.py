@@ -492,7 +492,6 @@ def test_sources_omitted_preserves_legacy_filter_chain(conversations_db):
 def test_hosted_mcp_list_uses_transcript_and_photo_free_projection(conversations_db, monkeypatch, gate):
     monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', gate)
     module, pages_module, firestore = conversations_db
-    monkeypatch.setattr(pages_module, "deleted_ids", lambda uid, ids, **kwargs: set())
     firestore.rows = [
         {
             **_conversation("conversation-1", created_at=1, source="omi"),
@@ -663,8 +662,6 @@ def test_home_list_evidence_only_replaces_transcripts_for_compatible_pages(
         original_get_all = firestore.get_all
 
         def raced_get_all(refs, **kwargs):
-            if kwargs.get("field_paths") == ["id"]:
-                return original_get_all(refs, **kwargs)
             older = firestore.rows[-1]
             if failure.startswith('revision'):
                 older['updated_at'] = at + timedelta(seconds=1)
@@ -700,10 +697,10 @@ def test_home_list_evidence_only_replaces_transcripts_for_compatible_pages(
         assert (
             budget.docs_scanned
             == {
-                'revision_metadata': 9,  # Four rows, four marker checks and one point read.
-                'revision_order': 17,  # The replay checks four rows and their markers again.
-                'revision_order_nanos': 17,
-                'revision_filter': 15,  # Three rows still match the full replay.
+                'revision_metadata': 5,  # Four rows and one point read.
+                'revision_order': 9,  # The replay reads the four rows again.
+                'revision_order_nanos': 9,
+                'revision_filter': 8,  # Three rows still match the full replay.
             }[failure]
         )
     if reason is not None:

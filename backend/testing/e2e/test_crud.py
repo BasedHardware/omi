@@ -36,13 +36,10 @@ class TestConversationCRUD:
         assert isinstance(body["transcript_segments"], list)
         assert len(body["transcript_segments"]) >= 1
 
-    def test_list_refills_past_marked_rows(self, client, auth_headers, sample_conversation_data, fake_firestore):
-        markers = fake_firestore.collection('users').document('123').collection('deleted_conversations')
+    def test_list_refills_past_deleted_rows(self, client, auth_headers, sample_conversation_data):
         ids = [f'checked-{i:02}' for i in range(12)]
         for cid in ids:
-            seed_conversation('123', dict(sample_conversation_data, id=cid, deleted=False))
-        for cid in ids[4:6]:
-            markers.document(cid).set({'id': cid})
+            seed_conversation('123', dict(sample_conversation_data, id=cid, deleted=cid in ids[4:6]))
 
         response = client.get('/v1/conversations?limit=10', headers=auth_headers)
         assert response.status_code == 200, response.text

@@ -231,7 +231,7 @@ def test_read_count_page_one_vs_four(monkeypatch, enable, include_discarded):
             monkeypatch, data, limit=2, offset=offset, include_discarded=include_discarded, budget=b
         )
         off_reads.append(counts['reads'])
-        assert b.docs_scanned == counts['reads'] + counts['marker_reads']
+        assert b.docs_scanned == counts['reads']
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
     token = None
     on_reads = []
@@ -249,7 +249,7 @@ def test_read_count_page_one_vs_four(monkeypatch, enable, include_discarded):
         )
         token = result['next_cursor']
         on_reads.append(counts['reads'])
-        assert b.docs_scanned == counts['reads'] + counts['marker_reads']
+        assert b.docs_scanned == counts['reads']
         if page:
             assert counts['offsets'] == []
     assert off_reads == [2, 8]
@@ -393,12 +393,12 @@ def test_hidden_skip_cap_advances_empty_page(monkeypatch, enable):
 def test_cursor_budget_honest_prefix_and_resume(monkeypatch, enable):
     data = rows()
     first, _ = fetch(monkeypatch, data, limit=2, page_envelope=True)
-    b = budget(2)  # one conversation and its marker
+    b = budget(1)
     result, counts = fetch(
         monkeypatch, data, limit=4, offset=100000, budget=b, cursor=first['next_cursor'], page_envelope=True
     )
     assert [row['id'] for row in result['conversations']] == ['018']
-    assert b.truncated and b.docs_scanned == counts['reads'] + counts['marker_reads'] == 3
+    assert b.truncated and b.docs_scanned == counts['reads'] == 2
     resumed, _ = fetch(monkeypatch, data, limit=2, cursor=result['next_cursor'], page_envelope=True)
     assert [row['id'] for row in resumed['conversations']] == ['017', '016']
     assert counts['streams'][0]['timeout'] == 100

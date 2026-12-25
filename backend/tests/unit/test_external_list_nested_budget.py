@@ -423,8 +423,7 @@ def test_card_offsets_stop_before_rpc_and_small_pages_charge_skips():
     allowed = budget(50)
     result = mcp_conversation_pages.get_mcp_conversation_cards('owner', 10, 20, firestore_client=store, budget=allowed)
     assert len(result) == 10
-    assert store.physical == 31  # 20 skips, 10 cards and one empty probe.
-    assert allowed.docs_scanned == 31  # The empty marker probe also costs one read.
+    assert store.physical == allowed.docs_scanned == 30  # 20 skips and 10 cards.
 
 
 def test_legacy_transcript_folder_starred_reader_bounds_offsets(monkeypatch):
@@ -477,8 +476,7 @@ def test_memory_sources_are_checked_even_when_the_last_evidence_is_current():
 
 
 @pytest.mark.parametrize('mode', ['keyset', 'offset', 'ingest'])
-@pytest.mark.parametrize('marked', [False, True])
-def test_card_page_reserves_marker_reads_and_resumes_at_last_checked_row(mode, marked):
+def test_card_page_resumes_at_the_last_row_its_budget_covered(mode):
     at = datetime(2026, 10, 18, tzinfo=timezone.utc)
     ids = [f'c-{i:02}' for i in range(60)]
     store = Store(
@@ -493,21 +491,19 @@ def test_card_page_reserves_marker_reads_and_resumes_at_last_checked_row(mode, m
             for i, cid in enumerate(ids)
         }
     )
-    if marked:
-        store.rows['users/owner/deleted_conversations/c-13'] = {}
+    store.rows['users/owner/conversations/c-13']['deleted'] = True
     allowance = budget(50)
     if mode == 'offset':
         page = mcp_conversation_pages.get_mcp_conversation_cards(
             'owner', 50, 10, firestore_client=store, budget=allowance
         )
-        assert [row['id'] for row in page] == ids[::-1][10:30]
-        assert allowance.truncated and store.physical <= allowance.max_documents
+        assert [row['id'] for row in page] == [cid for cid in ids[::-1][10:50] if cid != 'c-13']
+        assert allowance.truncated
         return
-    expected = [cid for cid in (ids if mode == 'ingest' else ids[::-1]) if not marked or cid != 'c-13']
+    expected = [cid for cid in (ids if mode == 'ingest' else ids[::-1]) if cid != 'c-13']
     seen = []
     cursor = None
     for _ in range(4):
-        before = store.physical
         allowance = budget(50)
         if mode == 'ingest':
             page, cursor, _, more, _ = mcp_conversation_pages.get_mcp_conversation_ingest_page(
@@ -518,7 +514,6 @@ def test_card_page_reserves_marker_reads_and_resumes_at_last_checked_row(mode, m
                 'owner', 50, firestore_client=store, budget=allowance, after=cursor
             )
             more = cursor is not None
-        assert 0 < store.physical - before <= allowance.max_documents
         seen.extend(row['id'] for row in page)
         if not more:
             break
@@ -565,11 +560,11 @@ def test_rest_transcript_hydration_resumes_after_deep_offset_under_default_budge
     from routers import mcp as rest
     from utils.other.list_budget import list_read_budget_for_request
 
-    # With the legacy offset path, the 11-card window leaves 13 reads for
-    # transcript documents and their marker checks, short of a full batch.
+    # With the legacy offset path, the 11-card window leaves 6 reads for
+    # transcript documents, short of a full batch.
     monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
     monkeypatch.delenv('OMI_LIST_READ_MAX_DOCUMENTS', raising=False)
-    offset = 24964
+    offset = 24983
     at = datetime(2026, 10, 18, tzinfo=timezone.utc)
     skipped_row = {'created_at': at, 'discarded': False, 'status': 'completed'}
     rows = {f'users/owner/conversations/c-{i}': skipped_row for i in range(offset)}
@@ -585,7 +580,7 @@ def test_rest_transcript_hydration_resumes_after_deep_offset_under_default_budge
                 {'id': 's', 'text': f't-{i}', 'speaker_id': 0, 'is_user': True, 'start': 0, 'end': 1}
             ],
         }
-    rows['users/owner/deleted_conversations/t-13'] = {}
+    rows['users/owner/conversations/t-13']['deleted'] = True
     store = Store(rows)
     monkeypatch.setattr(mcp_conversation_pages, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(conversations, 'get_firestore_client', lambda: store)
@@ -627,25 +622,24 @@ def test_rest_transcript_hydration_resumes_after_deep_offset_under_default_budge
     assert seen == [f't-{i}' for i in range(18) if i != 13]
 
 
-def test_transcript_batch_exact_budget_reuses_checked_rows_without_probe(monkeypatch):
+def test_transcript_batch_exact_budget_reuses_its_rows(monkeypatch):
     from utils.mcp_server.handlers.conversations import CardTranscripts
     from utils.other.list_budget import ListReadBudgetExhausted
 
     cards = [{'id': f'c-{i}', 'status': 'completed', 'discarded': False} for i in range(11)]
     store = Store({f"users/owner/conversations/{card['id']}": card for card in cards})
-    store.rows['users/owner/deleted_conversations/c-2'] = {}
+    store.rows['users/owner/conversations/c-2']['deleted'] = True
     monkeypatch.setattr(conversations, 'get_firestore_client', lambda: store)
-    allowance = budget(20)
+    allowance = budget(10)
     transcripts = CardTranscripts('owner', cards, chunk=10, budget=allowance)
     assert transcripts.get(0)['id'] == 'c-0'
-    assert store.physical == 11 and allowance.docs_scanned == 20
-    # Ten transcripts and one matching marker. All ten marker slots stay reserved.
-    assert store.batch_gets == 1 and store.streams == 1
+    assert store.physical == allowance.docs_scanned == 10
+    assert store.batch_gets == 1 and store.streams == 0
     with pytest.raises(ListReadBudgetExhausted):
         transcripts.get(10)
     assert transcripts.get(9)['id'] == 'c-9'
     assert transcripts.get(2) is None
-    assert store.physical == 11 and allowance.docs_scanned == 20
+    assert store.physical == allowance.docs_scanned == 10
 
 
 def test_developer_memory_lookahead_and_offset_count_only_visible_sources(monkeypatch):

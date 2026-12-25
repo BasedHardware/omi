@@ -1298,57 +1298,6 @@ def _with_conversation_cursor_envelope(func):
     return wrapper
 
 
-def _checked_list_rows(stream, uid, visible, include_snapshot_id, budget, needed, hidden_left=None):
-    """Check candidates before publishing a checkpoint or advancing a visible offset."""
-    stream = iter(stream)
-    while True:
-        rows = []
-        ids = []
-        candidates = 0
-        remaining = budget.remaining_seconds if budget is not None else 0
-        if budget is not None and budget.large_conversation_page:
-            # Avoid repeated half-page splits as a slow scan approaches its deadline.
-            reserve = min(remaining / 2, conversation_markers.BATCH_READ_SECONDS)
-        else:
-            # Verify an early prefix before a slow stream can strand the whole page.
-            reserve = remaining - min(2.0, remaining / 2)
-        for _ in range(100 if uid is not None else 1):
-            try:
-                doc = next(stream, None)
-            except ListReadBudgetExhausted as exc:
-                if ids:
-                    raise conversation_markers.ConversationMarkersUnavailable() from exc
-                raise
-            if doc is None:
-                break
-            row = _list_document_data(doc, include_snapshot_id)
-            candidate = row is not None and visible(row)
-            rows.append((doc, row, candidate))
-            if candidate:
-                candidates += 1
-                ids.append(doc.id)
-                if row.get('id') and row['id'] != doc.id:
-                    ids.append(row['id'])
-            if candidates >= needed or len(rows) - candidates == hidden_left:
-                break
-            if budget is not None and (
-                budget.remaining_documents < len(ids) + 2 or budget.remaining_seconds <= reserve
-            ):
-                break
-        if not rows:
-            return
-        blocked = set()
-        if uid is not None:
-            blocked = conversation_markers.deleted_ids(uid, ids, client=db, budget=budget, timeout_limit=4.0)
-        for doc, row, candidate in rows:
-            allowed = candidate and doc.id not in blocked and row.get('id') not in blocked
-            if allowed:
-                needed -= 1
-            elif hidden_left is not None:
-                hidden_left -= 1
-            yield doc, row, allowed
-
-
 class _PageFill:
     """Fill one page of visible rows from a newest-first query.
 
@@ -1371,7 +1320,6 @@ class _PageFill:
         limit,
         budget,
         visible,
-        uid=None,
         scout=None,
         consume=None,
         scan=None,
@@ -1381,7 +1329,6 @@ class _PageFill:
         self.limit = limit
         self.budget = budget
         self.visible = visible
-        self.uid = uid
         self.consume = consume
         self.include_snapshot_id = include_snapshot_id
         # Lean refills (see :class:`_Scout`); None keeps full-document refills.
@@ -1427,16 +1374,10 @@ class _PageFill:
             fetched = 0
             stream = budgeted_stream_iter(query, self.budget, transaction=transaction)
             transaction = None
-            for doc, conversation, visible in _checked_list_rows(
-                stream,
-                self.uid,
-                self.visible,
-                self.include_snapshot_id,
-                self.budget,
-                self.limit - len(self.rows),
-                self.cap - self.skipped,
-            ):
+            for doc in stream:
                 fetched += 1
+                conversation = _list_document_data(doc, self.include_snapshot_id)
+                visible = self.visible(conversation)
                 if self.consume is not None:
                     try:
                         self.budget.check()
@@ -1547,17 +1488,13 @@ class _PageFill:
             _, self.consumed, self.last_doc = pending[0]
             raise
         self.hydrated += len(pending)
-        checked = {
-            snapshot.id: (row, allowed)
-            for snapshot, row, allowed in _checked_list_rows(
-                snapshots.values(), self.uid, self.visible, self.include_snapshot_id, self.budget, len(pending)
-            )
-        }
         for doc, preceding_count, preceding_doc in pending:
             try:
                 if self.consume is not None:
                     self.budget.check()
-                conversation, visible = checked.get(doc.id, (None, False))
+                snapshot = snapshots.get(doc.id)
+                conversation = _list_document_data(snapshot, self.include_snapshot_id) if snapshot else None
+                visible = self.visible(conversation)
                 if self.consume is not None:
                     self.budget.check()
                     if visible:
@@ -1621,7 +1558,6 @@ def _collect_cursor_conversation_page(
     include_discarded,
     budget,
     bookmark,
-    uid=None,
     presentation=False,
     include_recordings=False,
     hide_home=False,
@@ -1640,7 +1576,6 @@ def _collect_cursor_conversation_page(
         conversations_ref,
         limit=limit,
         budget=budget,
-        uid=uid,
         visible=_visibility(
             include_discarded=include_discarded,
             presentation=presentation,
@@ -1789,7 +1724,6 @@ def _collect_visible_conversation_page(
             rows, last_doc = _collect_cursor_conversation_page(
                 ordered,
                 report=report,
-                uid=uid,
                 limit=limit,
                 include_discarded=include_discarded,
                 budget=budget,
@@ -1813,13 +1747,12 @@ def _collect_visible_conversation_page(
         unconsumed_row_pending = False
         try:
             stream = budgeted_stream_iter(conversations_ref, budget)
-            for doc, conversation, is_visible in _checked_list_rows(
-                stream, uid, visible, hydrate_fields is not None, budget, limit + offset
-            ):
+            for doc in stream:
+                conversation = _list_document_data(doc, hydrate_fields is not None)
                 try:
                     if consume_row is not None:
                         budget.check()
-                    if not is_visible:
+                    if not visible(conversation):
                         last_doc = doc
                         continue
                     if skipped_visible < offset:
@@ -1854,7 +1787,6 @@ def _collect_visible_conversation_page(
             limit=limit,
             budget=budget,
             visible=visible,
-            uid=uid,
             scout=scout,
             consume=consume_row,
             scan=scan,
@@ -3567,9 +3499,7 @@ def _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget):
     client, cid, fields, include_discarded, legacy_overlay = fence
     card = client.collection('users').document(uid).collection(conversations_collection).document(cid)
     marker = account_deletion_document(uid, firestore_client=client)
-    # A deletion can be recorded without changing the parent during child reads.
-    removed = client.collection('users').document(uid).collection('deleted_conversations').document(cid)
-    refs = [card, marker, removed]
+    refs = [card, marker]
     try:
         if read_budget is not None:
             read_budget.charge(len(refs))
@@ -3585,10 +3515,8 @@ def _fence_mcp_multipart_read(uid, prepared, deadline, fence, read_budget):
         deadline.remaining()
     except (GoogleAPICallError, transcript_multipart.MultipartReadExpired) as exc:
         raise conversation_markers.ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
-    if any(ref.path not in snapshots for ref in refs) or type(snapshots[removed.path].exists) is not bool:
+    if any(ref.path not in snapshots for ref in refs):
         raise conversation_markers.ConversationMarkersUnavailable('Incomplete conversation visibility check')
-    if snapshots[removed.path].exists:
-        return None
     deletion = snapshots[marker.path]
     if account_deletion_marker_blocks_access(
         marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
@@ -3723,13 +3651,6 @@ def get_mcp_conversations_by_id(
         data['id'] = doc.id
         conversations_by_id[doc.id] = data
     try:
-        removed = conversation_markers.deleted_ids(
-            uid,
-            list(conversations_by_id),
-            client=client,
-            budget=budget,
-            read_deadline=deadline if include_transcript else None,
-        )
         if include_transcript and conversations_by_id:
             deadline.remaining()
     except transcript_multipart.MultipartReadExpired as exc:
@@ -3740,7 +3661,7 @@ def get_mcp_conversations_by_id(
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids
-        if str(conversation_id) in conversations_by_id and str(conversation_id) not in removed
+        if str(conversation_id) in conversations_by_id
     ]
 
 
@@ -3788,17 +3709,13 @@ def iter_all_conversations(
             batch_ref = batch_ref.start_after(cursor)
         deadline = transcript_multipart.ReadDeadline.start()
         snapshots = list(iter_portability_guarded(batch_ref.stream()))
-        # Account export observes even hidden cards. A pending deletion can
-        # precede any change to the card itself. Read only marker existence.
-        deleted = export_deleted_ids(uid, [doc.id for doc in snapshots]) if on_read is not None else set()
         for doc in snapshots:
             check_portability_read()
             if on_read is not None:
-                metadata = {**(doc.to_dict() or {}), 'id': doc.id}
-                if doc.id in deleted:
-                    on_read({**metadata, 'deleted': True})
-                    continue
-                on_read(metadata)
+                # Account export observes even hidden cards.
+                on_read({**(doc.to_dict() or {}), 'id': doc.id})
+            if is_soft_deleted(doc.to_dict() or {}):
+                continue
             conv = _read_export_conversation(doc, uid, deadline)
             if conv is None:
                 continue
@@ -4515,11 +4432,10 @@ def _get_conversations_by_id(
     if misses:
         record_document_read(read_site, FirestoreReadOutcome.MISS, count=misses)
 
-    removed = conversation_markers.deleted_ids(uid, list(conversations_by_id), client=db, budget=read_budget)
     return [
         conversations_by_id[str(conversation_id)]
         for conversation_id in conversation_ids
-        if str(conversation_id) in conversations_by_id and str(conversation_id) not in removed
+        if str(conversation_id) in conversations_by_id
     ]
 
 

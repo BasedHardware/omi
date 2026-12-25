@@ -262,7 +262,6 @@ def summary_client(monkeypatch):
     from fastapi.testclient import TestClient
     from routers import conversations as routes
 
-    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID

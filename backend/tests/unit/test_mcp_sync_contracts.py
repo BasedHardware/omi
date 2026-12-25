@@ -39,7 +39,6 @@ def _validate(result, tool):
 
 @pytest.fixture
 def feed(monkeypatch):
-    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     now = datetime.now(timezone.utc)
     rows = {}
     client = MagicMock()
@@ -431,7 +430,6 @@ def test_partial_scan_with_matches_reports_reach_without_a_warning(scan):
 
 @pytest.fixture
 def cards(monkeypatch):
-    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     rows = {}
     client = MagicMock()
     query = client.collection.return_value.document.return_value.collection.return_value

@@ -14,7 +14,6 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database import transcript_multipart
 from database._client import get_firestore_client
-from database.conversation_markers import deleted_ids
 from database.conversations import document_data_with_revision, is_visible_conversation, prepare_conversation_for_read
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
 from utils.observability.fallback import record_fallback
@@ -108,11 +107,4 @@ def read_transcript_search_page(
         close = getattr(stream, 'close', None)
         if callable(close):
             close()
-    # Keep the bookmark for every examined row, including a truncated prefix.
-    removed = deleted_ids(
-        uid, [entry.conversation['id'] for entry in rows if entry.conversation], client=client, budget=budget
-    )
-    for index, entry in enumerate(rows):
-        if entry.conversation and entry.conversation['id'] in removed:
-            rows[index] = TranscriptScanRow(None, entry.cursor)
     return TranscriptScanPage(rows, exhausted=exhausted, unreadable=unreadable)

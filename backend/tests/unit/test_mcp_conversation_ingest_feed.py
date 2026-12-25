@@ -16,7 +16,6 @@ OWNER = 'synthetic-feed-owner'
 
 @pytest.fixture
 def feed(monkeypatch):
-    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     now = datetime.now(timezone.utc)
     rows = {}
     client = MagicMock()
@@ -161,11 +160,14 @@ def test_raw_scan_cap_and_cursor_filter_binding(feed, monkeypatch):
     assert resumed['next_ingested_since']
 
 
-def test_marker_hides_ingest_rows_and_unfinished_references(feed, monkeypatch):
+def test_deleted_rows_and_unfinished_references_stay_out_of_the_ingest_page(feed):
     now, rows, _ = feed
     floor = (now - timedelta(days=2)).isoformat()
-    rows.update(old=_row(now - timedelta(hours=25), 'processing'), hidden=_row(now), kept=_row(now))
-    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: {'old', 'hidden'})
+    rows.update(
+        old=_row(now - timedelta(hours=25), 'processing', deleted=True),
+        hidden=_row(now, deleted=True),
+        kept=_row(now),
+    )
     page = read(floor, limit=3)
     assert [row['id'] for row in page['conversations']] == ['kept']
     assert 'old' not in page.get('pending_ids', [])

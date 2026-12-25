@@ -6,7 +6,6 @@ outcomes stay shared by origin and cache paths.
 """
 
 import logging
-from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from utils.conversations.layer import read_product as read_product_conversation
 from fastapi import HTTPException
 from typing import Any, Callable
@@ -71,7 +70,7 @@ def read_conversation_item(
         conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
         if conversation is None and negative_key:
             polling_cache.remember_missing(cache_client(), negative_key)
-        if not conversation or conversation.get('deleted', False) or deleted_ids(uid, [conversation_id]):
+        if not conversation or conversation.get('deleted', False):
             status = 404
             returned_count = 0
             raise HTTPException(status_code=404, detail="Conversation ID not found or unknown conversation sub-route")
@@ -101,9 +100,6 @@ def read_conversation_item(
         status = 200
         returned_count = 1
         return conversation
-    except ConversationMarkersUnavailable as exc:
-        status = 503
-        raise HTTPException(status, detail='Conversation temporarily unavailable') from exc
     except HTTPException as e:
         status = e.status_code
         returned_count = 0 if returned_count is None else returned_count

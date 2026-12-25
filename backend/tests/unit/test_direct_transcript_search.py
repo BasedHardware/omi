@@ -34,7 +34,6 @@ def row(index, **extra):
 def data(monkeypatch):
     rows = [row(i) for i in range(65)]
     query = CountingQuery(rows)
-    monkeypatch.setattr(store, 'deleted_ids', lambda uid, ids, **kwargs: set())
     monkeypatch.setattr(store, 'get_firestore_client', lambda: query)
     monkeypatch.setattr(store, 'prepare_conversation_for_read', lambda value, *a, **k: value)
     monkeypatch.setenv('ENCRYPTION_SECRET', 'test-transcript-search-cursor-secret')
@@ -320,9 +319,9 @@ def test_matching_deadline_resumes_before_unreturned_match(data, monkeypatch):
     assert rest[0]['source_id'] == 'c001'
 
 
-def test_marker_hides_speech_and_preserves_the_cursor(data, monkeypatch):
+def test_deleted_row_hides_speech_and_preserves_the_cursor(data):
     rows, _ = data
-    monkeypatch.setattr(store, 'deleted_ids', lambda uid, ids, **kwargs: {rows[0]['id']})
+    rows[0]['deleted'] = True
     page = store.read_transcript_search_page('u1', 'invoice', budget=budget())
     assert page.rows[0].conversation is None and page.rows[0].cursor
     sources = []

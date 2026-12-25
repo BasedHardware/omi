@@ -200,7 +200,7 @@ BODY_DIGEST = {
     'database.owner_data_registry._matches': '3ff5277de568e3053ef38906ed48eeed7aed2b3a916173eadd647d7315c9ffac',
     'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
-    'database.conversation_list_bookmarks.fill_offset_page': 'e8f4e9b6dcd29a2ebbf7a649cc21e9a0a94627ccedbba230142ad911295ad20e',
+    'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
     'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
     'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
     'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
@@ -1715,7 +1715,6 @@ _add(
         base={'uid': UID},
         profiles=(RECIPE_PROFILES[1],),
         neutrals={
-            'matches': (None, 'in-memory speaker predicate after hydration'),
             'budget': (
                 ListReadBudget(
                     deadline_monotonic=12.0,
@@ -1735,7 +1734,6 @@ _add(
         'database.conversation_markers.has_markers',
         base={'uid': UID},
         neutrals={
-            'timeout_limit': (2.0, 'bounds transcript RPCs only'),
             'budget': (None, 'timeout and accounting only'),
             'client': (None, 'defaults to the shared Firestore client'),
         },
@@ -1746,9 +1744,6 @@ _add(
         'database.conversation_markers.deleted_ids',
         base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
         neutrals={
-            'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
-            'read_deadline': (None, 'bounds transcript RPCs only'),
-            'batch_get': (False, 'point reads need no query index'),
             'budget': (None, 'timeout and accounting only'),
             'client': (None, 'defaults to the shared Firestore client'),
         },
@@ -2725,17 +2720,6 @@ _add(
             'database.mcp_api_key.get_user_id_by_api_key',
         ),
         reason='generic stream helper observed inside all three querying consumers',
-    )
-)
-_add(
-    CoveredByEntry(
-        'database.mcp_conversation_pages._checked_cards',
-        covered_by=(
-            'database.mcp_conversation_pages.get_mcp_conversation_cards',
-            'database.mcp_conversation_pages.get_mcp_conversation_cards_page',
-            'database.mcp_conversation_pages.get_mcp_conversation_ingest_page',
-        ),
-        reason='Consumes each projected MCP card stream while checking owner-scoped visibility in batches.',
     )
 )
 _add(

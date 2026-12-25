@@ -2,36 +2,29 @@
 
 from collections.abc import Iterable
 
-from google.api_core.exceptions import DeadlineExceeded
 from google.cloud.firestore_v1 import FieldFilter
 
 from utils.other.list_budget import LIST_READ_MIN_RPC_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
-BATCH_READ_SECONDS = 2.0
+MARKER_READ_SECONDS = 2.0
 
 
 class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
 
-    @property
-    def budget_or_timeout(self) -> bool:
-        return isinstance(self.__cause__, (ListReadBudgetExhausted, DeadlineExceeded, TimeoutError))
 
-
-def _marker_timeout(budget: ListReadBudget | None, *, standard_tail: bool = False) -> float:
+def _marker_timeout(budget: ListReadBudget | None) -> float:
     if budget is None:
-        return 2.0
-    # Recompute before each RPC, including after a nonempty probe. Allow
-    # slow reads past 2 s while leaving time for a retry and row preparation.
-    # Standard deadline queries skip the probe and can use the remaining time.
-    remaining = budget.remaining_seconds
-    timeout = min(BATCH_READ_SECONDS, remaining) if standard_tail else remaining / 2
+        return MARKER_READ_SECONDS
+    # Recompute before each RPC, including after a nonempty probe, and leave
+    # time for a retry and row preparation.
+    timeout = min(MARKER_READ_SECONDS, budget.remaining_seconds / 2)
     if timeout < LIST_READ_MIN_RPC_SECONDS:
         raise ListReadBudgetExhausted('deadline')
     return timeout
 
 
-def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.0) -> bool:
+def has_markers(uid: str, *, client=None, budget=None) -> bool:
     """Probe before reusing responses that no longer carry source references."""
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -43,24 +36,18 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
         markers = client.collection('users').document(uid).collection('deleted_conversations')
         if budget is not None:
             budget.charge()
-        timeout = timeout_limit if budget is None else min(timeout_limit, budget.remaining_seconds / 2)
-        if timeout <= 0:
-            raise ConversationMarkersUnavailable()
+        timeout = _marker_timeout(budget)
         return bool(list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)))
     except Exception as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 
 
-def deleted_ids(
-    uid: str,
-    ids: Iterable[object],
-    *,
-    client=None,
-    budget=None,
-    batch_get: bool = False,
-    read_deadline=None,
-    timeout_limit: float = 2.0,
-) -> set[str]:
+def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) -> set[str]:
+    """The ids whose conversation was deleted, for callers that hold a reference and not the row.
+
+    A deleted row is hidden in the same write as its marker, so a reader that
+    has the row decides from the row and does not come here.
+    """
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
 
@@ -73,48 +60,24 @@ def deleted_ids(
         return set()
     keys = list(unique)
     client = db if client is None else client
-    # A wall timeout during verification must not look like an empty page.
-    if budget is not None:
-        budget.visibility_pending = True
     markers = client.collection('users').document(uid).collection('deleted_conversations')
     # For larger batches a fresh, empty collection
     # proves absence for the whole batch without billing every missing key.
-    probe = not batch_get and len(keys) >= 10 and (budget is None or budget.remaining_documents > len(keys))
-    # For a full Home page with historical deletions, point misses would
-    # double billed reads. Query document IDs in groups of at most 30.
-    grouped = not batch_get and budget is not None and len(keys) >= 10
-    if budget is not None and budget.large_conversation_page and budget.remaining_seconds <= BATCH_READ_SECONDS:
-        # Near the deadline use one BatchGet for up to 100 keys. Charge every
-        # point read and require an explicit result even for missing keys.
-        probe = grouped = False
-    standard_tail = (
-        budget is not None and budget.standard_conversation_page and budget.remaining_seconds <= BATCH_READ_SECONDS
-    )
-    if budget is not None and standard_tail:
-        budget.used_deadline_queries = True
-        # A standard page needs at most two queries for its usual 50 IDs.
-        # Skip the extra probe, without switching to a slower point-read stream.
-        probe = False
-        grouped = True
+    probe = len(keys) >= 10 and (budget is None or budget.remaining_documents > len(keys))
+    # Point misses are billed. Query document IDs in groups of at most 30.
+    grouped = budget is not None and len(keys) >= 10
     size = 30 if grouped else 100
     deleted = set()
     for start in range(0, len(keys), size):
         batch = keys[start : start + size]
         refs = [markers.document(key) for key in batch]
         for attempt in range(2):
-            # An expired transcript parent cannot authorize even a retry.
-            limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
             try:
                 if probe:
-                    timeout = min(limit, _marker_timeout(budget))
-                    if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
-                        if budget is not None:
-                            budget.visibility_pending = False
+                    if not has_markers(uid, client=client, budget=budget):
                         return set()
                     probe = False
-                    if read_deadline is not None:
-                        limit = min(limit, read_deadline.remaining())
-                timeout = min(limit, _marker_timeout(budget, standard_tail=standard_tail))
+                timeout = _marker_timeout(budget)
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))
@@ -137,13 +100,6 @@ def deleted_ids(
                 deleted.update(key for key, exists in seen.items() if exists)
                 break
             except Exception as exc:
-                if read_deadline is not None:
-                    read_deadline.remaining()
-                if attempt and isinstance(exc, ConversationMarkersUnavailable):
-                    # Preserve the probe's timeout cause for verified-prefix recovery.
-                    raise
                 if attempt or isinstance(exc, ListReadBudgetExhausted):
                     raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
-    if budget is not None:
-        budget.visibility_pending = False
     return deleted

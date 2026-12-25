@@ -264,9 +264,8 @@ class CardTranscripts:
             batch = [i for i in self._ids[index : index + self._chunk] if i not in self._rows]
             if self._budget is not None:
                 self._budget.check()
-                # Hydration reads each conversation and rechecks its deletion
-                # marker. Leave the rest for the cursor after the last full row.
-                batch = batch[: self._budget.remaining_documents // 2]
+                # Leave the rest for the cursor after the last full row.
+                batch = batch[: self._budget.remaining_documents]
                 if not batch:
                     self._budget.mark_exhausted('documents')
                     raise ListReadBudgetExhausted('documents')

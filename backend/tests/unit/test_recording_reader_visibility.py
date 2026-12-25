@@ -491,7 +491,7 @@ def test_shared_and_owner_views_require_live_reciprocal_sources(store, monkeypat
     [routes.get_conversation_photos, routes.get_conversation_transcripts_by_models, routes.get_conversation_analytics],
 )
 def test_detail_readers_require_visible_source_before_enrichment(store, monkeypatch, read):
-    store.tombstones.add('visible')
+    store._rows['visible']['deleted'] = True
 
     def unexpected(*args, **kwargs):
         pytest.fail('supplemental data loaded before visibility check')

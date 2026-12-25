@@ -183,18 +183,6 @@ def _valid(cid):
     }
 
 
-@pytest.fixture
-def detail_markers(monkeypatch):
-    removed = set()
-
-    def deleted_ids(uid, ids):
-        assert uid == 'uid1'
-        return removed.intersection(ids)
-
-    monkeypatch.setattr('utils.developer_item_reads.deleted_ids', deleted_ids)
-    return removed
-
-
 def _build():
     app = FastAPI()
     app.include_router(developer_router)
@@ -336,7 +324,7 @@ def test_create_from_text_still_rejects_a_finish_before_the_start():
 
 
 @pytest.mark.parametrize('detail', [False, True])
-def test_developer_api_preserves_joinable_ids_and_real_owner_name(monkeypatch, detail, detail_markers):
+def test_developer_api_preserves_joinable_ids_and_real_owner_name(monkeypatch, detail):
     from utils.conversations import render
 
     conversation = _valid('wire')
@@ -385,16 +373,19 @@ def test_developer_api_preserves_joinable_ids_and_real_owner_name(monkeypatch, d
     assert [row['speaker_name'] for row in body['transcript_segments']] == ['David Zhang', 'Phong', 'Speaker A']
 
 
-def test_developer_detail_rechecks_markers_on_each_read(monkeypatch, detail_markers):
-    monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid: dict(_valid(cid), deleted=False))
+def test_developer_detail_reads_the_current_row_each_time(monkeypatch):
+    removed = set()
+    monkeypatch.setattr(
+        conversations_db, 'get_conversation', lambda uid, cid: dict(_valid(cid), deleted=cid in removed)
+    )
     monkeypatch.setattr(developer_module, 'populate_folder_names', lambda *a, **k: None)
     client = _build()
     client.app.dependency_overrides[get_auth_with_conversation_detail_read] = _read_auth
-    detail_markers.add('other')
+    removed.add('other')
     path = '/v1/dev/user/conversations/current'
     visible = client.get(path)
     assert visible.status_code == 200 and visible.json()['id'] == 'current'
-    detail_markers.add('current')
+    removed.add('current')
     hidden = client.get(path)
     assert hidden.status_code == 404 and 'An overview' not in hidden.text
 
@@ -429,7 +420,7 @@ def _v3_stored_row(cid='v3', category=_MISSING):
 @pytest.mark.parametrize(
     'category', [_MISSING, 'not_a_category', ['not', 'hashable']], ids=['missing', 'bad-enum', 'unhashable']
 )
-def test_developer_api_defaults_a_v3_row_category(monkeypatch, detail, category, detail_markers):
+def test_developer_api_defaults_a_v3_row_category(monkeypatch, detail, category):
     # #25588 made the app's Conversation model default a participant's missing source, but the
     # developer response model still required structured.category, which a v3 row written before
     # its summary does not carry: the detail route 500'd and the list route silently dropped it.

@@ -463,12 +463,11 @@ def test_search_checks_current_visibility_for_index_and_link(monkeypatch, exact)
         {
             **{
                 ('users', 'u1', 'conversations', cid): dict(
-                    _conv(cid), status='completed', deleted=False, has_photos=False
+                    _conv(cid), status='completed', deleted=cid == hidden, has_photos=False
                 )
                 for cid in ids
             },
             ('users', 'u1', 'deleted_conversations', hidden): {'conversation_id': hidden},
-            ('users', 'other', 'deleted_conversations', 'current'): {'conversation_id': 'current'},
         }
     )
     get_all = client.get_all

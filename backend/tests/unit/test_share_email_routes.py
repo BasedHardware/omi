@@ -555,17 +555,14 @@ def test_failed_dispatch_leaves_nothing_in_the_sent_ledger(monkeypatch, _stub_da
     assert _stub_data_layer['in_flight'] == []
 
 
-@pytest.mark.parametrize('late', [False, True])
 @pytest.mark.parametrize('unavailable', [False, True])
-def test_share_email_rechecks_visibility_before_delivery(monkeypatch, _stub_data_layer, late, unavailable):
+def test_share_email_rechecks_visibility_before_delivery(monkeypatch, _stub_data_layer, unavailable):
     state = _stub_data_layer
     checks = []
 
     def markers(uid, ids):
         assert (uid, ids) == (UID, [CONV_ID])
         checks.append(state['visibility'])
-        if late and len(checks) == 1:
-            return set()
         if unavailable:
             raise conversations_router.ConversationMarkersUnavailable()
         return {CONV_ID}
@@ -576,6 +573,6 @@ def test_share_email_rechecks_visibility_before_delivery(monkeypatch, _stub_data
         f'/v1/conversations/{CONV_ID}/share-email', json={'recipient_emails': ['recipient@example.org']}
     )
     assert response.status_code == (503 if unavailable else 404)
-    assert checks == (['private', 'shared'] if late else ['private'])
+    assert checks == ['shared']
     assert state['visibility'] == 'private'
     assert not state['redis'] and not state['sent'] and not state['in_flight']

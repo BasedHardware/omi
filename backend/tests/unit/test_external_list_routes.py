@@ -503,12 +503,3 @@ def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch
     monkeypatch.setattr(developer, 'deleted_ids', lambda uid, ids, **kwargs: set(ids))
     assert client.get(path).json() == []
     assert getattr(calls, origin).call_count == 2
-
-
-def test_developer_item_omits_a_marked_conversation(routes, monkeypatch):
-    client, *_ = routes
-    monkeypatch.setattr(
-        developer.conversations_db, 'get_conversation', lambda *args: {'id': 'hidden', 'deleted': False}
-    )
-    monkeypatch.setattr('utils.developer_item_reads.deleted_ids', lambda uid, ids: {'hidden'})
-    assert client.get('/v1/dev/user/conversations/hidden').status_code == 404

@@ -178,8 +178,8 @@ def test_projected_reads_by_id_hide_a_dream_duplicate():
     assert [conversation['id'] for conversation in conversations] == ['c3', 'c1']
 
 
-def test_live_marker_filters_mcp_page_and_detail(monkeypatch):
-    client = _Client([_row(3), _row(2), _row(1)], removed=['c3'])
+def test_deleted_row_stays_out_of_mcp_page_and_detail(monkeypatch):
+    client = _Client([_row(3, deleted=True), _row(2), _row(1)])
     monkeypatch.setattr(conversations_handler.mcp_conversation_pages, 'get_firestore_client', lambda: client)
     first = conversations_handler.get_conversations(UID, {'limit': 1})
     assert [row['id'] for row in first['conversations']] == ['c2']
