@@ -202,7 +202,8 @@ func TestDeletionAfterCloudSyncOffErasesEverything(t *testing.T) {
 	}
 }
 
-// The refresh reads the same authority as the push and must reach the same decision.
+// Without the account's answer nothing is allowed. Cloud sync off alone waits for it, and a grace period is
+// refused at once without the audio cleanup, which the next refresh adds.
 func TestRefreshWithoutAnAccountAnswer(t *testing.T) {
 	for name, tc := range map[string]struct {
 		reason string
@@ -245,6 +246,7 @@ func TestRefreshWithoutAnAccountAnswer(t *testing.T) {
 	}
 }
 
+// The refresh reads the same authority as the push and must reach the same decision.
 func TestRefreshTellsCloudSyncOffFromOtherRefusals(t *testing.T) {
 	encrypted := map[string]any{"data_protection_level": "e2ee", "private_cloud_sync_enabled": false}
 	for name, tc := range map[string]struct {
