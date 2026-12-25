@@ -1,7 +1,7 @@
 # A recording with an unreadable pack is transcribed without that pack
 
 Since #29377 one live pack that cannot be placed refuses the whole recording, and after a day the recording goes to
-`dead` with nothing to bring it back. Of the 3,956 recordings that went there on 2026-12-20, 3,938 had this reason.
+`dead` with nothing to bring it back. Almost all recordings that went there on 2026-12-20 had this reason.
 In the packs that were checked the audio was intact, but the frame positions in the manifest overlapped.
 
 The refusal protected one thing: a recording must not pass as complete with a silent hole in it. That stays. What
