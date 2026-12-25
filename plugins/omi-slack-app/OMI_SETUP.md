@@ -148,11 +148,10 @@ For private channels, bot still needs to be invited manually (Slack security req
 Before connecting OMI, verify:
 
 1. ✅ App running: http://localhost:8000/health
-2. ✅ Test interface works: https://f10aa97dd357.ngrok-free.app/test?dev=true
-3. ✅ Slack authenticated and messages sending
-4. ✅ New channels auto-detected (tested with #general)
-5. ✅ Timeout working (5-second gap)
-6. ✅ UI shows success messages properly
+2. ✅ Slack authenticated and messages sending
+3. ✅ New channels auto-detected (tested with #general)
+4. ✅ Timeout working (5-second gap)
+5. ✅ UI shows success messages properly
 
 ---
 

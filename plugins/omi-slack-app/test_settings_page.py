@@ -224,27 +224,6 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
         self.assertIn(f"/logout?uid={expected_encoded_uid}", page)
         self.assertIn(f"/?uid={expected_encoded_uid}", page)
 
-    def test_dev_test_interface_escapes_uid(self):
-        """The /test development interface must escape uid to prevent reflected XSS."""
-        malicious_uid = 'test_user"><script>alert("reflected")</script>'
-        res = asyncio.run(main.test_interface(uid=malicious_uid, dev="true"))
-        page = res.content
-        self.assertEqual(res.status_code, 200)
-
-        # Raw script tag must NOT be present
-        self.assertNotIn('<script>alert("reflected")</script>', page)
-        self.assertNotIn(f'value="{malicious_uid}"', page)
-
-        # HTML-escaped attribute value must be present
-        escaped_uid = html.escape(malicious_uid, quote=True)
-        self.assertIn(f'value="{escaped_uid}"', page)
-
-    def test_dev_test_interface_without_dev_returns_404(self):
-        """The /test interface without dev=true returns 404."""
-        res = asyncio.run(main.test_interface(uid="test", dev=None))
-        self.assertEqual(res.status_code, 404)
-        self.assertIn("Page Not Found", res.content)
-
     def test_none_team_name_renders_fallback(self):
         """If team_name is None, it should fall back to 'Unknown' gracefully without error."""
         user = {
