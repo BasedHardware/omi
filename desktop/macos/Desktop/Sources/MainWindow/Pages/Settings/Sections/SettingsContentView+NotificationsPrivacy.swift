@@ -191,12 +191,19 @@ extension SettingsContentView {
 
             Spacer()
 
-            Toggle("", isOn: $dailySummaryEnabled)
-              .toggleStyle(OmiToggleStyle())
-              .labelsHidden()
-              .onChange(of: dailySummaryEnabled) { _, newValue in
-                updateDailySummarySettings(enabled: newValue)
-              }
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { dailySummaryEnabled },
+                set: { newValue in
+                  dailySummaryEnabled = newValue
+                  updateDailySummarySettings(enabled: newValue)
+                }
+              )
+            )
+            .toggleStyle(OmiToggleStyle())
+            .labelsHidden()
+            .task { await loadDailySummaryEnabled() }
           }
 
           Text("Receive a daily summary of your conversations and activities")

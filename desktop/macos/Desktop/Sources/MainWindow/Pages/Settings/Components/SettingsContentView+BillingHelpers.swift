@@ -932,9 +932,6 @@ extension SettingsContentView {
         )
 
         await MainActor.run {
-          dailySummaryEnabled = dailySummary.enabled
-          savedDailySummaryEnabled = dailySummary.enabled
-          dailySummaryEnabledError = nil
           dailySummaryHour = dailySummary.hour
           if dailySummaryDepthRevision == dailySummaryDepthRevisionAtLoadStart {
             savedDailySummaryDepth = dailySummary.depth

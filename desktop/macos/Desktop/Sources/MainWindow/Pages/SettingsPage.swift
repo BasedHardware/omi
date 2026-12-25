@@ -198,11 +198,6 @@ struct SettingsContentView: View {
   @State var meetingBriefAccessRequestGeneration = 0
   @State var meetingBriefCalendarAccessUnavailable = false
 
-  // Guards against the read-on-appear (`loadMeetingNoteScreenshotsSetting`) reconciling
-  // `meetingNoteScreenshotsEnabled` with the server's value from also being mistaken for a user
-  // edit and PATCHed straight back — see the toggle's `onChange` in SettingsContentView+Rewind.swift.
-  @State var isSyncingMeetingNoteScreenshotsFromServer = false
-
   // The sole ambient-audio preference. Runtime activity remains on AppState.
   @AppStorage(AssistantSettings.audioRecordingModeDefaultsKey) var audioRecordingModeRaw =
     AssistantSettings.AudioRecordingMode.onlyMeetings.rawValue
@@ -301,7 +296,6 @@ struct SettingsContentView: View {
   @State var recordingPermissionEnabled: Bool = false
   @State var savedRecordingPermissionEnabled: Bool?
   @State var recordingPermissionError: String?
-  @State var recordingPermissionRevision = 0
   @State var privateCloudSyncSetting = PrivateCloudSyncSetting()
   @State var privateCloudSyncAuthorization: RuntimeOwnerAuthorizationSnapshot?
   @State var isTrackingExpanded: Bool = false

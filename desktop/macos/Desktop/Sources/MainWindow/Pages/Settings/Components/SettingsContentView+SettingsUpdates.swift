@@ -36,7 +36,7 @@ extension SettingsContentView {
     }
 
     dailySummaryEnabledError = nil
-    Task {
+    AccountSwitchSync.dailySummary.save { isLatest in
       let outcome = await BooleanSettingSaver.save(
         enabled,
         description: "daily summary settings",
@@ -47,10 +47,9 @@ extension SettingsContentView {
       case .saved(let stored):
         savedDailySummaryEnabled = stored
       case .failed(let restore):
-        if let restore {
-          dailySummaryEnabled = restore
-          dailySummaryEnabledError = "Couldn't save. Try again."
-        }
+        guard isLatest() else { return }
+        if let restore { dailySummaryEnabled = restore }
+        dailySummaryEnabledError = "Couldn't save. Try again."
       }
     }
   }
@@ -107,9 +106,8 @@ extension SettingsContentView {
   }
 
   func updateRecordingPermission(_ enabled: Bool) {
-    recordingPermissionRevision += 1
     recordingPermissionError = nil
-    Task {
+    AccountSwitchSync.storeRecordings.save { isLatest in
       let outcome = await BooleanSettingSaver.save(
         enabled,
         description: "recording permission",
@@ -120,6 +118,7 @@ extension SettingsContentView {
       case .saved(let stored):
         savedRecordingPermissionEnabled = stored
       case .failed(let restore):
+        guard isLatest() else { return }
         if let restore { recordingPermissionEnabled = restore }
         recordingPermissionError = "Couldn't save. Try again."
       }
@@ -128,18 +127,36 @@ extension SettingsContentView {
 
   /// Reads the switch on its own: another setting that fails to load must not leave it showing Off.
   func loadRecordingPermission() async {
-    let revisionAtLoadStart = recordingPermissionRevision
     do {
-      let recording = try await APIClient.shared.getRecordingPermission()
-      // A tap made during the load is newer than this answer.
-      guard recordingPermissionRevision == revisionAtLoadStart else { return }
-      savedRecordingPermissionEnabled = recording.enabled
-      recordingPermissionEnabled = recording.enabled
-      recordingPermissionError = nil
+      try await AccountSwitchSync.storeRecordings.load {
+        try await APIClient.shared.getRecordingPermission().enabled
+      } apply: { enabled in
+        savedRecordingPermissionEnabled = enabled
+        recordingPermissionEnabled = enabled
+        recordingPermissionError = nil
+      }
     } catch {
+      guard !Task.isCancelled else { return }
       logError("Settings: failed to load recording permission", error: error)
-      guard recordingPermissionRevision == revisionAtLoadStart, savedRecordingPermissionEnabled == nil else { return }
+      guard savedRecordingPermissionEnabled == nil else { return }
       recordingPermissionError = "Couldn't load this setting. Reopen Settings to try again."
+    }
+  }
+
+  func loadDailySummaryEnabled() async {
+    do {
+      try await AccountSwitchSync.dailySummary.load {
+        try await APIClient.shared.getDailySummarySettings().enabled
+      } apply: { enabled in
+        savedDailySummaryEnabled = enabled
+        dailySummaryEnabled = enabled
+        dailySummaryEnabledError = nil
+      }
+    } catch {
+      guard !Task.isCancelled else { return }
+      logError("Settings: failed to load daily summary", error: error)
+      guard savedDailySummaryEnabled == nil else { return }
+      dailySummaryEnabledError = "Couldn't load this setting. Reopen Settings to try again."
     }
   }
 
