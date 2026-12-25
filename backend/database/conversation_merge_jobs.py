@@ -5,6 +5,7 @@ worker cannot restore a source admitted by a newer job. Recovery before source
 retraction cleans the provisional target before releasing the source claims.
 """
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any
@@ -18,9 +19,11 @@ from models.finalization_owner import python_owns_finalization
 from database.quiet_check_retirement import stop_quiet_checks_for_job
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database._client import get_firestore_client
+from config import listen_merge_drain
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import plan_retention, RetainedMergeDeferred
-from database.conversation_merge_policy import source_has_merge_receipt
+from database import listen_audio_writers as writers
+from database.conversation_merge_policy import UploadPending, source_has_merge_receipt
 from utils.conversations import terminal_settled
 
 COLLECTION = 'conversation_finalization_jobs'
@@ -72,6 +75,7 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
     if not 2 <= len(conversation_ids) <= 100 or len(set(conversation_ids)) != len(conversation_ids):
         raise ValueError('merge requires 2 to 100 distinct sources')
     client = client_for(firestore_client)
+    enforce_audio = listen_merge_drain.verified(client)
     job_id = 'merge-' + str(uuid4())
     job_ref = client.collection(COLLECTION).document(job_id)
     refs = [_source(client, uid, cid) for cid in conversation_ids]
@@ -115,6 +119,10 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
             updated_at=now,
             reconcile_after_at=now + LEASE,
         )
+        # The claim and all writer revisions belong to the same read set.
+        # Already attached writers may settle, but no reconnect can join a claimed source.
+        if enforce_audio:
+            job[writers.REVISIONS] = {ref.id: row.get(writers.REVISION, 0) for ref, row in zip(refs, rows)}
         if retained:
             job[MERGE_PLAN_FIELD] = retained
         stage_queue_rows(transaction, 'conversation_finalization', 'in')
@@ -213,6 +221,10 @@ def renew(job_id: str, epoch: int, *, phase: str | None = None, firestore_client
                 )
             ):
                 return False
+            if any(not writers.unchanged(row, ref.id, data) for ref, data in zip(refs, sources)):
+                if phase == 'target_started':
+                    raise UploadPending('Listen audio writer has not settled')
+                return False  # A provisional target already exists. Roll it back.
         patch: dict[str, Any] = dict(lease_expires_at=now + LEASE, reconcile_after_at=now + LEASE, updated_at=now)
         if phase is not None:
             if phase not in {'preparing', 'target_started', 'source_retraction'}:
@@ -222,6 +234,70 @@ def renew(job_id: str, epoch: int, *, phase: str | None = None, firestore_client
         return True
 
     return commit(client.transaction())
+
+
+@dataclass(frozen=True)
+class CleanupClaim:
+    """Carried through both audio removal and the final source document delete."""
+
+    job_id: str
+    epoch: int
+    target: str
+
+    def check(self, client, tx, uid, cid, source):
+        job = client.collection(COLLECTION).document(self.job_id).get(transaction=tx).to_dict() or {}
+        if (
+            not owned(job, self.epoch, _now())
+            or job.get('phase') != 'source_cleanup'
+            or job.get('uid') != uid
+            or job.get('merge_target_id') != self.target
+            or source.get('status') != 'merging'
+            or source.get('merge_job_id') != self.job_id
+            or source.get('transcript_corrections_moved_to') != self.target
+            or not writers.unchanged(job, cid, source)
+        ):
+            raise RuntimeError('merge source audio claim changed')
+
+
+def wait_for_audio(job_id: str, epoch: int, *, delay: timedelta, limit: timedelta, firestore_client: Any = None):
+    """Queue the same merge again after ``delay``, for at most ``limit`` in total. None once that is used up.
+
+    Sources stay claimed without a running worker. A new generation fences the old delivery. Recovery stays due
+    one lease after the next run, so a lost wake rolls back like any other queued merge.
+    """
+    client = client_for(firestore_client)
+    ref = client.collection(COLLECTION).document(job_id)
+
+    @firestore.transactional
+    def commit(transaction: Any) -> dict | None:
+        row = ref.get(transaction=transaction).to_dict() or {}
+        now = _now()
+        started = row.get('audio_wait_started_at') or now
+        if not owned(row, epoch, now) or row.get('phase') not in ('preparing', 'target_started'):
+            return None
+        if now + delay > started + limit:
+            # Only pre-copy checks raise UploadPending. There is no target to retract.
+            tx_epoch = epoch + 1
+            transaction.update(ref, dict(phase='recovering', lease_epoch=tx_epoch, reconcile_after_at=now))
+            return {'release_epoch': tx_epoch}
+        patch = dict(
+            status='queued',
+            phase='preparing',
+            dispatch_generation=int(row.get('dispatch_generation') or 1) + 1,
+            # A wait is not a failed attempt; cleanup has its own bounded budget.
+            attempt_count=max(0, int(row.get('attempt_count') or 0) - 1),
+            audio_wait_started_at=started,
+            updated_at=now,
+            reconcile_after_at=now + delay + LEASE,
+        )
+        transaction.update(ref, patch)
+        return row | patch | {'job_id': job_id, 'run_at': now + delay}
+
+    result = commit(client.transaction())
+    if result and 'release_epoch' in result:
+        finish_recovery(job_id, result['release_epoch'], firestore_client=client)
+        return None
+    return result
 
 
 def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:

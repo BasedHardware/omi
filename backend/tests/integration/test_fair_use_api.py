@@ -85,7 +85,9 @@ def cleanup(monkeypatch):
         lambda uid, limit=50: [e for e in _events if e.get('uid') == uid][:limit],
     )
     monkeypatch.setattr(
-        _fair_use_db_module, 'get_violation_counts', lambda uid: {'violation_count_7d': 0, 'violation_count_30d': 0}
+        _fair_use_db_module,
+        'get_violation_counts',
+        lambda uid, min_score: {'violation_count_7d': 0, 'violation_count_30d': 0},
     )
     monkeypatch.setattr(_fair_use_db_module, 'resolve_fair_use_event', lambda uid, eid, admin_uid='', notes='': None)
     monkeypatch.setattr(
@@ -252,7 +254,7 @@ class TestUserFacingEndpoint:
         assert resp.status_code == 200
         data = resp.json()
         assert data['stage'] == 'throttle'
-        assert 'temporarily reduced' in data['message']
+        assert 'not limited right now' in data['message']
         assert _state_store[TEST_UID]['stage'] == 'throttle'
         assert _state_store[TEST_UID]['restrict_until'] is None
 

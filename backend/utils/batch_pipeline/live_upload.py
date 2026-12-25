@@ -1637,13 +1637,13 @@ async def _answer_registered_upload(
     failure_reason = RecordUploadWait.ARTIFACT_LOOKUP_FAILED
     shadow_handle = None
     try:
-        packet_state = None
+        packets = record_wal_packet_diff.PacketDiff('off')
         if packet_mode == 'shadow':
             # Read only local staged files before _covered() removes them; network diff runs detached after.
             shadow_handle = await record_wal_packet_diff.prepare_shadow(paths)
         elif packet_mode != 'off':
             # Before the PCM check: its decode removes the staged files the diff hashes.
-            packet_state = await record_wal_packet_diff.evaluate(
+            packets = await record_wal_packet_diff.evaluate(
                 mode=packet_mode,
                 uid=uid,
                 cid=conversation_id,
@@ -1656,13 +1656,13 @@ async def _answer_registered_upload(
                 artifacts_factory=lambda: artifacts_for(store),
                 coalesced=coalesced,
             )
-        covered = packet_mode == 'enforce' and packet_state == 'matched'
+        covered = packet_mode == 'enforce' and packets.state == 'matched'
         if not covered:
             artifacts = await run_blocking(storage_executor, artifacts_for, store)
             failure_reason = RecordUploadWait.COVERAGE_CHECK_FAILED
             covered = await run_blocking(sync_executor, _covered, paths, jobs, artifacts)
-            if packet_state is not None:
-                record_wal_metrics.packet_diff_pcm.labels(packet_state, 'covered' if covered else 'miss').inc()
+            if packets.state != 'off':
+                record_wal_metrics.packet_diff_pcm.labels(packets.state, 'covered' if covered else 'miss').inc()
         if shadow_handle is not None:
             record_wal_packet_diff.launch_shadow(
                 shadow_handle,
@@ -1680,7 +1680,7 @@ async def _answer_registered_upload(
             )
             shadow_handle = None
         if not covered:
-            if packet_mode == 'enforce' and packet_state in record_wal_packet_diff.RETRYABLE:
+            if packet_mode == 'enforce' and packets.state in record_wal_packet_diff.RETRYABLE:
                 # A PCM miss cannot resolve an interrupted packet proof. Keep
                 # retries possible after expiry, without a memo or coverage ticket.
                 return _pending(RecordUploadWait.COVERAGE_CHECK_FAILED, content, path='coverage', memo='off')
@@ -1709,7 +1709,7 @@ async def _answer_registered_upload(
                 'content',
                 f'{uid}/{content_id}',
                 {
-                    **original,
+                    **(original | packets.receipt()),
                     'record_content_id': content,
                     'expires_at': datetime.now(timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS),
                 },

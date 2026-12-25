@@ -1416,6 +1416,7 @@ async def accept_upload(
                 source_reuse_key=getattr(unit, 'source_reuse_key', None),
                 capture_time_trust='untrusted' if getattr(unit, 'recovery_id', None) else None,
                 receipt_clock_group=receipt_group if getattr(unit, 'recovery_id', None) else None,
+                capture_clock_reset=getattr(unit, 'stored_capture_at', None) is not None,
             )
 
         memo = ConversationLanguageMemo(store, uid, conversation_id, input_language)
