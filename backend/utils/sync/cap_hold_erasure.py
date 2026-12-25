@@ -121,7 +121,7 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         bucket = cap_hold.get_private_cloud_sync_bucket()
         for path in paths:
             _delete_every_generation(uid, bucket, path)
-        _verify_erased(bucket, paths)
+        _verify_erased(uid, bucket, paths)
     _check_authority(uid)
     limits = (
         {'timeout': legal_holds.ERASE_RPC_SECONDS, 'retry': None} if legal_holds.background_erase_active(uid) else {}
@@ -153,23 +153,23 @@ def _check_authority(uid: str) -> None:
     legal_holds.assert_account_deletion_permitted(uid)
 
 
-def _verify_erased(bucket: Any, paths: set[str]) -> None:
+def _verify_erased(uid: str, bucket: Any, paths: set[str]) -> None:
     """A generation can appear under an earlier name while the last one is deleted.
 
     Only the normal retry may act on a newly observed generation."""
     if not storage.uses_real_gcs_bucket(bucket):
         return
-    try:
-        remaining = any(
-            blob.name == path
-            for path in paths
-            for blob in bucket.list_blobs(prefix=path, versions=True, fields='nextPageToken,items(name)')
-        )
-    except Exception:
-        # Provider errors can include object names. Preserve the manifest for retry.
-        raise RuntimeError('held object erasure unverified') from None
-    if remaining:
-        raise RuntimeError('held object erasure unverified')
+    for path in paths:
+        if legal_holds.background_erase_active(uid):
+            _check_authority(uid)  # Each listing must keep the gate alive.
+        try:
+            versions = bucket.list_blobs(prefix=path, versions=True, fields='nextPageToken,items(name)')
+            remaining = any(blob.name == path for blob in versions)
+        except Exception:
+            # Provider errors can include object names. Preserve the manifest for retry.
+            raise RuntimeError('held object erasure unverified') from None
+        if remaining:
+            raise RuntimeError('held object erasure unverified')
 
 
 def _delete_every_generation(uid: str, bucket: Any, path: str) -> None:

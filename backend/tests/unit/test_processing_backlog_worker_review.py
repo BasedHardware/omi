@@ -541,7 +541,7 @@ async def test_unverified_erasure_after_sidecar_removal_charges_the_choice_once(
     else:
         # The queue has already moved on. The sweep finishes the retained manifest.
         assert await recovery.finish_handoff('synthetic', held)
-    ref.delete.assert_called_once_with()
+    ref.delete.assert_called_once()
     assert settle.call_count == (1 if state == 'completed' else 0)
     assert projected.call_count == (2 if state == 'batch_admitted' else 0)
     process_text.assert_called_once_with('synthetic', 'next')

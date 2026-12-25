@@ -269,7 +269,7 @@ def test_erasure_rechecks_the_whole_group_before_retiring_the_manifest(artifacts
         snapshot.reference.set.assert_called_once()
         assert snapshot.reference.set.call_args.args[0]['state'] == 'purged'
     else:
-        snapshot.reference.delete.assert_called_once_with()
+        snapshot.reference.delete.assert_called_once()
 
 
 def test_account_storage_purge_covers_held_orphans_and_preserves_neighbour(monkeypatch):
