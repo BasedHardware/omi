@@ -11,10 +11,10 @@ This matters most for people whose builder was parked: their waiting recordings 
 `utils/conversations/v3/replaced_text.py`, in [Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3):
 
 - The builder compares a recording's lines with the card's stored lines that no loaded recording holds any more.
-  Words are aligned in order, at most 10 s apart. A phone clock that runs off by more is corrected first, where enough
-  phrases agree. Each stored word answers for one new word.
+  Words are aligned in order, at most 10 s apart. Each stored word answers for one new word, also across recordings
+  that follow one another. Only recordings of the same moment, as from two devices, share an answer.
 - A run of six or more shown words, or nearly a whole line, is not added. Words beside such a run are not added either
-  when they sound like the card's own words at that moment ("con venience" and "convenience").
+  when they sound like the card's own words at that moment ("con venience" and "convenience"). A number is always added.
 - All other words are added, even one or two: a "not", an amount or a time the phone missed, a "yes" said again, or
   a different sentence between two repeated ones.
 - A line the card shows in full stays with that card, also when the server times it past the card's end. That holds
@@ -24,8 +24,11 @@ Stored lines are never changed or removed.
 
 ## Limits
 
-- The stored wording wins where two words sound alike, even where the server heard better: "can" stays although the
-  server heard "can't".
+- The stored wording wins where two words are spelled alike, even where the server heard better or the opposite: "can"
+  stays although the server heard "can't", "safe" although it heard "unsafe".
+- Where the two texts time the same speech more than 10 s apart, the words show twice, as before this change. A guess
+  at that difference from repeated phrases hid sentences people really said again.
+- Thai, Lao, Khmer and Burmese are written without spaces, so an added piece can start or end inside a word.
 - A small word the phone missed is added as a short line of its own, beside the stored one.
 - Where the phone misheard a third of the words, many server lines do not match and are still added.
 - A line that a recording still holds is not compared.
