@@ -1617,7 +1617,7 @@ actor AgentBridge {
           await self?.cacheQuota(quota, authorizationSnapshot: authorization)
         }
       }
-      if let cached = currentQuota(for: authorization), !cached.allowed, cached.isOveragePlan != true {
+      if let cached = currentQuota(for: authorization), cached.refuses() {
         QueryTracerContext.current?.mark("quota_check", metadata: ["result": "exceeded_cached"])
         throw BridgeError.quotaExceeded(
           plan: cached.plan,

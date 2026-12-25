@@ -53,10 +53,10 @@ final class ChatPauseTests: XCTestCase {
       pause: quota.topPlanPause())
   }
 
-  private func turnNotice(_ error: BridgeError) -> ChatTurnFailureNotice? {
+  private func turnNotice(_ error: BridgeError, planPause: ChatPause? = nil) -> ChatTurnFailureNotice? {
     ChatTurnFailureNotice.forTurn(
       error: error, watchdogFired: false, toolStallAbortFired: false, timeoutMessage: nil,
-      providerAuthMessage: "")
+      providerAuthMessage: "", planPause: planPause)
   }
 
   // MARK: - When it applies
@@ -158,6 +158,29 @@ final class ChatPauseTests: XCTestCase {
     XCTAssertEqual(
       turnNotice(free)?.text,
       "You've reached your plan's chat limit. Upgrade in Settings → Plan and Usage, or wait until the next reset.")
+  }
+
+  func testAServerRefusalThisMacDidNotExpectSaysChatIsPaused() throws {
+    let refused = BridgeError.agentError("402 Payment Required")
+    XCTAssertTrue(ChatTurnFailureNotice.mayBePlanLimit(refused))
+    XCTAssertFalse(ChatTurnFailureNotice.mayBePlanLimit(BridgeError.agentError("The network connection was lost.")))
+    XCTAssertEqual(turnNotice(refused, planPause: limiter(try quota()).topPlanPause)?.text, serverMessage)
+    XCTAssertEqual(turnNotice(refused)?.text, AgentErrorClassifier.billingFailureMessage)
+  }
+
+  func testASavedRefusalEndsAtItsReset() throws {
+    let reset = Int(now.timeIntervalSince1970)
+    XCTAssertTrue(try quota(resetAt: reset + 60).refuses(now: now))
+    XCTAssertFalse(try quota(resetAt: reset - 60).refuses(now: now))
+    XCTAssertTrue(try quota().refuses(now: now))
+    XCTAssertFalse(try quota(used: 999, pause: false, resetAt: reset + 60).refuses(now: now))
+  }
+
+  func testTheVoiceProvidersOwnQuotaIsNotShownAsAProLimit() throws {
+    XCTAssertFalse(limiter(try quota(used: 10, pause: false)).hasLimitToExplain)
+    XCTAssertTrue(limiter(try quota()).hasLimitToExplain)
+    XCTAssertTrue(
+      limiter(try quota(planType: "basic", plan: "Free", used: 10, limit: 30, pause: false)).hasLimitToExplain)
   }
 
   // MARK: - Banner

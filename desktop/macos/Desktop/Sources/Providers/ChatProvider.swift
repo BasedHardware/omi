@@ -4235,7 +4235,7 @@ class ChatProvider: ObservableObject {
     telemetryAttempt.bindSessionAdapter(pinnedSession.profile.adapterId)
     telemetryAttempt.bindBridgeModePreference(bridgeMode)
     let turnUsesOmiAccount = accountingPolicy.usesOmiAccountQuota
-    if turnUsesOmiAccount, usageLimiter.serverQuota == nil {
+    if turnUsesOmiAccount, usageLimiter.serverQuota == nil || usageLimiter.isLimitReached {
       await usageLimiter.syncQuota()
     }
     guard
@@ -5350,6 +5350,7 @@ class ChatProvider: ObservableObject {
       tracer?.end("llm_request")
       tracer?.finalize(tokenCount: 0, model: model ?? modelOverride)
 
+      let planPause = turnUsesOmiAccount ? await usageLimiter.pause(explaining: error) : nil
       // A stop, timeout, or superseding send revokes product authority even
       // if its telemetry fallback has not fired yet. Handle that before
       // touching shared presentation/error state or the send lock.
@@ -5476,7 +5477,8 @@ class ChatProvider: ObservableObject {
           watchdogFired: watchdogFired,
           toolStallAbortFired: toolStallAbortFired
         ),
-        providerAuthMessage: Self.providerAuthRequiredUserMessage(isUserClaudeMode: isUserClaudeMode)
+        providerAuthMessage: Self.providerAuthRequiredUserMessage(isUserClaudeMode: isUserClaudeMode),
+        planPause: planPause
       )
       let failedAssistantMessage = failureNotice.flatMap {
         applyTurnFailureMarker(

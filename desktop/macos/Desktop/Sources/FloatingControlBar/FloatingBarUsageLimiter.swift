@@ -153,6 +153,24 @@ final class FloatingBarUsageLimiter: ObservableObject {
     isLimitReached ? serverQuota?.topPlanPause() : nil
   }
 
+  /// The voice provider's own quota can run out too. On the top plan that is not the person's limit.
+  var hasLimitToExplain: Bool {
+    serverQuota?.planType != omiProPlanId || topPlanPause != nil
+  }
+
+  func presentRealtimeLimit() async {
+    if !hasLimitToExplain { await syncQuota() }
+    guard hasLimitToExplain else { return }
+    NotificationCenter.default.post(name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "realtime"])
+  }
+
+  /// The server also counts questions asked elsewhere, so it can refuse before this Mac knows why.
+  func pause(explaining error: Error) async -> ChatPause? {
+    guard ChatTurnFailureNotice.mayBePlanLimit(error) else { return nil }
+    await syncQuota()
+    return topPlanPause
+  }
+
   /// What a refused send says.
   var limitReachedMessage: String {
     topPlanPause?.message ?? "You've reached \(limitDescription). Upgrade to keep chatting."

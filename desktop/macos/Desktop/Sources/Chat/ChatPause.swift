@@ -11,6 +11,11 @@ struct ChatPause: Equatable, Sendable {
 }
 
 extension APIClient.ChatUsageQuota {
+  /// A refusal still in force. Past its reset, a saved one says nothing about the next question.
+  func refuses(now: Date = Date()) -> Bool {
+    !allowed && isOveragePlan != true && (resetAt.map { Double($0) > now.timeIntervalSince1970 } ?? true)
+  }
+
   /// The text to show at the limit when there is no higher plan to offer, or nil when there is one.
   /// The caller decides whether the limit is reached.
   func topPlanPause(now: Date = Date()) -> ChatPause? {
