@@ -57,7 +57,6 @@ final _speakerItem = ReviewItem(
   speaker: SpeakerItem(
     promptId: 'prompt-1',
     conversationId: 'conv-sync',
-    conversationTitle: 'Weekly sync with Paraform',
     start: 412,
     end: 419,
     candidates: const [
@@ -82,7 +81,6 @@ final _taskItem = ReviewItem(
   itemId: 'task:cand-1',
   kind: ReviewItemKind.task,
   task: TaskItem(
-    candidateId: 'cand-1',
     description: 'Send Béla the signed pilot SOW',
     dueAt: _at(-2, 17, 0),
     workstreamId: 'ws-pilot',
@@ -124,7 +122,7 @@ const _spellingItem = ReviewItem(
   itemId: 'spelling:term-1',
   kind: ReviewItemKind.spelling,
   quote: 'We’re piloting Pairform’s hiring tool for six weeks.',
-  spelling: SpellingItem(termId: 'term-1', options: ['Paraform', 'Pairform']),
+  spelling: SpellingItem(options: ['Paraform', 'Pairform']),
 );
 
 const _closeTaskSuggestion = ReviewItem(
@@ -206,11 +204,9 @@ final _personPage = EntityPageData(
   organization: _paraform,
   summary: 'Your main contact at Paraform for the pilot. You talk most weeks, usually on Tuesdays. '
       'He handles the contract side and is waiting on your signed SOW.',
-  summaryUpdatedAt: _at(0, 12, 0),
   projects: const [_pilot],
   facts: [
     Fact(
-      factId: 'f1',
       text: 'Based in Budapest; in San Francisco about once a month',
       sourceKind: FactSourceKind.conversation,
       sourceLabel: 'Paraform intro',
@@ -218,14 +214,12 @@ final _personPage = EntityPageData(
       at: _at(14, 10, 0),
     ),
     Fact(
-      factId: 'f2',
       text: 'Prefers a short written update before calls',
       sourceKind: FactSourceKind.chat,
       sourceLabel: 'Chat',
       at: _at(10, 9, 0),
     ),
     Fact(
-      factId: 'f3',
       text: 'Hosting the Budapest workshop on Oct 20',
       sourceKind: FactSourceKind.conversation,
       sourceLabel: 'Weekly sync',
@@ -233,7 +227,6 @@ final _personPage = EntityPageData(
       at: _at(0, 14, 0),
     ),
     Fact(
-      factId: 'f4',
       text: 'Reviewed the pilot pricing page',
       sourceKind: FactSourceKind.screen,
       sourceLabel: 'Screen',
@@ -241,8 +234,8 @@ final _personPage = EntityPageData(
     ),
   ],
   openTasks: [
-    TaskRef(taskId: 't1', description: 'Send Béla the signed pilot SOW', ownerLabel: 'You', dueAt: _at(-2, 17, 0)),
-    const TaskRef(taskId: 't2', description: 'Security questionnaire from Paraform', waitingOn: 'Béla'),
+    TaskRef(description: 'Send Béla the signed pilot SOW', ownerLabel: 'You', dueAt: _at(-2, 17, 0)),
+    const TaskRef(description: 'Security questionnaire from Paraform', waitingOn: 'Béla'),
   ],
   recentConversations: [
     ConversationRef(
@@ -269,14 +262,12 @@ final _orgPage = EntityPageData(
   projects: const [_pilot],
   facts: [
     Fact(
-      factId: 'o1',
       text: 'Offices in San Francisco and Budapest',
       sourceKind: FactSourceKind.conversation,
       sourceLabel: 'Paraform intro',
       at: _at(14, 10, 0),
     ),
     Fact(
-      factId: 'o2',
       text: 'Legal review usually takes two days',
       sourceKind: FactSourceKind.conversation,
       sourceLabel: 'Weekly sync',
@@ -305,14 +296,12 @@ final _projectPage = EntityPageData(
   people: const [_bela, _marcus],
   decisions: [
     Fact(
-      factId: 'd1',
       text: 'Pilot price fixed at the startup tier',
       sourceKind: FactSourceKind.conversation,
       sourceLabel: 'Pilot scoping call',
       at: _at(7, 11, 0),
     ),
     Fact(
-      factId: 'd2',
       text: 'Workshop in Budapest, not remote',
       sourceKind: FactSourceKind.conversation,
       sourceLabel: 'Weekly sync',
@@ -320,9 +309,9 @@ final _projectPage = EntityPageData(
     ),
   ],
   openTasks: [
-    TaskRef(taskId: 't1', description: 'Send Béla the signed pilot SOW', ownerLabel: 'You', dueAt: _at(-2, 17, 0)),
-    TaskRef(taskId: 't3', description: 'Book the workshop room', ownerLabel: 'Marcus', dueAt: _at(-7, 17, 0)),
-    const TaskRef(taskId: 't2', description: 'Security questionnaire', waitingOn: 'Béla'),
+    TaskRef(description: 'Send Béla the signed pilot SOW', ownerLabel: 'You', dueAt: _at(-2, 17, 0)),
+    TaskRef(description: 'Book the workshop room', ownerLabel: 'Marcus', dueAt: _at(-7, 17, 0)),
+    const TaskRef(description: 'Security questionnaire', waitingOn: 'Béla'),
   ],
 );
 

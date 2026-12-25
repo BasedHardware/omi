@@ -160,7 +160,6 @@ DailySummary _summary({required List<LocationPin> locations, String headline = '
   return DailySummary(
     id: 'summary-1',
     date: '2026-07-15',
-    createdAt: DateTime(2026, 7, 16),
     headline: headline,
     overview: '',
     stats: DayStats(),

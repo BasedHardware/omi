@@ -5,29 +5,6 @@ enum SyncStatus { idle, syncing, fetchingConversations, completed, error }
 
 enum SyncPhase { idle, downloadingFromDevice, waitingForInternet, uploadingToCloud, processingOnServer }
 
-extension SyncMethodExtension on SyncMethod {
-  String get displayName {
-    switch (this) {
-      case SyncMethod.ble:
-        return 'Bluetooth';
-    }
-  }
-
-  String get shortName {
-    switch (this) {
-      case SyncMethod.ble:
-        return 'BLE';
-    }
-  }
-
-  String get description {
-    switch (this) {
-      case SyncMethod.ble:
-        return 'Syncing via Bluetooth';
-    }
-  }
-}
-
 class SyncState {
   final SyncStatus status;
   final SyncPhase phase;

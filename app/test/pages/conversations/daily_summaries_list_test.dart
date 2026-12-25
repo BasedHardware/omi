@@ -11,7 +11,6 @@ import 'package:omi/ui/ui.dart';
 DailySummary _summary(String id) => DailySummary(
       id: id,
       date: '2026-09-20',
-      createdAt: DateTime.utc(2026, 9, 20, 12),
       headline: 'Recap $id',
       overview: 'Nothing much happened',
       stats: DayStats(totalConversations: 5, actionItemsCount: 3),

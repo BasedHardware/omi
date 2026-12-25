@@ -47,10 +47,6 @@ sealed class ChatContentBlock {
           id: id,
           name: name,
           status: _string(raw, 'status') ?? 'completed',
-          toolUseId: _string(raw, 'toolUseId', 'tool_use_id'),
-          inputSummary: _string(raw, 'inputSummary', 'input_summary'),
-          inputDetails: _string(raw, 'inputDetails', 'input_details'),
-          output: _string(raw, 'output'),
         );
       case 'thinking':
         return ThinkingContentBlock(id: id, text: _string(raw, 'text') ?? '');
@@ -116,9 +112,7 @@ sealed class ChatContentBlock {
         if (ordinal == null || kind == null || sourceId == null) return null;
         return CitationContentBlock(
           id: id,
-          ordinal: ordinal,
           kind: kind,
-          sourceId: sourceId,
           title: _string(raw, 'title'),
           preview: _string(raw, 'preview'),
         );
@@ -129,9 +123,6 @@ sealed class ChatContentBlock {
         if (sessionId == null || runId == null) return null;
         return AgentSpawnContentBlock(
           id: id,
-          sessionId: sessionId,
-          runId: runId,
-          pillId: _string(raw, 'pillId', 'pill_id'),
           title: _string(raw, 'title') ?? '',
           objective: _string(raw, 'objective') ?? '',
         );
@@ -142,9 +133,6 @@ sealed class ChatContentBlock {
         // terminal values (including timed_out/orphaned) still pass through.
         return AgentCompletionContentBlock(
           id: id,
-          sessionId: _string(raw, 'sessionId', 'session_id'),
-          runId: _string(raw, 'runId', 'run_id'),
-          pillId: _string(raw, 'pillId', 'pill_id'),
           title: _string(raw, 'title') ?? '',
           output: _string(raw, 'output') ?? '',
           status: _string(raw, 'status') ?? 'completed',
@@ -186,7 +174,6 @@ sealed class ChatContentBlock {
 
     return QuestionCardContentBlock(
       id: id,
-      questionId: questionId,
       text: text,
       subjectKind: subjectKind,
       subjectId: subjectId,
@@ -260,18 +247,10 @@ class ToolCallContentBlock extends ChatContentBlock {
     required super.id,
     required this.name,
     required this.status,
-    this.toolUseId,
-    this.inputSummary,
-    this.inputDetails,
-    this.output,
   });
 
   final String name;
   final String status;
-  final String? toolUseId;
-  final String? inputSummary;
-  final String? inputDetails;
-  final String? output;
 
   @override
   String get type => 'toolCall';
@@ -319,7 +298,6 @@ class QuestionCardOption {
 class QuestionCardContentBlock extends ChatContentBlock {
   const QuestionCardContentBlock({
     required super.id,
-    required this.questionId,
     required this.text,
     required this.subjectKind,
     required this.subjectId,
@@ -327,7 +305,6 @@ class QuestionCardContentBlock extends ChatContentBlock {
     this.selectedOptionId,
   });
 
-  final String questionId;
   final String text;
   final String subjectKind;
   final String subjectId;
@@ -409,16 +386,12 @@ class MemoryLinkContentBlock extends ChatContentBlock {
 class CitationContentBlock extends ChatContentBlock {
   const CitationContentBlock({
     required super.id,
-    required this.ordinal,
     required this.kind,
-    required this.sourceId,
     this.title,
     this.preview,
   });
 
-  final int ordinal;
   final String kind;
-  final String sourceId;
   final String? title;
   final String? preview;
 
@@ -429,16 +402,10 @@ class CitationContentBlock extends ChatContentBlock {
 class AgentSpawnContentBlock extends ChatContentBlock {
   const AgentSpawnContentBlock({
     required super.id,
-    required this.sessionId,
-    required this.runId,
-    this.pillId,
     this.title = '',
     this.objective = '',
   });
 
-  final String sessionId;
-  final String runId;
-  final String? pillId;
   final String title;
   final String objective;
 
@@ -449,17 +416,11 @@ class AgentSpawnContentBlock extends ChatContentBlock {
 class AgentCompletionContentBlock extends ChatContentBlock {
   const AgentCompletionContentBlock({
     required super.id,
-    this.sessionId,
-    this.runId,
-    this.pillId,
     this.title = '',
     this.output = '',
     this.status = 'completed',
   });
 
-  final String? sessionId;
-  final String? runId;
-  final String? pillId;
   final String title;
   final String output;
   final String status;

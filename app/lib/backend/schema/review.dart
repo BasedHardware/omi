@@ -144,7 +144,6 @@ class SpeakerItem {
   const SpeakerItem({
     required this.promptId,
     required this.conversationId,
-    required this.conversationTitle,
     required this.start,
     required this.end,
     this.candidates = const [],
@@ -153,7 +152,6 @@ class SpeakerItem {
   });
   final String promptId;
   final String conversationId;
-  final String conversationTitle;
   final double start;
   final double end;
   final List<PersonRef> candidates;
@@ -167,7 +165,6 @@ class SpeakerItem {
     return SpeakerItem(
       promptId: promptId,
       conversationId: conversationId,
-      conversationTitle: _str(json['conversation_title']) ?? '',
       start: _double(json['start']),
       end: _double(json['end']),
       candidates: _maps(json['candidates']).map(PersonRef.fromJson).whereType<PersonRef>().toList(growable: false),
@@ -179,14 +176,12 @@ class SpeakerItem {
 
 class TaskItem {
   const TaskItem({
-    required this.candidateId,
     required this.description,
     this.dueAt,
     this.workstreamId,
     this.workstreamTitle,
     this.evidence,
   });
-  final String candidateId;
   final String description;
   final DateTime? dueAt;
   final String? workstreamId;
@@ -198,7 +193,6 @@ class TaskItem {
     final description = _str(json?['description']);
     if (json == null || id == null || description == null) return null;
     return TaskItem(
-      candidateId: id,
       description: description,
       dueAt: _date(json['due_at']),
       workstreamId: _str(json['workstream_id']),
@@ -272,8 +266,7 @@ class SpellingContext {
 }
 
 class SpellingItem {
-  const SpellingItem({required this.termId, required this.options, this.allowCustom = true, this.context});
-  final String termId;
+  const SpellingItem({required this.options, this.allowCustom = true, this.context});
   final List<String> options;
   final bool allowCustom;
   final SpellingContext? context;
@@ -283,7 +276,6 @@ class SpellingItem {
     final options = _strings(json?['options']);
     if (id == null || options.isEmpty) return null;
     return SpellingItem(
-      termId: id,
       options: options,
       allowCustom: json?['allow_custom'] != false,
       context: SpellingContext.fromJson(_map(json?['context'])),
@@ -547,8 +539,6 @@ Map<String, dynamic> _withAdditive(Map<String, dynamic> generated, Object? raw) 
 /// is optional; journal rows written before the diff existed simply omit it.
 class ReviewChangeDiff {
   const ReviewChangeDiff({
-    this.targetLabel,
-    this.field,
     this.before,
     this.after,
     this.occurrences = const [],
@@ -556,8 +546,6 @@ class ReviewChangeDiff {
     this.sourceTitle,
     this.sourceStartedAt,
   });
-  final String? targetLabel;
-  final String? field;
   final String? before;
 
   /// Empty means the item was removed; null means the server did not say.
@@ -587,8 +575,6 @@ class ReviewChangeDiff {
     final occurrences = listed.isNotEmpty ? listed : [if (top != null) top];
     final count = raw is num && raw > 0 ? raw.toInt() : (listed.isNotEmpty ? listed.length : 1);
     final diff = ReviewChangeDiff(
-      targetLabel: _str(json['target_label']),
-      field: _str(json['field']),
       before: before,
       after: after,
       occurrences: occurrences,
@@ -721,14 +707,12 @@ enum FactSourceKind { conversation, chat, screen, user }
 
 class Fact {
   const Fact({
-    required this.factId,
     required this.text,
     required this.sourceKind,
     required this.sourceLabel,
     this.conversationId,
     this.at,
   });
-  final String factId;
   final String text;
   final FactSourceKind sourceKind;
   final String sourceLabel;
@@ -741,7 +725,6 @@ class Fact {
     if (id == null || text == null) return null;
     final source = _map(json['source']) ?? const {};
     return Fact(
-      factId: id,
       text: text,
       sourceKind: switch (source['kind']) {
         'chat' => FactSourceKind.chat,
@@ -759,8 +742,7 @@ class Fact {
 }
 
 class TaskRef {
-  const TaskRef({required this.taskId, required this.description, this.ownerLabel, this.dueAt, this.waitingOn});
-  final String taskId;
+  const TaskRef({required this.description, this.ownerLabel, this.dueAt, this.waitingOn});
   final String description;
   final String? ownerLabel;
   final DateTime? dueAt;
@@ -771,7 +753,6 @@ class TaskRef {
     final description = _str(json['description']);
     if (id == null || description == null) return null;
     return TaskRef(
-      taskId: id,
       description: description,
       ownerLabel: _str(json['owner_label']),
       dueAt: _date(json['due_at']),
@@ -813,7 +794,6 @@ class EntityPageData {
     this.subtitle,
     this.organization,
     this.summary,
-    this.summaryUpdatedAt,
     this.people = const [],
     this.projects = const [],
     this.facts = const [],
@@ -828,7 +808,6 @@ class EntityPageData {
   final String? subtitle;
   final EntityRef? organization;
   final String? summary;
-  final DateTime? summaryUpdatedAt;
   final List<EntityRef> people;
   final List<EntityRef> projects;
   final List<Fact> facts;
@@ -849,7 +828,6 @@ class EntityPageData {
       subtitle: _str(json['subtitle']),
       organization: org == null ? null : EntityRef.fromJson(org),
       summary: _str(json['summary']),
-      summaryUpdatedAt: _date(json['summary_updated_at']),
       people: EntityRef.listFrom(json['people']),
       projects: EntityRef.listFrom(json['projects']),
       facts: Fact.listFrom(json['facts']),

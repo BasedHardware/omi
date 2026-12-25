@@ -30,7 +30,6 @@ LocalRecording _recording(LocalRecordingState state, {bool retryCanHelp = true})
       filePath: '/tmp/r1.bin',
       timerStart: DateTime(2026, 11, 27, 9).millisecondsSinceEpoch ~/ 1000,
       codec: BleAudioCodec.opus,
-      frameSize: 160,
       sizeBytes: 4096,
       seconds: 62,
       state: state,

@@ -85,7 +85,6 @@ LocalRecording _rec(String id, int daysAgo) => LocalRecording(
       filePath: '/tmp/$id.bin',
       timerStart: DateTime(2026, 12, 10, 9).subtract(Duration(days: daysAgo)).millisecondsSinceEpoch ~/ 1000,
       codec: BleAudioCodec.opus,
-      frameSize: 160,
       sizeBytes: 4096,
       seconds: 1800,
       state: LocalRecordingState.failed,

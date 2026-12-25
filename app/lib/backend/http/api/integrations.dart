@@ -23,10 +23,6 @@ class IntegrationResponse {
     return IntegrationResponse(
         connected: generated.connected, appKey: generated.appKey, available: generated.available ?? true);
   }
-
-  wire.GeneratedIntegrationResponse toGenerated() {
-    return wire.GeneratedIntegrationResponse(connected: connected, appKey: appKey, available: available);
-  }
 }
 
 /// Get integration connection status

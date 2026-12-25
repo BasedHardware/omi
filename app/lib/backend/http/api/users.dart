@@ -22,7 +22,6 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
-import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show PendantStopQuestionAnsweredReason;
@@ -321,58 +320,6 @@ Future<bool> deleteAccount({String? reason, String? reasonDetails}) async {
   return data.status == 'ok';
 }
 
-Future<bool> setRecordingPermission(bool value) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/users/store-recording-permission?value=$value',
-    headers: {},
-    method: 'POST',
-    body: '',
-  );
-  if (response == null) return false;
-  Logger.debug('storeRecordingPermission response: ${response.body}');
-  if (response.statusCode != 200) return false;
-  final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-  return data.status == 'ok';
-}
-
-Future<bool?> getStoreRecordingPermission() async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/users/store-recording-permission',
-    headers: {},
-    method: 'GET',
-    body: '',
-  );
-  if (response == null) return null;
-  Logger.debug('getStoreRecordingPermission response: ${response.body}');
-  if (response.statusCode == 200) {
-    return wire.GeneratedStoreRecordingPermissionResponse.fromJson(
-      jsonDecode(response.body) as Map<String, dynamic>,
-    ).storeRecordingPermission;
-  }
-  return null;
-}
-
-Future<bool> deletePermissionAndRecordings() async {
-  final auth = AuthService.instance;
-  final session = auth.captureSessionSnapshot();
-  if (session == null) return false;
-  bool current() => auth.isSessionSnapshotCurrent(session);
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/users/store-recording-permission',
-    headers: {},
-    method: 'DELETE',
-    canSend: current,
-    body: '',
-  );
-  if (response == null) return false;
-  Logger.debug('deletePermissionAndRecordings response: ${response.body}');
-  if (response.statusCode != 200) return false;
-  final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-  if (data.status != 'ok' || !current()) return false;
-  await PendantJournal.instance.erase(session.ownerUid, pendingOnly: false, authorized: current);
-  return true;
-}
-
 Future<bool> setPrivateCloudSyncEnabled(
   bool value, {
   bool Function()? canSend,
@@ -538,20 +485,6 @@ String conversationSummaryRatingPath(String conversationId, int value, {String? 
   return path;
 }
 
-Future<bool> setConversationSummaryRating(String conversationId, int value, {String? reason}) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}${conversationSummaryRatingPath(conversationId, value, reason: reason)}',
-    headers: {},
-    method: 'POST',
-    body: '',
-  );
-  if (response == null) return false;
-  Logger.debug('setConversationSummaryRating response: ${response.body}');
-  if (response.statusCode != 200) return false;
-  final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-  return data.status == 'ok';
-}
-
 @visibleForTesting
 String chatMessageRatingPath(String messageId, int value, {String? reason}) {
   var path = 'v1/users/analytics/chat_message?message_id=$messageId&value=$value';
@@ -573,25 +506,6 @@ Future<bool> setMessageResponseRating(String messageId, int value, {String? reas
   if (response.statusCode != 200) return false;
   final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   return data.status == 'ok';
-}
-
-Future<bool> getHasConversationSummaryRating(String conversationId) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/users/analytics/memory_summary?memory_id=$conversationId',
-    headers: {},
-    method: 'GET',
-    body: '',
-  );
-  if (response == null) return false;
-  Logger.debug('getHasConversationSummaryRating response: ${response.body}');
-
-  try {
-    return wire.GeneratedMemorySummaryRatingResponse.fromJson(
-      jsonDecode(response.body) as Map<String, dynamic>,
-    ).hasRating;
-  } catch (e) {
-    return false;
-  }
 }
 
 // User language preference API calls
@@ -918,13 +832,6 @@ class DailySummarySettings {
   final int hour; // Local hour (0-23)
 
   DailySummarySettings({required this.enabled, required this.hour});
-
-  factory DailySummarySettings.fromJson(Map<String, dynamic> json) {
-    return DailySummarySettings(
-      enabled: json['enabled'] ?? true,
-      hour: json['hour'] ?? 22, // Default to 10 PM
-    );
-  }
 }
 
 Future<DailySummarySettings?> getDailySummarySettings() async {
@@ -1131,12 +1038,6 @@ class MentorNotificationSettings {
   final int frequency; // 0-5 where 0=disabled, 1=most selective, 5=most proactive
 
   MentorNotificationSettings({required this.frequency});
-
-  factory MentorNotificationSettings.fromJson(Map<String, dynamic> json) {
-    return MentorNotificationSettings(
-      frequency: json['frequency'] ?? 0, // Default to 0 (disabled)
-    );
-  }
 }
 
 Future<MentorNotificationSettings?> getMentorNotificationSettings() async {

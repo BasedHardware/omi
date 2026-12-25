@@ -120,16 +120,3 @@ Future<int> bulkMoveConversationsToFolderApi(String folderId, List<String> conve
   }
   return 0;
 }
-
-/// Reorder folders by providing an ordered list of folder IDs.
-Future<bool> reorderFoldersApi(List<String> folderIds) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/folders/reorder',
-    headers: {},
-    method: 'POST',
-    body: jsonEncode({'folder_ids': folderIds}),
-  );
-  if (response == null) return false;
-  Logger.debug('reorderFoldersApi: ${response.body}');
-  return response.statusCode == 200;
-}

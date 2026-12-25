@@ -22,7 +22,6 @@ ServerConversation _c(String id, DateTime startedAt, {bool discarded = false}) =
 DailySummary _recap(String date) => DailySummary(
       id: 'r-$date',
       date: date,
-      createdAt: DateTime(2026, 12, 1),
       headline: 'Invented headline $date',
       overview: '',
       stats: DayStats(totalConversations: 2),
@@ -137,7 +136,6 @@ void main() {
     final rewritten = DailySummary(
       id: 'r-2026-12-04',
       date: '2026-12-04',
-      createdAt: DateTime(2026, 12, 4, 22),
       headline: 'Rewritten headline',
       overview: '',
       stats: DayStats(totalConversations: 3),

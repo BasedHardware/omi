@@ -60,18 +60,13 @@ class PendingWorkItem {
 }
 
 class PendingWorkSnapshot {
-  const PendingWorkSnapshot(
-      {required this.enabled,
-      required this.items,
-      required this.attentionUnseenCount,
-      this.homeProcessingToday = false});
+  const PendingWorkSnapshot({required this.enabled, required this.items, this.homeProcessingToday = false});
 
-  static const disabled = PendingWorkSnapshot(enabled: false, items: [], attentionUnseenCount: 0);
+  static const disabled = PendingWorkSnapshot(enabled: false, items: []);
 
   final bool enabled;
   final bool homeProcessingToday;
   final List<PendingWorkItem> items;
-  final int attentionUnseenCount;
 
   factory PendingWorkSnapshot.fromGenerated(wire.GeneratedPendingWorkSnapshot generated) =>
       PendingWorkSnapshot.fromJson(generated.toJson());
@@ -87,7 +82,6 @@ class PendingWorkSnapshot {
                 if (PendingWorkItem.fromJson(r) case final item?) item,
             ]
           : const [],
-      attentionUnseenCount: _int(json['attention_unseen_count']) ?? 0,
     );
   }
 }
@@ -176,13 +170,12 @@ class AttentionItem {
 }
 
 class AttentionItemsPage {
-  const AttentionItemsPage({required this.enabled, required this.items, required this.unseenCount});
+  const AttentionItemsPage({required this.enabled, required this.items});
 
-  static const disabled = AttentionItemsPage(enabled: false, items: [], unseenCount: 0);
+  static const disabled = AttentionItemsPage(enabled: false, items: []);
 
   final bool enabled;
   final List<AttentionItem> items;
-  final int unseenCount;
 
   factory AttentionItemsPage.fromGenerated(wire.GeneratedAttentionItemsPage generated) =>
       AttentionItemsPage.fromJson(generated.toJson());
@@ -197,7 +190,6 @@ class AttentionItemsPage {
                 if (AttentionItem.fromJson(r) case final item?) item,
             ]
           : const [],
-      unseenCount: _int(json['unseen_count']) ?? 0,
     );
   }
 }

@@ -47,9 +47,6 @@ class CaptureGroup {
     );
   }
 
-  factory CaptureGroup.fromJson(Map<String, dynamic> json) =>
-      CaptureGroup.fromGenerated(wire.GeneratedCaptureGroup.fromJson(json));
-
   wire.GeneratedCaptureGroup toGenerated() {
     return wire.GeneratedCaptureGroup(
       id: id,

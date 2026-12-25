@@ -30,7 +30,6 @@ class SttRequestType {
   static const String streaming = 'streaming';
 
   static bool isLive(String? type) => type == streaming;
-  static bool isPolling(String? type) => !isLive(type);
 }
 
 /// Common languages supported by most STT providers
@@ -199,7 +198,6 @@ class SttProviderConfig {
   });
 
   bool get isLive => SttRequestType.isLive(requestType);
-  bool get isPolling => SttRequestType.isPolling(requestType);
 
   static final _configs = <SttProvider, SttProviderConfig>{
     SttProvider.omi: const SttProviderConfig(
@@ -370,19 +368,6 @@ class SttProviderConfig {
   };
 
   static SttProviderConfig get(SttProvider provider) => _configs[provider]!;
-
-  /// Safely get display name with fallback to raw string if provider not found
-  static String getDisplayName(String? providerString) {
-    if (providerString == null || providerString.isEmpty) {
-      return 'Unknown';
-    }
-    try {
-      final provider = SttProvider.fromString(providerString);
-      return _configs[provider]?.displayName ?? providerString;
-    } catch (e) {
-      return providerString;
-    }
-  }
 
   static const _visibleProviders = [
     SttProvider.openai,

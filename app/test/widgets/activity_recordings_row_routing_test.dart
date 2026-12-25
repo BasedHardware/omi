@@ -173,7 +173,7 @@ Wal _pendant({bool failed = false}) => Wal(
 
 PendingWorkStore _store() => PendingWorkStore.instance = PendingWorkStore(
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
-      loadAttention: () async => const ApiSuccess(AttentionItemsPage(enabled: true, unseenCount: 0, items: [])),
+      loadAttention: () async => const ApiSuccess(AttentionItemsPage(enabled: true, items: [])),
     );
 
 Future<void> _openActivity(WidgetTester tester, _Sync sync,

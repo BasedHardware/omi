@@ -163,8 +163,7 @@ void main() {
     final store = _store(
       loadPending: () async => fail
           ? const ApiFailure(ApiProblem(ApiProblemKind.transport))
-          : const ApiSuccess(
-              PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0, homeProcessingToday: true)),
+          : const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], homeProcessingToday: true)),
     );
     await store.refresh();
     expect(store.homeProcessingToday, isTrue);

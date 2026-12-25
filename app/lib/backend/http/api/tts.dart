@@ -24,13 +24,11 @@ class TtsUnavailableException implements Exception {
 class TtsAudioStream {
   final Stream<List<int>> bytes;
   final int? contentLength;
-  final String contentType;
   final Future<void> Function() cancel;
 
   const TtsAudioStream({
     required this.bytes,
     required this.contentLength,
-    required this.contentType,
     required this.cancel,
   });
 }
@@ -100,7 +98,6 @@ TtsSynthesisRequest synthesizeSpeechStream({
       return TtsAudioStream(
         bytes: response.stream,
         contentLength: response.contentLength,
-        contentType: response.headers['content-type'] ?? 'audio/mpeg',
         cancel: cancel,
       );
     } on http.RequestAbortedException {

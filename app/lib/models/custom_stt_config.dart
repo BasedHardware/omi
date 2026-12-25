@@ -43,7 +43,6 @@ class CustomSttConfig {
   /// Determine if live/streaming based on request_type
   String get effectiveRequestType => requestType ?? providerConfig.requestType;
   bool get isLive => SttRequestType.isLive(effectiveRequestType);
-  bool get isPolling => SttRequestType.isPolling(effectiveRequestType);
 
   bool get isEnabled => provider != SttProvider.omi;
 

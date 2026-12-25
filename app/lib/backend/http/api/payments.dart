@@ -40,25 +40,6 @@ Future<bool> isStripeOnboardingComplete() async {
   }
 }
 
-Future<bool> savePayPalDetails(String email, String link) async {
-  try {
-    var response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/paypal/payment-details',
-      headers: {},
-      body: jsonEncode({'email': email, 'paypalme_url': link}),
-      method: 'POST',
-    );
-    if (response == null || response.statusCode != 200) {
-      return false;
-    }
-    wire.GeneratedPaymentMutationResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    return true;
-  } catch (e) {
-    Logger.error(e);
-    return false;
-  }
-}
-
 Future<Map<String, dynamic>?> fetchPaymentMethodsStatus() async {
   try {
     var response = await makeApiCall(

@@ -173,8 +173,8 @@ void main() {
         isEligible: () => true,
         reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
         loadItems: () async => const ApiSuccess(ReviewItemsResponse(items: [
-          ReviewItem(itemId: 'task:c1', kind: ReviewItemKind.task, task: TaskItem(candidateId: 'c1', description: 'x')),
-          ReviewItem(itemId: 'task:c2', kind: ReviewItemKind.task, task: TaskItem(candidateId: 'c2', description: 'y')),
+          ReviewItem(itemId: 'task:c1', kind: ReviewItemKind.task, task: TaskItem(description: 'x')),
+          ReviewItem(itemId: 'task:c2', kind: ReviewItemKind.task, task: TaskItem(description: 'y')),
         ], remainingToday: 2)),
         loadOpenLoopCards: () async => const ApiSuccess(OpenLoopCardsResponse(cards: [])),
       );

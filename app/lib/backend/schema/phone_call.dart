@@ -1,7 +1,5 @@
 import 'package:omi/backend/schema/gen/phone_calls_wire.g.dart' as wire;
 
-enum PhoneCallDirection { incoming, outgoing }
-
 enum PhoneCallState { idle, connecting, ringing, active, ended, failed }
 
 // Phase 4 SSOT: VerifiedPhoneNumber was a pure 1:1 field-mapping wrapper around
@@ -20,16 +18,8 @@ class PhoneCallToken {
   PhoneCallToken({required this.accessToken, required this.ttl, required this.identity})
       : expiresAt = DateTime.now().add(Duration(seconds: ttl));
 
-  factory PhoneCallToken.fromJson(Map<String, dynamic> json) {
-    return PhoneCallToken.fromGenerated(wire.GeneratedTokenResponse.fromJson(json));
-  }
-
   factory PhoneCallToken.fromGenerated(wire.GeneratedTokenResponse generated) {
     return PhoneCallToken(accessToken: generated.accessToken, ttl: generated.ttl, identity: generated.identity);
-  }
-
-  wire.GeneratedTokenResponse toGenerated() {
-    return wire.GeneratedTokenResponse(accessToken: accessToken, ttl: ttl, identity: identity);
   }
 }
 

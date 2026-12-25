@@ -10,16 +10,14 @@ class MemoryReviewItem {
   final String memoryId;
   final String content;
   final String category;
-  final DateTime? capturedAt;
 
-  const MemoryReviewItem({required this.memoryId, required this.content, this.category = '', this.capturedAt});
+  const MemoryReviewItem({required this.memoryId, required this.content, this.category = ''});
 
   factory MemoryReviewItem.fromGenerated(wire.GeneratedLearnedMemoryRef generated) {
     return MemoryReviewItem(
       memoryId: generated.memoryId,
       content: generated.content,
       category: generated.category,
-      capturedAt: generated.capturedAt,
     );
   }
 

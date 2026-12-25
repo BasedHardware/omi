@@ -31,7 +31,6 @@ const _speaker = ReviewItem(
   speaker: SpeakerItem(
     promptId: 'p1',
     conversationId: 'c9',
-    conversationTitle: 'Sync',
     start: 0,
     end: 5,
     candidates: [PersonRef(personId: 'p-bela', name: 'Béla'), PersonRef(personId: 'p-riley', name: 'Riley')],

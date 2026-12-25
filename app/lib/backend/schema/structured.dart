@@ -314,10 +314,6 @@ class AppResponse {
   }
 
   toJson() => {'appId': appId, 'content': content};
-
-  factory AppResponse.fromJson(Map<String, dynamic> json) {
-    return AppResponse.fromGenerated(wire.GeneratedAppResult.fromJson(json));
-  }
 }
 
 class Event {

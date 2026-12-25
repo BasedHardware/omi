@@ -43,25 +43,6 @@ class SttResponseSchema {
     textPath: 'results.channels[0].alternatives[0].transcript',
   );
 
-  static const googleCloud = SttResponseSchema(
-    segmentsPath: 'results[0].alternatives[0].words',
-    segmentsTextField: 'word',
-    segmentsStartField: 'startTime',
-    segmentsEndField: 'endTime',
-    segmentsSpeakerField: 'speakerTag',
-    textPath: 'results[0].alternatives[0].transcript',
-  );
-
-  static const azure = SttResponseSchema(
-    segmentsPath: 'recognizedPhrases',
-    segmentsTextField: 'nBest[0].display',
-    segmentsStartField: 'offsetInTicks',
-    segmentsEndField: 'durationInTicks',
-    textPath: 'combinedRecognizedPhrases[0].display',
-  );
-
-  static const simpleText = SttResponseSchema(segmentsPath: null, segmentsTextField: 'text', textPath: 'text');
-
   static const falAI = SttResponseSchema(
     segmentsPath: 'chunks',
     segmentsTextField: 'text',
@@ -198,14 +179,6 @@ class JsonPathNavigator {
     final value = getValue(json, path);
     if (value is num) return value.toDouble();
     if (value is String) return double.tryParse(value.replaceAll('s', ''));
-    return null;
-  }
-
-  static int? getInt(dynamic json, String? path) {
-    final value = getValue(json, path);
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-    if (value is String) return int.tryParse(value);
     return null;
   }
 

@@ -88,7 +88,7 @@ void main() {
     final sent = <OpenLoopAction>[];
     final provider = _provider([_card], send: (card, action) async {
       sent.add(action);
-      return ApiSuccess(OpenLoopAnswerResult(cardId: card.cardId, state: 'remind'));
+      return const ApiSuccess(OpenLoopAnswerResult(state: 'remind'));
     });
     await _loaded(provider);
     await tester.pumpWidget(_host(provider, const OpenLoopQuestionCard(card: _card)));

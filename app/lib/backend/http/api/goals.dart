@@ -155,20 +155,6 @@ class Goal {
   }
 }
 
-/// Goal progress history entry
-class GoalHistoryEntry {
-  final String date;
-  final double value;
-  final DateTime recordedAt;
-
-  GoalHistoryEntry({required this.date, required this.value, required this.recordedAt});
-
-  factory GoalHistoryEntry.fromJson(Map<String, dynamic> json) {
-    final generated = wire.GeneratedGoalHistoryEntryResponse.fromJson(json);
-    return GoalHistoryEntry(date: generated.date, value: generated.value, recordedAt: generated.recordedAt);
-  }
-}
-
 /// Goal suggestion from AI
 class GoalSuggestion {
   final String suggestedTitle;
@@ -203,26 +189,6 @@ class GoalSuggestion {
       reasoning: generated.reasoning,
     );
   }
-}
-
-/// Get current active goal (backward compatibility - returns first goal)
-Future<Goal?> getCurrentGoal() async {
-  var response = await makeApiCall(url: '${Env.apiBaseUrl}v1/goals', headers: {}, method: 'GET', body: '');
-  if (response == null) return null;
-  if (response.statusCode == 200) {
-    try {
-      return Goal.fromGenerated(
-        wire.GeneratedGoalResponse.fromJson(_goalJsonWithDefaults(json.decode(response.body) as Map<String, dynamic>)),
-      );
-    } on FormatException catch (error) {
-      Logger.warning('Skipping malformed current goal response: $error');
-      return null;
-    } on TypeError catch (error) {
-      Logger.warning('Skipping malformed current goal response: $error');
-      return null;
-    }
-  }
-  return null;
 }
 
 /// Get all active goals (up to 4)
@@ -280,26 +246,6 @@ Future<Goal?> createGoal({
     );
   }
   return null;
-}
-
-/// Persist an introduction as a qualitative goal. The stable request key makes
-/// retries safe even if the first response was lost after the server committed.
-Future<Goal?> createIntroductionGoal({
-  required String text,
-  required String idempotencyKey,
-  required int accountGeneration,
-}) async {
-  final response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/goals/canonical',
-    headers: {'Idempotency-Key': idempotencyKey, 'X-Account-Generation': '$accountGeneration'},
-    method: 'POST',
-    body: json.encode({'title': text, 'desired_outcome': text, 'source': 'user'}),
-    timeout: const Duration(seconds: 30),
-  );
-  if (response?.statusCode != 200) return null;
-  return Goal.fromGenerated(
-    wire.GeneratedGoalResponse.fromJson(_goalJsonWithDefaults(json.decode(response!.body) as Map<String, dynamic>)),
-  );
 }
 
 /// Update an existing goal
@@ -375,18 +321,6 @@ Future<GoalSuggestion?> suggestGoal() async {
         _goalSuggestionJsonWithDefaults(json.decode(response.body) as Map<String, dynamic>),
       ),
     );
-  }
-  return null;
-}
-
-/// Get AI-generated advice for current goal
-Future<String?> getGoalAdvice() async {
-  var response = await makeApiCall(url: '${Env.apiBaseUrl}v1/goals/advice', headers: {}, method: 'GET', body: '');
-  if (response == null) return null;
-  Logger.debug('getGoalAdvice response: ${response.body}');
-  if (response.statusCode == 200) {
-    var decoded = json.decode(response.body);
-    return wire.GeneratedAdviceResponse.fromJson(decoded as Map<String, dynamic>).advice;
   }
   return null;
 }

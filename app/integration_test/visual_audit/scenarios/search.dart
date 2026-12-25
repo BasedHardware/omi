@@ -91,7 +91,6 @@ class AuditSearchSource extends GlobalSearchSource {
         DailySummary(
           id: 'r1',
           date: '2026-09-28',
-          createdAt: DateTime.utc(2026, 9, 28, 22),
           headline: 'Omi reliability talk on stage',
           overview: 'Pendant Bluetooth drops during demos',
           dayEmoji: '🎤',

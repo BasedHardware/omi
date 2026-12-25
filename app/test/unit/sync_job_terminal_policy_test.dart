@@ -79,7 +79,6 @@ void main() {
         status: 'failed',
         totalSegments: 0,
         processedSegments: 0,
-        successfulSegments: 0,
         failedSegments: 0,
         reasonCode: reasonCode,
         error: error,

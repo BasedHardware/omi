@@ -55,8 +55,7 @@ Future<void> main() async {
   await episodes.refreshLive();
   episodes.debugSetHomeEpisodes(fixture.episodes);
   final store = PendingWorkStore(
-    loadPending: () async => const ApiSuccess(
-        PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0, homeProcessingToday: true)),
+    loadPending: () async => const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], homeProcessingToday: true)),
     loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
   );
   await store.refresh();

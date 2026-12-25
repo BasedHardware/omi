@@ -482,7 +482,7 @@ void main() {
         );
         final store = PendingWorkStore(
           loadPending: () async => const ApiSuccess(
-            PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0, homeProcessingToday: true),
+            PendingWorkSnapshot(enabled: true, items: [], homeProcessingToday: true),
           ),
           loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
         );

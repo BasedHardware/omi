@@ -58,10 +58,6 @@ class AppReview {
       'responded_at': respondedAt?.toUtc().toIso8601String(),
     };
   }
-
-  static List<AppReview> fromJsonList(List<dynamic> jsonList) {
-    return jsonList.map((e) => AppReview.fromJson(e)).toList();
-  }
 }
 
 class AuthStep {
@@ -69,10 +65,6 @@ class AuthStep {
   String url;
 
   AuthStep({required this.name, required this.url});
-
-  factory AuthStep.fromJson(Map<String, dynamic> json) {
-    return AuthStep.fromGenerated(wire.GeneratedAuthStep.fromJson(json));
-  }
 
   factory AuthStep.fromGenerated(wire.GeneratedAuthStep generated) {
     return AuthStep(name: generated.name, url: generated.url);
@@ -87,10 +79,6 @@ class Action {
   String action;
 
   Action({required this.action});
-
-  factory Action.fromJson(Map<String, dynamic> json) {
-    return Action.fromGenerated(wire.GeneratedAction.fromJson(json));
-  }
 
   factory Action.fromGenerated(wire.GeneratedAction generated) {
     return Action(action: generated.action);
@@ -119,10 +107,6 @@ class ChatTool {
     this.statusMessage,
     this.isMcp = false,
   });
-
-  factory ChatTool.fromJson(Map<String, dynamic> json) {
-    return ChatTool.fromGenerated(wire.GeneratedChatTool.fromJson(json));
-  }
 
   factory ChatTool.fromGenerated(wire.GeneratedChatTool generated) {
     return ChatTool(
@@ -234,21 +218,6 @@ class ExternalIntegration {
   }
 }
 
-class AppUsageHistory {
-  DateTime date;
-  int count;
-
-  AppUsageHistory({required this.date, required this.count});
-
-  factory AppUsageHistory.fromJson(Map<String, dynamic> json) {
-    return AppUsageHistory(date: DateTime.parse(json['date']).toLocal(), count: json['count']);
-  }
-
-  toJson() {
-    return {'date': date.toUtc().toIso8601String(), 'count': count};
-  }
-}
-
 class App {
   String id;
   String? uid;
@@ -282,12 +251,7 @@ class App {
   String? paymentLink;
   List<String> thumbnailIds;
   List<String> thumbnailUrls;
-  String? username;
-  bool? isPopular;
   List<ChatTool>? chatTools;
-  DateTime? createdAt;
-  DateTime? updatedAt;
-  double? score; // Computed ranking score for sorting (temporary debug field)
   bool official;
   String? sourceCodeUrl;
   bool disabled;
@@ -328,12 +292,7 @@ class App {
     this.paymentLink,
     this.thumbnailIds = const [],
     this.thumbnailUrls = const [],
-    this.username,
-    this.isPopular = false,
     this.chatTools,
-    this.createdAt,
-    this.updatedAt,
-    this.score,
     this.official = false,
     this.sourceCodeUrl,
     this.disabled = false,
@@ -371,16 +330,6 @@ class App {
       final actions = externalIntegration?.actions;
       if (actions != null) {
         return actions.any((a) => a.action == 'create_facts' || a.action == 'read_memories');
-      }
-    }
-    return false;
-  }
-
-  bool hasTasksAccess() {
-    if (worksExternally()) {
-      final actions = externalIntegration?.actions;
-      if (actions != null) {
-        return actions.any((a) => a.action == 'read_tasks');
       }
     }
     return false;
@@ -450,12 +399,7 @@ class App {
       paymentLink: generated.paymentLink,
       thumbnailIds: generated.thumbnails ?? [],
       thumbnailUrls: generated.thumbnailUrls ?? [],
-      username: generated.username,
-      isPopular: generated.isPopular ?? false,
       chatTools: (generated.chatTools ?? const []).map(ChatTool.fromGenerated).toList(),
-      createdAt: generated.createdAt,
-      updatedAt: null,
-      score: generated.score,
       official: generated.official ?? false,
       sourceCodeUrl: generated.sourceCodeUrl,
       disabled: generated.disabled ?? false,
@@ -503,12 +447,7 @@ class App {
       paymentLink: generated.paymentLink,
       thumbnailIds: generated.thumbnails ?? [],
       thumbnailUrls: generated.thumbnailUrls ?? [],
-      username: generated.username,
-      isPopular: generated.isPopular ?? false,
       chatTools: (generated.chatTools ?? const []).map(ChatTool.fromGenerated).toList(),
-      createdAt: generated.createdAt,
-      updatedAt: null,
-      score: generated.score,
       official: generated.official ?? false,
       sourceCodeUrl: generated.sourceCodeUrl,
       disabled: generated.disabled ?? false,
@@ -553,27 +492,11 @@ class App {
       paymentLink: null,
       thumbnailIds: [],
       thumbnailUrls: [],
-      username: null,
-      isPopular: false,
       chatTools: [],
-      createdAt: null,
-      updatedAt: null,
-      score: null,
       official: false,
       sourceCodeUrl: null,
       disabled: false,
     );
-  }
-
-  String getFormattedPrice() {
-    if (price == null) {
-      return 'Free';
-    }
-    if (paymentPlan == 'monthly_recurring') {
-      return '\$${price!} per month';
-    } else {
-      return '\$${price!}';
-    }
   }
 
   String getImageUrl() {
@@ -615,11 +538,6 @@ class App {
 
   String getCategoryName() {
     return category.decodeString.split('-').map((e) => e.capitalize()).join(' ');
-  }
-
-  /// Returns the most recent date (updated_at preferred, falls back to created_at)
-  DateTime? getLastUpdatedDate() {
-    return updatedAt ?? createdAt;
   }
 
   List<AppCapability> getCapabilitiesFromIds(List<AppCapability> allCapabilities) {
@@ -680,14 +598,6 @@ class Category {
   String id;
   Category({required this.title, required this.id});
 
-  factory Category.fromJson(Map<String, dynamic> json) {
-    return Category.fromGenerated(wire.GeneratedAppSelectOption.fromJson(json));
-  }
-
-  factory Category.fromGenerated(wire.GeneratedAppSelectOption generated) {
-    return Category(title: generated.title, id: generated.id);
-  }
-
   toJson() {
     return {'title': title, 'id': id};
   }
@@ -708,20 +618,6 @@ class AppCapability {
     this.actions = const [],
   });
 
-  factory AppCapability.fromJson(Map<String, dynamic> json) {
-    return AppCapability.fromGenerated(wire.GeneratedAppCapabilityResponse.fromJson(json));
-  }
-
-  factory AppCapability.fromGenerated(wire.GeneratedAppCapabilityResponse generated) {
-    return AppCapability(
-      title: generated.title,
-      id: generated.id,
-      triggerEvents: (generated.triggers ?? const []).map(TriggerEvent.fromGenerated).toList(),
-      notificationScopes: (generated.scopes ?? const []).map(NotificationScope.fromGenerated).toList(),
-      actions: (generated.actions ?? const []).map(CapacityAction.fromGenerated).toList(),
-    );
-  }
-
   toJson() {
     return {
       'title': title,
@@ -731,10 +627,6 @@ class AppCapability {
       'actions': actions.map((e) => e.toJson()).toList(),
     };
   }
-
-  bool hasTriggers() => triggerEvents.isNotEmpty;
-  bool hasScopes() => notificationScopes.isNotEmpty;
-  bool hasActions() => actions.isNotEmpty;
 }
 
 class CapacityAction {
@@ -744,19 +636,6 @@ class CapacityAction {
   String? description;
 
   CapacityAction({required this.title, required this.id, this.docUrl, this.description});
-
-  factory CapacityAction.fromJson(Map<String, dynamic> json) {
-    return CapacityAction.fromGenerated(wire.GeneratedAppCapabilityAction.fromJson(json));
-  }
-
-  factory CapacityAction.fromGenerated(wire.GeneratedAppCapabilityAction generated) {
-    return CapacityAction(
-      title: generated.title,
-      id: generated.id,
-      docUrl: generated.docUrl,
-      description: generated.description,
-    );
-  }
 
   toJson() {
     return {'title': title, 'id': id, 'doc_url': docUrl, 'description': description};
@@ -768,14 +647,6 @@ class TriggerEvent {
   String id;
   TriggerEvent({required this.title, required this.id});
 
-  factory TriggerEvent.fromJson(Map<String, dynamic> json) {
-    return TriggerEvent.fromGenerated(wire.GeneratedAppSelectOption.fromJson(json));
-  }
-
-  factory TriggerEvent.fromGenerated(wire.GeneratedAppSelectOption generated) {
-    return TriggerEvent(title: generated.title, id: generated.id);
-  }
-
   toJson() {
     return {'title': title, 'id': id};
   }
@@ -786,14 +657,6 @@ class NotificationScope {
   String id;
   NotificationScope({required this.title, required this.id});
 
-  factory NotificationScope.fromJson(Map<String, dynamic> json) {
-    return NotificationScope.fromGenerated(wire.GeneratedAppSelectOption.fromJson(json));
-  }
-
-  factory NotificationScope.fromGenerated(wire.GeneratedAppSelectOption generated) {
-    return NotificationScope(title: generated.title, id: generated.id);
-  }
-
   toJson() {
     return {'title': title, 'id': id};
   }
@@ -803,10 +666,6 @@ class ProactiveNotification {
   List<String> scopes;
 
   ProactiveNotification({required this.scopes});
-
-  factory ProactiveNotification.fromJson(Map<String, dynamic> json) {
-    return ProactiveNotification.fromGenerated(wire.GeneratedProactiveNotification.fromJson(json));
-  }
 
   factory ProactiveNotification.fromGenerated(wire.GeneratedProactiveNotification generated) {
     return ProactiveNotification(scopes: generated.scopes);
@@ -822,14 +681,6 @@ class PaymentPlan {
   final String id;
 
   PaymentPlan({required this.title, required this.id});
-
-  factory PaymentPlan.fromJson(Map<String, dynamic> json) {
-    return PaymentPlan.fromGenerated(wire.GeneratedAppSelectOption.fromJson(json));
-  }
-
-  factory PaymentPlan.fromGenerated(wire.GeneratedAppSelectOption generated) {
-    return PaymentPlan(title: generated.title, id: generated.id);
-  }
 
   toJson() {
     return {'title': title, 'id': id};

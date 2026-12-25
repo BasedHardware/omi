@@ -19,7 +19,6 @@ const _recording = LocalRecording(
   filePath: '/tmp/audio_phone_opus_1790730000.bin',
   timerStart: 1790730000,
   codec: BleAudioCodec.opus,
-  frameSize: 160,
   sizeBytes: 4096,
   seconds: 60,
   state: LocalRecordingState.pending,

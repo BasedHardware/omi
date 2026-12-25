@@ -242,7 +242,7 @@ void main() {
   testWidgets('On the Way separates pending audio stalled uploads and server-only work', (tester) async {
     final store = PendingWorkStore(
         loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
-        loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, attentionUnseenCount: 0, items: [
+        loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: [
               PendingWorkItem(
                 id: 'synthetic-server',
                 kind: 'recording',

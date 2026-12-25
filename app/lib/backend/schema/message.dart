@@ -28,10 +28,6 @@ class MessageConversationStructured {
 
   MessageConversationStructured(this.title, this.emoji);
 
-  static MessageConversationStructured fromJson(Map<String, dynamic> json) {
-    return MessageConversationStructured.fromGenerated(wire.GeneratedMessageConversationStructured.fromJson(json));
-  }
-
   factory MessageConversationStructured.fromGenerated(wire.GeneratedMessageConversationStructured generated) {
     return MessageConversationStructured(generated.title, generated.emoji);
   }
@@ -49,10 +45,6 @@ class MessageConversation {
   MessageConversationStructured structured;
 
   MessageConversation(this.id, this.createdAt, this.structured);
-
-  static MessageConversation fromJson(Map<String, dynamic> json) {
-    return MessageConversation.fromGenerated(wire.GeneratedMessageConversation.fromJson(json));
-  }
 
   factory MessageConversation.fromGenerated(wire.GeneratedMessageConversation generated) {
     return MessageConversation(
@@ -138,10 +130,6 @@ class ChartDataPoint {
 
   ChartDataPoint(this.label, this.value);
 
-  static ChartDataPoint fromJson(Map<String, dynamic> json) {
-    return ChartDataPoint.fromGenerated(wire.GeneratedChartDataPoint.fromJson(json));
-  }
-
   factory ChartDataPoint.fromGenerated(wire.GeneratedChartDataPoint generated) {
     return ChartDataPoint(generated.label, generated.value);
   }
@@ -159,10 +147,6 @@ class ChartDataset {
   String? color;
 
   ChartDataset(this.label, this.dataPoints, {this.color});
-
-  static ChartDataset fromJson(Map<String, dynamic> json) {
-    return ChartDataset.fromGenerated(wire.GeneratedChartDataset.fromJson(json));
-  }
 
   factory ChartDataset.fromGenerated(wire.GeneratedChartDataset generated) {
     return ChartDataset(
@@ -647,32 +631,8 @@ class ServerMessage {
     }
   }
 
-  bool areFilesOfSameType() {
-    if (files.isEmpty) {
-      return true;
-    }
-
-    final firstType = files.first.mimeTypeToFileType();
-    return files.every((element) => element.mimeTypeToFileType() == firstType);
-  }
-
   static ServerMessage empty({String? appId}) {
     return ServerMessage('0000', DateTime.now(), '', MessageSender.ai, MessageType.text, appId, false, [], [], []);
-  }
-
-  static ServerMessage failedMessage() {
-    return ServerMessage(
-      const Uuid().v4(),
-      DateTime.now(),
-      'Looks like we are having issues with the server. Please try again later.',
-      MessageSender.ai,
-      MessageType.text,
-      null,
-      false,
-      [],
-      [],
-      [],
-    );
   }
 
   /// Automatic journal entries are hidden on history, cache, and push replay.

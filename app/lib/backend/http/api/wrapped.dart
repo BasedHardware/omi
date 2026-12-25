@@ -24,12 +24,11 @@ WrappedStatus _wrappedStatusFromWire(String status) {
 /// Wrapped 2025 response model
 class Wrapped2025Response {
   final WrappedStatus status;
-  final int year;
   final Map<String, dynamic>? result;
   final String? error;
   final Map<String, dynamic>? progress;
 
-  Wrapped2025Response({required this.status, this.year = 2025, this.result, this.error, this.progress});
+  Wrapped2025Response({required this.status, this.result, this.error, this.progress});
 
   factory Wrapped2025Response.fromJson(Map<String, dynamic> json) {
     return Wrapped2025Response.fromGenerated(wire.GeneratedWrappedStatusResponse.fromJson(json));
@@ -38,20 +37,9 @@ class Wrapped2025Response {
   factory Wrapped2025Response.fromGenerated(wire.GeneratedWrappedStatusResponse generated) {
     return Wrapped2025Response(
       status: _wrappedStatusFromWire(generated.status),
-      year: generated.year,
       result: generated.result,
       error: generated.error,
       progress: generated.progress,
-    );
-  }
-
-  wire.GeneratedWrappedStatusResponse toGenerated() {
-    return wire.GeneratedWrappedStatusResponse(
-      status: status.name == 'notGenerated' ? 'not_generated' : status.name,
-      year: year,
-      result: result,
-      error: error,
-      progress: progress,
     );
   }
 }

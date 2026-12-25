@@ -813,11 +813,9 @@ LocalRecording _saved(String id, DateTime at, int seconds, LocalRecordingState s
       filePath: '/tmp/$id.bin',
       timerStart: at.millisecondsSinceEpoch ~/ 1000,
       codec: BleAudioCodec.opus,
-      frameSize: 160,
       sizeBytes: 4096,
       seconds: seconds,
       state: state,
-      uploadedAt: uploadedAt,
     );
 
 /// Every Home row kind and state at once (SCA-5226): the live row, saved recordings in each state,

@@ -22,7 +22,6 @@ class DreamEdit {
     required this.before,
     required this.after,
     required this.reason,
-    required this.evidenceCount,
     required this.outcome,
   });
 
@@ -31,13 +30,9 @@ class DreamEdit {
   final String before;
   final String after;
   final String reason;
-  final int evidenceCount;
   final String outcome;
 
   bool get applied => outcome == 'applied';
-
-  static DreamEdit fromJson(Map<String, dynamic> json) =>
-      DreamEdit.fromGenerated(wire.GeneratedDreamReportEdit.fromJson(json));
 
   factory DreamEdit.fromGenerated(wire.GeneratedDreamReportEdit value) => DreamEdit(
         kind: value.kind,
@@ -45,7 +40,6 @@ class DreamEdit {
         before: value.before,
         after: value.after,
         reason: value.reason,
-        evidenceCount: value.evidenceCount,
         outcome: value.outcome,
       );
 }
@@ -61,9 +55,6 @@ class DreamTerm {
   final String spelling;
   final List<String> aliases;
 
-  static DreamTerm fromJson(Map<String, dynamic> json) =>
-      DreamTerm.fromGenerated(wire.GeneratedDreamReportTerm.fromJson(json));
-
   factory DreamTerm.fromGenerated(wire.GeneratedDreamReportTerm value) => DreamTerm(
         kind: value.kind,
         spelling: value.spelling,
@@ -73,28 +64,15 @@ class DreamTerm {
 
 class DreamFeedback {
   const DreamFeedback({
-    required this.component,
-    required this.failureClass,
-    required this.severity,
     required this.count,
   });
 
-  final String component;
-  final String failureClass;
-  final String severity;
   final int count;
-
-  static DreamFeedback fromJson(Map<String, dynamic> json) => DreamFeedback.fromGenerated(
-        wire.GeneratedDreamReportFeedback.fromJson(json),
-      );
 
   factory DreamFeedback.fromGenerated(
     wire.GeneratedDreamReportFeedback value,
   ) =>
       DreamFeedback(
-        component: value.component,
-        failureClass: value.failureClass,
-        severity: value.severity,
         count: value.count,
       );
 }
@@ -106,17 +84,12 @@ class DreamRun {
     required this.manual,
     required this.status,
     required this.errorType,
-    required this.recordsRead,
-    required this.recordsQueuedAfter,
-    required this.dirtyDropped,
     required this.tokens,
-    required this.costUsd,
     required this.edits,
     required this.questions,
     required this.slowTasks,
     required this.vocabulary,
     required this.feedback,
-    required this.privacyRejected,
   });
 
   final String runId;
@@ -124,17 +97,12 @@ class DreamRun {
   final bool manual;
   final DreamRunStatus status;
   final String? errorType;
-  final int recordsRead;
-  final int recordsQueuedAfter;
-  final int dirtyDropped;
   final int tokens;
-  final double costUsd;
   final List<DreamEdit> edits;
   final List<String> questions;
   final List<String> slowTasks;
   final List<DreamTerm> vocabulary;
   final List<DreamFeedback> feedback;
-  final int privacyRejected;
 
   bool get isEmpty => edits.isEmpty && questions.isEmpty && slowTasks.isEmpty && vocabulary.isEmpty && feedback.isEmpty;
 
@@ -155,17 +123,12 @@ class DreamRun {
       manual: value.trigger == 'manual',
       status: _status(value.status),
       errorType: value.errorType?.isEmpty == true ? null : value.errorType,
-      recordsRead: value.recordsRead,
-      recordsQueuedAfter: value.recordsQueuedAfter,
-      dirtyDropped: value.dirtyDropped,
       tokens: value.tokens,
-      costUsd: value.costUsd,
       edits: (value.edits ?? []).map(DreamEdit.fromGenerated).toList(growable: false),
       questions: (value.questions ?? []).map((q) => q.text).where((t) => t.isNotEmpty).toList(),
       slowTasks: (value.slowTasks ?? []).map((t) => t.description).where((t) => t.isNotEmpty).toList(),
       vocabulary: (value.vocabulary ?? []).map(DreamTerm.fromGenerated).where((t) => t.spelling.isNotEmpty).toList(),
       feedback: (value.feedback ?? []).map(DreamFeedback.fromGenerated).toList(growable: false),
-      privacyRejected: value.privacyRejected,
     );
   }
 }
@@ -173,8 +136,6 @@ class DreamRun {
 class DreamReport {
   const DreamReport({
     required this.live,
-    required this.passesToday,
-    required this.passesLimit,
     required this.manualRunsToday,
     required this.manualRunsLimit,
     required this.queuedChanges,
@@ -183,8 +144,6 @@ class DreamReport {
 
   /// False in shadow mode: every proposal is a preview and nothing in the account changed.
   final bool live;
-  final int passesToday;
-  final int passesLimit;
   final int manualRunsToday;
   final int manualRunsLimit;
   final int queuedChanges;
@@ -217,8 +176,6 @@ class DreamReport {
 
   factory DreamReport.fromGenerated(wire.GeneratedDreamRunsResponse value) => DreamReport(
         live: value.mode == 'on',
-        passesToday: value.passesToday,
-        passesLimit: value.passesLimit,
         manualRunsToday: value.manualRunsToday,
         manualRunsLimit: value.manualRunsLimit,
         queuedChanges: value.queuedChanges,

@@ -40,7 +40,7 @@ const _cards = [
 const _task = ReviewItem(
   itemId: 'task:c1',
   kind: ReviewItemKind.task,
-  task: TaskItem(candidateId: 'c1', description: 'Send the signed SOW'),
+  task: TaskItem(description: 'Send the signed SOW'),
 );
 
 ReviewProvider _provider() => ReviewProvider(
@@ -48,8 +48,7 @@ ReviewProvider _provider() => ReviewProvider(
       reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
       loadItems: () async => const ApiSuccess(ReviewItemsResponse(items: [_task], remainingToday: 1)),
       loadOpenLoopCards: () async => const ApiSuccess(OpenLoopCardsResponse(cards: _cards)),
-      sendOpenLoopAnswer: (card, action) async =>
-          ApiSuccess(OpenLoopAnswerResult(cardId: card.cardId, state: action.wire)),
+      sendOpenLoopAnswer: (card, action) async => ApiSuccess(OpenLoopAnswerResult(state: action.wire)),
     );
 
 /// On a phone the app bar title uses the system font; the test engine's default

@@ -86,13 +86,9 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
 
   PlaybackState _getPlaybackState(SyncProvider syncProvider) {
     return PlaybackState(
-      isPlaying: syncProvider.isWalPlaying(widget.wal.id),
       isProcessing: syncProvider.isProcessingAudio && syncProvider.currentPlayingWalId == widget.wal.id,
       canPlayOrShare: syncProvider.canPlayOrShareWal(widget.wal),
-      isSynced: widget.wal.status == WalStatus.synced,
-      hasError: syncProvider.failedWal?.id == widget.wal.id,
       currentPosition: syncProvider.currentPosition,
-      totalDuration: syncProvider.totalDuration,
       playbackProgress: syncProvider.playbackProgress,
     );
   }

@@ -49,8 +49,8 @@ Future<PendingWorkStore> _store({
   List<String>? dismissed,
 }) async {
   final store = PendingWorkStore(
-    loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: pending, attentionUnseenCount: 0)),
-    loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: attention, unseenCount: 0)),
+    loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: pending)),
+    loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: attention)),
     retry: (id, {required idempotencyKey}) async {
       retried?.add(id);
       return ApiSuccess(AttentionRetryResult(itemId: id, state: AttentionRetryState.inProgress));

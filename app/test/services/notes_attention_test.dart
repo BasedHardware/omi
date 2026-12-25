@@ -22,7 +22,6 @@ AttentionItem attention(String id, {String kind = notesKind}) => AttentionItem(
 PendingWorkSnapshot pending(bool enabled) => PendingWorkSnapshot(
       enabled: true,
       items: [],
-      attentionUnseenCount: 0,
       homeProcessingToday: enabled,
     );
 
@@ -71,20 +70,17 @@ void main() {
     var enabled = true;
     final store = PendingWorkStore(
       loadPending: () async => ApiSuccess(pending(enabled)),
-      loadAttention: () async => ApiSuccess(AttentionItemsPage(
-          enabled: true,
-          items: [
-            attention('summary', kind: 'conversation_summary_failed'),
-            attention('notes'),
-            const AttentionItem(
-                id: 'future',
-                kind: 'future',
-                conversationId: 'future',
-                retryable: true,
-                seen: false,
-                retryState: AttentionRetryState.none),
-          ],
-          unseenCount: 0)),
+      loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: [
+        attention('summary', kind: 'conversation_summary_failed'),
+        attention('notes'),
+        const AttentionItem(
+            id: 'future',
+            kind: 'future',
+            conversationId: 'future',
+            retryable: true,
+            seen: false,
+            retryState: AttentionRetryState.none),
+      ])),
       retry: (id, {required idempotencyKey}) async {
         sent.add(id);
         return ApiSuccess(AttentionRetryResult(itemId: id, state: AttentionRetryState.succeeded));
@@ -116,8 +112,7 @@ void main() {
     test('rejected/failed retry retains the item with an error: $response', () async {
       final store = PendingWorkStore(
         loadPending: () async => ApiSuccess(pending(true)),
-        loadAttention: () async =>
-            ApiSuccess(AttentionItemsPage(enabled: true, items: [attention('notes')], unseenCount: 0)),
+        loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: [attention('notes')])),
         retry: (id, {required idempotencyKey}) async => response,
       );
       addTearDown(store.dispose);
@@ -138,7 +133,7 @@ void main() {
         if (reads == 2) {
           return stale.future;
         }
-        return Future.value(ApiSuccess(AttentionItemsPage(enabled: true, items: [attention('notes')], unseenCount: 0)));
+        return Future.value(ApiSuccess(AttentionItemsPage(enabled: true, items: [attention('notes')])));
       },
       retry: (id, {required idempotencyKey}) async =>
           ApiSuccess(AttentionRetryResult(itemId: id, state: AttentionRetryState.inProgress, operationId: 'op')),
@@ -147,7 +142,7 @@ void main() {
     await store.refresh();
     final refresh = store.refresh();
     await store.retry(store.attention.single);
-    stale.complete(ApiSuccess(AttentionItemsPage(enabled: true, items: [attention('old-generation')], unseenCount: 0)));
+    stale.complete(ApiSuccess(AttentionItemsPage(enabled: true, items: [attention('old-generation')])));
     await refresh;
     expect(store.attention, isEmpty);
     expect(store.attentionConversationIds, contains('conversation'));
@@ -157,7 +152,7 @@ void main() {
     var item = attention('notes');
     final store = PendingWorkStore(
       loadPending: () async => ApiSuccess(pending(true)),
-      loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: [item], unseenCount: 0)),
+      loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: [item])),
       retry: (id, {required idempotencyKey}) async =>
           ApiSuccess(AttentionRetryResult(itemId: id, state: AttentionRetryState.inProgress, operationId: 'op')),
     );
@@ -174,8 +169,7 @@ void main() {
     var calls = 0;
     final store = PendingWorkStore(
       loadPending: () async => ApiSuccess(pending(true)),
-      loadAttention: () async =>
-          ApiSuccess(AttentionItemsPage(enabled: true, items: [attention('notes')], unseenCount: 0)),
+      loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: [attention('notes')])),
       retry: (id, {required idempotencyKey}) {
         calls++;
         return result.future;

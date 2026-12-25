@@ -172,7 +172,7 @@ void main() {
   group('OnTheWayPage', () {
     Future<PendingWorkStore> serverWork(List<PendingWorkItem> items) async {
       final store = PendingWorkStore(
-        loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, attentionUnseenCount: 0, items: items)),
+        loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: items)),
         loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
       );
       await store.refresh();

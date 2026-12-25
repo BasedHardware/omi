@@ -125,10 +125,6 @@ class PlanLimits {
     this.chatCostUsdPerMonth,
   });
 
-  factory PlanLimits.fromJson(Map<String, dynamic> json) {
-    return PlanLimits.fromGenerated(wire.GeneratedPlanLimits.fromJson(json));
-  }
-
   factory PlanLimits.fromGenerated(wire.GeneratedPlanLimits generated) {
     return PlanLimits(
       transcriptionSeconds: generated.transcriptionSeconds,
@@ -184,9 +180,6 @@ class Subscription {
     this.provider,
     this.prepaid = false,
   }) : limits = limits ?? PlanLimits();
-
-  /// Stable key for this trial while the Home guide can be shown.
-  DateTime? get homeGuideTrialStartedAt => homeGuideTrialStartedAtOn(DateTime.now());
 
   DateTime? homeGuideTrialStartedAtOn(DateTime now) {
     final start = trialStart;
@@ -298,10 +291,6 @@ class SubscriptionPlan {
 
   SubscriptionPlan({required this.id, required this.title, this.features = const [], this.prices = const []});
 
-  factory SubscriptionPlan.fromJson(Map<String, dynamic> json) {
-    return SubscriptionPlan.fromGenerated(wire.GeneratedSubscriptionPlan.fromJson(json));
-  }
-
   factory SubscriptionPlan.fromGenerated(wire.GeneratedSubscriptionPlan generated) {
     return SubscriptionPlan(
       id: generated.id,
@@ -343,10 +332,6 @@ class PhoneCallQuota {
     this.allowedCountries = const [],
     this.resetAt,
   });
-
-  factory PhoneCallQuota.fromJson(Map<String, dynamic> json) {
-    return PhoneCallQuota.fromGenerated(wire.GeneratedPhoneCallQuota.fromJson(json));
-  }
 
   factory PhoneCallQuota.fromGenerated(wire.GeneratedPhoneCallQuota generated) {
     return PhoneCallQuota(
@@ -391,7 +376,6 @@ class HeldAudioRecording {
 
 class HeldAudioSummary {
   final String state;
-  bool get isRecovering => state == 'recovering';
   final int seconds;
   final int resetAt;
   final bool retainLive;
@@ -487,7 +471,6 @@ class ProcessingBacklog {
   bool get isCapped => state == 'capped';
   bool get isWaitingChoice => state == 'waiting_choice';
   bool get isProcessing => state == 'processing';
-  bool get isVisible => isCapped || isWaitingChoice || isProcessing;
 
   factory ProcessingBacklog.fromJson(Map<String, dynamic> json) =>
       ProcessingBacklog.fromGenerated(wire.GeneratedProcessingBacklog.fromJson(json));

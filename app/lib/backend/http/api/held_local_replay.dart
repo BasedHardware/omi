@@ -16,7 +16,6 @@ class HeldLocalUnit {
     required this.segmentId,
     required this.captureAt,
     required this.durationSeconds,
-    required this.sourceRole,
     required this.recordOrigin,
     this.targetConversationId,
     this.jobId,
@@ -26,7 +25,6 @@ class HeldLocalUnit {
   final String segmentId;
   final double captureAt;
   final double durationSeconds;
-  final String sourceRole;
   final bool recordOrigin;
   final String? targetConversationId;
   final String? jobId;
@@ -43,7 +41,6 @@ class HeldLocalUnit {
       segmentId: segmentId,
       captureAt: captureAt.toDouble(),
       durationSeconds: durationSeconds.toDouble(),
-      sourceRole: json['source_role'] is String ? json['source_role'] as String : 'backend-sync',
       recordOrigin: json['record_origin'] == true,
       targetConversationId:
           json['target_conversation_id'] is String && (json['target_conversation_id'] as String).isNotEmpty
@@ -85,19 +82,11 @@ class HeldLocalCommitResult {
     required this.conversationId,
     required this.status,
     required this.committedSegmentIds,
-    required this.rejoinedExisting,
-    required this.homeVisible,
-    this.segmentCount,
   });
 
   final String conversationId;
   final String status;
   final List<String> committedSegmentIds;
-  final bool rejoinedExisting;
-  final bool homeVisible;
-  final int? segmentCount;
-
-  bool get alreadyCommitted => status == 'already_committed';
 
   factory HeldLocalCommitResult.decode(String body) {
     final decoded = jsonDecode(body);
@@ -108,14 +97,10 @@ class HeldLocalCommitResult {
       throw const FormatException('held commit: invalid response');
     }
     final committed = decoded['committed_segment_ids'];
-    final count = decoded['segment_count'];
     return HeldLocalCommitResult(
       conversationId: cid,
       status: status as String,
       committedSegmentIds: committed is List ? committed.whereType<String>().toList() : const [],
-      rejoinedExisting: decoded['rejoined_existing'] == true,
-      homeVisible: decoded['home_visible'] == true,
-      segmentCount: count is num ? count.toInt() : null,
     );
   }
 }

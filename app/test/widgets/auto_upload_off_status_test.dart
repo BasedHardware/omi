@@ -161,8 +161,7 @@ Future<void> _pump(WidgetTester tester, Widget page, Map<String, Object> prefs,
 Future<OnTheWayPage> _onTheWay() async {
   final store = PendingWorkStore(
       loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
-      loadPending: () async =>
-          const ApiSuccess(PendingWorkSnapshot(enabled: true, attentionUnseenCount: 0, items: [])));
+      loadPending: () async => const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [])));
   addTearDown(store.dispose);
   await store.refresh();
   return OnTheWayPage(clock: () => _now, pendingWork: store, multiFileSync: true);

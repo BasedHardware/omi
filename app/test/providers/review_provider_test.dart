@@ -451,7 +451,7 @@ void main() {
         loadItems: () async => const ApiSuccess(ReviewItemsResponse(items: [], remainingToday: 0)),
         loadOpenLoopCards: () async => const ApiSuccess(OpenLoopCardsResponse(cards: [a, b])),
         sendOpenLoopAnswer: (card, action) async => succeed
-            ? ApiSuccess(OpenLoopAnswerResult(cardId: card.cardId, state: action.wire))
+            ? ApiSuccess(OpenLoopAnswerResult(state: action.wire))
             : const ApiFailure(ApiProblem(ApiProblemKind.server)),
       );
       await provider.load();
@@ -503,7 +503,7 @@ void main() {
         sendOpenLoopAnswer: (card, action) => card.cardId == 'ol-1'
             ? pendingA.future
             : Future<ApiResult<OpenLoopAnswerResult>>.value(
-                ApiSuccess(OpenLoopAnswerResult(cardId: card.cardId, state: action.wire)),
+                ApiSuccess(OpenLoopAnswerResult(state: action.wire)),
               ),
       );
       await provider.load();

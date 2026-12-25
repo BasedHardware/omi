@@ -36,7 +36,6 @@ final _conversations = [
 DailySummary _recap(String date, String headline) => DailySummary(
       id: 'recap-$date',
       date: date,
-      createdAt: DateTime(2026, 12, 3, 22),
       headline: headline,
       overview: 'An invented overview.',
       stats: DayStats(totalConversations: 2),
