@@ -16,8 +16,9 @@ func TestStagingIncidentWindow(t *testing.T) {
 	const rule = `{"lifecycle":{"rule":[{"action":{"type":"Delete"},"condition":{"age":14,"matchesPrefix":["` + prefix + `"]}}]}}`
 	normal := strings.Replace(rule, "14", "7", 1)
 	longer := strings.Replace(rule, "14", "21", 1)
+	longest := strings.Replace(rule, "14", "35", 1)
 	start := time.Date(2026, time.December, 22, 0, 0, 0, 0, time.UTC)
-	end := time.Date(2027, time.January, 27, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2027, time.February, 10, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		test, name, path, policy string
 		at                       time.Time
@@ -31,6 +32,9 @@ func TestStagingIncidentWindow(t *testing.T) {
 		{"longer age", bucket, prefix, longer, end.Add(-time.Nanosecond), true},
 		{"longer age expired", bucket, prefix, longer, end, false},
 		{"longer age other bucket", "other", prefix, longer, start, false},
+		{"longest age", bucket, prefix, longest, end.Add(-time.Nanosecond), true},
+		{"longest age expired", bucket, prefix, longest, end, false},
+		{"longest age other bucket", "other", prefix, longest, start, false},
 		{"restored", bucket, prefix, normal, end, true},
 		{"other bucket", "other", prefix, rule, start, false},
 		{"other prefix", bucket, "dev/", strings.Replace(rule, prefix, "dev/", 1), start, false},
