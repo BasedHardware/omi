@@ -786,6 +786,8 @@ class PushToTalkManager: ObservableObject {
   private func isBlockedByUsageLimit() -> Bool {
     guard isPushToTalkUsageLimitBlocked else { return false }
     log("PushToTalkManager: PTT blocked — monthly free-tier chat limit reached")
+    // Re-read for the next press; an upgrade on another device leaves this snapshot blocking.
+    Task { await FloatingBarUsageLimiter.shared.syncQuota() }
     NotificationCenter.default.post(
       name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "ptt"])
     return true
