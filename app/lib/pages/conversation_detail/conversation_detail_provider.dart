@@ -901,23 +901,37 @@ class ConversationDetailProvider extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<void> saveEditingSegmentText(int segmentIndex, String newText) async {
-    final segment = conversation.transcriptSegments[segmentIndex];
+  /// [segmentId], never a row number: the transcript can be read again while the edit sheet is open.
+  Future<void> saveEditingSegmentText(String segmentId, String newText) async {
+    TranscriptSegment? line() =>
+        conversationOrNull?.transcriptSegments.firstWhereOrNull((segment) => segment.id == segmentId);
+    final segment = line();
+    if (segment == null) {
+      notifyError('SEGMENT_EDIT_GONE');
+      return;
+    }
+    final conversationId = conversation.id;
     final oldText = segment.text;
+    final text = newText.trim();
 
-    if (newText.trim().isEmpty || newText.trim() == oldText) return;
+    if (text.isEmpty || text == oldText) return;
 
     // Optimistic update
-    segment.text = newText.trim();
+    segment.text = text;
     notifyListeners();
 
-    final success = await updateConversationSegmentText(conversation.id, segment.id, newText.trim());
+    final success = await persistSegmentEdit(conversationId, segmentId, text);
     if (!success && !_isDisposed) {
-      conversation.transcriptSegments[segmentIndex].text = oldText;
+      final shown = conversationOrNull?.id == conversationId ? line() : null;
+      if (shown?.text == text) shown!.text = oldText;
       notifyError('SEGMENT_EDIT_FAILED');
       notifyListeners();
     }
   }
+
+  @visibleForTesting
+  Future<bool> persistSegmentEdit(String conversationId, String segmentId, String text) =>
+      updateConversationSegmentText(conversationId, segmentId, text);
 
   Future<void> _saveEditingSummary(String? appId, String newContent) async {
     final trimmed = newContent.trim();
