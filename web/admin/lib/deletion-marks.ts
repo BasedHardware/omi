@@ -52,6 +52,8 @@ const MARK_FIELDS = [
   "started_at",
   "finished_at",
 ];
+/** On the owner: when they last deleted all their imports, which leaves no markers. */
+const IMPORTS_DELETED = "limitless_imports_deleted_at";
 const PAIRING_FIELDS = [
   "paired_pendants",
   "first_device_paired_at",
@@ -218,10 +220,14 @@ export class DeletionMarks {
   }
 
   /**
-   * When the first conversation with a deletion marker began: Infinity without
-   * markers, -Infinity when that cannot be established.
+   * When the first conversation the owner deleted began: Infinity if there is no
+   * trace of a deletion, -Infinity when the time cannot be established.
    */
   async firstDeletion(): Promise<number> {
+    const owner = await this.getAll([this.userRef], [IMPORTS_DELETED]);
+    if (!owner?.length || owner[0].data()?.[IMPORTS_DELETED] != null) {
+      return -Infinity;
+    }
     if (this.spend(MAX_OWNER_MARKERS) < MAX_OWNER_MARKERS) return -Infinity;
     try {
       const { docs } = await this.within(() =>

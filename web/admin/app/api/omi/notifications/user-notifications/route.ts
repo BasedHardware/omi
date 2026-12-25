@@ -36,7 +36,9 @@ function extractTranscriptSegments(convo: any): any[] | null {
       return Array.isArray(segments) ? segments : null;
     }
   } catch (e) {
-    console.error("Failed to extract transcript_segments:", e);
+    // The message of a parse error quotes the text.
+    const name = e instanceof Error ? e.name : "unknown";
+    console.error("Failed to extract transcript_segments:", name);
   }
 
   return null;

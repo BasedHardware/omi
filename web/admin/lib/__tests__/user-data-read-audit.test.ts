@@ -116,6 +116,7 @@ function seed() {
   db.table(`users/${TARGET}/memories`).set("mem-std", {
     content: "likes green tea",
     memory_id: "c-std",
+    created_at: iso(T0),
   });
   db.table(`users/${TARGET}/fair_use_state`).set("current", {
     stage: "warning",

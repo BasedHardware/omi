@@ -285,8 +285,25 @@ const isTyped = (memory: Row) =>
   );
 
 /**
+ * While this ran on any server, a new memory could take in the text of an older
+ * one and name only its own conversation: from the change that began it until the
+ * last server had the change that ended it, with a day to spare on both sides.
+ */
+export const MEMORIES_TOOK_IN_OTHERS = [
+  Date.UTC(2026, 0, 8),
+  Date.UTC(2026, 8, 1),
+] as const;
+
+function mayHaveTakenInAnother(memory: Row): boolean {
+  const created = micros(memory.created_at);
+  const [from, until] = MEMORIES_TOOK_IN_OTHERS;
+  return created === null || (created >= from * 1e3 && created < until * 1e3);
+}
+
+/**
  * The conversations a memory came from; null when it is hidden or unclear. AI
- * text without any source is unclear, because it may retell a deleted one.
+ * text without any source is unclear, because it may retell a deleted one, and
+ * so is text that may come from more conversations than it names.
  */
 function memorySources(ownId: string, memory: Row): string[] | null {
   if (
@@ -300,6 +317,7 @@ function memorySources(ownId: string, memory: Row): string[] | null {
     return null;
   }
   const typed = isTyped(memory);
+  if (!typed && mayHaveTakenInAnother(memory)) return null;
   const sources: string[] = [];
   for (const id of [memory.memory_id, memory.conversation_id]) {
     // Newer rows repeat their own id in memory_id.
@@ -415,6 +433,10 @@ export async function readVisibleContent(
   await loadMarks(marks);
 
   let firstDeletion = await marks.firstDeletion();
+  // A linked conversation that is gone without a marker: deleted, nobody knows when.
+  if (links.some((id) => !marks.rows.get(id) && !marks.marked.get(id))) {
+    firstDeletion = -Infinity;
+  }
 
   // Last, so that an account with many memories cannot use up the limits first.
   const candidates = Array.from(loaded.memories).flatMap(([id, row]) => {
@@ -461,7 +483,7 @@ export async function readVisibleContent(
     memories: new Set(
       memories
         .filter(({ sources }) =>
-          sources.every((id) => clearRow(marks, id) !== null)
+          sources.every((id) => visibleConversation(marks, id) !== null)
         )
         .map(({ id }) => id)
     ),
