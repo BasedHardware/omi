@@ -18,7 +18,7 @@ from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
 from routers import conversations as conversations_router
 from routers import users as users_router
 from tests.support.purge_dispatch import purge_tasks  # noqa: F401  (pytest fixture)
-from tests.unit.test_go_session_audio import CID, SESSION, UID, save, world  # noqa: F401
+from tests.unit.test_go_session_audio import CID, SESSION, UID, of_first, save, stored_metadata, world  # noqa: F401
 from utils import cloud_tasks
 from utils.batch_pipeline import go_session_audio
 from utils.conversations import deletion_batch_purge
@@ -618,3 +618,26 @@ def test_the_task_carries_its_own_name_and_kind(monkeypatch):
     queue, _url, name, payload = sent.call_args.args
     assert (queue, name) == ('conversation-erasure', 'session-audio-purge-j1-g3')
     assert payload == {'job_id': 'j1', 'generation': 3, 'kind': 'session_audio'}
+
+
+def test_audio_scan_runs_even_when_another_queue_fails(dispatch, monkeypatch):
+    scans = []
+
+    def scan(*, collection=None, **kwargs):
+        scans.append(collection)
+        if collection is None:
+            raise RuntimeError('other queue')
+        return []
+
+    monkeypatch.setattr(conversation_batch_purge_jobs, 'due_jobs', scan)
+    with pytest.raises(RuntimeError, match='other queue'):
+        deletion_batch_purge.reconcile_conversation_batch_purges()
+    assert scans[0] == conversation_batch_purge_jobs.SESSION_AUDIO_COLLECTION
+
+
+def test_delete_during_tail_upload_erases_original_and_tail(world, bucket):
+    stored_metadata(world, **of_first(80000))
+    bucket.before = _at(FIRST + 5, lambda: _delete_without_cascade(world, bucket))
+    assert save()['target_changed'] == 1
+    assert not world.states and any('1790000005.000' in name for name in bucket.names)
+    assert set(_drain(world)) == {'erased'} and not bucket.names

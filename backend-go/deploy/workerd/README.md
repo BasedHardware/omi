@@ -84,7 +84,7 @@ Dry-run `backend/scripts/backfill_go_session_audio.py` first. With `--apply` it
 starts 25 sessions a minute and stops once 100 of them ended owed or in error.
 Start it only after every Python service that can hold the conversation purge
 lease (`backend`, `backend-sync`, `backend-listen`) serves the `session_audio`
-task kind and both `omi-go-session-audio-*` alerts are live.
+task kind and all `omi-go-session-audio-*` alerts are live.
 
 If the backfill cannot finish in time, extend the 14-day exception in code and
 in the bucket first. Startup refuses a 14-day rule after the exception ends.

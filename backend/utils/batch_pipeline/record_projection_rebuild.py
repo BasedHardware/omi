@@ -226,10 +226,14 @@ def _wake_v3(uid: str, cid: str, *, attempts: int = 3) -> None:
             time.sleep(0.2 * (2**attempt))
 
 
-def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None) -> None:
-    """Best effort once the chunks are durable: a failure leaves cold repair debt and never fails the unit."""
+def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None) -> str | None:
+    """Best effort once the chunks are durable: a failure leaves cold repair debt and never raises.
+
+    Returns the outcome, None when nothing is to be listed. Nothing drains the debt in production, so a caller that
+    can ask again should do so on ``error``, ``deferred`` and ``held``.
+    """
     if not sync_playback_audio_files.enabled() or row.get('v3_derived'):
-        return
+        return None
     try:
         outcome = project_sync_playback(uid, cid, recording=row.get('recording') is True, on_listing=on_listing)
     except Exception as error:
@@ -242,3 +246,4 @@ def persist_sync_playback(uid: str, cid: str, row: dict, *, on_listing=None) -> 
     SYNC_PLAYBACK_AUDIO_FILES.labels(
         outcome=reason_label(ReasonFamily.SYNC_PLAYBACK_AUDIO_FILES, outcome, SyncPlaybackAudioFilesOutcome)
     ).inc()
+    return outcome
