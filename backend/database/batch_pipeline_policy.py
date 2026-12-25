@@ -93,7 +93,7 @@ def candidate_once(candidates, key, resolve):
     return candidates[key]
 
 
-def check_unit_privacy(tx, job):
+def unit_privacy_ids(job):
     binding = job.get('projection_binding') or {}
     ids: set[str] = set(job.get('conversation_ids') or ())
     ids.update(job_privacy_conversation_ids(job))
@@ -111,7 +111,14 @@ def check_unit_privacy(tx, job):
                 job['capture_at'],
             )
         )
-    tx.check_privacy(job['owner_id'], ids, job.get('privacy_generation', binding.get('privacy_generation')))
+    return ids
+
+
+def check_unit_privacy(tx, job):
+    binding = job.get('projection_binding') or {}
+    tx.check_privacy(
+        job['owner_id'], unit_privacy_ids(job), job.get('privacy_generation', binding.get('privacy_generation'))
+    )
     if job.get('journal_generation') is not None:
         # A revoked journal generation is refused at flush (authorize_buffered_writes); refuse it here
         # first so a probe never stages a write that fails the whole transaction.

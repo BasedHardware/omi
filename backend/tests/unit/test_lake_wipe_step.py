@@ -339,7 +339,9 @@ def merge_modules():
     return conversations_db, review_overlay_merge, merge, notification_dispatch
 
 
-def test_merge_pointer_sources_get_independent_survivor_objects(world, monkeypatch, merge_modules):
+def test_merge_pointer_sources_get_independent_survivor_objects(
+    world, monkeypatch, merge_modules, no_regional_merge_routes
+):
     from datetime import datetime, timedelta, timezone
 
     conversations_db, review_overlay_merge, merge, notification_dispatch = merge_modules

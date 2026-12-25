@@ -4426,14 +4426,15 @@ final class OrphanAudioReceiptless extends RegisteredEvent {
 }
 
 final class OfflineSyncCoverage extends RegisteredEvent {
-  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner});
+  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner, this.sqliteRows});
   final int provenUnsent;
   final int ambiguous;
   final int unknownOwner;
+  final int? sqliteRows;
   @override
   String get wireName => "Offline Sync Coverage";
   @override
-  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner};
+  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner, if (sqliteRows != null) "sqlite_rows": sqliteRows!};
 }
 
 final class OrphanReclaimDryRun extends RegisteredEvent {

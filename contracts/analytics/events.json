@@ -6659,6 +6659,11 @@
         "unknownOwner": {
           "type": "int",
           "wire_name": "unknown_owner"
+        },
+        "sqliteRows": {
+          "type": "int",
+          "wire_name": "sqlite_rows",
+          "optional": true
         }
       },
       "consumers": [
