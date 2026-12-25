@@ -212,19 +212,6 @@ def test_a_large_batch_stays_under_the_payload_limit_and_reaches_every_task_twic
     assert all(sum(item['id'] in ids for ids in carried) >= 2 for item in batch)
 
 
-def test_messages_about_one_task_share_a_slot_so_an_offline_phone_gets_the_newest(reminder_transports):
-    notifications.send_action_item_data_message('test-user', 'task-1', 'Synthetic task', DUE.isoformat())
-    notifications.sync_action_item_reminder('test-user', 'task-1', 'Synthetic task', False, DUE)
-    notifications.sync_action_item_reminder('test-user', 'task-1', 'Synthetic task', True, DUE)
-    notifications.send_action_item_deletion_message('test-user', 'task-2')
-
-    tags = [call['tag'] for call in reminder_transports.fcm]
-    assert len(set(tags[:3])) == 1
-    assert tags[3] != tags[0]
-    sent = [int(call['data']['sent_at']) for call in reminder_transports.fcm]
-    assert sent == sorted(sent)
-
-
 def test_bulk_deletion_says_when_it_was_sent(reminder_transports):
     notifications.send_action_items_batch_deletion_message('test-user', ['task-1', 'task-2'])
 

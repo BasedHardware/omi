@@ -238,3 +238,31 @@ def test_a_later_message_of_the_batch_never_outranks_a_cancellation_sent_in_betw
     assert int(sent[2]['sent_at']) < finished
     if not kept:
         assert [item['id'] for item in json.loads(sent[2]['items'])] == ['a']
+
+
+@pytest.mark.parametrize('kept', [False, True], ids=['new', 'kept'])
+def test_an_offline_phone_still_gets_the_cancellation_of_a_task_finished_after_the_read(monkeypatch, writer, kept):
+    """FCM holds only the newest message per tag, so an older copy must never take the cancellation's place."""
+    rows = [{'id': i, 'description': i, 'completed': False, 'status': 'active', 'due_at': DUE} for i in ('a', 'b')]
+    waiting = {}
+
+    def deliver(uid, tag, *, data, **_kwargs):
+        waiting[tag] = data
+
+    def read_then_finish(uid, ids):
+        time.sleep(0.003)
+        notifications.sync_action_item_reminder('uid-1', 'a', 'a', True, DUE)
+        return rows
+
+    monkeypatch.setattr(writer.action_items_db, 'get_action_items_by_ids', read_then_finish)
+    monkeypatch.setattr(notifications, '_send_to_user', deliver)
+    monkeypatch.setattr(writer, 'send_action_item_data_message', notifications.send_action_item_data_message)
+    monkeypatch.setattr(writer, 'sync_action_item_reminder', notifications.sync_action_item_reminder)
+    kept_reminders = {'a': True, 'b': True} if kept else {}
+    identity = writer.ReplacementPlan(rows, None, ['added', 'added'], kept_reminders, False)
+    writer._deliver_written_action_items('uid-1', _conversation(), identity, ['a', 'b'])
+
+    about_a = [d for d in waiting.values() if d['action_item_id'] == 'a' or '"id":"a"' in d.get('items', '')]
+    newest = max(about_a, key=lambda data: int(data['sent_at']))
+    assert len(about_a) > 1, 'the older copy was sent too'
+    assert newest['type'] == 'action_item_delete'

@@ -668,14 +668,6 @@ def send_new_app_review_notification(
     send_notification(app_owner_uid, title, body, data)
 
 
-def _task_reminder_tag(user_id: str, action_item_id: str) -> str:
-    """One slot per task for every message that sets or cancels its reminder.
-
-    An offline phone is then handed only the newest, not an old reminder after the message that cancelled it.
-    """
-    return _generate_tag(f"{user_id}:task_reminder:{action_item_id}")
-
-
 def _sent_at(read_at: Optional[datetime] = None) -> str:
     """How current a reminder message is, in milliseconds: the app ignores one older than the last it applied.
 
@@ -754,7 +746,8 @@ def send_action_item_data_message(
     }
     if read_at is not None:
         data = _with_batch_reminders(data, batch)
-    _send_to_user(user_id, _task_reminder_tag(user_id, action_item_id), data=data, is_background=True, priority='high')
+    tag = _generate_tag(f"{user_id}:action_item_reminder:{action_item_id}")
+    _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
 
 
 def _apple_reminders_item_payload(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -891,7 +884,8 @@ def send_action_item_update_message(
         'due_at': due_at,
         'sent_at': _sent_at(read_at),
     }
-    _send_to_user(user_id, _task_reminder_tag(user_id, action_item_id), data=data, is_background=True, priority='high')
+    tag = _generate_tag(f"{user_id}:action_item_update:{action_item_id}")
+    _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
 
 
 def send_action_item_deletion_message(user_id: str, action_item_id: str, *, read_at: Optional[datetime] = None):
@@ -905,7 +899,8 @@ def send_action_item_deletion_message(user_id: str, action_item_id: str, *, read
         'action_item_id': action_item_id,
         'sent_at': _sent_at(read_at),
     }
-    _send_to_user(user_id, _task_reminder_tag(user_id, action_item_id), data=data, is_background=True, priority='high')
+    tag = _generate_tag(f"{user_id}:action_item_delete:{action_item_id}")
+    _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
 
 
 def sync_action_item_reminder(
