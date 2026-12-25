@@ -69,6 +69,7 @@ async def upload(
     profile=None,
     lane='fresh',
     recording_age_seconds=0,
+    pcm=None,
 ):
     """Run a new sync upload through intake; staging raises so admission stops at custody."""
     staged = []
@@ -111,8 +112,11 @@ async def upload(
 
     def units(*args, **kwargs):
         for index in range(unit_count):
-            yield audio_unit(100 + index * seconds, b'\x01\x00' * int(seconds * 16000))
+            yield audio_unit(100 + index * seconds, pcm or b'\x01\x00' * int(seconds * 16000))
 
+    if pcm is None:
+        # The placeholder audio stands for speech; a test about the speech check passes its own.
+        monkeypatch.setattr(intake, '_leading_speech', lambda wav: wav[44:])
     monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid=None: LegacySyncMode(mode))
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: store if store is not None else MemoryStore())
