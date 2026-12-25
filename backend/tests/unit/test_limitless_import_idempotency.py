@@ -663,7 +663,7 @@ def test_resumable_chunked_limitless_import_across_chunks_and_gcs_cleanup(store,
     assert final_state.get('heartbeat_at') is not None
 
 
-def test_chunked_import_lease_takeover_after_crash_and_unexpired_lease_skip(store, monkeypatch, tmp_path):
+def test_chunked_import_lease_takeover_after_crash_and_unexpired_lease_retry(store, monkeypatch, tmp_path):
     files = {
         f'lifelogs/2025-10-{day:02d}_07h00m00s_Call-{day}.md': _lifelog_md(f'Line {day}', start_ms=1000 * day)
         for day in range(1, 5)
@@ -698,10 +698,13 @@ def test_chunked_import_lease_takeover_after_crash_and_unexpired_lease_skip(stor
     }
     client, ref, _, deleted_gcs = _setup_chunk_store(monkeypatch, tmp_path, zip_data, crashed_doc)
 
-    # Unexpired lease protects active worker
-    skipped = asyncio.run(limitless.run_limitless_import_chunk('job-crash-1', max_files=10, firestore_client=client))
-    assert skipped == {'status': 'skipped'}
+    # An unexpired lease protects an active worker. The task must be delivered again, not acknowledged: after a
+    # crash it is the only task that can still finish the import.
+    with pytest.raises(limitless.LimitlessTransientError):
+        asyncio.run(limitless.run_limitless_import_chunk('job-crash-1', max_files=10, firestore_client=client))
     assert len(store.docs) == 2
+    assert ref.get().to_dict()['worker_id'] == 'dead-worker'
+    assert deleted_gcs == []
 
     # Once lease expires, takeover succeeds and finishes remaining 2 files without re-creating 0..1
     assert limitless.import_jobs_db.update_import_job_unless_cancelled('job-crash-1', {'lease_expires_at': past})

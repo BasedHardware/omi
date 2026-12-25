@@ -37,6 +37,9 @@ class Doc:
             raise AlreadyExists('exists')
         self.store.write(self.key, data)
 
+    def set(self, data):
+        self.store.write(self.key, data)
+
     def update(self, data, option=None):
         if option is not None and getattr(option, '_last_update_time') != self.store.versions.get(self.key):
             raise FailedPrecondition('stale')
@@ -59,8 +62,8 @@ class Query:
         assert field == '__name__'
         return self
 
-    def start_after(self, snapshot):
-        return Query(self.store, self.name, self.filters, self._limit, snapshot.id)
+    def start_after(self, cursor):
+        return Query(self.store, self.name, self.filters, self._limit, cursor['__name__'].id)
 
     def stream(self):
         out = []
@@ -264,6 +267,7 @@ def test_sweep_age_gate_preserves_old_rows_and_counts(box, monkeypatch, age, set
     assert counter._value.get() - count == int(skipped)
     if skipped:
         assert row(box) == before
+        box.client.versions.pop(('sync_reprocess_scan', 'batch_pipeline_test_provider_stt_outbox'))  # the cursor
         assert box.client.versions == versions
 
 
@@ -401,9 +405,28 @@ def test_sweep_cursor_wraps_an_exactly_full_last_page(box, monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_SWEEP_AGE_GATE', 'on')
     enqueue(box, now=100)
     assert box.outbox.sweep(now=(LIFECYCLE_DAYS + 2) * 86400, limit=1).rewoken == 0
-    assert box.outbox._sweep_cursor is not None
+    cursor = ('sync_reprocess_scan', 'batch_pipeline_test_provider_stt_outbox')
+    assert box.client.rows[cursor] == {'document_id': ROW}
     assert box.outbox.sweep(now=(LIFECYCLE_DAYS + 2) * 86400, limit=1).rewoken == 0
-    assert box.outbox._sweep_cursor is None
+    assert box.client.rows[cursor] == {'document_id': None}
+
+
+def test_sweep_reaches_every_row_across_restarts(box):
+    """Each pass may run in a new process, so an in-memory cursor would repeat the first page forever."""
+    ids = [f'{i:064x}' for i in range(5)]
+    for key in ids:
+        box.outbox.enqueue(key, OWNER, {'segment_id': key}, 100, now=100)
+    box.woken.clear()  # Every original wake was lost.
+    for _ in range(3):
+        restarted = FirestoreProviderSttOutbox(
+            box.client,
+            privacy_blocked=lambda *_: False,
+            create_wake=lambda row_id, token, available_at: box.woken.append(token),
+            collection='batch_pipeline_test_provider_stt_outbox',
+        )
+        restarted.sweep(now=100 + REWAKE_AFTER_SECONDS + 1, limit=2)
+    rows = box.client.rows
+    assert box.woken == [rows[('batch_pipeline_test_provider_stt_outbox', key)]['task_token'] for key in ids]
 
 
 def test_terminal_ttl_and_flow_are_fenced_across_reopen_and_hold(box, monkeypatch):

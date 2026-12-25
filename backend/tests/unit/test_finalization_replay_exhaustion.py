@@ -179,6 +179,55 @@ def test_replay_transport_budget_holds_once_without_invalidating_latest_task(
     assert store.rows[ROW_PATH] == before_row
 
 
+def test_a_job_suspended_by_an_outage_is_dispatched_again_a_day_later(store, monkeypatch, inline_replay):
+    clock = [NOW]
+    monkeypatch.setattr(jobs, '_now', lambda: clock[0])
+    job = store.rows[JOB_PATH]
+    job.update(status='queued', worker_claim_count=0, attempt_count=0)
+    inline_replay.side_effect = RuntimeError('synthetic enqueue failure')
+    for _ in range(jobs.MAX_UNCLAIMED_REPLAY_DISPATCHES + 1):
+        service.reconcile_listen_finalization_jobs(firestore_client=store)
+        clock[0] += timedelta(minutes=6)
+    generation, suspended_at = job['dispatch_generation'], job['replay_dispatch_suspended_at']
+    assert inline_replay.call_count == jobs.MAX_UNCLAIMED_REPLAY_DISPATCHES
+
+    # The queue is back, and the due-marker sweep makes the job due again.
+    inline_replay.side_effect = None
+    job['reconcile_after_at'] = clock[0]
+    assert service.reconcile_listen_finalization_jobs(firestore_client=store)['requeued'] == 0
+    assert job['dispatch_generation'] == generation  # still held on the day of the outage
+    clock[0] = job['reconcile_after_at'] = suspended_at + timedelta(hours=24)
+    assert service.reconcile_listen_finalization_jobs(firestore_client=store)['requeued'] == 1
+    assert job['dispatch_generation'] == generation + 1
+    assert job['replay_dispatches_without_claim'] == 1
+    assert job['replay_dispatch_suspended_at'] == jobs.firestore.DELETE_FIELD
+
+
+@pytest.mark.parametrize(
+    'held_for, renewals, dispatched',
+    [
+        (timedelta(days=6), 5, 1),
+        (timedelta(days=6), 6, 0),  # renewed often enough for this worker lease
+        (timedelta(days=8), 0, 0),  # an old backlog is not released at once
+    ],
+)
+def test_a_held_job_is_renewed_only_when_recent_and_a_few_times(store, inline_replay, held_for, renewals, dispatched):
+    job = store.rows[JOB_PATH]
+    job.update(
+        status='queued',
+        worker_claim_count=0,
+        attempt_count=0,
+        replay_dispatches_without_claim=jobs.MAX_UNCLAIMED_REPLAY_DISPATCHES,
+        replay_observed_lease_epoch=int(job.get('lease_epoch') or 0),
+        replay_budget_renewals=renewals,
+        replay_dispatch_suspended_at=NOW - held_for,
+        reconcile_after_at=NOW,
+    )
+    service.reconcile_listen_finalization_jobs(firestore_client=store)
+    assert inline_replay.call_count == dispatched
+    assert job['replay_budget_renewals'] == renewals + dispatched
+
+
 @pytest.mark.parametrize('guard', ['live_lease', 'fresh_queue', 'byok', 'disabled', 'committed_fanout'])
 def test_replay_retains_existing_admission_guards(store, guard):
     job = store.rows[JOB_PATH]

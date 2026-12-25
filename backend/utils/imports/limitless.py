@@ -636,6 +636,12 @@ async def _run_limitless_job(
                     upload_blob = settled_cancelled.get('upload_blob')
                     terminal_reached = True
                     return {'status': 'cancelled'}
+            if mode == 'chunk':
+                current = await run_blocking(db_executor, import_jobs_db.get_import_job, job_id)
+                if current and current.get('status') == 'processing' and current.get('lease_expires_at'):
+                    # A worker that died mid-chunk leaves its lease behind, and this redelivery is the only task
+                    # left that can resume the import. Acknowledging it here would strand the job.
+                    raise LimitlessTransientError('import chunk is leased to another worker')
             return {'status': 'skipped'}
 
         uid = str(claimed_job.get('uid') or '')

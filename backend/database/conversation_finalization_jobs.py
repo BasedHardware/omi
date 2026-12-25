@@ -123,6 +123,9 @@ OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
 # Bound transport failures separately from accepted worker claims. Holding the
 # job leaves its latest task valid; transport failure is not processing failure.
 MAX_UNCLAIMED_REPLAY_DISPATCHES = 5
+REPLAY_DISPATCH_SUSPENSION = timedelta(hours=24)  # A job that spent that budget then gets a new one,
+MAX_REPLAY_BUDGET_RENEWALS = 6  # this often for one worker lease,
+REPLAY_RENEWAL_MAX_AGE = timedelta(days=7)  # and never when it was suspended longer ago: no old backlog at once.
 SYNC_REVISION_QUIET_SECONDS = 30
 SYNC_REVISION_MAX_REDISPATCHES = 3
 SYNC_REVISION_MAX_WAIT_SECONDS = 600
@@ -2833,12 +2836,21 @@ def _claim_finalization_replay_txn(
         if job.get('replay_observed_lease_epoch') == lease_epoch
         else 0
     )
+    renewals = int(job.get('replay_budget_renewals') or 0) if unclaimed_dispatches else 0
+    suspended_at = job.get('replay_dispatch_suspended_at')
+    if (
+        isinstance(suspended_at, datetime)
+        and REPLAY_DISPATCH_SUSPENSION <= now - suspended_at <= REPLAY_RENEWAL_MAX_AGE
+        and renewals < MAX_REPLAY_BUDGET_RENEWALS
+    ):
+        # The outage that spent the budget may be over; nothing else dispatches this job.
+        unclaimed_dispatches, renewals = 0, renewals + 1
     if unclaimed_dispatches >= MAX_UNCLAIMED_REPLAY_DISPATCHES:
         # Do not manufacture a processing failure, cancel an accepted task, or
         # invalidate its generation. An eventual accepted lease restores its
         # own due marker and advances the epoch, resetting this budget.
         intent = _intent_from_job(job_ref.id, job)
-        if not isinstance(job.get('replay_dispatch_suspended_at'), datetime):
+        if not isinstance(suspended_at, datetime):
             transaction.update(
                 job_ref,
                 {
@@ -2863,6 +2875,7 @@ def _claim_finalization_replay_txn(
             'reconcile_after_at': now + stale_after,
             'replay_dispatches_without_claim': unclaimed_dispatches + 1,
             'replay_observed_lease_epoch': lease_epoch,
+            'replay_budget_renewals': renewals,
             'replay_dispatch_suspended_at': firestore.DELETE_FIELD,
             **clear_wait,
         },

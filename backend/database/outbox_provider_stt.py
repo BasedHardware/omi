@@ -37,6 +37,7 @@ _TOKEN = re.compile('[0-9a-f]{32}')
 OPEN, CLOSED = 'open', 'closed'
 TASK_PREFIX = 'pst'
 OUTBOX_SUFFIX = '_provider_stt_outbox'
+SCAN_COLLECTION = 'sync_reprocess_scan'  # Shared home of the maintenance sweeps' cursors.
 HOLD_REASONS = ('funding_hold', 'vendor_hold')
 RUNNING_RECOVERY_PAGE_SIZE = 25
 # Held jobs are cheap to page (one field read each); 100 per two-minute pass rotates ~3,000 holds an hour.
@@ -192,7 +193,6 @@ class FirestoreProviderSttOutbox:
         self._create_wake = create_wake
         self._collection = collection
         # The production factory caches this instance across maintenance ticks.
-        self._sweep_cursor: Any = None
         self._running_cursor: Any = None
         self._held_cursor: Any = None
 
@@ -441,22 +441,23 @@ class FirestoreProviderSttOutbox:
     def sweep(self, *, now: float, limit: int = 100) -> SweepCounts:
         """Re-wake due open rows whose lease is absent or expired; discard privacy-fenced rows."""
         rewoken = expired = discarded = errors = 0
-        query = (
-            self._client()
-            .collection(self._collection or collection_name())
-            .where(filter=FieldFilter('state', '==', OPEN))
-            .limit(max(1, min(limit, 500)))
-        )
+        client = self._client()
+        name = self._collection or collection_name()
+        page_size = max(1, min(limit, 500))
+        query = client.collection(name).where(filter=FieldFilter('state', '==', OPEN)).limit(page_size)
         # The state single-field index already includes document-ID ordering. Advance even over
         # age-skipped rows, without writing them; a short/empty page wraps the next bounded pass.
+        # The cursor is stored: one full pass takes far longer than a process lives, and replicas share it.
         paged = sweep_age.enabled()
+        checkpoint = client.collection(SCAN_COLLECTION).document(name)
         if paged:
             query = query.order_by('__name__')
-            if self._sweep_cursor is not None:
-                query = query.start_after(self._sweep_cursor)
+            after = (checkpoint.get().to_dict() or {}).get('document_id')
+            if isinstance(after, str) and _ROW_ID.fullmatch(after):
+                query = query.start_after({'__name__': client.collection(name).document(after)})
         page = list(query.stream())
         if paged:
-            self._sweep_cursor = page[-1] if len(page) == max(1, min(limit, 500)) else None
+            checkpoint.set({'document_id': page[-1].id if len(page) == page_size else None})
         for snapshot in page:
             row = snapshot.to_dict() or {}
             try:

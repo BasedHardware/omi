@@ -1518,6 +1518,7 @@ FIELD_SITES = {
                 'dispatch_requested_at',
                 'lease_expires_at',
                 'reconcile_after_at',
+                'replay_budget_renewals',
                 'replay_dispatch_suspended_at',
                 'replay_dispatches_without_claim',
                 'replay_observed_lease_epoch',

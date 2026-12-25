@@ -712,7 +712,9 @@ Transport failure has a separate bound: five replay generations without an inter
 task fails before claim. The next due pass removes only the due marker and stamps `replay_dispatch_suspended_at`, counting
 `dispatch_exhausted` once. The job stays nonterminal, with its generation, conversation and worker-claim budget untouched: an operational
 hold requiring investigation, not a dead-letter. A later accepted task restores the lease marker, and its advanced lease epoch resets the
-transport budget.
+transport budget. A hold between 24 hours and seven days old gets a new budget on its next due pass (the due-marker sweep
+supplies it), so a finished outage does not strand the job. `replay_budget_renewals` allows six of these for one lease epoch: at most 35
+dispatches in about a week. Older holds stay held.
 
 To stop replay only, set `LISTEN_FINALIZATION_REPLAY_ENABLED=false` in the listener's Helm values and matching runtime-env source,
 regenerate the manifest/flag catalog, and roll listen. Live admission, BYOK reclaim and backlog publishing are unchanged; dispatched tasks

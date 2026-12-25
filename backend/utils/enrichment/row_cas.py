@@ -61,7 +61,8 @@ def compare_and_swap(
         try:
             uid = new.get('uid') if new is not None else None
             if new is not None and uid and (guard_deletion or old is None or old.get('uid') != uid):
-                _write_live_binding(client, ref, uid, new, snapshot.update_time if old is not None else None)
+                changes = new if old is None else _replacement(old, new)
+                _write_live_binding(client, ref, uid, changes, snapshot.update_time if old is not None else None)
             elif old is None:
                 ref.create(new)
             else:
@@ -69,7 +70,7 @@ def compare_and_swap(
                 if new is None:
                     ref.delete(option=fence)
                 else:
-                    ref.update(new, option=fence)
+                    ref.update(_replacement(old, new), option=fence)
             event = flow_event(before, new)
             if event is not None:
                 record_queue_rows('enrichment_outbox', event)
@@ -79,6 +80,11 @@ def compare_and_swap(
                 raise
             time.sleep(random.uniform(0.005, min(0.2, 0.01 * 2**attempt)))
     raise AssertionError('outbox CAS loop must return or raise within its retry budget')
+
+
+def _replacement(old: Row, new: Row) -> Row:
+    """A Firestore update merges, so a field the operation removed must be deleted by name."""
+    return {**new, **{field: firestore.DELETE_FIELD for field in old if field not in new}}
 
 
 def _write_live_binding(client, ref, uid: str, row: Row, update_time) -> None:
