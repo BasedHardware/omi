@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'package:omi/backend/schema/structured.dart';
@@ -320,6 +321,22 @@ void main() {
       expect(await second.setCompleted(item, 0, false, row: 0), 0);
       expect(creates, 0, reason: 'the restored link must address the existing task');
       expect(taskUpdates, [('task-1', false)]);
+    });
+
+    test('a stored task link is listed, so old ones can be cleared later', () async {
+      SharedPreferences.setMockInitialValues({});
+      final session = ConversationActionItemTaskSession(
+        conversationId: 'conversation-1',
+        createTask: (_, {required completed, required idempotencyKey}) async => 'task-1',
+        updateTask: (_, __) async => true,
+        updateConversationItem: (_, __) async => true,
+      );
+      await session.setCompleted(ActionItem('Send the proposal'), 0, true);
+      await pumpEventQueue();
+      final prefs = await SharedPreferences.getInstance();
+      final index = prefs.getKeys().singleWhere((key) => key.endsWith('.index'));
+      expect(prefs.getStringList(index), hasLength(1));
+      expect(prefs.getString(prefs.getStringList(index)!.single), contains('task-1'));
     });
 
     test('a fresh session derives the same deterministic idempotency key', () async {
