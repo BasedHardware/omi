@@ -804,7 +804,8 @@ class OmiDeviceConnection extends DeviceConnection {
 
       subscription = stream.listen((value) {
         // The ack is one status byte (0 = success); multi-byte data notifies are not the result.
-        if (completer.isCompleted || value.length != 1) return;
+        // Nor is 100: the end of the file just read, sent only after the pendant has deleted it.
+        if (completer.isCompleted || value.length != 1 || value[0] == 100) return;
         timeout?.cancel();
         final result = value[0];
         Logger.debug('OmiDeviceConnection: deleteStorageFile result=$result');

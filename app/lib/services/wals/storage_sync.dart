@@ -476,6 +476,7 @@ class StorageSyncImpl implements StorageSync {
         if (_isCancelled) break;
 
         final wal = wals[i];
+        if (wal.fileNum < 0) continue; // Gone from the device list; see _reindex.
         Logger.debug(
           'StorageSync: Downloading file ${i + 1}/${wals.length} (index=${wal.fileNum}, size=${wal.storageTotalBytes})',
         );
@@ -492,7 +493,7 @@ class StorageSyncImpl implements StorageSync {
         wal.status = WalStatus.synced;
         wal.deviceDownloadFraction = null;
 
-        await _deleteTransferredFile(wal, wals);
+        final deleted = await _deleteTransferredFile(wal, wals);
 
         // The recording is on the phone now, so it leaves the device list. After
         // a delete the firmware re-indexes its files, so wal.fileNum then names
@@ -500,6 +501,9 @@ class StorageSyncImpl implements StorageSync {
         // that timed out here can still finish on the device, so drop it either
         // way; a file the device kept is listed again by the next refresh.
         _wals = _wals.where((w) => !identical(w, wal)).toList();
+        if (!deleted && !_isCancelled && !await _reindex()) {
+          throw Exception('Device file list unavailable; remaining recordings kept on device');
+        }
         listener.onWalUpdated();
       }
     } catch (e) {
@@ -555,6 +559,28 @@ class StorageSyncImpl implements StorageSync {
     return false;
   }
 
+  /// Without a confirmed delete the indexes may have moved: the firmware deletes
+  /// a file it has sent, and lists afresh after a late delete or a restart. A
+  /// read by a stale index fetches, and so deletes, another recording. Lists the
+  /// files again and finds each row by its start and size; a row that cannot be
+  /// placed gets no index and leaves the list until the next refresh.
+  Future<bool> _reindex() async {
+    if (_wals.isEmpty) return true;
+    List<StorageFileInfo> files = [];
+    try {
+      final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(_device!.id);
+      files = await connection?.listStorageFiles() ?? files;
+    } catch (e) {
+      Logger.debug('StorageSync: could not list the files again: $e');
+    }
+    for (final wal in _wals) {
+      final same = files.where((f) => f.timestamp == wal.timerStart && f.sizeBytes == wal.storageTotalBytes);
+      wal.fileNum = same.length == 1 ? same.single.index : -1;
+    }
+    _wals = _wals.where((w) => w.fileNum >= 0).toList();
+    return files.isNotEmpty;
+  }
+
   Future<void> _removeCheckpoint(Wal wal) async {
     try {
       final checkpoint = await StorageDownloadCheckpoint.forWal(wal);
@@ -588,6 +614,8 @@ class StorageSyncImpl implements StorageSync {
         // Its index now belongs to the next file, so it must not stay listed
         // for deleteAllSyncedWals to delete again.
         _wals = _wals.where((w) => !identical(w, wal)).toList();
+      } else {
+        await _reindex();
       }
       progress?.onWalSyncedProgress(1.0, speedKBps: _currentSpeedKBps);
     } catch (e) {
