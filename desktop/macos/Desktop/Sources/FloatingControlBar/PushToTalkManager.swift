@@ -819,14 +819,13 @@ class PushToTalkManager: ObservableObject {
     return true
   }
 
-  /// A key released during the wait, or an automation press, must not open the microphone late.
-  /// It gets the same "Hold longer to record" hint as any press that was too short.
+  /// A key released during the wait, or an automation press, must not begin a turn: that would
+  /// open the microphone late, or end an answer that is playing.
   private func startHoldAfterLimitLifted() {
     if isHoldKeyDown {
       startListening()
-    } else if Self.admitsListeningStart(activeTurnID: currentVoiceTurnID, phase: phase) {
-      _ = voiceTurnCoordinator.begin(intent: .hold)
-      finishTooShortPTTTurnWithHint(reason: "released while the usage limit was read")
+    } else if isIdle {
+      OmiToastCenter.shared.notice("Hold longer to record")
     }
   }
 
