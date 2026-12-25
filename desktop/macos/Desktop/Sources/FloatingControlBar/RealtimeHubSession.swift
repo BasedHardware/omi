@@ -54,6 +54,12 @@ enum HubAuth {
     guard case .ephemeral(_, let model?) = self, !model.isEmpty else { return nil }
     return model.hasPrefix("models/") ? String(model.dropFirst("models/".count)) : model
   }
+  /// The model to connect with. A BYOK key has no mint answer, so its OpenAI name is compiled here;
+  /// `provider.modelID` is the name an older server minted its token for.
+  func modelID(for provider: RealtimeHubProvider) -> String {
+    if case .byokKey = self, provider == .openai { return "gpt-realtime-2.1" }
+    return serverModelID ?? provider.modelID
+  }
 }
 
 enum RealtimeHubBargeInStrategy: Equatable {
@@ -220,8 +226,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
   /// clear which model produced which event.
   private var tag: String { "RealtimeHub[\(provider == .openai ? "openai" : "gemini"):\(modelID)]" }
 
-  /// The server's choice when it named one; the compiled name for a BYOK key or an older server.
-  private var modelID: String { auth.serverModelID ?? provider.modelID }
+  private var modelID: String { auth.modelID(for: provider) }
 
   init(
     provider: RealtimeHubProvider,
@@ -1178,7 +1183,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
   }
 
   /// Whether the provider's input transcription accepts an explicit language hint.
-  /// OpenAI's whisper transcription does; Gemini Live's inputAudioTranscription has no
+  /// OpenAI's gpt-transcribe does; Gemini Live's inputAudioTranscription has no
   /// language field at all (native-audio models pick per utterance — the misdetect bug).
   var supportsInputTranscriptionLanguage: Bool { provider == .openai }
 
@@ -1203,9 +1208,9 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
   }
 
   private func openAISessionPayload() -> [String: Any] {
-    var transcription: [String: Any] = ["model": "whisper-1"]
+    var transcription: [String: Any] = ["model": "gpt-transcribe"]
     if let inputTranscriptionLanguage {
-      transcription["language"] = inputTranscriptionLanguage
+      transcription["languages"] = [inputTranscriptionLanguage]
     }
     return [
       "type": "session.update",

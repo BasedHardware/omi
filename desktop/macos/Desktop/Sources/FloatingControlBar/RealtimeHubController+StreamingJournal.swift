@@ -40,7 +40,7 @@ extension RealtimeHubController {
     let projection = RealtimeStreamingJournalProjection(
       ownerID: ownerID, continuityKey: turnIdempotencyKey,
       admissionSurface: FloatingControlBarManager.shared.mainChatSurfaceReference(),
-      modelsUsed: [sessionAuth?.serverModelID ?? sessionProvider?.modelID].compactMap { $0 },
+      modelsUsed: [sessionProvider.map { sessionAuth?.modelID(for: $0) ?? $0.modelID }].compactMap { $0 },
       screenContext: screenContextByContinuityKey[turnIdempotencyKey],
       evidence: nativeEvidence)
     guard

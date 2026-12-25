@@ -147,6 +147,8 @@ describe('OpenAiHubSession — warm config', () => {
     // No auto-VAD anywhere in the input config.
     expect(JSON.stringify(input)).not.toMatch(/server_vad|semantic_vad|"create_response"/)
     expect(input.format).toEqual({ type: 'audio/pcm', rate: 24000 })
+    // whisper-1 is switched off on 2027-02-26, and an error frame ends the session.
+    expect(input.transcription).toEqual({ model: 'gpt-transcribe' })
     h.getSocket().spec.onMessage(JSON.stringify({ type: 'session.created' }))
     await warm
     expect(h.session.isWarm()).toBe(true)

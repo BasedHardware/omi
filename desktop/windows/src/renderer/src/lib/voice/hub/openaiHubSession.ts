@@ -67,7 +67,7 @@ export class OpenAiHubSession extends BaseHubSession {
 
   protected sessionSetupFrame(): object {
     // Idempotent full session.update (Swift openAISessionPayload). PCM 24k both
-    // ways, `turn_detection: null` so PTT owns turns, whisper-1 input transcription.
+    // ways, `turn_detection: null` so PTT owns turns, gpt-transcribe input transcription.
     return {
       type: 'session.update',
       session: {
@@ -78,7 +78,7 @@ export class OpenAiHubSession extends BaseHubSession {
           input: {
             format: { type: 'audio/pcm', rate: 24000 },
             turn_detection: null,
-            transcription: { model: 'whisper-1' }
+            transcription: { model: 'gpt-transcribe' }
           },
           output: { format: { type: 'audio/pcm', rate: 24000 }, voice: 'marin' }
         },

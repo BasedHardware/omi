@@ -33,14 +33,8 @@ enum RealtimeOmniProvider: String, CaseIterable, Sendable {
     }
   }
 
-  /// Concrete model identifier sent to the provider. `.auto` resolves elsewhere.
-  var modelID: String {
-    switch self {
-    case .auto: return RealtimeOmniProvider.geminiFlashLive.modelID
-    case .geminiFlashLive: return "gemini-3.1-flash-live-preview"
-    case .gptRealtime2: return "gpt-realtime-2"
-    }
-  }
+  /// Gemini's setup frame must name a model. For OpenAI the relay picks it.
+  static let geminiModelID = "gemini-3.1-flash-live-preview"
 
   /// Concrete providers the resolver may choose from for `.auto`.
   static var selectable: [RealtimeOmniProvider] { [.geminiFlashLive, .gptRealtime2] }

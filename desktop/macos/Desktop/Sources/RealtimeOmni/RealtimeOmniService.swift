@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Realtime Omni Service
 //
 // One WebSocket client that talks to either Gemini 3.1 Flash Live or
-// OpenAI gpt-realtime-2 and exposes two capabilities the floating bar needs:
+// OpenAI Realtime and exposes two capabilities the floating bar needs:
 //
 //   • STT  — stream mic PCM in, receive the user's transcript out.
 //   • TTS  — send assistant text in, receive spoken PCM audio out.
@@ -35,7 +35,6 @@ protocol RealtimeOmniServiceDelegate: AnyObject {
 
 final class RealtimeOmniService: NSObject, @unchecked Sendable {
   private let provider: RealtimeOmniProvider  // always concrete (never .auto)
-  private let model: String
   /// omi backend base URL (https) — we connect to its /v1/omni/relay WS, which
   /// holds the provider keys and forwards to OpenAI/Gemini server-side.
   private let relayBaseURL: String
@@ -82,7 +81,6 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
     sttOnly: Bool = true, delegate: RealtimeOmniServiceDelegate
   ) {
     self.provider = provider == .auto ? .geminiFlashLive : provider
-    self.model = self.provider.modelID
     self.relayBaseURL = relayBaseURL
     self.authHeader = authHeader
     self.sttOnly = sttOnly
@@ -229,7 +227,7 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
               "format": ["type": "audio/pcm", "rate": 24000],
               // Manual turn control: PTT decides start/stop.
               "turn_detection": NSNull(),
-              "transcription": ["model": "whisper-1"],
+              "transcription": ["model": "gpt-transcribe"],
             ],
             "output": ["format": ["type": "audio/pcm", "rate": 24000], "voice": "marin"],
           ],
@@ -242,7 +240,7 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
       // Gemini's automatic VAD and bracket the turn with activityStart/End.
       send(json: [
         "setup": [
-          "model": "models/\(model)",
+          "model": "models/\(RealtimeOmniProvider.geminiModelID)",
           "generationConfig": ["responseModalities": ["AUDIO"]],
           "inputAudioTranscription": [:],
           "outputAudioTranscription": [:],
@@ -263,10 +261,8 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
     let wsBase = base.hasSuffix("/") ? String(base.dropLast()) : base
     let providerParam = provider == .gptRealtime2 ? "openai" : "gemini"
     guard var comps = URLComponents(string: "\(wsBase)/v1/omni/relay") else { return nil }
-    comps.queryItems = [
-      URLQueryItem(name: "provider", value: providerParam),
-      URLQueryItem(name: "model", value: model),
-    ]
+    // No model: the relay picks its own, or reads Gemini's from the setup frame.
+    comps.queryItems = [URLQueryItem(name: "provider", value: providerParam)]
     guard let url = comps.url else { return nil }
     var r = URLRequest(url: url)
     r.setValue(authHeader, forHTTPHeaderField: "Authorization")

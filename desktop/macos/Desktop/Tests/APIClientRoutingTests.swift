@@ -554,6 +554,10 @@ final class APIClientRoutingTests: XCTestCase {
     XCTAssertNil(HubAuth.ephemeral("t").serverModelID)
     XCTAssertNil(HubAuth.ephemeral("t", model: "").serverModelID)
     XCTAssertNil(HubAuth.byokKey("k").serverModelID)
+    XCTAssertEqual(HubAuth.ephemeral("t", model: "server-model").modelID(for: .openai), "server-model")
+    XCTAssertEqual(HubAuth.ephemeral("t").modelID(for: .openai), RealtimeHubProvider.openai.modelID)
+    XCTAssertEqual(HubAuth.byokKey("k").modelID(for: .openai), "gpt-realtime-2.1")
+    XCTAssertEqual(HubAuth.byokKey("k").modelID(for: .gemini), RealtimeHubProvider.gemini.modelID)
   }
 
   func testRealtimeMintStructuredFailurePreservesDiagnostics() async throws {
