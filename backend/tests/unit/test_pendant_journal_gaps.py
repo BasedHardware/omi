@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import time
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -15,7 +16,7 @@ from database import raw_live_route_writes, session_audio_purge_jobs as jobs
 from routers import pendant_journal_gaps as api
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_audio_durable_outbox import Bucket
-from utils.batch_pipeline import go_session_audio, pendant_journal_gaps as gaps
+from utils.batch_pipeline import go_session_audio, pendant_journal_gaps as gaps, record_wal_sample
 from utils.other import raw_audio, storage
 
 ROOT = 'a510fb4e-c653-4be0-87b6-a70aca0bd699'
@@ -25,7 +26,7 @@ PACKET = b'\xf8\xff\xfe'
 FRAME = base64.b64encode(PACKET).decode()
 
 
-def anchor(w, ordinal, timestamp):
+def anchor(w, ordinal, timestamp, *, framed=True, source=True):
     path = f'raw-live/owner/cid/0/0/{"a"*32}/{ordinal}/{timestamp}.bin'
     manifest = path.replace('raw-live/', 'audio-outbox/')
     media = dict(bucket=w.bucket.name, path=path, generation='7', sha256='a' * 64)
@@ -36,14 +37,12 @@ def anchor(w, ordinal, timestamp):
         gap_before=False,
         source=dict(capture_root=ROOT, clock_epoch=1, source_frame=ordinal),
     )
-    payload = json.dumps(
-        dict(
-            schema=gaps.SCHEMA,
-            media=media,
-            capture=dict(frame_schema=gaps.FRAME_SCHEMA, sample_rate=16000),
-            frames=[frame],
-        )
-    ).encode()
+    if not source:
+        del frame['source']
+    capture = dict(sample_rate=16000)
+    if framed:
+        capture['frame_schema'] = gaps.FRAME_SCHEMA
+    payload = json.dumps(dict(schema=gaps.SCHEMA, media=media, capture=capture, frames=[frame])).encode()
     blob = w.bucket.blob(manifest)
     blob.upload_from_string(payload, if_generation_match=0)
     receipt = dict(
@@ -166,6 +165,30 @@ def test_neighbours(world, change):
     assert not world.objects()
 
 
+@pytest.mark.parametrize('change, status', [('unframed', 200), ('missing_source', 422), ('unreadable', 409)])
+def test_unframed_listen_neighbour(world, change, status):
+    edge = anchor(world, 8, 3599.94, framed=False, source=change != 'missing_source')
+    world.body['before_receipt'] = dict(**edge, end_ts=3599.96, end_frame=9)
+    if change == 'unreadable':
+        world.bucket.blob(edge['path'].replace('raw-live/', 'audio-outbox/')).data = b'corrupt'
+    assert world.post().status_code == status
+    if status != 200:
+        assert not world.objects() and not world.jobs()
+
+
+def test_gap_proves_canonical_wal_packets(world):
+    receipt = world.post().json()['receipt']
+    media = world.bucket.blob(receipt['path'])
+    manifest = world.bucket.blob(receipt['manifest_path'])
+    manifest.metageneration = 1
+    budget = record_wal_sample.ArtifactReadBudget(time.monotonic() + 10, manifest.size, 1)
+    packets = record_wal_sample._manifest(
+        world.bucket, 'owner', 'cid', media, manifest, budget, strict_s1=True, receipt=receipt
+    )
+    assert [packet.source for packet in packets] == [(ROOT, 1, i) for i in range(10, 13)]
+    assert all(packet.digest == hashlib.sha256(PACKET).hexdigest() for packet in packets)
+
+
 def test_event_and_piece_edges(world):
     event = world.post().json()
     assert set(event) == {'type', 'recording_session_id', 'channel', 'capture_root', 'frames', 'receipt'}
@@ -214,25 +237,57 @@ def test_overlap(world, seconds, status):
     assert gaps.OVERLAPS._value.get() == count + (status == 200)
 
 
-def test_two_phones_retry_after_close_and_recut_across_hour(world, monkeypatch):
+@pytest.mark.parametrize('conflicting', [False, True])
+def test_two_phones_retry_after_close_and_recut_across_hour(world, monkeypatch, conflicting):
     publish = gaps._publish
     replies = []
 
     def racing(*args):
         if not replies:
             replies.append(None)
-            replies[0] = world.post(attempt=1).json()
+            other = world.post(attempt=1, frames=['+AE='] if conflicting else [FRAME] * 3)
+            assert other.status_code == (409 if conflicting else 200)
+            replies[0] = other.json()
         publish(*args)
 
     monkeypatch.setattr(gaps, '_publish', racing)
     result = world.post().json()
-    assert replies == [result] and len(world.objects()) == 2
+    assert replies == [{'detail': 'frame_conflict'} if conflicting else result]
+    assert len(world.objects()) == 2 and not world.jobs()
     assert len([row for row in world.db.rows.values() if '/gap-' in row.get('path', '')]) == 1
     world.db.rows[CID]['status'] = 'completed'
     assert world.post().json() == result
     assert world.post(first_frame=11, frames=[FRAME]).json() == result
-    assert world.post(first_frame=11, frames=['+AE=']).json() == {'status': 'closed'}
+    assert world.post(first_frame=11, frames=['+AE=']).json() == {'detail': 'frame_conflict'}
+    assert world.post(first_frame=13).json() == {'status': 'closed'}
     assert len(world.objects()) == 2
+
+
+@pytest.mark.parametrize('change', ['bytes', 'partial', 'start', 'unindexed', 'source'])
+def test_overlapping_piece_never_writes(world, change):
+    receipt = world.post().json()['receipt']
+    request = dict(first_frame=11, frames=['+AE='])
+    if change == 'partial':
+        request = dict(first_frame=12, frames=[FRAME, FRAME])
+    if change == 'start':
+        # Same deterministic media path, but an edge within the neighbour tolerance has shifted.
+        request = dict(before_receipt={**world.body['before_receipt'], 'end_ts': 3599.9805})
+    if change == 'unindexed':
+        world.bucket.blob(receipt['path']).metadata = {}
+        assert world.post(first_frame=11, frames=[FRAME]).json()['receipt'] == receipt
+    if change == 'source':
+        # The index claims this ordinal, but the pinned table binds a different epoch.
+        request = dict(first_frame=11, frames=[FRAME])
+        blob = world.bucket.blob(receipt['manifest_path'])
+        manifest = json.loads(blob.data)
+        manifest['frames'][1]['source']['clock_epoch'] += 1
+        blob.data = json.dumps(manifest).encode()
+        ref = gaps.route_ref(world.db, 'owner', receipt['path'])
+        world.db.rows[ref.path]['receipt']['manifest_sha256'] = hashlib.sha256(blob.data).hexdigest()
+    before = world.db.rows.copy()
+    response = world.post(**request)
+    assert response.status_code == 409 and response.json()['detail'] == 'frame_conflict'
+    assert world.db.rows == before and len(world.objects()) == 2 and not world.jobs()
 
 
 @pytest.mark.parametrize('reason', ['tombstone', 'closed', 'deleted', 'consent', 'generation', 'lost'])

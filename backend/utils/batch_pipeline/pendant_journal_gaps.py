@@ -5,9 +5,11 @@ import binascii
 import hashlib
 import json
 import logging
+import struct
 import time
 from typing import Annotated
 
+from cryptography.exceptions import InvalidTag
 from fastapi import HTTPException
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import firestore
@@ -21,9 +23,9 @@ from database._client import get_firestore_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.raw_live_routes import route_ref
 from utils import encryption
-from utils.capture.shared_receipts import ID, ROOT, ReceiptQuery, candidates, pack_index
+from utils.capture.shared_receipts import ID, ROOT, pack_index
 from utils.other import storage
-from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_MANIFEST_BYTES, receipt_frames, validate_frames
+from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_MANIFEST_BYTES, io_timeout, receipt_frames, validate_frames
 from utils.other.audio_opus import opus_packet_samples
 from utils.other.audio_outbox import AudioReceipt
 from utils.other.raw_audio import WAL_FORMAT, CapturePack, provenance
@@ -127,6 +129,12 @@ def _pack(body, start):
         frame_schema=FRAME_SCHEMA,
         custody_schema=SCHEMA,
         channel_index=0,
+        source_layout='mono',
+        clock_source='server_projected',
+        gap_domain='server_projected_sample_clock',
+        capture_sha256=_digest(raw),
+        consent_scope='cloud_audio_storage',
+        training_consent_state='unknown',
         consent_state='private_cloud_sync_enabled',
         **pack_index(frames),
     )
@@ -144,6 +152,7 @@ def _published(client, uid, cid, bucket, path):
         row.get('published_for') != cid
         or row.get('conversation_id') != cid
         or row.get('path') != path
+        or not isinstance(receipt, dict)
         or receipt.get('path') != path
         or receipt.get('bucket') != bucket.name
         or receipt.get('conversation_id') != cid
@@ -153,19 +162,37 @@ def _published(client, uid, cid, bucket, path):
     return receipt
 
 
+def _table(bucket, uid, receipt, deadline=None):
+    # Regional Listen always pins a custody manifest, even outside the framed rollout.
+    try:
+        return receipt_frames(bucket, uid, receipt, unframed=True, deadline=deadline)
+    except (
+        NotFound,
+        PreconditionFailed,
+        InvalidTag,
+        struct.error,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+    ) as exc:
+        raise HTTPException(409, 'unverified_receipt') from exc
+
+
 def _bounds(client, uid, body, bucket):
     before, after = body.before_receipt, body.after_receipt
     for edge in (before, after):
         receipt = _published(client, uid, body.conversation_id, bucket, edge.path)
-        if not receipt or receipt['generation'] != edge.generation:
+        if not receipt or receipt.get('generation') != edge.generation:
             raise HTTPException(409, 'unverified_neighbour')
         # The client names the edge. Bind its coordinates to the pinned manifest, including disjoint packs.
-        rows, rate = receipt_frames(bucket, uid, receipt)
+        rows, rate = _table(bucket, uid, receipt)
         ordinal = before.end_frame - 1 if edge is before else after.start_frame
         source = dict(capture_root=body.capture_root, clock_epoch=body.clock_epoch, source_frame=ordinal)
         row = next((r for r in rows if r.get('source') == source), None)
         if (
             not row
+            or not row['samples']
             or abs(
                 (row['start'] + row['samples'] / rate - before.end_ts)
                 if edge is before
@@ -196,42 +223,82 @@ def _event(body, receipt, frames):
     )
 
 
+def _hours(start, end):
+    hour = int(start // 3600)
+    yield hour
+    if hour and start % 3600 < 60:
+        yield hour - 1
+    if end // 3600 > hour or end % 3600 >= 3540 or end % 3600 < 60:
+        yield hour + 1
+
+
+def _overlaps(meta, body):
+    # Only contiguous packs advertise this index. Unindexed Listen packs need a full table read.
+    try:
+        first, count = int(meta['receipt_first']), int(meta['receipt_count'])
+        if (meta['receipt_root'], meta['receipt_epoch']) != (body.capture_root, str(body.clock_epoch)):
+            return False
+    except (KeyError, ValueError, TypeError):
+        return True
+    return first < body.first_frame + len(body.frames) and first + count > body.first_frame
+
+
+def _matches(body, frames, rows):
+    seen = set()
+    for row in rows:
+        source = row.get('source')
+        if not isinstance(source, dict) or (source.get('capture_root'), source.get('clock_epoch')) != (
+            body.capture_root,
+            body.clock_epoch,
+        ):
+            continue
+        ordinal = source.get('source_frame')
+        if type(ordinal) is not int:
+            raise HTTPException(409, 'unverified_receipt')
+        index = ordinal - body.first_frame
+        if not 0 <= index < len(frames):
+            continue
+        expected = frames[index]
+        # Recutting a piece changes floating-point addition order at Unix-epoch precision.
+        if (
+            index in seen
+            or source != expected['source']
+            or row.get('sha256') != expected['sha256']
+            or abs(row['start'] - expected['start']) > 1e-6
+        ):
+            raise HTTPException(409, 'frame_conflict')
+        seen.add(index)
+    if seen and len(seen) != len(frames):
+        raise HTTPException(409, 'frame_conflict')
+    return bool(seen)
+
+
 def _lookup(client, uid, body, bucket, path, start, end, frames):
     cid = body.conversation_id
+    deadline = time.monotonic() + 10
+    prior = None
     receipt = _published(client, uid, cid, bucket, path)
     if receipt:
-        rows, _ = receipt_frames(bucket, uid, receipt)
-        return _event(body, receipt, rows)
-    hour = int(start // 3600)
-    hours = [hour]
-    if hour and start % 3600 < 60:
-        hours.append(hour - 1)
-    if end // 3600 > hour or end % 3600 >= 3540 or end % 3600 < 60:
-        hours.append(hour + 1)
-    deadline = time.monotonic() + 10
-    for h in hours:
-        query = ReceiptQuery(
-            conversation=cid,
-            hour=h,
-            root=body.capture_root,
-            epoch=body.clock_epoch,
-            first=body.first_frame,
-            count=len(frames),
-        )
-        for blob, low, high in candidates(bucket, uid, query, deadline):
-            if low > body.first_frame or high < body.first_frame + len(frames):
+        rows, _ = _table(bucket, uid, receipt, deadline)
+        if not _matches(body, frames, rows):
+            raise HTTPException(409, 'frame_conflict')
+        prior = _event(body, receipt, rows)
+    for hour in _hours(start, end):
+        prefix = f'raw-live/{uid}/{cid}/{hour}/0/'
+        for blob in bucket.list_blobs(prefix=prefix, page_size=512, timeout=io_timeout(deadline), retry=None):
+            if blob.name == path or not _overlaps(blob.metadata or {}, body):
                 continue
             receipt = _published(client, uid, cid, bucket, blob.name)
-            if not receipt or receipt['generation'] != str(blob.generation):
+            if not receipt:
                 continue
-            rows, _ = receipt_frames(bucket, uid, receipt, deadline=deadline)
-            offset = body.first_frame - low
-            subset = rows[offset : offset + len(frames)]
-            if len(subset) == len(frames) and all(
-                a.get('source') == b['source'] and a['sha256'] == b['sha256'] for a, b in zip(subset, frames)
-            ):
-                return _event(body, receipt, rows)
-    return None
+            if receipt.get('generation') != str(blob.generation):
+                raise HTTPException(409, 'unverified_receipt')
+            rows, _ = _table(bucket, uid, receipt, deadline)
+            if _matches(body, frames, rows):
+                prior = _event(body, receipt, rows)
+            elif (blob.metadata or {}).get('receipt_root') == body.capture_root:
+                raise HTTPException(409, 'frame_conflict')
+    return prior
 
 
 def _open(user, cid, tx=None):
@@ -270,10 +337,20 @@ def _put(bucket, uid, path, raw, meta, created):
     return str(generation)
 
 
-def _publish(client, uid, bucket, receipt, privacy, protection):
+def _publish(client, uid, bucket, receipt, privacy, protection, body):
     cid = receipt['conversation_id']
     user = client.collection('users').document(uid)
     ref = route_ref(client, uid, receipt['path'])
+    # Two phones can both see an empty gap before either uploads. Once our own media exists,
+    # a strongly consistent list of this source's gap objects must see any competing writer.
+    # Identical retries share a path. A different cut must wait for publication or orphan cleanup.
+    root = receipt['path'].split('/')[5]
+    start = receipt['start']
+    for hour in _hours(start, start + len(body.frames) * 0.02):
+        prefix = f'raw-live/{uid}/{cid}/{hour}/0/{root}/gap-'
+        for blob in bucket.list_blobs(prefix=prefix, **IO):
+            if blob.name != receipt['path'] and _overlaps(blob.metadata or {}, body):
+                raise HTTPException(409, 'frame_conflict')
 
     @firestore.transactional
     def commit(tx):
@@ -385,12 +462,14 @@ def accept(uid, body):
             samples=len(frames) * 320,
             sample_rate=16000,
         ).to_dict()
-        _publish(client, uid, bucket, receipt, privacy, protection)
+        _publish(client, uid, bucket, receipt, privacy, protection, body)
     except Exception as error:
         # A lost Commit response may already have transferred custody. An unavailable read leaves the job owed.
         prior = _published(client, uid, cid, bucket, path)
         if prior:
-            rows, _ = receipt_frames(bucket, uid, prior)
+            rows, _ = _table(bucket, uid, prior)
+            if not _matches(body, frames, rows):
+                raise HTTPException(409, 'frame_conflict') from error
             session_audio_purge_jobs.retire(obligation)
             return _event(body, prior, rows)
         if isinstance(error, (Closed, BatchPrivacyBlocked, HTTPException)) and _cleanup(created) and len(created) == 2:

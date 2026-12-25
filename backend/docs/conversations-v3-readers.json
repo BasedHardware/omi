@@ -727,6 +727,10 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/batch_pipeline/pendant_journal_gaps.py:collection": {
+    "policy": "storage",
+    "reason": "Audio custody checks the owner's recording state and cloud sync consent before upload and again inside the publish transaction. No conversation content is returned."
+  },
   "backend/utils/batch_pipeline/projection.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."

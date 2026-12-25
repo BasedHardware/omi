@@ -10,6 +10,7 @@ from utils import omi_flags
 from utils.batch_pipeline import pendant_journal_gaps as gaps
 from utils.other import endpoints as auth
 
+PENDANT_JOURNAL_FLAG_KEY = 'pendant_journal'
 router = APIRouter()
 
 
@@ -22,7 +23,7 @@ def journal_gaps(body: gaps.Gap, uid: str = Depends(auth.get_current_user_uid)):
             raise HTTPException(503, 'rate_limit_unavailable') from exc
         if not allowed:
             raise HTTPException(429, 'rate_limited', headers={'Retry-After': str(retry)})
-    flag = omi_flags.resolve('pendant_journal', uid)
+    flag = omi_flags.resolve(PENDANT_JOURNAL_FLAG_KEY, uid)
     if not flag or not flag.enabled:
         raise HTTPException(403, 'disabled')
     try:
