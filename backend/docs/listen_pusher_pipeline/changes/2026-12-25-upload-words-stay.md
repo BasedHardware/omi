@@ -17,22 +17,32 @@
   Stored lines have none: their words are spread evenly. A sentence of 8 words or more that was said again within 10 s
   goes if the phone brought only that one. Another word at the same time is not evidence.
 - The live lines and the upload are two transcripts of one sound, each compared with all of the server's words. Inside
-  one transcript a server word stands for one word only: of two people who say "yes" at once, one stays if the server
-  wrote one. The speaker pass writes one scope on all lines and, past 256 lines, drops the old ones; it marks the
-  uploaded lines (`audio_source`), so beside a marked line the others are live. In recordings without marks, overlapping
-  lines that say the same for 8 words or more, and for over half of what they share with the server, are one sound
-  transcribed twice.
+  one transcript a server word stands for one voice only: of two people who say "yes" at once, one stays if the server
+  wrote one. A sound uploaded twice, or two pieces that overlap, are the exception: a line is a second copy if most of
+  what the server wrote of it is phrases of 5 words or more that an overlapping line already stands for; a line with
+  fewer words in a row goes with the lines around it. On two different clocks both copies can stay.
+- The speaker pass writes one scope on all lines and, past 256 lines, drops the old ones. It marks the uploaded lines
+  (`audio_source`), so beside a marked line the others are live. Not marked: lines of recordings that had the pass
+  before 2026-10-03, a line without a length or outside the recording, and a line whose mark a later join cleared. With
+  no marked line at all, one offset is looked for the live lines and the upload together: past 256 lines one of the two can
+  stay when the phone's clock is 4 s off or more.
 - The phone's clock can run minutes off. At least two phrases of 8 words that both heard, at offsets within 5 s of each
   other, give the offset, up to 180 s (`sync_offset`). Without them there is no correction. A phone-only line can then
   sit over other speech, and a short one goes if about the same words happen to be said there. With them, a long passage
   said twice within 3 minutes can look like an offset: if the server missed one copy and the phone brought only that
   one, it goes, and the words stand once.
-- Deleted speech: a line that overlaps the deleted time goes, as without an upload. So does a likely copy, with at least
-  half of its words, in order, in a stretch of the deleted speech: within 5 s of the deleted time, or up to 180 s off if
-  the phone's clock could not be checked. The deleted speech is what the server wrote there and what the recording still
-  stores there. With an unchecked clock a line of one or two words within 5 s goes whatever it says, and so do many short
-  phone-only phrases near a long deletion. A deleted line can come back if the clock could not be checked and fewer than
-  half of the words are the same. The other lines around a deletion stay.
+- Deleted speech is what the server wrote in the deleted time and what the recording still stores there. A line goes if:
+  - it overlaps the deleted time, on its own clock or on the corrected one;
+  - it is a likely copy: at least half of its words, in order, are in a stretch of the deleted speech, and it is within
+    5 s of the deleted time, or up to 180 s off when nothing proves its clock;
+  - it is a copy almost word for word (5 words or more, four in five the same) up to 180 s off, also with a proven
+    clock, as long as no line next to the deleted time is the copy: the pieces of an upload can have different clocks;
+  - its clock is not proven, it is within 5 s of the deleted time, and no copy was found there. A line of one or two
+    words goes there in any case.
+- The other lines around a deletion stay. With an unproven clock, short phone-only phrases near a deletion go too, many
+  of them near a long one; before this change they all went. A deleted line can come back if it is more than 5 s off and
+  worded differently: fewer than half of the words the same with an unproven clock, or fewer than four in five, or under
+  5 words, when another piece of the upload proved a clock it does not share.
 - The cost is repeats: a line that stays can repeat words of a server line next to it, up to the whole line if the server
   missed one sentence inside it. Two very different wordings of one sentence can both stay. With the phone's clock off, a
   line inside a pause on its own clock stays even if the server heard it at its real time: next to a long pause up to

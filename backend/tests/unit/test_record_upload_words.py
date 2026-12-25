@@ -348,6 +348,52 @@ def test_a_second_speaker_who_often_agrees_is_not_a_second_transcript(stored):
     assert text(land(recording(*stored(*phone)), server)).count('yes') == 10
 
 
+AGAIN = 'final:batch:phone-chunk-2'
+
+
+@pytest.mark.parametrize('stored', [lambda *lines: lines, named], ids=['as uploaded', 'after the speaker pass'])
+@pytest.mark.parametrize(
+    'pieces',
+    [((0, 14, 33, 40), (0, 20, 40)), ((0, 10, 25), (15, 33, 40)), ((0, 14, 33, 40), (0, 20, 40), (0, 9, 27, 40))],
+    ids=['twice', 'overlapping pieces', 'three times'],
+)
+def test_a_sound_uploaded_twice_does_not_stand_beside_the_server_text(stored, pieces):
+    phone = [
+        entry
+        for index, (first, *cuts) in enumerate(pieces)
+        for entry in said(f'{AGAIN}-{index}', *cuts, first=first, late=0.2 * index)
+    ]
+    server = said(SERVER, 20, 40)
+    assert text(land(recording(*stored(*phone)), server)) == text({'transcript_segments': server})
+
+
+def test_a_talk_of_two_uploaded_twice_does_not_stand_beside_the_server_text():
+    # They cut in on each other, so the lines of one copy overlap as well.
+    turns = [
+        (0, 0.7, 'so listen'),
+        (0.8, 4, 'did you call the landlord about the boiler'),
+        (3.8, 5, 'yes I did'),
+        (4.8, 9, 'and what did he say about the money for the repair'),
+        (8.7, 13, 'he will pay half of it if we find the plumber'),
+        (12.8, 13.6, 'okay'),
+        (13.5, 18, 'then I will ask the one who came in the spring'),
+    ]
+    talk = lambda scope, late=0.0: [
+        line(scope, start + late, end + late, words, speaker_id=index % 2)
+        for index, (start, end, words) in enumerate(turns)
+    ]
+    server = talk(SERVER)
+    assert text(land(recording(*talk(PHONE), *talk(AGAIN, 0.2)), server)) == text({'transcript_segments': server})
+
+
+def test_a_second_speaker_who_repeats_a_phrase_at_once_is_not_a_second_upload():
+    # The server wrote the phrase once. Most of the second line is his own.
+    echo = 'we have to sell the house but I do not want to live in another town with the children'
+    phone = [line(PHONE, 0, 3, 'we have to sell the house'), line(PHONE, 1, 8, echo, speaker_id=1)]
+    server = [line(SERVER, 0, 3, 'we have to sell the house'), line(SERVER, 3.4, 8, echo[26:], speaker_id=1)]
+    assert text(land(recording(*phone), server)) == [server[0]['text'], echo, server[1]['text']]
+
+
 def test_short_words_of_a_second_speaker_the_server_did_not_write_stay():
     phone, server = [], []
     for i in range(10):
@@ -638,6 +684,83 @@ def test_a_deleted_line_goes_at_any_phone_clock_when_some_words_differ(heard, ph
     assert not [entry for group in outline.stretches([landed], NOW) for entry in group['lines']]
 
 
+@pytest.mark.parametrize('hole', [False, True])
+@pytest.mark.parametrize('first,second', [(0, 15), (0, 40), (15, 0), (15, 40), (40, 0)])
+def test_a_deleted_line_goes_when_another_piece_of_the_upload_has_its_own_clock(first, second, hole):
+    # The first piece proves its clock. The second one holds the deleted sentence and nothing to tell its clock by.
+    words = 'please do not tell anybody that I want to leave the company in May'
+    both = said(SERVER, 20, 40)
+    phone = [line(PHONE, entry['start'] + first, entry['end'] + first, entry['text']) for entry in both]
+    phone.append(line(AGAIN, 60 + second, 65 + second, words))
+    row = recording(*named(*phone, line(SOCKET, 60, 65, words)), deleted_spans=gone((60, 65)))
+    server = both if hole else [*both, line(SERVER, 60, 65, words)]
+    shown = text(card(land(row, server, *([(0, 42), (150, 300)] if hole else []))))
+    assert words not in shown and {entry['text'] for entry in both} <= set(shown)
+
+
+@pytest.mark.parametrize('late', [2, 3, 5])
+@pytest.mark.parametrize(
+    'heard,phone',
+    [
+        ('The PIN is 4417.', 'the pin is four four one seven'),
+        ('I owe him $2,500', 'I owe him two thousand five hundred dollars'),
+        ("Don't tell Siobhan", 'do not tell Shivon'),
+        ('Она беременна', 'она береминна'),
+    ],
+)
+def test_a_deleted_line_in_quite_other_words_goes_while_its_copy_was_not_found(heard, phone, late):
+    server = [line(SERVER, 10, 12.5, heard), line(SERVER, 40, 42, 'so what is for dinner')]
+    row = recording(*named(line(PHONE, 10 + late, 12.5 + late, phone)), deleted_spans=gone((10, 12.5)))
+    assert text(card(land(row, server))) == ['so what is for dinner']
+
+
+@pytest.mark.parametrize('copied', [True, False])
+def test_words_after_a_deleted_line_stay_once_its_copy_was_found(copied):
+    # Only the phone heard the second line. Its clock is not proven, so without a copy the line could be the copy.
+    phone = [line(PHONE, 103, 105, 'we have to sell the house')] if copied else []
+    phone.append(line(PHONE, 105.5, 107, 'bring some bread'))
+    server = [line(SERVER, 2, 3, 'hello'), line(SERVER, 100, 102, 'we have to sell the house')]
+    landed = land(recording(*phone, deleted_spans=gone((100, 102))), server, (0, 103), (120, 300))
+    assert text(card(landed)) == ['hello', *(['bring some bread'] if copied else [])]
+
+
+def test_a_part_of_a_deleted_line_is_not_its_copy():
+    # The phone wrote the end of the sentence as the server did and the rest in other words. The live line has the end.
+    words = 'please do not tell anybody that I want to leave the company in May'
+    phone = [line(PHONE, 107, 109, 'I will quit this job soon'), line(PHONE, 109, 110, 'in May')]
+    server = [line(SERVER, 2, 3, 'hello'), line(SERVER, 100, 105, words)]
+    row = recording(line(SOCKET, 104, 105, 'in May'), *phone, deleted_spans=gone((100, 105)))
+    landed = land(row, server, (0, 106), (130, 300))
+    assert text(card(landed)) == ['hello']
+
+
+@pytest.mark.parametrize(
+    'deleted,later',
+    [
+        ('we meet at eight on Friday at the office', 'we meet at nine on Monday at the school'),
+        ('I do not know', 'I do not know'),
+    ],
+)
+def test_a_sentence_like_a_deleted_one_stays_when_the_phone_clock_is_known(deleted, later):
+    # The phone did not hear the deleted sentence. What it heard later is too different or too short to be its copy.
+    before, after = said(SERVER, 20, 40), said(SERVER, 20, 40, late=100, words=WORDS[::-1])
+    server = [*before, line(SERVER, 30, 34, deleted), *after]
+    phone = [{**entry, 'speaker_id_scope': PHONE, 'id': f"p{entry['id']}"} for entry in (*before, *after)]
+    phone.append(line(PHONE, 60, 64, later))
+    landed = land(recording(*phone, deleted_spans=gone((29, 35))), server, (0, 50), (80, 300))
+    assert text(card(landed)) == [*(entry['text'] for entry in before), phone[-1]['text'], *(e['text'] for e in after)]
+
+
+@pytest.mark.parametrize('late', [0, 4, 40])
+def test_a_line_joined_from_two_pieces_of_the_upload_is_on_its_clock(late):
+    both = said(SERVER, 10, 20, 30, 40)
+    phone = [line(PHONE, entry['start'] + late, entry['end'] + late, entry['text']) for entry in both]
+    phone[2]['provider_speaker'] = {'id': -1, 'scope': 'ambiguous'}
+    assert text(land(recording(*phone), both)) == text({'transcript_segments': both})
+    landed = land(recording(*phone, deleted_spans=gone((8, 12))), both)
+    assert text(card(landed)) == [both[index]['text'] for index in (0, 1, 3)]
+
+
 def gone(*spans):
     return [
         {'start': T0 + timedelta(seconds=start), 'end': T0 + timedelta(seconds=end), 'conversation_id': 'gone'}
@@ -716,13 +839,25 @@ def test_deleted_time_is_found_on_the_corrected_phone_clock():
     assert text(card(landed)) == [*(entry['text'] for entry in both), 'where is the milk']
 
 
+def test_a_line_deleted_at_its_place_on_the_phone_clock_goes():
+    # The person saw the phone's line before the server's text came, and deleted it at the time it had there.
+    both = said(SERVER, 20, 40)
+    phone = [line(PHONE, entry['start'] + 40, entry['end'] + 40, entry['text']) for entry in both]
+    phone += [line(PHONE, 80, 82, 'where is the milk'), line(PHONE, 90, 92, 'bring some bread')]
+    landed = land(recording(*phone, deleted_spans=gone((80, 82))), both, (0, 57), (120, 300))
+    assert text(landed) == [*(entry['text'] for entry in both), 'bring some bread']
+
+
+@pytest.mark.parametrize(
+    'copy', ['we have to sell the house before the summer', 'we should sell our house before this summer']
+)
 @pytest.mark.parametrize('known', [True, False])
-def test_a_deleted_copy_goes_where_the_phone_clock_is_not_proven(known):
+def test_a_deleted_copy_goes_where_the_phone_clock_is_not_proven(known, copy):
     # The clocks agreed at the start of the recording. That says little about it a quarter of an hour later.
     both, words = said(SERVER, 20, 40), 'we have to sell the house before the summer'
     server = [*both, line(SERVER, 1000, 1004, words)]
     phone = [{**entry, 'speaker_id_scope': PHONE, 'id': f"p{entry['id']}"} for entry in both]
-    phone.append(line(PHONE, 1040, 1044, words))
+    phone.append(line(PHONE, 1040, 1044, copy))
     if not known:
         server[-1].update(start=100, end=104)
         phone[-1].update(start=140, end=144)

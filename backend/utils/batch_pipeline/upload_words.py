@@ -7,7 +7,7 @@ server missed, so a line can be the only copy: it goes only if the server wrote 
 import unicodedata
 from bisect import bisect_left, bisect_right
 from difflib import SequenceMatcher
-from itertools import groupby
+from itertools import groupby, islice, takewhile
 from operator import itemgetter
 
 from utils.conversations.v3 import sync_offset, sync_repeats
@@ -26,9 +26,11 @@ LINE_MISSING = 1 / 2  # Another wording of a longer line: the server lacks up to
 PHRASE_WORDS = 5  # but not so many in a row.
 SKIPPED_WORDS = 3  # The server wrote nothing in place of so many words in a row: it did not hear them,
 LINE_SKIPPED = 1 / 4  # nor when it skipped more than this share of the line.
-DELETED_SAME = 1 / 2  # With the phone's clock unknown, a line with so many words of a deleted sentence can be a copy.
+DELETED_SAME = 1 / 2  # A line near a deleted sentence, or of an unknown clock, with so many of its words can be a copy.
+DELETED_EXACT = 4 / 5  # So can one with so many words anywhere, if no line near the sentence is its copy.
 SHARED_SCOPES = (sync_repeats.BATCH_CONVERSATION_SCOPE, 'conversation:', 'legacy-conversation:')
 UNPAIRED, PAIRED, PASSED = range(3)
+NOWHERE = (float('inf'), float('-inf'))
 Word = tuple[float, str, object]  # When it was said, the word, and which voice said it.
 
 
@@ -70,7 +72,8 @@ def replaced(lines, server, gaps, deleted=(), spoken=(), stored=()) -> list[dict
     result = [line for line in lines if unit & {line.get('id'), line.get('speaker_id_scope')}]
     heard = _heard(server, spoken)
     gaps = list(zip(gaps[::2], gaps[1::2]))
-    gone = lambda start, end, margin=0.0: any(start < e + margin and end > s - margin for s, e in deleted)
+    near = _touching(deleted)
+    gone = lambda start, end: bool(near(start, end))
     unwanted = [
         _heard([line for line in transcript if gone(*_span(line))], spoken)
         for transcript in (server, *_transcripts(stored, ()).values())
@@ -83,15 +86,20 @@ def replaced(lines, server, gaps, deleted=(), spoken=(), stored=()) -> list[dict
         for order, line in enumerate(group):
             late, sure = offset((line['start'] + line['end']) / 2)
             placed.append((line['start'] + late, line['end'] + late, order, line, sure))
-        compared, used = _compared(placed, heard, origin)
+        compared, used = _compared(placed, heard)
+        copied = _copied_stretches(compared, unwanted, near)
         for (start, end, _, line, sure), words, found in compared:
             holes = [(low, high) for low, high in gaps if low < end and high > start]
             silent = sum(min(end, high) - max(start, low) for low, high in holes)
-            # Deleted speech never comes back: a line that can be a copy of it is replaced, as without an upload.
-            near = gone(start, end, sync_offset.AGREE)
-            copy = (near or not sure) and any(_resembles(words, speech) for speech in unwanted)
-            tiny = _size(words) < TINY_LINE_WORDS
-            if gone(start, end) or gone(*_span(line)) or copy or near and tiny and not sure:
+            # A line that can be a copy of deleted speech is replaced, as without an upload.
+            beside, tiny = near(start, end, sync_offset.AGREE), _size(words) < TINY_LINE_WORDS
+            share = DELETED_SAME if beside or not sure else DELETED_EXACT
+            copy = any(
+                share == DELETED_SAME or _size(words) >= PHRASE_WORDS and near(*of) - copied
+                for speech in unwanted
+                if (of := _copied(words, speech, share)) != NOWHERE
+            )
+            if gone(start, end) or gone(*_span(line)) or copy or not sure and (tiny and beside or beside - copied):
                 missed = False
             elif any(low <= a and b <= high for low, high in gaps for a, b in ((start, end), _span(line))):
                 missed = bool(words)  # Nobody else heard it, whatever the server wrote around the gap.
@@ -102,6 +110,38 @@ def replaced(lines, server, gaps, deleted=(), spoken=(), stored=()) -> list[dict
             if not missed:
                 result.append(line)
     return result
+
+
+def _touching(deleted):
+    """The deleted stretches a time touches, as a set."""
+    merged: list = []
+    for start, end in sorted(deleted):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    ends = [end for _, end in merged]
+
+    def near(start, end, margin=0.0):
+        first = bisect_right(ends, start - margin)
+        return {tuple(span) for span in takewhile(lambda span: span[0] < end + margin, islice(merged, first, None))}
+
+    return near
+
+
+def _copied_stretches(compared, unwanted, near) -> set:
+    """The deleted stretches whose copy in this transcript was found next to them: at least half of what was said there.
+    The copy of another one can stand near it in other words, or far off on the clock of another piece of the upload."""
+    said: dict = {}
+    for speech in unwanted:
+        for span, words in groupby(speech, key=lambda word: next(iter(near(word[0], word[0])), None)):
+            said.setdefault(span, []).append(_size(words))
+    found: dict = {}
+    for (start, end, *_), words, _ in compared if said else ():
+        if beside := near(start, end, sync_offset.AGREE):
+            for span in beside & {span for speech in unwanted for span in near(*_copied(words, speech, DELETED_SAME))}:
+                found[span] = found.get(span, 0.0) + _size(words)
+    return {span for span, size in found.items() if size >= DELETED_SAME * max(said[span])}
 
 
 def _transcripts(lines, stored) -> dict[str, list[dict]]:
@@ -116,7 +156,8 @@ def _transcripts(lines, stored) -> dict[str, list[dict]]:
 
 
 def _origin(line) -> str:
-    scope = (line.get('provider_speaker') or {}).get('scope') or line.get('speaker_id_scope') or ''
+    scope = (line.get('provider_speaker') or {}).get('scope') or ''
+    scope = scope if ':' in scope else line.get('speaker_id_scope') or ''
     if (line.get('audio_source') or {}).get('type') == 'sync':
         return 'upload'
     if scope.startswith(SHARED_SCOPES) or ':' not in scope:
@@ -124,9 +165,10 @@ def _origin(line) -> str:
     return 'upload' if scope.startswith(('sync:', sync_repeats.BATCH_SCOPE)) else 'live'
 
 
-def _compared(placed, heard, origin):
+def _compared(placed, heard):
     """Every line with its words and, per word, the index of the server word it is, or None; and all those indexes."""
-    # Lines of one transcript that overlap are two speakers, so each server word stands for one of them only.
+    # Lines of one transcript that overlap are two speakers, so each server word stands for one of them only, or they
+    # are one sound that was uploaded twice.
     strands: list = []
     for entry in sorted(placed, key=lambda entry: (entry[0], -entry[1], entry[2])):
         strand = next((strand for strand in strands if strand[-1][1] <= entry[0] + EDGE_SECONDS), None)
@@ -136,18 +178,37 @@ def _compared(placed, heard, origin):
     for strand in strands:
         words = [_timed(line, start) for start, _, _, line, _ in strand]
         pairs = _paired(words, heard, MATCH_SECONDS)
-        matches = [match for found in pairs for match in found if match is not None]
-        again = _size(heard[match] for match in matches if match in used)
-        # Lines of an unknown origin can be the live ones and the upload's: overlapping ones that say the same for
-        # longer than a phrase are the same sound, transcribed twice.
-        twice = again >= SHORT_LINE_WORDS and again > _size(heard[match] for match in matches) / 2
-        if again and not (twice and origin == 'unknown'):
+        if used.intersection(match for found in pairs for match in found):
+            own = [index for index, copy in enumerate(_again(pairs, heard, used)) if not copy]
             free = [index for index in range(len(heard)) if index not in used]
-            pairs = _paired(words, [heard[index] for index in free], MATCH_SECONDS)
-            pairs = [[None if match is None else free[match] for match in found] for found in pairs]
+            again = _paired([words[index] for index in own], [heard[index] for index in free], MATCH_SECONDS)
+            for index, found in zip(own, again):
+                pairs[index] = [None if match is None else free[match] for match in found]
         used.update(match for found in pairs for match in found if match is not None)
         result.extend(zip(strand, words, pairs))
     return result, used
+
+
+def _again(pairs, heard, used) -> list[bool]:
+    """Which lines are a sound that was uploaded twice: most of what the server wrote of the line is phrases that an
+    overlapping line already stands for. Two people do not say one phrase at once. A line with fewer words in a row goes
+    with the lines around it."""
+    copies: list = []
+    for found in pairs:
+        matches = _size(heard[match] for match in found if match is not None)
+        runs = [
+            _size(heard[match] for match in run)
+            for same, run in groupby(found, key=lambda match: match is not None and match in used)
+            if same
+        ]
+        phrases = sum(run for run in runs if run >= PHRASE_WORDS)
+        copies.append(phrases > matches / 2 or (None if sum(runs) > matches / 2 else False))
+    sure = [copy for copy in copies if copy is not None]
+    result, passed = [], 0
+    for copy in copies:
+        passed += copy is not None
+        result.append(any(sure[max(passed - 1, 0) : passed + 1]) if copy is None else copy)
+    return result
 
 
 def _lacks(words, found, heard, used) -> bool:
@@ -189,21 +250,22 @@ def _span(line) -> tuple[float, float]:
     return line['start'], line['end']
 
 
-def _resembles(words, unwanted) -> bool:
-    """Whether some stretch of the deleted speech, about as long as the line, has enough of its words in order."""
+def _copied(words, unwanted, share) -> tuple[float, float]:
+    """When a stretch of the deleted speech was said that is about as long as the line and has enough of its words, in
+    order; or ``NOWHERE``."""
     if not unwanted or not words:
-        return False
+        return NOWHERE
     line, reach = [word for _, word, _ in words], sync_offset.ANCHOR_REACH
     low = bisect_left(unwanted, words[0][0] - reach, key=itemgetter(0))
-    said = [word for _, word, _ in unwanted[low : bisect_right(unwanted, words[-1][0] + reach, key=itemgetter(0))]]
+    said = unwanted[low : bisect_right(unwanted, words[-1][0] + reach, key=itemgetter(0))]
     known = set(line)
-    for first in (first for first, word in enumerate(said) if word in known):
-        stretch = [word for word in said[first : first + len(line) + 2] if word in known]
-        if len(stretch) >= DELETED_SAME * len(line):
-            blocks = SequenceMatcher(None, line, stretch, autojunk=False).get_matching_blocks()
-            if sum(block.size for block in blocks) >= DELETED_SAME * len(line):
-                return True
-    return False
+    for first in (first for first, (_, word, _) in enumerate(said) if word in known):
+        stretch = [(at, word) for at, word, _ in said[first : first + len(line) + 2] if word in known]
+        if len(stretch) >= share * len(line):
+            blocks = SequenceMatcher(None, line, [word for _, word in stretch], autojunk=False).get_matching_blocks()
+            if sum(block.size for block in blocks) >= share * len(line):
+                return stretch[0][0], stretch[-1][0]
+    return NOWHERE
 
 
 def _cut_off(words, found, holes) -> bool:
