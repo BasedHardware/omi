@@ -29,6 +29,39 @@ final class UnsyncedTaskCreateProjectionTests: XCTestCase {
     XCTAssertEqual(projection.isLocked, false)
   }
 
+  @MainActor
+  func testNextRepeatKeptLocallyCanStillBeSent() throws {
+    let due = Date(timeIntervalSince1970: 1_800_000_000)
+    let finished = ActionItemRecord(
+      backendId: "task-1",
+      backendSynced: true,
+      description: "Water the plants",
+      completed: true,
+      priority: "high",
+      category: "home",
+      recurrenceRule: "weekly"
+    )
+
+    let record = TasksStore.nextOccurrenceRecord(of: finished.toTaskActionItem(), due: due, rule: "weekly")
+    XCTAssertFalse(record.backendSynced)
+    XCTAssertNil(record.backendId)
+    XCTAssertEqual(record.recurrenceParentId, "task-1")
+
+    let projection = try UnsyncedTaskCreateProjection(record: record)
+    XCTAssertEqual(projection.description, "Water the plants")
+    XCTAssertFalse(projection.completed)
+    XCTAssertEqual(projection.dueAt, due)
+    XCTAssertEqual(projection.source, "recurring")
+    XCTAssertEqual(projection.recurrenceRule, "weekly")
+    XCTAssertEqual(projection.recurrenceParentId, "task-1")
+
+    // A later repeat stays in the first task's series.
+    var later = finished
+    later.recurrenceParentId = "series-1"
+    let next = TasksStore.nextOccurrenceRecord(of: later.toTaskActionItem(), due: due, rule: "weekly")
+    XCTAssertEqual(next.recurrenceParentId, "series-1")
+  }
+
   func testProjectionPreservesLatestCreateSupportedFields() throws {
     let dueAt = Date(timeIntervalSince1970: 1_800_000_000)
     let record = ActionItemRecord(
