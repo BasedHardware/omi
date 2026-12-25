@@ -213,22 +213,38 @@ def test_a_pooled_base_with_several_files_goes_as_one(world, bucket):  # noqa: F
     assert bucket.files == {'c.wav'}
 
 
-def test_a_sample_still_being_cut_is_not_published_after_the_delete(world, monkeypatch):  # noqa: F811
+def mark_deleted(world, conversation_id, tapped=True):  # noqa: F811
+    """The deletion marker. Only a delete that a person started says that the voices go too."""
+    marker = {'conversation_id': conversation_id, 'client_session_id': None}
+    path = ('users', UID, 'deleted_conversations', conversation_id)
+    world.store.rows[path] = {**marker, 'erases_voice_samples': True} if tapped else marker
+
+
+@pytest.mark.parametrize('tapped', [True, False])
+def test_a_sample_still_being_cut_is_published_after_the_delete_only_if_nobody_tapped(
+    world, monkeypatch, tapped  # noqa: F811
+):
     def embed(*_args):
-        world.store.rows[('users', UID, 'deleted_conversations', SOURCE)] = {'conversation_id': SOURCE}
+        mark_deleted(world, SOURCE, tapped)
         return world.vector
 
     monkeypatch.setattr(teaching, 'extract_embedding_from_bytes', embed)
     teach()
     person = world.store.rows[world.person_path]
-    assert not person.get('speech_samples') and not person.get('speaker_embedding')
-    assert world.deleted == world.uploads, 'the unpublished audio is removed'
+    if tapped:
+        assert not person.get('speech_samples') and not person.get('speaker_embedding')
+        assert world.deleted == world.uploads, 'the unpublished audio is removed'
+    else:
+        assert person['speech_samples'] == world.uploads and person['speaker_embedding'] and not world.deleted
 
 
 @pytest.fixture
-def delete_row(monkeypatch):
-    """The Firestore writes around the voice step; returns the conversation rows deleted."""
+def delete_row(world, monkeypatch):  # noqa: F811
+    """The Firestore writes around the voice step; returns the conversation rows deleted. A person deletes both."""
     deleted = []
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', world.store)
+    for conversation_id in (SOURCE, 'merged'):
+        mark_deleted(world, conversation_id)
     monkeypatch.setattr(
         merge_conversations.conversations_v3_backfill_runs, 'purge_conversation_priors', lambda *a: None
     )
@@ -249,6 +265,31 @@ def test_a_failed_removal_keeps_the_row_and_the_retry_deletes_both(taught, bucke
     merge_conversations.delete_conversation_with_sync_sources(UID, 'merged', conversation_row=row)
     assert_forgotten(taught, taught.person_path)
     assert delete_row == ['merged'] and not bucket.files
+
+
+@pytest.mark.parametrize('marker', [None, {}, {'erases_voice_samples': False}, {'erases_voice_samples': 'yes'}])
+def test_a_delete_that_no_person_started_keeps_the_voices(taught, bucket, delete_row, marker):
+    path = ('users', UID, 'deleted_conversations', SOURCE)
+    del taught.store.rows[path]
+    if marker is not None:
+        taught.store.rows[path] = {'conversation_id': SOURCE, 'client_session_id': None, **marker}
+    row = taught.store.rows.pop(taught.conversation_path)
+    before = deepcopy(taught.store.rows)
+    merge_conversations.delete_conversation_with_sync_sources(UID, SOURCE, conversation_row=row)
+    assert delete_row == [SOURCE], 'the conversation itself goes'
+    assert taught.store.rows == before and bucket.asked == []
+
+
+def test_an_unreadable_marker_erases_nothing(taught, bucket, delete_row, monkeypatch):
+    before = deepcopy(taught.store.rows)
+    monkeypatch.setattr(
+        merge_conversations.conversation_tombstones, 'db', SimpleNamespace(collection=lambda name: outage())
+    )
+    with pytest.raises(ServiceUnavailable):
+        merge_conversations.delete_conversation_with_sync_sources(UID, SOURCE, conversation_row={})
+    with pytest.raises(ServiceUnavailable):
+        merge_conversations.hide_held_voice_samples(UID, SOURCE)
+    assert taught.store.rows == before and bucket.asked == [] and delete_row == []
 
 
 def test_a_merge_keeps_the_voices(taught, bucket, delete_row):
@@ -316,6 +357,7 @@ def test_deleting_a_merge_of_a_merge_reaches_the_first_conversation(taught, buck
     assert metadata['ancestor_conversation_ids'] == [first['id'], SOURCE, 'b', 'c', 'donor']
 
     del taught.store.rows[taught.conversation_path]
+    mark_deleted(taught, second['id'])
     merge_conversations.delete_conversation_with_sync_sources(UID, second['id'], conversation_row=second)
     assert_forgotten(taught, taught.person_path)
     assert not bucket.files
@@ -463,7 +505,11 @@ def test_under_a_hold_a_pooled_base_is_kept_whole(world, bucket):  # noqa: F811
     ]
 
 
-def test_a_held_delete_hides_the_voices_of_everything_joined_into_the_conversation(taught, bucket, monkeypatch):
+@pytest.mark.parametrize('tapped', [True, False])
+def test_a_held_delete_hides_the_voices_of_everything_joined_into_the_conversation(
+    taught, bucket, delete_row, monkeypatch, tapped
+):
+    mark_deleted(taught, 'merged', tapped)
     joined = add_person(taught, 'person-2', ('joined', 'joined.wav'))
     kept = add_person(taught, 'person-3', ('unrelated', 'unrelated.wav'))
     before = deepcopy(taught.store.rows[kept])
@@ -475,7 +521,11 @@ def test_a_held_delete_hides_the_voices_of_everything_joined_into_the_conversati
     monkeypatch.setattr(
         merge_conversations.conversations_db, 'get_conversation_raw_snapshot', lambda uid, cid, field_paths: row
     )
+    untouched = deepcopy(taught.store.rows)
     merge_conversations.hide_held_voice_samples(UID, 'merged')
+    if not tapped:
+        assert taught.store.rows == untouched and bucket.asked == []
+        return
     for path in (taught.person_path, joined):
         assert_forgotten(taught, path)
         assert len(taught.store.rows[path]['held_voice_samples']) == 1

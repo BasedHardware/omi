@@ -27,6 +27,7 @@ from database.legal_holds import (
 )
 from google.api_core.exceptions import Aborted, AlreadyExists, InvalidArgument
 from testing.import_isolation import stub_modules, AutoMockModule
+from utils.client_device import delete_was_tapped
 from utils.log_sanitizer import sanitize
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,6 +92,9 @@ class Ref:
             raise AlreadyExists('exists')
         self.store.rows[self.path] = data
 
+    def update(self, data):
+        self.store.rows[self.path].update(data)
+
     def delete(self):
         self.store.rows.pop(self.path, None)
 
@@ -141,6 +145,7 @@ def function(path, name, namespace):
         namespace['nullcontext'] = nullcontext
         namespace['ExitStack'] = ExitStack
         namespace.setdefault('accepts_conversation_deletes', lambda: False)
+        namespace.setdefault('delete_was_tapped', delete_was_tapped)
         namespace.setdefault('destructive_operation_gate', lambda *args, **kwargs: nullcontext())
         namespace.setdefault('CONVERSATION_DELETE_GATE_WAIT_SECONDS', 0.0)
         namespace.setdefault('deferred_batch_purges', lambda uid: nullcontext())
@@ -194,6 +199,21 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
     assert not tombstones.is_deleted('other-user', 'c')
+
+
+@pytest.mark.parametrize('with_row', [True, False])
+def test_only_a_delete_that_a_person_started_covers_the_voice_samples_and_a_retry_never_undoes_it(store, with_row):
+    if not with_row:
+        del store.rows['users/u/conversations/c']
+    tombstones.record_deletion('u', 'c')
+    marker = store.rows['users/u/deleted_conversations/c']
+    first = dict(marker)
+    assert not tombstones.erases_voice_samples('u', 'c')
+    tombstones.record_deletion('u', 'c', voice_samples_too=True)
+    tombstones.record_deletion('u', 'c')
+    assert marker == {**first, 'erases_voice_samples': True}
+    assert tombstones.erases_voice_samples('u', 'c') and tombstones.erases_voice_samples('u', 'gone', 'c')
+    assert not tombstones.erases_voice_samples('u', 'gone') and not tombstones.erases_voice_samples('other-user', 'c')
 
 
 def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_intent(store):

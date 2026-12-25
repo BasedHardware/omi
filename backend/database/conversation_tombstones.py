@@ -18,6 +18,8 @@ from database import live_privacy_lease
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
+# Only a delete that a person started writes this. Without it the voice samples taught from the conversation stay.
+ERASES_VOICE_SAMPLES = 'erases_voice_samples'
 
 
 class ConversationDeleteTargetChanged(RuntimeError):
@@ -56,6 +58,12 @@ def is_deleted(uid: str, conversation_id: str) -> bool:
     )
 
 
+def erases_voice_samples(uid: str, *marker_ids: str) -> bool:
+    """Whether one of these markers says so. An unreadable marker raises, so nothing is erased."""
+    markers = db.collection('users').document(uid).collection(COLLECTION)
+    return any((markers.document(i).get().to_dict() or {}).get(ERASES_VOICE_SAMPLES) is True for i in marker_ids)
+
+
 @contextmanager
 def defer_batch_purges(uid: str) -> Iterator[List[str]]:
     """Arm a durable purge obligation instead of running the purge inside ``record_deletion``.
@@ -89,12 +97,13 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     return marker
 
 
-def _tombstone_payload(conversation_id: str, row: dict) -> dict:
+def _tombstone_payload(conversation_id: str, row: dict, voice_samples_too: bool) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         'client_session_id': external.get('from_segments_client_session_id'),
+        **({ERASES_VOICE_SAMPLES: True} if voice_samples_too else {}),
     }
 
 
@@ -107,6 +116,7 @@ def accept_deletion(
     legal_hold_deferred: bool = False,
     arm_erasure: bool = True,
     expected_exists: bool = False,
+    voice_samples_too: bool = False,
 ) -> None:
     """Accept a delete without the account gate: hide it now, owe its erasure durably.
 
@@ -125,6 +135,7 @@ def accept_deletion(
     armed, because the runner's erasure is a cascade the user did not ask for.
     ``expected_exists`` ties a prior route observation to this transaction, so
     a concurrent backfill undo cannot turn a stale delete into a successful no-op.
+    ``voice_samples_too``: a person started this delete (``ERASES_VOICE_SAMPLES``). A later delete can add it.
     """
     from database._client import get_firestore_client
     from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
@@ -172,18 +183,21 @@ def accept_deletion(
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
         if not tombstone_exists:
-            payload = _tombstone_payload(conversation_id, row)
+            payload = _tombstone_payload(conversation_id, row, voice_samples_too)
             if legal_hold_deferred:
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
             transaction.create(tombstone_ref, payload)
-        elif legal_hold_deferred:
-            # A held retry (or a cascade after a held non-cascade delete) must stay
-            # visible to release follow-up, and armed erasure is never un-armed.
+        else:
             existing = tombstone.to_dict() or {}
-            armed = existing.get('erasure_armed') is True or arm_erasure or prior_owed
-            if existing.get('legal_hold_deferred') is not True or existing.get('erasure_armed') is not armed:
-                transaction.update(tombstone_ref, {'legal_hold_deferred': True, 'erasure_armed': armed})
+            added: dict[str, bool] = {ERASES_VOICE_SAMPLES: True} if voice_samples_too else {}
+            if legal_hold_deferred:
+                # A held retry (or a cascade after a held non-cascade delete) must stay
+                # visible to release follow-up, and armed erasure is never un-armed.
+                armed = existing.get('erasure_armed') is True or arm_erasure or prior_owed
+                added.update(legal_hold_deferred=True, erasure_armed=armed)
+            if any(existing.get(field) is not value for field, value in added.items()):
+                transaction.update(tombstone_ref, added)
         if row_snapshot.exists:
             updates: dict[str, str | bool] = {} if row.get('deleted') else {'deleted': True}
             if row.get('status') == 'processing' and parked_terminal_status_enabled():
@@ -320,7 +334,10 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 
 @cache_writer('tombstone_negative_cache')
-def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+def record_deletion(
+    uid: str, conversation_id: str, *, expected_exists: bool = False, voice_samples_too: bool = False
+) -> None:
+    """Write the marker, or keep the one that is there. ``voice_samples_too`` as in ``accept_deletion``."""
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
@@ -356,7 +373,9 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 if not snapshot.exists and not fields.get('post_window'):
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, voice_samples_too))
+            elif voice_samples_too:
+                transaction.update(tombstone_ref, {ERASES_VOICE_SAMPLES: True})
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row)
             for reference, fields in obligations:
@@ -368,7 +387,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
         row = _in_transaction(db, body)
     else:
         row = conversation_ref.get().to_dict() or {}
-        tombstone_payload = _tombstone_payload(conversation_id, row)
+        tombstone_payload = _tombstone_payload(conversation_id, row, voice_samples_too)
         if row.get(GO_SESSION_BINDING):
             try:
                 batch = db.batch()
@@ -378,6 +397,8 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             except AlreadyExists:
                 # A retried delete preserves the original tombstone.
                 batch = db.batch()
+                if voice_samples_too:
+                    batch.update(tombstone_ref, {ERASES_VOICE_SAMPLES: True})
                 arm(batch, db, uid, conversation_id, row)
                 batch.commit()
         else:
@@ -385,7 +406,8 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 tombstone_ref.create(tombstone_payload)
             except AlreadyExists:
                 # Preserve the binding on retries after hard cleanup.
-                pass
+                if voice_samples_too:
+                    tombstone_ref.update({ERASES_VOICE_SAMPLES: True})
     if deferred is not None and conversation_id not in deferred[1]:
         deferred[1].append(conversation_id)
     # Staged chunks are siblings, including when no conversation was ever created.

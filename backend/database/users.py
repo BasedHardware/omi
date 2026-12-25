@@ -44,6 +44,7 @@ from database.account_deletion_marker import (
 import database.account_deletion_grace as account_deletion_grace_db
 from database import go_paid_release, guarded_scan, stripe_checkout
 from utils.observability.fallback import record_fallback
+from database.conversation_tombstones import ERASES_VOICE_SAMPLES
 from database.batch_account_authority import (
     account_authority_writer_enabled,
     merge_account_authority,
@@ -1446,8 +1447,10 @@ def _replace_speech_profile_transaction(
     user_doc = (user_ref.get(transaction=transaction).to_dict() or {}) if user_ref is not None else {}
     if user_ref is not None and not user_doc.get('save_other_voice_profiles', True):
         return None
-    if source and user_ref.collection('deleted_conversations').document(source[1]).get(transaction=transaction).exists:
-        return None  # Deleted while its sample was being cut.
+    if source:
+        marker = user_ref.collection('deleted_conversations').document(source[1]).get(transaction=transaction)
+        if (marker.to_dict() or {}).get(ERASES_VOICE_SAMPLES) is True:
+            return None  # Deleted while its sample was being cut.
     if enrollment_privacy_version is not None and (
         not source
         or not auto_enroll_db.authorize_audio(

@@ -119,6 +119,10 @@ class _FakeDocumentReference(StrictFirestoreDocument):
         self.data = data
         self.exists = True
 
+    def update(self, data: dict) -> None:
+        assert self.exists
+        self.data = {**self.data, **data}
+
 
 class _FakeCollectionReference:
     def __init__(self, path: str, store: "_FakeFirestore"):

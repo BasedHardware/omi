@@ -545,6 +545,7 @@ def test_survivor_purge_counts_once_after_the_delete(recorded, monkeypatch):
     purged = []
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
     monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', lambda uid, cid: row)
     # Donor tombstone writes bind to their own module-level client; keep the
     # purge hermetic and assert the intent was recorded before the donor purge.
@@ -552,7 +553,7 @@ def test_survivor_purge_counts_once_after_the_delete(recorded, monkeypatch):
     monkeypatch.setattr(
         merge_conversations.conversation_tombstones,
         'record_deletion',
-        lambda uid, cid: tombstones.append(cid),
+        lambda uid, cid, voice_samples_too: tombstones.append(cid),
     )
     monkeypatch.setattr(
         merge_conversations, '_delete_conversation_and_related_data', lambda uid, cid, **kw: purged.append(cid)
@@ -568,6 +569,7 @@ def test_failed_survivor_delete_is_not_counted(recorded, monkeypatch):
     row = {'smart_merge': {'role': 'survivor', 'last_merged_at': datetime.now(timezone.utc)}}
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
     monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', lambda uid, cid: row)
 
     def fail(uid, cid):
@@ -582,6 +584,7 @@ def test_failed_survivor_delete_is_not_counted(recorded, monkeypatch):
 def test_plain_conversation_delete_is_not_counted(recorded, monkeypatch):
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
     monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', lambda uid, cid: {'id': 'c'})
     monkeypatch.setattr(merge_conversations.conversations_db, 'delete_conversation', lambda uid, cid: None)
     merge_conversations.delete_conversation_with_sync_sources(UID, 'c')

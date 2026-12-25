@@ -89,6 +89,15 @@ def resolve_client_device(
     )
 
 
+# In these apps only a person's tap deletes a conversation. No other client is known to be so.
+_DELETES_BY_TAP_ONLY = frozenset({"ios", "android", "macos", "web"})
+
+
+def delete_was_tapped(request: Optional[Request]) -> bool:
+    """Whether a person asked for this conversation delete. A client that does not say what it is counts as no."""
+    return request is not None and resolve_client_device_from_request(request).platform in _DELETES_BY_TAP_ONLY
+
+
 def resolve_client_device_from_request(request: Request) -> ClientDeviceContext:
     headers = request.headers
     return resolve_client_device(

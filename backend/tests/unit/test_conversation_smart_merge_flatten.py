@@ -1269,6 +1269,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
     monkeypatch.setattr(
         merge_conversations, 'delete_voice_samples_taught_from', lambda _uid, ids, **_k: calls['voice'].extend(ids)
     )
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     # Merge-source tombstone writes go through their own module-level client;
     # bind it to the same fake store or the write hits real Firestore.
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)

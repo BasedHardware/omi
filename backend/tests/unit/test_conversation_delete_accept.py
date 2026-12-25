@@ -254,6 +254,57 @@ def _accept_behind_peer(cascade, conversation_id='c1'):
         return client.delete(f'/v1/conversations/{conversation_id}?cascade=true')
 
 
+def _delete_from(cascade, platform, query='?cascade=true'):
+    headers = {} if platform is None else {'X-App-Platform': platform}
+    with TestClient(cascade.app) as client:
+        assert client.delete(f'/v1/conversations/c1{query}', headers=headers).status_code == 204
+
+
+@pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
+@pytest.mark.parametrize(
+    'platform, query, voices_too',
+    [
+        *((platform, '?cascade=true', True) for platform in ('ios', 'android', 'macos', 'web')),
+        *((platform, '?cascade=true', False) for platform in ('windows', 'linux', '', None)),
+        *((platform, '', False) for platform in ('ios', 'windows', None)),
+    ],
+)
+def test_only_a_delete_that_a_person_tapped_says_the_voice_samples_go(
+    plane, cascade, road, platform, query, voices_too
+):
+    if road == 'accepted':
+        plane.docs[GATE_PATH] = _gate_doc()
+        if not query:
+            pytest.skip('only a cascade delete is accepted behind another delete')
+    if road == 'held':
+        _hold(plane)
+    _delete_from(cascade, platform, query)
+    assert _tombstone(plane, 'c1').get('erases_voice_samples') is (True if voices_too else None)
+
+
+def test_a_later_tap_adds_the_voice_samples_and_nothing_takes_them_back(plane, cascade):
+    plane.docs[GATE_PATH] = _gate_doc()
+    _delete_from(cascade, 'windows')
+    first = dict(_tombstone(plane, 'c1'))
+    assert 'erases_voice_samples' not in first
+    _delete_from(cascade, 'ios')
+    _delete_from(cascade, 'windows')
+    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+
+    plane.docs.pop(GATE_PATH)
+    _drain_erasures(plane, cascade)
+    assert cascade.erased == ['c1'] and _tombstone(plane, 'c1')['erases_voice_samples'] is True
+
+
+def test_a_later_tap_that_erases_at_once_adds_the_voice_samples_too(plane, cascade):
+    plane.docs[GATE_PATH] = _gate_doc()
+    _delete_from(cascade, 'windows')
+    first = dict(_tombstone(plane, 'c1'))
+    plane.docs.pop(GATE_PATH)
+    _delete_from(cascade, 'ios')
+    assert cascade.erased == ['c1'] and _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+
+
 def test_busy_peer_gate_accepts_without_waiting_and_erases_nothing(plane, cascade):
     plane.docs[GATE_PATH] = _gate_doc()  # another delete of this account holds the gate
     began = time.monotonic()

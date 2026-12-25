@@ -40,6 +40,7 @@ class Store:
         self.rows = {}
         self.jobs = []
         self.tombstones = set()
+        self.tapped = True  # A person started the delete that wrote the markers.
         self.unavailable = None
         self.after_admit = lambda conversation_id: None
         self.on_read = lambda: None
@@ -74,8 +75,11 @@ class Store:
         if HOLD_ERRORS[self.hold]:
             raise HOLD_ERRORS[self.hold]
 
-    def hide(self, _uid, conversation_id, *, legal_hold_deferred, arm_erasure):
-        assert legal_hold_deferred and not arm_erasure
+    def erases_voice_samples(self, _uid, *marker_ids):
+        return self.tapped and any(marker_id in self.tombstones for marker_id in marker_ids)
+
+    def hide(self, _uid, conversation_id, *, legal_hold_deferred, arm_erasure, voice_samples_too):
+        assert legal_hold_deferred and not arm_erasure and voice_samples_too is self.tapped
         self.rows[conversation_id]['deleted'] = True
 
     def request_finalization(self, _uid, conversation_id, **kwargs):
@@ -115,6 +119,7 @@ def store(monkeypatch):
     monkeypatch.setattr(conversations_db, 'delete_conversation', store.delete)
     monkeypatch.setattr(conversation_tombstones, 'accept_deletion', store.hide)
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', store.is_deleted)
+    monkeypatch.setattr(conversation_tombstones, 'erases_voice_samples', store.erases_voice_samples)
     monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', store.check_hold)
     store.voices_hidden = []
     monkeypatch.setattr(
@@ -280,7 +285,8 @@ def _row_after(store, hold):
     """What a delete leaves: nothing without a hold, a hidden row under one, the untouched row if unreadable."""
     rows = [bool(row.get('deleted')) for row in store.rows.values()]
     assert rows == {'none': [], 'active': [True], 'unreadable': [False]}[hold]
-    assert store.voices_hidden == ([([row_id], True) for row_id in store.rows] if hold == 'active' else [])
+    hidden = hold == 'active' and store.tapped
+    assert store.voices_hidden == ([([row_id], True) for row_id in store.rows] if hidden else [])
 
 
 @pytest.mark.asyncio
@@ -338,6 +344,14 @@ def test_a_held_upload_that_cannot_hide_its_voices_is_not_accepted_and_the_retry
         with pytest.raises(HTTPException) as refused:
             deleted_upload.remove_deleted_upload_or_retry('uid1', 'c1')
     assert refused.value.status_code == 503 and 'deleted' not in store.rows['c1']
+    deleted_upload.remove_deleted_upload_or_retry('uid1', 'c1')
+    _row_after(store, 'active')
+
+
+def test_a_held_upload_whose_delete_no_person_started_keeps_its_voices(store):
+    store.hold, store.tapped = 'active', False
+    store.tombstones.add('session-1')
+    store.rows['c1'] = {'id': 'c1', 'external_data': {'from_segments_client_session_id': 'session-1'}}
     deleted_upload.remove_deleted_upload_or_retry('uid1', 'c1')
     _row_after(store, 'active')
 

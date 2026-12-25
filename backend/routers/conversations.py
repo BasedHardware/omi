@@ -51,6 +51,7 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
+from utils.client_device import delete_was_tapped
 from utils.conversations import end_checkpoint
 from utils.conversations import speaker_budget
 from config import historical_tier
@@ -2515,6 +2516,7 @@ def _accept_held_conversation_delete(
         legal_hold_deferred=True,
         arm_erasure=cascade,
         expected_exists=expected_exists,
+        voice_samples_too=cascade and delete_was_tapped(http_request),
     )
     from utils.conversations.merge_conversations import hide_held_voice_samples
 
@@ -2535,7 +2537,9 @@ def _accept_conversation_delete(
     uid: str, conversation_id: str, http_request: Request, *, expected_exists: bool = False
 ) -> Response:
     # Hide + tombstone + owe the cascade in one commit; the obligation runner erases it.
-    conversation_tombstones.accept_deletion(uid, conversation_id, expected_exists=expected_exists)
+    conversation_tombstones.accept_deletion(
+        uid, conversation_id, expected_exists=expected_exists, voice_samples_too=delete_was_tapped(http_request)
+    )
     # Mode change, not a failure: the user's delete is done; derived-data erasure is deferred.
     record_fallback(
         component='other',
@@ -2649,7 +2653,9 @@ def _delete_conversation_under_gate(
 
     if cascade:
         # Commit intent before retraction or cleanup; failures must never undo this guard.
-        conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+        conversation_tombstones.record_deletion(
+            uid, conversation_id, expected_exists=expected_exists, voice_samples_too=delete_was_tapped(http_request)
+        )
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
 

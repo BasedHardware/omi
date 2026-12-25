@@ -1150,6 +1150,8 @@ def _merged_by_hand(row: Dict) -> Dict[str, List[str]]:
 
 def hide_held_voice_samples(uid: str, conversation_id: str) -> None:
     """A delete accepted under a legal hold hides the voices taught from the conversation and erases nothing."""
+    if not conversation_tombstones.erases_voice_samples(uid, conversation_id):
+        return
     row = (
         conversations_db.get_conversation_raw_snapshot(
             uid, conversation_id, field_paths=['sync_merged_from', 'external_data']
@@ -1189,20 +1191,22 @@ def delete_conversation_with_sync_sources(
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
     _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])
+    # A merge keeps the words, so it keeps the voices taught from them.
+    voice_samples_too = not merged_into and conversation_tombstones.erases_voice_samples(uid, conversation_id)
     for source_id in row.get('sync_merged_from', []):
         if source_id != conversation_id:
             # Erasure must invalidate the donor's custody fence before any
             # prefix is removed. Leave the cascade retryable on write failure.
             # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
             if not (merged_into and _go_bound(uid, source_id)):
-                conversation_tombstones.record_deletion(uid, source_id)
+                conversation_tombstones.record_deletion(uid, source_id, voice_samples_too=voice_samples_too)
             _delete_conversation_and_related_data(
                 uid,
                 source_id,
                 purge_sync_sources=False,
                 merged_into=merged_into,
             )
-    if not merged_into:  # a merge keeps the words, so it keeps the voices taught from them
+    if voice_samples_too:
         joined_ids = row.get('sync_merged_from') or []
         delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], **_merged_by_hand(row))
     _delete_document(uid, conversation_id, merged_into, merge_claim)
