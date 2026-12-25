@@ -26,6 +26,7 @@ from starlette.websockets import WebSocketDisconnect
 # ``Conversation`` class.
 import utils.stt.live_failure  # noqa: F401  (import-order dependency)
 import utils.stt.allowance_session  # noqa: F401 - load real ledger before legacy google package stubs
+import utils.conversations.v3.word_floor  # noqa: F401 - real counter for pre_recorded, before utils.conversations is stubbed
 import utils.stt.allowance_watch  # noqa: F401 - retain metric owners across per-case module restoration
 import utils.stt_cap_dispatch  # noqa: F401 - retain metric owners across per-case module restoration
 
