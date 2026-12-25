@@ -348,6 +348,7 @@ class TestGoalsToCSV(unittest.TestCase):
         )
         self.assertEqual([row["id"] for row in qualitative_rows], ["g-qual"])
 
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits only")
     def test_umask_is_honoured(self):
         src = self.tmp / "umask.json"
         dest = self.tmp / "umask.csv"

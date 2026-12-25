@@ -96,6 +96,8 @@ goal_03,Mindfulness Meditation,boolean,active,0.0,1.0,,0.0,true,2026-10-01T06:00
 goal_04,Deep Focus Rating,scale,active,7.0,10.0,/10,70.0,true,2026-10-01T12:00:00Z,2026-10-02T10:00:00Z
 ```
 
+Goals which should go down (for example from 120 to 50) are shown as completed.
+
 ---
 
 ## Formula Injection Defense
