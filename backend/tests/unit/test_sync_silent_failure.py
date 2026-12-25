@@ -1594,6 +1594,8 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['utils.stt.vad'].VADProcessingError = type('VADProcessingError', (RuntimeError,), {})
         fakes['utils.stt.vad'].linear16_pcm_is_silent = MagicMock(return_value=False)
         fakes['utils.stt.vad'].vad_is_empty_strict = MagicMock(return_value=False)
+        fakes['utils.stt.vad'].linear16_speech_seconds = MagicMock(return_value=1.0)
+        fakes['utils.stt.vad'].strict_speech_seconds = MagicMock(return_value=1.0)
 
         # Usage tracker stub
         fakes['utils.llm.usage_tracker'].track_usage = MagicMock()
