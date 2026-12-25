@@ -26,7 +26,8 @@ SLACK_SECONDS = 0.1  # As in validate_record_tail.
 PHONE_CLOCK_SECONDS = 1.0  # A phone file starts on a whole second, up to one second off its audio.
 # Go recognized these or found nothing to recognize. A state this build does not know is not one of them.
 SETTLED = frozenset({'text', 'silence', 'no_words'})
-UNSETTLED = ('working', 'failed', 'unknown')
+# In this order one of them names the wait. speech_no_text: speech was measured, and no words came back.
+UNSETTLED = ('working', 'failed', 'unknown', 'speech_no_text')
 
 ATTEMPTS = Counter(
     'omi_batch_record_go_tail_attempts_total',

@@ -130,11 +130,17 @@ async def test_a_tail_without_words_is_handled_and_counted_apart(workerd, monkey
     assert seconds == {'text': 30, state: 20}
 
 
-@pytest.mark.parametrize('state', ['working', 'failed', 'unknown', 'a state from a newer workerd'])
+@pytest.mark.parametrize('state', ['working', 'failed', 'unknown', 'speech_no_text', 'a state from a newer workerd'])
 async def test_one_unsettled_piece_keeps_the_record_waiting(workerd, outcomes, state):
     workerd.held[1] = piece('b', HELD + 30, FINISH, state)
     assert not await settled(workerd)
     assert outcomes == [state if state in go_tail.UNSETTLED else 'unknown'] * 2
+
+
+async def test_speech_without_words_is_counted_only_when_nothing_else_holds_the_record(workerd, outcomes):
+    workerd.held = [piece('a', HELD, HELD + 30, 'speech_no_text'), piece('b', HELD + 30, FINISH, 'working')]
+    assert not await settled(workerd)
+    assert outcomes == ['working'] * 2
 
 
 @pytest.mark.parametrize(

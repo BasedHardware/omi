@@ -10,7 +10,7 @@ once per attempt, and admits its own audio without it only when all of this hold
 
 - the pieces cover the whole time from Python's last sample to `finished_at`, give or take the one second to which
   a phone file is timed;
-- every piece is `text`, `silence` or `no_words`;
+- every piece is `text`, `silence` or `no_words`. `speech_no_text` waits: Go measured speech and got no words;
 - no piece holds audio that Python holds too. Python would recognize and bill it again, and its projection would
   replace Go's lines there;
 - the pieces have been the same for two hours, and two hours have passed since `finished_at` and since the last
@@ -24,6 +24,6 @@ Go's words for the end are already in the conversation, and the record's project
 own units.
 
 `omi_batch_record_go_tail_attempts_total{outcome}` counts attempts: `handled`, or why the record waits: `recent`
-(two hours not over), `working`, `failed`, `unknown`, `hole`, `overlap`, `too_many`, `gone`, `short`,
+(two hours not over), `working`, `failed`, `unknown`, `speech_no_text`, `hole`, `overlap`, `too_many`, `gone`, `short`,
 `unavailable`. `omi_batch_record_go_tail_seconds_total{state}` counts the seconds left to Go. `silence` and
 `no_words` are audio that got no text.
