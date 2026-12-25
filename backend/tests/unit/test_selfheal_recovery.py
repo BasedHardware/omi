@@ -482,7 +482,7 @@ def test_recovery_minimum_structure_raises_before_persist_or_fanout(capsys, monk
     from unittest.mock import MagicMock, patch
 
     from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
-    from tests.unit.test_process_conversation_duplicate_capture import BACKEND_DIR, _STUBBED
+    from tests.support.loaded_process_conversation import BACKEND_DIR, STUBBED
     from models.conversation import Conversation
     from models.conversation_enums import ConversationSource, ConversationStatus
     from models.structured import Structured
@@ -492,7 +492,7 @@ def test_recovery_minimum_structure_raises_before_persist_or_fanout(capsys, monk
     monkeypatch.setenv('LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED', 'true')
 
     fakes: dict = {}
-    for name in _STUBBED:
+    for name in STUBBED:
         module = AutoMockModule(name)
         if name == 'langchain_core' or name.startswith('langchain_core.'):
             module.__path__ = []

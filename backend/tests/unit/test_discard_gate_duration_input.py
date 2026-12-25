@@ -16,11 +16,8 @@ stub-fed leaks into other test modules.
 """
 
 import os
-import sys
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from types import ModuleType
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -36,84 +33,12 @@ import pytest
 import jsonschema  # noqa: F401
 import pydantic.root_model  # noqa: F401
 
-from testing.import_isolation import AutoMockModule, load_module_fresh, package_submodule_stubs, stub_modules
+from tests.support.loaded_process_conversation import loaded_process_conversation
 
 os.environ.setdefault(
     'ENCRYPTION_SECRET',
     'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFgX7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv',
 )
-
-BACKEND_DIR = Path(__file__).resolve().parents[2]
-
-
-_STUBBED = [
-    'anthropic',
-    'av',
-    'database._client',
-    'database.firestore_read_metrics',
-    'database.cache',
-    'database.redis_db',
-    'database.conversations',
-    'database.memories',
-    'database.short_term_memories',
-    'database.action_items',
-    'database.folders',
-    'database.users',
-    'database.user_usage',
-    'database.vector_db',
-    'database.chat',
-    'database.apps',
-    'database.goals',
-    'database.notifications',
-    'database.trends',
-    'database.calendar_meetings',
-    'database.screen_activity',
-    'database.auth',
-    'deepgram',
-    'firebase_admin',
-    'firebase_admin.messaging',
-    'firebase_admin.auth',
-    'google.cloud.firestore',
-    'google.cloud.firestore_v1',
-    # Real code imports Or from this submodule; a plain stub parent cannot serve submodules.
-    'google.cloud.firestore_v1.base_query',
-    'langchain_core',
-    'langchain_core.output_parsers',
-    'langchain_core.callbacks',
-    'langchain_core.language_models',
-    'langchain_core.prompts',
-    'langchain_core.runnables',
-    'langchain_core.tools',
-    'langchain_openai',
-    'openai',
-    'pinecone',
-    'pytz',
-    'tiktoken',
-    'typesense',
-    'modal',
-    'utils.cloud_tasks',
-    'utils.other.storage',
-    'utils.webhooks',
-    'utils.task_sync',
-    'utils.analytics',
-    'utils.llm.memories',
-    'utils.llm.conversation_processing',
-    'utils.llm.external_integrations',
-    'utils.llm.trends',
-    'utils.llm.goals',
-    'utils.llm.chat',
-    'utils.llm.clients',
-    'utils.llm.usage_tracker',
-    'utils.conversations.factory',
-    'utils.conversations.subjects',
-    'utils.conversations.transcript_chunks',
-    'utils.conversations.calendar_linking',
-    'utils.notifications',
-    'utils.apps',
-    'utils.executors',
-    'utils.subscription',
-    'utils.task_intelligence.workstream_association',
-]
 
 
 # Astra's Cost, 2026-09-07: started_at 23:32:33, finished_at 00:15:18, 8s of speech.
@@ -128,43 +53,9 @@ pc = None
 @pytest.fixture(scope='module', autouse=True)
 def _loaded_process_conversation():
     global pc
-    fakes: dict[str, ModuleType | None] = {}
-    for name in _STUBBED:
-        module = AutoMockModule(name)
-        if name == 'langchain_core' or name.startswith('langchain_core.'):
-            module.__path__ = []  # type: ignore[attr-defined]
-        fakes[name] = module
-
-    import hashlib
-    import uuid as uuid_mod
-
-    def _document_id_from_seed(seed: str) -> str:
-        return str(uuid_mod.UUID(hashlib.sha256(seed.encode()).hexdigest()[:32]))
-
-    fakes['database._client'].document_id_from_seed = _document_id_from_seed  # type: ignore[attr-defined]
-
-    # `utils.metrics` and `utils.observability.*` register Prometheus collectors at
-    # import. Fresh-loading and then evicting them leaves the process-wide
-    # CollectorRegistry populated, so the NEXT fixture in this pytest process that
-    # fresh-loads `process_conversation` dies on a duplicated timeseries. Stub them
-    # here for the same reason `test_process_conversation_free_tier_branch` does.
-    fakes['utils.metrics'] = AutoMockModule('utils.metrics')
-    for name, module in package_submodule_stubs('utils.observability').items():
-        fakes[name] = module
-    # summary_delivery constructs a real Prometheus histogram at import time.
-    fakes['utils.observability.batch_rollout'].CLOSED_BUCKETS = (30, 60)  # type: ignore[attr-defined]
-
-    with stub_modules(fakes):
-        module = load_module_fresh(
-            'utils.conversations.process_conversation',
-            str(BACKEND_DIR / 'utils' / 'conversations' / 'process_conversation.py'),
-        )
-        pc = module
-        try:
-            yield module
-        finally:
-            pc = None
-            sys.modules.pop('utils.conversations.process_conversation', None)
+    with loaded_process_conversation(stub_metrics=True) as pc:
+        yield pc
+    pc = None
 
 
 def _conversation(segments, photos=()):
