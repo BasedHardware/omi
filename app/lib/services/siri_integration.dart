@@ -25,6 +25,7 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/gen/siri_pigeon.g.dart';
+import 'package:omi/ui/format/speaker_names.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' as siri_events;
@@ -784,6 +785,7 @@ class SiriIntegration extends SiriEventsApi {
 
   List<SiriConversation> _conversationProjection(List<ServerConversation> rows, int sourceEpoch) {
     final now = DateTime.now();
+    final l10n = SpeakerNames.contextFreeL10n();
     final newest = List<ServerConversation>.of(rows)
       ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
     return newest
@@ -792,8 +794,8 @@ class SiriIntegration extends SiriEventsApi {
         .map(
           (row) => SiriConversation(
             id: row.id,
-            // Siri shows the title: repair legacy citation debris as every display surface does.
-            title: presentableConversationTitle(row),
+            // Siri shows the title: the same name every row in the app shows, never a blank one.
+            title: presentableConversationTitleOrFallback(row, l10n),
             summary: row.structured.overview,
             startedAtMs: (row.startedAt ?? row.createdAt).millisecondsSinceEpoch,
             updatedAtMs: (row.finishedAt ?? row.createdAt).millisecondsSinceEpoch,

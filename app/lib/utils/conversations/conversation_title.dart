@@ -83,19 +83,30 @@ String presentableConversationTitle(ServerConversation conversation, {String? ti
   return presentableNoteTitle(title ?? conversation.structured.title, knownIDs).trim();
 }
 
-/// The repaired title for secondary surfaces (rows, search, share subject), with no untitled
-/// telemetry. A stored title that repairs to nothing (it was only debris) falls back like an untitled
-/// one; an empty stored title stays empty, as these surfaces always rendered it.
-String presentableConversationTitleOrFallback(ServerConversation conversation, AppLocalizations l10n) {
+/// The repaired title for secondary surfaces (rows, search, Siri), with no untitled telemetry. A
+/// conversation without a name (never named, only debris, or the server withheld the name because part
+/// of the recording was deleted) reads as on its own page: "Listening" while live, else its first
+/// words, else its date.
+String presentableConversationTitleOrFallback(
+  ServerConversation conversation,
+  AppLocalizations l10n, {
+  OmiDateFormat? dates,
+}) {
   final repaired = presentableConversationTitle(conversation);
-  if (repaired.isNotEmpty || conversation.structured.title.trim().isEmpty) return repaired;
-  return transcriptFallbackTitle(conversation) ?? recordingFallbackTitle(conversation, l10n);
+  if (repaired.isNotEmpty) return repaired;
+  if (awaitsLiveTitle(conversation)) return l10n.listening;
+  return transcriptFallbackTitle(conversation) ?? recordingFallbackTitle(conversation, l10n, dates: dates);
 }
 
 /// A presentation-only label; never save this placeholder as a user title.
 String recordingFallbackTitle(ServerConversation conversation, AppLocalizations l10n, {OmiDateFormat? dates}) {
+  return recordingDateTitle(conversation.startedAt ?? conversation.createdAt, l10n, dates: dates);
+}
+
+/// [recordingFallbackTitle] for a chat citation, which carries only the conversation's time.
+String recordingDateTitle(DateTime at, AppLocalizations l10n, {OmiDateFormat? dates}) {
   final formatter = dates ?? OmiDateFormat(locale: Locale(l10n.localeName), use24HourFormat: false, l10n: l10n);
-  return formatter.dateTime((conversation.startedAt ?? conversation.createdAt).toLocal());
+  return formatter.dateTime(at.toLocal());
 }
 
 /// A presentation-only title for a recording the server has not finished and has not named: when it

@@ -56,7 +56,7 @@ struct ConversationRowView: View {
   private var titleColor: Color {
     switch conversation.displayState {
     case .titled: return Ink.primary
-    case .processing, .awaitingFirstOpen:
+    case .processing, .awaitingFirstOpen, .nameWithheld:
       return conversation.hasTranscriptProvisionalTitle ? Ink.primary : Ink.secondary
     default: return Ink.secondary
     }

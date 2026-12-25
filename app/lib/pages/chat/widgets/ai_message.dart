@@ -29,6 +29,7 @@ import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/message_provider.dart';
+import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/extensions/string.dart';
@@ -823,7 +824,7 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      '${tryDecodeText(data.$2.structured.emoji)} ${presentableNoteTitle(data.$2.structured.title, const [])}',
+                                      '${tryDecodeText(data.$2.structured.emoji)} ${_citationTitle(data.$2)}',
                                       style: Theme.of(context).textTheme.bodyMedium,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -842,6 +843,13 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
                   )),
       ],
     );
+  }
+
+  /// A conversation without a name shows its date, as its own page does.
+  String _citationTitle(MessageConversation citation) {
+    final title = presentableNoteTitle(citation.structured.title, const []).trim();
+    if (title.isNotEmpty) return title;
+    return recordingDateTitle(citation.createdAt, context.l10n, dates: OmiDateFormat.of(context));
   }
 
   Future<void> _openCitedConversation(int index, MessageConversation citation) async {
