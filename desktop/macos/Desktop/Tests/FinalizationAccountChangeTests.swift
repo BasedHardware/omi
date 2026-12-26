@@ -374,9 +374,10 @@ final class FinalizationAccountChangeTests: XCTestCase {
     state.handleBackendSegments([segment("alice's last words")])
 
     state.stopTranscription()
+    let writes = try XCTUnwrap(state.stopWrites)
     await Self.signIn(bob, deadline: 0.01)
     release.finish()
-    await state.waitForStopWrites()
+    await writes.value
 
     try await assertUntouched(bobRow)
     await Self.signIn(alice)

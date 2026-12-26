@@ -751,7 +751,10 @@ class TranscriptionService: @unchecked Sendable {
           guard self.accountIsCurrent(), self.shouldReconnect else { return }
           logError("TranscriptionService: Failed to get auth token", error: error)
           switch error {
-          case AuthError.notSignedIn, AuthError.userChangedDuringRequest:
+          case AuthError.notSignedIn:
+            // The same recording can still hand its held audio to on-device recognition.
+            self.onError?(TranscriptionError.connectionFailed(error))
+          case AuthError.userChangedDuringRequest:
             self.stop(discardBufferedAudio: true)
             self.onError?(TranscriptionError.connectionFailed(error))
           default:

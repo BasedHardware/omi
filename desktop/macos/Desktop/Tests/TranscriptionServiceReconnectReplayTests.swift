@@ -201,6 +201,44 @@ import os
       await owners.restore()
     }
 
+    @MainActor
+    func testExpiredSignInHandsHeldAudioToTheOnDeviceFallback() async throws {
+      try await checkHeldAudio(after: .notSignedIn, expected: chunk(1))
+    }
+
+    @MainActor
+    func testChangedUserDiscardsHeldAudioBeforeTheFallback() async throws {
+      try await checkHeldAudio(after: .userChangedDuringRequest, expected: Data())
+    }
+
+    @MainActor
+    private func checkHeldAudio(after refusal: AuthError, expected: Data) async throws {
+      let owners = RuntimeOwnerAuthorityTestFixture()
+      await owners.establish(authOwnerID: "alice")
+      let log = FrameLog()
+      let service = try makeService(log, account: XCTUnwrap(RecordingOwnerScope.session))
+      service.authHeaderForTesting = { throw refusal }
+      let ended = expectation(description: "the connection failed")
+      let unsent = OSAllocatedUnfairLock(initialState: Data())
+      service.start(
+        onSegments: { _ in }, onEvent: { _ in },
+        onError: { _ in
+          // The same handoff used by handleCloudSTTReconnectFailure.
+          let audio = service.stop()
+          unsent.withLock { $0 = audio }
+          ended.fulfill()
+        })
+      service.sendAudio(chunk(1))
+      await fulfillment(of: [ended], timeout: 10)
+      XCTAssertEqual(unsent.withLock { $0 }, expected)
+
+      await owners.establish(authOwnerID: "bob")
+      service.handleWebSocketOpen()
+      XCTAssertTrue(log.bytes.isEmpty)
+      XCTAssertTrue(service.stop().isEmpty)
+      await owners.restore()
+    }
+
     func testOutageLongerThanCapDropsOnlyTheOldestAudio() throws {
       let log = FrameLog()
       let service = try makeService(log)

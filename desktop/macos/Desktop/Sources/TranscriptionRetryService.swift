@@ -170,7 +170,7 @@ final class TranscriptionRetryService {
   private func liveRecordings(activeSessionId: Int64? = nil) -> (active: Int64?, protected: Set<String>) {
     let active = activeSessionId ?? AppState.current?.currentSessionId
     var protected = AppState.pendingCaptureStops
-    if let unbound = AppState.current?.captureAttempt?.attemptId {
+    if active == nil, let unbound = AppState.current?.captureAttempt?.attemptId {
       protected.insert(unbound)
     }
     return (active, protected)

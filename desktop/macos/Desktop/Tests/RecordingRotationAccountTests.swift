@@ -81,18 +81,17 @@ final class RecordingRotationAccountTests: XCTestCase {
     for cut in Cut.allCases {
       await Self.signIn(alice)
       let state = try await startRecording()
-      let connection = try XCTUnwrap(state.transcriptionService)
       if cut == .fourHourLimitAfterAConversation { _ = await state.finishConversation(allowEmptyRotation: true) }
+      let connection = try XCTUnwrap(state.transcriptionService)
 
       // Alice is signed out and Bob is not in yet: nobody owns what is heard now.
       await Self.signIn(bob) {
         XCTAssertNil(RecordingOwnerScope.session)
         await self.perform(cut, on: state)
+        XCTAssertFalse(state.isTranscribing, "\(cut): no part may start without the recording's account")
+        XCTAssertNil(state.transcriptionService, "\(cut): no connection without an expected owner")
+        XCTAssertFalse(connection.shouldReconnect)
       }
-
-      XCTAssertFalse(state.isTranscribing, "\(cut): no part may start without the recording's account")
-      XCTAssertNil(state.transcriptionService, "\(cut): no connection without an expected owner")
-      XCTAssertFalse(connection.shouldReconnect)
     }
   }
 
@@ -104,11 +103,10 @@ final class RecordingRotationAccountTests: XCTestCase {
     await Self.signIn(bob) {
       state.handleLocalSTTModelLoadFailure()
       await self.wait { !state.sttSession.fallbackInProgress }
+      XCTAssertFalse(state.isTranscribing)
+      XCTAssertNil(state.transcriptionService)
+      XCTAssertFalse(connection.shouldReconnect)
     }
-
-    XCTAssertFalse(state.isTranscribing)
-    XCTAssertNil(state.transcriptionService)
-    XCTAssertFalse(connection.shouldReconnect)
   }
 
   func testWordsWaitingForTheirRowAtARotationStayWithTheirAccount() async throws {
