@@ -54,6 +54,8 @@ TAXONOMY = {
     # held disposition; fresh awaiting-writer keeps waiting for its writer.
     'SyncAssignmentConflict': 'strike-rule: quarantine_held | wait (subtype + lane)',
     'SyncAssignmentSuperseded': 'supersede (persist_empty superseded receipt)',
+    # The owner deleted the recording (owner_cancel_requested_at on its ledger): no text is ever assigned.
+    'OwnerCancelRequested': 'supersede (test_owner_cancel_partial_upload_firestore)',
     'ProjectionGenerationAmbiguous': 'quarantine_held',
     'BatchPrivacyBlocked': 'privacy: hold (HOLD_REASONS) | privacy_deleted | raise',
     'ProjectionReplay': 'replay (receipt is progress; resume obligations)',
