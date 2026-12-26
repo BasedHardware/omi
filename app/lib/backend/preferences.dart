@@ -32,6 +32,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart' show Dev
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
+import 'package:omi/services/wals/retention_permit.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/logger.dart';
@@ -1294,7 +1295,10 @@ class SharedPreferencesUtil {
 
   set autoRemoveSyncedCopiesDays(int value) => saveInt('autoRemoveSyncedCopiesDays', value);
 
-  set unlimitedLocalStorageEnabled(bool value) => saveBool('unlimitedLocalStorageEnabled', value);
+  set unlimitedLocalStorageEnabled(bool value) {
+    if (value) RetentionPermit.cancel();
+    saveBool('unlimitedLocalStorageEnabled', value);
+  }
 
   // Whether connected device supports new multi-file storage sync (persisted so it works when disconnected)
   bool get deviceSupportsMultiFileSync => getBool('deviceSupportsMultiFileSync');

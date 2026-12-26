@@ -175,6 +175,29 @@ void main() {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     }
 
+    for (final existing in [false, true]) {
+      test('Always cancels a submitted retention batch existing=$existing', () async {
+        final rows = [_row(1), _row(2)];
+        await seed(rows, files: true);
+        final sync = await startLedger(existingRetentionOff: () async => !existing);
+        autoRemove();
+        var queued = false;
+        WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
+          if ((request as List).first == WalSqliteOp.cleanupBatch.index) {
+            queued = true;
+            SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
+          }
+        };
+        addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
+        expect(await sync.applySyncedCopyRetention(), 0);
+        expect(queued, isTrue);
+        expect(rows.every(onDisk), isTrue);
+        WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null;
+        autoRemove();
+        expect(await sync.applySyncedCopyRetention(), 2);
+      });
+    }
+
     for (final rollback in [false, true]) {
       for (final (size, doomed) in [(10, 5), (6800, 500)]) {
         for (final purge in [false, true]) {

@@ -1,11 +1,13 @@
 // Bounded, synchronous file operations for the wal_sqlite writer. The ordinary
 // ledger delta remains the sole writer of index rows and custody projections.
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'package:omi/services/wals/retention_permit.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 
@@ -42,18 +44,20 @@ WalCleanupPlan planWalCleanup(
 /// Each row carries the resolved path, name key, live write ID and (for
 /// removals) authorization. The ledger keeps the identity for acknowledgement.
 WalCleanupResult? runWalCleanup(
-        String path, int generation, List<List<Object?>> rows, Map<String, int> counts, bool reclaim) =>
+        String path, int generation, List<List<Object?>> rows, Map<String, int> counts, bool reclaim,
+        {SendPort? permit}) =>
     withWalSqliteStore(
         path,
         (store) => store.transaction(() {
               if (!store.authoritative || store.generation != generation) return null;
               final removed = <int>[], receipts = <int>[];
               for (final (i, row) in rows.indexed) {
+                if (permit != null && !RetentionPermit.active(permit)) break;
                 final fullPath = row[0] as String?;
                 final writeId = row[2] as String?;
                 if (reclaim) {
                   final stamp = _verifiedBytes(fullPath!, row.length > 3 ? row[3] : null);
-                  if (stamp != null && reclaimConfirmedCopy(fullPath, writeId, stamp)) {
+                  if (stamp != null && reclaimConfirmedCopy(fullPath, writeId, stamp, permit: permit)) {
                     removed.add(i);
                   }
                   continue;
@@ -84,11 +88,13 @@ WalCleanupResult? runWalCleanup(
                     final sidecar = nativeBatchGeolocationSidecarPath(fullPath);
                     final companion = FileSystemEntity.typeSync(sidecar, followLinks: false);
                     if (companion == FileSystemEntityType.file) {
+                      if (permit != null && !RetentionPermit.active(permit)) break;
                       // omi-perf-allow: sync-file-io -- SQLite writer only, remove the companion before the audio.
                       File(sidecar).deleteSync();
                     } else if (companion != FileSystemEntityType.notFound) {
                       continue;
                     }
+                    if (permit != null && !RetentionPermit.active(permit)) break;
                     // omi-perf-allow: sync-file-io -- SQLite writer only, under the generation check.
                     if (type == FileSystemEntityType.file) file.deleteSync();
                     if (writeId != null) {
@@ -109,7 +115,7 @@ WalCleanupResult? runWalCleanup(
 
 /// Existing-install policy. The rollback path calls this same bounded
 /// operation under its original synchronous playback and export fence.
-bool reclaimConfirmedCopy(String fullPath, String? writeId, FileStat stamp) {
+bool reclaimConfirmedCopy(String fullPath, String? writeId, FileStat stamp, {SendPort? permit}) {
   try {
     final file = File(fullPath);
     final name = file.uri.pathSegments.last;
@@ -126,12 +132,14 @@ bool reclaimConfirmedCopy(String fullPath, String? writeId, FileStat stamp) {
       final sidecar = nativeBatchGeolocationSidecarPath(fullPath);
       final companion = FileSystemEntity.typeSync(sidecar, followLinks: false);
       if (companion == FileSystemEntityType.file) {
+        if (permit != null && !RetentionPermit.active(permit)) return false;
         // omi-perf-allow: sync-file-io -- Worker or rollback's original bounded export and playback fence.
         File(sidecar).deleteSync();
       } else if (companion != FileSystemEntityType.notFound) {
         return false;
       }
     }
+    if (permit != null && !RetentionPermit.active(permit)) return false;
     // omi-perf-allow: sync-file-io -- Worker or rollback's original bounded export and playback fence.
     file.deleteSync();
     return true;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -109,6 +110,27 @@ void main() {
     }
     if (reload) await AnalyticsManager().reloadFeatureFlags();
   }
+
+  test('Always cancels a recent sweep waiting for its policy', () async {
+    final started = Completer<void>(), resume = Completer<void>();
+    final row = before();
+    File('${docs.path}/${row.filePath}').writeAsBytesSync(_audio);
+    final ledger = LocalWalSyncImpl(CustodyListener(),
+        now: () => now,
+        freeDiskBytes: () async => free,
+        retentionPayload: () async {
+          started.complete();
+          await resume.future;
+          return null;
+        });
+    ledger.testWals = [row];
+    final sweep = ledger.enforceSyncedCopyRetentionForTesting();
+    await started.future;
+    SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
+    resume.complete();
+    expect(await sweep, 0);
+    expect(onPhone(row), isTrue);
+  });
 
   group('a recording of 8 days uploaded in the window stays, another one goes', () {
     final states = <String, Future<void> Function()>{

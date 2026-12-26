@@ -2910,6 +2910,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       if (!wal.playbackCopy && stamp == null) return false;
       // After the last await: the counts hold only at their revision, and a lease may be new.
       if (_referenceRevision != countedAt || !stillDeletable(wal)) return false;
+      if (!wal.playbackCopy && SharedPreferencesUtil().unlimitedLocalStorageEnabled) return false;
       // Absence permits forgetting the old row, never unlinking a file that has since taken its name.
       if (stamp?.type == FileSystemEntityType.notFound) return true;
       try {
@@ -2979,6 +2980,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           changed = _referenceRevision != countedAt;
           if (changed || _accountPurges > 0) break;
           if (!stillDeletable(wal) || !tracked(wal)) continue;
+          if (!wal.playbackCopy && SharedPreferencesUtil().unlimitedLocalStorageEnabled) continue;
           walReferenceCheckVisitsForTesting++;
           final name = nameOf(wal);
           final shared = (references[name] ?? 0) > 1;

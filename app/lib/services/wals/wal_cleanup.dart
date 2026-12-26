@@ -214,7 +214,8 @@ extension _WalCleanup on LocalWalSyncImpl {
           if (batch.isEmpty) continue;
           if (!batch.every(allowed)) break;
           walReferenceCheckVisitsForTesting += batch.length;
-          final result = await WalFileManager.cleanupBatch(plan.generation, rows, counts);
+          final result = await WalFileManager.cleanupBatch(plan.generation, rows, counts,
+              automatic: !purge && batch.any((wal) => !wal.playbackCopy));
           if (result == null || !_isCurrent(generation)) break;
           plan.counts.addAll(result.remaining);
           for (final i in result.removed) {
