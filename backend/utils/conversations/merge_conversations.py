@@ -47,7 +47,6 @@ from utils.memory.retraction_scope import (
 )
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator, OMI_SPEAKER_ID_SENTINEL
 from utils.conversations.datetime_utils import coerce_utc_datetime
-from utils.conversations.merge_carried_audio import carry_audio
 from utils.conversations.merge_skipped_audio import (
     SkippedAudioNotCovered,
     require_skipped_audio_covered,
@@ -886,6 +885,8 @@ def _copy_audio_chunks_for_merge(
 
     # After the files: writing one compares it with raw audio already stored for its time.
     if checked:
+        from utils.conversations.merge_carried_audio import carry_audio
+
         unlisted = [item for items in carried for item in items]
         private = _get_storage_client().bucket(private_cloud_sync_bucket)
         carry_audio(uid, new_conversation_id, unlisted, [conv["id"] for conv in conversations], private)
