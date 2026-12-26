@@ -1850,6 +1850,7 @@ class TranscriptProcessor:
 
     def clear(self) -> None:
         if unsaved := len(self.unsaved_segments) + len(self.segment_buffer) + len(self._v2_legacy_fallback):
+            telemetry_call(self.host, 'recording_stt', 'unsaved')
             self._report_lost_segments(unsaved, 'other')
         self.unsaved_segments = self.unsaved_photos = ()
         self.segment_buffer.clear()

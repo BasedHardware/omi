@@ -166,7 +166,7 @@ class LiveConversationController:
         previous = self.host.state.current_conversation_id
         self.host.state.current_conversation_id = cid
         # Explicit rotations already fence and seal the old recording in _rotate_recording.
-        if previous and previous != cid and (not rotating or getattr(self, '_rotation_pointer_confirmed', False)):
+        if previous and previous != cid:
             telemetry_call(self.host, 'recording_stt', 'leave', previous)
         if previous and previous != cid and not rotating:
             archive = self._writer_archive()

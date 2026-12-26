@@ -7,6 +7,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
 from utils.conversations.recorded_time import is_late, recorded_span
 from utils.sync import late_audio
+from utils.observability.recording_stt import RecordingSTT
 
 T0 = datetime(2026, 10, 29, 1, 4, tzinfo=timezone.utc)
 NOW = T0 + timedelta(hours=4)
@@ -124,6 +125,8 @@ def test_listen_persistence_uses_late_intake_before_live_writes(monkeypatch, tra
         state=SimpleNamespace(capture_timeline_v2=False),
         persistence=SimpleNamespace(call=call),
     )
+    processor.host.state.current_conversation_id = 'socket-live'
+    processor.host.recording_stt = RecordingSTT(processor.host)
     processor.cache = SimpleNamespace(protection_level='standard')
     original = Conversation(
         id='socket-live',
@@ -144,6 +147,7 @@ def test_listen_persistence_uses_late_intake_before_live_writes(monkeypatch, tra
     )
     saved, _, _ = asyncio.run(processor._update_live_conversation(original, [segment], [], NOW, T0))
     assert saved.id != 'socket-live'
+    assert processor.host.recording_stt.uncertain and not processor.host.recording_stt.words
     assert saved.started_at == T0 and saved.finished_at == T0 + timedelta(seconds=20)
     processor._deliver_segments = AsyncMock()
     asyncio.run(processor._deliver_live_updates(saved, saved.transcript_segments, [], [segment], original.id))

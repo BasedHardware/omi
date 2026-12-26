@@ -2710,7 +2710,6 @@ class ListenReceiver(ReplayFilterMixin):
     async def receive_data(self) -> None:
         request = self.host.request
         buffer = bytearray()
-        self._recording_buffer = buffer
         decoded_audio_bytes = 0
         self.host.state.last_audio_received_time = time.time()
         self.host.state.last_activity_time = self.host.state.last_audio_received_time
