@@ -136,6 +136,10 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 			return err
 		}
 		audio, err := s.objects.Open(call, a, c.Key, c.Object)
+		if errors.Is(err, session.ErrCopyGone) {
+			_, closeErr := s.store.CloseCopyGone(ctx, a, held)
+			return errors.Join(err, closeErr)
+		}
 		if err != nil {
 			return err
 		}
@@ -157,6 +161,7 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		if ok, checkErr := s.replyAllowed(ctx, a, held, transcript); !ok {
 			return checkErr
 		}
+		s.language.reply(c.Route, m.Language, transcript.Utterances)
 		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
 }

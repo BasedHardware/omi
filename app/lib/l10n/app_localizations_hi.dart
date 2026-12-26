@@ -3208,6 +3208,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get public => 'सार्वजनिक';
 
   @override
+  String get transcriptEditLimitReached => 'इस ट्रांसक्रिप्ट की संपादन सीमा पूरी हो गई है। आपका बदलाव सहेजा नहीं गया।';
+
+  @override
   String get failedToSaveCheckConnection => 'सहेजने में विफल। कृपया अपना कनेक्शन जांचें।';
 
   @override
@@ -13255,10 +13258,13 @@ class AppLocalizationsHi extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omi के साथ अपने फ़ोन कॉल रिकॉर्ड करें';
+
+  @override
   String get paywallTrialHeadline => 'आपका मुफ़्त ट्रायल ऐसे काम करता है।';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'असीमित सारांश, हमेशा के लिए सहेजे गए';
+  String get paywallTrialSlideSummariesTitle => 'असीमित सारांश, Pro पर हमेशा खुले';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16085,6 +16091,39 @@ class AppLocalizationsHi extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'सुरक्षित हैं · प्रोसेसिंग रुकी हुई है';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count पुराने नोट',
+      one: '1 पुराना नोट',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 दिन से ज़्यादा पुराना · हटाया नहीं गया';
+
+  @override
+  String get olderNotesTitle => '30 दिन से ज़्यादा पुराने';
+
+  @override
+  String get olderNotesPlan => 'मुफ़्त प्लान पिछले 30 दिनों के नोट दिखाता है। Pro पुराने नोट फिर से दिखाता है।';
+
+  @override
+  String get freeHistoryNoticeTitle => 'पुराने नोट के लिए Pro चाहिए होगा';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date से मुफ़्त प्लान पिछले $days दिनों के नोट दिखाएगा। पुराने नोट छिपाए जाते हैं, हटाए नहीं जाते। Pro उन सभी को फिर से दिखाता है। आप कभी भी सेटिंग में $page से सब कुछ एक्सपोर्ट कर सकते हैं।';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'कुछ भी हटाया नहीं गया है। आप सेटिंग में $page से सब कुछ एक्सपोर्ट कर सकते हैं।';
+  }
+
+  @override
   String get homeTakingLonger => 'सामान्य से ज़्यादा समय लग रहा है';
 
   @override
@@ -18179,4 +18218,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'आपका ट्रायल खत्म होने से पहले हम आपको याद दिलाएँगे।';
+
+  @override
+  String get doubleTapAskOmi => 'Omi से पूछें (सिंगल टैप बंद)';
 }

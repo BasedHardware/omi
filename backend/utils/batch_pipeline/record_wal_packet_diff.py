@@ -5,7 +5,8 @@ live writer's custody manifest records a SHA-256, duration and size per packet. 
 ``matched`` verdict is identity, not similarity: every uploaded packet's (SHA-256,
 duration, size) equals the live packet at one unique, strictly increasing, time-contiguous
 position, placed either by an anchor of four distinct consecutive digests with a unique
-live placement or by one step along the diagonal of an already placed neighbour. Nothing
+live placement or by one step along the diagonal of an already placed neighbour. The packs
+near the files are read first, and unique means unique in what was read. Nothing
 is matched by timestamp, decode or likeness, so a non-unique anchor, a conflicting
 placement, a manifest that fails its integrity checks or an exhausted budget leaves the
 packet unmatched.
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import functools
 import logging
 import math
@@ -67,6 +68,9 @@ MAX_DERIVED_JOBS = 128
 MAX_MANIFEST_TOTAL = 48 * 1024 * 1024
 MAX_SLICES = 4096
 MAX_OBJECTS = 600
+# A long record has more packs than fit in the time, and a file lies in two or three of them. Packs this close to the
+# file are read first. If every packet is there, within this distance of its own time, the others are not read.
+NEAR_TICKS = 10 * CLOCK_RATE
 _slot = threading.BoundedSemaphore(1)
 _SHADOW_TASKS: set[asyncio.Task[Any]] = set()
 
@@ -138,6 +142,8 @@ class PacketDiff:
     unmatched_runs: dict[str, tuple[tuple[int, int], ...]] = field(default_factory=dict)
     only_processed_chunks: bool = False
     capture_start: float | None = field(default=None, compare=False)
+    # Every packet was found close to its own time, so the other packs of the record were not read.
+    near: bool = field(default=False, compare=False)
 
     def receipt(self) -> dict[str, dict[str, float | None]]:
         """Ledger fields for a copy released by this match, so an audit can check its span. Empty for any other state."""
@@ -200,11 +206,12 @@ def _holes(count: int, placed) -> tuple[tuple[int, int], ...]:
     return tuple(holes)
 
 
-def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, qualify=None) -> PacketDiff:
+def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, qualify=None, reach=None) -> PacketDiff:
     """Compare staged ``(name, size, packets)`` files with live packet runs.
 
     With ``admitted`` (``(run, packet)`` indexes the record jobs admitted), a packet placed on a
     live packet outside it is unmatched: the live capture holds it but the record does not use it.
+    So is, with ``reach``, a packet placed more than so many ticks from its own time.
     """
     if not runs:
         return PacketDiff('no_live_packets')
@@ -225,6 +232,12 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, quali
             return PacketDiff('not_attested')
         if admitted is not None:
             placed = {index: where for index, where in placed.items() if where in admitted}
+        if reach is not None:
+            placed = {
+                index: (run, position)
+                for index, (run, position) in placed.items()
+                if abs(runs[run][position].start - wal[index].start) <= reach
+            }
         if claimed.intersection(placed.values()):
             placed = {}  # Two uploaded packets cannot both be one live packet.
         claimed.update(placed.values())
@@ -540,6 +553,33 @@ def verdict(
         if files is None:
             files = read_staged_packets(paths, budget, normalize_opus_names=True)
         versions: list = []
+
+        def live():
+            ordered = sorted(versions, key=lambda item: item[2][0].start)
+            return (
+                ordered,
+                [item[2] for item in ordered],
+                admitted_positions(slices, ordered, budget, allow_chunk_windows=allow_chunk_windows),
+            )
+
+        def near(start, end):
+            return any(
+                start - NEAR_TICKS < wal[-1].start + wal[-1].ticks and wal[0].start < end + NEAR_TICKS
+                for _, _, wal in files
+                if wal
+            )
+
+        result, ordered = None, []
+
+        def found_near():
+            nonlocal result
+            _, runs, admitted = live()
+            found = diff(files, runs, budget.timeout, admitted, reach=NEAR_TICKS)
+            result = replace(found, near=True) if found.state == 'matched' else None
+            return result is not None
+
+        # The older-original proofs look at the whole record, so they read all of it.
+        every_pack = source_claims is not None or retained is not None
         read_opus_manifest_inventory(
             uid,
             cid,
@@ -547,21 +587,21 @@ def verdict(
             versions=versions,
             max_listed=MAX_LISTED_OBJECTS,
             max_packs=MAX_PACKS,
-            strict_s1=source_claims is not None or retained is not None,
+            strict_s1=every_pack,
+            first=None if every_pack else (near, found_near),
         )
         # Owner, consent and privacy must not have moved while the manifests were read.
         authority_reads.authority(store, uid, cid, source, device, budget, reads, expected_generation=generation)
-        ordered = sorted(versions, key=lambda item: item[2][0].start)
-        runs = [item[2] for item in ordered]
-        admitted = admitted_positions(slices, ordered, budget, allow_chunk_windows=allow_chunk_windows)
-        qualify = None
-        if retained is not None:
-            if not retained.disjoint(slices, ordered):
-                return PacketDiff('not_attested')
-            qualify = retained.qualifier(source_claims, runs, admitted, ordered, budget)
-        elif source_claims is not None:
-            qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget, proof=proof)
-        result = diff(files, runs, budget.timeout, admitted, qualify=qualify)
+        if result is None:
+            ordered, runs, admitted = live()
+            qualify = None
+            if retained is not None:
+                if not retained.disjoint(slices, ordered):
+                    return PacketDiff('not_attested')
+                qualify = retained.qualifier(source_claims, runs, admitted, ordered, budget)
+            elif source_claims is not None:
+                qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget, proof=proof)
+            result = diff(files, runs, budget.timeout, admitted, qualify=qualify)
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
             if retained is not None and not retained.verify(ordered, budget):
@@ -602,7 +642,7 @@ def _record_outcome(
     metrics.packet_diff_audio_seconds.labels(mode, 'matched').inc(result.matched_seconds)
     metrics.packet_diff_audio_seconds.labels(mode, 'unmatched').inc(result.unmatched_seconds)
     logger.info(
-        'event=record_wal_packet_diff mode=%s state=%s matched_seconds=%.1f unmatched_seconds=%.1f elapsed_ms=%d fetch_bytes=%d objects=%d',
+        'event=record_wal_packet_diff mode=%s state=%s matched_seconds=%.1f unmatched_seconds=%.1f elapsed_ms=%d fetch_bytes=%d objects=%d near=%s',
         mode,
         result.state,
         result.matched_seconds,
@@ -610,6 +650,7 @@ def _record_outcome(
         round(elapsed * 1000),
         budget.received_bytes,
         budget.objects,
+        result.near,
     )
 
 
@@ -794,7 +835,7 @@ async def bounded_check(mode, check):
     metrics.packet_diff_audio_seconds.labels(mode, 'matched').inc(result.matched_seconds)
     metrics.packet_diff_audio_seconds.labels(mode, 'unmatched').inc(result.unmatched_seconds)
     logger.info(
-        'event=record_wal_packet_diff mode=%s state=%s matched_seconds=%.1f unmatched_seconds=%.1f elapsed_ms=%d fetch_bytes=%d objects=%d',
+        'event=record_wal_packet_diff mode=%s state=%s matched_seconds=%.1f unmatched_seconds=%.1f elapsed_ms=%d fetch_bytes=%d objects=%d near=%s',
         mode,
         result.state,
         result.matched_seconds,
@@ -802,5 +843,6 @@ async def bounded_check(mode, check):
         round((time.monotonic() - started) * 1000),
         budget.received_bytes,
         budget.objects,
+        result.near,
     )
     return result, reply

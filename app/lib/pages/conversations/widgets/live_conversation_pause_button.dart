@@ -61,6 +61,10 @@ class LiveConversationPauseButton extends StatelessWidget {
     return _owns(context, conversation, onlyPaused: true);
   }
 
+  /// The pendant has not confirmed the reader's Pause or Resume yet, so nothing may say Paused.
+  static bool pendingIn(BuildContext context) =>
+      context.select<CaptureProvider?, bool>((capture) => capture?.pausePending ?? false);
+
   static bool _owns(BuildContext context, ServerConversation conversation, {bool onlyPaused = false}) {
     final (liveId, device) = context.select<ConversationsV3Provider?, (String?, String?)>(
       (v3) => (v3?.live?.id, v3?.live?.v3?.captureDeviceId),

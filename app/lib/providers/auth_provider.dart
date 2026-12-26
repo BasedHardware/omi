@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -23,6 +24,7 @@ import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -161,6 +163,7 @@ class AuthenticationProvider extends BaseProvider {
       final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
       final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
       if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
+      await settleDeletedAccount(uid, data.standing);
     }
     return result;
   }
@@ -533,6 +536,10 @@ class AuthenticationProvider extends BaseProvider {
   static const termsOfServiceUrl = 'https://www.omi.me/pages/terms-of-service';
   static const privacyPolicyUrl = 'https://www.omi.me/pages/privacy';
 
+  /// These pages load third-party scripts, so iPhone opens them in the browser, not inside the app.
+  static LaunchMode get legalPageMode =>
+      defaultTargetPlatform == TargetPlatform.iOS ? LaunchMode.externalApplication : LaunchMode.inAppBrowserView;
+
   void openTermsOfService() {
     _launchUrl(termsOfServiceUrl);
   }
@@ -548,7 +555,7 @@ class AuthenticationProvider extends BaseProvider {
       return;
     }
 
-    await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+    await launchUrl(uri, mode: legalPageMode);
   }
 
   Future<ProviderLinkResult?> linkWithGoogle({

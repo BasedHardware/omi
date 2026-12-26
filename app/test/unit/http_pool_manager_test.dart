@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/held_local_replay.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
+import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -406,6 +407,59 @@ void main() {
       expect(laterResponse?.body, 'later-body');
       expect(client.openCount, 2);
       expect(outcome.unhandled, isEmpty);
+    });
+
+    test('a GET that opted out of sharing neither joins a running one nor lends its answer', () async {
+      Env.overrideApiBaseUrl('http://pool-http-fake.invalid/');
+      addTearDown(Env.clearApiBaseUrlOverride);
+      const url = 'http://pool-http-fake.invalid/get-after-write';
+      Future<http.Response?> get({required bool shareGet}) => makeApiCall(
+            url: url,
+            headers: {},
+            body: '',
+            method: 'GET',
+            retries: 0,
+            shareGet: shareGet,
+          );
+      final before = get(shareGet: true);
+      await waitForOpen(0);
+      final own = get(shareGet: false);
+      await waitForOpen(1);
+      final joined = get(shareGet: true);
+      client.opens[1].complete(_FakeRequest(_FakeResponse(200, 'after')));
+      expect((await own)?.body, 'after');
+      client.opens[0].complete(_FakeRequest(_FakeResponse(200, 'before')));
+      expect((await before)?.body, 'before');
+      expect((await joined)?.body, 'before');
+      expect(client.openCount, 2);
+    });
+
+    test('GETs of one address under different sign-ins never share a response', () async {
+      final url = Uri.parse('http://pool-http-fake.invalid/same-address');
+      http.Request read(String signIn) => http.Request('GET', url)..headers['Authorization'] = 'Bearer $signIn';
+      final bodies = <String?>[];
+
+      final outcome = await runInGuardedZone(() async {
+        final first = HttpPoolManager.instance.send(() => read('first'), retries: 0);
+        final firstOpen = await waitForOpen(0);
+        // The first read is still running when the next sign-in asks for the same address.
+        final second = HttpPoolManager.instance.send(() => read('second'), retries: 0);
+        final secondAgain = HttpPoolManager.instance.send(() => read('second'), retries: 0);
+        final secondOpen = await waitForOpen(1);
+        // A read without a sign-in is a reader of its own too.
+        final signedOut = HttpPoolManager.instance.send(() => http.Request('GET', url), retries: 0);
+        (await waitForOpen(2)).complete(_FakeRequest(_FakeResponse(200, 'signed-out-body')));
+        secondOpen.complete(_FakeRequest(_FakeResponse(200, 'second-body')));
+        firstOpen.complete(_FakeRequest(_FakeResponse(200, 'first-body')));
+        for (final response in await Future.wait([first, second, secondAgain, signedOut])) {
+          bodies.add(response.body);
+        }
+      });
+
+      expect(outcome.harnessError, isNull);
+      expect(outcome.unhandled, isEmpty);
+      expect(bodies, ['first-body', 'second-body', 'second-body', 'signed-out-body']);
+      expect(client.openCount, 3);
     });
 
     test('a failed GET is not retained: a later identical GET issues a new request that can succeed', () async {

@@ -206,6 +206,7 @@ void main() {
     final start = source.indexOf('CaptureProvider composeProductionCaptureProvider');
     final body = source.substring(start);
     expect(body, isNot(contains('ConnectivityService')));
+    expect(source, isNot(contains('createNotification')));
     expect(body, isNot(contains('CaptureConnectivityBoundary.production')));
     expect(body, isNot(contains('https://api.omi.me/v1/health')));
     final refuse = body.indexOf("throw UnsupportedError('composeProductionCaptureProvider refuses FLUTTER_TEST')");

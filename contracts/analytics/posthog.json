@@ -699,12 +699,13 @@
    "purpose": "product"
   },
   "$experiment_exposure": {
-   "est_events_per_day": 1458,
+   "est_events_per_day": 2158,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/home-discovery-wear.hogql",
-    "contracts/analytics/consumers/home-quiet-owner-wear.hogql"
+    "contracts/analytics/consumers/home-quiet-owner-wear.hogql",
+    "contracts/analytics/consumers/pro-moments.hogql"
    ],
    "waiver": {
     "by": "David Zhang",
@@ -5527,7 +5528,7 @@
    "reader": [
     "contracts/analytics/consumers/on-device-capability.sql"
    ],
-   "note": "Mobile, at most one row per free account, phone and UTC day (R-20261223-01). Pre-launch upper estimate from about 8,659 free accounts active in 30 days; replace with a 7-day count once a release carries it. Kept at 100% only until the free plan's 10% rollout finishes; then drop it from the keep list.",
+   "note": "Mobile, at most one row per free account, phone and UTC day (R-20261223-01). Pre-launch upper estimate from the free accounts active in 30 days; replace with a 7-day count once a release carries it. Kept at 100% only until the free plan's 10% rollout finishes; then drop it from the keep list.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-23",

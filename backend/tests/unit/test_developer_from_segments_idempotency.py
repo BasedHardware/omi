@@ -9,6 +9,7 @@ from google.api_core.exceptions import DeadlineExceeded
 import pytest
 
 import database.conversations as conversations_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.firestore_read_metrics import FirestoreReadSite
 import routers.developer as developer
 import utils.conversations.meeting_receipt as meeting_receipt
@@ -806,6 +807,24 @@ def test_client_session_id_claim_is_released_when_processing_fails(monkeypatch):
         raise AssertionError('expected processing failure')
 
     delete.assert_called_once_with('uid1', expected_id)
+
+
+@pytest.mark.parametrize('path', ['/v1/conversations/from-segments', '/v1/dev/user/conversations/from-segments'])
+def test_an_unreadable_deletion_marker_keeps_the_upload_for_its_retry(monkeypatch, segment_api_client, path):
+    delete, rollback = MagicMock(), MagicMock(return_value=True)
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    monkeypatch.setattr(conversations_db, 'delete_conversation', delete)
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(developer.lifecycle_service, 'rollback_processing_admission', rollback)
+    monkeypatch.setattr(
+        developer, 'process_conversation', MagicMock(side_effect=ConversationMarkersUnavailable('synthetic'))
+    )
+
+    response = segment_api_client.post(path, json=_request(client_session_id='marker-outage').model_dump(mode='json'))
+
+    assert response.status_code == 503 and response.headers['Retry-After'] == '2'
+    rollback.assert_called_once_with('uid1', developer._from_segments_conversation_id('uid1', 'marker-outage'))
+    delete.assert_not_called()
 
 
 @pytest.mark.parametrize('headers', [{}, {'X-App-Platform': 'macos'}], ids=['default', 'macos'])

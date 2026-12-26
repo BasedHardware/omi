@@ -35,6 +35,7 @@ from utils.llm.notes_agent_prompt import READ_TOOL_NAMES, VIEW_SCREENSHOT
 from utils.llm.notes_agent_policy import lookup_efficiency_enabled
 from utils.llm.shaped_agent import model_json
 from utils.llm.notes_identity import NotesIdentity
+from utils.memory_search_coverage import newest_rows_only
 from utils.model_text import ContextWindow, ToolTimeError, parse_tool_time, to_datetime, utc_z
 
 logger = logging.getLogger(__name__)
@@ -223,7 +224,8 @@ class NotesToolbox:
         request = Search.model_validate(
             {'query': str(query or '')[:500], 'collections': [collection], 'mode': mode, 'limit': limit, **extra}
         )
-        result = await self._search.search(request, byte_budget=MAX_RESULT_CHARACTERS)
+        with newest_rows_only():
+            result = await self._search.search(request, byte_budget=MAX_RESULT_CHARACTERS)
         return result.get('results') or []
 
     async def search_memories(self, query: str = '', limit: int = 8):

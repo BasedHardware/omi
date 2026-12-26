@@ -3249,6 +3249,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get public => 'Públic';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Aquesta transcripció ha arribat al límit d\'edicions. El canvi no s\'ha desat.';
+
+  @override
   String get failedToSaveCheckConnection => 'Error en desar. Comprova la connexió.';
 
   @override
@@ -13341,10 +13345,13 @@ class AppLocalizationsCa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Enregistreu les vostres trucades amb Omi';
+
+  @override
   String get paywallTrialHeadline => 'Així funciona la teva prova gratuïta.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Resums Unlimited, guardats per sempre';
+  String get paywallTrialSlideSummariesTitle => 'Resums Unlimited, sempre oberts amb Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16183,6 +16190,40 @@ class AppLocalizationsCa extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Desat de forma segura · processament en pausa';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count notes més antigues',
+      one: '1 nota més antiga',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Més de 30 dies · no s\'ha suprimit';
+
+  @override
+  String get olderNotesTitle => 'Més antigues de 30 dies';
+
+  @override
+  String get olderNotesPlan =>
+      'El pla gratuït mostra les notes dels últims 30 dies. Pro torna a mostrar les més antigues.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Les notes més antigues necessitaran Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'A partir del dia $date, el pla gratuït mostra les notes dels últims $days dies. Les notes més antigues s\'amaguen, no se suprimeixen. Pro les torna a mostrar totes. Pots exportar-ho tot en qualsevol moment a Configuració, a $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'No s\'ha suprimit res. Pots exportar-ho tot a Configuració, a $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Està trigant més del normal';
 
   @override
@@ -18297,4 +18338,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'T\'ho recordarem abans que acabi la prova.';
+
+  @override
+  String get doubleTapAskOmi => 'Pregunta a Omi (toc únic desactivat)';
 }

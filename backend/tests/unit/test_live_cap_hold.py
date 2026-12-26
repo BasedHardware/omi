@@ -1,14 +1,14 @@
 """Live custody uses decoded, unique, denied capture and the existing hold writer."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import DEFAULT, AsyncMock, Mock
 import wave
 
 import pytest
 
 from utils.sync import live_cap_hold as live
-from utils.sync import cap_hold, held_audio_summary, cap_hold_recovery
-from utils.sync.live_cap_capacity import acquire as real_capacity_acquire
+from utils.sync import cap_hold, held_audio_summary, cap_hold_recovery, live_cap_capacity
+from utils.sync.live_cap_capacity import acquire as real_capacity_acquire, release as real_capacity_release
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 
@@ -451,3 +451,173 @@ async def test_straddle_never_accepts_more_than_sixty_seconds(host, persistence,
     assert max(observed) <= 60
     assert [len(data) for data, _, _ in persistence] == [60 * 32000, 16000]
     assert b''.join(data for data, _, _ in persistence) == b'\1\0' * (59 * 16000 + 8000) + b'\2\0' * 16000
+
+
+@pytest.fixture
+def ledger(monkeypatch):
+    from contextlib import nullcontext
+
+    capacity, client = live.live_cap_capacity, StrictFirestore()
+    monkeypatch.setattr(capacity, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(capacity, 'external_write_fence', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(capacity, 'acquire', real_capacity_acquire)
+    monkeypatch.setattr(capacity, 'release', real_capacity_release)
+    return capacity, client.rows, ('users', 'synthetic', 'stt_cap_live_storage', '2026-10')
+
+
+@pytest.mark.parametrize(
+    'sizes,charged',
+    [
+        ([215] * 64, 64 * 215),
+        ([215], 215),
+        # A receipt without a size, such as a journal write, stays charged as a full slot.
+        ([215, None], 215 + live_cap_capacity.SLOT_BYTES),
+        ([live_cap_capacity.SLOT_BYTES] * 63, 63 * live_cap_capacity.SLOT_BYTES),
+        # A dense full block keeps its spare overlap slot and skips the write, as before.
+        ([live_cap_capacity.SLOT_BYTES] * 64, live_cap_capacity.BLOCK_BYTES),
+    ],
+)
+def test_release_charges_stored_bytes_and_every_group(ledger, sizes, charged):
+    capacity, rows, month = ledger
+    block = capacity.acquire('synthetic', '2026-10', 'block')
+    for size in sizes:
+        block.consume(size)
+    capacity.release(block)
+    capacity.release(block)
+    assert rows[month] == {'bytes': charged, 'chunks': len(sizes)}
+
+
+def test_later_fragments_add_bytes_without_a_group(ledger):
+    capacity, rows, month = ledger
+    block = capacity.acquire('synthetic', '2026-10', 'block')
+    block.add(100)  # The open group took its slot from the previous block.
+    block.consume(200)
+    block.add(300)
+    capacity.release(block)
+    assert rows[month] == {'bytes': 600, 'chunks': 1}
+
+
+@pytest.mark.parametrize('refund_fails', [False, True])
+async def test_full_block_settles_before_the_next_and_never_stops_capture(
+    host, persistence, ledger, monkeypatch, refund_fails
+):
+    capacity, rows, month = ledger
+    monkeypatch.setattr(cap_hold, 'upload_held_audio', lambda *args, **kwargs: {'audio_size': 215})
+    stranded = capacity.BLOCK_BYTES if refund_fails else 64 * 215
+    before = capacity.MAX_MONTHLY_BYTES - stranded - capacity.BLOCK_BYTES  # The second block just fits.
+    rows[month] = {'bytes': before, 'chunks': 0}
+    if refund_fails:
+        monkeypatch.setattr(
+            capacity, 'release', Mock(side_effect=[ConnectionError('refund'), DEFAULT], wraps=real_capacity_release)
+        )
+    hold = live.LiveHeldAudio(host)
+    for clip in range(65):
+        hold.append(b'\x01\x02' * 160, 16000, 1_792_152_000 + 2 * clip, 'a')
+        await hold.flush(force=True, final=True)
+    assert await hold.close()
+    assert hold.seconds == pytest.approx(0.65) and not hold.pending
+    assert rows[month] == {'bytes': before + stranded + 215, 'chunks': 65}
+
+
+@pytest.mark.parametrize('clips', [1, live_cap_capacity.BLOCK_GROUPS])
+@pytest.mark.parametrize('refund', ['fails', 'hangs'])
+async def test_refund_trouble_at_month_change_keeps_the_new_month(
+    host, persistence, ledger, monkeypatch, clips, refund
+):
+    import threading
+
+    capacity, rows, month = ledger
+    monkeypatch.setattr(cap_hold, 'upload_held_audio', lambda *args, **kwargs: {'audio_size': 215})
+    monkeypatch.setattr(live, 'REFUND_SECONDS', 0.05)
+    hang, finished = threading.Event(), []
+
+    def trouble(block):
+        if block.month != '2026-10':
+            return real_capacity_release(block)
+        if refund == 'fails':
+            raise ConnectionError('refund')
+        hang.wait(5)
+        finished.append(block)
+
+    monkeypatch.setattr(capacity, 'release', trouble)
+    hold = live.LiveHeldAudio(host)
+    november = 1_793_491_200
+    try:
+        for clip in range(clips):
+            hold.append(b'\x01\x02' * 160, 16000, november - 1000 + 2 * clip, 'a')
+            await hold.flush(force=True, final=True)
+        hold.append(b'\x01\x02' * 160, 16000, november + 1, 'a')
+        assert await hold.close()
+        assert not finished  # Capture went on without waiting for the refund.
+    finally:
+        hang.set()
+    assert not hold.pending
+    assert rows[month] == {'bytes': capacity.BLOCK_BYTES, 'chunks': capacity.BLOCK_GROUPS}
+    assert rows[(*month[:3], '2026-11')] == {'bytes': 215, 'chunks': 1}
+
+
+async def test_audio_after_an_abandoned_refund_is_still_charged(host, persistence, ledger, monkeypatch):
+    import asyncio
+    import threading
+
+    capacity, rows, month = ledger
+    monkeypatch.setattr(cap_hold, 'upload_held_audio', lambda *args, **kwargs: {'audio_size': 215})
+    monkeypatch.setattr(live, 'REFUND_SECONDS', 0.05)
+    slow, committed = threading.Event(), threading.Event()
+
+    def release(block):
+        if not slow.is_set():
+            slow.wait(5)
+            real_capacity_release(block)
+            committed.set()
+        else:
+            real_capacity_release(block)
+
+    monkeypatch.setattr(capacity, 'release', release)
+    hold = live.LiveHeldAudio(host)
+    try:
+        hold.append(b'\x01\x02' * 160, 16000, 1_792_152_000, 'a')
+        assert await hold.close()
+    finally:
+        slow.set()
+    assert await asyncio.to_thread(committed.wait, 5)
+    for clip in range(1, 11):
+        hold.append(b'\x01\x02' * 160, 16000, 1_792_152_000 + 2 * clip, 'a')
+        await hold.flush(force=True, final=True)
+    assert await hold.close()
+    assert rows[month] == {'bytes': 11 * 215, 'chunks': 11}
+
+
+@pytest.mark.parametrize('fragmented', [False, True])
+async def test_journal_write_is_charged_as_a_full_slot(host, persistence, ledger, monkeypatch, fragmented):
+    capacity, rows, month = ledger
+    monkeypatch.setattr(live, 'fragments_enabled', lambda: fragmented)
+
+    async def deferred(uid, data, rate, start, group, source, metadata, duration):
+        source.fields = {'audio_size': 215}  # The upload landed; only the journal has a receipt.
+        return False
+
+    monkeypatch.setattr(live, '_publish_audio', deferred)
+    hold = live.LiveHeldAudio(host)
+    hold.append(b'\x01\x02' * 160, 16000, 1_792_152_000, 'a')
+    assert await hold.close()
+    assert rows[month] == {'bytes': capacity.SLOT_BYTES, 'chunks': 1}
+
+
+@pytest.mark.parametrize('limit', ['bytes', 'chunks'])
+def test_both_monthly_limits_hold_to_the_last_block(ledger, limit):
+    capacity, rows, month = ledger
+    assert (capacity.MAX_MONTHLY_BYTES, capacity.MAX_MONTHLY_GROUPS) == (8 * 1024**3, 300_000)
+    room = {
+        'bytes': capacity.MAX_MONTHLY_BYTES - capacity.BLOCK_BYTES,
+        'chunks': capacity.MAX_MONTHLY_GROUPS - capacity.BLOCK_GROUPS,
+    }
+    rows[month] = {'bytes': 0, 'chunks': 0, limit: room[limit] + 1}
+    before = dict(rows[month])
+    with pytest.raises(live.StorageQuotaExceeded):
+        capacity.acquire('synthetic', '2026-10', 'over')
+    assert rows == {month: before}
+    rows[month] = {'bytes': 0, 'chunks': 0, limit: room[limit]}
+    capacity.acquire('synthetic', '2026-10', 'last')
+    with pytest.raises(live.StorageQuotaExceeded):
+        capacity.acquire('synthetic', '2026-10', 'next')

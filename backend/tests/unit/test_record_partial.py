@@ -16,6 +16,7 @@ from config.record_audio import record_identity, require_record_audio_barrier
 from config.policy import BatchUnitPolicy
 from database.record_audio import seal_record_audio, set_record_upload_pending, renew_record_token_lease
 from database.record_partial import finish_partial, PAYER_REFUSALS
+from database.batch_pipeline_intake import AdmissionDisabled
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_intake import admit
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -101,6 +102,15 @@ def test_retained_partial_finish_preserves_audio_and_does_not_register(source):
     source[1].rows[ROW]['retained_without_transcription_at'] = False
     before = deepcopy(source[1].rows)
     assert finish(source) == 'state_changed'
+    assert source[1].rows == before
+
+
+def test_scoped_hold_rechecks_before_partial_finish_write(source, monkeypatch):
+    from database import record_repair_hold
+
+    before = deepcopy(source[1].rows)
+    monkeypatch.setattr(record_repair_hold, 'is_held', lambda uid, cid: (uid, cid) == ('synthetic', 'record'))
+    assert finish(source) == 'repair_hold'
     assert source[1].rows == before
 
 
@@ -458,7 +468,24 @@ async def test_continuation_refuses_before_storage_reads(source, audio, monkeypa
     assert len([row for row in source[1].rows.values() if row.get('projection_binding')]) == 0
 
 
-@pytest.mark.parametrize('refusal', ['byok', 'discarded', 'retained'])
+async def test_scoped_hold_stops_partial_work_before_storage_reads(source, monkeypatch):
+    from database import record_repair_hold
+
+    monkeypatch.setattr(record_repair_hold, 'is_held', lambda uid, cid: True)
+    pending_record = {
+        'owner_id': 'synthetic',
+        'conversation_id': 'record',
+        'segment_id': 'partial',
+        'partial_coordinator': True,
+    }
+    result = await record_partial.drain_partial(
+        source[0], pending_record, {}, None, None, lambda: pytest.fail('held partial read storage'), now=NOW
+    )
+    assert result == {'outcome': 'held'}
+    assert all(not tx.updates and not tx.sets for tx in source[1].transactions)
+
+
+@pytest.mark.parametrize('refusal', ['byok', 'discarded', 'retained', 'repair_hold'])
 async def test_continuation_intake_rechecks_after_staging_race(source, audio, monkeypatch, refusal):
     audio.add(100)
     assert finish(source) == 'partial_finished'
@@ -471,12 +498,18 @@ async def test_continuation_intake_rechecks_after_staging_race(source, audio, mo
             set_byok(source)
         elif refusal == 'retained':
             source[1].rows[ROW]['retained_without_transcription_at'] = None
+        elif refusal == 'repair_hold':
+            from database import record_repair_hold
+
+            monkeypatch.setattr(record_repair_hold, 'is_held', lambda uid, cid: (uid, cid) == ('synthetic', 'record'))
         else:
             source[1].rows[ROW]['discarded'] = True
         return uri
 
     monkeypatch.setattr(audio.artifacts, 'stage_audio', racing)
-    with pytest.raises(ValueError, match='partial BYOK excluded|target unavailable'):
+    with pytest.raises(
+        (ValueError, AdmissionDisabled), match='partial BYOK excluded|target unavailable|continuation held'
+    ):
         await audio.drain()
     assert not any(row.get('projection_binding') for row in source[1].rows.values())
 
@@ -788,7 +821,8 @@ async def test_real_staging_admission_worker_late_audio_and_serial_receipts(sour
     store.run(lambda tx: tx.put('content', 'synthetic/' + content, {'status': 'completed'}))
     await audio.drain()
     assert pending(source)['partial_run']['complete']
-    assert source[1].rows[ROW]['record_audio_partial']['applied_generation'] == 1
+    mark = source[1].rows[ROW]['record_audio_partial']
+    assert mark['applied_generation'] == 1 and mark['applied_at'] == datetime.fromtimestamp(NOW, timezone.utc)
     audio.add(101)
     await audio.drain(now=NOW + 3600)
     await audio.drain(now=NOW + 3600)
@@ -1197,6 +1231,38 @@ async def test_frames_fill_interior_gap_after_complete_seal_and_schedule_real_wo
     assert worker.process_batch([item])[0].segment_id == item.segment_id
     assert saved[item.segment_id]['words'] and not failures
     assert source[0].run(lambda tx: tx.get('jobs', original['segment_id'])) == original
+
+
+async def test_audio_sent_twice_does_not_move_when_the_repair_ended(source, audio):
+    from utils.batch_pipeline.record_lease_append import wake_partial
+
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+    content = record_partial.page_content(pending(source)['partial_run'])
+    source[0].run(lambda tx: tx.put('content', 'synthetic/' + content, {'status': 'completed'}))
+    await audio.drain()
+    ended = source[1].rows[ROW]['record_audio_partial']
+    assert ended['applied_at'] == datetime.fromtimestamp(NOW, timezone.utc)
+    # Two days later the phone sends a piece the server has. The card waited for nothing.
+    wake_partial(source[0], 'synthetic', 'record', NOW + 2 * 86400)
+    await audio.drain(now=NOW + 2 * 86400)
+    await audio.drain(now=NOW + 2 * 86400)
+    mark = source[1].rows[ROW]['record_audio_partial']
+    assert mark['applied_generation'] == mark['generation'] > ended['generation']
+    assert mark['applied_at'] == ended['applied_at']
+
+
+def test_audio_added_after_a_repair_keeps_when_that_repair_ended(source):
+    assert finish(source) == 'partial_finished'
+    ended = {'generation': 2, 'applied_generation': 2, 'applied_at': datetime.fromtimestamp(NOW, timezone.utc)}
+    row = source[1].rows[ROW]
+    row['record_audio_partial'].update(ended)
+    row['record_upload_revision'] = (row.get('record_upload_revision') or 0) + 1
+    assert finish(source) == 'partial_finished'
+    mark = source[1].rows[ROW]['record_audio_partial']
+    assert mark['upload_revision'] == row['record_upload_revision'] and ended.items() <= mark.items()
 
 
 def test_crashed_post_seal_producer_has_partial_finish_exit_on_recovery_coordinator(source, monkeypatch):
