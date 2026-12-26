@@ -1,4 +1,4 @@
-"""When a pause ends a conversation. Apart from the other v3 settings, which pull Redis and Cloud Tasks into the GPU worker."""
+"""When a pause ends a conversation. The other v3 settings pull Redis and Cloud Tasks into the GPU worker."""
 
 import os
 
