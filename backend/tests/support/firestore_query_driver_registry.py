@@ -1050,6 +1050,7 @@ _add(
                 False,
                 'Python-only post-read owner default preservation; query shape unchanged',
             ),
+            'fill_with_completed': (True, 'False only skips the completed read; no query shape of its own'),
         },
     )
 )
@@ -3434,7 +3435,11 @@ _add(
             'gate_kind': ('explicit_memory_deletion', 'authority identity; no query filter'),
             'reason': ('source_memory_deleted', 'purge payload value; not a query filter'),
         },
-        domains={'include_legacy_commits': [False, True], 'preserve_source_replacement_receipts': [False, True]},
+        domains={
+            'include_legacy_commits': [False, True],
+            'preserve_source_replacement_receipts': [False, True],
+            'keep_live': [False, True],
+        },
     )
 )
 _add(

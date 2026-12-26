@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-recovery-idle.png",
+      "platform": "mobile-android",
+      "description": "Recovery screen before a tap, rendered by a widget test. Identical to the screen before this change.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-android-recovery-starting.png",
+      "platform": "mobile-android",
+      "description": "Recovery screen after a tap on Try Again, while the app starts, rendered by a widget test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
