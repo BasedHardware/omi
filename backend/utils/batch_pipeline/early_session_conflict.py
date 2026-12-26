@@ -92,6 +92,30 @@ def _plain_id(value: object) -> bool:
     return isinstance(value, str) and 0 < len(value.encode()) <= 256 and value == value.strip() and '/' not in value
 
 
+def route_skip(
+    repair_identity: object,
+    manifest_claims: object,
+    coverage_recovery: object,
+    recovery_hint: bool,
+    end_id: object,
+    byok_enabled: bool,
+) -> str | None:
+    """First route-level reason the full upload handler must decide."""
+    if repair_identity is not None:
+        return 'repair'
+    if manifest_claims is not None:
+        return 'manifest'
+    if coverage_recovery is not None:
+        return 'coverage_recovery'
+    if recovery_hint:
+        return 'recovery_hint'
+    if end_id:
+        return 'end_checkpoint'
+    if byok_enabled:
+        return 'byok'
+    return None
+
+
 def _file_skip(names: Sequence[str], trailing_slack: float) -> str | None:
     if not 0 < len(names) <= MAX_BACKFILL_FILES:
         return 'file_count'
