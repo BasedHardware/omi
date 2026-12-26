@@ -11,6 +11,7 @@ from database.action_item_dedup import probe_recent_dedup_ids, read_dedup_probe_
 from database.pinecone_provider_errors import ActionItemQueryThrottled
 from database.vector_db import find_similar_action_items
 from utils.observability.fallback import record_fallback
+from utils.other.request_deadline import own_key_upload_active
 from utils.retrieval.token_overlap import rank_by_overlap
 
 logger = logging.getLogger(__name__)
@@ -115,7 +116,7 @@ def fetch_dedup_candidates_for_query(uid: str, query: str, conversation: Any = N
                 reason='unavailable',
                 outcome='recovered',
             )
-        if not pinecone_enabled():
+        if own_key_upload_active() or not pinecone_enabled():
             return _lexically_related_tasks(uid, query, excluded_conversation_ids)
         try:
             similar = find_similar_action_items(uid, query, threshold=0.6, limit=10)

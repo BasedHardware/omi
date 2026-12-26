@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
+from functools import partial
 import json
 import time
 from typing import Any, cast
@@ -13,6 +14,7 @@ import os
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from utils.llm.idempotency_request import NOTES_V2_ROUTE
+from utils.other.request_deadline import UPLOAD_DEADLINE_HEADER
 from llm_gateway.gateway import conversation_cap, idempotency
 from utils.llm import background_flex, margin_attribution
 from llm_gateway.gateway.accounting import (
@@ -42,6 +44,7 @@ from llm_gateway.gateway.errors import (
     GatewayError,
     GatewayErrorCode,
     GatewayInvalidRouteConfigError,
+    GatewayProviderFailureError,
     GatewayInvalidRequestError,
 )
 from llm_gateway.gateway.schemas import ProviderRejection
@@ -99,6 +102,32 @@ def _background_flex_budget(request: Request, service: str, lane: str) -> int | 
         return None
     budget = int(raw)
     return budget if 0 < budget <= background_flex_limit_ms(lane) else None
+
+
+async def _run_upload(request: Request, deadline_ms: str, dispatch):
+    """The request body is consumed. Close the provider on disconnect or deadline."""
+    if not (deadline_ms.isascii() and deadline_ms.isdigit() and len(deadline_ms) <= 15):
+        raise GatewayInvalidRequestError('Invalid upload deadline')
+    remaining = int(deadline_ms) - time.time_ns() // 1_000_000
+    if remaining <= 0:
+        raise GatewayProviderFailureError('Upload expired', failure_class=FailureClass.TIMEOUT_BEFORE_OUTPUT)
+
+    async def disconnected():
+        while (await request.receive())['type'] != 'http.disconnect':
+            pass
+
+    call = asyncio.create_task(dispatch(upload_budget_ms=remaining))
+    closed = asyncio.create_task(disconnected())
+    try:
+        done, _ = await asyncio.wait({call, closed}, timeout=remaining / 1000, return_when=asyncio.FIRST_COMPLETED)
+        if call in done:
+            return call.result()
+        raise GatewayProviderFailureError('Upload ended', failure_class=FailureClass.TIMEOUT_BEFORE_OUTPUT)
+    finally:
+        for task in (closed, call):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(closed, call, return_exceptions=True)
 
 
 @router.post('/v1/chat/completions', response_model=None)
@@ -227,7 +256,8 @@ async def _create_chat_completion(
                 attempt_trace=attempt_trace,
             )
         with attempt_scope(proactivity):
-            result = await execute_chat_completion(
+            dispatch = partial(
+                execute_chat_completion,
                 resolved_route,
                 credentials,
                 provider_registry,
@@ -236,6 +266,11 @@ async def _create_chat_completion(
                 single_dispatch_flex=v2_trace is not None,
                 background_flex_budget_ms=_background_flex_budget(request, caller.name, resolved_route.lane.lane_id),
             )
+            deadline = request.headers.get(UPLOAD_DEADLINE_HEADER)
+            if deadline is not None and credentials.mode.value == 'byok' and keyed_request is None:
+                result = await _run_upload(request, deadline, dispatch)
+            else:
+                result = await dispatch()
         account(accounting_context)
         _safe_observe(
             lambda: observe_success(

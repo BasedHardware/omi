@@ -140,6 +140,7 @@ async def execute_chat_completion(
     max_provider_attempts: int | None = None,
     background_flex_budget_ms: int | None = None,
     single_dispatch_flex: bool = False,
+    upload_budget_ms: int | None = None,
 ) -> ExecutorResult:
     if single_dispatch_flex:
         max_provider_attempts = 1
@@ -164,6 +165,9 @@ async def execute_chat_completion(
     serving_is_lkg = selected_route_is_lkg(resolved_route)
     _validate_credential_mode(serving_route, credential_context)
     budget_ms = serving_route.timeouts.request_ms
+    if upload_budget_ms is not None:
+        budget_ms = min(budget_ms, upload_budget_ms)
+        max_provider_attempts = 1
     caller_budget_ms = background_flex_budget_ms or 0
     has_background_budget = 0 < caller_budget_ms <= background_flex_limit_ms(serving_route.lane_id)
     if has_background_budget:

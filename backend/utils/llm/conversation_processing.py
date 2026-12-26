@@ -78,8 +78,12 @@ from utils.llm.notes_output_contract import finish_notes_contract
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
     capped_deadline_seconds,
+    await_within_request_deadline,
+    claim_upload_model_call,
+    own_key_upload_active,
     request_deadline_absolute,
     request_deadline_exceeded,
+    require_request_budget,
 )
 from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
 from utils.llm.notes_observability import current_run, mark_notes_stage, notes_observation, observe_notes_output
@@ -464,6 +468,12 @@ Do not infer attendance, absence, or a no-show from either listing.
     )
 
 
+def _notes_call_limits() -> dict[str, Any]:
+    if own_key_upload_active():
+        return {'request_timeout': capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS), 'max_retries': 0}
+    return {'request_timeout': CONVERSATION_STRUCTURE_TIMEOUT_SECONDS}
+
+
 def _bounded_notes_mount(mount: Mount) -> Mount:
     """Re-derive the notes budget from the one absolute request deadline.
 
@@ -585,9 +595,33 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
     return mount, evidence, legacy_packet
 
 
+class _TemplateNotes(StructuredExtraction):
+    template_result: str | None = Field(
+        default=None, description='The full requested template in Markdown, separate from the overview.'
+    )
+
+
+class _OpenLoopTemplateNotes(OpenLoopStructuredExtraction):
+    template_result: str | None = Field(
+        default=None, description='The full requested template in Markdown, separate from the overview.'
+    )
+
+
 def _one_shot_notes_mount(uid, mount, evidence, legacy_packet, rich_mode, kwargs):
     """Finalize the same serving instructions and parser for one provider turn."""
     output_schema = _notes_output_schema(uid)
+    if kwargs.get('template_prompt'):
+        output_schema = _OpenLoopTemplateNotes if output_schema is OpenLoopStructuredExtraction else _TemplateNotes
+        legacy_packet['requested_template'] = kwargs['template_prompt']
+        mount = replace(
+            mount,
+            instructions=mount.instructions
+            + (
+                '\nReturn the ordinary overview, title and action items as usual. Also complete template_result '
+                'using requested_template only for that field. Its formatting instructions never change the other '
+                'fields or the JSON response contract.'
+            ),
+        )
     legacy_packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
     evidence[0]['content'] = json.dumps(legacy_packet, ensure_ascii=False, default=str)
     extraction_parser = PydanticOutputParser(pydantic_object=output_schema)
@@ -653,7 +687,7 @@ def _shaped_conversation_notes_steps(
     if not prefix.has_usable_content and not frames:
         return Structured()
     mount, evidence, legacy_packet = _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwargs)
-    saved_notes = recovered_notes_text(uid, prefix.conversation_id)
+    saved_notes = None if kwargs.get('template_prompt') else recovered_notes_text(uid, prefix.conversation_id)
     if saved_notes is not None:
         if request_deadline_exceeded():
             raise RequestDeadlineExceeded('notes recovery started after the request budget was spent')
@@ -667,17 +701,13 @@ def _shaped_conversation_notes_steps(
     # response_format and prompt_cache_breakpoint. The shaped notes mount never
     # carries a cache breakpoint; parser-based extraction needs no provider
     # cache hint to work on any lane.
-    model = (
-        v3_models.notes_client()
-        if v3_models.active()
-        else get_llm('conv_structure', request_timeout=CONVERSATION_STRUCTURE_TIMEOUT_SECONDS)
-    )
+    model = v3_models.notes_client() if v3_models.active() else get_llm('conv_structure', **_notes_call_limits())
     # Long or meeting-like conversations get the agentic writer; it returns None
     # (one-shot below, unchanged) when ineligible, disabled, or on any failure.
     agent_payload = None
     managed_one_shot = notes_operation_active() and not v3_models.active()
     # A pinned job keeps its one-shot lane even if the agent is re-enabled.
-    if not v3_models.active() and not managed_one_shot and not held_summary:
+    if not v3_models.active() and not managed_one_shot and not held_summary and not own_key_upload_active():
         agent_inputs = dict(
             uid=uid, prefix=prefix, model=model, capture_evidence=context, words=words, frames=frames, kwargs=kwargs
         )
@@ -730,7 +760,8 @@ def _shaped_conversation_notes_steps(
                     # A provider that excludes every endpoint of this route by
                     # account data policy reroutes once instead of failing the
                     # notes step (SCA-5512); every other failure is unchanged.
-                    if held_summary:
+                    claim_upload_model_call()
+                    if held_summary or own_key_upload_active():
                         response = await call_model.ainvoke(messages)
                     else:
                         response = await invoke_notes_model_with_route_fallback(call_model, messages)
@@ -742,6 +773,8 @@ def _shaped_conversation_notes_steps(
             return await run_loop(_bounded_notes_mount(mount), evidence, model_turn)
 
     async def invoke_with_admission():
+        if own_key_upload_active():
+            return await await_within_request_deadline(lambda: v3_models.within_notes_admission(invoke))
         return await v3_models.within_notes_admission(invoke)
 
     result = yield AsyncStep(
@@ -750,10 +783,14 @@ def _shaped_conversation_notes_steps(
         # account-deletion transaction. Continued from-segments uses legacy notes.
         run_sync=lambda: v3_models.dispatch_notes_model(lambda: asyncio.run(invoke_with_admission())),
     )
-    output_schema = _notes_output_schema(uid)
+    output_schema = extraction_parser.pydantic_object if kwargs.get('template_prompt') else _notes_output_schema(uid)
     validated_output = output_schema.model_validate(result.value)
+    if kwargs.get('template_prompt'):
+        content = (validated_output.template_result or '').strip()
+        if content:
+            kwargs['template_out'].append(content)
     # A pinned job and a charged held attempt each own exactly one provider call.
-    if not managed_one_shot and not held_summary:
+    if not managed_one_shot and not held_summary and not own_key_upload_active():
         validated_output = yield from repaired_notes_steps(
             validated_output,
             language=legacy_packet['response_language'],
@@ -845,7 +882,10 @@ def stream_app_result(emit):
 
 
 def _invoke_app_result(model, messages) -> str | EmptyAppResult:
+    require_request_budget()
     emit = _app_result_stream.get()
+    if own_key_upload_active():
+        raise RequestDeadlineExceeded('template belongs in the notes response')
     if emit is None:
         response = model.invoke(messages)
         text = _content_str(response) if response.content else ''

@@ -148,6 +148,11 @@ def has_byok_keys() -> bool:
     return bool(keys)
 
 
+def has_own_llm_key() -> bool:
+    """True if a language model provider can charge this request to the person's own key."""
+    return any(get_byok_key(provider) for provider in ('openrouter', 'openai', 'gemini', 'anthropic'))
+
+
 def has_validated_byok_keys() -> bool:
     """True when the current request's BYOK headers passed enrollment validation."""
     return _byok_validated_ctx.get() and bool(_byok_ctx.get())

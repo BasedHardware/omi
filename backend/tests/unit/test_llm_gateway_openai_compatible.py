@@ -1228,3 +1228,64 @@ def valid_request(**overrides):
     }
     request.update(overrides)
     return request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('end', ['timeout', 'disconnect', 'expired'])
+async def test_personal_upload_stops_the_provider_with_the_caller(monkeypatch, end):
+    import time
+    from utils.other.request_deadline import UPLOAD_DEADLINE_HEADER, own_key_upload_budget
+
+    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
+    client = GatewayContextChatOpenAI(model=LANE_ID, api_key='synthetic', base_url='http://localhost/v1')
+    with own_key_upload_budget(20):
+        payload = client._get_request_payload('test')
+    deadline = payload['extra_headers'][UPLOAD_DEADLINE_HEADER]
+    assert 0 < int(deadline) - time.time_ns() // 1_000_000 <= 19000
+    assert UPLOAD_DEADLINE_HEADER not in client._get_request_payload('test').get('extra_headers', {})
+
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    budgets = []
+
+    class SlowProvider:
+        async def create_chat_completion(self, request, *, timeout_ms, **kwargs):
+            budgets.append(timeout_ms)
+            started.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+    async def receive():
+        await started.wait()
+        if end == 'disconnect':
+            return {'type': 'http.disconnect'}
+        await asyncio.Future()
+
+    if end == 'timeout':
+        deadline = str(time.time_ns() // 1_000_000 + 1000)
+    elif end == 'expired':
+        deadline = '1'
+    headers = {**auth_headers(), 'X-Omi-Byok-OpenAI-Key': 'synthetic', UPLOAD_DEADLINE_HEADER: deadline}
+    request = Request(
+        {'type': 'http', 'headers': [(k.lower().encode(), v.encode()) for k, v in headers.items()]},
+        receive=receive,
+    )
+    response = await asyncio.wait_for(
+        openai_compatible._create_chat_completion(
+            request,
+            ServiceCaller(name='backend'),
+            load_gateway_config(),
+            ProviderRegistry({'openai': SlowProvider()}),
+            request_body=valid_request(),
+        ),
+        timeout=4,
+    )
+    assert response.status_code >= 400
+    if end == 'expired':
+        assert budgets == []
+    else:
+        assert len(budgets) == 1 and 0 < budgets[0] <= (1000 if end == 'timeout' else 19000)
+        assert cancelled.is_set()

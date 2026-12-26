@@ -2299,6 +2299,12 @@ _add(DriverEntry('database.daily_summaries.get_desktop_daily_usage', base={'uid'
 _add(DriverEntry('database.daily_summaries.get_summaries_count', base={'uid': UID}))
 _add(
     DriverEntry(
+        'database.conversation_tombstones.upload_session_retired',
+        base={'owner': ref_document(f'users/{UID}'), 'transaction': ref_transaction(), 'session_id': 'session'},
+    )
+)
+_add(
+    DriverEntry(
         'database.device_pairing_state._has_prior_non_untrusted_conversation',
         base={'user_ref': ref_document(f'users/{UID}')},
     )

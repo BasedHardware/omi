@@ -273,10 +273,13 @@ def stage_notes_identity(transaction, user_ref, write_data, existing, *, decode_
 def claim_late_evidence(transaction, conversation_ref, *, marker_at, fingerprint):
     """One automatic notes refresh per conversation; explicit titles veto it."""
     data = conversation_ref.get(transaction=transaction).to_dict() or {}
+    metadata = data.get('external_data') or {}
+    attempted = metadata.get('from_segments_transcript_only') or metadata.get('from_segments_own_key_attempt')
     if (
         data.get('deleted')
         or data.get('status') != 'completed'
         or (isinstance(data.get('user_title'), str) and data['user_title'].strip())
+        or (attempted and metadata.get('from_segments_own_key_revision', 0) == (data.get('sync_content_revision') or 0))
         or data.get('notes_screen_frame_count') != 0
         or not data.get('notes_written_at')
         or marker_at <= data['notes_written_at']
