@@ -447,6 +447,26 @@ def sync_conversation_index_after_write(
         return False
 
 
+def user_has_indexed_conversations(uid: str) -> bool:
+    """Whether the index still answers for this owner. Raises when it cannot be asked."""
+    if not typesense_configured():
+        raise RuntimeError("Typesense env is not configured; the conversation index cannot be read")
+    result = _payload_or_empty(
+        _typesense_client()
+        .collections[CONVERSATION_TYPESENSE_COLLECTION]
+        .documents.search(
+            {
+                "q": "*",
+                "query_by": "userId",
+                "filter_by": f"userId:={_typesense_filter_literal(uid)}",
+                "include_fields": "id",
+                "per_page": 1,
+            }
+        )
+    )
+    return int(result["found"]) > 0
+
+
 def purge_user_conversation_index(uid: str, *, raise_on_failure: bool = False) -> int:
     """Delete every indexed conversation for a user. Returns the deleted count.
 

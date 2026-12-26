@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-task-app-not-default.png",
+      "platform": "mobile-ios",
+      "description": "Widget render of ClickUp settings after the list was saved but making ClickUp the default failed. The choice stays, and Try Again retries the default.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

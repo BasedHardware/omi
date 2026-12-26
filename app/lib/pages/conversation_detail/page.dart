@@ -45,6 +45,7 @@ import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/integrations_page.dart' show IntegrationApp, IntegrationsPage;
 import 'package:omi/services/audio_download_service.dart';
@@ -217,7 +218,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   ({String id, int serial})? _selectRequest;
   late final GlobalKey _homeTranscriptKey = GlobalKey();
   TabController? _controller;
-  ConversationTab selectedTab = ConversationTab.summary;
+  ConversationTab _selectedTab = ConversationTab.summary;
+  ConversationTab get selectedTab => _selectedTab;
+  set selectedTab(ConversationTab tab) {
+    _transcriptShownAt = tab == ConversationTab.transcript ? _transcriptShownAt ?? DateTime.now() : null;
+    _selectedTab = tab;
+  }
 
   // Callback to seek audio to transcript segment (start, end) in wall seconds
   Future<void> Function(double start, double end)? _seekToSegmentCallback;
@@ -229,6 +235,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Held for dispose, when the page can no longer look the provider up.
   late final ConversationDetailProvider _detailProvider;
   late final LiveConversationRefresher _liveRefresher;
+
+  /// The failed summary edit whose Try Again is on screen, and the way to take that message down.
+  UnsavedSummaryEdit? _offeredSummaryEdit;
+  VoidCallback? _dismissSummaryOffer;
   StreamSubscription<SummaryWaitAnswer>? _summaryAnswers;
   bool _isSharing = false;
   bool _reviewInterrupted = false;
@@ -269,6 +279,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// When the summary of this conversation first showed; leaving after [ValueMomentPaywall.summaryDwell]
   /// is the first-summary moment.
   DateTime? _summaryShownAt;
+
+  /// When the Transcript tab last came forward; null while another tab is on screen.
+  DateTime? _transcriptShownAt;
 
   // Search functionality
   bool _isSearching = false;
@@ -546,6 +559,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _scheduleSummaryOpen();
     final tab = _tabForIndex(_controller!.index);
     if (tab == selectedTab) return;
+    _offerProAfterTranscript(tab);
     setState(() {
       selectedTab = tab;
       PlatformManager.instance.analytics.conversationDetailTabChanged(switch (tab) {
@@ -556,6 +570,19 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     });
   }
 
+  /// The reader moved to the Summary tab after reading the transcript. A tab the page chose itself
+  /// is not a choice of theirs. A tapped tab changes before the tap is reported ([_onDetailTabTap]),
+  /// so whose choice it was is read just after.
+  void _offerProAfterTranscript(ConversationTab tab) {
+    final since = _transcriptShownAt;
+    if (tab != ConversationTab.summary || since == null) return;
+    if (DateTime.now().difference(since) < ValueMomentPaywall.summaryDwell) return;
+    scheduleMicrotask(() {
+      if (!mounted || !_hasExplicitTabSelection && !_tabDragStartedOnTranscript) return;
+      unawaited(ValueMomentPaywall.proMoment(context, ProMoment.transcriptTab));
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -563,7 +590,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _routeUid = SharedPreferencesUtil().uid;
     _routeIdentityEpoch = AnalyticsManager.identityEpoch;
     AnalyticsManager.identityChanges.addListener(_onRouteIdentityChanged);
-    _detailProvider = context.read<ConversationDetailProvider>();
+    _detailProvider = context.read<ConversationDetailProvider>()..addListener(_dropStaleSummaryOffer);
     // Primed: the provider already answers with this conversation, so the first frame is the page.
     _providerInitialized = widget.primed && _detailProvider.conversationOrNull?.id == widget.conversation.id;
     _liveRefresher = LiveConversationRefresher(
@@ -615,6 +642,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 
       // Find the proper date and index for this conversation in the grouped conversations
       ConversationDetailPage._selectDay(provider, conversationProvider, widget.conversation);
+      provider.announceUnsavedSummaryEdit(widget.conversation.id);
 
       await provider.initConversation();
       _recordResultViewed(provider, identityEpoch);
@@ -811,6 +839,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     AnalyticsManager.identityChanges.removeListener(_onRouteIdentityChanged);
+    _detailProvider.removeListener(_dropStaleSummaryOffer);
+    // The message outlives the page, and cannot be taken down while the tree is being torn down.
+    final dismissSummaryOffer = _dismissSummaryOffer;
+    if (dismissSummaryOffer != null) WidgetsBinding.instance.addPostFrameCallback((_) => dismissSummaryOffer());
     final summaryShownAt = _summaryShownAt;
     if (summaryShownAt != null && DateTime.now().difference(summaryShownAt) >= ValueMomentPaywall.summaryDwell) {
       ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary,
@@ -837,6 +869,34 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _searchFocusNode.dispose();
     _playbackController.dispose();
     super.dispose();
+  }
+
+  /// Tells the reader about the summary edit that failed last. Try Again belongs to that edit alone.
+  void _reportUnsavedSummaryEdit() {
+    final edit = _detailProvider.lastUnsavedSummaryEdit;
+    // The provider is shared: another conversation reports its own failure when it is opened.
+    if (edit == null || edit.conversationId != widget.conversation.id) return;
+    if (!_detailProvider.canRetryUnsavedSummaryEdit(edit)) {
+      OmiFeedback.error(context, context.l10n.summaryEditChanged);
+      return;
+    }
+    _offeredSummaryEdit = edit;
+    _dismissSummaryOffer = OmiFeedback.error(
+      context,
+      context.l10n.failedToSaveCheckConnection,
+      actionLabel: context.l10n.tryAgain,
+      onAction: () => _detailProvider.retryUnsavedSummaryEdit(edit),
+    );
+  }
+
+  /// Takes Try Again down once its edit can no longer be saved as it was offered: another conversation is
+  /// open, a newer edit replaced it, or the summary changed. The last leaves the reader a choice to make.
+  void _dropStaleSummaryOffer() {
+    final edit = _offeredSummaryEdit;
+    if (edit == null || _detailProvider.canRetryUnsavedSummaryEdit(edit)) return;
+    _offeredSummaryEdit = null;
+    _dismissSummaryOffer?.call();
+    if (mounted && _detailProvider.lastUnsavedSummaryEdit == edit) _reportUnsavedSummaryEdit();
   }
 
   /// Test seam for the cancel-completes-waiter contract. Production callers use [_delay].
@@ -1001,6 +1061,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         if (!context.read<ConnectivityProvider>().isConnected) {
           ConnectivityProvider.showNoInternetDialog(context);
           break;
+        }
+        if (ValueMomentPaywall.regeneratedBefore()) {
+          if (!await ValueMomentPaywall.proMoment(context, ProMoment.regenerateSummary)) break;
+          if (!mounted || provider.loadingReprocessConversation) break;
         }
         // The Summary tab is the single progress and (with the v2 gate) failure surface, so a
         // request started from the ⋯ menu while Transcript is open moves there.
@@ -1250,6 +1314,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// written first so a failure lands here, not as an unhandled error behind the sheet.
   Future<void> _exportTranscript(ConversationDetailProvider provider) async {
     if (_isSharing) return; // one export or share at a time, Try Again included
+    if (!await ValueMomentPaywall.proMoment(context, ProMoment.export) || !mounted || _isSharing) return;
     final l10n = context.l10n;
     final dates = OmiDateFormat.of(context);
     final origin = shareSheetOrigin(_shareButtonKey);
@@ -1877,9 +1942,14 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 }
               },
             );
+          case 'SEGMENT_EDIT_GONE':
+            OmiFeedback.error(context, context.l10n.transcriptLineChanged);
+          case 'SEGMENT_EDIT_LIMIT':
+            OmiFeedback.error(context, context.l10n.transcriptEditLimitReached);
           case 'SEGMENT_EDIT_FAILED':
-          case 'SUMMARY_EDIT_FAILED':
             OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+          case 'SUMMARY_EDIT_FAILED':
+            _reportUnsavedSummaryEdit();
         }
       },
       showInfo: (info) {
@@ -1899,7 +1969,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 detailProvider.getDisplayedSummarySelection().kind == ConversationSummaryKind.empty &&
                 summaryRetrySlotApplies(open);
             if (noticeShown) break;
-            OmiFeedback.info(context, context.l10n.summaryTranscriptionPendingBody);
+            OmiFeedback.info(
+                context,
+                TranscriptionPendingConversations.body(context.l10n, open) ??
+                    TranscriptionPendingConversations.title(context.l10n, open));
         }
       },
       child: Scaffold(
@@ -1944,8 +2017,11 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 // conversation (D2), and the iOS edge swipe always goes back.
                 onTap: _closeSearchIfEmpty,
                 child: Builder(builder: (context) {
-                  final scrolls = ExperimentalDesign.of(context);
-                  final summaryHidden = scrolls && !_endKeepsPage && _hidesSummaryTab(conversation);
+                  // At the accessibility text sizes the header alone can fill a small phone, so it
+                  // scrolls away there too.
+                  final scrolls = ExperimentalDesign.of(context) || isLargeText(context);
+                  final summaryHidden =
+                      ExperimentalDesign.of(context) && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
                   final header = <Widget>[
                     // Title and facts, shared by both tabs (#17297), then the tab row (v3).

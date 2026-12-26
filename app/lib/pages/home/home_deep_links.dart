@@ -22,6 +22,7 @@ import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/pages/home/item_list_sheet.dart';
 import 'package:omi/pages/memories/page.dart';
 import 'package:omi/pages/memories/widgets/memory_edit_sheet.dart';
@@ -308,6 +309,9 @@ Future<bool> openHomeDeepLink(
         case ConversationOpenGone():
           OmiMissingTarget.conversationGone.show(context);
           return false;
+        case ConversationOpenOlderThanPlan():
+          unawaited(showOlderNotesInfo(context));
+          return false;
         case ConversationOpenLocked():
           OmiMissingTarget.conversationLocked.show(context);
           return false;
@@ -427,5 +431,5 @@ Future<void> _prepareChat(BuildContext context, String? id) async {
   if (appId.isNotEmpty) selectedApp = await appProvider.getAppFromId(appId);
   appProvider.setSelectedChatAppId(appId);
   await messageProvider.refreshMessages();
-  if (messageProvider.messages.isEmpty) messageProvider.sendInitialAppMessage(selectedApp);
+  messageProvider.greetIfEmpty(selectedApp);
 }

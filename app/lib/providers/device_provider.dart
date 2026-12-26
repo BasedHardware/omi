@@ -393,6 +393,21 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     captureProvider?.updateRecordingDevice(null);
   }
 
+  /// The live link was made for the account signed in now. [clearUserData] leaves a link up, and one from
+  /// before records for nobody.
+  bool get isConnectedForAccount =>
+      isConnected &&
+      connectedDevice != null &&
+      _admittedConnectGeneration == _sessionGeneration &&
+      _connectedFor?.uid == SharedPreferencesUtil().uid;
+
+  /// Drops a link that is not [isConnectedForAccount], so the device can be found and connected again.
+  Future<void> dropLinkOfPreviousAccount() async {
+    final device = connectedDevice;
+    if (device == null || isConnectedForAccount) return;
+    await ServiceManager.instance().device.disconnectDevice(device.id);
+  }
+
   /// Invalidates in-flight connect, firmware, and auto-sync work. The BLE link
   /// is hardware and is not torn down; WAL attach, coordinator wake, and other
   /// account publication from the retired generation must not land.
@@ -1500,7 +1515,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
   void _notifyCaptureLinkLost(String? deviceId) {
     final intentional = deviceId != null && _intentionalDisconnectDevices.contains(deviceId.toUpperCase());
-    if (!intentional && deviceId != null && BleBridge.instance.preservesCaptureIntent(deviceId)) return;
+    if (!intentional && deviceId != null && BleBridge.instance.preservesCaptureIntent(deviceId)) {
+      captureProvider?.pendantLinkInterrupted();
+      return;
+    }
     captureProvider?.updateRecordingDevice(null,
         reconnectDeviceId: !intentional &&
                 deviceId != null &&
@@ -1555,6 +1573,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
           manufacturerName: device.manufacturerName,
           serialNumber: device.serialNumber,
           bootloaderSha256: await readConnectedBootloaderSha256(device.id),
+          // The OpenGlass update page tells "nothing newer" from a check that failed.
+          noNewerAsUpToDate: _isOmiGlassDevice,
         ) ??
         {};
 
@@ -1919,7 +1939,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         Map<String, dynamic>? latestOmiGlassFirmwareDetails;
 
         // For OmiGlass devices, populate the firmware details for the OTA UI
-        if (_isOmiGlassDevice && firmwareDetails.isNotEmpty) {
+        if (_isOmiGlassDevice && DeviceUtils.isNoNewerFirmware(firmwareDetails)) {
+          latestOmiGlassFirmwareDetails = DeviceUtils.firmwareNoNewer;
+        } else if (_isOmiGlassDevice && firmwareDetails.isNotEmpty) {
           // Map backend response to OmiGlass OTA UI expected format
           final versionStr = firmwareDetails['version']?.toString() ?? '';
           final cleanVersion = versionStr.startsWith('v') ? versionStr.substring(1) : versionStr;

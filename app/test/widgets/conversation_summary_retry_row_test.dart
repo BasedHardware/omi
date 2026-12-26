@@ -235,6 +235,22 @@ void main() {
     expect(find.text(_l10n(tester).summaryTranscriptionPendingTitle), findsNothing);
   });
 
+  for (final title in [TranscriptionPendingConversations.serverHoldTitle, 'Venue planning']) {
+    testWidgets('a row the server gave up on says so once, under its own title "$title"', (tester) async {
+      await _pumpRow(tester,
+          conversation: ServerConversation.fromJson({
+            ...heldListRowJson(),
+            'transcription_wait': 'failed',
+            'structured': {...heldListRowJson()['structured'] as Map<String, dynamic>, 'title': title},
+          }));
+      final l10n = _l10n(tester);
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(l10n.summaryTranscriptionFailedTitle), findsOneWidget);
+      expect(find.text(l10n.summaryTranscriptionPendingTitle), findsNothing);
+      expect(_retryButton, findsNothing);
+    });
+  }
+
   testWidgets('the row follows the not-transcribed set without a tap, and a settled copy clears it', (tester) async {
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);

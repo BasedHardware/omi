@@ -1,5 +1,7 @@
 # Morning reminder and first week email
 
+**Closed 2026-12-25 by Nik: successful, goes to everyone.** The outcome is in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 **Superseded on 2026-12-17 (Nik).** The morning reminder is now the always-on trial education
 sequence, [`wear-trial-edu-v1`](wear-trial-edu-v1.md): the roster is rolling since 2026-12-17
 18:55 UTC (every current eligible trial, not the frozen 566), the copy changed to day-indexed

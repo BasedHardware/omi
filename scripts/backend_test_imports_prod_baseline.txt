@@ -88,7 +88,6 @@ test_core_feature_headline_contract.py
 test_core_features_recording_rules.py
 test_credit_limit_notification_async.py
 test_cutover_evidence_readiness.py
-test_daily_summary_depth_prompt.py
 test_daily_summary_location_address_fill.py
 test_daily_summary_monitoring_contract.py
 test_db_resize_workflow.py

@@ -4,6 +4,7 @@ import 'package:omi/backend/http/api/task_suggestions.dart';
 import 'package:omi/backend/http/api/task_projects.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/action_items_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 import 'api_presentation.dart';
@@ -66,7 +67,7 @@ class ActionItemsApiStatus extends StatelessWidget {
                 Text(
                   copy,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white),
+                  style: OmiType.body,
                 ),
                 if (view.problem?.retryable == true)
                   TextButton(

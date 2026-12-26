@@ -9,6 +9,7 @@
 import 'package:omi/pages/chat/widgets/chat_budget_pause.dart';
 import 'dart:async';
 
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -355,6 +356,10 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           // Empty, the sheet is glass over the blurred page underneath (chat_route.dart); once there
           // is a transcript it turns solid so long answers stay readable.
           final isGlass = provider.messages.isEmpty && !provider.isLoadingMessages && !provider.isClearingChat;
+          final historyFailed = provider.historyProblem != null && !provider.isLoadingMessages;
+          final historyError =
+              OmiErrorState(message: context.l10n.somethingWentWrong, onRetry: provider.refreshMessages);
+          final greeting = ChatGreeting(isConnected: connectivityProvider.isConnected, name: prefs.givenName);
           return AnimatedContainer(
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOut,
@@ -391,8 +396,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                   child: Column(
                     children: [
                       // Hidden while its retry runs: the loading state below is the one indicator.
-                      if (provider.historyProblem != null && !provider.isLoadingMessages)
-                        OmiErrorState(message: context.l10n.somethingWentWrong, onRetry: provider.refreshMessages),
+                      if (historyFailed && provider.messages.isNotEmpty) historyError,
                       if (provider.hasOlderMessages)
                         TextButton(
                           key: const Key('chat_load_older'),
@@ -410,7 +414,10 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                             : provider.isClearingChat
                                 ? OmiLoadingState(label: context.l10n.deletingMessages)
                                 : (provider.messages.isEmpty)
-                                    ? ChatGreeting(isConnected: connectivityProvider.isConnected, name: prefs.givenName)
+                                    ? historyFailed
+                                        // One scroll view: at the largest text the two do not fit together.
+                                        ? SingleChildScrollView(child: Column(children: [historyError, greeting]))
+                                        : greeting
                                     : _buildTranscript(provider),
                       ),
                       const ChatBudgetPause(),
@@ -611,10 +618,13 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                         padding: const EdgeInsets.only(right: 10, top: 4),
                         child: VoiceRecorderWidget(
                           onTranscriptReady: (transcript, autoSend) {
-                            textController.text = transcript;
+                            // Home's mic opens chat with the saved draft already in the box: keep it, and
+                            // never send words the person has not seen beside the dictation.
+                            final typed = textController.text;
+                            textController.text = VoiceRecorderProvider.appendDictation(typed, transcript);
                             voiceRecorderProvider.close();
                             context.read<MessageProvider>().setNextMessageOriginIsVoice(true);
-                            if (autoSend && transcript.trim().isNotEmpty) {
+                            if (autoSend && typed.trim().isEmpty && transcript.trim().isNotEmpty) {
                               _sendMessageUtil(transcript.trim());
                             }
                           },
@@ -648,7 +658,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                             isDense: true,
                           ),
                           minLines: 1,
-                          maxLines: 8,
+                          maxLines: isLargeText(context) ? 3 : 8,
                           keyboardType: TextInputType.multiline,
                           textCapitalization: TextCapitalization.sentences,
                           style: OmiType.callout.copyWith(height: 1.3),
@@ -758,6 +768,11 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     );
   }
 
+  Future<void> _attach(void Function(MessageProvider messages) pick) async {
+    if (!mounted || !await ValueMomentPaywall.proMoment(context, ProMoment.chatAttachment)) return;
+    if (mounted) pick(context.read<MessageProvider>());
+  }
+
   Widget _buildAttachButton(BuildContext context, MessageProvider provider) {
     return PullDownButton(
       itemBuilder: (context) => [
@@ -766,7 +781,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           iconWidget: const FaIcon(FontAwesomeIcons.camera, size: 16),
           onTap: () {
             OmiHaptics.selection();
-            if (mounted) this.context.read<MessageProvider>().captureImage();
+            unawaited(_attach((messages) => messages.captureImage()));
           },
         ),
         PullDownMenuItem(
@@ -774,7 +789,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           iconWidget: const FaIcon(FontAwesomeIcons.images, size: 16),
           onTap: () {
             OmiHaptics.selection();
-            if (mounted) this.context.read<MessageProvider>().selectImage();
+            unawaited(_attach((messages) => messages.selectImage()));
           },
         ),
         PullDownMenuItem(
@@ -782,7 +797,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           iconWidget: const FaIcon(FontAwesomeIcons.folder, size: 16),
           onTap: () {
             OmiHaptics.selection();
-            if (mounted) this.context.read<MessageProvider>().selectFile();
+            unawaited(_attach((messages) => messages.selectFile()));
           },
         ),
       ],
@@ -1216,9 +1231,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
     // Get the selected app and send initial message if needed
     var app = appProvider.getSelectedApp();
-    if (messageProvider.messages.isEmpty) {
-      messageProvider.sendInitialAppMessage(app);
-    }
+    messageProvider.greetIfEmpty(app);
   }
 }
 

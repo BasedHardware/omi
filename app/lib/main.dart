@@ -35,6 +35,7 @@ import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/startup/launch_shell.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/widgets/bluetooth_guidance_listener.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -70,6 +71,7 @@ import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
 import 'package:omi/startup/local_dev_reachability.dart';
+import 'package:omi/startup/single_start.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
@@ -78,6 +80,7 @@ import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/backend/http/action_items_api_contract.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/announcement_provider.dart';
+import 'package:omi/mobile/mobile_app.dart' show MobileApp;
 import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/auth_provider.dart';
@@ -216,9 +219,11 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   }
 }
 
-/// Set once [ServiceManager.init] has run: it refuses a second call, and Try Again on the startup
-/// failure screen re-runs [_init].
+/// Set once each has run: Try Again re-runs [_init], and [initOpus] throws on a second call.
 bool _serviceManagerInitialized = false;
+bool _opusInitialized = false;
+
+final _singleStart = SingleStart();
 
 final StartupErrorRouter _startupErrorRouter = StartupErrorRouter(
   report: (error, stack, {required fatal, required origin}) {
@@ -334,6 +339,7 @@ Future _init() async {
   }
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
+  unawaited(PlatformManager.instance.intercom.finishSignOut());
   // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
   SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
@@ -360,23 +366,43 @@ Future _init() async {
       () => waitForLocalDevStack(endpoints: localDevStack, show: runApp),
     );
   }
+  // The account this phone already knows waits for its checks on a screen, not on the launch image.
+  // The app itself is still built only after them.
+  final launch = LaunchWait();
+  if (!PhysicalQualification.enabled &&
+      AuthenticationProvider.isKnownAccount(FirebaseAuth.instance.currentUser) &&
+      MobileApp.opensHome()) {
+    final appearance = AppearanceProvider();
+    final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    final brightness = resolveAppearanceBrightness(appearance.shown, platformBrightness);
+    OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
+    runApp(LaunchShell(
+      wait: launch,
+      themeMode: appearance.shown,
+      fresh: appearance.fresh,
+      locale: LocaleProvider.savedIn(await SharedPreferences.getInstance()),
+    ));
+    appearance.dispose();
+  }
   // ConnectivityService snapshots its health-check URLs when ServiceManager
   // initializes, so initialize it only after restoring (or clearing) the
   // persisted override. This also makes release builds pin their flavor URL
   // before the first connectivity probe.
   if (!_serviceManagerInitialized) {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      // No limit: transcription that is running in the background finishes first.
       await const MethodChannel('com.omi/on_device').invokeMethod<void>('awaitBackgroundIdle');
     }
-    await PhysicalQualification.startupStage('service_manager_init', () => ServiceManager.init());
+    await PhysicalQualification.startupStage(
+        'service_manager_init', () => LaunchWait.step(() => ServiceManager.init()));
     _serviceManagerInitialized = true;
   }
   await PhysicalQualification.startupStage(
     'autoremove_default',
-    () async {
+    () => LaunchWait.step(() async {
       await SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault();
       await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
-    },
+    }),
   );
   OnboardingSyncRuntime.initialize();
   SiriIntegration.instance.installEvents();
@@ -388,7 +414,7 @@ Future _init() async {
   // TestFlight remains a distribution/telemetry signal; production-family
   // builds always use the established production backend.
   if (F.env == Environment.prod) {
-    Env.isTestFlight = await EnvironmentDetector.isTestFlight();
+    Env.isTestFlight = await LaunchWait.step(EnvironmentDetector.isTestFlight);
   }
 
   if (PhysicalQualification.enabled) {
@@ -407,7 +433,7 @@ Future _init() async {
 
   bool isAuth = await PhysicalQualification.startupStage(
     'resolve_auth',
-    () => resolveStartupAuth(() => AuthService.instance.getIdToken()),
+    () => launch.run(() => resolveStartupAuth(() => AuthService.instance.getIdToken())),
   );
   if (isAuth) {
     OnboardingSyncRuntime.wake();
@@ -428,11 +454,15 @@ Future _init() async {
     if (bootstrapUser != null && !bootstrapUser.isAnonymous) {
       await PhysicalQualification.startupStage(
         'bind_owner',
-        () => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid),
+        () => launch.run(() => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid)),
       );
     }
   }
-  initOpus(await PhysicalQualification.startupStage<dynamic>('opus_load', opus_flutter.load));
+  if (!_opusInitialized) {
+    initOpus(await PhysicalQualification.startupStage<dynamic>(
+        'opus_load', () => LaunchWait.step<dynamic>(opus_flutter.load)));
+    _opusInitialized = true;
+  }
 
   // Register native BLE bridge
   if (PhysicalQualification.enabled) {
@@ -471,7 +501,9 @@ Future _init() async {
 }
 
 /// Runs start-up and shows the app, or the failure screen (whose Try Again calls this again).
-Future<void> _start({bool forceFull = false}) async {
+Future<void> _start({bool forceFull = false}) => _singleStart.run(() => _startOnce(forceFull: forceFull));
+
+Future<void> _startOnce({required bool forceFull}) async {
   BootRecovery? recovery;
   try {
     if (!PhysicalQualification.enabled) _startupErrorRouter.beginStartup();
@@ -653,7 +685,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     // From launch on, before any listen socket opens: Home may never mount on a background launch.
     ListenClientState.instance.onLifecycle(WidgetsBinding.instance.lifecycleState);
     if (!PhysicalQualification.enabled) {
-      _appSessionTelemetry.recordColdStart();
+      _appSessionTelemetry.recordColdStart(
+        firstFrameMs: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && AnalyticsManager.trackingEnabled
+            ? AppSessionTelemetry.iosFirstFrameMs()
+            : null,
+      );
       if (_patchesEnabled) {
         WidgetsBinding.instance.addPostFrameCallback((_) async {
           final updates = await _preparedUpdates;
@@ -784,10 +820,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     return MultiProvider(
       providers: appProviders(),
       builder: (context, child) {
-        final mode = context.watch<AppearanceProvider>().mode;
+        final appearance = context.watch<AppearanceProvider>();
+        final mode = appearance.shown;
         final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
         final brightness = resolveAppearanceBrightness(mode, platformBrightness);
-        OmiColors.active = OmiColors.forBrightness(brightness);
+        OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
         return WithForegroundTask(
           child: MaterialApp(
             debugShowCheckedModeBanner: F.env == Environment.dev,
@@ -802,7 +839,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               GlobalCupertinoLocalizations.delegate,
             ],
             supportedLocales: AppLocalizations.supportedLocales,
-            theme: buildOmiTheme(brightness: Brightness.light),
+            theme: buildOmiTheme(brightness: Brightness.light, fresh: appearance.fresh),
             darkTheme: buildOmiTheme(brightness: Brightness.dark),
             themeMode: mode,
             builder: (context, child) {
@@ -811,8 +848,12 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
               };
               final content = AnnotatedRegion<SystemUiOverlayStyle>(
-                value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-                child: KeyedSubtree(key: ValueKey(brightness), child: child!),
+                value: brightness == Brightness.dark
+                    ? SystemUiOverlayStyle.light
+                    : appearance.fresh
+                        ? OmiFresh.systemBars
+                        : SystemUiOverlayStyle.dark,
+                child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
               );
               final guidedContent = BluetoothGuidanceListener(child: content);
               return PrimaryLanguageSync(

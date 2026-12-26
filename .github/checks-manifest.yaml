@@ -1617,6 +1617,8 @@ checks:
     command: ["python3", "backend/scripts/check_test_fidelity_diff.py", "--base", "{base}"]
     triggers: ["backend/tests/**/*.py", "backend/scripts/check_test_fidelity_diff.py"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.5
     reason: "#26824 checked a metric by reading Python source. Exercise behavior in new tests and limit patching."
   - id: backend-module-isolation
     command: ["python3", "backend/scripts/check_module_stub_pollution.py", "--files", "{changed_files}", "--check-allowlist-monotonic", "{base}"]
@@ -1807,7 +1809,7 @@ checks:
     reason: "the local desktop release rehearsal must remain manual, exact-failed-build-bound, credential-safe, and incapable of publishing or changing a release channel"
   - id: mobile-internal-build-cadence
     command: ["python3", ".github/scripts/test_dispatch_mobile_internal_builds.py"]
-    triggers: [".github/scripts/dispatch_mobile_internal_builds.py", ".github/scripts/test_dispatch_mobile_internal_builds.py", ".github/workflows/mobile_internal_build.yml", "codemagic.yaml", "app/scripts/checkout_release_source_pin.sh", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/dispatch_mobile_internal_builds.py", ".github/scripts/test_dispatch_mobile_internal_builds.py", ".github/workflows/mobile_internal_build.yml", ".github/workflows/android_internal_build.yml", "codemagic.yaml", "app/scripts/checkout_release_source_pin.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "internal mobile builds are dispatched on a cadence, so who gets an instant build and when the batch fires must stay pinned rather than drift back to build-per-merge"
   - id: play-internal-publish-contract
@@ -1815,6 +1817,11 @@ checks:
     triggers: ["app/scripts/play_internal_publish.py", "app/scripts/play_internal_publish_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Play flipped changesNotSentForReview five times by 2026-11-21; android-internal-auto publishes without it and retries held only on Play's held instruction, recording the mode for the dispatcher"
+  - id: android-resign-contract
+    command: ["python3", ".github/scripts/test_resign_codemagic_bundle.py"]
+    triggers: [".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/workflows/android_resign_upload.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the re-sign run holds the Play upload key in a public repository, so its main-only start, off-by-default upload, content comparison, full fingerprint check and key cleanup must stay pinned"
   - id: mobile-distribution-contract
     command: ["python3", ".github/scripts/test_mobile_distribution.py"]
     triggers: [".github/scripts/mobile_distribution.py", ".github/scripts/test_mobile_distribution.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/scripts/test_dispatch_mobile_internal_builds.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
@@ -2080,7 +2087,7 @@ checks:
     reason: "#9991 keeps backend deploy source selection bound to one successful main Release Eligibility proof"
   - id: backend-deploy-source-admission-fixtures
     command: ["python3", ".github/scripts/test_check_backend_deploy_source_admission.py"]
-    triggers: [".github/workflows/gcp_backend.yml", ".github/workflows/gcp_backend_auto_dev.yml", ".github/actions/deploy-backend-stack/**", ".github/actions/firestore-readiness/**", ".github/scripts/verify_backend_release_admission.py", ".github/scripts/verify_auto_backend_release_admission.py", ".github/scripts/check_backend_deploy_source_admission.py", ".github/scripts/test_check_backend_deploy_source_admission.py", ".github/scripts/test_verify_auto_backend_release_admission.py", ".github/scripts/workflow_composite_contract.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/gcp_backend.yml", ".github/workflows/gcp_backend_auto_dev.yml", ".github/actions/deploy-backend-stack/**", ".github/actions/firestore-readiness/**", ".github/scripts/verify_backend_release_admission.py", ".github/scripts/verify_auto_backend_release_admission.py", ".github/scripts/workerd_*.py", ".github/scripts/check_backend_deploy_source_admission.py", ".github/scripts/test_check_backend_deploy_source_admission.py", ".github/scripts/test_verify_auto_backend_release_admission.py", ".github/scripts/workflow_composite_contract.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#9991 mutation-tests workflow-run event, result, branch, SHA, repository, and manual proof drift"
   - id: pushd-release-fixtures
@@ -2595,6 +2602,19 @@ checks:
     triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PR 28423/SCA-5050: normalize datetime operands at UTC age and day boundaries"
+  - id: company-metrics-guard
+    command: ["python3", ".github/scripts/check_company_metrics.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
+    triggers: ["all"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.5
+    requires_pr_body: true
+    reason: "Dec 24 2026 audit: company figures had reached public PR text; reject them in the title, body, commit messages and added lines"
+  - id: company-metrics-guard-tests
+    command: ["python3", ".github/scripts/test_check_company_metrics.py"]
+    triggers: [".github/scripts/check_company_metrics.py", ".github/scripts/test_check_company_metrics.py", ".github/scripts/check_prose_hold.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify the company-metrics patterns, exempt paths, waiver and figure-free output"
   - id: prose-hold-guard
     command: ["python3", ".github/scripts/check_prose_hold.py", "--pr-body-file", "{pr_body_file}"]
     triggers: ["all"]

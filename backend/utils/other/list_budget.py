@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Callable, Iterable, List, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Iterable, Iterator, List, Optional
 
 try:  # google-api_core ships with google-cloud-firestore
     from google.api_core.exceptions import DeadlineExceeded as _FirestoreDeadlineExceeded  # type: ignore[assignment]
@@ -184,6 +185,8 @@ class ListReadBudget:
         self._exhaustion: Optional[BudgetExhaustionReason] = None
         # Aggregate counters (telemetry only — never user-identifying).
         self.docs_scanned = 0
+        self._list_scan: tuple[int, int | None] = (0, None)
+        self._list_markers: tuple[int, int | None] = (0, None)
         self.visibility_pending = False
         self.large_conversation_page = False
         self.standard_conversation_page = False
@@ -191,6 +194,35 @@ class ListReadBudget:
         self.strict_documents = strict_documents
         # Opt in only for routes whose nested SDK queries all have known bounds.
         self.require_bounded_queries = False
+
+    def begin_list_markers(self, now_ns: int) -> None:
+        self._list_markers = (self._list_markers[0], now_ns)
+
+    def end_list_markers(self, now_ns: int) -> None:
+        self._list_markers = (self.list_markers_at(now_ns), None)
+
+    def list_markers_at(self, now_ns: int) -> int:
+        elapsed, started = self._list_markers
+        return elapsed if started is None else elapsed + now_ns - started
+
+    @property
+    def list_markers_ns(self) -> int:
+        return self.list_markers_at(time.perf_counter_ns())
+
+    def begin_list_scan(self, now_ns: int) -> None:
+        self._list_scan = (self._list_scan[0], now_ns)
+
+    def end_list_scan(self, now_ns: int) -> None:
+        elapsed, started = self._list_scan
+        if started is not None:
+            self._list_scan = (elapsed + now_ns - started, None)
+
+    @property
+    def list_scan_ns(self) -> int:
+        # One reader worker publishes both values together. A deadline can
+        # sample its open interval without waiting for it or committing time twice.
+        elapsed, started = self._list_scan
+        return elapsed if started is None else elapsed + time.perf_counter_ns() - started
 
     @classmethod
     def for_request(
@@ -298,6 +330,22 @@ class ListReadBudget:
         return self._max_documents
 
     # -- accounting ---------------------------------------------------------
+
+    @contextmanager
+    def reserve_time(self, seconds: float) -> Iterator[None]:
+        """Stop a scan early enough to verify its rows under the original deadline."""
+        deadline = self._deadline
+        previous = self._exhaustion
+        self._deadline -= max(0.0, min(seconds, self.remaining_seconds / 2))
+        try:
+            yield
+        finally:
+            self._deadline = deadline
+            if previous is None and self._exhaustion == 'deadline' and self.remaining_seconds > 0:
+                # Only the scan ran out of time. Keep truncation sticky while
+                # allowing the verification reads to charge the same budget.
+                self._exhaustion = None
+                self.mark_partial()
 
     def mark_exhausted(self, reason: BudgetExhaustionReason) -> None:
         """Flag truncation without raising; partial results still ship."""

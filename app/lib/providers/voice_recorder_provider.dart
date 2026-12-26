@@ -181,8 +181,14 @@ class VoiceRecorderProvider extends ChangeNotifier {
     });
   }
 
+  /// Starts a new voice note. Does nothing while one is recording, transcribing or waiting to be
+  /// retried: a new note deletes the audio of the last one, so that takes an explicit discard.
   Future<void> startRecording() async {
-    if (_state == VoiceRecorderState.recording) return;
+    if (isActive) return;
+    await _startNewRecording();
+  }
+
+  Future<void> _startNewRecording() async {
     final generation = ++_recordingGeneration;
 
     _state = VoiceRecorderState.recording;
@@ -400,9 +406,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           _state = VoiceRecorderState.transcribeSuccess;
           _isProcessing = false;
           notifyListeners();
-          final autoSend = _autoSendRequested;
-          _autoSendRequested = false;
-          _onTranscriptReady?.call(transcript, autoSend);
+          _deliverTranscript(transcript);
           close();
         } else {
           _markTranscriptionFailed(
@@ -437,7 +441,8 @@ class VoiceRecorderProvider extends ChangeNotifier {
       // WAV conversion failed but PCM survived — retry from PCM
       await processRecording();
     } else {
-      await startRecording();
+      // No audio survived, so there is nothing to protect.
+      await _startNewRecording();
     }
   }
 
@@ -460,9 +465,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           _state = VoiceRecorderState.transcribeSuccess;
           _isProcessing = false;
           notifyListeners();
-          final autoSend = _autoSendRequested;
-          _autoSendRequested = false;
-          _onTranscriptReady?.call(transcript, autoSend);
+          _deliverTranscript(transcript);
           close();
         } else {
           _markTranscriptionFailed(
@@ -482,6 +485,24 @@ class VoiceRecorderProvider extends ChangeNotifier {
       _showTranscriptionFailedSnackbar(e);
     }
   }
+
+  /// Chat takes the transcript while it is open. If it closed meanwhile, the words join the saved
+  /// draft chat restores, since [close] is about to delete the audio.
+  void _deliverTranscript(String transcript) {
+    final autoSend = _autoSendRequested;
+    _autoSendRequested = false;
+    final onTranscriptReady = _onTranscriptReady;
+    if (onTranscriptReady != null) {
+      onTranscriptReady(transcript, autoSend);
+      return;
+    }
+    final prefs = SharedPreferencesUtil();
+    prefs.chatMessageDraft = appendDictation(prefs.chatMessageDraft, transcript);
+  }
+
+  /// [transcript] after whatever is already [typed].
+  static String appendDictation(String typed, String transcript) =>
+      typed.trim().isEmpty ? transcript : '${typed.trimRight()} $transcript';
 
   static Future<Directory> _recordingsDirectory() async {
     final supportDir = await getApplicationSupportDirectory();

@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 072cdc44c9752e1109c1b05f32571df0b7b02ee777276628e42354fe8f1bd0b6
+// Extracted shell SHA256 (imports, telemetry field, builder chain): 0f09b8e91ca6c6b842adfb6126741808a9b8f0cc28616061d13f21784f221f9f
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
@@ -29,6 +29,7 @@ import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/startup/launch_shell.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/widgets/bluetooth_guidance_listener.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -63,6 +64,7 @@ import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
 import 'package:omi/startup/local_dev_reachability.dart';
+import 'package:omi/startup/single_start.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
@@ -71,6 +73,7 @@ import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/backend/http/action_items_api_contract.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/announcement_provider.dart';
+import 'package:omi/mobile/mobile_app.dart' show MobileApp;
 import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/auth_provider.dart';
@@ -175,10 +178,11 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
           ChangeNotifierProvider(create: (_) => LocaleProvider()),
         ],
         builder: (context, child) {
-          final mode = context.watch<AppearanceProvider>().mode;
+          final appearance = context.watch<AppearanceProvider>();
+          final mode = appearance.shown;
           final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
           final brightness = resolveAppearanceBrightness(mode, platformBrightness);
-          OmiColors.active = OmiColors.forBrightness(brightness);
+          OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
           return WithForegroundTask(
             child: MaterialApp(
               debugShowCheckedModeBanner: F.env == Environment.dev,
@@ -193,7 +197,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                 GlobalCupertinoLocalizations.delegate,
               ],
               supportedLocales: AppLocalizations.supportedLocales,
-              theme: buildOmiTheme(brightness: Brightness.light),
+              theme: buildOmiTheme(brightness: Brightness.light, fresh: appearance.fresh),
               darkTheme: buildOmiTheme(brightness: Brightness.dark),
               themeMode: mode,
               builder: (context, child) {
@@ -202,8 +206,12 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                   return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
                 };
                 final content = AnnotatedRegion<SystemUiOverlayStyle>(
-                  value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-                  child: KeyedSubtree(key: ValueKey(brightness), child: child!),
+                  value: brightness == Brightness.dark
+                      ? SystemUiOverlayStyle.light
+                      : appearance.fresh
+                          ? OmiFresh.systemBars
+                          : SystemUiOverlayStyle.dark,
+                  child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
                 );
                 final guidedContent = BluetoothGuidanceListener(child: content);
                 return PrimaryLanguageSync(

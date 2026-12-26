@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-live-pill-and-title.png",
+      "platform": "mobile-ios",
+      "description": "Before and after: live upload pill with automatic upload off, and the title of a recording still transcribing",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-offline-sync-large-text.png",
+      "platform": "mobile-ios",
+      "description": "Before and after: Offline Sync status card at 2.0x and 3.1x text",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-failed-send-keeps-text.png",
+      "platform": "mobile-ios",
+      "description": "Before and after: a review answer and a correction that could not be sent",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-key-revoke-failed.png",
+      "platform": "mobile-ios",
+      "description": "Before and after: an API key that could not be revoked",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-tasks-refresh-failed.png",
+      "platform": "mobile-ios",
+      "description": "Before and after: a Tasks refresh that failed over a loaded list",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-summary-changed.png",
+      "platform": "mobile-ios",
+      "description": "A rewritten summary that did not save: a failed connection, and a summary that changed meanwhile",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

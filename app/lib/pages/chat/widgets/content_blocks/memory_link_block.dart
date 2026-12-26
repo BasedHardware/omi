@@ -85,6 +85,7 @@ class _MemoryLinkBlockState extends State<MemoryLinkBlock> {
       onAction: () {
         if (mounted) _open(provider);
       },
+      icon: Icons.cloud_off_rounded,
     );
   }
 

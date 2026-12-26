@@ -6,6 +6,7 @@
 // device/account switches were the recurring capture-corruption incidents. The
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
@@ -28,6 +29,7 @@ import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'dart:io';
 
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
+import 'package:omi/utils/boot_clock.dart';
 import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
@@ -110,6 +112,7 @@ import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_coordinator.dart';
@@ -156,6 +159,7 @@ part 'capture_phone_discard.dart';
 part 'capture_voice_questions.dart';
 part 'capture_conversation_custody.dart';
 part 'capture_microphone.dart';
+part 'capture_pendant_mute.dart';
 part 'capture_frame_routing.dart';
 part 'capture_transcription_route.dart';
 part 'capture_in_progress_poll.dart';
@@ -205,6 +209,7 @@ class CaptureController extends ChangeNotifier
   bool _sessionGeolocationPublishedToWal = false;
   final RecordingLifecycleTelemetry _recordingTelemetry;
   final Future<bool?> Function(String deviceId)? _deviceMuteReader;
+  final Duration? Function() _sinceBoot;
   final Future<void> Function(String deviceId, bool muted)? _deviceMuteWriter;
   int _captureExplanationGeneration = 0;
   int? _deliveredExplanationGeneration;
@@ -389,6 +394,13 @@ class CaptureController extends ChangeNotifier
   TranscriptSegmentSocketService? _socket;
   int _socketEventGeneration = 0;
   static const _silencePausedKey = 'uplinkSilencePaused';
+  late final _pendantMuteRequests = _PendantMuteRequests(_preferences, _sinceBoot);
+  _PendantMuteEvidence? _pendantMuteEvidence;
+  Timer? _pendantMuteRetry;
+  Timer? _pendantResumeExpiry;
+  int _pendantMuteAttempts = 0;
+  Object? _pendantMuteAttemptsLink;
+  int _pendantLinksLost = 0;
   bool get silencePaused => _preferences.getBool(_silencePausedKey);
   late final _uplinkSilence = UplinkSilenceTimer(
     scheduling: lifetime,
@@ -642,6 +654,7 @@ class CaptureController extends ChangeNotifier
     CaptureConnectivityBoundary? connectivity,
     CaptureAuthBoundary? authBoundary,
     DateTime Function()? now,
+    Duration? Function()? bootClock,
     CaptureScheduling? scheduling,
     SharedPreferencesUtil? preferences,
     CaptureBleListeners? bleListeners,
@@ -677,6 +690,7 @@ class CaptureController extends ChangeNotifier
         _connectivity = connectivity ?? CaptureConnectivityBoundary.production(),
         _authOverride = authBoundary,
         _nowOverride = now,
+        _sinceBoot = bootClock ?? sinceBoot,
         _schedulingOverride = scheduling,
         _bleListeners = bleListeners,
         _openSocketOverride = openSocket,
@@ -717,6 +731,11 @@ class CaptureController extends ChangeNotifier
     lifetime.own(() => OnDeviceTranscriptionController.instance.removeListener(onOverflowChanged));
     if (mobileStandardBatch != null) installMobileStandardBatch(mobileStandardBatch);
     _isConnected = _connectivity.initiallyConnected;
+    // No link is up yet, so the widget may not go on saying what it said before.
+    if (isPaused) {
+      unawaited(Future<void>.microtask(_showMuteOnWidget)
+          .catchError((Object e) => Logger.debug('[Capture] mute on widget failed: $e')));
+    }
     // Local mute lives in capturePolicy (isPaused). On reconnect,
     // streamDeviceRecording() reads the pendant over BLE (device wins) and
     // falls back to this policy for firmware without the mute characteristic.
@@ -1034,6 +1053,21 @@ class CaptureController extends ChangeNotifier
   /// muted — the "captured so far" timer freezes at this point.
   int? _offlineMuteStartedAt;
 
+  /// The phone is paused, but nothing on the link that is up now says that the pendant is, so
+  /// it may still record. True for every Omi pendant that is away.
+  bool get pausePending =>
+      isPaused && !_capture.readModel.phoneOwnsCapture && _askedPendantId != null && !_pendantHoldsPause;
+
+  /// [pausePending] after a Resume: the pendant may also still be muted.
+  bool get resumePending => pausePending && _pendantMuteRequests.asked(_askedPendantId!) == false;
+
+  /// A drop short enough to keep the recording. The pendant may still store audio meanwhile.
+  void pendantLinkInterrupted() {
+    if (_captureControllerDisposed) return;
+    _forgetPendantMute();
+    _publishCaptureChange();
+  }
+
   bool get offlineMuted => _preferences.batchMuted;
 
   /// Elapsed seconds of the *current* recording for the capture-card timer:
@@ -1322,6 +1356,10 @@ class CaptureController extends ChangeNotifier
   List<List<int>> _commandBytes = [];
   int _voiceCommandSubmissionGeneration = 0;
   bool _voiceCommandStartedDuringOnboarding = false;
+
+  /// Counts the presses the app acted on. A buzz belongs to one, and plays only while it is the newest.
+  int _buttonPress = 0;
+  _SubmittedQuestion? _submittedQuestion;
   bool _isProcessingButtonEvent = false; // Guard to prevent overlapping button operations
   bool _nativeVoiceQuestionsSending = false;
   final LiveFinalizeGate _finalizeGate = LiveFinalizeGate();
@@ -1391,6 +1429,11 @@ class CaptureController extends ChangeNotifier
   bool get isPendantAwaitingReconnect => _reconnectGraceDeadline?.isAfter(_now()) ?? false;
 
   bool get isPendantBatchRecording => _capture.readModel.pendantBatchSession;
+
+  /// The wearer resumed the pendant themselves since the app started, so what it records now was
+  /// asked for, not just worn in the background.
+  bool get pendantResumedByHand => _pendantResumedByHand;
+  bool _pendantResumedByHand = false;
 
   static const _phoneRestorePendingKey = 'capturePhoneRestorePending';
   static const _phoneRestoreMutedKey = 'capturePhoneRestoreMuted';
@@ -1618,17 +1661,25 @@ class CaptureController extends ChangeNotifier
   bool get isPaused => _preferences.deviceMuted;
   bool get isCallActive => _capture.state.callActive;
 
-  // Flag to star the conversation when it ends
-  bool _starOngoingConversation = false;
-  bool get isConversationMarkedForStarring => _starOngoingConversation;
+  // Conversations to star when they arrive: an earlier one can still be processing when this one is
+  // marked. [_starUnnamed] marks the open conversation until its id is known.
+  final Set<String> _starWhenCreated = {};
+  bool _starUnnamed = false;
+  String? get _openConversationId => _conversation?.id ?? verifiedLiveServerRecordingId;
+  bool get isConversationMarkedForStarring => _starUnnamed || _starWhenCreated.contains(_openConversationId);
+
+  @visibleForTesting
+  Future<bool> Function(String id, bool starred) starRequest = setConversationStarred;
 
   void markConversationForStarring() {
-    _starOngoingConversation = true;
+    final id = _openConversationId;
+    id == null ? _starUnnamed = true : _starWhenCreated.add(id);
     notifyListeners();
   }
 
   void unmarkConversationForStarring() {
-    _starOngoingConversation = false;
+    _starUnnamed = false;
+    _starWhenCreated.remove(_openConversationId);
     notifyListeners();
   }
 
@@ -1734,6 +1785,7 @@ class CaptureController extends ChangeNotifier
       _rollCaptureSession(device?.id ?? 'none');
     }
     _recordingDevice = _recordingDevicePreservingNormalizedType(device);
+    if (device == null) _forgetPendantMute();
     _syncContinuityWatch();
     notifyListeners();
     unawaited(_dispatchLogged(DeviceUpdated(device, reconnectDeviceId: reconnectDeviceId)));
@@ -2367,7 +2419,9 @@ class CaptureController extends ChangeNotifier
         'auto_submitted': autoSubmitted,
       }),
     );
-    unawaited(_processVoiceCommandBytes(deviceId, data, allowWhenDisabled: allowWhenDisabled, stoppedByTap: tapStop));
+    final question = _submittedQuestion = _SubmittedQuestion(_buttonPress);
+    unawaited(_processVoiceCommandBytes(deviceId, data,
+        allowWhenDisabled: allowWhenDisabled, stoppedByTap: tapStop, question: question));
   }
 
   void cancelActiveVoiceSession() {
@@ -2465,7 +2519,10 @@ class CaptureController extends ChangeNotifier
         tutorial.onButtonEvent(buttonState);
         return;
       }
-      if (buttonState != 1 || tutorial.questionSent) return;
+      if (buttonState != 1 || tutorial.questionSent) {
+        _answerExtraTutorialPress(tutorial, buttonState, deviceId, link);
+        return;
+      }
       // A question started before the tutorial is not this step's question.
       if (_voiceCommandSession != null && !_voiceCommandStartedDuringOnboarding) cancelActiveVoiceSession();
     }
@@ -2492,35 +2549,17 @@ class CaptureController extends ChangeNotifier
       }
 
       final doubleTapAction = SharedPreferencesUtil().doubleTapAction;
-      // Acknowledge the gesture immediately even if Finish is still cooling down.
-      unawaited(_acknowledgeButton(deviceId, link));
+      // Just finished: nothing more to end, so no accepted tick.
       if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
+      _buttonPress++;
+      unawaited(_acknowledgeButton(deviceId, link));
 
       if (doubleTapAction == 1) {
-        // Pause/resume recording
-        Logger.debug("Double tap: toggling pause/mute");
-        _isProcessingButtonEvent = true;
-        if (isPaused) {
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'unmute');
-          resumeDeviceRecording(source: CaptureMuteSource.pendantDoubleTap).then((_) {
-            _isProcessingButtonEvent = false;
-          }).catchError((e) {
-            Logger.debug("Error resuming device recording: $e");
-            _isProcessingButtonEvent = false;
-          });
-        } else {
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'mute');
-          pauseDeviceRecording(source: CaptureMuteSource.pendantDoubleTap).then((_) {
-            _isProcessingButtonEvent = false;
-          }).catchError((e) {
-            Logger.debug("Error pausing device recording: $e");
-            _isProcessingButtonEvent = false;
-          });
-        }
+        _togglePauseByDoubleTap(deviceId, link);
       } else if (doubleTapAction == 2) {
         // Star ongoing conversation (doesn't end it)
         Logger.debug("Double tap: marking conversation for starring");
-        if (!_starOngoingConversation) {
+        if (!isConversationMarkedForStarring) {
           markConversationForStarring();
           PlatformManager.instance.analytics.omiDoubleTap(feature: 'star_conversation');
           HapticFeedback.mediumImpact();
@@ -2553,12 +2592,14 @@ class CaptureController extends ChangeNotifier
     if (buttonState == 1) {
       debugPrint("Single tap detected");
       if (_voiceCommandSession == null) {
-        final autoSubmittedAt = _lastVoiceCommandAutoSubmitAt;
-        if (autoSubmittedAt != null && _now().difference(autoSubmittedAt) <= _voiceCommandAutoSubmitGrace) {
+        if (_justAutoSubmitted) {
+          _acknowledgeLateStop(deviceId, link);
           _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.autoEndGrace);
           return;
         }
+        if (_refuseUnheardQuestion(deviceId, link)) return;
         // Start voice question session (new toggle mode)
+        _buttonPress++;
         unawaited(_acknowledgeButton(deviceId, link, level: _questionStartedPulse));
         debugPrint("Starting voice question session (toggle mode)");
         // Cut off any in-flight voice playback from a prior reply so the
@@ -2577,8 +2618,11 @@ class CaptureController extends ChangeNotifier
         unawaited(DebugLogManager.logEvent('pendant_voice_question', {'phase': 'started'}));
       } else {
         debugPrint("Ending voice question session (toggle mode)");
-        // A stop is a gesture even when the first audio packet has not arrived.
-        if (_voiceCommandTrigger == _VoiceCommandTrigger.toggle && _recordingDevice?.id == deviceId) {
+        _buttonPress++;
+        // With no audio there is nothing to send, and the stop gets the failure pulse instead.
+        if (_voiceCommandTrigger == _VoiceCommandTrigger.toggle &&
+            _recordingDevice?.id == deviceId &&
+            _commandBytes.isNotEmpty) {
           unawaited(_acknowledgeButton(deviceId, link));
         }
         _endVoiceCommandSession(deviceId);
@@ -2588,6 +2632,8 @@ class CaptureController extends ChangeNotifier
 
     // Legacy support: start long press (for voice commands) - older firmware
     if (buttonState == 3 && _voiceCommandSession == null) {
+      if (_refuseUnheardQuestion(deviceId, link)) return;
+      _buttonPress++;
       debugPrint("Legacy: Long press start detected");
       _voiceCommandSession = _now();
       _voiceCommandTrigger = _VoiceCommandTrigger.legacyLongPress;
@@ -3343,6 +3389,8 @@ class CaptureController extends ChangeNotifier
     _segmentArrivals.clear();
     _liveSocketIdentity = null;
     _pausedRecording = null;
+    _starUnnamed = false;
+    _starWhenCreated.clear();
     final microphone = _microphone != null || _micStarting || _captureInstance?.state.active?.deviceId == 'phone-mic';
     final batch = _mobileStandardBatch;
     if (accountDeleted) {
@@ -3375,6 +3423,12 @@ class CaptureController extends ChangeNotifier
     final stopped = retiring == null || !(await retiring).failed;
     if (accountDeleted) await batch?.buffer.pending;
     return stopped;
+  }
+
+  /// Ends the fences [clearUserData] set for a deleted account the server says is active again.
+  void accountRestored(String uid) {
+    if (_deletingCaptureOwner == uid) _deletingCaptureOwner = null;
+    _mobileStandardBatch?.buffer.allowRestoredOwner(uid);
   }
 
   void _startMetricsTracking() {
@@ -3562,18 +3616,22 @@ class CaptureController extends ChangeNotifier
     _recordingTelemetry.complete(reason: 'user_stopped');
   }
 
-  Future<void> _resumeSuspendedPendantBody({required bool wasPaused}) async {
+  Future<DeviceMuteResolved?> _resumeSuspendedPendantBody({required bool wasPaused}) async {
     if (_recordingDevice == null) {
       notifyListeners();
-      return;
+      return null;
     }
-    if (wasPaused) {
+    // The pendant may have been paused, resumed or away during the call.
+    final asked = _pendantMuteRequests.asked(_recordingDevice!.id) != null;
+    final resolved = asked || _pendantMute == null ? await _resolveDeviceMute() : DeviceMuteResolved(wasPaused);
+    if (resolved.paused) {
       updateRecordingState(RecordingState.pause);
       notifyListeners();
-      return;
+      return resolved;
     }
     await _ensureDeviceSocketConnection();
     await _initiateDeviceAudioStreaming(activeRecordingId);
+    return resolved;
   }
 
   @visibleForTesting
@@ -4098,6 +4156,10 @@ class CaptureController extends ChangeNotifier
     _snapshotEpoch++;
     final startedAt = requestEpoch ?? _snapshotEpoch;
     _conversation = nextConversation;
+    if (_starUnnamed && nextConversation != null) {
+      _starUnnamed = false;
+      _starWhenCreated.add(nextConversation.id);
+    }
     _resumePendingFinish(nextConversation);
     if (_conversation != null) {
       segments = List<TranscriptSegment>.of(_conversation!.transcriptSegments)
@@ -4594,12 +4656,15 @@ class CaptureController extends ChangeNotifier
     if (conversation == null) return;
 
     // Star the conversation if it was marked for starring
-    if (_starOngoingConversation) {
+    if (_starUnnamed || _starWhenCreated.contains(conversation.id)) {
       Logger.debug("Conversation was marked for starring, applying star");
-      _starOngoingConversation = false; // Reset the flag
-      conversation.starred = true;
-      // Call API to star the conversation
-      await setConversationStarred(conversation.id, true);
+      _starUnnamed = false;
+      _starWhenCreated.add(conversation.id);
+      // The mark stays until the server has the star; a star it did not save is not shown.
+      if (await starRequest(conversation.id, true)) {
+        conversation.starred = true;
+        _starWhenCreated.remove(conversation.id);
+      }
     }
 
     externalActions.upsertConversation(conversation);
@@ -4919,40 +4984,6 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<DeviceMuteResolved> _resolveDeviceMute() async =>
-      DeviceMuteResolved(await applyReconnectMute(deviceMuted: await _readDeviceMute()));
-
-  Future<bool?> _readDeviceMute() async {
-    final device = _recordingDevice;
-    if (device == null) return null;
-    try {
-      if (_deviceMuteReader != null) {
-        return await _deviceMuteReader!(device.id);
-      }
-      final connection = await _ensureDeviceConnection(device.id);
-      if (connection is OmiDeviceConnection) {
-        return await connection.getCaptureMuted();
-      }
-    } catch (e) {
-      Logger.debug('Failed to read device mute: $e');
-    }
-    return null;
-  }
-
-  Future<void> _writeDeviceMute(bool muted) async {
-    final device = _recordingDevice;
-    if (device == null) return;
-    if (_deviceMuteWriter != null) {
-      await _deviceMuteWriter!(device.id, muted);
-      return;
-    }
-    final connection = await _ensureDeviceConnection(device.id);
-    if (connection == null) throw StateError('Capture connection unavailable');
-    if (connection is OmiDeviceConnection) {
-      await connection.setCaptureMuted(muted);
-    }
-  }
-
   /// Apply the device-reported mute (or local fallback) as the reconnect
   /// pause bit. Device state wins when present (issue #5054).
   @visibleForTesting
@@ -5000,6 +5031,8 @@ class CaptureController extends ChangeNotifier
         silencePaused: silencePaused,
         uplinkSilenceExpired: _uplinkSilence.expired,
         paused: isPaused,
+        pendantMuteKnown: _pendantMute != null,
+        pendantAnswers: _askedPendantId != null,
         batchModeEnabled: _preferences.batchModeEnabled,
         batchModeSuspendedForOnboarding: _preferences.batchModeSuspendedForOnboarding,
         deviceSupportsTranscribeLater: deviceSupportsTranscribeLater,
@@ -5080,6 +5113,9 @@ class CaptureController extends ChangeNotifier
           StopDeviceSessionStage() => _stopDeviceSessionBody(cleanDevice: stage.cleanDevice),
           SilencePauseMarkerStage() => _preferences.saveBool(_silencePausedKey, stage.paused),
           PersistDeviceMuteStage() => _writeDeviceMute(stage.muted),
+          AskPendantMuteStage() => _askPendantMute(stage.paused),
+          DeliverPendantPauseStage() => _deliverPauseBesideOwner(),
+          RefreshPendantMuteStage() => _refreshPendantMute(),
           PauseDeviceTailStage() => _pauseDeviceTailBody(),
           ResumeDeviceTailStage() => _resumeDeviceTailBody(),
           SuspendPendantStage() => _suspendPendantBody(reason: stage.reason, wasPaused: stage.wasPaused),
@@ -5117,8 +5153,10 @@ class CaptureController extends ChangeNotifier
             throw UnsupportedError('Phone capture was retired'),
         };
 
+  /// Only a person's Finish gets here, from the app or a system surface: Home shows both as Finishing.
   Future<void> _processConversationBody(String? liveConversationId, DateTime? tappedAt) async {
-    await forceProcessingCurrentConversation(liveConversationId: liveConversationId, tappedAt: tappedAt);
+    await forceProcessingCurrentConversation(
+        manualFinish: true, liveConversationId: liveConversationId, tappedAt: tappedAt);
     await _processInFlight;
   }
 }

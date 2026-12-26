@@ -17,7 +17,9 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/conversations/home_rows.dart' show HomeStep, homeStepOf, isFailedConversation, isHomeNoise;
+import 'package:omi/utils/conversations/conversation_title.dart' show transcriptFallbackTitle;
+import 'package:omi/pages/conversations/home_rows.dart'
+    show HomeStep, homeStepOf, isFailedConversation, isHomeNoise, serverTranscribingTitle;
 
 /// The capture the live row stands for.
 enum HomeLiveKind {
@@ -101,6 +103,17 @@ final class HomeLockedRow extends HomeRow {
 
   @override
   String get key => 'locked_${day.toIso8601String()}';
+}
+
+/// The notes of one day that are older than the free plan shows. Nothing waits: they are hidden, not queued.
+final class HomeOlderNotesRow extends HomeRow {
+  const HomeOlderNotesRow({required this.day, required this.count});
+
+  final DateTime day;
+  final int count;
+
+  @override
+  String get key => 'older_${day.toIso8601String()}';
 }
 
 @immutable
@@ -222,6 +235,15 @@ ConversationTileState? homeTileState(ServerConversation c) {
   };
 }
 
+/// A recording still transcribing or being written up, with no name yet: its row and its page are
+/// titled `unfinishedRecordingTitle`. The server's "Transcribing…" stand-in is no name.
+bool isUnnamedUnfinishedRecording(ServerConversation c, {String? title}) {
+  final step = homeTileState(c);
+  if (step != ConversationTileState.transcribing && step != ConversationTileState.writing) return false;
+  final stored = (title ?? c.structured.title).trim();
+  return stored == serverTranscribingTitle || (stored.isEmpty && transcriptFallbackTitle(c) == null);
+}
+
 HomeModel buildHome(HomeInputs i) {
   final today = homeDay(i.now);
   // (start, row) per day, sorted at the end.
@@ -230,6 +252,7 @@ HomeModel buildHome(HomeInputs i) {
 
   final liveId = i.defaultView && usableLiveConversation(i.live) ? i.live!.id : null;
   final lockedByDay = <DateTime, List<ServerConversation>>{};
+  final olderByDay = <DateTime, List<DateTime>>{};
   var index = 0;
   final seen = <String>{};
   for (final c in i.listed) {
@@ -241,11 +264,19 @@ HomeModel buildHome(HomeInputs i) {
       continue;
     }
     final day = homeDay(_startOf(c));
+    if (i.defaultView && c.isOlderThanPlan) {
+      (olderByDay[day] ??= []).add(_startOf(c));
+      continue;
+    }
     if (i.defaultView && c.isLocked) {
       (lockedByDay[day] ??= []).add(c);
       continue;
     }
     add(day, _startOf(c), HomeConversationRow(c, index: at));
+  }
+
+  for (final MapEntry(key: day, value: starts) in olderByDay.entries) {
+    add(day, starts.reduce((a, b) => a.isAfter(b) ? a : b), HomeOlderNotesRow(day: day, count: starts.length));
   }
 
   if (i.defaultView) {

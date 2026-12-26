@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +12,7 @@ import 'package:omi/models/local_recording.dart';
 import 'package:omi/pages/conversations/recording_detail/recording_detail_sheet.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/widgets/waveform_painter.dart';
 
 // SCA-9445: the playback sheet's 5 Hz position tick ran for as long as the sheet stayed mounted, playing
 // or not, including behind a locked screen. It now runs only while that recording plays in front.
@@ -40,12 +43,27 @@ class _Recordings extends LocalRecordingsProvider {
   bool isPlaying(LocalRecording r) => playing;
   @override
   bool canPlay(LocalRecording r) => true;
+  Duration position = Duration.zero;
+  final seeks = <Duration>[];
+  Completer<void>? seeking;
+  void tick(Duration value) {
+    position = value;
+    notifyListeners();
+  }
+
   @override
-  Duration get currentPosition => Duration.zero;
+  Duration get currentPosition => position;
   @override
   Duration get totalDuration => Duration.zero;
   @override
-  double get playbackProgress => 0;
+  double get playbackProgress => position.inMilliseconds / 60000;
+  @override
+  Future<void> seekTo(Duration position) async {
+    seeks.add(position);
+    await seeking?.future;
+    tick(position);
+  }
+
   @override
   Future<List<double>?> getWaveform(LocalRecording r) async => null;
   @override
@@ -124,5 +142,58 @@ void main() {
 
     Navigator.of(tester.element(sheet)).pop();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('dragging the waveform follows the finger and seeks once, on release', (tester) async {
+    final recordings = _Recordings()
+      ..playing = true
+      ..seeking = Completer<void>();
+    addTearDown(recordings.dispose);
+    await tester.pumpWidget(ChangeNotifierProvider<LocalRecordingsProvider>.value(
+      value: recordings,
+      child: MaterialApp(
+        theme: buildOmiTheme(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(onPressed: () => showRecordingDetailSheet(context, _recording), child: const Text('open')),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final wave = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is WaveformPainter);
+    double playhead() => (tester.widget<CustomPaint>(wave).painter! as WaveformPainter).playbackProgress;
+    final box = tester.getRect(wave);
+
+    final finger = await tester.startGesture(box.centerLeft + const Offset(10, 0));
+    await finger.moveBy(const Offset(40, 0));
+    await finger.moveTo(box.center);
+    recordings.tick(const Duration(seconds: 3)); // the player reports its own position meanwhile
+    await tester.pump();
+    expect(playhead(), closeTo(0.5, 0.01));
+    expect(find.text('0:30'), findsOneWidget);
+    expect(recordings.seeks, isEmpty, reason: 'nothing seeks while the finger moves');
+
+    await finger.up();
+    recordings.tick(const Duration(seconds: 4)); // the seek has not landed yet
+    await tester.pump();
+    expect(playhead(), closeTo(0.5, 0.01));
+    expect(recordings.seeks, hasLength(1));
+    recordings.seeking!.complete();
+    await tester.pump();
+    recordings.tick(const Duration(seconds: 31));
+    await tester.pump();
+    expect(find.text('0:31'), findsOneWidget, reason: 'the player leads again');
+
+    await tester.tapAt(box.centerLeft + Offset(box.width / 4, 0));
+    await tester.pump();
+    expect(recordings.seeks.last.inSeconds, 15);
+    recordings.playing = false;
+    recordings.tick(Duration.zero);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

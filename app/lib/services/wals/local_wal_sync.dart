@@ -63,11 +63,13 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/storage_download_checkpoint.dart';
+import 'package:omi/services/wals/storage_packet_spool.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -1350,7 +1352,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final generation = _sessionGeneration;
     List<Wal> loaded;
     try {
-      _deletedOwners.addAll(await readDeletedAccountUids());
+      _deletedOwners.addAll(await readErasableAccountUids());
       await WalFileManager.init(followDiskAuthority: _headlessIndexLoad);
       loaded = !_headlessIndexLoad && _loadWalsOverride != null
           ? await _loadWalsOverride!()
@@ -2776,6 +2778,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     final free = await _freeDiskBytes();
     if (!_isCurrent(generation)) return 0;
+    rows.removeWhere((wal) => LocalAudioRetention.keepsUploadWindow(wal, nowSeconds, free));
     final cutoff = nowSeconds - policy.days * Duration.secondsPerDay;
     final keptByAge = rows
         .where((wal) => wal.timerStart + wal.seconds > cutoff || LocalAudioRetention.ageProtected(wal, nowSeconds))
@@ -3042,6 +3045,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       ? _enqueueBuffer(() => _purgeAccountWals(uid))
       : _purgeAccountWals(uid);
   @override
+  void accountRestored(String uid) {
+    if (_deletedOwners.remove(uid)) unawaited(_rehydrateForCurrentUser());
+  }
+
+  @override
   Future<void> rehydrateForCurrentUser() => _rehydrateForCurrentUser();
 
   Future<int>? _retentionSweepInFlight;
@@ -3247,8 +3255,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final generation = _sessionGeneration;
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     final cutoff = nowSeconds - days * Duration.secondsPerDay;
+    int? free;
     bool pastAge(Wal wal) =>
         LocalAudioRetention.deletable(wal) &&
+        !LocalAudioRetention.keepsUploadWindow(wal, nowSeconds, free) &&
         !wal.audioReclaimed &&
         _audioExportHolds == 0 &&
         wal.syncedAt <= cutoff &&
@@ -3261,6 +3271,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // (parked at load) records occupy the same device storage as the active
     // account's, so the retention preference applies to them too — matching
     // the device-wide scope of _enforceRetentionPolicy.
+    bool keptUnlessFull(Wal wal) =>
+        wal.syncedAt <= cutoff && LocalAudioRetention.keepsUploadWindow(wal, nowSeconds, null);
+    if (_coldBefore != null || [_retiredWals, _foreignWals, _wals].any((wals) => wals.any(keptUnlessFull))) {
+      free = await _freeDiskBytes();
+      if (!_isCurrent(generation)) return 0;
+    }
     if (_coldBefore != null) {
       await _hydrateRetentionCandidates(syncedAtMax: cutoff);
       if (!_isCurrent(generation)) return 0;

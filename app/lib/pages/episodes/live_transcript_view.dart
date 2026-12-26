@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -19,11 +20,13 @@ import 'package:omi/pages/conversation_capturing/widgets/speaker_suggestion_chip
 import 'package:omi/pages/conversation_detail/widgets/name_speaker_sheet.dart';
 import 'package:omi/pages/episodes/live_preview_transcript.dart';
 import 'package:omi/pages/on_device/on_phone_banner.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
@@ -45,6 +48,7 @@ import 'package:omi/widgets/speaker_label.dart';
 import 'package:omi/widgets/speaker_label_badge.dart';
 import 'package:omi/widgets/transcript.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 
 /// The live transcript: the capture's recovery and upload banners, then every line as it arrives,
 /// photos in the timeline, speaker naming and Omi's speaker suggestions.
@@ -238,8 +242,14 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                         )
                       : provider.segments.isEmpty && provider.photos.isEmpty
                           ? Center(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(OmiSpacing.xxl, 50, OmiSpacing.xxl, 0),
+                              // Scrolls clear of the page's controls when large text makes it tall.
+                              child: SingleChildScrollView(
+                                padding: EdgeInsets.fromLTRB(
+                                  OmiSpacing.xxl,
+                                  50,
+                                  OmiSpacing.xxl,
+                                  isLargeText(context) ? 120 : 0,
+                                ),
                                 child: Text(
                                   textAlign: TextAlign.center,
                                   style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
@@ -569,7 +579,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     // The line can be replaced or removed while the sheet is open, so what was tapped is read now.
     final lineOnly = anchor.isUnplacedSpeech;
     final suggestion = provider.suggestionsBySegmentId[segmentId] ?? SpeakerLabelSuggestionEvent.empty();
-    showNameSpeakerSheet(
+    var named = false;
+    unawaited(showNameSpeakerSheet(
       context,
       speakerId: speakerId,
       segmentId: segmentId,
@@ -612,9 +623,14 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
           if (!saved && !reported) OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
           setState(() {});
         }));
-        return true;
+        return named = true;
       },
-    );
+    ).then((_) {
+      // Never here while anything records; then offered at the next name given after it.
+      if (named && mounted) {
+        unawaited(ValueMomentPaywall.proMoment(context, ProMoment.speakerNaming, liveScreen: true));
+      }
+    }));
   }
 
   void _editSegmentSpeaker(TranscriptSegment segment, CaptureProvider provider) =>
@@ -816,6 +832,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     required bool transcriptionInterrupted,
   }) {
     if (!provider.pendantCaptureVerified) return '';
+    // Nothing is being recorded, so no line below that promises a transcript is true.
+    if (LiveConversationPauseButton.readerPaused(provider)) return context.l10n.phoneOnlyRecordingPaused;
     if (provider.localSttFailure != null) return context.l10n.transcriptionUnavailableRecordingSaved;
     if (usage.isOutOfCredits && !provider.transcribingOnPhoneAtCap && !provider.transcribingOnPhone) {
       return context.l10n.transcriptionUnavailableRecordingSaved;
@@ -937,7 +955,12 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       text = retryable ? context.l10n.audioUploadFailedTapRetry(label) : context.l10n.audioUploadFailedKeptLocal(label);
     } else if (retrying) {
       dotColor = OmiColors.textTertiary;
-      text = context.l10n.audioUploadRetrying(label);
+      // With automatic upload off no retry starts until the reader taps Sync, so none is promised.
+      final manual = autoUploadOffShown(syncing: context.read<SyncProvider?>()?.syncState.isSyncing ?? false) != null &&
+          unsyncedWals.any(walWaitsForManualSync);
+      text = manual
+          ? '${context.l10n.syncStatusAutoUploadOff} · ${context.l10n.audioSavedLocally(label)}'
+          : context.l10n.audioUploadRetrying(label);
     } else if (uploading) {
       dotColor = OmiColors.textTertiary;
       text = context.l10n.uploadingAudioForTranscription(label);
@@ -966,9 +989,11 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                 decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
               ),
               const SizedBox(width: 8),
-              Text(
-                text,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
+              Flexible(
+                child: Text(
+                  text,
+                  style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
+                ),
               ),
               if (!failed && !retrying && uploading) ...[
                 const SizedBox(width: 8),

@@ -105,6 +105,13 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.intake.edgeSecret | quote }}
                   key: GO_BATCH_SESSION_EDGE_KEY
+            {{- with .Values.intake.audioSaverSecret }}
+            - name: GO_BATCH_AUDIO_SAVER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: GO_BATCH_AUDIO_SAVER_KEY
+            {{- end }}
             - {name: GO_BATCH_SESSION_BUCKET, value: {{ .Values.intake.bucket | quote }}}
             - {name: GO_BATCH_SESSION_NAMESPACE, value: {{ .Values.intake.namespace | quote }}}
             - {name: GO_BATCH_COMPUTE_AUDIENCE, value: {{ .Values.intake.computeAudience | quote }}}
@@ -115,11 +122,20 @@ spec:
             - {name: GO_BATCH_SESSION_SUMMARY_INVOKER, value: {{ .Values.intake.summaryInvoker | quote }}}
             {{- with .Values.intake.multipartWrites }}
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.multipartWrites must be on, off or empty" }}{{ end }}
-            {{- if and (eq . "on") (not $.Values.intake.multipartWriteCohort) }}{{ fail "intake.multipartWrites on needs intake.multipartWriteCohort" }}{{ end }}
+            {{- if and (eq . "on") (not (or $.Values.intake.multipartWriteCohort $.Values.intake.multipartWriteCohortSecret)) }}{{ fail "intake.multipartWrites on needs a cohort or its secret" }}{{ end }}
             - {name: CONVERSATIONS_V3_MULTIPART_WRITES, value: {{ . | quote }}}
             {{- end }}
+            {{- if and .Values.intake.multipartWriteCohort .Values.intake.multipartWriteCohortSecret }}{{ fail "set intake.multipartWriteCohort or its secret, not both" }}{{ end }}
             {{- with .Values.intake.multipartWriteCohort }}
             - {name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: {{ . | quote }}}
+            {{- end }}
+            {{- if .Values.intake.multipartWriteCohortSecret }}
+            - name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s-omi-workerd-runtime" .Values.environment }}
+                  key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT
+                  optional: true
             {{- end }}
             {{- with .Values.intake.vendorConcurrency }}
             - {name: GO_BATCH_VENDOR_CONCURRENCY, value: {{ . | quote }}}
@@ -136,12 +152,15 @@ spec:
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.gpuSecondTranscriber must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_GPU_SECOND_TRANSCRIBER, value: {{ . | quote }}}
             {{- end }}
+            {{- if not (regexMatch "^(off|count|[1-9][0-9]{0,3})$" (toString .Values.intake.chunkRecovery)) }}{{ fail "intake.chunkRecovery must be off, count or the number of pieces that may ever be sent" }}{{ end }}
+            - {name: GO_BATCH_CHUNK_RECOVERY, value: {{ .Values.intake.chunkRecovery | quote }}}
             {{- with .Values.intake.keepStagedAudio }}
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.keepStagedAudio must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_KEEP_STAGED_AUDIO, value: {{ . | quote }}}
             {{- end }}
             {{- with .Values.intake.saveSessionAudio }}
-            {{- if not (has . (list "on" "off")) }}{{ fail "intake.saveSessionAudio must be on, off or empty" }}{{ end }}
+            {{- if not (has . (list "on" "off" "pull")) }}{{ fail "intake.saveSessionAudio must be on, off, pull or empty" }}{{ end }}
+            {{- if and (eq . "pull") (not $.Values.intake.audioSaverSecret) }}{{ fail "pull requires intake.audioSaverSecret" }}{{ end }}
             - {name: GO_BATCH_SAVE_SESSION_AUDIO, value: {{ . | quote }}}
             {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}

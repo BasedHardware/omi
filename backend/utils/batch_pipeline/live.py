@@ -16,7 +16,6 @@ import json
 import logging
 import math
 import os
-import random
 import threading
 import time
 
@@ -42,7 +41,7 @@ from config.record_audio import (
     record_identity,
     require_record_audio_barrier,
 )
-from config.record_partial import UNIT_SECONDS, UNIT_REFERENCES, INVENTORY_POLL_SECONDS
+from config.record_partial import UNIT_SECONDS, UNIT_REFERENCES, INVENTORY_IDLE_SECONDS, INVENTORY_POLL_SECONDS
 from config.record_latency import record_seal_wake_preserved_enabled
 from config.record_drain import (
     record_drain_batch,
@@ -91,6 +90,7 @@ from utils.batch_pipeline.source_audio import (
     validate_reference,
     batch_timing_store,
 )
+from utils.batch_pipeline.record_drain_page import select_records
 from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
@@ -1265,7 +1265,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
     async def admit_and_defer(segment, pending, lease):
         nonlocal partial_count, privacy_blocked, admitted
         partial_count += bool(pending.get('partial_coordinator'))
-        failed = barrier_open = not_ready = inventory_limit = False
+        failed = barrier_open = not_ready = inventory_limit = receipt_expired = False
         barrier_error = None
         lookup = pending.get(go_native_record.MARKER) == {'lookup': True}
         if lookup:
@@ -1286,6 +1286,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 # Atomic transfer consumed this lease. A later seal owns its own wake.
                 admitted += 1
                 return 'advanced', 'none'
+            receipt_expired = isinstance(result, dict) and bool(result.get('page_receipt_expired'))
             if lookup and (result or {}).get('outcome') in ('go', 'go_pending'):
                 # The original lease already schedules a retry. Do not overwrite a seal wake.
                 return 'deferred', 'none'
@@ -1388,6 +1389,9 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             delay = 60
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
+            elif receipt_expired:
+                # Nothing on this row changes by itself; a new upload still pulls it forward.
+                delay = INVENTORY_IDLE_SECONDS
             elif barrier_open and record_drain_barrier_backoff_enabled():
                 # The capture is not finalized yet: back off by how long it has waited.
                 delay = barrier_retry_delay(age)
@@ -1451,10 +1455,9 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             await drain_one(segment)
 
     try:
-        segments = await run_blocking(db_executor, store.due, 'record_pending', time.time(), batch_size)
         # Every replica selects the same oldest page; a per-replica order plus
         # the per-row lease keeps replicas from admitting the same rows at once.
-        random.shuffle(segments)
+        segments = await run_blocking(db_executor, select_records, store, time.time(), batch_size)
         remaining = iter(segments)
         # Join every worker even on failure; a retry must not overlap unfinished
         # work from this pass. Across replicas the existing intake/partial CAS

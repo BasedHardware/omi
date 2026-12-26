@@ -114,7 +114,7 @@ class SyncHealthWatchdog {
     })? onTriggerNotification,
   }) {
     final currentTime = now ?? _now();
-    final paired = SharedPreferencesUtil().btDevice;
+    final paired = SharedPreferencesUtil().accountSavedDevice;
 
     // Only pendant capture devices are under contract: their audio must keep
     // flowing while worn. Other device types (watch, glasses) sync on their

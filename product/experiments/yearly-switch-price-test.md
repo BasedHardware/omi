@@ -1,5 +1,7 @@
 # Pre-registration: monthly to yearly switch at US$199 for the first year (`yearly-switch-price-test`)
 
+**Closed 2026-12-25 by Nik: successful, goes to everyone.** The outcome is in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 **Status: enrolling since 2026-12-13 15:35 UTC**, Omi rule v261 at 100%, PostHog 708396.
 Approved by Nik on 2026-12-09 ("давай попробуем да - добавь эксперимент в постхог тоже"): the first
 year at US$199 against today's US$269.91, with a control. No other price is approved.
@@ -9,14 +11,11 @@ year at US$199 against today's US$269.91, with a control. No other price is appr
 switch offer at all?
 
 **Why.** Since 2026-12-08 `mobile-yearly-switch-prompt` shows the switch on Home and in Settings to
-everyone, with no control. At full price 258 payers saw the Plans & Billing row in 30 days and 2
-switched. A monthly payer is worth about US$129 (US$29.99, 23.3% monthly churn); a yearly payer about
-US$509 (47% renewal, an assumption from the older US$199.99 cohort).
+everyone, with no control. Few payers who saw it at full price
+switched, and a yearly payer is worth several times a monthly one. The figures are private.
 
-**Audience (Stripe, live, read-only, 2026-12-09).** 1,341 active subscriptions on the Omi Pro monthly
-price; 1,097 can switch today (128 carry a discount, 111 have a cancellation scheduled, 5 a schedule).
-Paid tenure of the 1,097: under 1 month 603, 1-2 months 247, 2-3 months 99, 3-6 months 139, over 6
-months 9.
+**Audience.** Active Omi Pro monthly subscriptions that carry no discount, scheduled cancellation or
+schedule. The count and tenure split are private.
 
 **Enrollment.** Omi flag store rule `yearly-switch-price-test`, read only by the backend
 (`utils/yearly_switch_price_test.py`) at `GET /v1/payments/yearly-switch` and at
@@ -73,9 +72,8 @@ disputes on switch invoices; tenure split of `first_year_199` switchers (from `o
 against `control` switchers and against the exposed population, to see long-tenure payers who would
 have stayed monthly taking the discount.
 
-**Sample size.** About 366 per arm at 100% from today's 1,097, plus new monthly payers. With a 0.8%
-monthly switch rate at full price, 350 per arm detects a switch rate near 4% (80% power, 5%
-two-sided); revenue per subscriber at 60-90 days reads only a large difference. Read no earlier than
+**Sample size.** Today's monthly payers split three ways, plus new ones. 350 per arm detects a switch
+rate near 4% (80% power, 5% two-sided); revenue per subscriber at 60-90 days reads only a large difference. Read no earlier than
 day 60 for the first enrolled.
 
 **Decision rule.** Keep `first_year_199` for everyone only if its day-90 revenue per exposed

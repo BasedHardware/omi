@@ -34,7 +34,13 @@ enum ChatBlockLookup {
   void show(BuildContext context, {required VoidCallback onRetry}) {
     if (this == found) return;
     if (this != failed) return OmiFeedback.info(context, message(context));
-    OmiFeedback.error(context, message(context), actionLabel: context.l10n.tryAgain, onAction: onRetry);
+    OmiFeedback.error(
+      context,
+      message(context),
+      actionLabel: context.l10n.tryAgain,
+      onAction: onRetry,
+      icon: Icons.cloud_off_rounded,
+    );
   }
 }
 

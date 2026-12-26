@@ -1668,6 +1668,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onlyYouCanUse => 'Ainult teie saate seda rakendust kasutada';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Tasuline rakendus';
 
   @override
@@ -3230,6 +3233,14 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get public => 'Avalik';
+
+  @override
+  String get transcriptEditLimitReached =>
+      'Selle transkriptsiooni muudatuste piirarv on täis. Sinu muudatust ei salvestatud.';
+
+  @override
+  String get summaryEditChanged =>
+      'Kokkuvõte muutus, seega sinu muudatust ei salvestatud. Oma teksti nägemiseks topeltpuuduta kokkuvõtet.';
 
   @override
   String get failedToSaveCheckConnection => 'Salvestamine ebaõnnestus. Kontrolli ühendust.';
@@ -5608,6 +5619,14 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Fotokogu';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Sinu valik on salvestatud, kuid $appName ei saa veel sinu ülesandeid.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Vali fail';
@@ -10575,6 +10594,11 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ei kinnitanud, et värskendus on lõppenud. Oota hetk ja proovi siis uuesti, et versiooni kontrollida.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'See värskendus pole praegu saadaval. Proovi hiljem uuesti.';
 
   @override
@@ -13112,7 +13136,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Mul on Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13268,10 +13292,13 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Salvesta oma telefonikõned Omiga';
+
+  @override
   String get paywallTrialHeadline => 'Nii töötab sinu tasuta prooviperiood.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Piiramatult kokkuvõtteid, hoitud igavesti';
+  String get paywallTrialSlideSummariesTitle => 'Piiramatult kokkuvõtteid, Pro-ga alati avatud';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13542,6 +13569,32 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Ühendamiseks puuduta oma Omit.';
+
+  @override
+  String get waitingRoomTitle => 'Alustamiseks on sul vaja Omit';
+
+  @override
+  String get waitingRoomBody =>
+      'See on väike ripats, mida kannad. See muudab su vestlused kokkuvõteteks ja ülesanneteks.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Sinu Omi on teel';
+
+  @override
+  String get waitingRoomOrderedBody =>
+      'Kui see kohale jõuab, tule siia tagasi ja ühenda see. Selleks kulub umbes minut.';
+
+  @override
+  String get waitingRoomArrived => 'Minu Omi jõudis kohale';
+
+  @override
+  String get waitingRoomStepOrdered => 'Tellitud';
+
+  @override
+  String get waitingRoomTrackOrder => 'Jälgi tellimust';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Logi sisse e-postiga, millega tellisid';
 
   @override
   String get onboardingNoOmiYet => 'Sul pole veel Omit?';
@@ -16072,6 +16125,39 @@ class AppLocalizationsEt extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Turvaliselt salvestatud · töötlemine peatatud';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count vanemat märget',
+      one: '1 vanem märge',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Üle 30 päeva vana · pole kustutatud';
+
+  @override
+  String get olderNotesTitle => 'Vanemad kui 30 päeva';
+
+  @override
+  String get olderNotesPlan => 'Tasuta pakett näitab viimase 30 päeva märkmeid. Pro näitab vanemaid uuesti.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Vanemate märkmete jaoks on vaja Prod';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Alates $date näitab tasuta pakett viimase $days päeva märkmeid. Vanemad märkmed on peidetud, mitte kustutatud. Pro näitab neid kõiki uuesti. Saad kõik igal ajal eksportida seadetes jaotises $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Midagi pole kustutatud. Saad kõik eksportida seadetes jaotises $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Võtab tavapärasest rohkem aega';
 
   @override
@@ -17962,6 +18048,235 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Pole veel Omit? Hangi endale';
+
+  @override
+  String get freshKickerPrivacy => 'Privaatsus';
+
+  @override
+  String get freshDataEncrypted => 'Krüpteeritud';
+
+  @override
+  String get freshDataEncryptedDetail => 'Edastamisel ja salvestatuna';
+
+  @override
+  String get freshDataOpenSource => 'Avatud lähtekood';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Igaüks saab kontrollida, mida see teeb';
+
+  @override
+  String get freshDataDelete => 'Kustuta igal ajal';
+
+  @override
+  String get freshDataDeleteDetail => 'Üksik vestlus või kõik sinu andmed';
+
+  @override
+  String get freshKickerImportant => 'Oluline';
+
+  @override
+  String get freshPermissionsTitle => 'Lülita teavitused ja asukoht sisse';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Sinu iPhone küsib kummagi jaoks luba.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Sinu telefon küsib kummagi jaoks luba.';
+
+  @override
+  String get freshSampleNotification => 'Vestlus Samiga: 3 järeltegevust';
+
+  @override
+  String get freshSamplePlace => 'Kohv Samiga';
+
+  @override
+  String get freshSamplePlaceDetail => 'Kesklinn · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Teavitused on väljas';
+
+  @override
+  String get freshNotificationsOffBody => 'Sa ei saa teada, millal kokkuvõte või ülesanne on valmis.';
+
+  @override
+  String get freshLocationOffTitle => 'Asukoht on väljas';
+
+  @override
+  String get freshLocationOffBody => 'Vestluste juures ei ole näha, kus need toimusid.';
+
+  @override
+  String get freshTurnOnInSettings => 'Lülita seadetes sisse';
+
+  @override
+  String get freshContinueWithout => 'Jätka ilma';
+
+  @override
+  String get freshMoreLanguages => 'Rohkem keeli';
+
+  @override
+  String get freshRedLightReady => 'Punane tuli tähendab, et see on ühendamiseks valmis.';
+
+  @override
+  String get freshKickerTour => 'Tutvustus';
+
+  @override
+  String get freshTourBody => 'Kiire praktiline tutvustus. Umbes 2 minutit.';
+
+  @override
+  String get freshKickerAsk => 'Küsi';
+
+  @override
+  String get freshAskTitle => 'Omi oskab sinu küsimustele vastata';
+
+  @override
+  String get freshOneShortPress => 'Üks lühike vajutus';
+
+  @override
+  String get freshAskOutLoud => 'Küsi valjusti mida tahes';
+
+  @override
+  String get freshPressAgain => 'Kui oled lõpetanud, vajuta nuppu uuesti';
+
+  @override
+  String get freshVoiceOffDetail => 'Vastused jäävad ekraanile';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privaatselt, ainult sinu kõrvus';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Telefoni kõlar, kui kõrvaklappe pole';
+
+  @override
+  String get freshKickerPower => 'Sisse ja välja';
+
+  @override
+  String get freshTurnOffTitle => 'Õpime, kuidas Omit välja lülitada';
+
+  @override
+  String get freshTurnOffDetail => 'Tuli kustub ja Omi lülitub välja';
+
+  @override
+  String get freshTurnOnTitle => 'Õpime, kuidas Omit sisse lülitada';
+
+  @override
+  String get freshTurnOnPress => 'Vajuta nuppu üks kord';
+
+  @override
+  String get freshTurnOnDetail => 'Omi vibreerib ja hakkab uuesti salvestama';
+
+  @override
+  String get freshLightBlue => 'Sinine';
+
+  @override
+  String get freshLightRed => 'Punane';
+
+  @override
+  String get freshLightNone => 'Tuli ei põle';
+
+  @override
+  String get freshLightReady => 'Ühendamiseks valmis';
+
+  @override
+  String get freshDoubleTapTitle => 'Vali, mida topeltpuudutus teeb';
+
+  @override
+  String get freshMuteDetail => 'Peata salvestamine, kui soovid privaatsust';
+
+  @override
+  String get freshEndDetail => 'Salvesta see ja alusta uut';
+
+  @override
+  String get freshStarDetail => 'Märgi see oluliseks';
+
+  @override
+  String get freshAskSummary => 'Vajuta, räägi, vajuta uuesti';
+
+  @override
+  String get freshVoiceAnswers => 'Häälvastused';
+
+  @override
+  String get freshHoldButton => 'Hoia nuppu all';
+
+  @override
+  String get freshReplay => 'Korda tutvustust igal ajal seadetes.';
+
+  @override
+  String get freshKickerFirstRecording => 'Esimene salvestus';
+
+  @override
+  String get freshWorkTitle => 'Millega sa tegeled?';
+
+  @override
+  String get freshWorkFounder => 'Asutaja';
+
+  @override
+  String get freshWorkManager => 'Juht';
+
+  @override
+  String get freshWorkEngineer => 'Insener';
+
+  @override
+  String get freshWhyTitle => 'Miks Omi?';
+
+  @override
+  String get freshChooseAny => 'Võid valida mitu';
+
+  @override
+  String get freshWhyMeetings => 'Koosolekud';
+
+  @override
+  String get freshWhyStudying => 'Õppimine';
+
+  @override
+  String get freshKickerOneQuestion => 'Üks küsimus';
+
+  @override
+  String get freshKickerAiTools => 'AI-tööriistad';
+
+  @override
+  String get freshAiToolsTitle => 'Anna oma AI-le kõrvad';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Ühenda $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Peaaegu valmis';
+
+  @override
+  String get freshUseOnMac => 'Kasuta Omit oma Macis';
+
+  @override
+  String get freshWhileYouWait => 'Kuni ootad';
+
+  @override
+  String get freshTrialReminder => 'Tuletame sulle meelde enne prooviperioodi lõppu.';
+
+  @override
+  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+
+  @override
+  String get planChangedNowMessage => 'Your new plan is active now.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+
+  @override
+  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
 
   @override
   String get couldNotLoadTask => 'Couldn\'t load this task';

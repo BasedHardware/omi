@@ -21,7 +21,8 @@ import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
 import 'package:omi/pages/conversations/conversation_actions.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:clock/clock.dart';
-import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
+import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState, isUnnamedUnfinishedRecording;
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
@@ -65,7 +66,9 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
     if (!TranscriptionPendingConversations.shows(conversation)) {
       return l10n.summaryTemplateFailedTitle(l10n.omiAppName);
     }
-    if (TranscriptionPendingConversations.replacesTitle(conversation)) return l10n.summaryTranscriptionPendingTitle;
+    if (TranscriptionPendingConversations.replacesTitle(conversation)) {
+      return TranscriptionPendingConversations.title(l10n, conversation);
+    }
   }
   // A noise clip revealed from Home's fold reads like any row, not as "Discarded".
   if (conversation.discarded && !conversation.isFoldedNoise) {
@@ -75,11 +78,8 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
   }
   final title = conversation.structured.title.decodeString;
   if (awaitsLiveTitle(conversation, title: title)) return paused ? l10n.conversationTab : l10n.listening;
-  // A recording still transcribing or being written up, with no name yet, is titled by when it started
-  // and how long it is; its status line says the step. The server's "Transcribing…" stand-in is no name.
-  final step = homeTileState(conversation);
-  if ((step == ConversationTileState.transcribing || step == ConversationTileState.writing) &&
-      (title == serverTranscribingTitle || (title.trim().isEmpty && transcriptFallbackTitle(conversation) == null))) {
+  // Titled by when it started and how long it is; its status line says the step.
+  if (isUnnamedUnfinishedRecording(conversation, title: title)) {
     if (title.trim().isEmpty) {
       UntitledConversationTelemetry.report(conversation, ConversationUntitledRenderedSurface.list);
     }
@@ -245,7 +245,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   /// The free allowance locked a conversation the reader can see: the cap offer, once.
   void _offerAtCapIfLocked() {
-    if (!widget.conversation.isLocked) return;
+    if (!widget.conversation.isLocked || widget.conversation.isOlderThanPlan) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.conversation.isLocked || ModalRoute.of(context)?.isCurrent == false) return;
       ValueMomentPaywall.offer(PaywallMoment.freeCap,
@@ -260,9 +260,9 @@ class _ConversationListItemState extends State<ConversationListItem> {
     super.dispose();
   }
 
-  /// A row the server said is still awaiting transcription gets a plain waiting status and no retry.
+  /// A row the server said is not transcribed gets its plain status and no retry.
   Widget _buildTranscriptionPending(BuildContext context) => Text(
-        context.l10n.summaryTranscriptionPendingTitle,
+        TranscriptionPendingConversations.title(context.l10n, widget.conversation),
         key: const Key('conversation_transcription_pending_indicator'),
         style: HomeRowShell.subtitleStyle,
         maxLines: 2,
@@ -270,6 +270,10 @@ class _ConversationListItemState extends State<ConversationListItem> {
       );
 
   Future<void> _open(BuildContext context, ConversationProvider provider) async {
+    if (widget.conversation.isOlderThanPlan) {
+      unawaited(showOlderNotesInfo(context));
+      return;
+    }
     if (widget.conversation.isLocked) {
       if (!context.read<UsageProvider>().showSubscriptionUI) return;
       openHeldAudioPlans(context);
@@ -559,8 +563,10 @@ class _ConversationListItemState extends State<ConversationListItem> {
       child: _buildMobileLayout(context),
     );
     if (!widget.conversation.isLocked) return content;
+    final older = widget.conversation.isOlderThanPlan;
     return OmiLockedPreview(
-      label: context.l10n.upgrade,
+      label: older ? context.l10n.olderNotesTitle : context.l10n.upgrade,
+      icon: older ? Icons.lock_outline_rounded : Icons.hourglass_empty,
       onPressed: onTap,
       child: content,
     );
@@ -749,7 +755,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
           key: const ValueKey('conversation_row_status_live'),
           builder: (context) {
             if (paused) {
-              return Text(l10n.paused, key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+              return Text(LiveConversationPauseButton.pendingIn(context) ? l10n.waitingForDevice : l10n.paused,
+                  key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
             }
             Widget line(BuildContext context, String duration) {
               final conversation = widget.conversation;

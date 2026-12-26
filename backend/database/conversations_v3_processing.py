@@ -92,7 +92,11 @@ def _claim_finalization_finish(tx, collection, stamp, now):
 def _live_scope(row):
     # Older fingerprints omit this input entirely and must miss even when a
     # previously applied correction has since been removed.
-    return {**{key: row.get(key) for key in _LIVE_INPUT_SCOPE}, 'user_corrections': row.get('user_corrections') or []}
+    # A missing cloud sync flag becomes on when a Go upload's audio is saved. No prompt reads it, so that is no change.
+    synced = row.get('private_cloud_sync_enabled')
+    scope = {key: row.get(key) for key in _LIVE_INPUT_SCOPE}
+    scope['private_cloud_sync_enabled'] = True if synced is None else synced
+    return {**scope, 'user_corrections': row.get('user_corrections') or []}
 
 
 def _live_summary_fingerprint(row):
@@ -506,6 +510,8 @@ def settle_processing(
                     if not skipped and not row.get('home_hidden') and (row.get('structured') or {}).get('title')
                     else {}
                 ),
+                # A quiet repair writes only notes. Its memories come from their own stage, which sends nothing.
+                **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') else {}),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
                 **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),

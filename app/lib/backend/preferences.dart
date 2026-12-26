@@ -41,6 +41,7 @@ import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
 part 'transcription_preference.dart';
+part 'preferences_people.dart';
 
 typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String, Object> arguments);
 
@@ -650,6 +651,21 @@ class SharedPreferencesUtil {
     return saved == null || omi == null || saved.paired != true ? null : (owner: saved.uid, device: omi);
   }
 
+  /// [btDevice] as the signed-in account sees it: empty when nobody is signed in or only another account is known to
+  /// have connected it. A pairing nobody's name is on (an older install) still counts as this account's. Anything
+  /// that speaks to a person about their Omi reads this or [accountSavedDevices], never the phone's own values.
+  BtDevice get accountSavedDevice {
+    final ownership = savedDeviceOwnership;
+    return ownership == null || ownership.paired == false ? BtDevice.empty() : btDevice;
+  }
+
+  /// [btDevices], by the same rule.
+  List<BtDevice> get accountSavedDevices {
+    final owner = uid;
+    if (owner.isEmpty) return const [];
+    return btDevices.where((device) => _everPaired(device.id, owner) != false).toList();
+  }
+
   /// The saved device's id as the signed-in account sees it. `paired`: whether that account ever connected it here;
   /// false when only others are known to have, null when nobody is. `omi`: the device, when it is one Connect can
   /// reach. Null when nobody is signed in or nothing usable is saved.
@@ -714,6 +730,9 @@ class SharedPreferencesUtil {
 
   /// Who connected a device here, kept through Sign Out, which clears the history itself. Digests only.
   static const pairedDeviceReceiptsKey = 'paired_device_receipts';
+
+  /// Pause and Resume requests a pendant has not answered. Names accounts only by digest.
+  static const pendantMuteRequestsKey = 'pendantMuteRequests';
 
   Iterable<String> _pairedHistory(String uid) =>
       _storedStrings('$_pairedHistoryPrefix$uid').map((e) => e.toUpperCase());
@@ -1149,10 +1168,6 @@ class SharedPreferencesUtil {
   set daySummaryToggled(bool value) => saveBool('daySummaryToggled', value);
 
   bool get daySummaryToggled => getBool('daySummaryToggled');
-
-  bool get showSubmitAppConfirmation => getBool('showSubmitAppConfirmation', defaultValue: true);
-
-  set showSubmitAppConfirmation(bool value) => saveBool('showSubmitAppConfirmation', value);
 
   bool get showInstallAppConfirmation => getBool('showInstallAppConfirmation', defaultValue: true);
 
@@ -1772,10 +1787,6 @@ class SharedPreferencesUtil {
 
   List<Person> get cachedPeople => _decodeCachedList('cachedPeople', (json) => Person.fromJson(json));
 
-  Person? getPersonById(String id) {
-    return cachedPeople.firstWhereOrNull((element) => element.id == id);
-  }
-
   set cachedPeople(List<Person> value) {
     final List<String> people = value.map((e) => jsonEncode(e.toJson())).toList();
     saveStringList('cachedPeople', people);
@@ -2108,6 +2119,9 @@ class SharedPreferencesUtil {
 
   static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
 
+  /// Server cancels still owed for recordings already deleted here. Each row names its owner.
+  static const walServerCancelTombstonesKey = 'walServerCancelTombstones';
+
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
   Future<bool> clear({Set<String> keep = const {}}) async {
@@ -2126,6 +2140,7 @@ class SharedPreferencesUtil {
     // not the account's: recordings still waiting here are refused under any other.
     // The reconnect display cap also belongs to this installation across accounts.
     final kept = {
+      walServerCancelTombstonesKey,
       ...keep,
       ownerStampPendingKey,
       deviceIdHashKey,
@@ -2133,7 +2148,7 @@ class SharedPreferencesUtil {
       _pendantReconnectNudgeLastShownKey
     };
     for (final key in prefs.getKeys().difference(kept)) {
-      if (isRecordingWaitsKey(key)) continue;
+      if (isRecordingWaitsKey(key) || key == 'supportChatLogin') continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;

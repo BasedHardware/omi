@@ -1,6 +1,6 @@
 """Account-data erasure across top-level batch stores and recursive user data."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import nullcontext
 from itertools import islice
 
@@ -25,7 +25,12 @@ from database.enrichment_outbox_schema import (
     receipt_owner_key,
 )
 from database._client import get_data_plane_firestore_client, run_transactional
+from database.account_deletion_plugin_holdback import (
+    read_preserved_plugin_app_ids,
+    validate_preserved_plugin_app_ids,
+)
 from database.batch_account_authority import account_authority_writer_enabled, mutate_account_authority
+from database.batch_pipeline_privacy import privacy_owner_key
 from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
 from database.memory_collections import RELEASED_MEMORY_CHANGE_HEAD
 from database.people_generation import generation_ref
@@ -40,7 +45,6 @@ from database.apps import (
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     delete_reviews_by_uid,
     reviewed_app_ids_by_uid,
-    search_apps_db,
 )
 from database.redis_db import delete_app_cache_by_id, delete_generic_cache, remove_app_review_uid
 from utils.observability import speaker_evidence_erasure as metrics
@@ -134,9 +138,42 @@ def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
         batch.commit()
 
 
+def _creator_owned_apps(uid: str, client: Any) -> list[tuple[str, dict[str, Any]]]:
+    """Enumerate creator-owned marketplace apps on ``client`` with authoritative document IDs."""
+    query = client.collection(apps_collection).where(filter=FieldFilter('uid', '==', uid))
+    rows: list[tuple[str, dict[str, Any]]] = []
+    for snapshot in query.stream():
+        raw: object = snapshot.to_dict()
+        data: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
+        rows.append((snapshot.id, data))
+    return rows
+
+
 @invalidate_around_write
 @suppress_during_account_erasure
-def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> dict:
+def purge_user_subtree(
+    uid: str,
+    client: Any,
+    delete_collection: Callable,
+    *,
+    preserved_plugin_app_ids: Collection[str] | None = None,
+    require_holdback_marker: bool = False,
+) -> dict:
+    # Read and validate held-back creator app IDs before any deletion (including
+    # top-level batch stores) so an unreadable or malformed preserve list fails closed.
+    data_plane = get_data_plane_firestore_client()
+    initial_preserved = (
+        validate_preserved_plugin_app_ids(preserved_plugin_app_ids)
+        if preserved_plugin_app_ids is not None
+        else frozenset()
+    )
+    require_marker = require_holdback_marker or preserved_plugin_app_ids is not None
+    fresh_preserved = read_preserved_plugin_app_ids(
+        uid,
+        firestore_client=data_plane,
+        require_marker=require_marker,
+    )
+    preserved_ids = initial_preserved | fresh_preserved
     # ``session_audio_purge_jobs`` is left on purpose, plain uid included: a write can land after this wipe,
     # and those rows erase it. Their runner drains them (config/storage_retention_registry.yaml).
     # Top-level batch stores are outside users/{uid}; fence and purge them
@@ -148,7 +185,6 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     # lives in the customer data plane (which can differ from this compute
     # client's project). A failed delete must propagate so the account wipe
     # retries it.
-    data_plane = get_data_plane_firestore_client()
     user_ref = client.collection('users').document(uid)
     enrichment_outbox = data_plane.collection(ENRICHMENT_OUTBOX_COLLECTION)
     _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
@@ -161,25 +197,43 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     cohort_ref.delete()
     # Plugins-service credentials (Notion CRM, Zapier, Multion) live outside users/{uid}.
     purge_plugin_user_state(uid, data_plane)
+    # Re-read the holdback list right before deleting creator-owned apps so a
+    # holdback written while batch/outbox erasure ran is still honored.
+    preserved_ids |= read_preserved_plugin_app_ids(
+        uid,
+        firestore_client=data_plane,
+        require_marker=require_marker,
+    )
     # Creator-owned marketplace apps live outside users/{uid}; remove their
     # nested API keys/reviews too so final and immediate erasure share parity.
+    preserved_creator_app_ids: set[str] = set()
     deleted_popular = False
-    for app in search_apps_db(uid, my_apps=True):
-        app_id = app.get('id')
-        if not isinstance(app_id, str) or not app_id:
+    for doc_id, app in _creator_owned_apps(uid, client):
+        if not doc_id:
             raise ValueError('creator-owned app missing id during account deletion')
+        if doc_id in preserved_ids:
+            preserved_creator_app_ids.add(doc_id)
+            logger.info(
+                'Skipping preserved creator-owned app during account deletion owner_hash=%s',
+                privacy_owner_key(uid)[:12],
+            )
+            continue
         if app.get('is_popular'):
             deleted_popular = True
-        app_ref = client.collection(apps_collection).document(app_id)
+        app_ref = client.collection(apps_collection).document(doc_id)
         for subcollection in app_ref.collections():
             delete_collection(subcollection, client=client)
         app_ref.delete()
-        delete_app_cache_by_id(app_id)
+        delete_app_cache_by_id(doc_id)
     # This user's reviews of other creators' apps (plugins_data/{app_id}/reviews/{uid}) and their
     # entry in each app's cached review set. Redis goes first so a failure (which fails the wipe)
     # retries while Firestore still lists the apps; it goes again after, for a reader that
     # refilled the cache from Firestore in between.
-    reviewed_app_ids = reviewed_app_ids_by_uid(uid, client)
+    reviewed_app_ids = [
+        reviewed_app_id
+        for reviewed_app_id in reviewed_app_ids_by_uid(uid, client)
+        if reviewed_app_id not in preserved_creator_app_ids
+    ]
     for reviewed_app_id in reviewed_app_ids:
         remove_app_review_uid(reviewed_app_id, uid)
     delete_reviews_by_uid(uid, reviewed_app_ids, client)

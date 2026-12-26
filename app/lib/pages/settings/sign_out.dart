@@ -27,6 +27,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'btDevice',
   'btDevices',
   SharedPreferencesUtil.pairedDeviceReceiptsKey,
+  SharedPreferencesUtil.pendantMuteRequestsKey,
   'deviceName',
   'deviceIsV2',
   'deviceSupportsMultiFileSync',
@@ -69,6 +70,7 @@ Future<void> clearPreferencesForSignOut() async {
 /// the auth screen. The message says what happens: sign in again; the paired device and app
 /// preferences stay on the phone.
 Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}) async {
+  OmiFeedback.commitUndo(); // While this account can still send it.
   final confirmed = await showOmiConfirm(
     context,
     title: context.l10n.signOutQuestion,

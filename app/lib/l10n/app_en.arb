@@ -1588,6 +1588,11 @@
     "makePublic": "Make Public",
     "anyoneCanDiscover": "Anyone can discover your app",
     "onlyYouCanUse": "Only you can use this app",
+    "memoryOnlyYouCanSee": "Only you can see this",
+    "@memoryOnlyYouCanSee": {
+        "description": "Shown with a small lock under a memory that is returned to its owner and to nobody else.",
+        "allowEnglishFallback": true
+    },
     "paidApp": "Paid app",
     "usersPayToUse": "Users pay to use your app",
     "freeForEveryone": "Free for everyone",
@@ -3790,6 +3795,14 @@
     },
     "@private": {
         "description": "Option for private memory visibility"
+    },
+    "transcriptEditLimitReached": "This transcript has reached its edit limit. Your change was not saved.",
+    "@transcriptEditLimitReached": {
+        "description": "Error shown when an edit of a transcript is refused because the transcript already has the maximum number of edits. Saving again does not help."
+    },
+    "summaryEditChanged": "The summary changed, so your edit wasn't saved. Double-tap the summary to see your text.",
+    "@summaryEditChanged": {
+        "description": "Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary."
     },
     "failedToSaveCheckConnection": "Failed to save. Please check your connection.",
     "@failedToSaveCheckConnection": {
@@ -6820,6 +6833,19 @@
     "photoLibrary": "Photo Library",
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
+    },
+    "taskAppNotDefault": "Your choice is saved, but {appName} isn't getting your tasks yet.",
+    "@taskAppNotDefault": {
+        "description": "Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.",
+        "placeholders": {
+            "appName": {
+                "type": "String"
+            }
+        }
+    },
+    "chooseAList": "Choose a list",
+    "@chooseAList": {
+        "description": "Button on a connected task app that cannot receive tasks until the person picks where they go"
     },
     "chooseFile": "Choose File",
     "@chooseFile": {
@@ -12562,6 +12588,10 @@
             }
         }
     },
+    "otaUnconfirmed": "{deviceName} didn't confirm that the update finished. Wait a moment, then try again to check its version.",
+    "@otaUnconfirmed": {
+        "description": "OmiGlass OTA went silent near the end; Try Again reads its state and firmware version"
+    },
     "otaUpdateUnavailable": "This update isn't available right now. Try again later.",
     "@otaUpdateUnavailable": {
         "description": "OmiGlass OTA has no download URL"
@@ -16021,11 +16051,15 @@
     "@paywallTrialBrand": {
         "description": "Paywall header: plan name"
     },
+    "paywallPhoneCallsHeadline": "Record your phone calls with Omi",
+    "@paywallPhoneCallsHeadline": {
+        "description": "Headline of the trial paywall opened from the phone-call screens. Free accounts have no calls, so it never says 'keep recording'."
+    },
     "paywallTrialHeadline": "Here's how your free trial works.",
     "@paywallTrialHeadline": {
         "description": "Paywall headline"
     },
-    "paywallTrialSlideSummariesTitle": "Unlimited summaries, kept forever",
+    "paywallTrialSlideSummariesTitle": "Unlimited summaries, always open on Pro",
     "@paywallTrialSlideSummariesTitle": {
         "description": "Paywall carousel caption"
     },
@@ -16424,17 +16458,49 @@
     "@onboardingConnectTapToConnect": {
         "description": "Connect Omi onboarding step, under the title once an Omi is found nearby"
     },
+    "waitingRoomTitle": "You'll need an Omi",
+    "@waitingRoomTitle": {
+        "description": "Onboarding waiting room, for a reader without an Omi: title. An Omi is the pendant."
+    },
+    "waitingRoomBody": "It's a small pendant you wear. It turns your conversations into summaries and tasks.",
+    "@waitingRoomBody": {
+        "description": "Onboarding waiting room: one line on what an Omi is, for a reader who has none"
+    },
+    "waitingRoomOrderedTitle": "Your Omi is on its way",
+    "@waitingRoomOrderedTitle": {
+        "description": "Onboarding waiting room after the reader ordered an Omi: title"
+    },
+    "waitingRoomOrderedBody": "When it arrives, come back here and connect it. It takes about a minute.",
+    "@waitingRoomOrderedBody": {
+        "description": "Onboarding waiting room after the reader ordered an Omi: what happens next"
+    },
+    "waitingRoomArrived": "My Omi Arrived",
+    "@waitingRoomArrived": {
+        "description": "Onboarding waiting room after an order: button that goes on to connecting the Omi"
+    },
+    "waitingRoomStepOrdered": "Ordered",
+    "@waitingRoomStepOrdered": {
+        "description": "Onboarding waiting room: first of the three order steps, already done"
+    },
+    "waitingRoomTrackOrder": "Track Order",
+    "@waitingRoomTrackOrder": {
+        "description": "Onboarding waiting room: second order step; opens the reader's orders on the website"
+    },
+    "waitingRoomTrackOrderDetail": "Sign in with the email you used to order",
+    "@waitingRoomTrackOrderDetail": {
+        "description": "Onboarding waiting room: line under Track Order; the page asks for the order's email"
+    },
     "onboardingNoOmiYet": "Don't have your Omi yet?",
     "@onboardingNoOmiYet": {
         "description": "Onboarding connect step: small prompt for people without their Omi device"
     },
-    "onboardingOmiNotOrdered": "Not ordered yet",
+    "onboardingOmiNotOrdered": "Not Ordered Yet",
     "@onboardingOmiNotOrdered": {
-        "description": "Onboarding connect step: choice for people who have not ordered an Omi device"
+        "description": "Onboarding waiting room after an order was marked: takes the mark back"
     },
-    "onboardingOmiOrdered": "I've ordered mine",
+    "onboardingOmiOrdered": "I've Ordered Mine",
     "@onboardingOmiOrdered": {
-        "description": "Onboarding connect step: choice for people whose Omi device is on its way"
+        "description": "Onboarding waiting room: button for a reader whose Omi is on its way"
     },
     "onboardingPermissionTapToFix": "Tap to fix",
     "@onboardingPermissionTapToFix": {
@@ -19502,7 +19568,7 @@
     "@permissionPrimingLocationBody": {
         "description": "Body of the first-run location permission screen: why Omi uses location."
     },
-    "permissionPrimingLocationCta": "Allow location",
+    "permissionPrimingLocationCta": "Allow Location",
     "@permissionPrimingLocationCta": {
         "description": "Button on the first-run location screen that opens the system permission prompt."
     },
@@ -19790,6 +19856,55 @@
     "homeLockedSubtitleNoPlans": "Kept safe · processing paused",
     "@homeLockedSubtitleNoPlans": {
         "description": "Read-only Home row in builds without billing. Recordings are kept safe and processing is paused. Separate the phrases with a middle dot. Do not suggest upgrading."
+    },
+    "homeOlderNotesTitle": "{count, plural, =1{1 older note} other{{count} older notes}}",
+    "@homeOlderNotesTitle": {
+        "description": "Title of the one Home row that stands for a day of notes older than the free plan shows. {count} is how many.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "homeOlderNotesSubtitle": "Over 30 days old · not deleted",
+    "@homeOlderNotesSubtitle": {
+        "description": "Second line of that Home row. The notes are hidden, not deleted. Separate the phrases with a middle dot."
+    },
+    "olderNotesTitle": "Older than 30 days",
+    "@olderNotesTitle": {
+        "description": "Title of the dialog shown when a hidden older note is tapped."
+    },
+    "olderNotesPlan": "The free plan shows notes from the last 30 days. Pro shows the older ones again.",
+    "@olderNotesPlan": {
+        "description": "Dialog text about the plans, shown only where the app sells plans."
+    },
+    "freeHistoryNoticeTitle": "Older notes will need Pro",
+    "@freeHistoryNoticeTitle": {
+        "description": "Title of the notice a free account gets at least 7 days before its older notes are hidden."
+    },
+    "freeHistoryNoticeBody": "Starting {date}, the free plan shows notes from the last {days} days. Older notes are hidden, not deleted. Pro shows all of them again. You can export everything at any time in Settings, under {page}.",
+    "@freeHistoryNoticeBody": {
+        "description": "Notice text. date is a month and day; page is the Data & Privacy settings group.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "days": {
+                "type": "int"
+            },
+            "page": {
+                "type": "String"
+            }
+        }
+    },
+    "olderNotesSafe": "Nothing is deleted. You can export everything in Settings, under {page}.",
+    "@olderNotesSafe": {
+        "description": "Dialog text: the older notes still exist and can be exported. {page} is the name of the Data & Privacy settings page.",
+        "placeholders": {
+            "page": {
+                "type": "String"
+            }
+        }
     },
     "homeTakingLonger": "Taking longer than usual",
     "@homeTakingLonger": {
@@ -22391,6 +22506,314 @@
     "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
     "@personaSourcesStateUnanswered": {
         "description": "State of one persona in the settings list when its owner has not answered."
+    },
+    "@firstCaptureOmi": {
+        "description": "Onboarding waiting room: button for a reader who has an Omi after all; goes on to connecting it"
+    },
+    "freshNoOmiGetOne": "Don't have an Omi? Get one",
+    "@freshNoOmiGetOne": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerPrivacy": "Privacy",
+    "@freshKickerPrivacy": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataEncrypted": "Encrypted",
+    "@freshDataEncrypted": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataEncryptedDetail": "In transit and at rest",
+    "@freshDataEncryptedDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataOpenSource": "Open source",
+    "@freshDataOpenSource": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataOpenSourceDetail": "Anyone can check what it does",
+    "@freshDataOpenSourceDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataDelete": "Delete anytime",
+    "@freshDataDelete": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataDeleteDetail": "Any conversation, or all your data",
+    "@freshDataDeleteDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerImportant": "Important",
+    "@freshKickerImportant": {
+        "description": "Connect-first onboarding"
+    },
+    "freshPermissionsTitle": "Turn on notifications and location",
+    "@freshPermissionsTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshPermissionsNoteIphone": "Your iPhone will ask about each one.",
+    "@freshPermissionsNoteIphone": {
+        "description": "Connect-first onboarding"
+    },
+    "freshPermissionsNotePhone": "Your phone will ask about each one.",
+    "@freshPermissionsNotePhone": {
+        "description": "Connect-first onboarding"
+    },
+    "freshSampleNotification": "Chat with Sam: 3 follow-ups",
+    "@freshSampleNotification": {
+        "description": "sample notification: a chat with a person named Sam produced 3 follow-up tasks"
+    },
+    "freshSamplePlace": "Coffee with Sam",
+    "@freshSamplePlace": {
+        "description": "Connect-first onboarding"
+    },
+    "freshSamplePlaceDetail": "Downtown · 10:30 AM",
+    "@freshSamplePlaceDetail": {
+        "description": "part of town and a time (use the locale's clock format)"
+    },
+    "freshNotificationsOffTitle": "Notifications are off",
+    "@freshNotificationsOffTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshNotificationsOffBody": "You won't know when a summary or a task is ready.",
+    "@freshNotificationsOffBody": {
+        "description": "Connect-first onboarding"
+    },
+    "freshLocationOffTitle": "Location is off",
+    "@freshLocationOffTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshLocationOffBody": "Your conversations won't show where they happened.",
+    "@freshLocationOffBody": {
+        "description": "Connect-first onboarding"
+    },
+    "freshTurnOnInSettings": "Turn on in Settings",
+    "@freshTurnOnInSettings": {
+        "description": "Connect-first onboarding"
+    },
+    "freshContinueWithout": "Continue Without",
+    "@freshContinueWithout": {
+        "description": "button: go on without the permission (Title Case in English)"
+    },
+    "freshMoreLanguages": "More languages",
+    "@freshMoreLanguages": {
+        "description": "Connect-first onboarding"
+    },
+    "freshRedLightReady": "Red light means it's ready to connect.",
+    "@freshRedLightReady": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerTour": "Tour",
+    "@freshKickerTour": {
+        "description": "small label: a tour of the device"
+    },
+    "freshTourBody": "A quick hands-on tour. About 2 minutes.",
+    "@freshTourBody": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerAsk": "Ask",
+    "@freshKickerAsk": {
+        "description": "small label above the lesson where the reader asks Omi a question (verb/noun)"
+    },
+    "freshAskTitle": "Omi can answer your questions",
+    "@freshAskTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshOneShortPress": "One short press",
+    "@freshOneShortPress": {
+        "description": "how to press the button"
+    },
+    "freshAskOutLoud": "Ask anything out loud",
+    "@freshAskOutLoud": {
+        "description": "Connect-first onboarding"
+    },
+    "freshPressAgain": "Press the button again when you're done",
+    "@freshPressAgain": {
+        "description": "Connect-first onboarding"
+    },
+    "freshVoiceOffDetail": "Answers stay on screen",
+    "@freshVoiceOffDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshVoiceHeadphonesDetail": "Private, only in your ears",
+    "@freshVoiceHeadphonesDetail": {
+        "description": "answers are read only in headphones"
+    },
+    "freshVoiceAlwaysDetail": "Phone speaker when there are no headphones",
+    "@freshVoiceAlwaysDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerPower": "Power",
+    "@freshKickerPower": {
+        "description": "small label: turning the device on and off"
+    },
+    "freshTurnOffTitle": "Let's teach you how to turn off your Omi",
+    "@freshTurnOffTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshTurnOffDetail": "The light goes off and Omi turns off",
+    "@freshTurnOffDetail": {
+        "description": "the pendant's light"
+    },
+    "freshTurnOnTitle": "Let's teach you how to turn on your Omi",
+    "@freshTurnOnTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshTurnOnPress": "Press the button once",
+    "@freshTurnOnPress": {
+        "description": "Connect-first onboarding"
+    },
+    "freshTurnOnDetail": "Omi vibrates and starts recording again",
+    "@freshTurnOnDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshLightBlue": "Blue",
+    "@freshLightBlue": {
+        "description": "Connect-first onboarding"
+    },
+    "freshLightRed": "Red",
+    "@freshLightRed": {
+        "description": "Connect-first onboarding"
+    },
+    "freshLightNone": "No light",
+    "@freshLightNone": {
+        "description": "the device's LED is not lit"
+    },
+    "freshLightReady": "Ready to connect",
+    "@freshLightReady": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDoubleTapTitle": "Choose what a double tap does",
+    "@freshDoubleTapTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshMuteDetail": "Pause recording when you want privacy",
+    "@freshMuteDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshEndDetail": "Save it and start a new one",
+    "@freshEndDetail": {
+        "description": "it = the conversation"
+    },
+    "freshStarDetail": "Mark it as important",
+    "@freshStarDetail": {
+        "description": "it = the conversation"
+    },
+    "freshAskSummary": "Press, speak, press again",
+    "@freshAskSummary": {
+        "description": "Connect-first onboarding"
+    },
+    "freshVoiceAnswers": "Voice answers",
+    "@freshVoiceAnswers": {
+        "description": "Connect-first onboarding"
+    },
+    "freshHoldButton": "Hold the button",
+    "@freshHoldButton": {
+        "description": "Connect-first onboarding"
+    },
+    "freshReplay": "Replay this tour anytime in Settings.",
+    "@freshReplay": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerFirstRecording": "First recording",
+    "@freshKickerFirstRecording": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWorkTitle": "What do you do?",
+    "@freshWorkTitle": {
+        "description": "asks for the reader's occupation"
+    },
+    "freshWorkFounder": "Founder",
+    "@freshWorkFounder": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWorkManager": "Manager",
+    "@freshWorkManager": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWorkEngineer": "Engineer",
+    "@freshWorkEngineer": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWhyTitle": "Why Omi?",
+    "@freshWhyTitle": {
+        "description": "why did you get Omi; answers: meetings, memory, tasks, studying"
+    },
+    "freshChooseAny": "Choose any",
+    "@freshChooseAny": {
+        "description": "several answers allowed"
+    },
+    "freshWhyMeetings": "Meetings",
+    "@freshWhyMeetings": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWhyStudying": "Studying",
+    "@freshWhyStudying": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerOneQuestion": "One question",
+    "@freshKickerOneQuestion": {
+        "description": "small label above the question How did you find us?"
+    },
+    "freshKickerAiTools": "AI tools",
+    "@freshKickerAiTools": {
+        "description": "Connect-first onboarding"
+    },
+    "freshAiToolsTitle": "Give your AI ears",
+    "@freshAiToolsTitle": {
+        "description": "playful: connect Omi so your AI assistant can hear what you hear"
+    },
+    "freshAiToolsConnect": "Connect {app}",
+    "@freshAiToolsConnect": {
+        "description": "button; {app} is an app name such as Claude",
+        "placeholders": {
+            "app": {
+                "type": "String"
+            }
+        }
+    },
+    "freshKickerAlmostThere": "Almost there",
+    "@freshKickerAlmostThere": {
+        "description": "Connect-first onboarding"
+    },
+    "freshUseOnMac": "Use Omi on Your Mac",
+    "@freshUseOnMac": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWhileYouWait": "While you wait",
+    "@freshWhileYouWait": {
+        "description": "Connect-first onboarding"
+    },
+    "freshTrialReminder": "We'll remind you before your trial ends.",
+    "@freshTrialReminder": {
+        "description": "Connect-first onboarding, notifications page, for a reader who just started a free trial"
+    },
+    "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
+    "@phoneCallNumberInvalid": {
+        "description": "Error on the phone calls page when the number the person picked or typed cannot be a real phone number, so no call is placed."
+    },
+    "planChangedNowMessage": "Your new plan is active now.",
+    "@planChangedNowMessage": {
+        "description": "Success message after a plan change that took effect and was charged immediately."
+    },
+    "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",
+    "@planChangedAfterTrialMessage": {
+        "description": "Success message after changing the plan during a free trial: the trial keeps its end date."
+    },
+    "planChangeScheduledMonthlyMessage": "Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.",
+    "@planChangeScheduledMonthlyMessage": {
+        "description": "Success message when a change from the annual to the monthly price is scheduled for the end of the billing period. Sibling of planUpgradeScheduledMessage."
+    },
+    "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it.",
+    "@transcriptLineChanged": {
+        "description": "Error when saving a corrected transcript line that no longer exists because the transcript was updated while the edit sheet was open."
+    },
+    "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
+    "@aiGenIconFailedSendAgain": {
+        "description": "Error on the AI app generator's prompt page when the app text was generated but its icon was not. Sending the unchanged prompt again retries only the icon."
+    },
+    "summaryTranscriptionFailedTitle": "Couldn't transcribe",
+    "@summaryTranscriptionFailedTitle": {
+        "description": "Status in place of a title or summary when Omi gave up on turning a recording into text. There is no transcript or summary to wait for. Sibling of summaryTranscriptionPendingTitle, which is for a recording that is only late."
     },
     "couldNotLoadTask": "Couldn't load this task",
     "@couldNotLoadTask": {

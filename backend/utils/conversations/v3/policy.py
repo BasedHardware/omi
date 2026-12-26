@@ -306,6 +306,7 @@ def created_eligible(row):
         and row.get('status') == 'completed'
         and not row.get('v3_quiet_repair')
         and not row.get('v3_created_delivered_at')
+        and not row.get('v3_created_withheld')
     )
 
 
@@ -436,7 +437,6 @@ def memory_eligible(row):
     return bool(
         row
         and row.get('v3_derived')
-        and not row.get('v3_quiet_repair')
         and not row.get('deleted')
         and not row.get('is_locked')
         and not row.get('discarded')

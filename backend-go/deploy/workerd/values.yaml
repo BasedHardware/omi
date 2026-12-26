@@ -40,6 +40,9 @@ intake:
   # Turn on only after every reader and rollback build reads parts (SCA-2520).
   multipartWrites: ""
   multipartWriteCohort: ""
+  # true reads the cohort from the runtime secret instead, so a list of user IDs never enters Git or the release values.
+  # A missing key admits nobody. Pods read it when they start.
+  multipartWriteCohortSecret: false
   # Optional override for GO_BATCH_VENDOR_CONCURRENCY, vendor calls per pod: "N" is shared by both vendors, "M+S" gives
   # Modulate M and Soniox S. The total is at most 32; the binary defaults to a shared 2. Prod sets it in values-prod.yaml.
   vendorConcurrency: ""
@@ -53,7 +56,12 @@ intake:
   # GO_BATCH_KEEP_STAGED_AUDIO: settled chunks keep their source audio until the bucket lifecycle or a privacy purge. "" or "on" is on; "off" deletes it at settlement.
   keepStagedAudio: ""
   # GO_BATCH_SAVE_SESSION_AUDIO: ask Python to save a published session's playable audio. "" or "on" is on; "off" asks for nothing, and the sessions stay owed.
+  # "pull" leases sessions to the saver. A Cloud Task goes out only for a session it hands back.
   saveSessionAudio: ""
+  audioSaverSecret: ""
+  # GO_BATCH_CHUNK_RECOVERY (SCA-10393): one-time resend of pieces that older workers failed after one try. "count" only logs totals. A number is the most pieces
+  # that may ever be sent, over all restarts; raise it for the next batch. Delete it with the code after the rescue.
+  chunkRecovery: "off"
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.
   summaryCohort: true

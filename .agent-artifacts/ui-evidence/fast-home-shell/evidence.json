@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-launch-shell.png",
+      "platform": "mobile-ios",
+      "description": "Widget render of the launch screen without personal content. Waiting on the left, no answer after ten seconds on the right.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

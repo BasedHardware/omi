@@ -153,9 +153,9 @@ export const signOutUser = async (): Promise<void> => {
  * Get the current user's ID token for API calls
  * Always call this fresh before API requests (don't cache)
  */
-export const getIdToken = async (): Promise<string | null> => {
+export const getIdToken = async (ownerId?: string | null): Promise<string | null> => {
   const user = auth.currentUser;
-  if (!user) return null;
+  if (!user || (ownerId && user.uid !== ownerId)) return null;
 
   try {
     // Force refresh if token is expired

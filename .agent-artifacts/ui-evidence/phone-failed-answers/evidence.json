@@ -1,0 +1,313 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-openglass-check-failed-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass update page after a failed firmware check, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-openglass-check-failed-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass update page after a failed firmware check, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-openglass-check-failed-light-before.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass update page after a failed firmware check, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-openglass-check-failed-light-after.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass update page after a failed firmware check, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-openglass-not-confirmed-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass update page when the glasses go silent near the end of an update, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-openglass-not-confirmed-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass update page when the glasses go silent near the end of an update, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-openglass-not-confirmed-light-before.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass update page when the glasses go silent near the end of an update, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-openglass-not-confirmed-light-after.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass update page when the glasses go silent near the end of an update, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-openglass-no-wifi-retry-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass that cannot update over Wi-Fi, after Try Again, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-openglass-no-wifi-retry-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass that cannot update over Wi-Fi, after Try Again, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-openglass-no-wifi-retry-light-before.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass that cannot update over Wi-Fi, after Try Again, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-openglass-no-wifi-retry-light-after.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass that cannot update over Wi-Fi, after Try Again, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-android-pendant-bluetooth-off-dark-before.png",
+      "platform": "mobile-android",
+      "description": "Pendant update stopped because Bluetooth is off on the phone, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-android-pendant-bluetooth-off-dark-after.png",
+      "platform": "mobile-android",
+      "description": "Pendant update stopped because Bluetooth is off on the phone, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-android-pendant-bluetooth-off-light-before.png",
+      "platform": "mobile-android",
+      "description": "Pendant update stopped because Bluetooth is off on the phone, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-android-pendant-bluetooth-off-light-after.png",
+      "platform": "mobile-android",
+      "description": "Pendant update stopped because Bluetooth is off on the phone, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-mobile-ios-home-language-not-read-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "Home when the saved language could not be read, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-mobile-ios-home-language-not-read-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "Home when the saved language could not be read, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "019-mobile-ios-home-language-not-read-light-before.png",
+      "platform": "mobile-ios",
+      "description": "Home when the saved language could not be read, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "020-mobile-ios-home-language-not-read-light-after.png",
+      "platform": "mobile-ios",
+      "description": "Home when the saved language could not be read, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "021-mobile-ios-whats-new-not-loaded-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "Settings, What's New when it could not be loaded, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "022-mobile-ios-whats-new-not-loaded-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "Settings, What's New when it could not be loaded, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "023-mobile-ios-whats-new-not-loaded-light-before.png",
+      "platform": "mobile-ios",
+      "description": "Settings, What's New when it could not be loaded, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "024-mobile-ios-whats-new-not-loaded-light-after.png",
+      "platform": "mobile-ios",
+      "description": "Settings, What's New when it could not be loaded, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "025-mobile-ios-wrapped-not-loaded-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "Wrapped when its status could not be read, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "026-mobile-ios-wrapped-not-loaded-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "Wrapped when its status could not be read, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "027-mobile-ios-wrapped-not-loaded-light-before.png",
+      "platform": "mobile-ios",
+      "description": "Wrapped when its status could not be read, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "028-mobile-ios-wrapped-not-loaded-light-after.png",
+      "platform": "mobile-ios",
+      "description": "Wrapped when its status could not be read, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "029-mobile-ios-paid-app-not-read-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "A paid app whose subscription could not be read, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "030-mobile-ios-paid-app-not-read-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "A paid app whose subscription could not be read, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "031-mobile-ios-paid-app-not-read-light-before.png",
+      "platform": "mobile-ios",
+      "description": "A paid app whose subscription could not be read, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "032-mobile-ios-paid-app-not-read-light-after.png",
+      "platform": "mobile-ios",
+      "description": "A paid app whose subscription could not be read, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "033-mobile-ios-home-after-end-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "Home right after End on the Live Activity, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "034-mobile-ios-home-after-end-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "Home right after End on the Live Activity, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "035-mobile-ios-home-after-end-light-before.png",
+      "platform": "mobile-ios",
+      "description": "Home right after End on the Live Activity, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "036-mobile-ios-home-after-end-light-after.png",
+      "platform": "mobile-ios",
+      "description": "Home right after End on the Live Activity, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "037-mobile-ios-live-page-paused-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "Live page of a paused phone recording with no lines yet, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "038-mobile-ios-live-page-paused-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "Live page of a paused phone recording with no lines yet, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "039-mobile-ios-live-page-paused-light-before.png",
+      "platform": "mobile-ios",
+      "description": "Live page of a paused phone recording with no lines yet, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "040-mobile-ios-live-page-paused-light-after.png",
+      "platform": "mobile-ios",
+      "description": "Live page of a paused phone recording with no lines yet, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "041-mobile-ios-openglass-installing-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass still installing, after Try Again on Update Not Confirmed, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "042-mobile-ios-openglass-installing-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass still installing, after Try Again on Update Not Confirmed, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "043-mobile-ios-openglass-installing-light-before.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass still installing, after Try Again on Update Not Confirmed, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "044-mobile-ios-openglass-installing-light-after.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass still installing, after Try Again on Update Not Confirmed, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

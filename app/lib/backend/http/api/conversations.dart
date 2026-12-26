@@ -624,8 +624,8 @@ Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
 }
 
 /// List Google Calendar events within a time range for the event picker.
-/// Returns a list of CalendarEventLink objects, or empty list on error.
-Future<List<CalendarEventLink>> listGoogleCalendarEvents({
+/// Returns null when the calendar could not be read.
+Future<List<CalendarEventLink>?> listGoogleCalendarEvents({
   DateTime? timeMin,
   DateTime? timeMax,
   String? query,
@@ -645,7 +645,7 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
   }
 
   var response = await makeApiCall(url: url, headers: {}, method: 'GET', body: '');
-  if (response == null) return [];
+  if (response == null) return null;
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     final events = (jsonDecode(body) as List<dynamic>)
@@ -664,7 +664,7 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
     return events;
   }
   debugPrint('listGoogleCalendarEvents error: ${response.statusCode}');
-  return [];
+  return null;
 }
 
 typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible});
@@ -948,15 +948,22 @@ Future<bool> updateConversationTitle(String conversationId, String title) async 
   return response.statusCode == 200;
 }
 
-Future<bool> updateConversationSegmentText(String conversationId, String segmentId, String text) async {
+/// [historyFull]: the server refused the edit because the transcript has reached its edit limit.
+enum SegmentTextEditResult { saved, historyFull, failed }
+
+Future<SegmentTextEditResult> updateConversationSegmentText(
+    String conversationId, String segmentId, String text) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/segments/text',
     headers: {'Content-Type': 'application/json'},
     method: 'PATCH',
     body: jsonEncode({'segment_id': segmentId, 'text': text}),
   );
-  if (response == null) return false;
-  return response.statusCode == 200;
+  if (response?.statusCode == 200) return SegmentTextEditResult.saved;
+  if (response?.statusCode == 409 && response!.body.contains('"Transcript correction history is full"')) {
+    return SegmentTextEditResult.historyFull;
+  }
+  return SegmentTextEditResult.failed;
 }
 
 Future<bool> updateConversationSummary(String conversationId, String? appId, String content) async {
