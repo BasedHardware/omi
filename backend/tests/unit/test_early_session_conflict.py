@@ -1,4 +1,4 @@
-"""The early session-mismatch 409 answers exactly as the full upload route does, without staging or hashing.
+"""The early session-mismatch 409 answers exactly as the full upload route does, without staging.
 
 Every case runs the same request twice over the same stored state through the real router, intake and Record
 upload code: once with the switch on, once off. Only edges outside the decision are faked (Firestore, workerd,
@@ -22,7 +22,12 @@ import uuid
 from fastapi.responses import JSONResponse
 import pytest
 
-from config import batch_pipeline_refused_speech as speech_config, go_batch, reliability_experiments
+from config import (
+    batch_pipeline_refused_speech as speech_config,
+    go_batch,
+    record_wal_rollover_shadow,
+    reliability_experiments,
+)
 from config.policy import BatchUnitPolicy
 from config.record_audio import record_identity
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SETTLED_FIELD
@@ -652,11 +657,33 @@ def test_a_changed_device_id_always_reaches_the_step_that_saves_its_audio(send, 
     assert len(step.call_args.kwargs['paths']) == 1
 
 
-def test_the_rollover_probe_keeps_its_uploads(send, monkeypatch):
+def test_the_rollover_probe_only_stages_selected_uploads(send, monkeypatch):
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.setenv('RECORD_WAL_ROLLOVER_SHADOW_PERMILLE', '1')
-    answer = send(CASES['session_mismatch'], switch=True)
-    assert (answer.outcome, answer.staged) == ('request', 1)
+    case = CASES['session_mismatch']
+    selected = Mock(return_value=False)
+    monkeypatch.setattr(record_wal_rollover_shadow, 'selected', selected)
+    fast = send(case, switch=True)
+    assert (fast.outcome, fast.reads, fast.staged, fast.hashed) == (HIT, 10, 0, 0)
+    selected.assert_called_once_with(_content())
+
+    selected.return_value = True
+    full = send(case, switch=True)
+    assert (full.outcome, full.staged) == ('request', 1)
+    assert (fast.status, fast.headers, fast.body) == (full.status, full.headers, full.body)
+
+
+def test_failed_sample_selection_keeps_the_proven_409(send, monkeypatch):
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.delenv('RECORD_WAL_ROLLOVER_SHADOW_PERMILLE', raising=False)
+    digest = Mock(side_effect=OSError('multipart read failed'))
+    monkeypatch.setattr(early, '_selected_for_probe', digest)
+    case = CASES['session_mismatch']
+    baseline = send(case, switch=True)
+    digest.assert_not_called()
+    monkeypatch.setenv('RECORD_WAL_ROLLOVER_SHADOW_PERMILLE', '1')
+    assert send(case, switch=True) == baseline
+    digest.assert_called_once()
 
 
 @pytest.fixture

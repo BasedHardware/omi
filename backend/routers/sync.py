@@ -1244,7 +1244,6 @@ async def sync_local_files_v2(
     byok_enabled = has_byok_keys()
 
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
-    # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
     refusal = await early_session_conflict.refusal(
         qualifies=repair_identity is None
         and manifest_claims is None
@@ -1256,6 +1255,7 @@ async def sync_local_files_v2(
         source=source.value,
         client_device_id=client_device_context.client_device_id,
         names=filenames,
+        probe_file=files[0] if len(files) == 1 else None,
         evidence_header=x_omi_capture_evidence,
         capture_claims=capture_claims,
         resolve_policy=resolve_batch_policy,
