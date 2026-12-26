@@ -412,8 +412,9 @@ Everyone else keeps the previous order.
 - A new account goes past Connect only with an Omi connected. **Don't have your Omi yet?** opens the waiting
   room (get one, or wait for the parcel), kept across launches until an Omi connects.
 - **Not Now** there is only for a reader who already connected an Omi on this phone, for an account that
-  already uses Omi, and for everyone once the switch is off. A server that did not answer says nothing about
-  the account: the step asks again until it does.
+  already uses Omi, and for everyone once the switch is off. A reader whose iPhone has an Apple Watch paired
+  gets it in the waiting room only; a phone that does not say counts as one without. A server that did not
+  answer says nothing about the account: the step asks again until it does.
 - A held reader keeps **Help** (plan, support, sign-out, deletion): Settings is behind Home.
 - A page that explains something waits for Continue ("What the light means"); only a page that watches the
   Omi goes on by itself.
