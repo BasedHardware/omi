@@ -957,6 +957,8 @@ def delete_persona_if_active_db(persona_id: str, *, firestore_client: Any = None
         persona = _typed_doc(snapshot)
         if is_creator_deletion_blocked_for_write(persona.get('uid'), client=client, transaction=tx):
             return False
+        if sold_subscriptions(persona):
+            tx.set(stop_ref(persona_id, firestore_client=client), new_order(persona, DELETED))
         tx.delete(persona_ref)
         return True
 

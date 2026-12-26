@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import time
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -23,6 +24,8 @@ from tests.unit._app_subscription_world import (
     approve,
     hide,
     later,
+    lose_answer,
+    paid,
     reject,
     show,
     world,
@@ -40,8 +43,11 @@ def test_a_rejected_app_stops_charging_at_the_paid_period(world):
     asked_at = world.store.order()['requested_at']
     assert stops.run_due(asked_at + timedelta(minutes=1)) == {}  # a cancel request under way can finish first
     assert stops.run_due(later()) == {'recheck': 1}
-    stopped = {'cancel_at_period_end': True, 'metadata': {'ended_with_app': f'{int(asked_at.timestamp())}:rejected'}}
-    assert world.stripe.writes == [('sub_1', stopped), ('sub_old_price', stopped)]
+    assert [sub_id for sub_id, _ in world.stripe.writes] == ['sub_1', 'sub_old_price']
+    for _, change in world.stripe.writes:
+        mark, _, set_at = change['metadata'].pop('ended_with_app').rpartition(':')
+        assert change == {'cancel_at_period_end': True, 'metadata': {'going_on_with_app': ''}}
+        assert mark == f'{int(asked_at.timestamp())}:rejected' and abs(int(set_at) - time.time()) < 60
     world.stripe.add('sub_open_checkout')  # opened before the first pass, paid for after it
     assert stops.run_due(later(hours=24)) == {}
     assert stops.run_due(later(hours=25)) == {'stopped': 1}
@@ -105,10 +111,48 @@ def test_a_month_paid_during_the_pass_is_kept(world, state):
     """Stripe's own retry collects the month after the list was read; the status may even lag behind the invoice."""
     world.stripe.add('sub_1', status='past_due', invoice='open')
     reject(world)
-    paid = {**state, 'latest_invoice': {'status': 'paid', 'payment_intent': {'status': 'succeeded'}}}
-    world.stripe.before['retrieve'] = lambda: world.sub().update(paid)
+    world.stripe.before['retrieve'] = lambda: world.sub().update({**state, 'latest_invoice': paid()})
     stops.run_due(later())
     assert world.sub()['status'] != 'canceled' and world.sub()['cancel_at'] == PERIOD_END
+
+
+@pytest.mark.parametrize('invoice', [{'status': 'draft'}, {'status': 'open', 'attempted': True}])
+def test_a_renewal_that_is_not_paid_yet_is_not_collected(world, invoice):
+    """Stripe moves the period on first and takes the money about an hour later."""
+    world.stripe.add('sub_1')
+    world.sub()['latest_invoice'].update(invoice, payment_intent=None)
+    reject(world)
+    assert stops.run_due(later()) == {'recheck': 1}
+    assert world.sub()['status'] == 'canceled' and world.store.order()['changes'] == {'ended_now': 1}
+    assert world.stripe.writes[0][1]['invoice_now'] is False and world.stripe.writes[0][1]['prorate'] is False
+
+
+@pytest.mark.parametrize('invoice', [{'status': 'open', 'attempted': False}, {'status': 'uncollectible'}])
+def test_a_failed_payment_ends_at_once_whatever_its_invoice_says(world, invoice):
+    world.stripe.add('sub_1', status='past_due')
+    world.sub()['latest_invoice'].update(invoice, payment_intent=None)
+    reject(world)
+    assert stops.run_due(later()) == {'recheck': 1}
+    assert world.sub()['status'] == 'canceled'
+
+
+@pytest.mark.parametrize('status', ['canceled', 'incomplete'])
+def test_what_charges_nobody_is_not_read_again(world, status):
+    world.stripe.add('sub_1', status=status)
+    world.stripe.refuse = {'sub_1'}
+    reject(world)
+    assert stops.run_due(later()) == {'recheck': 1}
+
+
+def test_a_renewal_that_is_just_being_collected_is_waited_for(world):
+    world.stripe.add('sub_1')
+    world.sub()['latest_invoice'].update(status='open', attempted=False, payment_intent=None)
+    reject(world)
+    assert stops.run_due(later()) == {'failed': 1}
+    assert world.stripe.writes == []
+    world.sub()['latest_invoice'] = paid()
+    assert stops.run_due(later(minutes=6)) == {'recheck': 1}
+    assert world.sub()['status'] == 'active' and world.sub()['cancel_at'] == PERIOD_END
 
 
 def test_a_payment_the_bank_is_still_answering_is_waited_for(world):
@@ -119,10 +163,14 @@ def test_a_payment_the_bank_is_still_answering_is_waited_for(world):
     assert world.stripe.writes == []
 
 
-def test_a_month_paid_in_the_very_moment_of_the_end_calls_a_person(world, caplog):
+@pytest.mark.parametrize('answer_lost', [False, True])
+@pytest.mark.parametrize('money', [{'status': 'paid'}, {'payment_intent': {'status': 'processing'}}])
+def test_a_month_paid_in_the_very_moment_of_the_end_calls_a_person(world, caplog, monkeypatch, money, answer_lost):
     world.stripe.add('sub_1', status='past_due', invoice='open')
     reject(world)
-    world.stripe.before['cancel'] = lambda: world.sub()['latest_invoice'].update(status='paid')
+    world.stripe.before['cancel'] = lambda: world.sub()['latest_invoice'].update(money)
+    if answer_lost:
+        lose_answer(world, monkeypatch, 'cancel')
     stops.run_due(later())
     assert world.store.order()['changes'] == {'ended_now_but_paid': 1}
     assert any(r.levelname == 'ERROR' and 'needs a person: sub_1' in r.getMessage() for r in caplog.records)
@@ -194,6 +242,7 @@ def test_only_subscriptions_labelled_with_this_app_end_and_the_others_are_counte
     # An owner can never end someone else's billing by naming their product.
     world.stripe.add('sub_unlabelled', app_id=None)
     world.stripe.add('sub_unlabelled_ending', app_id=None, cancel_at=PERIOD_END)
+    world.stripe.add('sub_unlabelled_never_paid', app_id=None, status='incomplete')
     world.stripe.add('sub_other', app_id='other')
     reject(world)
     stops.run_due(later())
@@ -211,7 +260,7 @@ def test_what_was_ended_and_why_stays_on_record(world, caplog):
     stops.run_due(later())
     stops.run_due(later(days=2))
     assert world.store.order()['changes'] == {'stopped': 1, 'ended_now': 1}
-    assert world.sub()['metadata']['ended_with_app'].endswith(':rejected')
+    assert ':rejected:' in world.sub()['metadata']['ended_with_app']
     logged = [r.getMessage() for r in caplog.records]
     assert 'app subscription stopped app_id=app reason=rejected: sub_1' in logged
     assert 'app subscription ended_now app_id=app reason=rejected: sub_2' in logged
@@ -229,7 +278,7 @@ def test_an_app_rejected_before_this_existed_is_left_alone(world):
     world.app().update(status='rejected', approved=False)
     world.stripe.add('sub_1')
     reject(world)
-    stops_db.order_new_link('app')
+    stops_db.look_again('app')
     assert world.store.order() is None and stops.run_due(later()) == {}
 
 
@@ -318,7 +367,7 @@ def test_a_price_edit_of_a_removed_app_does_not_put_it_on_sale(world, monkeypatc
 def test_a_price_edit_does_not_bring_a_waiting_order_forward(world):
     hide(world)
     due = world.store.order()['next_try_at']
-    stops_db.order_new_link('app')
+    stops_db.look_again('app')
     assert world.store.order()['next_try_at'] == due
 
 

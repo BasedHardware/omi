@@ -15,7 +15,13 @@ import database.app_subscription_stops as stops_db  # noqa: E402
 import database.apps as apps_db  # noqa: E402
 import utils.app_subscription_stops as stops  # noqa: E402
 import utils.stripe as stripe_utils  # noqa: E402
-from tests.unit._app_subscription_world import Ref, approve, later, reject, world  # noqa: E402,F401
+from tests.unit._app_subscription_world import (
+    Ref,
+    approve,
+    later,
+    reject,
+    world,
+)  # noqa: E402,F401
 
 # --- one process, retries, time ---
 
@@ -123,6 +129,41 @@ def test_a_slow_read_never_keeps_a_pass_from_getting_anywhere(world, monkeypatch
         world.stripe.before['prices'] = lambda: clock.__setitem__(0, clock[0] + 2 * stops.PASS_SECONDS)
         stops.run_due(later())
         assert len(world.stripe.ending()) == ending
+
+
+def test_many_who_said_no_never_keep_the_others_from_going_on(world, monkeypatch):
+    for number in range(9):
+        world.store.docs[('users', f'user_{number}')] = {}
+        world.stripe.add(f'sub_{number}', uid=f'user_{number}', current_period_end=1900000000 - number)
+    reject(world)
+    stops.run_due(later())
+    approve(world)
+    for number in range(8):
+        apps_db.record_app_subscription_ask(f'user_{number}', 'app')
+    looks: list[int] = []
+    monkeypatch.setattr(stops.time, 'monotonic', lambda: looks.append(1) or len(looks) * stops.PASS_SECONDS / 4)
+    assert stops.run_due(later()) == {'out_of_time': 1}
+    assert world.store.order()['left_stopped'] == ['sub_0', 'sub_1', 'sub_2']
+    assert [stops.run_due(later()) for _ in range(2)] == [{'out_of_time': 1}, {'recheck': 1}]
+    assert world.stripe.ending() == {f'sub_{number}' for number in range(8)}
+    assert world.store.order()['changes'] == {'went_on': 1, 'left_stopped': 8}
+    assert world.store.order()['left_stopped'] == []  # the second look meets everybody again
+
+
+def test_whoever_stays_stopped_is_remembered_when_another_one_fails(world):
+    world.store.docs[('users', 'other payer')] = {}
+    world.stripe.add('sub_1')
+    world.stripe.add('sub_2', uid='other payer')
+    reject(world)
+    stops.run_due(later())
+    approve(world)
+    apps_db.record_app_subscription_ask('payer', 'app')
+    world.stripe.refuse = {'sub_2'}
+    assert stops.run_due(later()) == {'failed': 1}
+    assert world.store.order()['left_stopped'] == ['sub_1']
+    world.stripe.refuse = set()
+    stops.run_due(later(minutes=6))
+    assert world.store.order()['changes'] == {'went_on': 1, 'left_stopped': 1}
 
 
 def test_stripe_down_is_retried_with_growing_pauses_and_visible(world, monkeypatch, caplog):

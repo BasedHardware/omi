@@ -5,6 +5,8 @@ import os
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
+import pytest  # noqa: E402
+import stripe  # noqa: E402
 
 import utils.app_subscription_stops as stops  # noqa: E402
 import utils.stripe as stripe_utils  # noqa: E402
@@ -28,6 +30,34 @@ def test_a_payer_sees_a_subscription_of_a_rejected_and_of_a_deleted_app(world, c
         ('gone', 'Sleep Coach', 300, False, PERIOD_END),
     ]
     assert client.limited == [(UID, 'payments:app_subscriptions')]
+
+
+@pytest.mark.parametrize('ends', [(PERIOD_END, PERIOD_END + 50), (PERIOD_END + 50, PERIOD_END)])
+def test_two_subscriptions_of_one_app_end_on_the_later_day(world, client, ends):
+    for number, end in enumerate(ends):
+        world.stripe.add(f'sub_{number}', cancel_at=end, cancel_at_period_end=True)
+    rows = client.get('/v1/app-subscriptions').json()['subscriptions']
+    assert [(r['ends'], r['current_period_end']) for r in rows] == [(True, PERIOD_END + 50)]
+
+
+def test_prices_in_two_currencies_are_never_added_up(world, client):
+    world.stripe.add('sub_1')
+    world.stripe.add('sub_2')
+    world.sub('sub_2')['items']['data'][0]['price'].update(currency='eur', unit_amount=90)
+    rows = client.get('/v1/app-subscriptions').json()['subscriptions']
+    assert [(r['app_id'], r['amount'], r['currency']) for r in rows] == [('app', 100, 'usd'), ('app', 90, 'eur')]
+
+
+def test_a_name_that_cannot_be_read_hides_no_subscription(world, client, monkeypatch):
+    world.stripe.add('sub_gone', app_id='gone')
+    world.stripe.add('sub_1')
+
+    def down(product):
+        raise stripe.APIConnectionError('down')
+
+    monkeypatch.setattr(stripe.Product, 'retrieve', down)
+    rows = client.get('/v1/app-subscriptions').json()['subscriptions']
+    assert [(r['app_id'], r['name']) for r in rows] == [('gone', 'App subscription'), ('app', 'Sleep Coach')]
 
 
 def test_an_end_date_of_its_own_shows_as_ending_on_that_day(world, client):

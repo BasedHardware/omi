@@ -2,6 +2,7 @@
 
 import copy
 import os
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -79,6 +80,7 @@ class Query:
         self.store, self.name, self.filters, self.order, self.most = store, collection, [], None, None
 
     def document(self, doc_id):
+        assert doc_id, 'the real library would make up an id'
         return Ref(self.store, self.name, doc_id)
 
     def where(self, filter):
@@ -151,6 +153,16 @@ def missing(what='subscription'):
     return stripe.InvalidRequestError(f'No such {what}', 'id', code='resource_missing', http_status=404)
 
 
+def paid(**charge):
+    """A collected invoice."""
+    return {
+        'status': 'paid',
+        'attempted': True,
+        'payment_intent': {'status': 'succeeded'},
+        'charge': {'amount_refunded': 0, 'disputed': False, **charge},
+    }
+
+
 class Row(dict):
     id = property(lambda self: self['id'])
 
@@ -171,9 +183,11 @@ class FakeStripe:
             'metadata': {k: v for k, v in labels.items() if v},
             'cancel_at_period_end': False,
             'cancel_at': None,
+            'canceled_at': None,
             'cancellation_details': {'comment': None, 'feedback': None, 'reason': None},
             'current_period_end': PERIOD_END,
-            'latest_invoice': {'status': invoice, 'payment_intent': {'status': 'succeeded'}},
+            'latest_invoice': {**paid(), 'status': invoice},
+            'earlier_invoices': [],
             'items': {
                 'data': [
                     {
@@ -250,6 +264,7 @@ class FakeStripe:
         sub.update(params, metadata={k: v for k, v in metadata.items() if v != ''})
         if 'cancel_at_period_end' in params:
             sub['cancel_at'] = sub['current_period_end'] if params['cancel_at_period_end'] else None
+        sub['canceled_at'] = int(time.time()) if sub['cancel_at'] else None  # moves with every change
         return self._seen(sub_id, expand)
 
     def cancel(self, sub_id, expand=None, **params):
@@ -260,6 +275,14 @@ class FakeStripe:
         self.subs[sub_id]['status'] = 'canceled'
         return self._seen(sub_id, expand)
 
+    def invoices(self, subscription, limit=None, expand=None):
+        self._call('invoices', subscription)
+        sub = self.subs[subscription]
+        rows = copy.deepcopy([i for i in (sub['latest_invoice'], *sub['earlier_invoices']) if i])
+        if 'data.charge' not in (expand or []):
+            rows = [{**row, 'charge': 'only_its_id'} for row in rows]
+        return self._page(rows)
+
     def ending(self):
         return {i for i, s in self.subs.items() if s['cancel_at'] or s['status'] == 'canceled'}
 
@@ -269,9 +292,12 @@ class FakeStripe:
 
     def retrieve_link(self, link_id):
         self._call('retrieve_link')
+        if link_id not in self.links:
+            raise missing('payment link')
         return copy.deepcopy(self.links[link_id])
 
     def modify_link(self, link_id, active, metadata):
+        self._call('modify_link', link_id)
         labels = {**self.links[link_id]['metadata'], **metadata}
         self.links[link_id].update(active=active, metadata={k: v for k, v in labels.items() if v != ''})
 
@@ -288,6 +314,7 @@ def world(monkeypatch):
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_x')
     for name in ('search', 'list', 'retrieve', 'modify', 'cancel'):
         monkeypatch.setattr(stripe.Subscription, name, getattr(fake, name))
+    monkeypatch.setattr(stripe.Invoice, 'list', fake.invoices)
     monkeypatch.setattr(stripe.Price, 'list', fake.prices)
     monkeypatch.setattr(stripe.PaymentLink, 'list', fake.list_links)
     monkeypatch.setattr(stripe.PaymentLink, 'retrieve', fake.retrieve_link)
@@ -315,6 +342,20 @@ def world(monkeypatch):
 def later(**delta):
     """After the short wait of an order."""
     return datetime.now(timezone.utc) + stops_db.SETTLE + timedelta(seconds=1, **delta)
+
+
+def lose_answer(world, monkeypatch, name):
+    """Stripe carries the next such call out, but its answer never arrives."""
+    real, calls = getattr(world.stripe, name), []
+
+    def call(*args, **kwargs):
+        answer = real(*args, **kwargs)
+        calls.append(1)
+        if len(calls) == 1:
+            raise stripe.APIConnectionError('no answer')
+        return answer
+
+    monkeypatch.setattr(stripe.Subscription, name, call)
 
 
 def reject(world):

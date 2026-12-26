@@ -3,15 +3,17 @@
 ``run_forever`` is a timer of the backend process, started in main.py. It carries out the orders in
 ``database.app_subscription_stops``; one process takes each order. First the app's payment links are switched
 off, so nobody buys what is no longer offered. Then a subscription ends at the period its owner already paid
-for; one with a failed payment ends at once, because Stripe would otherwise go on trying to collect. A
-subscription that already has an end date is left alone.
+for. One whose newest month is not paid, because the payment failed or the renewal has only just begun, ends
+at once: Stripe would otherwise go on and collect it. A subscription that already has an end date is left alone.
 
 An app that comes back takes its stops back: a subscription that has not ended yet goes on and is charged at
 its normal next date, never earlier. Nobody is charged who may have said no. A subscription stays stopped when
 - the stop is not ours: ours carry ``STOP_MARK``, so Support records a "no" by deleting that key in Stripe;
 - the person looked for the app's billing since (the subscription list, the app's own page or a cancel
   request), or Stripe holds a reason or comment for the cancellation;
-- it cannot be told whose it is, or whether they asked.
+- it was changed in Stripe after our stop, for example cancelled again there;
+- a payment for it was refunded, also in part, or disputed;
+- it cannot be told whose it is, whether they asked, or what became of the last payment.
 Each person gets at most one running subscription back. What has ended stays ended.
 
 What was done and why stays in Stripe, on the subscription: ``STOP_MARK`` and ``BACK_MARK`` in the metadata, or
@@ -52,13 +54,16 @@ PASS_SECONDS = 45
 RECHECK_AFTER = timedelta(hours=25)
 FIRST_RETRY = timedelta(minutes=5)
 LONGEST_RETRY = timedelta(hours=6)
-# Subscription metadata: this timer, not the person, set it to end. '<when the app went away>:<reason>'.
+# Subscription metadata: this timer, not the person, set it to end.
+# '<when the app went away>:<reason>:<when it was set to end>'.
 STOP_MARK = 'ended_with_app'
+# Subscription metadata: this timer has just taken the end back and is not finished with it.
+RESUME_MARK = 'going_on_with_app'
 # Subscription metadata: when this timer let it go on.
 BACK_MARK = 'went_on_with_app'
 # Payment link metadata: this timer switched it off.
 LINK_MARK = 'off_with_app'
-# The marks and the records of what people asked come from different machines.
+# The marks, the records of what people asked and Stripe's own times come from different machines.
 _CLOCK_MARGIN = timedelta(minutes=5)
 _FAILED_PAYMENT_STATUSES = frozenset({'past_due', 'unpaid'})
 
@@ -132,8 +137,8 @@ def billing_app_subscriptions(uid: str) -> list[tuple[str, Any]]:
     return [row for row in rows.values() if _billing(row[1])]
 
 
-def _live_subscriptions(order: Mapping[str, Any]) -> tuple[list[Any], int]:
-    """The app's subscriptions that Stripe has not ended, and how many more its product has without any label.
+def _labelled_subscriptions(order: Mapping[str, Any]) -> tuple[list[Any], int]:
+    """The app's subscriptions, ended ones too, and how many more go on at its product without any label.
 
     Any failed Stripe read raises."""
     app_id = order['app_id']
@@ -151,23 +156,45 @@ def _live_subscriptions(order: Mapping[str, Any]) -> tuple[list[Any], int]:
     query = f"metadata['app_id']:'{_escaped(app_id)}'"
     for subscription in stripe.Subscription.search(query=query, limit=100).auto_paging_iter():
         found.setdefault(subscription['id'], subscription)
-    live = [subscription for subscription in found.values() if _billing(subscription)]
     # The label is the only proof of ownership: a product id alone never ends a subscription.
-    unlabelled = sum(1 for s in live if not _label(s, 'app_id') and end_date(s) is None)
-    return [s for s in live if _label(s, 'app_id') == app_id], unlabelled
+    unlabelled = sum(1 for s in found.values() if _billing(s) and not _label(s, 'app_id') and end_date(s) is None)
+    return [s for s in found.values() if _label(s, 'app_id') == app_id], unlabelled
 
 
-def _switch_links(app_id: str, app: Optional[Mapping[str, Any]], on: bool) -> None:
-    """Switch off every link that sells the app; when it is back, switch its current one on again."""
-    if on:
-        link_id = (app or {}).get('payment_link_id')
-        links = [stripe.PaymentLink.retrieve(link_id)] if link_id else []
-        links = [link for link in links if _label(link, LINK_MARK)]  # never one somebody switched off by hand
-    else:
-        links = list(stripe.PaymentLink.list(active=True, limit=100).auto_paging_iter())
-    for link in links:
-        if _label(link, 'app_id') == app_id:
-            stripe.PaymentLink.modify(link['id'], active=on, metadata={LINK_MARK: '' if on else '1'})
+def _links_to_switch(app: Optional[Mapping[str, Any]], on: bool) -> list[Any]:
+    if not on:
+        return list(stripe.PaymentLink.list(active=True, limit=100).auto_paging_iter())
+    link_id = (app or {}).get('payment_link_id')
+    if not link_id:
+        return []
+    try:
+        link = stripe.PaymentLink.retrieve(link_id)
+    except stripe.InvalidRequestError as error:
+        if not _missing(error):
+            raise
+        logger.warning('app subscription stop: Stripe does not know the payment link')
+        return []
+    return [link] if _label(link, LINK_MARK) else []  # never one somebody switched off by hand
+
+
+def _switch_links(app_id: str, app: Optional[Mapping[str, Any]], on: bool) -> int:
+    """Switch off every link that sells the app; when it is back, switch its current one on again.
+
+    Returns how much failed. That keeps the order open, but no payer waits for it."""
+    failed = 0
+    try:
+        for link in _links_to_switch(app, on):
+            if _label(link, 'app_id') != app_id:
+                continue
+            try:
+                stripe.PaymentLink.modify(link['id'], active=on, metadata={LINK_MARK: '' if on else '1'})
+            except stripe.StripeError as error:
+                failed += 1
+                logger.warning('app payment link change refused app_id=%s: %s', app_id, type(error).__name__)
+    except stripe.StripeError as error:
+        failed += 1
+        logger.warning('app payment links not read app_id=%s: %s', app_id, type(error).__name__)
+    return failed
 
 
 def _collecting(invoice: Mapping[str, Any]) -> bool:
@@ -181,36 +208,54 @@ def _stop(subscription_id: str, order: Mapping[str, Any]) -> Optional[str]:
     if not _billing(subscription) or end_date(subscription) is not None:
         return None
     invoice = subscription.get('latest_invoice') or {}
-    if subscription['status'] not in _FAILED_PAYMENT_STATUSES or invoice.get('status') == 'paid':
-        ending = stripe.Subscription.modify(subscription_id, cancel_at_period_end=True, metadata={STOP_MARK: mark})
+    failed = subscription['status'] in _FAILED_PAYMENT_STATUSES
+    # A renewal moves the period on first; its invoice is a draft for about an hour before the money is taken.
+    renewing = invoice.get('status') in ('draft', 'open')
+    if invoice.get('status') == 'paid' or not (failed or renewing):
+        ending = stripe.Subscription.modify(
+            subscription_id,
+            cancel_at_period_end=True,
+            metadata={STOP_MARK: f'{mark}:{int(time.time())}', RESUME_MARK: ''},
+        )
         if end_date(ending) is None:
             raise StopIncomplete
         return 'stopped'
-    if _collecting(invoice):
+    if _collecting(invoice) or (invoice.get('status') == 'open' and not failed and not invoice.get('attempted')):
         raise StopIncomplete  # the bank is still answering; the next pass knows whether the month is paid
-    ended = stripe.Subscription.cancel(
-        subscription_id,
-        invoice_now=False,
-        prorate=False,
-        cancellation_details={'comment': f'{STOP_MARK}={mark}'},
-        expand=['latest_invoice'],
-    )
+    try:
+        ended = stripe.Subscription.cancel(
+            subscription_id,
+            invoice_now=False,
+            prorate=False,
+            cancellation_details={'comment': f'{STOP_MARK}={mark}'},
+            expand=['latest_invoice.payment_intent'],
+        )
+    except (stripe.APIConnectionError, stripe.APIError):
+        # It may have ended all the same, and nothing would look at its payment again.
+        ended = stripe.Subscription.retrieve(subscription_id, expand=['latest_invoice.payment_intent'])
     if ended.get('status') not in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
         raise StopIncomplete
-    if (ended.get('latest_invoice') or {}).get('status') == 'paid':
+    last = ended.get('latest_invoice') or {}
+    if last.get('status') == 'paid' or _collecting(last):
         logger.error('app subscription paid while it was being ended, needs a person: %s', subscription_id)
         return 'ended_now_but_paid'
     return 'ended_now'
 
 
-def _to_resume(subscriptions: list[Any]) -> list[Any]:
+def _back_mark(order: Mapping[str, Any]) -> str:
+    return order['requested_at'].isoformat()
+
+
+def _to_resume(order: Mapping[str, Any], labelled: list[Any]) -> list[Any]:
     """Our stops that may be taken back: one per person, and none for a person who has the app's billing otherwise.
 
-    Otherwise means one that runs already, or one they ended themselves."""
+    Otherwise means one that runs already, one they ended themselves, or one this return already gave them back,
+    whatever became of it."""
+    subscriptions = [s for s in labelled if _billing(s)]
     half_done = [s for s in subscriptions if _label(s, STOP_MARK) and end_date(s) is None]
-    served = {_label(s, 'uid') for s in subscriptions if not _label(s, STOP_MARK)} | {
-        _label(s, 'uid') for s in half_done
-    }
+    served = {_label(s, 'uid') for s in subscriptions if not _label(s, STOP_MARK)}
+    served |= {_label(s, 'uid') for s in half_done}
+    served |= {_label(s, 'uid') for s in labelled if _label(s, BACK_MARK) == _back_mark(order)}
     chosen = []
     for subscription in sorted(subscriptions, key=lambda s: s['current_period_end'], reverse=True):
         uid = _label(subscription, 'uid')
@@ -218,6 +263,31 @@ def _to_resume(subscriptions: list[Any]) -> list[Any]:
             served.add(uid)
             chosen.append(subscription)
     return half_done + chosen
+
+
+def _money_went_back(subscription_id: str) -> bool:
+    """Whether any payment was refunded or disputed. A last payment that cannot be read counts as yes."""
+    page = stripe.Invoice.list(subscription=subscription_id, limit=100, expand=['data.charge'])
+    invoices = list(page.auto_paging_iter())
+    if not invoices or invoices[0].get('status') != 'paid' or not isinstance(invoices[0].get('charge'), Mapping):
+        return True
+    return any(
+        invoice.get('post_payment_credit_notes_amount')
+        or invoice['charge'].get('amount_refunded') != 0
+        or invoice['charge'].get('disputed') is not False
+        for invoice in invoices
+        if invoice.get('charge')
+    )
+
+
+def _changed_since(subscription: Mapping[str, Any]) -> bool:
+    """Whether somebody changed the subscription in Stripe after our stop, for example cancelled it again there.
+
+    Stripe moves ``canceled_at`` with every change of a subscription that is set to end."""
+    set_at = (_label(subscription, STOP_MARK) or '').rpartition(':')[2]
+    if not set_at.isdigit() or not subscription.get('canceled_at'):
+        return True
+    return abs(subscription['canceled_at'] - int(set_at)) > _CLOCK_MARGIN.total_seconds()
 
 
 def _may_have_said_no(subscription: Mapping[str, Any], app_id: str) -> bool:
@@ -228,7 +298,7 @@ def _may_have_said_no(subscription: Mapping[str, Any], app_id: str) -> bool:
     if details.get('comment') or details.get('feedback'):
         return True
     since = datetime.fromtimestamp(int(mark.split(':')[0]), timezone.utc) - _CLOCK_MARGIN
-    return asked_about_app_subscription(uid, app_id, since)
+    return asked_about_app_subscription(uid, app_id, since) or _money_went_back(subscription['id'])
 
 
 def _resume(subscription_id: str, order: Mapping[str, Any]) -> Optional[str]:
@@ -240,19 +310,27 @@ def _resume(subscription_id: str, order: Mapping[str, Any]) -> Optional[str]:
         if (
             not subscription.get('cancel_at_period_end')
             or subscription['status'] in _FAILED_PAYMENT_STATUSES
+            or _changed_since(subscription)
             or _may_have_said_no(subscription, order['app_id'])
         ):
             return 'left_stopped'
-        subscription = stripe.Subscription.modify(subscription_id, cancel_at_period_end=False)
+        subscription = stripe.Subscription.modify(
+            subscription_id, cancel_at_period_end=False, metadata={RESUME_MARK: '1'}
+        )
         if end_date(subscription) is not None:
             raise StopIncomplete
+    elif not _label(subscription, RESUME_MARK):
+        # Somebody let it go on in Stripe. That is their decision; from here on it is not our stop.
+        stripe.Subscription.modify(subscription_id, metadata={STOP_MARK: ''})
+        return None
     # A cancel request that read "already ending" a moment ago was recorded before it read that.
     if _may_have_said_no(subscription, order['app_id']):
-        if end_date(stripe.Subscription.modify(subscription_id, cancel_at_period_end=True)) is None:
+        ending = stripe.Subscription.modify(subscription_id, cancel_at_period_end=True, metadata={RESUME_MARK: ''})
+        if end_date(ending) is None:
             raise StopIncomplete
         return 'left_stopped'
-    back = str(int(order['requested_at'].timestamp()))
-    stripe.Subscription.modify(subscription_id, metadata={STOP_MARK: '', BACK_MARK: back})
+    done = {STOP_MARK: '', RESUME_MARK: '', BACK_MARK: _back_mark(order)}
+    stripe.Subscription.modify(subscription_id, metadata=done)
     return 'went_on'
 
 
@@ -280,42 +358,61 @@ def carry_out(order: Mapping[str, Any], now: datetime, out_of_time: Callable[[],
         # Back, and under review for an edit. A new rejection or hiding would have replaced this order.
         stops_db.finish(order, {'outcome': 'in_review'}, now)
         return 'in_review'
-    _switch_links(app_id, app, on=offered)
-    subscriptions, unlabelled = _live_subscriptions(order)
+    failed = _switch_links(app_id, app, on=offered)
+    subscriptions, unlabelled = _labelled_subscriptions(order)
     if offered:
-        outcome, change, targets = 'offered_again', _resume, _to_resume(subscriptions)
+        outcome, change, targets = 'offered_again', _resume, _to_resume(order, subscriptions)
     else:
-        outcome, change, targets = 'stopped', _stop, [s for s in subscriptions if end_date(s) is None]
+        outcome, change = 'stopped', _stop
+        targets = [s for s in subscriptions if _billing(s) and end_date(s) is None]
         if unlabelled:
             logger.warning('app subscriptions without a label go on app_id=%s count=%s', app_id, unlabelled)
     changes: dict[str, int] = dict(order.get('changes') or {})
-    changes.pop('left_stopped', None)  # every pass meets these again
-    record = {'changes': changes, 'unlabelled': unlabelled}
-    failed = 0
+    # Kept until everybody was looked at once, so that those who stay stopped never use up the time of the others.
+    left: list[str] = list(order.get('left_stopped') or [])
+    targets = [s for s in targets if s['id'] not in left]
+
+    def record(**fields: Any) -> dict[str, Any]:
+        counts = {**changes, 'left_stopped': len(left)}
+        return {'changes': {k: n for k, n in counts.items() if n}, 'unlabelled': unlabelled, **fields}
+
     for position, subscription in enumerate(targets):
         if position and out_of_time():
-            stops_db.try_again(order, {**record, 'next_try_at': now})
+            stops_db.try_again(order, record(left_stopped=left, next_try_at=now))
             raise OutOfTime
         if not stops_db.is_current(order):
-            return 'replaced'
+            return _replaced(app_id, stopping=not offered)
         try:
             result = _change(change, subscription['id'], order)
         except (stripe.StripeError, StopIncomplete) as error:
             failed += 1
             logger.warning('app subscription change refused app_id=%s: %s', app_id, type(error).__name__)
             continue
-        if result:
+        if result == 'left_stopped':
+            left.append(subscription['id'])
+        elif result:
             changes[result] = changes.get(result, 0) + 1
+        if result:
             logger.info('app subscription %s app_id=%s reason=%s: %s', result, app_id, reason, subscription['id'])
+    if targets and not stops_db.is_current(order):
+        return _replaced(app_id, stopping=not offered)
     if failed:
-        stops_db.try_again(order, record)
+        stops_db.try_again(order, record(left_stopped=left))
         raise StopIncomplete
-    if not order.get('first_done_at'):
-        again = {'first_done_at': now, 'next_try_at': now + RECHECK_AFTER, 'attempts': 0, 'last_error': None}
-        stops_db.try_again(order, {**record, **again})
+    first_done_at = order.get('first_done_at') or now
+    if now < first_done_at + RECHECK_AFTER:
+        again = {'first_done_at': first_done_at, 'next_try_at': first_done_at + RECHECK_AFTER}
+        stops_db.try_again(order, record(left_stopped=[], attempts=0, last_error=None, **again))
         return 'recheck'
-    stops_db.finish(order, {**record, 'outcome': outcome}, now)
+    stops_db.finish(order, record(left_stopped=[], outcome=outcome), now)
     return outcome
+
+
+def _replaced(app_id: str, stopping: bool) -> str:
+    """A newer decision took over. A stop of ours may have landed after its pass had already looked."""
+    if stopping:
+        stops_db.look_again(app_id)
+    return 'replaced'
 
 
 def _retry_pause(attempts: int) -> timedelta:

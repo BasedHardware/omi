@@ -2,12 +2,14 @@
 
 import copy
 import os
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 import pytest  # noqa: E402
+import stripe  # noqa: E402
 
 import database.apps as apps_db  # noqa: E402
 import routers.payment as payment_routes  # noqa: E402
@@ -23,6 +25,7 @@ from tests.unit._app_subscription_world import (
     approve,
     client,
     later,
+    paid,
     reject,
     world,
 )  # noqa: E402,F401
@@ -41,17 +44,19 @@ def test_an_app_back_before_the_period_ends_goes_on_without_a_second_bill(world)
     world.stripe.writes.clear()
     approve(world)
     assert stops.run_due(later()) == {'recheck': 1}
+    goes_on = {'cancel_at_period_end': False, 'metadata': {'going_on_with_app': '1'}}
     back = {
         'metadata': {
             'ended_with_app': '',
-            'went_on_with_app': str(int(world.store.order()['requested_at'].timestamp())),
+            'going_on_with_app': '',
+            'went_on_with_app': world.store.order()['requested_at'].isoformat(),
         }
     }
     # The only change is the end that is taken back: no new subscription, price, period or invoice.
     assert world.stripe.writes == [
-        ('sub_1', {'cancel_at_period_end': False}),
+        ('sub_1', goes_on),
         ('sub_1', back),
-        ('sub_stranger', {'cancel_at_period_end': False}),
+        ('sub_stranger', goes_on),
         ('sub_stranger', back),
     ]
     for sub_id, was in before.items():
@@ -157,6 +162,7 @@ def test_a_return_that_died_half_way_is_finished_and_never_against_a_no(world, c
     approve(world)
     for sub_id in ('sub_1', 'sub_2'):  # both go on, and the process died before the mark was taken off
         world.sub(sub_id).update(cancel_at=None, cancel_at_period_end=False)
+        world.sub(sub_id)['metadata']['going_on_with_app'] = '1'
     apps_db.record_app_subscription_ask(UID, 'app')
     stops.run_due(later())
     assert world.stripe.ending() == {'sub_1'}
@@ -167,11 +173,24 @@ def test_a_return_that_died_half_way_is_finished_and_never_against_a_no(world, c
     'change',
     [
         lambda world: world.sub()['metadata'].pop('uid'),
-        lambda world: world.sub()['metadata'].update(ended_with_app='1x:rejected'),
+        lambda world: world.sub()['metadata'].update(ended_with_app=f'1x:rejected:{int(time.time())}'),
+        lambda world: world.sub()['metadata'].update(ended_with_app='1:rejected'),
         lambda world: world.sub()['metadata'].pop('ended_with_app'),  # what Support does for a person who wrote
         lambda world: world.sub()['cancellation_details'].update(comment='asked support to cancel'),
         lambda world: world.sub()['cancellation_details'].update(feedback='too_expensive'),
         lambda world: world.sub().update(cancel_at_period_end=False),  # an end date somebody else set
+        lambda world: world.sub().update(canceled_at=int(time.time()) + 3600),  # cancelled again in Stripe's pages
+        lambda world: world.sub().update(canceled_at=None),
+        lambda world: world.sub().update(latest_invoice=paid(amount_refunded=100)),
+        lambda world: world.sub().update(latest_invoice=paid(amount_refunded=1)),
+        lambda world: world.sub().update(latest_invoice=paid(disputed=True)),
+        lambda world: world.sub().update(latest_invoice={**paid(), 'post_payment_credit_notes_amount': 100}),
+        lambda world: world.sub().update(earlier_invoices=[paid(disputed=True)]),  # banks take weeks
+        lambda world: world.sub().update(latest_invoice={**paid(), 'charge': None}),
+        lambda world: world.sub().update(latest_invoice=None),
+        lambda world: world.sub().update(latest_invoice={**paid(), 'status': 'open'}),
+        lambda world: world.sub()['latest_invoice']['charge'].pop('disputed'),
+        lambda world: world.sub()['latest_invoice']['charge'].pop('amount_refunded'),
         lambda world: world.store.docs.pop(('users', UID)),
     ],
 )
@@ -182,6 +201,101 @@ def test_whoever_cannot_be_told_apart_from_a_no_stays_stopped(world, change):
     change(world)
     approve(world)
     assert stops.run_due(later()) == {'recheck': 1}
+    assert world.stripe.ending() == {'sub_1'}
+
+
+def test_payments_that_cannot_be_read_take_nothing_back(world):
+    world.stripe.add('sub_1')
+    reject(world)
+    stops.run_due(later())
+    approve(world)
+    world.stripe.before['invoices'] = lambda: (_ for _ in ()).throw(stripe.APIConnectionError('down'))
+    assert stops.run_due(later()) == {'failed': 1}
+    assert world.stripe.ending() == {'sub_1'}
+
+
+def test_a_refund_during_the_return_wins(world):
+    world.stripe.add('sub_1')
+    reject(world)
+    stops.run_due(later())
+    approve(world)
+    world.stripe.before['modify'] = lambda: world.sub().update(latest_invoice=paid(amount_refunded=100))
+    stops.run_due(later())
+    stops.run_due(later(days=2))
+    assert world.stripe.ending() == {'sub_1'} and 'going_on_with_app' not in world.sub()['metadata']
+
+
+def test_an_older_payment_without_a_charge_is_no_obstacle(world):
+    world.stripe.add('sub_1')
+    world.sub()['earlier_invoices'] = [paid(), {**paid(), 'charge': None}]  # the first month was free
+    reject(world)
+    stops.run_due(later())
+    approve(world)
+    stops.run_due(later())
+    assert world.stripe.ending() == set()
+
+
+def test_whoever_was_let_go_on_by_hand_is_not_ended_by_the_return(world, client):
+    """The person looked at the list and then asked Support to keep the subscription."""
+    world.stripe.add('sub_1')
+    world.stripe.add('sub_twice', current_period_end=PERIOD_END + 1)
+    reject(world)
+    stops.run_due(later())
+    _open_list(client)
+    world.stripe.modify('sub_1', cancel_at_period_end=False)
+    approve(world)
+    stops.run_due(later())
+    stops.run_due(later(days=2))
+    assert world.stripe.ending() == {'sub_twice'} and 'ended_with_app' not in world.sub()['metadata']
+
+
+def test_a_half_finished_return_gives_the_person_no_second_one(world):
+    world.stripe.add('sub_a')
+    world.stripe.add('sub_b')
+    reject(world)
+    stops.run_due(later())
+    approve(world)
+    world.sub('sub_a').update(cancel_at=None, cancel_at_period_end=False)
+    world.sub('sub_a')['metadata']['going_on_with_app'] = '1'
+    stops.run_due(later())
+    assert world.stripe.ending() == {'sub_b'}
+
+
+def test_a_second_subscription_does_not_follow_one_that_was_ended_after_the_return(world):
+    world.stripe.add('sub_a', current_period_end=PERIOD_END + 1)
+    world.stripe.add('sub_b')
+    reject(world)
+    stops.run_due(later())
+    approve(world)
+    stops.run_due(later())
+    assert world.stripe.ending() == {'sub_b'}
+    world.sub('sub_a')['status'] = 'canceled'  # ended at once by Support
+    stops.run_due(later(days=2))
+    assert world.stripe.ending() == {'sub_a', 'sub_b'}
+
+
+@pytest.mark.parametrize('before, stays', [(timedelta(minutes=4), True), (timedelta(minutes=6), False)])
+def test_a_visit_just_before_the_stop_counts_as_after_it(world, before, stays):
+    """The two times come from different machines."""
+    world.stripe.add('sub_1')
+    reject(world)
+    asked = world.store.order()['requested_at'] - before
+    world.store.docs[('users', UID)]['app_subscription_asked_at'] = {'app': asked}
+    stops.run_due(later())
+    approve(world)
+    stops.run_due(later())
+    assert world.stripe.ending() == ({'sub_1'} if stays else set())
+
+
+def test_a_half_finished_return_without_an_account_label_is_ended_again(world):
+    world.stripe.add('sub_1')
+    reject(world)
+    stops.run_due(later())
+    approve(world)
+    world.sub().update(cancel_at=None, cancel_at_period_end=False)
+    world.sub()['metadata'].update(going_on_with_app='1')
+    world.sub()['metadata'].pop('uid')
+    stops.run_due(later())
     assert world.stripe.ending() == {'sub_1'}
 
 

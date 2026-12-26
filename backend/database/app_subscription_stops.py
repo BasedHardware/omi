@@ -95,13 +95,29 @@ def order_offered_again(app_id: str, app: Optional[Mapping[str, Any]], *, firest
         ref.update(offered_again())
 
 
-def order_new_link(app_id: str, *, firestore_client: Any = None) -> None:
-    """A price edit made a new payment link. Look at a removed app again, so that the link does not sell it."""
-    ref = stop_ref(app_id, firestore_client=firestore_client)
-    snapshot = ref.get()
-    if snapshot.exists and not (snapshot.to_dict() or {}).get('next_try_at'):
-        now = datetime.now(timezone.utc)
-        ref.update(_open(now, now))
+def look_again(app_id: str, *, firestore_client: Any = None) -> None:
+    """Something changed at Stripe that a pass may have missed: a price edit made a new payment link, or a stop
+    landed after the app was back. A pass that is running looks once more; an order that waits for its first
+    look is not brought forward."""
+    client = firestore_client or get_firestore_client()
+    ref = stop_ref(app_id, firestore_client=client)
+    while True:
+        snapshot = ref.get()
+        if not snapshot.exists:
+            return
+        order, now = snapshot.to_dict() or {}, datetime.now(timezone.utc)
+        fields: dict[str, Any] = {'look_again_at': now}
+        if not order.get('next_try_at'):
+            fields.update(_open(now, now))
+        elif order.get('first_done_at'):
+            fields['next_try_at'] = now + SETTLE
+        try:
+            ref.update(fields, option=client.write_option(last_update_time=snapshot.update_time))
+            return
+        except FailedPrecondition:
+            continue  # a pass wrote just now
+        except NotFound:
+            return
 
 
 def was_taken_away(app_id: str) -> bool:
@@ -145,8 +161,12 @@ def _write_if_same(order: Mapping[str, Any], fields: dict[str, Any], firestore_c
     client = firestore_client or get_firestore_client()
     ref = stop_ref(order['app_id'], firestore_client=client)
     snapshot = ref.get()
-    if not snapshot.exists or (snapshot.to_dict() or {}).get('requested_at') != order['requested_at']:
+    current = snapshot.to_dict() or {}
+    if not snapshot.exists or current.get('requested_at') != order['requested_at']:
         return
+    if current.get('look_again_at') != order.get('look_again_at'):
+        kept = {name: fields[name] for name in ('changes', 'unlabelled', 'left_stopped') if name in fields}
+        fields = {**kept, 'next_try_at': datetime.now(timezone.utc)}
     try:
         ref.update(fields, option=client.write_option(last_update_time=snapshot.update_time))
     except (FailedPrecondition, NotFound):

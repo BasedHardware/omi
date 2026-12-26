@@ -1261,6 +1261,8 @@ async def update_persona(
     if connects_omi:
         generated['persona_prompt'] = await generate_persona_prompt(uid, built_from)
 
+    if update_dict.get('private') is True:
+        await run_blocking(db_executor, order_unpublished, persona_id, persona)
     saved = await run_blocking(
         db_executor,
         partial(
@@ -1276,6 +1278,8 @@ async def update_persona(
     )
     if saved is None:
         raise HTTPException(status_code=404, detail='Persona not found')
+    if update_dict.get('private') is False:
+        await run_blocking(db_executor, order_subscriptions_back, persona_id, persona)
     _start_rebuild(saved, persona)
     if file:
         await run_blocking(storage_executor, _delete_replaced_logo, persona.get('image'), update_dict['image'])

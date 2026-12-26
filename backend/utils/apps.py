@@ -12,7 +12,7 @@ from typing import List, Tuple, Dict, Any, Optional, Set, cast
 import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
-from database.app_subscription_stops import order_new_link, was_taken_away
+from database.app_subscription_stops import look_again, was_taken_away
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
@@ -947,7 +947,7 @@ def upsert_app_payment_link(
         }
     )
     if app_data.get('payment_link_id') and (app.private or not app.approved):
-        order_new_link(app_id)
+        look_again(app_id)
     return app
 
 
