@@ -9,6 +9,7 @@ from typing import Any
 from google.cloud.firestore_v1 import transactional
 
 from database._client import get_firestore_client, run_transactional
+from database.conversation_effect_fence import require_active_account
 from models.pre_pairing_quarantine import hash_device_key, utc_datetime
 
 _MAX_PAIRED_PENDANTS = 50
@@ -83,6 +84,7 @@ def _has_prior_non_untrusted_conversation(user_ref: Any) -> bool:
 def _stamp_first_pairing_seen(client: Any, user_ref: Any, now_utc: datetime) -> datetime:
     @transactional
     def _stamp(transaction):
+        require_active_account(transaction, client, user_ref.id)
         snap = user_ref.get(transaction=transaction)
         exists = bool(getattr(snap, 'exists', False))
         raw = snap.to_dict() if exists else None
@@ -151,6 +153,7 @@ def get_or_update_device_pairing_state(
 
     @transactional
     def _mark(transaction):
+        require_active_account(transaction, client, uid)
         snap = user_ref.get(transaction=transaction)
         exists = bool(getattr(snap, 'exists', False))
         raw = snap.to_dict() if exists else None

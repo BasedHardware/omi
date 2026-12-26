@@ -1547,6 +1547,17 @@ class ChatBudgetSynthesisReason(StrEnum):
     TOOL_BUDGET = 'tool_budget'
 
 
+class TranscriptRecallMissOutcome(StrEnum):
+    """``omi_chat_transcript_recall_miss_total{outcome}``: what was sent after a literal search missed."""
+
+    UNKNOWN = 'unknown'
+    ANSWERED_OTHER_EVIDENCE = 'answered_other_evidence'
+    HONEST_NOT_FOUND = 'honest_not_found'
+    UNKNOWN_SOURCE = 'unknown_source'
+    BLANKED_LINE = 'blanked_line'
+    FIXED_SENTENCE = 'fixed_sentence'
+
+
 def exception_class_name(value: object) -> str | None:
     """Extract the exception class from a bare or stage-prefixed chat error."""
     if isinstance(value, str):

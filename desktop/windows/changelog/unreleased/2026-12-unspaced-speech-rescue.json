@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "A short recording in Japanese, Chinese, Korean or Thai is now kept when the connection drops, instead of being treated as empty."
+  ]
+}
