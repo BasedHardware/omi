@@ -113,6 +113,8 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # No-card prepaid code redemption: a low per-uid ceiling stops code guessing.
     "payments:prepaid_code": (10, 3600),
     "payments:shopify_grant_claim": (10, 3600),
+    # The list of paid app subscriptions: one Stripe search and one read per purchase.
+    "payments:app_subscriptions": (20, 60),
     "payments:play_verify": (30, 3600),
     "payments:play_restore_count": (30, 3600),
     "payments:superwall_transaction": (20, 3600),
