@@ -654,11 +654,12 @@ class _Phone extends Clock {
   _Phone({this.ahead = 0});
   int ahead;
   int passed = 0;
+  final _start = DateTime.now();
 
   void pass(int seconds) => passed += seconds;
 
   @override
-  DateTime now() => DateTime.now().add(Duration(seconds: ahead + passed));
+  DateTime now() => _start.add(Duration(seconds: ahead + passed));
 
   @override
   Stopwatch stopwatch() => _Passed(this);
