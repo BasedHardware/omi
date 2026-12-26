@@ -610,8 +610,8 @@ def _readme(
             lines += [f"    {name}" for name in audio_undecryptable]
     elif audio_needs_review:
         lines += [
-            "- Audio is not included in this copy. Some of it was deleted or is still being processed, and we",
-            "  cannot yet make sure that the audio leaves out everything it should. This copy does not change the",
+            "- Audio is not included in this copy. Some conversations were deleted or merged, or are still being",
+            "  processed, and we cannot yet make sure which audio belongs in this copy. This copy does not change the",
             "  recordings in your account. If you need them, reply to your request and we will review it.",
         ]
     else:

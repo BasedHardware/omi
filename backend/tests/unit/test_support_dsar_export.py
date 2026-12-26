@@ -1376,8 +1376,9 @@ def test_copy_without_audio_says_why(seams, deleted):
     readme = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)).read("README.txt").decode()
     assert "- Audio is not included in this copy." in readme
     assert "not requested" not in readme
-    # "part" is also what a recording that is still being processed looks like, so the copy claims no deletion.
-    assert ("deleted or is still being processed" in readme) is bool(deleted)
+    # A merge, a legal hold and a recording that is still being processed look the same here: the copy claims no deletion.
+    reason = "Some conversations were deleted or merged, or are still being processed, and we cannot yet make sure"
+    assert (reason in " ".join(readme.split())) is bool(deleted)
     assert "You deleted" not in readme
 
 
@@ -1505,8 +1506,9 @@ def test_a_waiting_upload_follows_every_recording_it_may_come_from(link, source,
     dsar_export._filter_staging(selection, audio)
     assert len(selection['staging_items']) == int(kept)
     assert audio.omitted == (0 if kept else 1)
-    loaded = {path.split('.')[0] for path in dsar_export.dsar_export_audio._JOB_FIELD_PATHS}
-    assert set(link('ok')) <= loaded
+    ((field, value),) = link('ok').items()
+    path = '.'.join([field, *value]) if isinstance(value, dict) else field
+    assert path in dsar_export.dsar_export_audio._JOB_FIELD_PATHS
 
 
 def test_a_waiting_upload_follows_the_recordings_its_stored_file_names():
