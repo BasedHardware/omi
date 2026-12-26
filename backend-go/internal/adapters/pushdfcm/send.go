@@ -18,6 +18,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Tokens is the owner's FCM token store.
@@ -411,7 +412,7 @@ func classify(status int, body []byte) result {
 			return result{code: codeAbortedParse, abort: true}
 		}
 	default:
-		if truthy(v) {
+		if pyvalue.FloatOrBool(v) {
 			code = "UNKNOWN"
 		}
 	}
@@ -484,16 +485,4 @@ func fcmCode(errorDict map[string]any) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func truthy(v any) bool {
-	switch v := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case float64:
-		return v != 0
-	}
-	return true
 }
