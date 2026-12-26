@@ -1,7 +1,7 @@
 """Review v1 wire contract shared with the mobile client."""
 
 from datetime import datetime
-from typing import Literal, Optional, get_args
+from typing import Iterable, Literal, Optional, get_args
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, model_validator, model_serializer
 
@@ -362,6 +362,9 @@ class ReviewChange(BaseModel):
     @property
     def cited_conversation_ids(self) -> frozenset[str]:
         return self._evidence_conversation_ids | {ref.id for ref in self.refs if ref.type == 'conversation'}
+
+    def set_evidence_conversations(self, conversation_ids: Iterable[str]) -> None:
+        self._evidence_conversation_ids = frozenset(conversation_ids)
 
     @model_serializer(mode='wrap')
     def omit_empty_diff(self, handler):

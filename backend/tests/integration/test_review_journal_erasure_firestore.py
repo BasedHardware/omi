@@ -79,7 +79,7 @@ def _retitle(owner, cid, *, cited=()):
     change = ReviewChange(
         change_id='title-' + cid, kind='title_conversation', title='Title', created_at=datetime.now(timezone.utc)
     )
-    change._evidence_conversation_ids = frozenset(cited)
+    change.set_evidence_conversations(cited)
     edit = review_changes.AgentEdit(
         collection='conversations', document_id=cid, patch={'structured.title': 'Invented title'}
     )

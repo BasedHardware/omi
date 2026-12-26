@@ -69,7 +69,7 @@ def edit_change(uid, edit, records, key):
         refs=refs,
         created_at=datetime.now(timezone.utc),
     )
-    change._evidence_conversation_ids = frozenset(
+    change.set_evidence_conversations(
         base_ref(ref).partition('/')[2]
         for ref in (edit.target, edit.other, *edit.evidence)
         if ref.startswith('conversations/')
