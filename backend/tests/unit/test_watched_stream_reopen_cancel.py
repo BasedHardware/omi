@@ -1,9 +1,9 @@
 # LIFECYCLE: permanent
 """A display stream that is closed while it reopens does not end the recording it belongs to.
 
-The receive loop waits for an idle-closed display stream to reopen. The stream's own once-a-second check
-can close it during that wait, which cancels the reopen. These tests run the real receive loop, the real
-check and the real idle socket; only storage and the provider's transport are replaced.
+The stream's own once-a-second check can close an idle-closed display stream while it reopens, which cancels
+the reopen. These tests run the real receive loop, the real check and the real idle socket; only storage and
+the provider's transport are replaced. ``test_watched_stream_isolation.py`` has the session around them.
 """
 
 import asyncio
@@ -139,23 +139,7 @@ async def test_a_stream_closed_while_it_reopens_does_not_end_the_recording(sessi
     assert session.archived == [FIRST, SECOND]
     assert session.host.state.close_code == 1000
     session.successor.send.assert_not_called()
-    assert session.watched.failures == 1  # The cancelled send is not counted as delivered.
-
-
-async def test_ending_the_receiver_while_the_stream_reopens_still_ends_it(session):
-    session.receive.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(session.receive, timeout=2)
-    assert session.archived == [FIRST]
-    assert session.host.state.active is False
-
-
-async def test_ending_the_receiver_wins_over_a_stream_closed_in_the_same_moment(session):
-    session.watched.close()
-    session.receive.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(session.receive, timeout=2)
-    assert session.archived == [FIRST]
+    assert session.watched.failures == 0  # A stream the session closed itself has not failed.
 
 
 @pytest.mark.parametrize('reason', ['page_report_expired', 'account_blocked'])
@@ -182,31 +166,7 @@ async def test_a_session_that_ends_while_the_stream_is_closing_still_closes_the_
     await asyncio.wait_for(asyncio.gather(session.check, return_exceptions=True), timeout=5)
     assert session.check.cancelled()
     provider._ws.close.assert_awaited_once()
-    assert session.watched.retired == []
-
-
-async def test_streams_are_closed_one_at_a_time_and_an_interrupted_one_again(monkeypatch):
-    watched = module.WatchedStream(Mock())
-    entered, calls = asyncio.Event(), []
-
-    async def abort(socket, timeout):
-        calls.append(socket)
-        if len(calls) == 1:
-            entered.set()
-            await asyncio.Event().wait()
-
-    monkeypatch.setattr(module, 'abort_replay_socket', abort)
-    watched.retired.append('first')
-    interrupted = asyncio.create_task(watched.drain())
-    await asyncio.wait_for(entered.wait(), timeout=2)
-    watched.retired.append('second')
-    waiting = asyncio.create_task(watched.drain())
-    await asyncio.sleep(0.01)
-    assert calls == ['first']
-    interrupted.cancel()
-    await asyncio.wait_for(asyncio.gather(interrupted, waiting, return_exceptions=True), timeout=2)
-    assert interrupted.cancelled() and not watched.retired
-    assert sorted(calls) == ['first', 'first', 'second']
+    assert not session.watched.retiring
 
 
 class Relay:
@@ -265,7 +225,7 @@ async def test_a_refused_account_passes_nothing_on_while_the_phone_has_not_close
     request.websocket.close = close
     monkeypatch.setattr(transcribe, '_wait_for_account_deletion_recheck', recheck.wait)
     monkeypatch.setattr(transcribe, 'run_blocking', refuse)
-    await session.reopen()  # FIRST is archived and waits for the display stream.
+    await session.reopen()  # FIRST is archived and passed on; the display stream waits for its provider.
     watcher = asyncio.create_task(transcribe._watch_account_deletion(request))
     if page_report_expired:
         session.watched.reported_at -= module.STALE_REPORT_SECONDS + 1
@@ -281,7 +241,7 @@ async def test_a_refused_account_passes_nothing_on_while_the_phone_has_not_close
     assert session.host.state.close_code == code
     kept = [FIRST] + [SECOND] * 20
     assert session.archived == (kept if recording_goes_on else [FIRST])
-    assert await relay.pcm() == (b''.join(kept) if recording_goes_on else b'')
+    assert await relay.pcm() == (b''.join(kept) if recording_goes_on else FIRST)
     session.successor.send.assert_not_called()
     await session.finish()
 

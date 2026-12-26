@@ -20,6 +20,7 @@ Off, nothing is attached and every hook in the receiver is a no-op.
 """
 
 import asyncio
+import json
 import logging
 import time
 import uuid
@@ -34,12 +35,14 @@ from config.server_batch import owned
 from models.transcript_segment import TranscriptSegment, transcript_segment_for_client
 from routers.listen.demand_routing import DemandPolicy
 from routers.listen.local_preview import batch_only_live_path
+from utils.executors import start_background_task
 from utils.stt.live_failure import live_stt_socket_is_dead
 from utils.stt.provider_stream_end import begin_stream_close
 from utils.stt.replay_delivery import abort_replay_socket
 from utils.stt.socket import release_live_stt_socket, track_live_stt_socket
 from utils.stt.soniox import process_audio_soniox
 from utils.stt.streaming import STTService
+from utils.ws_drain import send_text_if
 
 logger = logging.getLogger(__name__)
 
@@ -84,10 +87,14 @@ def _uid(receiver: Any) -> str | None:
     return uid if isinstance(uid, str) and uid else None
 
 
+def _blocked_event(host: Any) -> asyncio.Event | None:
+    return getattr(host.request, 'owner_persistence_blocked', None)
+
+
 def _owner_blocked(host: Any) -> bool:
-    """The account's deletion is being enforced, or its state cannot be read. No stream opens and no new sound or line is
-    taken for one. Sound already queued for the provider and a line already being sent are not called back."""
-    blocked = getattr(host.request, 'owner_persistence_blocked', None)
+    """The account's deletion is being enforced, or its state cannot be read. Asked again at the write itself, for audio
+    and for lines. A write that is already on its way is not called back."""
+    blocked = _blocked_event(host)
     return blocked is not None and blocked.is_set()
 
 
@@ -125,7 +132,10 @@ class WatchedStream:
         self.generation = 0
         self.opening: asyncio.Task[Any] | None = None
         self.next_open_at = 0.0
-        self.retired: list[Any] = []
+        # Provider streams being closed. Each close is a task of its own that nothing in the session cancels.
+        self.retiring: set[asyncio.Task[Any]] = set()
+        self.pump: asyncio.Task[Any] | None = None
+        self.block_watch: asyncio.Task[Any] | None = None
         # (pcm, wall-clock time its first sample was captured)
         self.pending: deque[tuple[bytes, float]] = deque()
         self.pending_bytes = 0
@@ -137,7 +147,6 @@ class WatchedStream:
         self.lines: list[dict[str, Any]] = []
         self.dirty: dict[str, dict[str, Any]] = {}
         self.sender: asyncio.Task[Any] | None = None
-        self._drain_lock = asyncio.Lock()
 
     # --- what the phone says -------------------------------------------------------------------
 
@@ -168,15 +177,30 @@ class WatchedStream:
         if (self.opening is None or self.opening.done()) and time.monotonic() >= self.next_open_at:
             self.next_open_at = time.monotonic() + RETRY_SECONDS
             self.opening = self.receiver.host.spawn(self._open_background(), name='watched_stream_open')
+            blocked = _blocked_event(self.receiver.host)
+            if blocked is not None and self.block_watch is None:
+                self.block_watch = self.receiver.host.spawn(self._stop_when(blocked), name='watched_stream_block')
+
+    async def _stop_when(self, blocked: asyncio.Event) -> None:
+        """Stop everything that is waiting the moment the account is blocked, not at the next check."""
+        await blocked.wait()
+        waiting = (self.opening, self.pump, self.sender)
+        self.close()
+        self.dirty.clear()
+        for task in waiting:
+            if task is not None:
+                task.cancel()
 
     async def _open_background(self) -> None:
+        generation = self.generation
         try:
             await self.open()
         except asyncio.CancelledError:
             raise
         except Exception as error:
             logger.warning('Watched stream open failed type=%s', type(error).__name__)
-            self._lost()  # An optional stream cannot end capture.
+            if generation == self.generation:  # Closed on purpose meanwhile: not a failure of the stream.
+                self._lost()  # An optional stream cannot end capture.
 
     async def _conversation_origin(self, conversation_id: str | None) -> float | None:
         """Start of the in-progress conversation: the clock the phone places live lines on."""
@@ -227,6 +251,7 @@ class WatchedStream:
                     host.request.sample_rate,
                     host.stt_language,
                     profile=getattr(host, 'language_profile', None),
+                    may_send=lambda: not _owner_blocked(host),
                 )
             if generation != self.generation or not self.visible():
                 return False
@@ -238,10 +263,11 @@ class WatchedStream:
             self.opened_at = self.metered_at = time.monotonic()
             OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='opened').inc()
             logger.info('event=watched_stream action=open')
+            self._send_held()  # What was said during the dial, also when nothing more follows it.
             return True
         finally:
             if raw is not None and not adopted:
-                await abort_replay_socket(raw, timeout=2)
+                self._retire(raw)
 
     def _meter(self) -> None:
         if self.metered_at is not None:
@@ -252,6 +278,7 @@ class WatchedStream:
     def close(self) -> None:
         socket, self.socket = self.socket, None
         self.generation += 1
+        self.pump = None  # It ends by itself on the new generation; the next stream must not wait for it.
         self.stream_wall = None
         self.pending.clear()
         self.pending_bytes = 0
@@ -261,7 +288,6 @@ class WatchedStream:
             logger.info('event=watched_stream action=close seconds=%.1f', time.monotonic() - self.opened_at)
             self.opened_at = None
         if socket is not None:
-            self.retired.append(socket)
             try:
                 begin_stream_close(socket)
                 socket.finish()
@@ -269,6 +295,12 @@ class WatchedStream:
                 pass  # Closing an optional stream cannot interrupt original-audio custody.
             finally:
                 release_live_stt_socket(socket)
+            self._retire(socket)
+
+    def _retire(self, socket: Any) -> None:
+        task = start_background_task(_close_provider(socket), name='watched_stream_close')
+        self.retiring.add(task)
+        task.add_done_callback(self.retiring.discard)
 
     def _lost(self) -> None:
         """The provider died or could not be reached: retry a few times, then stay closed until re-opened."""
@@ -281,23 +313,19 @@ class WatchedStream:
             self.next_open_at = time.monotonic() + RETRY_SECONDS * self.failures
 
     async def drain(self) -> None:
-        async with self._drain_lock:
-            while self.retired:
-                socket = self.retired.pop()
-                try:
-                    await abort_replay_socket(socket, timeout=2)
-                except asyncio.CancelledError:
-                    self.retired.append(socket)  # Not closed yet. The session is ending: shutdown() closes it.
-                    raise
+        """Wait until every closed stream is really closed. Giving up the wait does not give up the close."""
+        if self.retiring:
+            await asyncio.wait(set(self.retiring))
 
     async def shutdown(self) -> None:
+        waiting = (self.opening, self.pump, self.sender, self.block_watch)
         self.close()
-        for task in (self.opening, self.sender):
+        for task in waiting:
             if task is not None and task is not asyncio.current_task():
                 if not task.done():
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-        self.opening = self.sender = None
+        self.opening = self.pump = self.sender = self.block_watch = None
         await self.drain()
 
     # --- lines to the phone --------------------------------------------------------------------
@@ -332,8 +360,8 @@ class WatchedStream:
 
     async def _send_lines(self) -> None:
         """One sender at a time, so a line's later text can never overtake its earlier text."""
-        websocket = self.receiver.host.request.websocket
-        while self.dirty and self.receiver.host.state.active and not _owner_blocked(self.receiver.host):
+        host = self.receiver.host
+        while self.dirty and host.state.active and not _owner_blocked(host):
             changed, self.dirty = list(self.dirty.values()), {}
             payload = []
             for line in changed:
@@ -353,7 +381,8 @@ class WatchedStream:
                 )
                 payload.append(transcript_segment_for_client(segment.model_dump()))
             try:
-                await websocket.send_json(payload)
+                text = json.dumps(payload, separators=(',', ':'), ensure_ascii=False)
+                await send_text_if(host.request.websocket, text, lambda: not _owner_blocked(host))
             except (WebSocketDisconnect, RuntimeError):
                 return  # The phone has gone; the session's own teardown handles that.
 
@@ -366,44 +395,63 @@ class WatchedStream:
         while self.pending_bytes > limit and len(self.pending) > 1:
             self.pending_bytes -= len(self.pending.popleft()[0])
 
-    async def _send(self, pcm: bytes, captured_at: float) -> bool:
+    async def _send(self, socket: Any, pcm: bytes, captured_at: float) -> bool:
         """Send one chunk. An idle-closed stream only holds it: wait for the reopen before calling it sent."""
-        socket = self.socket
         if self.stream_wall is None:
             self.stream_wall = captured_at
         if socket.send(pcm) is False:
             return False
         if getattr(socket, 'idle_close_enabled', False) is True:
-            try:
+            async with asyncio.timeout(DIAL_TIMEOUT_SECONDS):
                 completed = await socket.complete_send()
-            except asyncio.CancelledError:
-                # close() on another task cancels the reopen awaited here. That is a failed display send; only
-                # a cancellation of the receive loop itself may end the recording.
-                task = asyncio.current_task()
-                if task is None or task.cancelling():
-                    raise
-                completed = False
-            except Exception:
-                completed = False
             if not completed or live_stt_socket_is_dead(socket):
                 return False
             socket.commit_send()
         return True
 
-    def _lose_keeping(self, unsent_at: float, rest: list[tuple[bytes, float]]) -> None:
+    def _send_held(self) -> None:
+        if self.pending and (self.pump is None or self.pump.done()):
+            self.pump = self.receiver.host.spawn(self._pump(), name='watched_stream_send')
+
+    async def _pump(self) -> None:
+        """Send what is held to the open stream, oldest first. The only place that waits for the provider."""
+        generation = self.generation
+        while self.pending and generation == self.generation and self.visible():
+            if live_stt_socket_is_dead(self.socket):
+                self._lose_keeping([])
+                return
+            pcm, captured_at = self.pending.popleft()
+            self.pending_bytes -= len(pcm)
+            try:
+                sent = await self._send(self.socket, pcm, captured_at)
+            except asyncio.CancelledError:
+                # Closing the stream cancels the reopen awaited here; that is not a cancellation of this task.
+                task = asyncio.current_task()
+                if task is None or task.cancelling():
+                    raise
+                sent = False
+            except Exception as error:
+                logger.warning('Watched stream send failed type=%s', type(error).__name__)
+                sent = False
+            if generation != self.generation:
+                return  # Closed on purpose during the send: not a failure of the stream.
+            if not sent:
+                # Each completed send leaves nothing held, so unsent audio is only the chunk that failed.
+                take = getattr(self.socket, 'take_unsent_audio', None)
+                self._lose_keeping([(pcm, captured_at)] if callable(take) and take() else [])
+                return
+
+    def _lose_keeping(self, unsent: list[tuple[bytes, float]]) -> None:
         """Lose the stream but keep audio it never delivered for the next one; close() clears the deque."""
-        take = getattr(self.socket, 'take_unsent_audio', None)
-        unsent = take() if callable(take) else b''
-        unsent_bytes = bytes(unsent) if isinstance(unsent, (bytes, bytearray)) and unsent else b''
-        keep = ([(unsent_bytes, unsent_at)] if unsent_bytes else []) + list(self.pending) + rest
+        keep = unsent + list(self.pending)
         self._lost()
         if not self.failed:
-            for pcm, at in keep:
-                self._hold(pcm, at, PRE_ROLL_SECONDS + DIAL_BUFFER_SECONDS)
+            for held, at in keep:
+                self._hold(held, at, PRE_ROLL_SECONDS + DIAL_BUFFER_SECONDS)
 
     async def flush(self, buffer: bytearray) -> None:
-        """Called for every decoded buffer of a batch-only session. Never awaits a first dial; an
-        idle-closed stream's reopen is awaited like the main live send path, so no frame is dropped."""
+        """Called for every decoded buffer of a batch-only session, after the archive has it. Never waits for the
+        provider: the audio goes into a bounded buffer, the oldest falls out when it is full, and ``_pump`` sends it."""
         receiver = self.receiver
         try:
             captured_at = time.time() - len(buffer) / (2 * receiver.host.request.sample_rate)
@@ -423,46 +471,47 @@ class WatchedStream:
             ):
                 self.close()  # A new conversation has its own clock; reopen against it.
                 self.next_open_at = 0.0
+            self._hold(bytes(buffer), captured_at, PRE_ROLL_SECONDS + DIAL_BUFFER_SECONDS)
             if self.socket is None:
-                self._hold(bytes(buffer), captured_at, PRE_ROLL_SECONDS + DIAL_BUFFER_SECONDS)
                 self._dial()
-                return
-            if live_stt_socket_is_dead(self.socket):
-                self._lost()
-                return
-            # Each completed send leaves nothing held, so unsent audio is only the chunk that failed.
-            while self.pending:
-                held, held_at = self.pending.popleft()
-                self.pending_bytes -= len(held)
-                if not await self._send(held, held_at):
-                    self._lose_keeping(held_at, [(bytes(buffer), captured_at)])
-                    return
-            if not await self._send(bytes(buffer), captured_at):
-                self._lose_keeping(captured_at, [])
-        except asyncio.CancelledError:
-            raise
+            else:
+                self._send_held()
         except Exception as error:
-            logger.warning('Watched stream send failed type=%s', type(error).__name__)
+            logger.warning('Watched stream flush failed type=%s', type(error).__name__)
             self._lost()
         finally:
             buffer.clear()
             receiver._stt_buffer_start_sample = None
 
     async def run(self) -> None:
+        """The stream's own check, once a second. A session ends when this task does, so no fault here may end it."""
+        host = self.receiver.host
         try:
-            while self.receiver.host.state.active:
-                if self.socket is not None:
-                    if live_stt_socket_is_dead(self.socket):
-                        self._lost()
-                    elif not self.visible():
-                        self.close()
-                    else:
-                        self._meter()
-                await self.drain()
-                if await self.receiver.host.wait(1):
+            while host.state.active:
+                try:
+                    if self.socket is not None:
+                        if live_stt_socket_is_dead(self.socket):
+                            self._lost()
+                        elif not self.visible():
+                            self.close()
+                        else:
+                            self._meter()
+                except Exception as error:
+                    logger.warning('Watched stream check failed type=%s', type(error).__name__)
+                if await host.wait(1):
                     return
         finally:
             await self.shutdown()
+
+
+async def _close_provider(socket: Any) -> None:
+    """Close one provider stream for good. A second attempt aborts what the first one left behind."""
+    for _ in range(2):
+        try:
+            await abort_replay_socket(socket, timeout=2)
+            return
+        except Exception as error:
+            logger.warning('Watched stream close failed type=%s', type(error).__name__)
 
 
 def attach_watched_stream(receiver: Any) -> None:

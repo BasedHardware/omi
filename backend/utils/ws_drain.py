@@ -27,7 +27,7 @@ import logging
 import math
 import os
 import random
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -246,6 +246,15 @@ def listen_restart_started(websocket: object) -> bool:
     return isinstance(scope, dict) and scope.get('state', {}).get('listen_restart_started') is True
 
 
+# A message under this key is written only if the callable says yes once the socket's writer is free.
+SEND_ALLOWED = 'omi.send_allowed'
+
+
+async def send_text_if(websocket: Any, text: str, allowed: Callable[[], bool]) -> None:
+    """Send ``text`` unless ``allowed`` says no at the moment of the write, not when the sender queued for it."""
+    await websocket.send({'type': 'websocket.send', 'text': text, SEND_ALLOWED: allowed})
+
+
 class ListenDrainMiddleware:
     """Serialize the restart with session writes, from accept through teardown."""
 
@@ -271,6 +280,9 @@ class ListenDrainMiddleware:
                     if message['type'] == 'websocket.close':
                         return
                     raise OSError('listen socket closed')
+                allowed = message.pop(SEND_ALLOWED, None)
+                if allowed is not None and not allowed():
+                    return
                 if message['type'] == 'websocket.close':
                     closed = True
                     if message.get('code') == DRAIN_CLOSE_CODE:
