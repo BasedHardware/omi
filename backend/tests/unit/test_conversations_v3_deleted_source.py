@@ -167,6 +167,21 @@ def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, monkeypatch, 
     assert deleted.rows.get(CARD, {'deleted': True})['deleted'] and policy.OWNER_DELETED not in deleted.rows[R]
 
 
+@pytest.mark.parametrize('written_only', [False, True])
+@pytest.mark.parametrize('batch_reads', ['on', 'off'])
+def test_deleted_copy_cannot_pass_deleted_source_to_rebuild(deleted, monkeypatch, written_only, batch_reads):
+    monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', batch_reads)
+    monkeypatch.setattr(store, 'experiment', lambda flag, uid: written_only)
+    monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(memories, 'linked_conversation_ids', lambda *_args, **_kwargs: set())
+    deleted.rows[CARD] = card(backfilled=True)
+    deleted.rows[MARKER[:-1] + ('c',)] = {'client_session_id': 's'}
+    with pytest.raises(Conflict, match='^target_deleted$'):
+        commit(deleted, card(id='n', backfilled=True), key='backfill-builder', remove=['c'])
+    assert NEW not in deleted.rows and deleted.rows[CARD] == card(backfilled=True)
+    assert deleted.rows[R] == RECORDING
+
+
 def test_a_conversation_never_has_the_id_of_its_recording():
     """So the marker of a conversation its owner deleted is never the marker of the recording it was cut from."""
     said = [{'text': 'hello world', 'start': at, 'end': at + 10, 'is_user': True} for at in (0, 600)]
@@ -252,6 +267,25 @@ def test_a_recording_that_is_not_loaded_is_not_asked_about(strict):
     strict.rows[MARKER[:-1] + ('gone',)] = {'client_session_id': 's'}
     commit(strict, card(v3_recording_ids=['gone', 'r']))
     assert CARD in strict.rows
+
+
+@pytest.mark.parametrize('retry', [False, True])
+def test_account_deletion_blocks_setting_aside_on_each_attempt(deleted, monkeypatch, retry):
+    marker = ('account_deletions', 'synthetic')
+    if not retry:
+        deleted.rows[marker] = {'wipe_status': 'pending'}
+
+    def start_deletion(*args):
+        if marker not in deleted.rows:
+            deleted.rows[marker] = {'wipe_status': 'pending'}
+            raise Aborted('contention')
+
+    stage = Mock(side_effect=start_deletion)
+    monkeypatch.setattr(store, 'stage_conversation_flow', stage)
+    monkeypatch.setattr('time.sleep', lambda _seconds: None)
+    store._set_aside_deleted(deleted, 'synthetic', ['r'])
+    assert stage.call_count == int(retry)
+    assert deleted.rows[R] == RECORDING
 
 
 def test_setting_aside_is_tried_again_after_contention(deleted, monkeypatch):

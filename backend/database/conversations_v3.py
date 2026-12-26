@@ -2430,6 +2430,11 @@ def _set_aside_deleted(client, uid, ids):
 
     @track_queue_transaction(firestore.transactional)
     def mark(tx, rid):
+        deletion = account_deletion_document(uid, firestore_client=client).get(transaction=tx)
+        if account_deletion_marker_blocks_access(
+            marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
+        ):
+            return False
         marker = user.collection('deleted_conversations').document(rid).get(transaction=tx)
         snapshot = recording.document(rid).get(transaction=tx)
         row = snapshot.to_dict() or {}
@@ -2839,7 +2844,7 @@ def commit_projection(
             conflict.deleted_sources = deleted_sources
             raise conflict
         if not written_only:
-            refuse_deleted([*(row['id'] for row in batch_rows), *patched])
+            refuse_deleted([*(row['id'] for row in batch_rows), *patched, *deleting])
         removed_parts = []
         if deleting:
             part_writes = sum(
@@ -2924,7 +2929,7 @@ def commit_projection(
                     unchanged[row['id']] = stored_already(row)
                     if candidate is not None:
                         parts.add(row['id'])  # its transcript parts are written even when the row is not
-            refuse_deleted([*(cid for cid, same in unchanged.items() if not same or cid in parts), *patched])
+            refuse_deleted([*(cid for cid, same in unchanged.items() if not same or cid in parts), *patched, *deleting])
         watch.phase('commit')
         holding = _hold_owed(lease, fresh_holds, now) if final and fresh_holds else {}
         if holding:
