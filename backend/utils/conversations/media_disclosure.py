@@ -29,7 +29,8 @@ PAIRING_FIELDS = (
 )
 
 
-_READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
+# A read that failed. It never means that the conversation is gone.
+READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError, pairing.AccountDateUnavailable)
 # A delete releases its claims right after it writes its marker. An older marker is not waited for.
 _RELEASE_TIME = timedelta(minutes=10)
 
@@ -42,14 +43,18 @@ def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = Non
         return True
     try:
         anchor = pairing.resolve_pairing_anchor(
-            uid, recordings=[row], device_key=row.get("client_device_id"), firestore_client=firestore_client
+            uid,
+            recordings=[row],
+            device_key=row.get("client_device_id"),
+            firestore_client=firestore_client,
+            strict=strict,
         )
         if anchor is None or not any(pairing.utc_datetime(row.get(key)) for key in ('started_at', 'finished_at')):
             return False
         if row.get('v3_derived'):
             return not pairing.should_quarantine_derived(row, [row], anchor)
         return not pairing.should_quarantine_untrusted_conversation(row, anchor)
-    except _READ_ERRORS:
+    except READ_ERRORS:
         if strict:
             raise
         return False
@@ -455,7 +460,7 @@ def read_card(
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
         return CardRead(view, bool(cuts), holds_deleted, releasing)
-    except (*_READ_ERRORS, KeyError) as error:
+    except (*READ_ERRORS, KeyError) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
         return CardRead(None, holds_deleted=True, releasing=releasing)
@@ -475,15 +480,17 @@ def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[An
     return check
 
 
-def is_visible(uid: str, cid: str | None, row: dict[str, Any]) -> bool:
-    """A deletion marker revokes access even if the document still exists."""
+def is_visible(uid: str, cid: str | None, row: dict[str, Any], *, strict: bool = False) -> bool:
+    """A deletion marker revokes access even if the document still exists. ``strict`` raises a failed read."""
     if cid is None or not _valid_id(cid):
         return False
     if row.get('deleted') or row.get('v3_audio_erased') or row.get('v3_audio_purge_pending'):
         return False
     try:
-        return pairing_allows(uid, row) and not conversation_tombstones.is_deleted(uid, cid)
-    except (GoogleAPICallError, RetryError, TimeoutError):
+        return pairing_allows(uid, row, strict=strict) and not conversation_tombstones.is_deleted(uid, cid)
+    except READ_ERRORS:
+        if strict:
+            raise
         return False
 
 

@@ -119,6 +119,7 @@ from utils.conversations.mcp_transcript_search import (
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
 from utils.conversations import media_disclosure
+from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
@@ -345,28 +346,30 @@ def _get_valid_conversation_by_id(
         if not conversation or conversations_db.is_soft_deleted(conversation):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
+    # Finalization can return a source on a retry, including after losing the admission race.
+    if conversation.get('recording') and not allow_recording:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     if not follow_sync_bridge:
         _require_shareable_conversation(uid, conversation_id)
-    visible = (
-        media_disclosure.is_visible(uid, conversation.get('id'), conversation)
-        if follow_sync_bridge
-        else media_disclosure.pairing_allows(uid, conversation)
-    )
+    with retry_if_unreadable('conversation_visibility'):
+        visible = (
+            media_disclosure.is_visible(uid, conversation.get('id'), conversation, strict=True)
+            if follow_sync_bridge
+            else media_disclosure.pairing_allows(uid, conversation, strict=True)
+        )
     if not visible:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-    # Finalization can return a source on a retry, including after losing the admission race.
     # A reduced transcript is output-only and cannot authorize a new projection.
-    if (conversation.get('recording') and not allow_recording) or (
-        allow_recording and disclose(uid, conversation, capture=True).row is not conversation
-    ):
-        raise HTTPException(status_code=404, detail="Conversation not found")
+    with retry_if_unreadable('recording_claims'):
+        if allow_recording and disclose(uid, conversation, capture=True, strict=True).row is not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
     _heal_locked_conversations_if_eligible(uid, [conversation])
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
     if follow_sync_bridge:
-        card = media_disclosure.project_card(uid, conversation['id'], conversation, owner=True)
+        card = read_card(uid, conversation['id'], conversation).view
         if card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         if card is not conversation:
@@ -377,14 +380,8 @@ def _get_valid_conversation_by_id(
 
 def read_card(uid: str, conversation_id: str, conversation: dict) -> media_disclosure.CardRead:
     """What its owner may see of a card. When that cannot be read now: the retryable 503, never the text."""
-    try:
+    with retry_if_unreadable('card_sources'):
         return media_disclosure.read_card(uid, conversation_id, conversation, owner=True)
-    except media_disclosure.CardUnreadable as error:
-        raise HTTPException(
-            status_code=503,
-            detail=RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
-            headers={'Retry-After': RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS},
-        ) from error
 
 
 def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
@@ -3492,7 +3489,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
 
     try:
         conversation = _get_valid_conversation_by_id(uid, conversation_id)
-        conversation = media_disclosure.project_card(uid, conversation_id, conversation)
+        conversation = media_disclosure.read_card(uid, conversation_id, conversation).view
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:
