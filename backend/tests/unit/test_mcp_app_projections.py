@@ -250,6 +250,43 @@ def test_an_edit_from_a_copy_without_addresses_keeps_them_all(marketplace, app_d
         assert app_doc['approved'] and app_doc['chat_tools'] == [tool]
 
 
+@pytest.mark.parametrize(
+    'has_server, sends_one, kept',
+    [
+        (False, False, True),
+        (False, True, False),  # Its author gives it a server, so this is not a copy.
+        (True, True, False),
+        (True, False, False),
+    ],
+)
+def test_an_app_with_only_tools_keeps_the_address_of_its_manifest(
+    marketplace, app_doc, monkeypatch, has_server, sends_one, kept
+):
+    client, _, _ = marketplace
+    tool = {'name': 'events', 'description': 'Read events', 'endpoint': 'https://app.example.test/events'}
+    stored = {
+        'webhook_url': _WEBHOOK if has_server else '',
+        'chat_tools_manifest_url': _MANIFEST,
+        'actions': [{'action': 'read_tasks'}],
+    }
+    app_doc.update(status='approved', chat_tools=[tool], external_integration=stored)
+    monkeypatch.setattr(apps_router, 'fetch_app_chat_tools_from_manifest', Mock(return_value=None))
+    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'upsert_app_payment_link', lambda *args, **kwargs: None)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+    copied = apps_utils.app_list_item(App(**app_doc), None)['external_integration']
+    assert not copied['chat_tools_manifest_url']
+
+    # The phone sends an address that it does not have as an empty text.
+    edit = {
+        'external_integration': {**copied, 'webhook_url': _WEBHOOK if sends_one else '', 'chat_tools_manifest_url': ''}
+    }
+    assert client.patch('/v1/apps/app-1', data={'app_data': json.dumps(edit)}).status_code == 200
+    assert app_doc['external_integration']['chat_tools_manifest_url'] == (_MANIFEST if kept else '')
+    assert app_doc['chat_tools'] == [tool]
+
+
 def test_owner_price_change_updates_payment_fields_and_preserves_integration(marketplace, app_doc, monkeypatch):
     client, _, _ = marketplace
     app_doc.update(price=5, payment_product_id='prod_calendar', payment_price_id='price_old')
