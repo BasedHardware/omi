@@ -56,9 +56,13 @@ class Blob:
 
     def upload_from_string(self, value, *, if_generation_match, **kwargs):
         assert if_generation_match == 0
+        if self.name.endswith(".json"):
+            assert kwargs["retry"] is None
         if self.name in self.store:
             raise FileExistsError
         self.store[self.name] = value
+        if self.name.endswith("/claim.json"):
+            self.client.claim = self
 
     def reload(self):
         data = self.store[self.name]
@@ -88,7 +92,13 @@ class Storage(FakeClient):
     def blob(self, name):
         return Blob(name, self)
 
-    def list_blobs(self, bucket, prefix):
+    def get_blob(self, name):
+        return self.claim if name in self.store else None
+
+    def list_blobs(self, bucket=None, prefix="", *, versions=False, fields=None):
+        if versions:
+            assert bucket is None and fields == "items(name,generation),nextPageToken"
+            return [Blob(k, self, v) for k, v in self.store.items() if k.startswith(prefix)]
         return [Blob(k, self, v) for k, v in self.objects.items() if k.startswith(prefix)]
 
     def completed(self):
@@ -152,9 +162,11 @@ def test_independent_zip64_parts_and_replay(setup, monkeypatch):
                     assert archive.getinfo(n).extract_version >= 45
     assert names.count('export.json') == 1
     assert len([n for n in names if n.endswith(".mp3")]) == 3
+    monkeypatch.setenv("CLOUD_RUN_EXECUTION", "second-execution")
     with pytest.raises(FileExistsError):
         ds.prepare_parts(approval)
     assert len(client.completed()) == 1
+    assert not any(name.endswith('/failed.json') for name in client.store)
 
 
 def test_every_readme_matches_the_exported_collections(setup, monkeypatch):
@@ -324,7 +336,7 @@ def test_no_publication_on_error(setup, monkeypatch, case):
     if case == "incomplete":
         monkeypatch.setattr(ds, "_export_chunks", lambda *args, **kw: iter(['{"export_complete":false}']))
     if case == "audit":
-        db.collection.return_value.document.return_value.set.side_effect = [None, RuntimeError("audit")]
+        db.collection.return_value.document.return_value.set.side_effect = RuntimeError("audit")
     if case == "sealed":
         client.objects["chunks/owner-synth/control/1.bin.enc"] = b"x"
     with pytest.raises((RuntimeError, ds.DsarExportError, parts.PartError)):

@@ -207,8 +207,12 @@ must supply all of these fields.
 - Explicit booleans for `audio`, `include_staging_audio` and `include_speech_profile`.
 
 The approval file is the authorization. Never accept a caller-supplied file
-or mutable secret alias. The first run claims the approval, including on
-subsequent failure. Obtain a fresh approval for another attempt.
+or mutable secret alias. The first run consumes the approval by creating
+a single-use audit record, even on preflight failure. The first conversation
+pass checks ownership and visibility before creating any bucket object,
+including `claim.json`. A private card normally omits `owner_uid`. An explicit
+owner mismatch blocks the run. The writing pass checks each snapshot again,
+and the final visibility check still runs. Obtain fresh approval for any retry.
 
 The job streams independent ZIP64 parts to
 `gs://based-hardware-privacy-exports/{ticket}/private/{approval_id}/`.
@@ -221,12 +225,35 @@ input larger than 128 MiB, a single audio member over 19.75 GiB or a ZIP over
 20 GiB. Allow memory for account metadata, inventory and one decrypted object.
 Allow time for a full generation-pinned readback of each part.
 
-Require the private `complete.json` receipt and matching successful
-`support_actions` audit digest before considering delivery. Verify the listed
-generations, sizes and SHA-256 values. Unknown omissions, incomplete data,
-changed access and verification failures block completion. Treat all objects
-without a verified receipt as private and unavailable for delivery. Leave
-them to the existing export lifecycle. Delivery requires a separate review.
+Require a successful execution, no `failed.json`, a private `complete.json`
+receipt and the matching successful `support_actions` audit digest before
+considering delivery. Verify the listed generations, sizes and SHA-256 values.
+Unknown omissions, incomplete data, changed access and verification failures
+block completion. Delivery requires a separate review.
+
+### Failed or interrupted preparation
+
+A stream can close and commit a partial ZIP even on failure. A caught failure
+after claiming writes a private `failed.json`. It overrides even a completion
+receipt whose upload response was lost. Its `objects` lists names and generations
+in this approval prefix as of failure, before the marker itself. Never copy
+these names into logs, tickets or messages. Report only counts. Tell Support
+when audio was excluded because its source or owner could not be verified.
+
+A hard stop or a storage outage can prevent even this marker. Treat a missing
+or incomplete inventory, missing audit finish or unknown execution result as
+failure. Once the execution has stopped, the authorized operator can list the
+exact prefix privately, including the marker and noncurrent versions, using
+the existing viewer identity. For a failed preflight expect an empty prefix.
+
+```sh
+gcloud storage ls --all-versions "gs://based-hardware-privacy-exports/${TICKET:?}/private/${APPROVAL_ID:?}/**"
+```
+
+Use only the two validated approval fields. Keep the listing private. If listing
+fails, record the inventory as unknown. Leave all objects private under the
+existing lifecycle. Any manual removal requires a separate approval covering
+the exact generations. This job never deletes objects or signs links.
 
 ## Verify
 
