@@ -1,11 +1,13 @@
 package sessionstore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -24,42 +26,43 @@ const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s 
 const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_start_s,capture_end_s,metadata
  FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])` + vendorBinding + ` FROM c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1`
 
+// A check includes the wait for a free database connection. A piece whose check
+// runs out of time is set aside for seconds or minutes, so waiting out a short
+// stall is cheaper. A phone asking for its receipt still gets a quick answer.
+const (
+	pieceCheckLimit   = time.Second
+	receiptCheckLimit = 350 * time.Millisecond
+)
+
 // CheckVendorDeletion resolves current bindings, including a card created after
 // the lease was granted. No SQL connection is held during the document read.
 // A handle asks only whether its whole upload is deleted, so a cut inside one
 // chunk is a no. That chunk still cannot be sent: its own check refuses it.
-func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
+func (s *Store) CheckVendorDeletion(parent context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
 	if err := a.Err(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
-	defer cancel()
-	query, arg := chunkBindingSQL, string(key)
+	limit, observe := pieceCheckLimit, s.ObserveDeletionSteps
 	if handle != "" {
-		query, arg = uploadBindingSQL, handle
+		limit, observe = receiptCheckLimit, nil
 	}
-	rows, err := s.pool.Query(ctx, query, a.Tenant(), arg)
+	ctx, cancel := context.WithTimeout(parent, limit)
+	defer cancel()
+	step := func(string, error) {}
+	if observe != nil {
+		ended := observe()
+		step = func(name string, err error) {
+			ended(name, err != nil && ctx.Err() != nil && parent.Err() == nil)
+		}
+	}
+	conn, err := cmp.Or(s.Checks, s.pool).Acquire(ctx)
+	step("connection", err)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	var ids []docstore.DeletionBinding
-	var fenced bool
-	for rows.Next() {
-		var sid, cid, target string
-		var deleted bool
-		var binding docstore.DeletionBinding
-		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted); err != nil {
-			return err
-		}
-		if deleted {
-			fenced = true
-			continue
-		}
-		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
-		ids = append(ids, binding)
-	}
-	if err = rows.Err(); err != nil {
+	ids, fenced, err := deletionBindings(ctx, conn, a.Tenant(), key, handle)
+	step("query", err)
+	if err != nil {
 		return err
 	}
 	if len(ids) == 0 {
@@ -77,6 +80,7 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 		return session.ErrPrivacyPending
 	}
 	gone, err := s.ReadDeletion(ctx, a, ids)
+	step("documents", err)
 	if handle != "" && (errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown)) {
 		return nil
 	}
@@ -87,6 +91,34 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 		return session.ErrDeleted
 	}
 	return nil
+}
+
+func deletionBindings(ctx context.Context, conn *pgxpool.Conn, uid string, key session.IdempotencyKey, handle string) (ids []docstore.DeletionBinding, fenced bool, err error) {
+	defer conn.Release()
+	query, arg := chunkBindingSQL, string(key)
+	if handle != "" {
+		query, arg = uploadBindingSQL, handle
+	}
+	rows, err := conn.Query(ctx, query, uid, arg)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sid, cid, target string
+		var deleted bool
+		var binding docstore.DeletionBinding
+		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted); err != nil {
+			return nil, false, err
+		}
+		if deleted {
+			fenced = true
+			continue
+		}
+		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
+		ids = append(ids, binding)
+	}
+	return ids, fenced, rows.Err()
 }
 
 // VendorStage identifies the grant and payment state at a deletion check.
@@ -138,7 +170,7 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 		return err
 	}
 	if stage == AfterReply {
-		s.observeResent(settledAudio{l.Chunk.Route, l.Chunk.CaptureEnd - l.Chunk.CaptureStart}, true)
+		s.observeResent(settledAudio{route: l.Chunk.Route, seconds: l.Chunk.CaptureEnd - l.Chunk.CaptureStart}, true)
 	}
 	if deleted && charged != "" {
 		s.releaseSettled(ctx, a, charged)

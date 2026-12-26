@@ -34,10 +34,13 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 	interrupted := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_interrupted_chunks_total",
 		Help: "Granted chunks that ended without a transcript, by the route that lost them, cause and outcome: " +
-			"retried (GPU retry, or the one resend to the other vendor) or failed for good. Excludes failures the GPU reports.",
+			"retried (GPU retry, or the one resend to the other vendor) or failed for good. Excludes failures the GPU reports. " +
+			"recovered: that resend brought words.",
 	}, []string{"route", "cause", "outcome"})
-	for _, outcome := range []string{"retried", "failed"} {
-		interrupted.WithLabelValues(string(session.GPU), string(leaseExpired), outcome)
+	for _, outcome := range []string{"retried", "failed", "recovered"} {
+		if outcome != "recovered" {
+			interrupted.WithLabelValues(string(session.GPU), string(leaseExpired), outcome)
+		}
 		for _, route := range []session.Route{session.Modulate, session.Soniox} {
 			for _, cause := range []VendorFailure{VendorRefused, VendorUnresolved, VendorNoWords, leaseExpired} {
 				interrupted.WithLabelValues(string(route), string(cause), outcome)
