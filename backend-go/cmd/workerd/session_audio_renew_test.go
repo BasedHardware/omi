@@ -185,6 +185,29 @@ func TestDeletionWinsOverAudioRenewal(t *testing.T) {
 	}
 }
 
+// A pass can take minutes, so a piece is looked at again right before its copy.
+func TestAudioRenewalLooksAgainBeforeTheCopy(t *testing.T) {
+	for name, meanwhile := range map[string]string{
+		"a save has started":    "UPDATE sessions SET audio_wait=NULL",
+		"its audio was saved":   "UPDATE session_chunks SET audio_state='saved'",
+		"nothing is owed now":   "UPDATE sessions SET audio_retry_at=NULL",
+		"it was renewed before": "UPDATE session_chunks SET object_generation=object_generation+1000000::bigint*86400*5",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRenewalFixture(t)
+			f.waits("owner", "bss_a", 1, 12*day, 12*day)
+			listed, err := f.s.WaitingAudio(t.Context(), f.now, sessionstore.WaitingPiece{}, 10)
+			if err != nil || len(listed) != 1 {
+				t.Fatalf("due: %v %v", listed, err)
+			}
+			f.exec(meanwhile)
+			if said, err := f.renewal.renew(t.Context(), listed[0]); err != nil || said != "settled" || f.bucket.rewrites != 0 {
+				t.Fatalf("renewal said %q %v after %d copies", said, err, f.bucket.rewrites)
+			}
+		})
+	}
+}
+
 // untilBlocked returns once the deletion waits for the owner's lock.
 func (f *renewalFixture) untilBlocked() {
 	for range 500 {
