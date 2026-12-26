@@ -316,21 +316,42 @@ def _iter_user_data_export_from_spool(
     quarantined_conv_ids: set[str] = set()
     sources = ExportSources()
 
+    def disclosure_for(conv, conv_id, *, allow_audio: bool) -> Disclosure:
+        nonlocal restricted
+        visible = disclose(uid, conv)
+        if visible.row is not conv:
+            restricted = True
+        if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
+            redirects: dict[str, str] = {}
+            # Even a locally redacted card must still respect its sources.
+            candidate = visible.row
+            if candidate is not conv:
+                candidate = dict(candidate, v3_recording_ids=conv['v3_recording_ids'])
+            projected = (
+                project_card(uid, conv_id, candidate, firestore_client=conversations_db.db, resolved_merges=redirects)
+                if isinstance(conv_id, str) and conv_id
+                else None
+            )
+            visible = Disclosure(projected, visible.incomplete or projected is None)
+            if allow_audio and audio is not None and projected is conv:
+                audio.resolve_merges(conv_id, redirects)
+        return visible
+
     def observe_export(row: Mapping[str, Any]) -> None:
         nonlocal incomplete
         if conversations_db.export_owner_mismatch(uid, row):
             cid = row['id']
+            sources.exclude(cid)
             quarantined_conv_ids.add(cid)
             if audio is not None:
                 audio.block(cid, 'unrecognized')
-            # A pending projection without claims was already incomplete. Preserve
-            # that signal without reading the conflicting transcript or its links.
-            if (
-                not is_withheld(row)
-                and not row.get('v3_audio_erased')
-                and conversations_db.is_visible_conversation(row, include_discarded=True, include_recordings=True)
+                audio.links(row)
+            # Only the completion and redaction flags survive. Never hydrate or
+            # serialize a conflicting snapshot, or follow its merge as a survivor.
+            if not is_withheld(row) and conversations_db.is_visible_conversation(
+                row, include_discarded=True, include_recordings=True
             ):
-                incomplete |= bool(row.get('v3_pending') and not row.get('claims'))
+                incomplete |= disclosure_for(dict(row), cid, allow_audio=False).incomplete
             return
         sources.observe(row)
         cid = row.get('id')
@@ -417,25 +438,7 @@ def _iter_user_data_export_from_spool(
                 continue
             elif isinstance(conv_id, str) and conv_id:
                 claim_status_cache[conv_id] = 'active'
-            visible = disclose(uid, conv)
-            if visible.row is not conv:
-                restricted = True
-            if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
-                redirects: dict[str, str] = {}
-                # Even a locally redacted card must still respect its sources.
-                candidate = visible.row
-                if candidate is not conv:
-                    candidate = dict(candidate, v3_recording_ids=conv['v3_recording_ids'])
-                projected = (
-                    project_card(
-                        uid, conv_id, candidate, firestore_client=conversations_db.db, resolved_merges=redirects
-                    )
-                    if isinstance(conv_id, str) and conv_id
-                    else None
-                )
-                visible = Disclosure(projected, visible.incomplete or projected is None)
-                if audio is not None and projected is conv:
-                    audio.resolve_merges(conv_id, redirects)
+            visible = disclosure_for(conv, conv_id, allow_audio=True)
             if audio is not None:
                 # The app's pairing and owner checks, also when the pairing date is unknown. A failed read stops the export.
                 if isinstance(conv_id, str) and not pairing_allows(uid, conv, strict=True):

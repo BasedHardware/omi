@@ -91,6 +91,10 @@ class ExportSources:
         self._shortened: dict[str, list[Any]] = {}
         self._removed_memories: set[str] = set()
 
+    def exclude(self, cid: str) -> None:
+        # A conflicting source cannot authorize any copies, even via a merge.
+        self._removed.add(cid)
+
     def observe(self, row: Row) -> None:
         """Note what one stored conversation or recording says about deletions, before anything is left out."""
         cid, target, claims = row.get('id'), row.get('sync_merged_into'), row.get('claims')
