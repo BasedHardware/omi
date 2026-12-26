@@ -193,7 +193,7 @@ def test_a_live_subscription_can_be_cancelled_when_the_entitlement_cache_is_cold
 
     result = payment.cancel_app_subscription('app-1', uid='user-1')
 
-    assert cancelled == [('sub_1', {'cancel_at_period_end': True})]
+    assert cancelled == [('sub_1', {'cancel_at_period_end': True, 'proration_behavior': 'none'})]
     assert result['status'] == 'success'
     assert result['cancel_at_period_end'] is True
 
