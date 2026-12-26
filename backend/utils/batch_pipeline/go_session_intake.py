@@ -450,8 +450,6 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, allowa
     backfill = journal.pop('backfill', None)
     if backfill and not backfill.enabled(uid):
         return None
-    if 'claim_deadline' in journal:
-        admit_by = min(admit_by, journal.pop('claim_deadline'))
     grant = allowance_claim() if callable(allowance_claim) else allowance_claim
     external = bool(journal)  # Step 0 owners send no content journal
     if external:
@@ -610,15 +608,7 @@ async def admit_session_upload(
             content_id=content_id,
             artifacts=partial(artifacts_for, store),
             conversations=go_session_repeats.conversation_row,
-            compare=go_session_repeats.eligible(
-                intake_context,
-                device=device,
-                platform=client_platform,
-                conversation=seed.conversation_id,
-                record=False,
-                decode=decoder,
-                content_id=content_id,
-            ),
+            compare=go_session_repeats.eligible(uid, intake_context, device=device, platform=client_platform),
         )
 
     async def resend_whole(trimmed):
@@ -754,11 +744,6 @@ async def admit_session_upload(
             if not journal or not backfill.enabled(uid):
                 return sync_unavailable_response('go_cohort_closed')
             journal['backfill'] = backfill
-            if backfill.generation is not None:
-                bucket, journal['claim_deadline'] = await run_blocking(
-                    db_executor, store.prepare_go, uid, upload.keys()
-                )
-                upload.bind_journal(bucket, store.claim_token)
         if journal and not content_id:
             return sync_unavailable_response('go_content_missing')
         try:

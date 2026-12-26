@@ -883,6 +883,23 @@ async def test_real_pusher_more_than_20_chunks_and_projection_failure_still_has_
 
 
 @pytest.mark.asyncio
+async def test_apps_and_webhooks_receive_the_end_of_a_recording(monkeypatch):
+    monkeypatch.setattr(pusher, 'get_audio_bytes_webhook_seconds', lambda uid: 1)
+    monkeypatch.setattr(pusher, 'is_audio_bytes_app_enabled', lambda uid: True)
+    monkeypatch.setattr(pusher.users_db, 'get_user_private_cloud_sync_enabled', lambda uid: False)
+    app, webhook = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(pusher, 'trigger_realtime_audio_bytes', app)
+    monkeypatch.setattr(pusher, 'send_audio_bytes_developer_webhook', webhook)
+    seconds = [struct.pack('<h', n) * 16000 for n in (1, 2)] + [struct.pack('<h', 3) * 8000]
+    sock = Socket([struct.pack('<Id', 101, 1000 + n) + pcm for n, pcm in enumerate(seconds)])
+
+    await pusher._websocket_util_trigger(sock, 'owner', 16000)
+
+    assert [call.args for call in webhook.await_args_list] == [('owner', 16000, pcm) for pcm in seconds]
+    assert [call.args for call in app.await_args_list] == [('owner', 16000, b''.join(seconds))]
+
+
+@pytest.mark.asyncio
 async def test_reconnect_recovers_receipts_after_pusher_process_state_is_lost(remote, monkeypatch):
     monkeypatch.setattr(pusher, 'get_audio_bytes_webhook_seconds', lambda uid: None)
     monkeypatch.setattr(pusher, 'is_audio_bytes_app_enabled', lambda uid: False)

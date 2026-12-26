@@ -3744,7 +3744,10 @@ enum SuperwallPaywallActionAction {
   buyYearly("buy_yearly"),
   buyMonthly("buy_monthly"),
   restore("restore"),
-  close("close");
+  close("close"),
+  accountOpened("account_opened"),
+  accountSignOut("account_sign_out"),
+  accountDelete("account_delete");
   const SuperwallPaywallActionAction(this.wireName);
   final String wireName;
 }
@@ -3934,6 +3937,25 @@ final class WalLocalFailuresDaily extends RegisteredEvent {
   String get wireName => "WAL Local Failures Daily";
   @override
   Map<String, Object> get properties => {"unsupported_audio_count": unsupportedAudioCount, "retry_exhausted_count": retryExhaustedCount, "audio_minutes": audioMinutes, if (oldestAgeDays != null) "oldest_age_days": oldestAgeDays!, "age_0_7_count": age0To7Count, "age_8_30_count": age8To30Count, "age_31_45_count": age31To45Count, "age_46_60_count": age46To60Count, "age_over_60_count": ageOver60Count};
+}
+
+final class WalRefusalRecoveryDaily extends RegisteredEvent {
+  const WalRefusalRecoveryDaily({required this.recoveredCount, required this.recordingWaitCount, required this.waitUnder10mCount, required this.wait10To60mCount, required this.wait1To6hCount, required this.wait6To24hCount, required this.wait1To3dCount, required this.waitOver3dCount, this.longestWaitMinutes, required this.stillWaitingCount, this.oldestWaitingHours});
+  final int recoveredCount;
+  final int recordingWaitCount;
+  final int waitUnder10mCount;
+  final int wait10To60mCount;
+  final int wait1To6hCount;
+  final int wait6To24hCount;
+  final int wait1To3dCount;
+  final int waitOver3dCount;
+  final int? longestWaitMinutes;
+  final int stillWaitingCount;
+  final int? oldestWaitingHours;
+  @override
+  String get wireName => "WAL Refusal Recovery Daily";
+  @override
+  Map<String, Object> get properties => {"recovered_count": recoveredCount, "recording_wait_count": recordingWaitCount, "wait_under_10m_count": waitUnder10mCount, "wait_10_60m_count": wait10To60mCount, "wait_1_6h_count": wait1To6hCount, "wait_6_24h_count": wait6To24hCount, "wait_1_3d_count": wait1To3dCount, "wait_over_3d_count": waitOver3dCount, if (longestWaitMinutes != null) "longest_wait_minutes": longestWaitMinutes!, "still_waiting_count": stillWaitingCount, if (oldestWaitingHours != null) "oldest_waiting_hours": oldestWaitingHours!};
 }
 
 final class WalReconcilePollSummary extends RegisteredEvent {
@@ -5630,4 +5652,73 @@ final class OnDeviceCapabilityObserved extends RegisteredEvent {
   String get wireName => "On Device Capability Observed";
   @override
   Map<String, Object> get properties => {"capable": capable, "monthly_cloud_minutes": monthlyCloudMinutes, "engine": engine.wireName, "blocked_reason": blockedReason.wireName, "model_state": modelState.wireName, "speech_permission": speechPermission.wireName, if (osVersion != null) "os_version": osVersion!};
+}
+
+enum PausedOmiReminderEnrolledArm {
+  control("control"),
+  test("test");
+  const PausedOmiReminderEnrolledArm(this.wireName);
+  final String wireName;
+}
+
+final class PausedOmiReminderEnrolled extends RegisteredEvent {
+  const PausedOmiReminderEnrolled({required this.arm, required this.hoursPaused, required this.notificationsAllowed});
+  final PausedOmiReminderEnrolledArm arm;
+  final int hoursPaused;
+  final bool notificationsAllowed;
+  @override
+  String get wireName => "Paused Omi Reminder Enrolled";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "hours_paused": hoursPaused, "notifications_allowed": notificationsAllowed};
+}
+
+final class PausedOmiReminderNotified extends RegisteredEvent {
+  const PausedOmiReminderNotified();
+  @override
+  String get wireName => "Paused Omi Reminder Notified";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class PausedOmiReminderTapped extends RegisteredEvent {
+  const PausedOmiReminderTapped();
+  @override
+  String get wireName => "Paused Omi Reminder Tapped";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum PausedOmiReminderResumedArm {
+  control("control"),
+  test("test");
+  const PausedOmiReminderResumedArm(this.wireName);
+  final String wireName;
+}
+
+final class PausedOmiReminderResumed extends RegisteredEvent {
+  const PausedOmiReminderResumed({required this.arm, required this.notified, required this.onHome});
+  final PausedOmiReminderResumedArm arm;
+  final bool notified;
+  final bool onHome;
+  @override
+  String get wireName => "Paused Omi Reminder Resumed";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "notified": notified, "on_home": onHome};
+}
+
+enum PausedOmiReminderRecordedArm {
+  control("control"),
+  test("test");
+  const PausedOmiReminderRecordedArm(this.wireName);
+  final String wireName;
+}
+
+final class PausedOmiReminderRecorded extends RegisteredEvent {
+  const PausedOmiReminderRecorded({required this.arm, required this.hoursSinceEnrolled});
+  final PausedOmiReminderRecordedArm arm;
+  final int hoursSinceEnrolled;
+  @override
+  String get wireName => "Paused Omi Reminder Recorded";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "hours_since_enrolled": hoursSinceEnrolled};
 }

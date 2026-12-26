@@ -8,8 +8,8 @@ import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/services.dart';
-import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/legacy_pendant_cleanup.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/auth/clear_deleted_account_session.dart';
 import 'package:omi/providers/auth_provider.dart';
@@ -88,25 +88,45 @@ List<String> savedBluetoothDeviceIds(SharedPreferencesUtil prefs) {
 /// Clears the preferences store after a deletion, except the note about other accounts that came back.
 Future<void> clearPreferencesForDeletion() => SharedPreferencesUtil().clear(keep: const {returnedAccountUidsKey});
 
-/// Shared with the normal deletion flow: erase local audio only after the server accepts deletion.
-Future<void> clearFinishedDeletion(BuildContext context) {
-  final uid = SharedPreferencesUtil().uid;
-  return whileFinishingDeletion(uid, () => _clearFinishedDeletion(context, uid));
+/// The account a request to delete speaks for. Read it before the request: another one can be signed in when the answer
+/// comes.
+String accountToDelete() => AuthService.instance.signingUid ?? SharedPreferencesUtil().uid;
+
+/// Whether somebody else is signed in by now.
+bool accountToDeleteReplaced(String uid) => accountReplaced(AuthService.instance, uid);
+
+/// Shared with the normal deletion flow: erase local audio only after the server accepts deletion. [uid] is
+/// [accountToDelete] from before the request.
+Future<void> clearFinishedDeletion(BuildContext context, String uid, {@visibleForTesting LocalWalSync? phone}) {
+  return whileFinishingDeletion(uid, () => _clearFinishedDeletion(context, uid, phone));
 }
 
-Future<void> _clearFinishedDeletion(BuildContext context, String uid) async {
+Future<void> _clearFinishedDeletion(BuildContext context, String uid, LocalWalSync? phoneOverride) async {
   final deleted = await readDeletedAccountUids();
   final owners = withDeletedAccountUid(deleted, uid);
-  if (!context.mounted || SharedPreferencesUtil().uid != uid) {
-    if (uid.isNotEmpty) await saveDeletedAccountUids(owners);
+  LocalWalSync audio() => phoneOverride ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
+  if (!context.mounted || accountToDeleteReplaced(uid)) {
+    if (uid.isEmpty) return;
+    try {
+      await saveDeletedAccountUids(owners);
+    } finally {
+      // Leaving the account has already cleared the rest.
+      try {
+        await audio().purgeAccountWals(uid);
+      } catch (_) {
+        // The next load erases what is left of a listed account.
+      }
+      await eraseLegacyPendantRecordings(uid);
+    }
     return;
   }
   // Read before anything clears them; the preferences wipe removes the saved devices.
   final savedDeviceIds = savedBluetoothDeviceIds(SharedPreferencesUtil());
   final retirement = context.read<CaptureProvider>().clearUserData(accountDeleted: true);
-  final phone = ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
+  final phone = audio();
   await clearDeletedAccountSession(
     authService: AuthService.instance,
+    uid: uid,
     purgeAccountAudio: () async {
       // Remember accepted deletion before touching disk so a killed process retries on load.
       try {
@@ -114,10 +134,7 @@ Future<void> _clearFinishedDeletion(BuildContext context, String uid) async {
       } finally {
         await retirement;
         await phone.purgeAccountWals(uid);
-        if (uid.isNotEmpty) {
-          await PendantJournal.instance
-              .erase(uid, pendingOnly: false, authorized: () => SharedPreferencesUtil().uid == uid);
-        }
+        await eraseLegacyPendantRecordings(uid);
       }
     },
     clearUserState: () async {

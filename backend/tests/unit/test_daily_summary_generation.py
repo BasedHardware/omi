@@ -190,6 +190,20 @@ def test_existing_day_is_one_firestore_read_and_no_llm(monkeypatch):
     gen.assert_not_called()
 
 
+def test_recap_for_a_chosen_day_reads_more_than_100_conversations(monkeypatch):
+    _install_generation_fakes(monkeypatch)
+    seen = {}
+    monkeypatch.setattr(
+        notif.conversations_db,
+        'get_conversations',
+        lambda *_a, limit=100, **_k: seen.update(limit=limit) or [{'is_locked': False, 'id': 'c1'}],
+    )
+
+    notif._generate_and_store_daily_summary('u1', '2026-08-20', datetime.utcnow(), datetime.utcnow())
+
+    assert seen['limit'] == notif.recap_window.MAX_ROWS
+
+
 # ---------------------------------------------------------------------------
 # POST /v1/users/daily-summaries
 # ---------------------------------------------------------------------------
@@ -239,6 +253,28 @@ def test_create_route_already_exists_does_not_bill():
     assert result == existing
     patches['generate_daily_summary_on_demand'].assert_not_called()
     patches['set_generic_cache'].assert_not_called()
+
+
+def test_create_route_returns_a_stored_recap_past_the_chat_allowance():
+    import routers.users as users_router
+
+    existing = {'id': 'old-1', 'date': '2026-08-20'}
+    db = MagicMock()
+    db.get_daily_summary_by_date.return_value = existing
+    paywall = MagicMock(side_effect=HTTPException(status_code=402, detail='quota'))
+    request = users_router.CreateDailySummaryRequest(date='2026-08-20')
+
+    with patch.multiple(
+        users_router, **_route_patches(users_router, daily_summaries_db=db, enforce_chat_quota=paywall)
+    ):
+        assert users_router.create_user_daily_summary(request, uid='u1', x_app_platform='macos') == existing
+
+    patches = _route_patches(users_router, enforce_chat_quota=paywall)
+    with patch.multiple(users_router, **patches):
+        with pytest.raises(HTTPException) as exc:
+            users_router.create_user_daily_summary(request, uid='u1', x_app_platform='macos')
+    assert exc.value.status_code == 402
+    patches['generate_daily_summary_on_demand'].assert_not_called()
 
 
 def test_create_route_malformed_date_is_422():

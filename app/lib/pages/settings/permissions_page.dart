@@ -10,7 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'package:omi/pages/episodes/live_preview_setup_row.dart' show openLivePreviewSettings;
 import 'package:omi/pages/onboarding/permissions/onboarding_permission_decision.dart'
-    show requestNearbyDevicesPermission;
+    show requestNearbyDevicesPermission, requestPermissions;
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -90,12 +90,12 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
     if (isGranted) {
       await openAppSettings();
     } else {
-      final status = await permission.request();
-      if (status.isPermanentlyDenied) {
+      final answer = await requestPermissions([permission]);
+      if (answer.needsSettings) {
         await openAppSettings();
       }
       await _checkPermissions();
-      PlatformManager.instance.analytics.permissionChanged(permission: name, granted: status.isGranted);
+      PlatformManager.instance.analytics.permissionChanged(permission: name, granted: answer.granted);
     }
   }
 
@@ -146,11 +146,11 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
         PlatformManager.instance.analytics.permissionChanged(permission: 'location', granted: _locationGranted);
         return;
       }
-      final status = await Permission.locationWhenInUse.request();
-      if (status.isGranted && Platform.isIOS) {
+      final answer = await requestPermissions(const [Permission.locationWhenInUse]);
+      if (answer.granted && Platform.isIOS) {
         // iOS-only: chain Always so background location updates work.
         await Permission.locationAlways.request();
-      } else if (status.isPermanentlyDenied) {
+      } else if (answer.needsSettings) {
         await openAppSettings();
       }
       await _checkPermissions();

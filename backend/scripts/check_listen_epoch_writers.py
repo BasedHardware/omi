@@ -202,13 +202,13 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Updates only the job doc (conversation_finalization_jobs.py:929)',
     ),
-    'backend/database/conversation_finalization_jobs.py::_terminalize_exhausted_requeued_job_txn': _writer(
-        NOT_LIVE,
-        "The row update is gated on status=='processing' (conversation_finalization_jobs.py:2075). Write at 2106",
-    ),
     'backend/database/conversation_merge_jobs.py::admit': _writer(
         NOT_LIVE,
         "All sources must have status=='completed' (conversation_merge_jobs.py:58) before setting status='merging'",
+    ),
+    'backend/database/conversation_merge_jobs.py::TargetClaim.mark': _writer(
+        NOT_LIVE,
+        'The transaction marks only a processing or completed target owned by this merge, with no listen session.',
     ),
     'backend/database/conversation_merge_jobs.py::finish_recovery': _writer(
         NOT_LIVE,
@@ -630,6 +630,10 @@ INVENTORY: dict[str, Writer] = {
             'backend/utils/batch_pipeline/record_orphan_repair.py::apply_repair',
             'backend/utils/batch_pipeline/record_retry_partial.py::commit',
         ),
+    ),
+    'backend/utils/conversations/media_disclosure.py::visible_cards': _writer(
+        NOT_LIVE,
+        "A reader. It performs no Firestore write: 'is_locked' is set on the view that it returns, and the updates are of local sets.",
     ),
     'backend/utils/conversations/paid_lock_recovery.py::PaidLockRecovery.heal': _writer(
         NOT_LIVE,

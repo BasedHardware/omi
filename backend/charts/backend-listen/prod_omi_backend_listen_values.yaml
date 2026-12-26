@@ -228,6 +228,8 @@ env:
     value: "21600"
   - name: LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED
     value: "true"
+  - name: DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED
+    value: "false"
   # Production retirement; false restores the old routes only after GPUs are ready.
   - name: STT_GPU_FLEET_OFF
     value: "true"
@@ -492,10 +494,6 @@ env:
     value: "based-hardware"
   - name: SYNC_TASKS_LOCATION
     value: "us-central1"
-  - name: DESKTOP_UPDATE_POINTERS_MODE
-    value: "primary"
-  - name: DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE
-    value: "0.01"
   - name: USE_VERTEX_AI
     value: "true"
   - name: TTS_PROVIDER

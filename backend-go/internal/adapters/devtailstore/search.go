@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/devtail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Search rechecks the grant and owner after the external lookup. Never trust
@@ -66,7 +67,7 @@ func loadHit(tx *docstore.Tx, uid string, h Hit, q devtail.Search, now time.Time
 	if err != nil {
 		return nil, err
 	}
-	if !found || d["deleted"] == true || d["is_locked"] == true {
+	if !found || d["deleted"] == true || d["is_locked"] == true || playback.Quarantined(d) {
 		return doc{}, nil
 	}
 	if q.Conversations {

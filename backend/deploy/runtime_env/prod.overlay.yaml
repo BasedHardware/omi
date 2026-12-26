@@ -794,8 +794,6 @@ overlay:
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
-          OMI_DESKTOP_SPARKLE_BRIDGE_BUILD: {value: "12594", category: rollout}
-          OMI_DESKTOP_SPARKLE_BRIDGE_TAG: {value: "v0.12.594+12594-macos", category: rollout}
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}

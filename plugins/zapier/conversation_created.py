@@ -1,7 +1,7 @@
 import secrets
 from typing import Annotated, Any, List
 
-from fastapi import HTTPException, Request, APIRouter, Depends, Form
+from fastapi import HTTPException, Request, APIRouter, Depends, Form, Header
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
@@ -10,6 +10,8 @@ from requests.exceptions import RequestException
 
 from db import (
     get_zapier_user_status,
+    is_zapier_hook_delivered,
+    mark_zapier_hook_delivered,
     store_zapier_connection,
     store_zapier_subscribes,
     get_zapier_subscribes,
@@ -327,7 +329,11 @@ def is_setup_completed(request: Request, uid: str = '', omi_token: str = ''):
 
 
 @router.post('/zapier/memories', tags=['zapier'], response_model=EndpointResponse)
-def zapier_conversations(conversation: Conversation, uid: Annotated[str, Depends(delivery_uid)]):
+def zapier_conversations(
+    conversation: Conversation,
+    uid: Annotated[str, Depends(delivery_uid)],
+    x_omi_idempotency_key: Annotated[str | None, Header()] = None,
+):
     """
     The actual plugin that gets triggered when a conversation gets created, and adds the conversation to the Zapier.
     """
@@ -338,9 +344,9 @@ def zapier_conversations(conversation: Conversation, uid: Annotated[str, Depends
         return {}
 
     # Send to Zapier
-    ok = create_zapier_conversation(uid, conversation)
-    if not ok:
-        return {}
+    if not create_zapier_conversation(uid, conversation, x_omi_idempotency_key):
+        # Omi delivers a 503 again.
+        raise HTTPException(status_code=503, detail='Zapier is unavailable')
 
     return {}
 
@@ -377,11 +383,15 @@ def zapier_action_conversations(
     return EndpointResponse(message="Your memories are synced with Omi.")
 
 
-def create_zapier_conversation(uid: str, conversation: Conversation):
+def create_zapier_conversation(uid: str, conversation: Conversation, delivery_key: str | None = None) -> bool:
+    """Send the conversation until each hook gave a final answer. False when a hook should be tried again."""
+    done = True
     subscribes = get_zapier_subscribes(uid) or []
     for sub in subscribes:
         target_url = sub.decode() if isinstance(sub, bytes) else str(sub)
         if not target_url or not target_url.strip():
+            continue
+        if delivery_key and is_zapier_hook_delivered(uid, delivery_key, target_url):
             continue
 
         try:
@@ -395,6 +405,14 @@ def create_zapier_conversation(uid: str, conversation: Conversation):
         if isinstance(ok, dict) and "error" in ok:
             err = ok["error"]
             print(err)
-            continue
+            status = err.get("status") if isinstance(err, dict) else None
+            if status == 410:
+                # Zapier's answer for a Zap that was turned off or deleted: stop sending to this hook.
+                remove_zapier_subscribes(uid, target_url)
+            elif status is None or status >= 500 or status in (408, 425, 429):
+                done = False
+                continue
+        if delivery_key:
+            mark_zapier_hook_delivered(uid, delivery_key, target_url)
 
-    return True
+    return done

@@ -26,6 +26,8 @@ from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import conversations
 from utils.other.list_budget import ListReadBudget
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 T1 = datetime(2026, 6, 1, tzinfo=timezone.utc)
 T0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
 

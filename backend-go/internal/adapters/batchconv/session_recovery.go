@@ -328,8 +328,8 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 	}
 	var target session.Conversation
 	err = s.tx(ctx, a, recoveryPath, func(tx *docstore.Tx) error {
-		if fenceErr := s.journal(tx, row, recoveryPath); fenceErr != nil {
-			return fenceErr
+		if row.Metadata.JournalGeneration != nil {
+			return session.ErrInvalid
 		}
 		var lookupErr error
 		target, lookupErr = s.recoverTarget(tx, user, row)

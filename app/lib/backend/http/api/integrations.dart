@@ -13,7 +13,11 @@ class IntegrationResponse {
   /// False while the server cannot connect this integration for anyone yet.
   final bool available;
 
-  IntegrationResponse({required this.connected, required this.appKey, this.available = true});
+  /// It was connected, and the service no longer accepts the sign-in.
+  final bool needsReconnect;
+
+  IntegrationResponse(
+      {required this.connected, required this.appKey, this.available = true, this.needsReconnect = false});
 
   factory IntegrationResponse.fromJson(Map<String, dynamic> json) {
     return IntegrationResponse.fromGenerated(wire.GeneratedIntegrationResponse.fromJson(json));
@@ -29,10 +33,14 @@ class IntegrationResponse {
   }
 }
 
-/// Get integration connection status
+/// Get integration connection status. Google Calendar has its own status read, which also says when
+/// the sign-in has to be made again.
 Future<IntegrationResponse?> getIntegration(String appKey) async {
+  final isGoogleCalendar = appKey == 'google_calendar';
   var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/integrations/$appKey',
+    url: isGoogleCalendar
+        ? '${Env.apiBaseUrl}v1/calendar/onboarding/status'
+        : '${Env.apiBaseUrl}v1/integrations/$appKey',
     headers: {},
     method: 'GET',
     body: '',
@@ -41,10 +49,16 @@ Future<IntegrationResponse?> getIntegration(String appKey) async {
   if (response == null) return null;
 
   if (response.statusCode == 200) {
-    var body = utf8.decode(response.bodyBytes);
-    return IntegrationResponse.fromGenerated(
-      wire.GeneratedIntegrationResponse.fromJson(jsonDecode(body) as Map<String, dynamic>),
-    );
+    final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    if (isGoogleCalendar) {
+      final status = wire.GeneratedCalendarOnboardingStatusResponse.fromJson(body);
+      return IntegrationResponse(
+        appKey: appKey,
+        connected: status.connected && !status.needsReconnect,
+        needsReconnect: status.needsReconnect,
+      );
+    }
+    return IntegrationResponse.fromGenerated(wire.GeneratedIntegrationResponse.fromJson(body));
   } else {
     Logger.debug('getIntegration error ${response.statusCode}');
     return null;

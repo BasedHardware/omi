@@ -82,6 +82,7 @@ def commit_capture(
     *,
     data_protection_level: str | None = None,
     observation: LiveAudioWindow | None = None,
+    merge_copy: bool = False,
 ) -> AudioReceipt:
     """Return an audio-only receipt, never a transcript-commit certificate."""
     try:
@@ -105,7 +106,11 @@ def commit_capture(
                     return regional
                 return private.name
 
-            route = raw_live_route_writes.reserve(uid, cid, media_path, choose_bucket)
+            route = (
+                raw_live_route_writes.existing_for_merge(uid, media_path, private.name)
+                if merge_copy
+                else raw_live_route_writes.reserve(uid, cid, media_path, choose_bucket)
+            )
             bucket = receipt_bucket(private, route['bucket'])
             prior = route.get('receipt')
         routed = bucket.name != private.name
@@ -184,7 +189,10 @@ def commit_capture(
             samples=sum(int(frame['samples']) for frame in frames),
             sample_rate=int(metadata['sample_rate']),
         )
-        if routed:
+        if routed and merge_copy:
+            if prior != receipt.to_dict():
+                raise ValueError('raw-live custody receipt changed')
+        elif routed:
             # Publish discovery only when both exact generations are durable.
             raw_live_route_writes.publish(uid, cid, receipt.to_dict())
         if observation is not None:
@@ -251,6 +259,7 @@ def copy_framed_capture(uid: str, receipt: AudioReceipt, target_id: str) -> Audi
         {**capture, 'conversation_id': target_id},
         manifest['frames'],
         data_protection_level='enhanced' if metadata.get('encrypted') == 'true' else 'standard',
+        merge_copy=True,
     )
 
 

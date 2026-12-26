@@ -942,16 +942,17 @@ def test_gate_refuses_unattributable_observations(obs, name, weight):
 
 
 def test_cli(tmp_path):
-    (tmp_path / "map.json").write_text(json.dumps(snapshot()))
+    live = snapshot(wave_plan.rule(wave_plan.wave("2A"), 10))
+    (tmp_path / "map.json").write_text(json.dumps(live))
     (tmp_path / "obs.json").write_text(json.dumps(observation()))
     apid, python = dumps()
     (tmp_path / "apid.json").write_text(json.dumps(apid))
     (tmp_path / "py.json").write_text(json.dumps(python))
     cli = [sys.executable, HERE / "wave_plan.py"]
     run = lambda *a: json.loads(subprocess.check_output([*cli, *a]))
-    patch = run("plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "10")
-    assert wave_plan.current_weight(apply(snapshot(), patch), "2A") == 10
-    assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 0}
+    patch = run("plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "10", "--to-weight", "100")
+    assert wave_plan.current_weight(apply(live, patch), "2A") == 100
+    assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 10}
     assert run("gate", tmp_path / "obs.json", "--wave", "2A", "--revision", REVISION, "--weight", "10")["decision"] == "ADVANCE"
     assert run("values", "--wave", "2A") == wave_plan.values("2A")
     audit = run("audit", tmp_path / "apid.json", tmp_path / "py.json")
@@ -1438,7 +1439,7 @@ def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):
 
 # --- Graduated routes: the Python handler is deleted -----------------------------------------
 
-@pytest.mark.parametrize("name", ["2B", "2C", "receipts-wait", "2E"])
+@pytest.mark.parametrize("name", ["2A", "2B", "2C", "receipts-wait", "2E"])
 def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
     w = wave_plan.wave(name)
     assert wave_plan.graduated(w)
