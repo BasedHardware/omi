@@ -93,6 +93,12 @@ struct ChatTurnFailureNotice: Equatable, Sendable {
     return partial + "\n\n" + text
   }
 
+  /// The server's refusal at the plan limit reads like any other billing refusal.
+  static func mayBePlanLimit(_ error: Error) -> Bool {
+    let code = AgentErrorClassifier.classify(classificationText(for: error)).code
+    return code == .planLimitReached || code == .providerBillingExhausted
+  }
+
   /// The marker a turn that threw `error` leaves on its own row, or `nil` when
   /// the ending was a cancellation rather than a failure.
   ///
@@ -105,7 +111,8 @@ struct ChatTurnFailureNotice: Equatable, Sendable {
     watchdogFired: Bool,
     toolStallAbortFired: Bool,
     timeoutMessage: String?,
-    providerAuthMessage: String
+    providerAuthMessage: String,
+    planPause: ChatPause? = nil
   ) -> ChatTurnFailureNotice? {
     // The watchdog reaches the send-loop catch as `.stopped` — from its own
     // interrupt — so its copy has to be chosen before `.stopped` can be read
@@ -117,6 +124,10 @@ struct ChatTurnFailureNotice: Equatable, Sendable {
       return forFailure(errorDescription: error.localizedDescription, presentsUserError: true)
     }
     if case .stopped = bridgeError { return nil }
+    if case .quotaExceeded(_, _, _, _, _, let pause?) = bridgeError {
+      return stating(pause.message, retryable: false)
+    }
+    if let planPause { return stating(planPause.message, retryable: false) }
     if bridgeError.isSessionAuthenticationFailure {
       return ChatTurnFailureNotice(
         text: ChatErrorState.authRequired.userFacingSummary, retryable: false, failureCode: .authentication)

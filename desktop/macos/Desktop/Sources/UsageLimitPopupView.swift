@@ -9,15 +9,23 @@ import SwiftUI
 /// dim outside the card; clicking "Upgrade" navigates to Settings → Plan & Usage.
 struct UsageLimitPopupView: View {
   let reason: String
+  /// Set when the person is already on the top plan, so there is nothing to upgrade to.
+  var pause: ChatPause?
   let onUpgrade: () -> Void
   let onDismiss: () -> Void
   let onBringYourOwnKeys: () -> Void
 
-  private var headline: String {
-    "You've hit your monthly limit"
+  /// Transcription and trial popups are not about chat and never read as a chat pause.
+  static func pause(reason: String, topPlanPause: ChatPause?) -> ChatPause? {
+    ["chat", "floating_bar", "ptt", "realtime"].contains(reason) ? topPlanPause : nil
   }
 
-  private var body_text: String {
+  var headline: String {
+    pause?.title ?? "You've hit your monthly limit"
+  }
+
+  var body_text: String {
+    if let pause { return pause.detail }
     switch reason {
     case "transcription":
       return "You've hit your monthly limit. Upgrade to make sure your new recordings aren't lost."
@@ -77,8 +85,10 @@ struct UsageLimitPopupView: View {
           VStack(spacing: OmiSpacing.sm) {
             // Stadium, not a rounded rectangle, and the label ladder inverted rather than an accent
             // fill — `InkButton` is the one action shape in this system.
-            InkButton("Upgrade", action: onUpgrade)
-              .frame(maxWidth: .infinity)
+            if pause == nil {
+              InkButton("Upgrade", action: onUpgrade)
+                .frame(maxWidth: .infinity)
+            }
 
             InkButton("Bring your own keys", kind: .secondary, action: onBringYourOwnKeys)
               .frame(maxWidth: .infinity)

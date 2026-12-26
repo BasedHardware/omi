@@ -168,7 +168,9 @@ private struct QueryAnswerFailureNotice: View {
   let onRetry: () -> Void
   let onDismiss: () -> Void
 
-  private var classified: ClassifiedAgentError { AgentErrorClassifier.classify(raw) }
+  private var classified: ClassifiedAgentError {
+    AgentErrorClassifier.classify(raw, pause: FloatingBarUsageLimiter.shared.topPlanPause)
+  }
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: OmiSpacing.sm) {

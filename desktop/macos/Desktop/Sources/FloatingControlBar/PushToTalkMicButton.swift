@@ -96,8 +96,17 @@ struct PushToTalkMicButton: View {
     case .committing:
       return "Sending your voice message…"
     case .blocked:
-      return "Monthly free message limit reached — click to see your options"
+      return Self.blockedHelp(pause: usageLimiter.topPlanPause)
     }
+  }
+
+  static func blockedHelp(pause: ChatPause?) -> String {
+    pause?.message ?? "Monthly free message limit reached — click to see your options"
+  }
+
+  static func blockedAccessibilityLabel(pause: ChatPause?) -> String {
+    pause.map { "Voice input unavailable. \($0.message)" }
+      ?? "Voice input unavailable, monthly message limit reached"
   }
 
   private var accessibilityLabel: String {
@@ -105,7 +114,7 @@ struct PushToTalkMicButton: View {
     case .idle: return "Start voice input"
     case .listening: return "Stop voice input and send"
     case .committing: return "Sending voice input"
-    case .blocked: return "Voice input unavailable, monthly message limit reached"
+    case .blocked: return Self.blockedAccessibilityLabel(pause: usageLimiter.topPlanPause)
     }
   }
 }

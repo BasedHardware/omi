@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-popup-pro-at-limit.png",
+      "platform": "desktop-macos",
+      "description": "Usage-limit popup for Omi Pro at the monthly chat limit, the shipped view rendered in a unit test with synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-macos-banner-pro-at-limit.png",
+      "platform": "desktop-macos",
+      "description": "Banner above the composer for Omi Pro at the monthly chat limit, the shipped view rendered in a unit test with synthetic data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

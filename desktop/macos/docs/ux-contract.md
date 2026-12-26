@@ -100,6 +100,7 @@ clock).
 | Style | Example | Use |
 |---|---|---|
 | `time` | 10:43 AM | a row inside a day group |
+| `day` | January 1 | a day inside a sentence |
 | `dayHeader` | Today · Yesterday · Wednesday, Sep 23 · Sep 23, 2025 | group headers |
 | `timestamp` | Yesterday, 10:43 AM | a date standing alone |
 | `range` | Sep 23, 2026, 10:17 – 11:19 AM | a conversation's span |

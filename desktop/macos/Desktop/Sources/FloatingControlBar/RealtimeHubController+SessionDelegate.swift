@@ -1521,8 +1521,7 @@ extension RealtimeHubController {
       if RealtimeHubUsageLimitPresentation.shouldPresent(
         category: closeCategory, failoverStarted: false)
       {
-        NotificationCenter.default.post(
-          name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "realtime"])
+        Task { @MainActor in await FloatingBarUsageLimiter.shared.presentRealtimeLimit() }
       }
       teardownSession()
       recordCloseResolution(

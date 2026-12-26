@@ -616,7 +616,7 @@ extension SettingsContentView {
                 .scaledFont(size: OmiType.caption)
                 .foregroundColor(SettingsInk.notice)
             } else {
-              Text("You've reached this month's limit. Upgrade your plan or wait until the next reset.")
+              Text(Self.chatLimitText(quota))
                 .scaledFont(size: OmiType.caption)
                 .foregroundColor(SettingsInk.notice)
             }
@@ -649,6 +649,11 @@ extension SettingsContentView {
     return "\(used) / \(limit)"
   }
 
+  static func chatLimitText(_ q: APIClient.ChatUsageQuota) -> String {
+    q.topPlanPause()?.message
+      ?? "You've reached this month's limit. Upgrade your plan or wait until the next reset."
+  }
+
   func chatUsageQuotaDescription(_ q: APIClient.ChatUsageQuota) -> String {
     if q.unit == "cost_usd" {
       return "Chat spend on \(q.plan) plan"
@@ -657,6 +662,8 @@ extension SettingsContentView {
   }
 
   func chatUsageQuotaResetText(_ q: APIClient.ChatUsageQuota) -> String? {
+    // The pause text names its own return, and the day count here can contradict it.
+    if !q.allowed, q.topPlanPause() != nil { return nil }
     guard let resetAt = q.resetAt else { return nil }
     let resetDate = Date(timeIntervalSince1970: TimeInterval(resetAt))
     let now = Date()

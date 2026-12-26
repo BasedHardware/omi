@@ -27,7 +27,11 @@ struct ChatQuotaBannerView: View {
     @ObservedObject private var dismissals = ChatQuotaBannerDismissals.shared
 
     private var banner: ChatQuotaBanner? {
-      ChatQuotaBanner.current(
+      // The pause view already says it.
+      if PlanStorefrontGate.contextualEnabled, usageLimiter.serverQuota?.chatAtCap?.active == true {
+        return nil
+      }
+      return ChatQuotaBanner.current(
         quota: usageLimiter.serverQuota,
         optimisticDelta: usageLimiter.optimisticDelta,
         dismissed: dismissals.dismissed)

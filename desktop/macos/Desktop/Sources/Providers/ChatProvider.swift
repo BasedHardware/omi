@@ -4235,8 +4235,8 @@ class ChatProvider: ObservableObject {
     telemetryAttempt.bindSessionAdapter(pinnedSession.profile.adapterId)
     telemetryAttempt.bindBridgeModePreference(bridgeMode)
     let turnUsesOmiAccount = accountingPolicy.usesOmiAccountQuota
-    if turnUsesOmiAccount, usageLimiter.serverQuota == nil {
-      await usageLimiter.syncQuota()
+    if turnUsesOmiAccount, usageLimiter.needsSyncBeforeSend {
+      await usageLimiter.syncQuota(within: FloatingBarUsageLimiter.waitingSync)
     }
     guard
       ChatQueryResultAuthority.acceptsContinuation(
@@ -4255,7 +4255,7 @@ class ChatProvider: ObservableObject {
     }
     if turnUsesOmiAccount, usageLimiter.isLimitReached {
       log("ChatProvider: pinned Omi session blocked by free-tier monthly limit")
-      errorMessage = "You've reached \(usageLimiter.limitDescription). Upgrade to keep chatting."
+      errorMessage = usageLimiter.limitReachedMessage
       NotificationCenter.default.post(
         name: .showUsageLimitPopup,
         object: nil,
@@ -5350,6 +5350,7 @@ class ChatProvider: ObservableObject {
       tracer?.end("llm_request")
       tracer?.finalize(tokenCount: 0, model: model ?? modelOverride)
 
+      let planPause = turnUsesOmiAccount ? await usageLimiter.pause(explaining: error) : nil
       // A stop, timeout, or superseding send revokes product authority even
       // if its telemetry fallback has not fired yet. Handle that before
       // touching shared presentation/error state or the send lock.
@@ -5476,7 +5477,8 @@ class ChatProvider: ObservableObject {
           watchdogFired: watchdogFired,
           toolStallAbortFired: toolStallAbortFired
         ),
-        providerAuthMessage: Self.providerAuthRequiredUserMessage(isUserClaudeMode: isUserClaudeMode)
+        providerAuthMessage: Self.providerAuthRequiredUserMessage(isUserClaudeMode: isUserClaudeMode),
+        planPause: planPause
       )
       let failedAssistantMessage = failureNotice.flatMap {
         applyTurnFailureMarker(

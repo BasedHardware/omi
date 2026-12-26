@@ -12,6 +12,7 @@ description: >-
   ChatBudgetPauseTests separately exercise and render the backend pause goldens.
 app: non-prod
 covers:
+  - desktop/macos/Desktop/Sources/Chat/ChatPause.swift
   - desktop/macos/Desktop/Sources/MainWindow/Components/ChatQuotaBanner.swift
   - desktop/macos/Desktop/Sources/MainWindow/Components/ChatQuotaBannerView.swift
   - desktop/macos/Desktop/Sources/MainWindow/Components/ChatBudgetPauseView.swift
@@ -110,6 +111,27 @@ steps:
       result.detail.is_limit_reached: "true"
 
   - id: S9
+    name: Omi Pro at its allowance has nothing to upgrade to
+    bridge.action:
+      name: apply_usage_quota
+      params:
+        used: "1000"
+        limit: "1000"
+        plan: Omi Pro
+        plan_type: unlimited_v2
+        unit: questions
+        is_overage_plan: "false"
+
+  - id: S10
+    name: Omi Pro is told chat is paused
+    bridge.action:
+      name: usage_limiter_snapshot
+    expect:
+      result.detail.banner_title: "Chat is paused"
+      result.detail.rendered_banner_title: "Chat is paused"
+      result.detail.is_limit_reached: "true"
+
+  - id: S11
     name: Restore an unexhausted quota so the bundle is left usable
     bridge.action:
       name: reset_usage_limiter

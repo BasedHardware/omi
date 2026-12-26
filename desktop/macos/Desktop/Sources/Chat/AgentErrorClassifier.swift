@@ -35,6 +35,12 @@ struct ClassifiedAgentError: Equatable, Sendable {
 }
 
 enum AgentErrorClassifier {
+  /// Pause text arrives in the reader's language, so the substring rules below must not read it.
+  static func classify(_ rawMessage: String, pause: ChatPause?) -> ClassifiedAgentError {
+    guard let pause, rawMessage == pause.message else { return classify(rawMessage) }
+    return ClassifiedAgentError(code: .planLimitReached, userMessage: rawMessage, retryable: false)
+  }
+
   /// Single copy for an install whose agent runtime payload is incomplete.
   /// Owned here because this classifier is also the round-trip target: surfaces
   /// re-classify already-classified messages, so the phrase in the copy has to

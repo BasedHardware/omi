@@ -452,11 +452,13 @@ class AppState: ObservableObject {
   var accessibilityChangeObserver: NSObjectProtocol?
   @Published var hasFullDiskAccess = false
 
-  /// Usage-limit popup state. Set by `triggerUsageLimitPopup(reason:)` when the
+  /// Usage-limit popup state. Set by `triggerUsageLimitPopup(reason:pause:)` when the
   /// user hits a free-tier cap (transcription minutes, monthly chat messages, etc).
   /// The popup is mounted as an overlay in `DesktopHomeView` and is closable.
   @Published var showUsageLimitPopup: Bool = false
   @Published var usageLimitReason: String = ""
+  /// As it was when the popup opened: a reset must not turn an open popup into an upgrade offer.
+  @Published var usageLimitPause: ChatPause?
 
   /// True once the backend has told us this desktop user is past their trial
   /// (e.g. via the `freemium_threshold_reached` listen-WS event). When true,
@@ -742,6 +744,8 @@ class AppState: ObservableObject {
     isLoadingConversations = false
     isLoadingFolders = false
     people = []
+    showUsageLimitPopup = false
+    usageLimitPause = nil
   }
 
   init() {

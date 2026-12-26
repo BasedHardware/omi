@@ -168,6 +168,9 @@ struct DesktopHomeView: View {
         if appState.showUsageLimitPopup {
           UsageLimitPopupView(
             reason: appState.usageLimitReason,
+            pause: UsageLimitPopupView.pause(
+              reason: appState.usageLimitReason,
+              topPlanPause: appState.usageLimitPause),
             onUpgrade: {
               appState.showUsageLimitPopup = false
               selectedSettingsSection = .planUsage
@@ -209,7 +212,7 @@ struct DesktopHomeView: View {
     mainContentPresentation
       .onReceive(NotificationCenter.default.publisher(for: .showUsageLimitPopup)) { notification in
         let reason = notification.userInfo?["reason"] as? String ?? ""
-        appState.triggerUsageLimitPopup(reason: reason)
+        appState.triggerUsageLimitPopup(reason: reason, pause: FloatingBarUsageLimiter.shared.topPlanPause)
       }
       .onAppear {
         log("DesktopHomeView: Showing mainContent (signed in and onboarded)")

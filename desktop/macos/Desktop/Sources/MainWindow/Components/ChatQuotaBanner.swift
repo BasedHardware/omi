@@ -26,8 +26,8 @@ struct ChatQuotaBanner: Equatable {
   let cycleID: String
 
   /// The banner for the current usage, or nil when there is nothing to warn
-  /// about (unlimited or BYOK quota, or the highest crossed threshold was
-  /// already dismissed this cycle).
+  /// about (unlimited or BYOK quota, a snapshot from before the reset, or the
+  /// highest crossed threshold was already dismissed this cycle).
   static func current(
     quota: APIClient.ChatUsageQuota?,
     optimisticDelta: Int,
@@ -35,6 +35,7 @@ struct ChatQuotaBanner: Equatable {
     now: Date = Date()
   ) -> ChatQuotaBanner? {
     guard let quota, let limit = quota.limit, limit > 0 else { return nil }
+    if let resetAt = quota.resetAt, Double(resetAt) <= now.timeIntervalSince1970 { return nil }
     // Only question quotas can be counted locally; a cost_usd plan has no
     // per-query estimate, so its usage moves on server syncs alone.
     let used = quota.unit == "questions" ? quota.used + Double(optimisticDelta) : quota.used
@@ -44,13 +45,15 @@ struct ChatQuotaBanner: Equatable {
     guard !dismissed.contains(dismissalKey(threshold: threshold, cycleID: cycle)) else { return nil }
 
     let overage = threshold >= 100 && quota.isOveragePlan == true
+    let pause = threshold >= 100 && !overage ? quota.topPlanPause() : nil
     return ChatQuotaBanner(
       threshold: threshold,
-      title: title(threshold: threshold, isBillingOverage: overage),
-      message: message(
-        threshold: threshold, isBillingOverage: overage, quota: quota, used: used, limit: limit,
-        now: now),
-      summary: summary(quota: quota, used: used, limit: limit),
+      title: pause?.title ?? title(threshold: threshold, isBillingOverage: overage),
+      message: pause?.detail
+        ?? message(
+          threshold: threshold, isBillingOverage: overage, quota: quota, used: used, limit: limit,
+          now: now),
+      summary: pause?.resetLine ?? summary(quota: quota, used: used, limit: limit),
       // Floor, not round: the meter must never read full before the allowance
       // actually is (99.8% is not "at your limit").
       percent: min(100, Int(percent)),
