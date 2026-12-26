@@ -434,6 +434,11 @@ run_proof "Firestore read budget: sync upload, privacy and status polls" \
 run_proof "Firestore read budget: idle projection and pending-work backlog" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_idle.py
 
+run_proof "a deleted conversation also loses its held source copy" \
+  "$PYTHON" scripts/deleted_held_copy_emulator_test.py
+run_proof "a shared upload that lost an untranscribed part frees its held source copy (real projector)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_held_copy_shared_upload_firestore.py
+
 # PL-487/482: durable record settlement and pacing use the real Store on every
 # backend. CI requires sim/emulator; full local qualification requires =all.
 run_proof "record dead-letter and retry conformance (PL-487/482)" \

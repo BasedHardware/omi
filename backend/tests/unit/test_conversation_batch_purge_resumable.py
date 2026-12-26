@@ -79,6 +79,8 @@ class BatchPlane:
         monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *args: 0)
         # Gate/segment fixtures own no WAL originals; WAL emulator tests cover real prefix discovery.
         monkeypatch.setattr(purge, 'conversation_objects', lambda *args, **kwargs: [])
+        # Nor any held audio; scripts/deleted_held_copy_emulator_test.py covers its copies.
+        monkeypatch.setattr(purge.held_copy_deletions, 'owe', lambda *args: False)
         from tests.unit.test_conversation_delete_gate_wait import _Transaction
 
         monkeypatch.setattr(purge, '_in_transaction', lambda _client, body: body(_Transaction(client)))

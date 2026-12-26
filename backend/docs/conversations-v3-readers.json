@@ -607,6 +607,10 @@
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
   },
+  "backend/scripts/deleted_held_copy_emulator_test.py:collection": {
+    "policy": "operator",
+    "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
+  },
   "backend/scripts/fsr_people_generation_emulator_test.py:collection": {
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
@@ -1226,6 +1230,10 @@
   "backend/database/go_conversation_purge.py:collection": {
     "policy": "storage",
     "reason": "Deletion custody: resolves a merged conversation to its live survivor and queues the Go erase in the delete transaction. Reads only deletion and merge fields, scoped to the owner; returns no content."
+  },
+  "backend/database/held_copy_deletions.py:collection": {
+    "policy": "both",
+    "reason": "Follows claims and merges of a deleted recording. A copy that a living conversation can still need stays."
   },
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",

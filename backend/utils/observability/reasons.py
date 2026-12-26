@@ -499,6 +499,32 @@ class HeldRecoverySkipOutcome(StrEnum):
     NOT_PAID = 'not_paid'
 
 
+class HeldCopyDeletionOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    ERASED = 'erased'
+    FAILED = 'failed'
+    HELD = 'held'
+
+
+class HeldCopyKeptReason(StrEnum):
+    """Why the source copy of held audio stays after its owner deleted a conversation made from it."""
+
+    # An older tombstone does not say whether the recording was merged, or the upload does not name its parts.
+    UNKNOWN = 'unknown'
+    # A living conversation can still need the audio.
+    SHARED = 'shared'
+    SHARED_BEFORE_CUTOFF = 'shared_before_cutoff'  # The date limit excludes the deletion too.
+    CLAIMED = 'claimed'
+    MERGED = 'merged'
+    COALESCED = 'coalesced'
+    RETAINED = 'retained'
+    # ``HELD_COPY_DELETIONS_SINCE`` still excludes the deletion, or its date or conversation is unknown.
+    BEFORE_CUTOFF = 'before_cutoff'
+    NO_DATE = 'no_date'
+    # This Go worker does not say whether the parts without words were deleted.
+    GO_OUTDATED = 'go_outdated'
+
+
 class TemporaryFileReason(StrEnum):
     """One attempt to protect or erase a chat voice message or an import archive that did not go the normal way."""
 

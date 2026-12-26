@@ -95,6 +95,15 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
         _DEFERRED_BATCH_PURGES.reset(token)
 
 
+# A manual merge names its target in the second field before it removes the source's row.
+TAKEN_IN_FIELDS = ('sync_merged_into', 'transcript_corrections_moved_to')
+
+
+def taken_in_by(row: dict) -> Any:
+    """The conversation that already holds the words of this one, or None."""
+    return next((row[field] for field in TAKEN_IN_FIELDS if row.get(field)), None)
+
+
 def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     """Keep the start bound for lost device matches, without copying donor IDs or content."""
     marker = {
@@ -102,7 +111,15 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
         'deleted_at': now,
         'created_at': row.get('created_at'),
         'started_at': row.get('started_at'),
+        # The row goes first. Its audio may still owe words to the conversation that took it in, or to a card.
+        # ``None`` says that nothing took it in. Without a row nobody can say: a manual merge removes its sources
+        # and leaves no tombstone, and a second phone can still delete one of them.
+        **({'merged_into': taken_in_by(row)} if row else {}),
     }
+    if isinstance(claims := row.get('claims'), list) and claims:
+        marker['claimed_by'] = sorted(
+            {str(c.get('conversation_id') or '') if isinstance(c, dict) else '' for c in claims}
+        )
     # A manual merge names its sources in merge_metadata. Its own times come
     # from one source and cannot exclude the others.
     external = row.get('external_data')
@@ -170,7 +187,8 @@ def accept_deletion(
                 'started_at',
                 'deleted',
                 'sync_merged_from',
-                'sync_merged_into',
+                *TAKEN_IN_FIELDS,
+                'claims',
                 'status',
                 GO_SESSION_BINDING,
                 *CARD_FIELDS,

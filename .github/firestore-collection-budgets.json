@@ -1114,6 +1114,32 @@
       "source": "Manual one-time operator script. Each custody check makes four point reads through this site (owners, intakes, coalesce_groups, artifacts). A dry run checks once and an apply or undo twice. No queries, no schedule.",
       "reviewed": "2026-12-22",
       "retention": "Read-only here on existing documents. The script writes only the named sync_content_ledger row."
+    },
+    {
+      "site": "backend/database/held_copy_deletions.py",
+      "expression": "f'{namespace}_{table}'",
+      "collection_pattern": "batch_pipeline_*",
+      "owner": "backend/listen",
+      "unit": "upload whose held copy a purge or the slow rotation is about to release",
+      "reads_per_unit_budget": 256,
+      "reads_per_day_budget": 300000,
+      "basis": "planning-bound",
+      "source": "Bounded by the parts of one upload, at most 128, in jobs and results, each read once per release. A purge reads them only for an upload with a waiting hold, or of the backfill lane when the owner has a hold that may not name it yet. Most owners who delete something hold no copy, and a purge run asks that once. The slow rotation reads the results once per finished hand-off, right before it erases the copy.",
+      "retention": "Adds no rows. The namespace store and its purge own these collections.",
+      "reviewed": "2026-12-25"
+    },
+    {
+      "site": "backend/database/held_copy_deletions.py",
+      "expression": "f'{namespace}_intakes'",
+      "collection_pattern": "batch_pipeline_*_intakes",
+      "owner": "backend/listen",
+      "unit": "part that a manual merge erases for an owner with a held copy, or finished hand-off in the slow rotation",
+      "reads_per_unit_budget": 5,
+      "reads_per_day_budget": 50000,
+      "basis": "planning-bound",
+      "source": "One array_contains query with limit 5 and no fields per erased part, only for an owner who has a hold row. A part belongs to one upload. The slow rotation adds one point read per finished hand-off. It also reads the upload of a copy marked as shared, once per round.",
+      "retention": "Adds no rows. The namespace store and its purge own this collection.",
+      "reviewed": "2026-12-25"
     }
   ],
   "exempt": [
@@ -1188,6 +1214,26 @@
       "site": "backend/testing/replay_harness/stages/batch_unit.py",
       "expression": "f'{self.store.namespace}_{table}'",
       "reason": "Emulator-only replay harness (tests/integration/test_replay_harness_firestore.py). emulator_endpoint refuses any Firestore host that is not loopback, so it never reads a production collection. It counts the batch rows its own synthetic unit wrote and adds no collection."
+    },
+    {
+      "site": "backend/scripts/deleted_held_copy_emulator_test.py",
+      "expression": "f'{NS}_intakes'",
+      "reason": "Emulator-only proof. It refuses any Firestore host that is not loopback, so it never reads a production collection. It reads back the batch rows its own synthetic person wrote and adds no collection."
+    },
+    {
+      "site": "backend/scripts/deleted_held_copy_emulator_test.py",
+      "expression": "f'{NS}_jobs'",
+      "reason": "Emulator-only proof. It refuses any Firestore host that is not loopback, so it never reads a production collection. It reads back the batch rows its own synthetic person wrote and adds no collection."
+    },
+    {
+      "site": "backend/scripts/deleted_held_copy_emulator_test.py",
+      "expression": "f'{NS}_owners'",
+      "reason": "Emulator-only proof. It refuses any Firestore host that is not loopback, so it never reads a production collection. It reads back the batch rows its own synthetic person wrote and adds no collection."
+    },
+    {
+      "site": "backend/scripts/deleted_held_copy_emulator_test.py",
+      "expression": "f'{NS}_results'",
+      "reason": "Emulator-only proof. It refuses any Firestore host that is not loopback, so it never reads a production collection. It reads back the batch rows its own synthetic person wrote and adds no collection."
     }
   ]
 }

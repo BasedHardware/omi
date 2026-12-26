@@ -222,6 +222,8 @@ BODY_DIGEST = {
     'database.conversations_v3.record_blocked': '22143c723bebf6616f12470c92cadc02ab585d4a06c7db168f7b88f7a0235be0',
     'database.conversations_v3.commit_projection': 'f0b6383865e9f08c2b1e6c1bf5ee272a2fdf352f43ed5de75c41a9efa041d957',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
+    'database.held_copy_deletions.erase_intake': '46877f84e6ebc96e255149b9a7fc9a2e566a3939d6cd23652a0f4acace8c990c',
+    'database.held_copy_deletions.release_transcribed': '3571d02232cb2b6177a0ca7f9b4d374759916abedc25402632d676b1cbc94ae1',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
@@ -548,6 +550,45 @@ _add(
         ),
     )
 )
+
+
+# Owed erasures of held source copies: single-field ranges over the owed rows and over one owner's holds.
+for _name, _extra in {
+    'due': {'neutrals': {'limit': _LIMIT}},
+    'oldest_pending': {},
+    'undone': {'base': {'uid': UID}},
+    'owe': {'base': {'uid': UID}},
+    'owns_copies': {'base': {'uid': UID}},
+    'copies': {
+        'base': {'uid': UID},
+        'neutrals': {'limit': _LIMIT},
+        'domains': {'after': [None, ['released', 'hold-1'], ['go', 'bp_go_a']]},
+    },
+    '_waiting': {'base': {'uid': UID, 'intake_id': 'bp_a'}},
+}.items():
+    _add(DriverEntry(f'database.held_copy_deletions.{_name}', **_extra))
+_add(
+    DriverEntry(
+        'database.held_copy_deletions.keep_owed_words',
+        base={
+            'namespace': 'batch_pipeline_prod',
+            'uid': UID,
+            'part': SimpleNamespace(id='p', to_dict=dict),
+            'conversation_id': 'c1',
+        },
+    )
+)
+for _name in ('erase_intake', 'release_transcribed'):
+    _function = f'database.held_copy_deletions.{_name}'
+    _add(
+        CoveredByEntry(
+            _function,
+            ('database.held_copy_deletions._waiting',),
+            'Its only query is this helper. The transaction reads documents by id.',
+            expect_observed=False,
+            body_digest=BODY_DIGEST[_function],
+        )
+    )
 
 
 # Post-window artifact sweep intent has the same bounded due-at query.

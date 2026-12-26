@@ -291,6 +291,7 @@ def _owner_plane(monkeypatch, jobs: dict[str, dict], intake: dict) -> StrictFire
     monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)
     monkeypatch.setattr(purge, 'mirror_refresh', lambda *a, **k: None)
+    monkeypatch.setattr('database.held_copy_deletions.owns_copies', lambda *a: False)
     client.deleted_jobs = deleted_jobs  # type: ignore[attr-defined]
     return client
 

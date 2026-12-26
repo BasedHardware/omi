@@ -15,7 +15,7 @@ from config.cap_recovery_pacing import BURST_SECONDS as PACING_BURST_SECONDS, li
 from config.rate_card import recording_units_per_hour
 from config.stt_cap_dispatch import recovery_admission_enabled as enabled, any_recovery_admission_enabled, hold_lane
 from database import users as users_db
-from database import sync_cap_holds, sync_cap_recovery, cap_recovery_pacing
+from database import cap_recovery_pacing, held_copy_deletions, sync_cap_holds, sync_cap_recovery
 from utils.stt.allowance_session import Operation, track
 from utils.analytics import record_usage
 from utils.executors import run_blocking, db_executor, sync_executor, storage_executor
@@ -26,13 +26,14 @@ from utils import funded_processing
 from utils.batch_pipeline import cap_hold_admission, go_backfill
 from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
 from utils.sync.cap_hold_erasure import cleanup_due, erase as _erase
-from utils.observability.held_content import record_recovery, record_pacing, record_deferred_erasure
+from utils.observability.held_content import record_copy_kept, record_deferred_erasure, record_pacing, record_recovery
 from utils.observability.reasons import HeldRecoverySkipOutcome
 from utils.observability.stt_cap_dispatch import record_reconciliation
 from utils.sync.cap_recovery_audio import prepare as prepare_audio
 from utils.sync.held_coverage import piece_state, covered_receipt
 from utils.sync.held_piece_split import delegate, attempt_floor
 from utils.sync.cap_recovery_receipts import settled_empty as _settled_empty
+from utils.sync.stage import current_stage
 from models.geolocation import Geolocation
 from utils.sync.legacy_segment_core import (
     process_segment,
@@ -438,6 +439,7 @@ def _erase_after_processing(uid: str, snapshot: Any, row: dict) -> bool:
         record_deferred_erasure()
         logger.warning('event=cap_hold_erasure outcome=deferred exception_type=%s', type(error).__name__)
         return False
+    record_copy_kept(row.get(held_copy_deletions.KEPT), None)
     return True
 
 
@@ -530,20 +532,71 @@ async def _handoff_paced(uid: str, snapshot: Any, row: dict) -> bool:
     return True
 
 
-async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = None) -> bool:
+def _namespace() -> str:
+    return f'batch_pipeline_{current_stage()}'
+
+
+def _reason_gone(row: dict[str, Any]) -> bool:
+    return held_copy_deletions.reason_gone(cap_hold.get_firestore_client(), _namespace(), row)
+
+
+def _release_deleted(
+    uid: str, snapshot: Any, row: dict[str, Any], receipt: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The hold's row, after releasing a copy that was kept for audio which its owner has since deleted."""
+    if row.get('state') != 'retained' and not row.get(held_copy_deletions.KEPT):
+        return row
+    client = cap_hold.get_firestore_client()
+    job_id = str(row.get('batch_job_id') or '')
+    if row.get('state') == 'retained' and job_id.startswith('bp_go_'):
+        if receipt is None:
+            content = cap_hold_admission.held_content_id(uid, snapshot.id)
+            receipt = go_backfill.terminal_hold(uid, content, job_id) or {}
+        if receipt.get('cancelled') is not True:
+            return row
+        why = held_copy_deletions.go_copy_kept(client, uid, receipt)
+    elif job_id and row.get(held_copy_deletions.KEPT) and _reason_gone(row):
+        why = None
+    else:
+        return row
+    if not held_copy_deletions.release(client, snapshot.reference, job_id, row['state'], why):
+        return row
+    return snapshot.reference.get().to_dict() or {}
+
+
+def _dropped_words_owed(uid: str, job_id: str) -> bool:
+    return held_copy_deletions.owed_after_projection(cap_hold.get_firestore_client(), _namespace(), uid, job_id)
+
+
+async def finish_handoff(
+    uid: str, snapshot: Any, row: dict[str, Any] | None = None, *, after_delete: bool = False
+) -> bool:
     """Release the reservation and erase the audio once batch content is durably completed.
 
     Until then this hold is the only copy outside the staged batch object, which the batch
     bucket may expire by age. Unprojected or unreadable: keep the audio and let a later sweep
     retry. Erasing twice is harmless (missing objects are skipped; the row is deleted or purged).
+
+    ``after_delete`` is the pass that a person's delete owes. It raises when the state is unreadable, so the row
+    stays owed, and leaves every copy that no delete touched to the slow rotation.
     """
 
     current: dict[str, Any] = row if row is not None else (snapshot.to_dict() or {})
-    if cleanup_due(current):
-        return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     job_id = current.get('batch_job_id')
+    try:
+        current = await run_blocking(storage_executor, _release_deleted, uid, snapshot, current)
+    except Exception as error:
+        logger.warning('event=cap_hold_handoff outcome=release_deferred exception_type=%s', type(error).__name__)
+        if after_delete:
+            raise
+        return False
+    if cleanup_due(current):
+        if job_id:  # A delete can release a copy whose hand-off never finished.
+            await run_blocking(db_executor, cap_hold_reservations.release_deleted, uid, snapshot.id, job_id)
+        return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     if current.get('state') != 'batch_admitted' or not job_id:
         return False
+    owes_words = False
     try:
         if job_id.startswith('bp_go_'):
             if current.get('go_retain_audio') and current.get('go_usage_job') == job_id:
@@ -552,21 +605,53 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
             else:
                 content = cap_hold_admission.held_content_id(uid, snapshot.id)
                 receipt = await run_blocking(storage_executor, go_backfill.terminal_hold, uid, content, job_id)
+                if after_delete and (receipt or {}).get('cancelled') is not True:
+                    return False
             if not receipt:
                 return False
-            if not await run_blocking(db_executor, cap_hold_reservations.settle_go, uid, snapshot, job_id, receipt):
+            if receipt.get('cancelled') is True and not (
+                receipt.get('released') is True and receipt.get('released_by')
+            ):
+                # Speech without words can count as projected: in a living part, or in one that an older worker
+                # erased, which names nobody. Settle, and keep the copy.
+                receipt = {**receipt, 'projected': False}
+            settled = await run_blocking(db_executor, cap_hold_reservations.settle_go, uid, snapshot, job_id, receipt)
+            if receipt.get('cancelled') is True and receipt['projected'] is False:
+                # The reservation is released. A copy kept only for deleted audio does not wait for the next rotation.
+                kept = await run_blocking(db_executor, snapshot.reference.get)
+                current = kept.to_dict() or {}
+                current = await run_blocking(storage_executor, _release_deleted, uid, snapshot, current, receipt)
+                if not cleanup_due(current):
+                    return False
+                return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
+            if not settled:
                 return False
             if receipt.get('failed') is True or receipt['projected'] is False:
                 return False  # Terminal retained audio, reservation already released.
         else:
             if not await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id):
                 return False
+            # A deleted part can owe words after the rest is done. Its delete marks the row before the upload loses the
+            # part, so the upload is read first.
+            dropped = await run_blocking(db_executor, _dropped_words_owed, uid, job_id)
+            current = {**current, **((await run_blocking(db_executor, snapshot.reference.get)).to_dict() or {})}
+            marked = current.get(held_copy_deletions.KEPT) in held_copy_deletions.OWED_WORDS
+            owes_words = dropped or marked
     except Exception as error:
         logger.warning('event=cap_hold_handoff outcome=status_deferred exception_type=%s', type(error).__name__)
+        if after_delete:
+            raise
         return False
     if not job_id.startswith('bp_go_'):
         await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
-    return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
+    if owes_words:
+        return False
+    if await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current):
+        return True
+    # The receipt that proves this can be deleted or expire before the next attempt. The row keeps the obligation.
+    client = cap_hold.get_firestore_client()
+    await run_blocking(db_executor, held_copy_deletions.release, client, snapshot.reference, job_id, 'batch_admitted')
+    return False
 
 
 async def recover_selected(uid: str, snapshot: Any) -> bool:

@@ -4,7 +4,7 @@ from collections import deque
 from contextvars import Context
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import ANY, MagicMock, Mock
 
 import pytest
 from google.api_core.exceptions import Cancelled, Forbidden, NotFound, PreconditionFailed, ServiceUnavailable
@@ -486,10 +486,15 @@ async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_rec
     monkeypatch.setattr(recovery.cap_hold_admission, 'handoff_projected', lambda *_: True)
     release = Mock()
     monkeypatch.setattr(recovery.cap_hold_reservations, 'release_projected', release)
+    owed = Mock()
+    monkeypatch.setattr(recovery.cap_hold, 'get_firestore_client', Mock())
+    monkeypatch.setattr(recovery.held_copy_deletions, 'release', owed)
+    monkeypatch.setattr(recovery, '_dropped_words_owed', lambda *_: False)
     monkeypatch.setattr(recovery, '_recover_row', Mock(side_effect=AssertionError('STT repeated')))
     legal_holds.place_legal_hold('synthetic', issuer='admin')
     assert not await recovery.finish_handoff('synthetic', snapshot, row)
     release.assert_called_once()
+    owed.assert_called_once_with(ANY, snapshot.reference, 'bp_done', 'batch_admitted')
     assert objects == paths
     snapshot.reference.delete.assert_not_called()
     legal_holds.place_legal_hold('synthetic', issuer='admin', active=False)

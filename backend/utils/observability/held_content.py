@@ -13,6 +13,7 @@ population, or a dated hold listed at the snapshot clock.
 """
 
 from collections import deque
+from datetime import datetime
 import logging
 from threading import Lock
 import time
@@ -22,6 +23,8 @@ from prometheus_client import Counter, Gauge, Histogram
 
 from utils.observability.reasons import (
     BacklogChoiceOutcome,
+    HeldCopyDeletionOutcome,
+    HeldCopyKeptReason,
     HeldRecoverySkipOutcome,
     ReasonFamily,
     StagingRetryOutcome,
@@ -195,6 +198,28 @@ ERASURE = Counter(
     'Held erasure failures, deferred cleanup attempts and post-delete publication',
     ['outcome'],
 )
+COPY_DELETION = Counter(
+    'omi_held_content_copy_deletion',
+    'Source copies of held audio that their owner asked to delete: erased; failed and retried; held by a legal hold',
+    ['outcome'],
+)
+COPY_KEPT = Counter(
+    'omi_held_content_copy_kept',
+    'Copies that stay after a deletion, by reason, as changes since this process started. '
+    'The summed increase of marked minus cleared is how many wait',
+    ['reason', 'change'],
+)
+COPY_DELETION_OLDEST = Gauge(
+    'omi_held_content_copy_deletion_oldest_age_seconds',
+    'Age of the oldest requested deletion whose source copy is released and still stored; 0 when there is none. '
+    'The target is 24 hours',
+)
+COPY_DELETION_OLDEST.set(float('nan'))
+for _outcome in HeldCopyDeletionOutcome:
+    COPY_DELETION.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldCopyDeletionOutcome))
+for _outcome in HeldCopyKeptReason:
+    for _change in ('marked', 'cleared'):
+        COPY_KEPT.labels(reason=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldCopyKeptReason), change=_change)
 PUBLICATION_RETRY = Counter(
     'omi_held_content_publication_retry',
     'Live cap publication attempts that retried a transient failure, as a Firestore '
@@ -347,6 +372,22 @@ def record_pacing(outcome: str, seconds: float, deferred_age: float = 0) -> None
 def record_erasure(outcome: str) -> None:
     if outcome in ERASURE_OUTCOMES:
         _inc(ERASURE, outcome=outcome)
+
+
+def record_copy_deletion(outcome: str) -> None:
+    _inc(COPY_DELETION, outcome=reason_label(ReasonFamily.HELD_CONTENT, outcome, HeldCopyDeletionOutcome))
+
+
+def record_copy_kept(before: str | None, now: str | None) -> None:
+    """One copy whose reason to stay changed. None means that it has none."""
+    for reason, change in ((before, 'cleared'), (now, 'marked')):
+        if reason:
+            label = reason_label(ReasonFamily.HELD_CONTENT, reason, HeldCopyKeptReason)
+            _inc(COPY_KEPT, reason=label, change=change)
+
+
+def publish_copy_deletion_oldest(asked_at: datetime | None) -> None:
+    COPY_DELETION_OLDEST.set(max(0.0, time.time() - asked_at.timestamp()) if asked_at else 0.0)
 
 
 def record_deferred_erasure() -> None:

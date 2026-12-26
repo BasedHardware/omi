@@ -3,6 +3,7 @@ package sessionstore
 import (
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,7 +210,7 @@ func TestBackfillPurgedReceiptWaitsForSurvivors(t *testing.T) {
 			}
 			return row
 		}
-		if row := read(); row.PurgeTerminal || row.JournalSeconds != nil {
+		if row := read(); row.PurgeTerminal || row.JournalSeconds != nil || row.Released {
 			t.Fatalf("missing survivor %+v", row)
 		}
 		if _, err := s.pool.Exec(ctx, `UPDATE session_external_receipts SET purged_count=2 WHERE uid='purged'`); err != nil {
@@ -217,15 +218,65 @@ func TestBackfillPurgedReceiptWaitsForSurvivors(t *testing.T) {
 		}
 		for range 2 {
 			row := read()
-			if !row.PurgeTerminal || !row.Projected || row.Failed || row.JournalSeconds == nil || *row.JournalSeconds != 3.25 {
+			if !row.PurgeTerminal || !row.Released || !row.Projected || row.Failed || row.JournalSeconds == nil || *row.JournalSeconds != 3.25 {
 				t.Fatalf("projected %+v", row)
 			}
 		}
 		if _, err := s.pool.Exec(ctx, `UPDATE session_external_receipts SET purged_unprojected=true,purged_journal_seconds=0 WHERE uid='purged'`); err != nil {
 			return err
 		}
-		if row := read(); !row.PurgeTerminal || row.Projected || row.Failed || *row.JournalSeconds != 0 {
+		if row := read(); !row.PurgeTerminal || !row.Released || row.Projected || row.Failed || *row.JournalSeconds != 0 {
 			t.Fatalf("unprojected %+v", row)
+		}
+		// A part deleted before conversations were recorded leaves the list incomplete.
+		if _, err := s.pool.Exec(ctx, `UPDATE session_external_receipts SET purged_conversations='["one"]' WHERE uid='purged'`); err != nil {
+			return err
+		}
+		if row := read(); !row.Released || row.ReleasedBy != nil {
+			t.Fatalf("incomplete deletions %+v", row)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE session_external_receipts SET purged_conversations='["one","one"]' WHERE uid='purged'`); err != nil {
+			return err
+		}
+		if row := read(); !slices.Equal(row.ReleasedBy, []string{"one"}) {
+			t.Fatalf("deletions %+v", row)
+		}
+		// One part is deleted and one survives. The original stays until the survivor has its words.
+		if _, err := s.pool.Exec(ctx, `
+ UPDATE session_external_receipts SET purged_count=1 WHERE uid='purged';
+ INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES ('purged','s',1,2);
+ INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,upload_ids)
+ VALUES ('purged','other','s',1,2,'failed',clock_timestamp(),ARRAY['handle'])`); err != nil {
+			return err
+		}
+		if row := read(); !row.PurgeTerminal || row.Released {
+			t.Fatalf("failed survivor %+v", row)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='pending',settled_at=NULL WHERE uid='purged'`); err != nil {
+			return err
+		}
+		if row := read(); row.PurgeTerminal || row.Released {
+			t.Fatalf("waiting survivor %+v", row)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='silent',session_id=NULL,settled_at=clock_timestamp() WHERE uid='purged'`); err != nil {
+			return err
+		}
+		if row := read(); !row.PurgeTerminal || !row.Released {
+			t.Fatalf("settled survivor %+v", row)
+		}
+		// The survivor holds speech that recognition could not read. Only the original can still give its words.
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET metadata='{"speech_detected_no_text":true}' WHERE uid='purged'`); err != nil {
+			return err
+		}
+		if row := read(); !row.PurgeTerminal || row.Released || row.ReleasedBy != nil {
+			t.Fatalf("survivor without words %+v", row)
+		}
+		if _, err := s.pool.Exec(ctx, `
+ UPDATE session_external_receipts SET purged_count=0,purged_unprojected=false,cancelled=false,keys=ARRAY['other'] WHERE uid='purged'`); err != nil {
+			return err
+		}
+		if row := read(); !row.Projected || row.Released {
+			t.Fatalf("nothing deleted %+v", row)
 		}
 		return nil
 	})

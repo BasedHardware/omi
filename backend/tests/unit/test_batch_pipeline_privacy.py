@@ -381,6 +381,7 @@ def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypa
     monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)
     monkeypatch.setattr(purge, 'mirror_refresh', lambda *a, **k: None)
+    monkeypatch.setattr('database.held_copy_deletions.owns_copies', lambda *a: False)
 
     def remaining(uid):
         return sorted(

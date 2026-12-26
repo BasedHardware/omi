@@ -255,7 +255,8 @@ def hook(monkeypatch):
         return 'sync'  # main #22494: recovery follows the hold's original lane (missing legacy origin = sync)
 
     monkeypatch.setattr(cap_hold_recovery, '_selected_lane', selected_lane)
-    snapshot = SimpleNamespace(id='hold-1', reference=object(), to_dict=lambda: dict(row))
+    snapshot = SimpleNamespace(id='hold-1', to_dict=lambda: dict(row))
+    snapshot.reference = SimpleNamespace(get=lambda: snapshot)
     return SimpleNamespace(events=events, snapshot=snapshot, row=row, paced=paced)
 
 
@@ -436,6 +437,7 @@ async def test_reselecting_a_batch_admitted_row_erases_only_after_projection(hoo
     monkeypatch.setattr(cap_hold, 'claim', lambda *a: pytest.fail('terminal hand-off claimed again'))
     monkeypatch.setattr(adapter, 'admit_held', lambda *a: pytest.fail('terminal hand-off re-admitted'))
     monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: projected)
+    monkeypatch.setattr(cap_hold_recovery, '_dropped_words_owed', lambda *a: False)
     monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'release_projected', lambda *a: None)
     assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is True
     assert hook.events == erased  # never settles (no double bill); never erases unprojected audio

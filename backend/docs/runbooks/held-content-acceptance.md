@@ -118,6 +118,56 @@ Do not `sum()` these gauges, and do not `max()` the gauge itself.
 | Spend and reconciliation | Zero unexplained duplicate usage keys or repeat provider dispatch, no increase in `omi_stt_cap_recovery_reconciliation_total{outcome="redispatched"}` / `failed`; any lost or doubly funded probe audio stops immediately. Preserve receipts/audio for investigation. Compare vendor usage with internal accepted seconds; internal counters alone are not invoice proof. |
 | Custody maintenance and deletion | `omi_held_content_erasure_total{outcome="failure"}` stays at zero new events after the retry budget. `{outcome="post_delete_publication"}` stays at zero: it increments only when a publish observes a `purged` receipt and returns before any manifest commit or upload. `event=cap_hold_redrive` progresses with no repeated `worker_deferred`, `seal_deferred`, `cleanup_deferred`, or `fleet_snapshot_deferred`. No launch-config errors; stable live STT and sync/client 5xx. |
 
+A source copy in `chunks/{uid}/cap-held/` goes within 24 hours of a deletion that releases it.
+`omi_held_content_copy_deletion_oldest_age_seconds` is the age of the oldest request whose copy is released and still
+stored; read it from the newest `cap-hold-durable-redrive` worker. `omi_held_content_copy_deletion_total{outcome}`
+counts `erased` (erased by this sweep), `failed` (retried) and `held` (legal hold).
+`omi_held_content_copy_kept_total{reason,change}` counts copies that stay: `marked` minus `cleared` is how many wait
+now. `shared`, `claimed`, `merged`, `coalesced` and `retained` mean that a living conversation can still need the
+audio. The slow rotation asks again for a `shared` copy and releases it only when the upload record shows that every
+other part is published with its words, or silent. `before_cutoff` and `shared_before_cutoff` mean that the deletion is
+outside `HELD_COPY_DELETIONS_SINCE`, and `no_date` that its date or the conversation that asked is not known. `unknown`
+means that a check could not prove what the deletion took, for example because the words of the part were not all
+sorted yet and it can hold speech of another recording. None of these is released by waiting: ask the approver before
+you change the limit. No value of the limit releases `unknown`.
+
+`HELD_COPY_DELETIONS_SINCE=off` is the emergency stop. Change the live value first, because a merge takes hours:
+
+```bash
+sync=(backend-sync --region us-central1 --project based-hardware)
+gcloud run services describe "${sync[@]}" --format='yaml(status.traffic)'
+live=...   # the revision that has percent: 100 above, also the one to go back to
+gcloud run services update "${sync[@]}" --no-traffic --update-env-vars HELD_COPY_DELETIONS_SINCE=off
+new=$(gcloud run services describe "${sync[@]}" --format='value(status.latestCreatedRevisionName)')
+spec() { gcloud run revisions describe "$1" --region us-central1 --project based-hardware --format='yaml(spec)'; }
+diff <(spec "$live") <(spec "$new")   # only the value of HELD_COPY_DELETIONS_SINCE may differ
+gcloud run services update-traffic "${sync[@]}" --to-revisions "$new=100"
+gcloud run services describe "${sync[@]}" --format='yaml(status.traffic)'   # the new revision has percent: 100
+```
+
+The new revision is made from the newest template of the service, not from the revision that serves. If a deploy is under
+way or was rolled back, `diff` shows more than this value. Then do not move the traffic, and ask the person who runs the
+deploy.
+
+Then set `off` on `backend-sync` in `backend/deploy/runtime_env/prod.overlay.yaml` too, or the next deploy brings the date
+back. In the same commit run `python3 backend/deploy/compose_runtime_env.py` and
+`python3 scripts/render_feature_flag_registry.py`. An empty value or one that is not a time also stops the releases. A date
+before the one in the code counts as that one. Requests that already run keep the old value, so count on the stop only
+after 30 minutes. It does not hold a copy
+- that is already released (it goes, usually within two minutes);
+- of an upload that has finished, also when it finishes during the stop, unless a deletion comes before the slow rotation;
+- of a Go upload whose parts are all published or silent (its deletion releases it at once);
+- of an upload that its owner cancelled.
+
+A later date does not hold a copy that is already marked `shared`. Use `off` for that.
+[Why this exists](../listen_pusher_pipeline/changes/2026-12-24-deleted-held-copies.md).
+
+A Python copy of a conversation deleted during a stop, or before a new date, stays until the limit is lifted with
+`all`, unless its upload finishes. A Go copy is judged again on each slow rotation, by the value that is set then.
+
+`go_outdated` waits for a Go worker that sends `released`; one slow
+rotation after that worker is live it must be 0.
+
 `omi_processing_backlog_choice_total{source,outcome}` counts owner choices:
 `source="manual"` is each `POST /v1/users/processing-backlog/process` (including
 out-of-scope 404s), `source="trial"` is each Stripe trial start, `source="conversion"`

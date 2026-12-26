@@ -41,7 +41,7 @@ from database import rpc_deadline
 from database.privacy_check_metrics import POST_WINDOW_OPERATIONS
 from database._client import get_data_plane_firestore_client
 from database import batch_pipeline_privacy_queries as queries
-from database import record_wal_capacity
+from database import held_copy_deletions, record_wal_capacity
 from utils.batch_pipeline.record_wal_erasure import conversation_objects
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_purge import NAMESPACES
@@ -230,6 +230,8 @@ def purge_conversations(
         )
         if not tombstone.get().exists:
             raise PurgeIntentMissing('conversation deletion intent required before batch purge')
+    # An owner with no held audio at the start of the run pays for this one query and no more.
+    owns_copies = held_copy_deletions.owe(client, uid)
     default_storage_cleanup = delete_uri is None
     if delete_uri is None:
         from utils.batch_pipeline.retention import delete_batch_object
@@ -302,6 +304,18 @@ def purge_conversations(
             ):
                 # A shared capture_span intake reached through only some of its units: erase
                 # those units from it in one fenced transaction; other conversations keep it.
+                if owns_copies:
+                    held_copy_deletions.release_transcribed(
+                        client,
+                        namespace,
+                        uid,
+                        snapshot.reference,
+                        segments,
+                        members,
+                        lane=data.get('lane'),
+                        fence=authority.fence,
+                        in_transaction=lambda body: _in_transaction(client, body),
+                    )
                 _erase_intake_segments(
                     client,
                     namespace,
@@ -328,6 +342,16 @@ def purge_conversations(
                 remote_delete(authority)(uid, uri)
             if table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:
                 record_wal_capacity.erase_file(client, snapshot.reference, uid, fence=authority.fence)
+            elif table == 'intakes' and owns_copies:
+                held_copy_deletions.erase_intake(
+                    client,
+                    namespace,
+                    uid,
+                    snapshot.reference,
+                    members,
+                    fence=authority.fence,
+                    in_transaction=lambda body: _in_transaction(client, body),
+                )
             else:
                 _fenced_delete(client, snapshot.reference, authority.fence)
             mirror_refresh(namespace, [(table, snapshot.id)])

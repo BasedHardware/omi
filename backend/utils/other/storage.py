@@ -2936,7 +2936,9 @@ class ArchiveReceiptIncomplete(RuntimeError):
     """The receipt cannot prove all of its original audio was erased."""
 
 
-def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: tuple[str, ...] = ()) -> int:
+def delete_unlinked_upload_archives(
+    uid: str, sync_job_id: str, archive_paths: tuple[str, ...] = (), *, erase: Callable[[Any], bool] | None = None
+) -> int:
     """Erase the private-cloud originals archived for one owner-cancelled upload.
 
     Delete unlinked generations named by the durable receipt or tagged with this
@@ -2945,8 +2947,11 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
     references stays with it and is erased when that conversation is deleted.
     Without exact archive paths, an unlinked object tagged to another attempt
     could belong to this upload. Preserve it and keep erasure pending.
-    The caller holds the account destructive-operation gate.
+    The caller holds the account destructive-operation gate, or passes ``erase`` that
+    rechecks the legal hold for each object. An archive linked meanwhile fails its
+    metageneration match.
     """
+    erase = erase or delete_archive_generation
     if not sync_job_id or '/' in sync_job_id:
         raise ValueError('bounded sync job identity required')
     owner_prefixes = (f'raw-sync/{uid}/', f'raw-mobile-batch/{uid}/')
@@ -2972,11 +2977,11 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
         return unlinked, unresolved
 
     first, _ = scan()
-    deleted = sum(_delete_archive_generation(blob) for blob in first)
+    deleted = sum(erase(blob) for blob in first)
     # Sweep again for writers that passed the write gate before the cancel fence.
     try:
         late, unresolved = scan()
-        deleted += sum(_delete_archive_generation(blob) for blob in late)
+        deleted += sum(erase(blob) for blob in late)
         if late:
             remaining, unresolved = scan()
             if remaining:
@@ -2990,9 +2995,10 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
     return deleted
 
 
-def _delete_archive_generation(blob) -> bool:
+def delete_archive_generation(blob: Any, **request: Any) -> bool:
+    match = {'if_generation_match': blob.generation, 'if_metageneration_match': blob.metageneration}
     try:
-        blob.delete(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration, timeout=10)
+        blob.delete(**{**match, 'timeout': 10, **request})
     except NotFound:
         return False
     return True
@@ -3008,7 +3014,7 @@ def delete_rejected_upload_archives(uid: str, sync_job_id: str, archive_paths: l
         for blob in list(bucket.list_blobs(prefix=path, versions=True)):
             metadata = blob.metadata or {}
             if blob.name == path and metadata.get('sync_job_id') == sync_job_id and _archive_linked(metadata) is False:
-                _delete_archive_generation(blob)
+                delete_archive_generation(blob)
 
 
 _canonical_bucket_cache: tuple[Any, str, float, Any] | None = None

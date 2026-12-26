@@ -363,7 +363,8 @@ const savePurgeReceiptSQL = `WITH part AS (
  WHERE c.uid=$1 AND c.chunk_key=$2)
  UPDATE session_external_receipts r SET cancelled=true,
  purged_count=COALESCE(purged_count,0)+1,
- purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
+ purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected OR COALESCE(part.metadata->'speech_detected_no_text'='true'::jsonb,false),
+ purged_conversations=COALESCE(purged_conversations,'[]'::jsonb)||to_jsonb($3::text),
  purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
  AND part.metadata->>'journal_content'=r.content_id THEN part.speech_seconds ELSE 0 END,
  purged_hold_seconds=COALESCE(purged_hold_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
@@ -404,7 +405,7 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		if err := remove(ctx, uid, key); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(ctx, savePurgeReceiptSQL, uid, key); err != nil {
+		if _, err := tx.Exec(ctx, savePurgeReceiptSQL, uid, key, conversation); err != nil {
 			return false, err
 		}
 		// The standalone ID fences only the initiating chunk. Preserve exact

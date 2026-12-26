@@ -306,6 +306,8 @@ class StrictFirestoreDocument:
                     'deleted',
                     'sync_merged_from',
                     'sync_merged_into',
+                    'transcript_corrections_moved_to',
+                    'claims',
                     'status',
                     'sync_batch_session_id',
                     'finished_at',

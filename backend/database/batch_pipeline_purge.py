@@ -391,6 +391,9 @@ def purge_batch_owner(
         erase_owner(uid, client=client)
     if default_storage_cleanup:
         purge_record_wal_owner(uid, conversation_id)
+    from database import held_copy_deletions
+
+    marks_copies = conversation_id is not None and held_copy_deletions.owns_copies(client, uid)
     deleted = 0
     for namespace in namespaces:
         segments = set()
@@ -440,6 +443,8 @@ def purge_batch_owner(
                         _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                         deleted += 1
                         continue
+                    if table == 'jobs' and conversation_id is not None and marks_copies:
+                        held_copy_deletions.keep_owed_words(client, namespace, uid, snapshot, conversation_id)
                     for uri in _references(data):
                         delete_uri(uid, uri)
                     if table == 'jobs':
