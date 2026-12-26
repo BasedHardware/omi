@@ -98,6 +98,9 @@ class DevApiKeyListItem extends StatelessWidget {
   /// Revoking a key cannot be undone, so it is confirmed every time (docs/ux-contract.md §4).
   Future<void> _confirmRevoke(BuildContext context) async {
     final provider = Provider.of<DevApiKeyProvider>(context, listen: false);
+    // The row leaves the list while the request runs, so the failure is shown from the page below it.
+    final host = Navigator.of(context).context;
+    final failed = context.l10n.failedToRevokeApiKey(context.l10n.checkConnectionTryAgain);
     final confirmed = await showOmiConfirm(
       context,
       title: context.l10n.revokeKeyQuestion,
@@ -105,6 +108,7 @@ class DevApiKeyListItem extends StatelessWidget {
       confirmLabel: context.l10n.revoke,
       destructive: true,
     );
-    if (confirmed) provider.deleteKey(apiKey.id);
+    if (!confirmed || await provider.deleteKey(apiKey.id)) return;
+    if (host.mounted) OmiFeedback.error(host, failed);
   }
 }

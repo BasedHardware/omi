@@ -11,6 +11,7 @@ import 'package:awesome_notifications/awesome_notifications.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/experiments/paused_pendant_reminder.dart';
 import 'package:omi/services/notifications/notification_service.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -75,6 +76,7 @@ class NotificationUtil {
     if (payload == null || payload.isEmpty) {
       return;
     }
+    if (payload['type'] == PausedPendantReminder.notificationType) PausedPendantReminder.instance.tapped();
     await handleFcmDataTap(payload);
   }
 

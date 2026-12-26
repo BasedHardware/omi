@@ -318,6 +318,16 @@ def test_metrics_only_expose_closed_labels():
     wire_labels = _registry_label_sets('omi_stt_provider_wire_audio_seconds_total')
     capture_labels = _registry_label_sets('omi_listen_demand_capture_audio_seconds_total')
     connected_labels = _registry_label_sets('omi_soniox_connected_seconds_total')
+    display_only = [dict(labels) for labels in connected_labels if ('fallback_reason', 'display_only') in labels]
+    assert display_only == [
+        {
+            'provider': 'soniox',
+            'demand_cohort': 'admitted',
+            'origin': 'initial',
+            'visibility': 'visible',
+            'fallback_reason': 'display_only',
+        }
+    ]
     for cohort in telemetry.DEMAND_COHORTS:
         assert (
             frozenset(
@@ -339,7 +349,7 @@ def test_metrics_only_expose_closed_labels():
                 )
                 in capture_labels
             )
-            for fallback_reason in telemetry.FALLBACK_REASONS:
+            for fallback_reason in telemetry.LISTEN_FALLBACK_REASONS:
                 assert (
                     frozenset(
                         {

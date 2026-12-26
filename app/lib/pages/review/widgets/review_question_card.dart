@@ -166,7 +166,15 @@ class ReviewQuestionCard extends StatelessWidget {
 }
 
 /// Sends [answer] for [item] through the shared provider; says so if it did not save.
-Future<bool> answerReviewItem(BuildContext context, ReviewItem item, ReviewAnswer answer) async {
+///
+/// A sheet covers the snackbar, so it can take the message through [showFailure] and return true
+/// once it shows it. A question that is out of date has nothing to retry and always uses the snackbar.
+Future<bool> answerReviewItem(
+  BuildContext context,
+  ReviewItem item,
+  ReviewAnswer answer, {
+  bool Function(String message)? showFailure,
+}) async {
   final provider = context.read<ReviewProvider>();
   // A sheet may close before the answer settles; the root navigator outlives it.
   final host = Navigator.of(context, rootNavigator: true).context;
@@ -176,6 +184,7 @@ Future<bool> answerReviewItem(BuildContext context, ReviewItem item, ReviewAnswe
   final saved = await provider.answer(item, answer);
   if (!saved) {
     OmiHaptics.error();
+    if (!provider.lastAnswerConflict && (showFailure?.call(failedMessage) ?? false)) return false;
     final target = context.mounted ? context : host;
     if (target.mounted) OmiFeedback.error(target, provider.lastAnswerConflict ? conflictMessage : failedMessage);
   }

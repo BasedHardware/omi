@@ -62,7 +62,7 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
 
         self.api_key = patch.object(conversation_created, 'get_notion_crm_api_key', return_value='notion-key')
         self.database_id = patch.object(conversation_created, 'get_notion_database_id', return_value='database-id')
-        self.row = patch.object(conversation_created, 'create_notion_row', return_value=True)
+        self.row = patch.object(conversation_created, 'create_notion_row', return_value=conversation_created.SAVED)
         self.api_key_mock = self.api_key.start()
         self.database_id_mock = self.database_id.start()
         self.row_mock = self.row.start()

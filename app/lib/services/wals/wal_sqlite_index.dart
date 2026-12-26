@@ -8,6 +8,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:omi/services/wals/custody_index.dart';
+import 'package:omi/services/playback/local_conversation_audio.dart';
+import 'wal_history_summary.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
@@ -101,6 +103,9 @@ enum WalSqliteOp {
   coldRows,
   batchJournals,
   coldSummary,
+  coldPage,
+  coldTotals,
+  coldPlayback,
   coldReferences,
   fileKnown;
 
@@ -174,6 +179,13 @@ Object? walSqliteWorkerHandle(Object? message) {
       return walBatchJournals(m[2] as String);
     case WalSqliteOp.coldRows:
       return _coldRows(path, m);
+    case WalSqliteOp.coldPage:
+      final read = _coldRows(path, m);
+      return WalColdPage(read.rows.map((e) => e.$2).where((wal) => !walNeedsBatchOwner(wal)),
+          next: read.scanned >= (m[5] as int) ? read.last : null);
+    case WalSqliteOp.coldTotals:
+    case WalSqliteOp.coldPlayback:
+      return _coldView(path, m);
     case WalSqliteOp.coldSummary:
       // The one function argument: a top-level summary (no captured context),
       // because its grouping rules live in the app layer, not here.
@@ -197,6 +209,42 @@ List<String> _strings(Object? values) => (values as List<Object?>).cast<String>(
 WalColdRead _coldRows(String path, List<Object?> m) =>
     walColdRowsWhereSync(path, m[2] as int, m[3] as String, m[4] as List<Object?>, m[5] as int?, _strings(m[6]),
         dropOwnerless: m[7] as bool);
+
+/// Stream one snapshot on the read-only worker. Only accepted playback rows
+/// cross the isolate boundary. Totals never build row keys or retain WALs.
+Object _coldView(String path, List<Object?> m) {
+  final playback = m[0] == WalSqliteOp.coldPlayback.index;
+  Object project(Iterable<(String, Map<String, dynamic>)> raw) {
+    Iterable<(String, Wal)> decoded() sync* {
+      for (final (key, row) in raw) {
+        final wal = decodeColdRow(row, dropOwnerless: m[7] as bool);
+        if (wal != null) yield (key, wal);
+      }
+    }
+
+    if (!playback) return countColdHistory(decoded().map((entry) => entry.$2));
+    final owner = m[8] as String, id = m[9] as String;
+    final start = m[10] as double, end = m[11] as double;
+    final rows = <Wal>[];
+    for (final (key, wal) in decoded()) {
+      if (!LocalConversationAudio.isCandidate(wal, owner, id, start, end)) continue;
+      rows.add(wal);
+      if (rows.length == walColdHistoryPageSize) {
+        return WalColdPage(rows, next: (timerStart: wal.timerStart, rowKey: key));
+      }
+    }
+    return WalColdPage(rows, next: null);
+  }
+
+  return withWalSqliteStore(
+      path,
+      (store) => store.withPayloads(project,
+          coldBefore: m[2] as int,
+          where: m[3] as String,
+          args: m[4] as List<Object?>,
+          exclude: _strings(m[6]),
+          keys: playback));
+}
 
 /// The commit message's changed rows, as `[row, original]` pairs.
 List<List<Map<String, dynamic>?>> walSqliteChangePairs(Iterable<WalSqliteChange> changes) => [

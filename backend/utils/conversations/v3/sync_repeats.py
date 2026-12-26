@@ -1,4 +1,6 @@
-"""Hide the repeat of speech a device-sync line shares with the live transcript (v3 projection only).
+"""Hide the repeat of speech a device-sync line shares with the live transcript.
+
+The v3 projection hides it when it builds a conversation. ``as_served`` hides it on a legacy read.
 
 A pendant keeps a safety copy of what it streams. When the live session drops, the copy syncs in later and
 is transcribed a second time with different line breaks, so its lines straddle, cut short or extend the live
@@ -525,3 +527,47 @@ def stored_segments(existing: Mapping[str, Any], lines: list[dict], recordings: 
         elif len(_tokens(line['text'])) < len(_tokens(s['text'])):
             shrunk[index] = line['text']
     return [dict(s, text=shrunk[i]) if i in shrunk else s for i, s in enumerate(segments) if i not in hidden]
+
+
+def as_served(row: dict[str, Any]) -> dict[str, Any]:
+    """``row`` as a legacy detail or list read shows it: each sync line's repeat of its live lines hidden or trimmed.
+
+    Owners whose app predates v3 read the stored row itself, so nothing else hides the copy there. Returns ``row``
+    unchanged when it is a v3 conversation (``planner.build`` already did this) or holds no sync line beside a live
+    one. Nothing is stored; every shown line keeps its id and times, which is what clients rename and edit by."""
+    segments = row.get('transcript_segments')
+    if not isinstance(segments, list) or row.get('v3_derived') or row.get('recording') or not enabled():
+        return row
+    scopes = {_scope(s) for s in segments if isinstance(s, Mapping)}
+    synced = {scope for scope in scopes if scope.startswith(SYNC_SCOPE) or _is_batch_unit_scope(scope)}
+    if not synced or all(scope in synced or scope.startswith(NOT_COVERING) for scope in scopes):
+        return row
+    origin = _utc(row.get('started_at'))
+    if origin is None:
+        return row
+    lines: list[dict[str, Any]] = [
+        {
+            'start': origin + timedelta(seconds=s['start']),
+            'end': origin + timedelta(seconds=max(s['end'], s['start'])),
+            'text': s['text'],
+            'segment': s,
+            'conversation_id': row.get('id', ''),
+            'index': index,
+        }
+        for index, s in enumerate(segments)
+        if isinstance(s, Mapping)
+        and s.get('text')
+        and isinstance(s.get('start'), (int, float))
+        and isinstance(s.get('end'), (int, float))
+    ]
+    covering = [Cover(line['start'], line['end'], line['text']) for line in lines if covers(line['segment'], row)]
+    report: dict[str, int] = {}
+    judged = {line['index']: line for line in hide(lines, covering, report=report, recordings={row.get('id', ''): row})}
+    if not report:
+        return row
+    shown = [
+        judged[index]['segment'] if index in judged else segment
+        for index, segment in enumerate(segments)
+        if not (index in judged and judged[index].get(HIDDEN))
+    ]
+    return {**row, 'transcript_segments': shown}

@@ -6,6 +6,7 @@ in the Omi chat when the app is installed by a user.
 """
 
 import contextvars
+import json
 from typing import Any, Dict, List, Optional, cast
 import httpx
 from pydantic import BaseModel, Field, create_model
@@ -161,6 +162,27 @@ def _remember_tool_status(tool_name: str, status_message: str) -> None:
     _tool_status_messages[tool_name] = status_message
 
 
+# Every installed tool's inputs are sent with every chat message, so one large third-party schema is cut.
+_MAX_INPUT_SHAPE_CHARS = 2000
+
+
+def _concrete_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """The one real shape behind a nullable input: ``type: [X, "null"]`` or ``anyOf: [X, null]``."""
+    options = schema.get('anyOf') or schema.get('oneOf')
+    # Third-party input: an option can be anything, and a bad one must not cost the user the whole tool.
+    branches = (
+        [b for b in options if isinstance(b, dict) and b.get('type') != 'null'] if isinstance(options, list) else []
+    )
+    if 'type' not in schema and len(branches) == 1:
+        schema = {**schema, **branches[0]}
+        schema.pop('anyOf', None)
+        schema.pop('oneOf', None)
+    if isinstance(schema.get('type'), list):
+        types = [t for t in schema['type'] if t != 'null']
+        schema = {**schema, 'type': types[0] if len(types) == 1 else 'string'}
+    return schema
+
+
 def _create_pydantic_model_from_schema(tool_name: str, parameters: Dict[str, Any]) -> type[BaseModel]:
     """
     Create a Pydantic model from a JSON schema parameters definition.
@@ -178,8 +200,17 @@ def _create_pydantic_model_from_schema(tool_name: str, parameters: Dict[str, Any
     field_definitions: Dict[str, Any] = {}
 
     for param_name, param_schema in properties.items():
+        param_schema = _concrete_schema(param_schema)
         param_type = param_schema.get('type', 'string')
         param_desc = param_schema.get('description', '')
+        # The typed field keeps only the outer type. Spell the rest out in text: a malformed third-party
+        # schema in the tool definition itself would make the provider refuse the whole chat turn.
+        details = {k: param_schema[k] for k in ('enum', 'items', 'properties', 'required') if k in param_schema}
+        if details:
+            shape = json.dumps(details, ensure_ascii=False)
+            if len(shape) > _MAX_INPUT_SHAPE_CHARS:
+                shape = f"{shape[:_MAX_INPUT_SHAPE_CHARS]}... (cut)"
+            param_desc = f"{param_desc} JSON schema: {shape}".strip()
         is_required = param_name in required
 
         # Map JSON schema types to Python types
@@ -193,6 +224,8 @@ def _create_pydantic_model_from_schema(tool_name: str, parameters: Dict[str, Any
             py_type = float
         elif param_type == 'array':
             py_type = list
+        elif param_type == 'object':
+            py_type = dict
         else:
             py_type = str
 
@@ -345,6 +378,12 @@ def create_app_tool(
                 )
             except httpx.HTTPStatusError as e:
                 status_code = e.response.status_code
+                # The breaker is shared by everyone who uses this server. A refusal of one person's
+                # request (4xx) shows that it is up; only an overload or an outage may switch it off.
+                if status_code == 429 or status_code >= 500:
+                    cb.record_failure()
+                else:
+                    cb.record_success()
                 action = await run_blocking(
                     db_executor,
                     record_app_webhook_failure,

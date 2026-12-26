@@ -220,10 +220,13 @@ def add_app_message(
     request_id: Optional[str] = None,
     owner_token: Optional[str] = None,
     owner_epoch: Optional[int] = None,
+    delivery_key: Optional[str] = None,
 ) -> Message:
     """Add a chat message an app posted for the user, linking it to that app's chat session so it
     appears in the chat feed. get_messages filters by chat_session_id whenever a session exists, so
-    a message stored without one is never returned on that path."""
+    a message stored without one is never returned on that path.
+
+    `delivery_key` names the delivery the app answered: storing its message again changes nothing."""
     document_id = None
     claim = None
     if request_id is not None or owner_token is not None or owner_epoch is not None:
@@ -232,6 +235,8 @@ def add_app_message(
         claim = Claim(uid, request_id, owner_token, owner_epoch)
         check_live(claim)
         document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-message:{uid}:{request_id}:{app_id}'))
+    elif delivery_key:
+        document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-delivery:{uid}:{delivery_key}:{app_id}'))
     client = get_data_plane_firestore_client() if claim is not None else db
 
     if claim is None:
@@ -265,7 +270,10 @@ def add_app_message(
             firestore_client=client,
         )
     else:
-        add_message(uid, payload)
+        try:
+            add_message(uid, payload, document_id=document_id)
+        except AlreadyExists:
+            pass  # An earlier attempt at this delivery stored it.
     if chat_session_id and claim is None:
         add_message_to_chat_session(uid, chat_session_id, ai_message.id)
     return ai_message

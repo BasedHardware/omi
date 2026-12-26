@@ -8,11 +8,16 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/apps.dart';
+import 'package:omi/backend/http/api/folders.dart';
 import 'package:omi/backend/http/api/phone_calls.dart';
 import 'package:omi/backend/http/api/speech_profile.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/dev_api_key.dart';
+import 'package:omi/backend/schema/mcp_api_key.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/providers/dev_api_key_provider.dart';
+import 'package:omi/providers/mcp_provider.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -26,6 +31,13 @@ class _LocalEnv implements EnvFields {
 
 const _secret = 'omi_app_key_SECRET_must_not_be_logged';
 const _profileUrl = 'https://storage.invalid/speech.wav?X-Goog-Signature=$_secret';
+
+const _folder = {
+  'id': 'folder-1',
+  'name': _secret,
+  'created_at': '2026-10-25T09:00:00Z',
+  'updated_at': '2026-10-25T09:00:00Z',
+};
 
 /// Responses a secret-bearing endpoint returns on success, keyed by path.
 final _responses = <String, Object>{
@@ -49,6 +61,8 @@ final _responses = <String, Object>{
     'external_integration': {'auth_steps': [], 'app_home_url': 'https://plugin.invalid/setup?omi_token=$_secret'},
   },
   '/plugin/status:GET': {'is_setup_completed': true},
+  '/v1/folders:POST': _folder,
+  '/v1/folders/folder-1:PATCH': _folder,
 };
 
 /// Runs [body] while capturing every channel a log line can leave through: the app's [Logger]
@@ -103,7 +117,7 @@ void main() {
       final payload = _responses['${request.uri.path}:${request.method}'];
       request.response.statusCode = payload == null ? HttpStatus.notFound : HttpStatus.ok;
       request.response.headers.contentType = ContentType.json;
-      request.response.write(jsonEncode(payload ?? {'detail': 'not found'}));
+      request.response.write(jsonEncode(payload ?? {'detail': 'not found $_secret'}));
       await request.response.close();
     });
     // A runtime override is credential-free, so requests reach the local server unauthenticated.
@@ -122,6 +136,28 @@ void main() {
 
     expect(created?['secret'], _secret);
     expect(logs, contains('createApiKeyServer: 200'), reason: 'The status is still logged');
+    expect(logs, isNot(contains(_secret)));
+  });
+
+  test('a folder reaches the caller but never the logs', () async {
+    final logs = await _captureLogs(() async {
+      expect((await createFolderApi(name: 'n'))?.name, _secret);
+      expect((await updateFolderApi('folder-1', name: 'n'))?.name, _secret);
+    });
+    expect(logs, allOf(contains('createFolderApi: 200'), contains('updateFolderApi: 200')));
+    expect(logs, isNot(contains(_secret)));
+  });
+
+  test('a key that was not revoked logs the status and never the answer', () async {
+    final created = DateTime(2026);
+    final logs = await _captureLogs(() async {
+      final dev = DevApiKeyProvider()
+        ..keys.add(DevApiKey(id: 'k', name: 'n', keyPrefix: 'p', createdAt: created, scopes: const []));
+      final mcp = McpProvider()..keys.add(McpApiKey(id: 'k', name: 'n', keyPrefix: 'p', createdAt: created));
+      expect(await dev.deleteKey('k'), isFalse);
+      expect(await mcp.deleteKey('k'), isFalse);
+    });
+    expect(RegExp('API key was not revoked: .*404').allMatches(logs), isNotEmpty);
     expect(logs, isNot(contains(_secret)));
   });
 
