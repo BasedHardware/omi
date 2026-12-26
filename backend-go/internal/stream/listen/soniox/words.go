@@ -13,6 +13,7 @@ import (
 // Segment matches the unprojected provider callback, including its private
 // evidence. Never serialize it directly as a client or Firestore segment.
 type Segment struct {
+	Provider string       `json:"-"`
 	Speaker  string       `json:"speaker"`
 	Start    float64      `json:"start"`
 	End      float64      `json:"end"`

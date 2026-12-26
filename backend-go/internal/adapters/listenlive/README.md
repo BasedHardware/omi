@@ -7,7 +7,7 @@ receives only credential-free configuration, audio and control frames.
 
 ## Authority and limits
 
-Go refuses conversations without integer `live_producer_version=1`.
+The preexisting-capture path refuses conversations without integer `live_producer_version=1`.
 A server-generated UUID4 hex token belongs to one socket and recording.
 Bind atomically installs the recording marker, `live_producer_token` on
 the recording session and a 300-second recovery lease. A reconnect pins
@@ -60,3 +60,31 @@ the session token nor a text update changes the Redis lifecycle fingerprint.
 Run the [Soniox test command](../../stream/listen/soniox/README.md) with
 `-run 'Test(Live|Soniox)'` and include `./internal/adapters/listenlive` and
 `./internal/platform/crypt`. Use only isolated emulators and synthetic keys.
+
+## Fresh phone recordings
+
+The loopback web and mobile path creates its own enhanced, private, in-progress
+conversation and matching recording. It reserves the recording before
+creating the conversation and pins its display generation, encrypted
+transcript and lease. A drained web session with at most one prior segment can issue
+a local handoff. A resumed writer rechecks the original binding and advances the
+lease before accepting PCM. A competing lease, tombstone, lost policy or
+changed consent ends replay. No client query supplies a release.
+
+After a silent End, the next PCM can start a second generation. A new
+recording and conversation receive a quiet job before the original
+recording points at them. The provider and checkpoint clock span both.
+Replay checks the pointer on subsequent writes. The private sync fixture
+has a separate path for a single local PCM archive with paired source
+coordinates. Neither archive nor rollover issues a resume handoff.
+
+Bootstrap reads the monthly allowance and support grants. If the subscription
+is absent, a fenced transaction checks again and provisions Basic before a
+fresh policy read. The session orders unique vocabulary after Omi. Only
+Modulate receives custom terms.
+
+The adapter leaves quiet scheduling to the existing finalization service.
+TestBrowserSession in cmd/listend exercises both stores and the queue.
+TestSessionTraces checks the separate preexisting recording shape. The
+rolling usage writer and production provider transports are outside this
+adapter.
