@@ -105,6 +105,8 @@ def _regenerate(users_router, day):
         rows = [{'id': c.id} for c in day] + [{'id': 'q', 'v3_quiet_repair': True}]
         convs_db.get_conversations.side_effect = lambda *_args, limit=100, **_kwargs: rows[:limit]
         users_router.regenerate_daily_summary('s1', uid='u1', x_app_platform='ios')
+        # The result replaces the stored recap, so the read may not leave a conversation out.
+        assert convs_db.get_conversations.call_args.kwargs['complete'] is True
     return seen['ids']
 
 

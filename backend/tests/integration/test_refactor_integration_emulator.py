@@ -285,6 +285,7 @@ def test_a_rollback_knows_an_untouched_task_as_the_notes_store_it(world, monkeyp
     _job, _claimed, target = seed_merge(world)
     for module in (action_items, conversation_tombstones):
         monkeypatch.setattr(module, 'db', client)
+    monkeypatch.setattr(action_item_refresh, 'get_firestore_client', lambda: client)
     for name in (
         'delete_action_item_vectors_batch',
         'emit_product_event',
@@ -400,11 +401,10 @@ def test_sealed_cleanup_failure_recovers_same_target_through_real_coordinator(wo
     monkeypatch.setattr(merges, 'get_firestore_client', lambda: client)
     first = merges.begin_recovery(job['job_id'], firestore_client=client)
     assert first['recovery'] == 'resume_cleanup'
-    monkeypatch.setattr(
-        conversations,
-        'get_conversation',
-        lambda _uid, cid: user.collection('conversations').document(cid).get().to_dict(),
-    )
+    for reader in ('get_conversation', 'get_conversation_raw_snapshot'):
+        monkeypatch.setattr(
+            conversations, reader, lambda _uid, cid: user.collection('conversations').document(cid).get().to_dict()
+        )
     fail_once = True
 
     def delete_source(_uid, cid, target_id):

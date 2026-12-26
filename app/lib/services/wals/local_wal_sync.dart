@@ -4866,6 +4866,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           recovered: oldest.recoveredMobileBatchHold,
           journalRecovery: journalRecovery,
           provenance: _uploadProvenance(batchWals),
+          returned: batchWals.where((wal) => wal.recoveredOrphan).length,
         );
         clearEndTagForUncommittedPrefix(batchWals.first, _wals);
         final uploadAbort = Completer<void>();
@@ -5322,6 +5323,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         recovered: walToSync.recoveredMobileBatchHold,
         journalRecovery: mobileBatch ? _journalRecoveryForUpload([walToSync]) : null,
         provenance: _uploadProvenance([walToSync]),
+        returned: walToSync.recoveredOrphan ? 1 : 0,
       );
       clearEndTagForUncommittedPrefix(walToSync, _wals);
       final result = await _uploadGate.upload(
