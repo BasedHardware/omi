@@ -13,6 +13,8 @@ defaults to empty, so nothing changes until an owner is listed. The rules per pa
 - An open session or socket stops as well, within a minute or so of the listing.
 - Uploads get the existing capacity pause. A 503 would start a per-file wait that some released builds end for good
   after three days.
+- Limit: a paused phone still tries about once a day and after each start of the app. The server throws that sound
+  away. Only the phone itself could hold it back.
 - Limit: the apps have no message for this state. They show a paused upload or "Transcribing…".
 - Limit: a piece already in the Go queue keeps its staged copy for 14 days after its upload.
 

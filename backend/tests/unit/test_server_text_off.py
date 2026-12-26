@@ -255,7 +255,7 @@ def test_an_upload_stays_on_the_phone(admission, listing, tmp_path):
     assert answer.status_code == 429, answer.text
     # The headers of the ordinary capacity pause: released apps keep the file and try again after it.
     assert answer.headers['X-Omi-Rate-Limit-Reason'] == 'backfill_capacity'
-    assert answer.headers['Retry-After'] == '3600'
+    assert answer.headers['Retry-After'] == '86400'
     assert answer.json()['code'] == 'backfill_capacity' and not staged
 
 

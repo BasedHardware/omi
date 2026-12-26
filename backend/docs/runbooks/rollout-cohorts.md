@@ -140,7 +140,7 @@ operator's explicit approval each time.
 4. Wait two minutes: a process refreshes the list once a minute, and a request that already left still returns its
    text. An open realtime voice session on a computer ends by itself. Then read back that the owner's newest text and newest request to a company are older than the listing.
 5. To undo, run the same command with `--remove`. Waiting queue pieces are then recognised within two hours, live
-   sessions within a minute, and phones upload again after their pause, so run it only once the owner has agreed to
+   sessions within a minute, and phones upload again within a day or once the app is reopened, so run it only once the owner has agreed to
    that. Held live sound follows the normal held-audio rules. A piece whose recovery was running when the owner was
    listed can end as `failed_held`: its sound is kept, and it needs a new recovery.
 

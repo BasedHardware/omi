@@ -1011,8 +1011,9 @@ async def sync_local_files_v2(
         return JSONResponse(
             status_code=429,
             headers={
+                # Each new try sends sound that is thrown away here: a day is the longest pause the apps keep.
                 # A list this process could not read yet stops everyone, so it is asked again soon.
-                'Retry-After': '3600' if stopped is DispatchReason.SERVER_TEXT_OFF else '60',
+                'Retry-After': '86400' if stopped is DispatchReason.SERVER_TEXT_OFF else '60',
                 'X-Omi-Rate-Limit-Reason': 'backfill_capacity',
             },
             content={
