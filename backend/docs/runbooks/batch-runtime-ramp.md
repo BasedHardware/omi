@@ -250,8 +250,8 @@ What you need, in a folder that only you can read:
 - **The `--leave-out` file**: one account id, or its SHA-256, a line, for everybody whose audio may not be kept. It is
   the union of four sources: the list of deletion requests that whoever answers privacy requests keeps, the marks of
   Support in `deletion_requests`, the accounts that were erased, and the active `legal_holds` in Firestore. The script
-  reads the marks and the holds itself too. The operator builds it anew before every list. Ask how
-  many requests could not be matched to an account: no file can leave those people out.
+  reads the marks and the holds itself too. The operator builds it anew before every list. Ask for the number of
+  requests that are not matched to an account, and give it to whoever approves the list.
 - **Its checksum**: `shasum -a 256 FILE` prints it. A rebuilt file has a new one: use that in the next `mark` and
   `undo`. `--leave-out-recordings` works the same way.
 - **The copies bucket**: `based-hardware-go-staging-audio-hold`.
@@ -320,13 +320,19 @@ is their queue and their daily budget. `workerd` must already run a version with
 3. The same with `--apply --limit 10`, then `check`: `waiting` is 10. Then with the dry run's `to_mark` as the limit. A
    recording that has no published text yet is not listed; publishing it makes it owe its save by itself. One whose
    newest part is not published yet is saved up to there, and publishing the rest owes the next save.
-4. The setting goes from `off` to `pull`, never to `on`, while these marks are open. Right before `pull`, and after
-   every change of the `--leave-out` file: `undo --leave-out FILE --leave-out-sha256 SHA256`, first without `--apply`. Its `names` must not be fewer than the last time. It takes back
-   the marks of those who must be left out by now, and of recordings with a file that is due for erasure or erased since
-   (`erasing`): switching storage on again does not bring those back. The save itself refuses deleted conversations and
-   accounts and storage that is off, and gets no audio of a file that is due for erasure. It knows no legal hold, no
-   deletion request that has not started and no such file.
+4. The setting goes from `off` to `pull`, never to `on`, while these marks are open. **Run
+   `undo --leave-out FILE --leave-out-sha256 SHA256` right before `pull`, and again after every change of that file, also
+   while the saver runs.** First without `--apply`: its `names` must not be fewer than the last time. Then with `--apply`,
+   and again until `undone` and `taken` are 0. This is the step that applies legal holds, deletion requests and the file
+   to marks that are already set. It also takes back recordings with a file that is due for erasure or erased since
+   (`erasing`): switching storage on again does not bring those back. The save checks deleted conversations and accounts,
+   storage that is off and files that are due for erasure by itself.
 5. If the start moves to a later time, take everything back and mark again with the new time.
+   **After an outage** in which no save finished for an hour or more, do the same. Every claim counts as a try, so after
+   about two hours the marks that staging deletes first have used up their 8 and wait like unmarked ones. `check` shows
+   them as `returned`. Set `off` until saves work again, then `undo --apply` as in step 6, then the same `mark --first`
+   command: every mark gets its place and its 8 tries back. If the list is older than a day by then, make a new one
+   first. Run `undo --leave-out` as in step 4, then set `pull`.
 6. To take everything back: `undo --apply`, and again until `undone` and `taken` are 0. `taken` are marks whose save may
    be running. A save that does not finish gives its mark back after 15 minutes, close to its old place: every try costs
    it under three hours of erase time. After 8 tries in a row that settle nothing it waits like an unmarked one.
