@@ -139,8 +139,11 @@ type PaidRelease struct {
 	// counted only for a release under the edge's allowance decision. Unsealed more, of
 	// older audio, stay closed: a conversation stores them without proof of its words.
 	// Unproven more, of older audio, stay closed because their time is a guess, a receipt
-	// is missing or a deletion has no time; their copy may be gone. Only a dry run counts them.
-	Reopened, OverLimit, Gone, SentAgain, NotConsidered, Unsealed, Unproven int64
+	// is missing or a deletion may be theirs; their copy may be gone. AfterDeletion of them stay
+	// closed because of a deletion. Only a dry run counts them.
+	Reopened, OverLimit, Gone, SentAgain, NotConsidered, Unsealed, Unproven, AfterDeletion int64
+	// StorageOff is an owner whose storage setting is off, the reason why nothing was released.
+	StorageOff bool
 	// Recorded more were set aside: the owner's conversations already have
 	// RecordedSeconds of them. LeftSeconds of them were in no conversation.
 	Recorded                     int64
@@ -180,7 +183,7 @@ func (s *Store) releasePaid(ctx context.Context, uid, key string, claim *session
 			return err
 		}
 		if plan.StorageOff {
-			out.State = "none"
+			out = PaidRelease{State: "none", StorageOff: true}
 			return nil
 		}
 		if bindClaim(&plan, claim); plan.Claim != nil {

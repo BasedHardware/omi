@@ -107,7 +107,8 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
 			"chunks", release.Chunks, "seconds", release.Seconds, "reopened", release.Reopened, "over_limit", release.OverLimit,
 			"gone", release.Gone, "sent_again", release.SentAgain, "not_considered", release.NotConsidered,
-			"unsealed", release.Unsealed, "unproven", release.Unproven, "older", request.Older,
+			"unsealed", release.Unsealed, "unproven", release.Unproven, "after_deletion", release.AfterDeletion,
+			"storage_off", release.StorageOff, "older", request.Older,
 			"already_recorded", release.Recorded, "already_recorded_seconds", release.RecordedSeconds,
 			"left_seconds", release.LeftSeconds, "dry_run", request.DryRun)
 		answer := map[string]any{
@@ -116,7 +117,7 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 			"unsealed": release.Unsealed, "not_considered": release.NotConsidered,
 		}
 		if request.Older && request.DryRun { // the only call that counts them
-			answer["unproven"] = release.Unproven
+			answer["unproven"], answer["after_deletion"] = release.Unproven, release.AfterDeletion
 		}
 		writeBatchCompute(w, http.StatusOK, answer)
 	}

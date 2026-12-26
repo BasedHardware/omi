@@ -4,7 +4,7 @@
 | --- | --- |
 | Newer Firestore revisions win over late notices of the same generation | `TestLatestNoticeWins` |
 | The backstop visits owners with unpublished work or deferred staging cleanup, including a paid chunk fenced by a legacy notice on a published session | `TestRefreshSelectsOnlyInflightOwners` |
-| An owner whose settled chunks keep staged audio is read once every four hours until that audio is 62 days old, longer than our longest hold, so a lost refusal still erases it | `TestRefreshFindsLostRefusalForRetainedAudio` |
+| An owner whose settled chunks keep staged audio is read once every four hours until that audio is 82 days old, so a lost refusal still erases it, also under a 60-day hold placed on day 21. A hold without an end can outlast that | `TestRefreshFindsLostRefusalForRetainedAudio` |
 | A conversation purge keeps retryable SQL references until storage is gone, preserves other owners, and fences replayed captures | `TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay` |
 | A refused upload is told to retry only while a purge is not fenced yet, or while the authority shows no lasting refusal of its owner. Any lasting reason stays final and wins. Which uploads are refused does not change | `TestUploadRefusalSaysWhetherItCanLift`, `TestOwnerRefusalLiftsOnlyWithoutALastingReason` and `TestPendingUploadGetsItsAnswerOnceThePurgeIsFenced` in workerd |
 | Closing a conversation answers no while it has audio waiting or words published by nobody for under a week. Afterwards new audio starts another session, and a purge refuses only the closed range | `TestCloseWaitsForUnfinishedSpeechThenPurgesOnlyItsRange` and `TestConversationCloseAnswersWhetherSpeechWaits` in workerd |

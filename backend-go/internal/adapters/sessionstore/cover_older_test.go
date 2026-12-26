@@ -1,7 +1,10 @@
 package sessionstore
 
 import (
+	"crypto/sha256"
 	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const oldCopies = `UPDATE session_chunks SET object_generation=(extract(epoch FROM clock_timestamp()-interval '40 days')*1000000)::bigint`
@@ -122,7 +125,7 @@ func TestUnfinishedWorkDoesNotOpenAnOldCopyWithoutReceipts(t *testing.T) {
 			f.exec(`INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',3);` + goReceipt(4, true))
 			f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,kind,state,capture_start_s,capture_end_s,metadata)
 				SELECT uid,'working',session_id,'external_upload','pending',5000,5040,metadata||'{"engine_epoch":3}' FROM session_chunks`)
-			if got := f.release("without", fullCover, true); got.Reopened == 0 != old || got.Unproven == 1 != old {
+			if got := f.release("without", fullCover, true); got.Reopened == 0 != old || got.Unproven == 1 != old || got.AfterDeletion != 0 {
 				t.Fatalf("without receipts, dry run = %+v", got)
 			}
 			if got := f.release("without", fullCover, false); got.Reopened == 0 != old || got.Unproven != 0 {
@@ -161,7 +164,7 @@ func TestOlderAudioStaysClosedAfterADeletionOfUnknownTime(t *testing.T) {
 			f.exec(`UPDATE session_chunks SET metadata=metadata||jsonb_build_object('client_device_id',$1::text)`, tc.device)
 			reopenCases["an epoch Go continued"](f)
 			f.exec(deleted, tc.conversation, tc.at)
-			if got := f.release("one", fullCover, true); got.Reopened == 1 != tc.open || got.Unproven == 0 != tc.open {
+			if got := f.release("one", fullCover, true); got.Reopened == 1 != tc.open || got.Unproven == 0 != tc.open || got.AfterDeletion != got.Unproven {
 				t.Fatalf("release = %+v", got)
 			}
 		})
@@ -189,7 +192,7 @@ func TestOlderAudioOfADeletedIPhoneRecordingStaysClosed(t *testing.T) {
 				f.expire("owner")
 				reopen(f)
 				f.exec(`INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at) VALUES ('owner','c',now(),now())`)
-				if got := f.release("dry", fullCover, true); got.Chunks != 0 || got.Unproven != 1 {
+				if got := f.release("dry", fullCover, true); got.Chunks != 0 || got.Unproven != 1 || got.AfterDeletion != 1 {
 					t.Fatalf("dry run = %+v", got)
 				}
 				if got := f.release("one", fullCover, false); got != (PaidRelease{State: "none"}) {
@@ -200,5 +203,29 @@ func TestOlderAudioOfADeletedIPhoneRecordingStaysClosed(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Only a deleted recording that Go made has its whole time, so only that one leaves other audio open.
+func TestADeletedRecordingOfGoClosesItsOwnTimeOnly(t *testing.T) {
+	made := session.Key("owner", 900, sha256.Sum256([]byte("clip"))).SessionID()
+	for id, open := range map[string]bool{made: true, session.SuccessorID(made): true, "live": false, "bssx0123": false} {
+		t.Run(id, func(t *testing.T) {
+			f := newCoverFixture(t)
+			admitRecording(t, f.Store, "owner", 1000, 40)
+			admitRecording(t, f.Store, "owner", 4000, 40)
+			f.expireThrough("owner", 4000)
+			reopenCases["an old copy under a hold"](f)
+			f.exec(`INSERT INTO session_privacy_purges(uid,conversation_id,capture_start_s,capture_end_s,fenced_at,finished_at) VALUES ('owner',$1,900,940,now(),now())`, id)
+			if got := f.release("dry", fullCover, true); got.AfterDeletion != got.Unproven || got.Unproven == 0 != open {
+				t.Fatalf("dry run = %+v", got)
+			}
+			if got := f.release("one", fullCover, false); got.Reopened == 1 != open {
+				t.Fatalf("release = %+v", got)
+			}
+			if near := f.one(`SELECT count(*) FROM session_chunks WHERE capture_start_s=1000 AND state='failed'`); near != 1 {
+				t.Fatal("audio within the deleted time came back")
+			}
+		})
 	}
 }

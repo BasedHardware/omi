@@ -150,7 +150,7 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 				t.Fatalf("not asked for = %d %s", code, got)
 			}
 			body = `{"key":"cover-release:a","older":true,"dry_run":true}`
-			if code, got := release(); code != http.StatusOK || !strings.Contains(got, `"reopened":1`) || !strings.Contains(got, `"unproven":0`) {
+			if code, got := release(); code != http.StatusOK || !strings.Contains(got, `"reopened":1`) || !strings.Contains(got, `"unproven":0`) || !strings.Contains(got, `"after_deletion":0`) {
 				t.Fatalf("dry run = %d %s", code, got)
 			}
 			body = `{"key":"cover-release:a","older":true}`
@@ -279,4 +279,64 @@ func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
 	if got := release(sessionPaidRelease); got["state"] != "processing" || got["chunks"] != 1.0 || got["reopened"] != 0.0 {
 		t.Fatalf("covered = %v", got)
 	}
+}
+
+// Go joined one file to a live recording, so the deletion of that recording has a time, but only that
+// file's. Another file of the recording, an hour later and without its name, stays closed too.
+func TestOlderAudioOfADeletedRecordingThatGoJoinedStaysClosed(t *testing.T) {
+	k := newKeptAudio(t, true)
+	db := docstoretest.Open(t)
+	if _, err := db.Raw.Collection("users").Doc("owner").Set(t.Context(), map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	k.gpu.store.Plans = &sessionstore.PlanReader{Docs: db.Store, Clock: clock.System{}}
+	k.gpu.store.Copies = k.gpu.objects
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := k.pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("UPDATE session_chunks SET allowance_deadline=now()-interval '1 hour'")
+	if leases, err := k.gpu.store.Claim(t.Context(), session.GPU, 1, 7200, time.Minute); err != nil || len(leases) != 0 {
+		t.Fatalf("expired hold was claimed: %+v %v", leases, err)
+	}
+	start := float64(handoverKeyStart) - 3600
+	k.tenant(func(a queue.Admitting) error {
+		_, _, err := k.gpu.store.Admit(t.Context(), a, session.Chunk{UID: "owner", Key: session.Key("owner", start, sha256.Sum256([]byte("gap"))),
+			CaptureStart: start, CaptureEnd: start + 40, State: session.Pending, Route: session.GPU,
+			Object: session.ObjectRef{URI: "gs://fixture/gap", Generation: 1}, Metadata: json.RawMessage(`{"engine_epoch":1,"conversation_id":"live"}`)})
+		return err
+	})
+	exec(`UPDATE session_chunks SET state='complete',settled_at=now(),allowance_deadline=NULL WHERE capture_start_s=$1`, start)
+	exec(`UPDATE sessions SET conversation_id='live',flushed=1,revision=1,dirty_since=NULL WHERE target_conversation_id='live'`)
+	exec(`INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',1)`)
+	exec(`INSERT INTO session_external_receipts(uid,content_id,epoch,handle,committed,keys) VALUES ('owner',repeat('a',64),2,'handle',true,ARRAY['key'])`)
+	older := func(key string, dryRun bool) sessionstore.PaidRelease {
+		t.Helper()
+		got, err := k.gpu.store.ReleaseOlder(t.Context(), "owner", key, &session.AllowanceClaim{Funded: true}, dryRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := older("before", true); got.Reopened != 1 {
+		t.Fatalf("before the deletion = %+v", got)
+	}
+	if err := k.privacy.EnqueueConversation(t.Context(), "owner", "live"); err != nil {
+		t.Fatal(err)
+	}
+	k.purge()
+	var partial bool
+	if err := k.pool.QueryRow(t.Context(), `SELECT capture_start_s=$1 AND capture_end_s=$1+40 AND finished_at IS NOT NULL
+		FROM session_privacy_purges WHERE uid='owner' AND conversation_id='live'`, start).Scan(&partial); err != nil || !partial {
+		t.Fatalf("the deletion does not have the joined file's time: %v", err)
+	}
+	if got := older("dry", true); got.Chunks != 0 || got.AfterDeletion != 1 {
+		t.Fatalf("dry run = %+v", got)
+	}
+	if got := older("one", false); got != (sessionstore.PaidRelease{State: "none"}) {
+		t.Fatalf("release = %+v", got)
+	}
+	k.want(session.Failed, session.GPU)
 }

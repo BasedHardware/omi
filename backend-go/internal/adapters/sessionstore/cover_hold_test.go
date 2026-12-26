@@ -28,8 +28,10 @@ func TestAReleaseReadsTheStorageSettingItself(t *testing.T) {
 			for _, setting := range []any{false, "unreadable"} {
 				storage(setting)
 				for _, f.automatic = range []bool{false, true} {
-					if got := f.release("off", session.AllowanceClaim{Seconds: 500}, false); got != (PaidRelease{State: "none"}) {
-						t.Fatalf("storage %v, automatic %t = %+v", setting, f.automatic, got)
+					for _, dryRun := range []bool{true, false} {
+						if got := f.release("off", session.AllowanceClaim{Seconds: 500}, dryRun); got != (PaidRelease{State: "none", StorageOff: true}) {
+							t.Fatalf("storage %v, automatic %t, dry run %t = %+v", setting, f.automatic, dryRun, got)
+						}
 					}
 				}
 			}
@@ -45,6 +47,23 @@ func TestAReleaseReadsTheStorageSettingItself(t *testing.T) {
 	}
 }
 
+// Without a signed decision workerd reads the plan itself. The storage setting counts there too.
+func TestAPaidReleaseWithoutADecisionReadsTheStorageSetting(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	const held = `SELECT count(*) FROM session_chunks WHERE state='pending' AND allowance_deadline IS NOT NULL`
+	for _, on := range []bool{false, true} {
+		if _, err := f.docs.Raw.Doc("users/owner").Set(t.Context(), map[string]any{"private_cloud_sync_enabled": on,
+			"subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC).Unix()}}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.ReleasePaid(t.Context(), "owner", "payment", nil, false)
+		if err != nil || got.StorageOff == on || got.Chunks == 1 != on || f.one(held) == 0 != on {
+			t.Fatalf("storage on %t = %+v %v", on, got, err)
+		}
+	}
+}
+
 // A copy that was gone gave its minutes back. Once it is readable again, the next release
 // reserves them anew, and settling gives back what that one did not use.
 func TestAudioReleasedAgainAfterItsCopyWasGoneIsSettledAgain(t *testing.T) {
@@ -53,16 +72,7 @@ func TestAudioReleasedAgainAfterItsCopyWasGoneIsSettledAgain(t *testing.T) {
 	f.expire("owner")
 	limited := session.AllowanceClaim{Seconds: 100}
 	f.release("one", limited, false)
-	leases, err := f.Claim(t.Context(), session.GPU, 1, 120, time.Minute)
-	if err != nil || len(leases) != 1 {
-		t.Fatal(leases, err)
-	}
-	if err := f.queue.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
-		_, err := f.CloseCopyGone(t.Context(), sc.Admitting(), leases[0])
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	f.closeCopyGone()
 	if reserved := f.one(monthlyReserved); reserved != 0 {
 		t.Fatalf("reserved for a copy that is gone = %v", reserved)
 	}
@@ -74,6 +84,42 @@ func TestAudioReleasedAgainAfterItsCopyWasGoneIsSettledAgain(t *testing.T) {
 	}
 	if speech, reserved := f.one(ownerSpeechTotal), f.one(monthlyReserved); speech != 7 || reserved != 7 {
 		t.Fatalf("speech %v, reserved %v", speech, reserved)
+	}
+}
+
+// Minutes that were given back once are not given back again when a release without a limit takes the audio.
+func TestAnUnlimitedReleaseGivesNoMinutesBackTwice(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.expire("owner")
+	limited := session.AllowanceClaim{Seconds: 500}
+	f.release("one", limited, false)
+	f.closeCopyGone()
+	f.exec(`UPDATE session_audio_reservations SET seconds=100 WHERE request_key='monthly:2026-12'`) // the owner's other audio
+	if got := f.release("unlimited", fullCover, false); got.Reopened != 1 {
+		t.Fatalf("unlimited = %+v", got)
+	}
+	if n := f.transcribe(7); n != 1 {
+		t.Fatalf("transcribed %d", n)
+	}
+	f.release("settle", limited, false)
+	if reserved := f.one(monthlyReserved); reserved != 100 {
+		t.Fatalf("the other audio's 100 s became %v", reserved)
+	}
+}
+
+// closeCopyGone lets a worker claim the released chunk and find no copy.
+func (f coverFixture) closeCopyGone() {
+	f.t.Helper()
+	leases, err := f.Claim(f.t.Context(), session.GPU, 1, 120, time.Minute)
+	if err != nil || len(leases) != 1 {
+		f.t.Fatal(leases, err)
+	}
+	if err := f.queue.Tenant(f.t.Context(), "owner", func(sc *queue.Scope) error {
+		_, err := f.CloseCopyGone(f.t.Context(), sc.Admitting(), leases[0])
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
 	}
 }
 

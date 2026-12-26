@@ -31,12 +31,14 @@ const erasedTime = `EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.u
  AND (p.fenced_at IS NULL AND (p.capture_start_s IS NULL OR p.capture_end_s IS NULL)
   OR p.capture_start_s<=c.capture_end_s+120 AND p.capture_end_s>=c.capture_start_s-120))`
 
-// erasedSince says a recording that Go did not make was deleted after a chunk was recorded. Its
-// deletion stores no time, and the chunk may be its file. That goes for an iPhone's too: once the
-// recording's row is gone, there is nothing left to compare the chunk with. The fence of a single
-// deleted chunk is no recording.
+// erasedSince says a recording that Go did not make was deleted after a chunk was recorded, and the
+// chunk may be its file. Its deletion stores no time, or that of the files Go joined to it. Only a
+// recording Go made, named as session.SessionID and SuccessorID do, has its whole time (erasedTime).
+// That goes for an iPhone's too: once the recording's row is gone, there is nothing left to compare
+// the chunk with. The fence of a single deleted chunk is no recording.
 const erasedSince = `EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id<>''
- AND p.conversation_id NOT LIKE 'chunk/%' AND p.capture_start_s IS NULL AND p.enqueued_at>=to_timestamp(c.capture_start_s))`
+ AND p.conversation_id NOT LIKE 'chunk/%' AND (p.capture_start_s IS NULL OR p.conversation_id NOT LIKE 'bss\_%')
+ AND p.enqueued_at>=to_timestamp(c.capture_start_s))`
 
 // sealFrom is one owner's sealed epochs, and whether Go still has work of them. It
 // is read once for a query: the same for every chunk, it walks the owner's chunks.
@@ -216,7 +218,7 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 	if dryRun && errors.Is(err, errDryRun) {
 		err = nil
 		if older {
-			err = s.pool.QueryRow(ctx, unprovenSQL, uid).Scan(&out.Unproven)
+			err = s.pool.QueryRow(ctx, unprovenSQL, uid).Scan(&out.Unproven, &out.AfterDeletion)
 		}
 	}
 	return out, err

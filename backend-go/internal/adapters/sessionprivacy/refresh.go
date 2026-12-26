@@ -20,8 +20,9 @@ const privacyCollection = "batch_pipeline_privacy"
 const refreshSlices = 24
 
 // The bucket's age rule removes staged audio after at most 21 days, whatever object_uri
-// still says, but skips a copy under our temporary hold, which lasts up to 60 days. A copy
-// replaced by a later upload is younger than received_at, and its generation is its
+// still says, but skips a copy under our temporary hold. A hold of 60 days that is placed on the
+// last of them ends on day 81. One without an end can outlast this window: a release reads the
+// setting itself (sessionstore's releasePaid). A copy replaced by a later upload is younger than received_at, and its generation is its
 // creation time in microseconds. A scheduled purge needs no further notice. LATERAL keeps
 // the owner's own key range as the only way into session_chunks.
 const refreshOwnersSQL = `
@@ -35,7 +36,7 @@ const refreshOwnersSQL = `
 		SELECT q.uid COLLATE "C" FROM queue_tenants q CROSS JOIN LATERAL (
 			SELECT FROM session_chunks c WHERE c.uid=q.uid COLLATE "C" AND c.object_uri IS NOT NULL
 			  AND c.staging_purge_at IS NULL AND GREATEST(c.received_at,to_timestamp(c.object_generation/1000000.0))
-			    >clock_timestamp()-interval '62 days' LIMIT 1) retained
+			    >clock_timestamp()-interval '82 days' LIMIT 1) retained
 		WHERE mod(hashtext(q.uid)::bigint+2147483648, 24)=$1`
 
 // Refresh reads one projection per owner with active work or deferred staging cleanup,

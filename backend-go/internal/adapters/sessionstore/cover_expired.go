@@ -66,9 +66,9 @@ const expiredSQL = `WITH ` + ownerSeal + `, stored AS MATERIALIZED (
 const oldBehindSQL = `SELECT greatest(count(*)-$2,0)` + oldExpired
 
 // unprovenSQL counts the older chunks that no call opens because nothing shows that they are
-// nowhere else. Nobody asks the bucket for them, so the copy of an old one may be gone. It walks
+// nowhere else, and how many of them a deletion keeps closed. Nobody asks the bucket for them, so the copy of an old one may be gone. It walks
 // the owner's chunks once more, so only a dry run pays for it.
-const unprovenSQL = `WITH ` + ownerSeal + ` SELECT count(*)` + ownerChunks + expiredHold + ` AND NOT ` + copyGone + `
+const unprovenSQL = `WITH ` + ownerSeal + ` SELECT count(*),count(*) FILTER (WHERE ` + erasedSince + `)` + ownerChunks + expiredHold + ` AND NOT ` + copyGone + `
  AND ` + sameOwnerPrivacy + ` AND NOT ` + erasedTime + ` AND ` + olderAudio + ` AND ` + unproven + ` AND ` + openable
 
 // transcribedSQL lists the time the owner's other audio covers for each source and
