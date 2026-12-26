@@ -941,7 +941,7 @@ def upsert_app_payment_link(
             'payment_link': app.payment_link,
         }
     )
-    if app_data.get('payment_link_id') and (app.private or not app.approved):
+    if app.payment_link_id and (app.private or not app.approved):
         look_again(app_id)
     return app
 

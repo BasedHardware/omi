@@ -50,6 +50,8 @@ def _open(now: datetime, due: datetime) -> dict[str, Any]:
         'changes': {},
         'checked': [],
         'deferred': [],
+        'pending': [],
+        'stop_before': None,
     }
 
 
@@ -71,7 +73,11 @@ def order_unpublished(app_id: str, app: Mapping[str, Any], *, firestore_client: 
         return
     ref = stop_ref(app_id, firestore_client=firestore_client)
     current = ref.get().to_dict() or {}
-    if current.get('next_try_at') and not current.get('reoffered_at') and current.get('reason') != UNPUBLISHED:
+    if (
+        current.get('next_try_at')
+        and current.get('reason') != UNPUBLISHED
+        and (not current.get('reoffered_at') or current.get('pending') or current.get('stop_before'))
+    ):
         return  # a rejection still being carried out is not put off by a week
     ref.set(new_order(app, UNPUBLISHED))
 
@@ -82,10 +88,18 @@ def order_deleted(app_id: str, app: Mapping[str, Any], *, firestore_client: Any 
         stop_ref(app_id, firestore_client=firestore_client).set(new_order(app, DELETED))
 
 
-def offered_again() -> dict[str, Any]:
+def offered_again(current: Mapping[str, Any]) -> dict[str, Any]:
     """The fields that open an order again once its app is back. A pass still running for the stop loses its say."""
     now = datetime.now(timezone.utc)
-    return {'reoffered_at': now, **_open(now, now + SETTLE)}
+    fields = _open(now, now + SETTLE)
+    if current.get('next_try_at'):
+        # Reopening checkout does not release purchases from an unfinished stop.
+        for key in ('pending', 'checked', 'deferred', 'changes'):
+            if key in current:
+                fields[key] = current[key]
+        if current.get('reason') != UNPUBLISHED or current.get('pending') or current.get('first_done_at'):
+            fields['stop_before'] = current.get('stop_before') or now
+    return {'reoffered_at': now, **fields}
 
 
 def follow_review_decision(tx: Any, client: Any, app_id: str, app: Mapping[str, Any], approved: bool) -> None:
@@ -96,8 +110,10 @@ def follow_review_decision(tx: Any, client: Any, app_id: str, app: Mapping[str, 
     if not approved:
         if app.get('status') != 'rejected':
             tx.set(ref, new_order(app, REJECTED))
-    elif not app.get('private') and ref.get(transaction=tx).exists:
-        tx.update(ref, offered_again())
+    elif not app.get('private'):
+        snapshot = ref.get(transaction=tx)
+        if snapshot.exists:
+            tx.update(ref, offered_again(snapshot.to_dict() or {}))
 
 
 def order_offered_again(app_id: str, app: Optional[Mapping[str, Any]], *, firestore_client: Any = None) -> None:
@@ -105,8 +121,19 @@ def order_offered_again(app_id: str, app: Optional[Mapping[str, Any]], *, firest
     if not app or not app.get('approved') or app.get('private') or not sold_subscriptions(app):
         return
     ref = stop_ref(app_id, firestore_client=firestore_client)
-    if ref.get().exists:
-        ref.update(offered_again())
+    client = firestore_client or get_firestore_client()
+    while True:
+        snapshot = ref.get()
+        if not snapshot.exists:
+            return
+        try:
+            ref.update(
+                offered_again(snapshot.to_dict() or {}),
+                option=client.write_option(last_update_time=snapshot.update_time),
+            )
+            return
+        except FailedPrecondition:
+            continue
 
 
 def look_again(app_id: str, *, firestore_client: Any = None) -> None:
@@ -124,7 +151,7 @@ def look_again(app_id: str, *, firestore_client: Any = None) -> None:
         if not order.get('next_try_at'):
             fields.update(_open(now, now))
         elif order.get('first_done_at'):
-            fields['next_try_at'] = now + SETTLE
+            fields.update(first_done_at=None, next_try_at=now + SETTLE)
         try:
             ref.update(fields, option=client.write_option(last_update_time=snapshot.update_time))
             return

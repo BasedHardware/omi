@@ -85,8 +85,12 @@ class Query:
         return Ref(self.store, self.name, doc_id)
 
     def where(self, filter):
-        assert filter.op_string == '<='
-        self.filters.append((filter.field_path, filter.value))
+        assert filter.op_string in ('<=', 'array_contains')
+        self.filters.append((filter.field_path, filter.op_string, filter.value))
+        return self
+
+    def select(self, fields):
+        assert fields == []
         return self
 
     def order_by(self, field):
@@ -99,9 +103,15 @@ class Query:
 
     def stream(self):
         rows = [Ref(self.store, *key).get() for key in list(self.store.docs) if key[0] == self.name]
-        for field, value in self.filters:
+        for field, op, value in self.filters:
+            if op == 'array_contains':
+                root, app_id = field.split('.', 1)
+                rows = [r for r in rows if value in r.to_dict().get(root, {}).get(app_id, [])]
+                continue
             rows = [r for r in rows if r.to_dict().get(field) is not None and r.to_dict()[field] <= value]
-        return iter(sorted((r for r in rows), key=lambda r: r.to_dict()[self.order])[: self.most])
+        if self.order:
+            rows.sort(key=lambda r: r.to_dict()[self.order])
+        return iter(rows[: self.most])
 
 
 class Writer:
@@ -182,6 +192,7 @@ class FakeStripe:
         labels = {'app_id': app_id, 'uid': uid}
         self.subs[sub_id] = {
             'id': sub_id,
+            'created': 1700000000,
             'status': status,
             'customer': 'customer_' + sub_id,
             'metadata': {k: v for k, v in labels.items() if v},
@@ -318,7 +329,16 @@ def world(monkeypatch):
     for module in (apps_db, stops, app_subscriptions, apps_utils):
         monkeypatch.setattr(module, 'get_app_by_id_db', lambda app_id: store.docs.get(('plugins_data', app_id)))
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_x')
-    for name in ('search', 'list', 'retrieve', 'modify', 'cancel'):
+
+    def modify(sid, **params):
+        # Portal actions in these tests go directly to the fake. Every application
+        # write through the SDK must leave a scheduled stop in force.
+        assert params.get('cancel_at_period_end', True) is True
+        assert params.get('cancel_at', 1)
+        return fake.modify(sid, **params)
+
+    monkeypatch.setattr(stripe.Subscription, 'modify', modify)
+    for name in ('search', 'list', 'retrieve', 'cancel'):
         monkeypatch.setattr(stripe.Subscription, name, getattr(fake, name))
     for resource, listing in (
         (stripe.Invoice, fake.invoices),
