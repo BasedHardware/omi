@@ -63,7 +63,8 @@ be below 1 are parsed; every flagged shape above satisfies that, so the byte
 prefilter only skips files that cannot produce a finding.
 
 Where it runs: ``.github/checks-manifest.yaml`` runs it with ``--changed-files`` before a push and on every
-pull request, so an offender fails there and not in the merge queue (#30441). The whole tree is scanned by
+pull request, so an offender fails there and not in the merge queue (#30441). An edit to the allowlist or to
+this file can change the verdict of any test file, so the manifest also scans the whole tree for those. So does
 ``tests/unit/test_real_clock_budget_ratchet.py`` in the slow-guardrail lane, or by hand::
 
     python3 backend/scripts/check_real_clock_budget.py
@@ -277,6 +278,10 @@ def test_files() -> List[Path]:
     return [path for path in sorted(TESTS_ROOT.rglob('*.py')) if '__pycache__' not in path.parts]
 
 
+def _is_test_file(path: Path) -> bool:
+    return path.suffix == '.py' and TESTS_ROOT in path.parents and path.is_file()
+
+
 def scan_files(paths: Iterable[Path]) -> Set[str]:
     found: Set[str] = set()
     for path in paths:
@@ -318,22 +323,6 @@ def problems(found: Set[str], entries: Sequence[Tuple[str, str]]) -> List[str]:
     return result
 
 
-def paths_to_scan(changed: Iterable[str], entries: Sequence[Tuple[str, str]]) -> List[Path]:
-    """The test files whose verdict a diff can change.
-
-    An offender lives in one file, so only changed test files can add one, and only allowlisted files can make an
-    entry stale. An edit to the allowlist or to this scanner can change the verdict of any file.
-    """
-    changed = set(changed)
-    if {
-        f'backend/{path.relative_to(BACKEND_ROOT).as_posix()}' for path in (ALLOWLIST_PATH, Path(__file__).resolve())
-    } & changed:
-        return test_files()
-    relevant = {path for path in changed if path.startswith('backend/tests/') and path.endswith('.py')}
-    relevant |= {f"backend/{entry.split('::', 1)[0]}" for entry, _ in entries}
-    return [path for path in (BACKEND_ROOT.parent / name for name in sorted(relevant)) if path.is_file()]
-
-
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description='Reject tests that give production code a tiny real-clock budget.')
     parser.add_argument(
@@ -342,10 +331,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     entries = load_allowlist()
     if args.changed_files is None:
-        paths = test_files()
+        paths, in_scope = test_files(), entries
     else:
-        paths = paths_to_scan(args.changed_files.read_text(encoding='utf-8').splitlines(), entries)
-    found = problems(scan_files(paths), entries)
+        # An offender lives in one file, so a diff can only add one, or make an entry stale, in a file it changes.
+        # Read nothing else: Stage 1 runs this in a sparse checkout, where an unchanged file looks deleted.
+        changed = set(args.changed_files.read_text(encoding='utf-8').splitlines())
+        paths = [path for path in map(BACKEND_ROOT.parent.joinpath, sorted(changed)) if _is_test_file(path)]
+        in_scope = [entry for entry in entries if f"backend/{entry[0].split('::', 1)[0]}" in changed]
+    found = problems(scan_files(paths), in_scope)
     if found:
         print('A tiny real-clock budget races a loaded CI runner (#22758, #22767):', file=sys.stderr)
         for problem in found:

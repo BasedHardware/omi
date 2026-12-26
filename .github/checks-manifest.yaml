@@ -21,11 +21,16 @@ checks:
     reason: "Verify the import check against a copied endpoint and real backend tests"
   - id: real-clock-budget
     command: ["python3", "backend/scripts/check_real_clock_budget.py", "--changed-files", "{changed_files}"]
-    triggers: ["backend/tests/**/*.py", "backend/tests/unit/real_clock_budget_allowlist.txt", "backend/scripts/check_real_clock_budget.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/tests/**/*.py", "backend/scripts/check_real_clock_budget.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     local: fast
-    ci_p90_s: 1.0
-    reason: "SCA-9202: #30441 gave production code a sub-0.5 s real-clock budget and learned it only when the merge queue ejected it; scans changed and allowlisted test files. ci_p90_s is the local wall time (0.8 s) until Hygiene logs record a CI p90"
+    ci_p90_s: 0.3
+    reason: "SCA-9202: #30441 gave production code a sub-0.5 s real-clock budget and learned it only when the merge queue ejected it; scans the changed test files only. ci_p90_s is the local wall time until Hygiene logs record a CI p90"
+  - id: real-clock-budget-tree
+    command: ["python3", "backend/scripts/check_real_clock_budget.py"]
+    triggers: ["backend/tests/unit/real_clock_budget_allowlist.txt", "backend/scripts/check_real_clock_budget.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9202: an allowlist or scanner edit can change the verdict of any backend test file, so scan them all"
   - id: pr-branch-owner-guard-tests
     command: ["python3", "scripts/test_check_pr_branch_owner.py"]
     triggers: ["scripts/check_pr_branch_owner.py", "scripts/test_check_pr_branch_owner.py", "scripts/pre-push-singleflight", "scripts/install-git-hooks.sh", ".githooks/pre-push", ".github/checks-manifest.yaml"]

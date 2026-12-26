@@ -25,7 +25,6 @@ def tree(tmp_path, monkeypatch):
     monkeypatch.setattr(check, 'BACKEND_ROOT', tmp_path / 'backend')
     monkeypatch.setattr(check, 'TESTS_ROOT', tmp_path / 'backend/tests')
     monkeypatch.setattr(check, 'ALLOWLIST_PATH', allowlist)
-    monkeypatch.setattr(check, '__file__', str(tmp_path / 'backend/scripts/check_real_clock_budget.py'))
 
     def run(*changed: str) -> int:
         listing = tmp_path / 'changed.txt'
@@ -54,14 +53,16 @@ def test_an_allowlisted_file_that_was_fixed_or_deleted_leaves_a_stale_entry(tree
     assert 'stale allowlist entry' in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(
-    'edited', ['backend/tests/unit/real_clock_budget_allowlist.txt', 'backend/scripts/check_real_clock_budget.py']
-)
-def test_editing_the_allowlist_or_the_scanner_scans_every_test_file(tree, edited) -> None:
-    unit, _, run = tree
+def test_a_changed_file_run_ignores_files_outside_the_diff(tree) -> None:
+    # Stage 1 runs in a sparse checkout: allowlisted files the diff does not touch are absent there, not deleted.
+    unit, allowlist, run = tree
+    allowlist.write_text(f'{_KEY}  # TODO(someone): #22767 reason\n')
+    assert run('backend/tests/unit/test_other.py', 'backend/utils/module.py') == 0
+    assert check.main([]) == 1
+    allowlist.write_text('')
     (unit / 'test_new.py').write_text(_OFFENDER)
-    assert run('backend/tests/unit/test_other.py') == 0  # an unchanged offender belongs to the whole-tree run
-    assert run(edited) == 1
+    assert run('backend/tests/unit/test_other.py') == 0
+    assert check.main([]) == 1
 
 
 def test_allowlist_entries_are_unique_and_owned() -> None:
