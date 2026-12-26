@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import admin, { getDb } from "@/lib/firebase/admin";
+import { isPersona, staffAppRow } from "@/lib/app-rows";
 import { requireScope } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -40,7 +41,7 @@ async function fetchAppsByIds(ids: string[]) {
       .where(admin.firestore.FieldPath.documentId(), "in", chunk)
       .get();
     snap.forEach((doc) => {
-      allDocs.push({ id: doc.id, ...doc.data() });
+      allDocs.push({ id: doc.id, ...staffAppRow(doc.data()) });
     });
   }
   return allDocs;
@@ -83,15 +84,11 @@ export async function PATCH(request: NextRequest) {
 
     // The backend manages persona descriptions. Omit even unchanged values here because
     // the owner's source choice can change between the read and the write.
-    let isPersona = false;
+    let persona = false;
     if (description !== undefined) {
       const app = (await appRef.get()).data();
-      isPersona = !!(
-        app?.capabilities?.includes("persona") ||
-        app?.persona_prompt ||
-        app?.private_sources
-      );
-      if (isPersona && description !== app?.description) {
+      persona = isPersona(app);
+      if (persona && description !== app?.description) {
         return authResult.json(
           { error: "A persona's description can't be edited here" },
           { status: 409 }
@@ -101,7 +98,7 @@ export async function PATCH(request: NextRequest) {
 
     const updateData: any = {};
     if (name !== undefined) updateData.name = name;
-    if (description !== undefined && !isPersona)
+    if (description !== undefined && !persona)
       updateData.description = description;
     if (memory_prompt !== undefined) updateData.memory_prompt = memory_prompt;
 

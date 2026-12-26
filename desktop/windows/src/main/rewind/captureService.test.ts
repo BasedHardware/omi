@@ -32,12 +32,14 @@ vi.mock('../usage/nativeForeground', () => ({
 }))
 vi.mock('../ocr/helperProcess', () => ({ helperProcess: { windowInfo: h.windowInfo, ocr: h.ocr } }))
 vi.mock('../ipc/db', () => ({ insertRewindFrame: h.insertRewindFrame }))
-vi.mock('./paths', () => ({ rewindFramePath: (ts: number) => `/rewind/${ts}.jpg` }))
+vi.mock('./paths', () => ({
+  rewindFramePath: (uid: string, ts: number) => `/rewind/${uid}/${ts}.jpg`
+}))
 vi.mock('./ocrPersist', () => ({ persistFrameOcr: h.persistFrameOcr }))
 vi.mock('./ocrService', () => ({ signalRewindOcrPending: h.signalRewindOcrPending }))
 vi.mock('./captureSignal', () => ({ markRewindCaptured: vi.fn() }))
 vi.mock('./rewindSettings', () => ({
-  getPersistedRewindSettings: vi.fn(),
+  getPersistedRewindSettings: () => ({ captureEnabled: true, excludedApps: [] }),
   persistRewindSettings: vi.fn()
 }))
 
@@ -75,6 +77,7 @@ describe('Rewind capture and the signed-in account', () => {
     expect(await ingestRewindFrame(frame, getRewindAccountEpoch())).toEqual({ captured: true })
     await flush()
     expect(h.persistFrameOcr).toHaveBeenCalledTimes(1)
+    expect(h.writeFileSync).toHaveBeenCalledWith(expect.stringMatching(/^\/rewind\/a\//), frame)
   })
 
   it('drops a frame whose account changed before it was written', async () => {

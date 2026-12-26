@@ -101,7 +101,7 @@ func requiresPlan(chunks []session.Chunk) bool {
 
 func validateUpload(a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) (session.Kind, error) {
 	kind, known := details.Kind.Normalize()
-	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
+	if handle == "" || len(chunks) == 0 && len(details.Covered) == 0 || len(chunks) > 128 || details.Files < 1 ||
 		(details.Lane != "fresh" && details.Lane != "backfill") || !known {
 		return "", session.ErrStoreEnvelope
 	}
@@ -160,6 +160,9 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		s.ObserveCompleted("silent", out.silent)
 	}
 	s.observeAdmissions(out, err)
+	if err == nil && out.inserted && plan != nil && plan.metered() {
+		s.releaseSettled(ctx, a, plan.claimPeriod())
+	}
 	return out.chunks, out.inserted && err == nil, err
 }
 
@@ -225,7 +228,7 @@ type admittedUpload struct {
 
 func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
-	if err := s.lockAdmission(ctx, tx, uid); err != nil {
+	if err := s.lockUpload(ctx, tx, uid); err != nil {
 		return out, err
 	}
 	var sealed bool
@@ -285,18 +288,7 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if err := attachUpload(ctx, tx, uid, handle, repeated, details); err != nil {
 		return out, err
 	}
-	return out, stampAdmission(ctx, tx, uid, pending, plan)
-}
-
-// attachUpload adds the upload to the chunks an earlier one admitted.
-func attachUpload(ctx context.Context, tx pgx.Tx, uid, handle string, keys []string, details session.UploadDetails) error {
-	if len(keys) == 0 {
-		return nil
-	}
-	_, err := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
- upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
- WHERE uid=$1 AND chunk_key=ANY($2) AND NOT upload_ids @> ARRAY[$3::text]`, uid, keys, handle, details.Files, details.Lane)
-	return err
+	return out, stampAdmission(ctx, tx, uid, details.Kind, pending, plan)
 }
 
 // applyRecordChunks applies record evidence once per session across every bound chunk.

@@ -33,7 +33,7 @@ import { cache as goalsCache } from './goalsCache'
 
 const LAST_UID_KEY = 'omi.lastSignedInUid'
 
-const wipeUserData = vi.fn(async () => {})
+const wipeUserData = vi.fn(async (_uid: string | null, _change: string) => {})
 const byokClearAll = vi.fn(async () => {})
 const byokClearCodex = vi.fn(async () => {})
 const mcpClearKey = vi.fn(async () => {})
@@ -69,9 +69,9 @@ afterEach(() => localStorage.clear())
 
 describe('teardownUserData', () => {
   it('wipes SQLite, clears caches, removes user localStorage, and clears identity prefs', async () => {
-    await teardownUserData()
+    await teardownUserData('userA', 'sign-out')
 
-    expect(wipeUserData).toHaveBeenCalledTimes(1)
+    expect(wipeUserData).toHaveBeenCalledExactlyOnceWith('userA', 'sign-out')
     // BYOK keys must be cleared so a second account can't send them (leak fix).
     expect(byokClearAll).toHaveBeenCalledTimes(1)
     expect(byokClearCodex).toHaveBeenCalledTimes(1)
@@ -97,7 +97,7 @@ describe('teardownUserData', () => {
   it('still clears caches + localStorage even if the SQLite wipe fails', async () => {
     wipeUserData.mockRejectedValueOnce(new Error('ipc down'))
 
-    expect(await teardownUserData()).toBe(false)
+    expect(await teardownUserData('userA', 'sign-out')).toBe(false)
 
     expect(h.invalidateConversationsCache).toHaveBeenCalledTimes(1)
     expect(localStorage.getItem('omi-chat-infinite-id')).toBeNull()
@@ -106,7 +106,7 @@ describe('teardownUserData', () => {
   it('still clears localStorage when the Claude sign-out fails', async () => {
     codingAgentSignOut.mockRejectedValueOnce(new Error('ipc down'))
 
-    await expect(teardownUserData()).resolves.toBe(true)
+    await expect(teardownUserData('userA', 'sign-out')).resolves.toBe(true)
 
     expect(localStorage.getItem('omi-chat-infinite-id')).toBeNull()
   })
@@ -114,7 +114,7 @@ describe('teardownUserData', () => {
   it('clears Codex even if the provider-key wipe fails', async () => {
     byokClearAll.mockRejectedValueOnce(new Error('ipc down'))
 
-    await teardownUserData()
+    await teardownUserData('userA', 'sign-out')
 
     expect(byokClearCodex).toHaveBeenCalledTimes(1)
   })
@@ -129,7 +129,7 @@ describe('teardownUserData', () => {
     localStorage.setItem('omi.cache.conversations.userA', JSON.stringify([{ id: 'c1' }]))
     localStorage.setItem('omi.cache.goals.userA', JSON.stringify([{ id: 'g-secret' }]))
 
-    await teardownUserData()
+    await teardownUserData('userA', 'sign-out')
 
     // In-memory singletons reset so a second account can't read them before refetch.
     expect(memoriesCache.list).toBeNull()
@@ -151,7 +151,7 @@ describe('reconcileAccountForSignIn — account-switch guard', () => {
 
     await reconcileAccountForSignIn('userB')
 
-    expect(wipeUserData).toHaveBeenCalledTimes(1)
+    expect(wipeUserData).toHaveBeenCalledExactlyOnceWith('userA', 'switch')
     // The prior account's BYOK keys + Gmail session are cleared before B hydrates.
     expect(byokClearAll).toHaveBeenCalledTimes(1)
     expect(byokClearCodex).toHaveBeenCalledTimes(1)

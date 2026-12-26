@@ -11,6 +11,7 @@
 | A chunk gets at most two vendor sends in its life, counted on its row. `owner_usage` meters a chunk once, when it completes, never for a failed or repeated send. A paid Soniox job cut off by shutdown is saved on the row and resumed, not bought again. A chunk waits out an allowance hold before its second send. A deleted or refused chunk is never sent again. | `TestFailedVendorSendGetsOneMoreFromTheOther`, `TestDeletedOrRefusedAudioIsNeverResent`, `TestShutdownRecordsACallItCutsOff`, `TestAllowanceHoldStopsTheSecondSend` in workerd |
 | A refused owner cannot admit or compute, and previously issued reservations are revoked. | `TestDeletionGraceStopsAdmissionAndComputeAndRevokesReservations` and `TestWorkerPurgesRefusedStaging` in workerd |
 | Admission requests with the same chunk manifest append to one receipt. | `TestSessionAdmissionAppendsToOneHandleAcrossRequests` in workerd |
+| An upload may name held chunks as covered (SCA-10803): the edge proved its samples identical to them and sends no audio for them. The receipt follows those chunks. Only an already transcribed (`complete`) ordinary upload of the same epoch, not reopened by a phone retry, in a session `visibleSession` admits, can be covered; audio still being transcribed is sent whole. Otherwise, or when workerd already has one of the upload's own pieces, the whole admission is refused with `covered_changed` and the edge sends the audio again. `RepeatCandidates` offers only the same owner, device, source, lock and privacy generation, with a trusted clock. A retry whose receipt exists gets `RepeatReceipt`, that receipt's own pieces in any state, so it is cut the same way without stored audio and its failed audio can be transcribed again. | `TestRebundledFileIsNotTranscribedTwice`, `TestRepeatOfAudioStillBeingTranscribedIsSentWhole`, `TestOnlyTranscribedAudioIsCovered`, `TestHiddenSessionsAreNeverCovered`, `TestRepeatChainCoversEachHeldPiece`, `TestRepeatCandidatesKeepTheirScope`, `TestRepeatOfDeletedRecordingIsRefused`, `TestRepeatCannotCoverUncommittedAudio`, `TestRepeatRetryKeepsItsReceipt`, `TestRetryOfAFailedUploadIsCutByItsOwnReceipt`, `TestReceiptBeforeCommitAndAfterAPurge`, `TestTrimmedUploadIsRefusedWhenItsNewPieceIsAlreadyKnown`, `TestSessionRepeatAdmitsAnUploadOfOnlyHeldAudio` in workerd |
 | An upload poll reads its tenant's chunk states and original file count. | `TestSilentUploadStatusIsTerminalAndTenantScoped` |
 | An upload poll (`Status`, `Finished`) reads only its upload's chunks through `session_upload_lookup`, never every chunk of the owner, and every tenant-scoped read probes `queue_tenants` by key: its `uid` has the database collation, `session_chunks.uid` has `"C"`, so it is compared with the parameter or an explicit `COLLATE "default"`. | `TestUploadStatusPlans` |
 | Out-of-order completions publish in capture order. Idle summary runs once for the words it covers. A deleted conversation stays absent. A parked free-plan chunk opens no placeholder until released. | `TestSessionPublicationAndSummaryOnPostgresAndFirestore` in workerd |
@@ -18,6 +19,7 @@
 | Kinds never share a session: capture-gap binding joins only the chunk's kind, a conversation target belongs to one kind, and a chunk key cannot be replayed as another kind. Record kinds carry sealed ranges that hold every chunk; only a native recording carries a Finish. | `TestRecordKindsKeepTheirOwnSessionsAndEvidence` |
 | A later Finish revision or reseal replaces the Finish and reopens its promotion; an older offer is kept out; a same-revision conflict is refused. A promotion is recorded once. | `TestNativeFinishIsOrderedAndPromotionIsRecordedOnce` |
 | A finished, drained recording publishes without the debounce and summarizes once its promotion is recorded. | `TestFinishedRecordingPublishesAndSummarizesWithoutIdle` |
+| Seconds left in a month go to the oldest held chunks, after an upload that brought a decision and after a settlement, in the month that either was charged to. A chunk whose audio a conversation already has is set aside and never charged. | `TestAnUploadDoesNotChargeHeldAudioThatAConversationHas`, `TestASettlementDoesNotChargeHeldAudioThatAConversationHas`, `TestHeldAudioStaysHeldWhileItsRecordingsCannotBeRead`, `TestALongRepeatDoesNotKeepOtherHeldAudioWaiting`, `TestAnExpiredHoldDoesNotKeepOtherHeldAudioWaiting`, `TestHeldAudioIsReleasedInTheMonthOfTheDecision` |
 | `ReleasePaid` reads the plan itself and releases only a paid owner's held chunks, through `ProcessHeld`'s statement, oldest first at `PaidReleaseRate` seconds of audio per second. An unpaid owner gets `unpaid` with no receipt. A repeated key releases nothing; a new key finds `none`. `ProcessHeld` (rate 0) still releases everything at once. A dry run runs the same statement and rolls it back, writing no row or receipt. | `TestReleasePaidPacesOnlyAPaidOwnerOnce`, `TestLifecycleOnDemandAudio` |
 | A BYOK-funded chunk (metadata `funding: byok`) is not held by platform entitlement and is not metered in `owner_usage`; a platform chunk in the same session keeps both. | `TestBYOKChunksBypassEntitlementHoldAndMetering` |
 | BYOK vendor settlements and expired BYOK grants keep their paid mark but add no owner usage. | `TestBYOKVendorAndExpiredGrantsAreNotMetered` |
@@ -42,15 +44,21 @@ A transaction that needs several of these rows takes them in this order:
 Two writers that disagree deadlock, and Postgres kills one of them. A poll that takes a chunk and its session
 together uses `SKIP LOCKED` on both. The tests are in `lock_order_test.go` and `cover_lock_test.go`.
 
-Three places go back, each for a stated reason:
+Five places go back, each for a stated reason:
 
 - The recovery of interrupted work (`recover.go`) reopens a failed chunk and touches its session last. It takes only
   published sessions, and the one writer that takes a failed chunk while it holds a session is a first publication.
 - A release corrects the month's reservation for finished chunks, then takes waiting ones. A settle holds neither
   kind, and every other writer of both holds `queue_tenants`, except the cleanup below.
+- A failed chunk that gets another try takes its month back (`retake`) before the next chunk is taken. A settle that
+  corrects the month never holds a failed chunk, and the other writers hold `queue_tenants`.
 - The cleanup of a deleted session removes its chunks one by one, gives back what each one reserved, and removes the
-  session last. It holds the owner's privacy lock alone. An upload and a paid release share that lock, and a release
-  after a settle gives up when it is taken. The owner's own Process choice (`ProcessHeld`) does not take it yet.
+  session last. It holds the owner's privacy lock alone. An upload and a paid release share that lock. A release
+  after a settle and the late count of a phone file (`decideSpeech`) give up when it is taken, and a later one tries
+  again. The owner's own Process choice (`ProcessHeld`) does not take it yet.
+- Several sessions of one owner are locked by id (`lockSessionsOf`), but a closing recording goes from its session to
+  the successor, whose id is a hash and can sort first. This is a known, rare exception: Postgres stops one of the two,
+  and it is tried again.
 
 ## Playable audio
 
@@ -61,13 +69,18 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
+owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
+still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
+workerd).
+
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |
 | `saved` | Stored, or already there with the same start, length and content. Where a stored object is proven to be the first part of the piece, only the rest is added | No |
 | `no_words` | The piece contributed no text | No |
 | `no_retained_text` | None of its text is in the conversation | With the session's next save |
 | `conflict` | Its name holds audio that is not proven to be the same or its first part. It is left alone | With the session's next save |
-| `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there. A save corrects an off that only an old summary wrote | With the session's next save |
+| `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there. A save corrects an off that only an old summary wrote. Also a conversation that is hidden as from before pairing | With the session's next save |
 | `unlisted_card` | The conversation is a manually merged v3 card, which lists no audio saved under itself | With the session's next save |
 | `staged_missing` | The staged copy is gone | No: nothing is left to save from |
 | `gone`, `sync_off`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |

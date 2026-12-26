@@ -45,7 +45,7 @@ function SyncBadge({
   onRetry?: (id: string) => void
 }): React.JSX.Element | null {
   if (r.localKind === 'chat') return <span className="badge shrink-0">Chat</span>
-  if (r.source !== 'local') return null
+  if (r.source !== 'local' || r.sync === 'done') return null
   if (r.sync === 'pending') return <span className="badge shrink-0">Sync pending</span>
   if (r.sync === 'failed') {
     return (
@@ -108,6 +108,8 @@ export function ConversationListRow({
 }): React.JSX.Element {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(row.title)
+  // The title the edit started from: a refresh can name the row meanwhile.
+  const [draftFrom, setDraftFrom] = useState(row.title)
   // Cursor position of an open right-click context menu (null = closed). Only the
   // normal row branch opens it — never in select mode, on a pending row, or while
   // inline-editing (each returns before this render).
@@ -116,6 +118,7 @@ export function ConversationListRow({
 
   const beginRename = (): void => {
     setDraft(row.title)
+    setDraftFrom(row.title)
     setEditing(true)
   }
   // Stable identity so the menu's Escape listener doesn't re-subscribe on every
@@ -147,7 +150,8 @@ export function ConversationListRow({
   if (editing) {
     const commit = (): void => {
       const next = draft.trim()
-      if (next && next !== row.title) onRename(row, next)
+      // Untouched text never overwrites a title the server set during the edit.
+      if (next && next !== draftFrom && next !== row.title) onRename(row, next)
       setEditing(false)
     }
     return (

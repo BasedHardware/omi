@@ -447,6 +447,12 @@ recordSealSweeper:
   runtimeEnabled: true
   # Lead can observe one in-cluster plan cycle before the apply train.
   mode: apply
+recordRepairHold:
+  # Incident membership is supplied through a dedicated Secret only after an
+  # authorized operator provides and verifies the exact paths.
+  enabled: false
+  revision: ""
+  secretName: ""
 
 # Temporary queue maintenance. Disable this block when playback is derived on read.
 recordProjectionRebuild:

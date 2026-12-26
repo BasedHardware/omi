@@ -387,55 +387,74 @@ func TestSavedAudioAndAPhoneRetryTakeTheirLocksInOneOrder(t *testing.T) {
 	})
 }
 
-// A cleanup removes chunk after chunk under the owner's privacy lock while another recording settles.
-func TestAReleaseAfterASettleLeavesTheOwnerToACleanup(t *testing.T) {
-	withLockBench(t, func(b lockBench) {
-		if err := b.upload(t.Context(), session.ExternalUpload, 100, 102); err != nil {
+// A cleanup removes chunk after chunk under the owner's privacy lock while another recording settles, or while the
+// owner's usage is read and one of their files turns out to repeat a live recording.
+func TestAMonthlyCorrectionLeavesTheOwnerToACleanup(t *testing.T) {
+	for name, correct := range map[string]func(context.Context, lockBench) error{
+		"after a settle": func(ctx context.Context, b lockBench) error {
+			var err error
+			b.observeReleaseFailed = func() { err = queue.ErrState }
+			b.releaseSettled(ctx, b.a, "2026-12")
+			return err
+		},
+		"for a repeat": func(ctx context.Context, b lockBench) error {
+			_, err := b.decideSpeech(ctx, "owner", dueFile{key: b.chunk(102).Key, period: "2026-12"}, 1)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil // The cleanup removed the file.
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			withLockBench(t, func(b lockBench) { b.correctBesideACleanup(func(ctx context.Context) error { return correct(ctx, b) }) })
+		})
+	}
+}
+
+func (b lockBench) correctBesideACleanup(correct func(context.Context) error) {
+	t := b.t
+	t.Helper()
+	if err := b.upload(t.Context(), session.ExternalUpload, 100, 102); err != nil {
+		t.Fatal(err)
+	}
+	// The first chunk is still waiting. The second one is finished and not yet accounted.
+	for _, q := range []string{
+		`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}'::jsonb)||'{"free_period":"2026-12","free_reserved":1}'::jsonb`,
+		`UPDATE session_chunks SET state='complete',settled_at=now(),speech_seconds=0,paid=true
+			WHERE chunk_key=(SELECT max(chunk_key) FROM session_chunks)`,
+		`INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES ('owner','monthly:2026-12','2026-12','none',2)`,
+	} {
+		if _, err := b.pool.Exec(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}
-		// The first chunk is still waiting. The second one is finished and not yet accounted.
-		for _, q := range []string{
-			`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}'::jsonb)||'{"free_period":"2026-12","free_reserved":1}'::jsonb`,
-			`UPDATE session_chunks SET state='complete',settled_at=now(),speech_seconds=0,paid=true
-				WHERE chunk_key=(SELECT max(chunk_key) FROM session_chunks)`,
-			`INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES ('owner','monthly:2026-12','2026-12','none',2)`,
-		} {
-			if _, err := b.pool.Exec(t.Context(), q); err != nil {
-				t.Fatal(err)
-			}
-		}
-		b.Plans = &PlanReader{Clock: clock.Fixed{T: time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)}}
-		skipped := 0
-		b.observeReleaseFailed = func() { skipped++ }
-		if err := pg.InTx(t.Context(), b.pool, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock("+pg.SessionPrivacyLockKey+")", "owner"); err != nil {
-				return err
-			}
-			for _, q := range []string{
-				`DELETE FROM session_chunks WHERE chunk_key=(SELECT min(chunk_key) FROM session_chunks)`,
-				`UPDATE session_audio_reservations SET seconds=seconds-1 WHERE request_key='monthly:2026-12'`,
-			} {
-				if _, err := tx.Exec(t.Context(), q); err != nil {
-					return err
-				}
-			}
-			limited, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			b.releaseSettled(limited, "owner")
-			if limited.Err() != nil {
-				t.Error("the release waited for the cleanup")
-			}
-			if _, err := tx.Exec(t.Context(), `DELETE FROM session_chunks`); err != nil {
-				return err
-			}
-			_, err := tx.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=seconds-1 WHERE request_key='monthly:2026-12'`)
+	}
+	b.Plans.Clock = clock.Fixed{T: time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)}
+	if err := pg.InTx(t.Context(), b.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock("+pg.SessionPrivacyLockKey+")", "owner"); err != nil {
 			return err
-		}); err != nil || skipped != 1 {
-			t.Fatalf("cleanup: %v; %d releases skipped", err, skipped)
 		}
-		b.releaseSettled(t.Context(), "owner") // Free again: nothing is left to skip.
-		if skipped != 1 {
-			t.Fatal("the release still leaves the owner to a cleanup that ended")
+		for _, q := range []string{
+			`DELETE FROM session_chunks WHERE chunk_key=(SELECT min(chunk_key) FROM session_chunks)`,
+			`UPDATE session_audio_reservations SET seconds=seconds-1 WHERE request_key='monthly:2026-12'`,
+		} {
+			if _, err := tx.Exec(t.Context(), q); err != nil {
+				return err
+			}
 		}
-	})
+		limited, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if err := correct(limited); !errors.Is(err, queue.ErrState) || limited.Err() != nil {
+			t.Errorf("the correction did not leave the owner to the cleanup: %v", err)
+		}
+		if _, err := tx.Exec(t.Context(), `DELETE FROM session_chunks`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=seconds-1 WHERE request_key='monthly:2026-12'`)
+		return err
+	}); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if err := correct(t.Context()); err != nil {
+		t.Fatalf("the correction still leaves the owner to a cleanup that ended: %v", err)
+	}
 }

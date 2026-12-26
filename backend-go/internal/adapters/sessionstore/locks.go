@@ -5,6 +5,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -28,5 +30,17 @@ func lockSettling(ctx context.Context, tx pgx.Tx, uid string, key session.Idempo
 		return nil
 	}
 	_, err := tx.Exec(ctx, lockSettlingSQL, uid, key, token)
+	return err
+}
+
+// leaveToCleanup fails while a cleanup holds the owner. The cleanup removes chunk after chunk and gives back what each
+// one reserved, so a writer that corrects the month at the same time can close a circle with it. It fails instead of
+// waiting: the caller's scope holds the erasure barrier on another connection.
+func leaveToCleanup(ctx context.Context, tx pgx.Tx, uid string) error {
+	var free bool
+	err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid).Scan(&free)
+	if err == nil && !free {
+		return queue.ErrState
+	}
 	return err
 }

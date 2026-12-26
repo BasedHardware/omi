@@ -16,6 +16,10 @@ describe('friendlyConversationError', () => {
     )
   })
 
+  it('says a paid plan is needed when the server answers 402', () => {
+    expect(friendlyConversationError('Request failed with status code 402')).toMatch(/paid plan/)
+  })
+
   it('maps any other error to the generic load-failure copy', () => {
     expect(friendlyConversationError('Request failed with status code 500')).toBe(
       'Couldn’t load this conversation.'
