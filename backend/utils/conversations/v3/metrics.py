@@ -72,6 +72,12 @@ SET_ASIDE = Counter(
     'outcome full is a park whose list had no room. source_deleted counts recordings their owner deleted, and is no park',
     ['reason', 'outcome'],
 )
+DELETED_TALK_WAITS = Counter(
+    'omi_conversations_v3_deleted_talk_waits_total',
+    'Recordings held again, two days or more after the first time, because they repeat a conversation their owner '
+    'deleted, by how long their sound stays: kept, or days until the only copy of an uploaded file is deleted',
+    ['sound'],
+)
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '

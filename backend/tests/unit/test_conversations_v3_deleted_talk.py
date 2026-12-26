@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
@@ -21,7 +22,7 @@ from tests.unit.test_conversations_v3_head_set_aside import (  # noqa: F401 -- f
 )
 from tests.unit.test_conversations_v3_review import AT, source
 from tests.unit.test_conversations_v3_size_quarantine import C, LEASE, hold, lease, owner  # noqa: F401
-from utils.conversations.v3 import service
+from utils.conversations.v3 import metrics, refused_talks, service
 
 WORDS = {
     'a': 'we should repaint the kitchen before the winter starts',
@@ -382,3 +383,273 @@ async def test_one_mark_of_three_deleted_conversations_does_not_release_the_othe
     assert cards(real.rows) == [('c',)] and not {C + cid for cid in ids} & real.rows.keys()
     assert not any(words in outside_recordings(real.rows) for words in DELETED_WORDS)
     assert real.rows[C + 'a'] == before and owed(real.rows) == {'a'}
+
+
+@pytest.fixture
+def today(real, budget_group, monkeypatch):
+    """The same two hours ago: a card of today still takes late speech, one of AT does not."""
+    monkeypatch.setitem(globals(), 'AT', datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=2))
+    recording(real.rows, 'a', 0)
+    recording(real.rows, 'c', -6 * 3600)
+    budget_group.update(dict.fromkeys('ab', AT + timedelta(minutes=1)))
+    return real
+
+
+def arrives(real, rid, seconds, said=None, **updates):
+    recording(real.rows, rid, seconds, said, v3_pending_since=datetime.now(timezone.utc), **updates)
+
+
+def hidden(real, *said):
+    shown = outside_recordings(real.rows)
+    return not any(words in shown for words in said or (WORDS['a'], WORDS['b']))
+
+
+AGAIN = 'as i said we should repaint the kitchen'
+
+
+async def held_talk(real, talk):
+    if talk == 'two recordings':
+        recording(real.rows, 'b', 30)
+    dead = delete_conversation(real.rows)
+    await refused_run(real)
+    return dead, set('ab' if talk == 'two recordings' else 'a')
+
+
+def lapse(real, waiting):
+    """The day of the hold is over: the recordings have been owed since before it."""
+    real.rows[LEASE].update(hold(*sorted(waiting), ago=store.SIZE_QUARANTINE_HOLD))
+    for rid in waiting:
+        real.rows[C + rid]['v3_pending_since'] = AT - timedelta(days=2)
+
+
+BOTH = pytest.mark.parametrize('talk', ['one recording', 'two recordings'])
+
+
+@BOTH
+@pytest.mark.parametrize('seconds', [-5, 5], ids=['begins before it', 'begins inside it'])
+async def test_a_late_recording_does_not_carry_the_deleted_words_into_the_card_beside_them(today, talk, seconds):
+    """That card has another id than the deleted conversation, and it takes the speech up to five minutes before it."""
+    _, waiting = await held_talk(today, talk)
+    arrives(today, 'e', 60)
+    await today.run(2)
+    assert ('e',) in cards(today.rows) and hidden(today)
+    arrives(today, 'z', seconds, [(0, AGAIN)])
+    await today.run(6)
+    assert hidden(today, WORDS['a'], WORDS['b'], AGAIN) and waiting <= owed(today.rows)
+    assert ('e',) in cards(today.rows) and WORDS['e'] in outside_recordings(today.rows)
+
+
+@BOTH
+async def test_a_card_beside_the_talk_does_not_take_its_words_when_the_hold_is_over(today, talk):
+    _, waiting = await held_talk(today, talk)
+    arrives(today, 'e', 60)
+    await today.run(2)
+    lapse(today, waiting)
+    await today.run(3)
+    assert hidden(today) and ('e',) in cards(today.rows) and waiting <= owed(today.rows)
+    assert store.size_quarantined('u') == waiting  # Held again, so nothing else waits for them.
+
+
+@BOTH
+async def test_a_talk_that_is_still_going_on_does_not_take_them_either(today, talk):
+    _, waiting = await held_talk(today, talk)
+    arrives(today, 'e', 60, status='in_progress')
+    await today.run(2)
+    lapse(today, waiting)
+    arrives(today, 'z', 5, [(0, AGAIN)])
+    await today.run(6)
+    assert hidden(today, WORDS['a'], WORDS['b'], AGAIN) and waiting <= owed(today.rows)
+
+
+async def test_a_pass_that_loads_one_recording_of_the_talk_does_not_show_its_part(real, monkeypatch):
+    """The builder takes one recording at a time after some conflicts, and then the talk is not planned whole."""
+    recording(real.rows, 'b', 30)
+    delete_conversation(real.rows)
+    await refused_run(real)
+    real.rows[LEASE].update(hold('a', 'b', ago=store.SIZE_QUARANTINE_HOLD))
+    real.rows[LEASE]['v3_bounded_pending_limit'] = 1
+    await real.run(8)
+    assert hidden(real) and cards(real.rows) == [('c',)] and owed(real.rows) == {'a', 'b'}
+
+
+async def test_a_copy_whose_words_begin_a_little_later_is_refused_like_the_talk(real):
+    """Its first line gives it another id, which no marker stops."""
+    recording(real.rows, 'b', 30)
+    delete_conversation(real.rows)
+    await refused_run(real)
+    real.rows[LEASE].update(hold('a', 'b', ago=store.SIZE_QUARANTINE_HOLD))
+    real.rows[C + 'a']['transcript_segments'][0]['start'] = 0.3
+    await real.run(3)
+    assert hidden(real) and cards(real.rows) == [('c',)] and owed(real.rows) == {'a', 'b'}
+
+
+async def test_the_other_speech_of_a_refused_recording_is_shown_when_its_deleted_minutes_are_marked(real):
+    """The mark takes the deleted words out of the plan, and the refusal is remembered for their minutes only."""
+    recording(real.rows, 'a', 0, [(0, DELETED_WORDS[0]), (4 * 3600, KEPT_WORDS)])
+    dead = delete_conversation(real.rows)
+    await refused_run(real)
+    assert set(real.rows[LEASE][refused_talks.FIELD]['a']) == {dead}
+    real.rows[C + 'a']['deleted_spans'] = [interval(dead, 0, 10)]
+    real.rows[LEASE].update(hold('a', ago=store.SIZE_QUARANTINE_HOLD))
+    await real.run(3)
+    assert cards(real.rows) == [('a',), ('c',)] and owed(real.rows) == set()
+    shown = outside_recordings(real.rows)
+    assert KEPT_WORDS in shown and DELETED_WORDS[0] not in shown
+
+
+async def test_a_talk_met_again_does_not_bring_another_deleted_one_back(real):
+    recording(real.rows, 'b', 30)
+    recording(real.rows, 'd', 9000, [(0, 'the second talk that was deleted is about the car')])
+    delete_conversation(real.rows), delete_conversation(real.rows, 9000)
+    await refused_run(real)
+    assert (await refused_run(real))[LIST] == ['a', 'b', 'd']
+    recording(real.rows, 'e', 35, v3_pending_since=datetime.now(timezone.utc))
+    await real.run(2)
+    why = real.rows[LEASE][WHY]
+    assert why['a'] == why['b'] == store.PULLED_BACK and why['d'] == DELETED
+
+
+async def test_a_recording_that_meets_only_the_later_part_of_the_talk_is_held_with_it(real):
+    """It has no words. Left out, the next pass would load it, bring the talk back and stop the owner again."""
+    recording(real.rows, 'b', 40)
+    recording(real.rows, 'q', 25, [(10, '')])
+    delete_conversation(real.rows)
+    assert (await refused_run(real))[LIST] == ['a', 'q', 'b']
+    assert await service.reconcile('u') == 'committed' and cards(real.rows) == [('c',)]
+
+
+def waits(sound):
+    return metrics.DELETED_TALK_WAITS.labels(sound)._value.get()
+
+
+@pytest.mark.parametrize('case', ['kept', 'over_3_days', 'under_3_days'])
+async def test_a_recording_held_for_longer_than_two_days_is_counted_with_the_life_of_its_sound(
+    real, monkeypatch, caplog, case
+):
+    """Speech in it that nobody deleted must not end silently with the only copy of its file."""
+    now = datetime.now(timezone.utc)
+    came = now - timedelta(days=5 if case == 'over_3_days' else 12)
+    get_all = type(real.strict).get_all
+
+    def with_times(self, refs, *, field_paths=None, **options):
+        if field_paths != ['audio_files']:
+            return get_all(self, refs, field_paths=field_paths, **options)
+        found = [ref.get() for ref in refs]
+        return [SimpleNamespace(exists=row.exists, to_dict=row.to_dict, create_time=came) for row in found]
+
+    monkeypatch.setattr(type(real.strict), 'get_all', with_times)
+    if case == 'kept':
+        real.rows[C + 'a']['audio_files'] = [{'id': 'f'}]
+    before = waits(case)
+    dead = delete_conversation(real.rows)
+    await refused_run(real)
+    since = real.rows[LEASE][refused_talks.FIELD]['a'][dead]['since']
+    real.rows[LEASE].update(hold('a', ago=store.SIZE_QUARANTINE_HOLD))
+    await real.run(1)
+    assert real.rows[LEASE][refused_talks.FIELD]['a'][dead]['since'] == since and waits(case) == before
+    real.rows[LEASE][refused_talks.FIELD]['a'][dead]['since'] = now - timedelta(days=2, minutes=1)
+    real.rows[LEASE].update(hold('a', ago=store.SIZE_QUARANTINE_HOLD))
+    await real.run(1)
+    assert store.size_quarantined('u') == {'a'} and waits(case) == before + 1
+    left = {'kept': 'kept', 'over_3_days': '8', 'under_3_days': '1'}[case]
+    assert f'event=v3_deleted_talk_waits recordings=1 days=2 sound_days_left={left}' in caplog.text
+
+
+async def test_a_recording_that_landed_is_forgotten(real):
+    recording(real.rows, 'b', 7200)
+    delete_conversation(real.rows), delete_conversation(real.rows, 7200)
+    await refused_run(real)
+    assert set(real.rows[LEASE][refused_talks.FIELD]) == {'a', 'b'}
+    real.rows[C + 'a']['v3_pending'] = False
+    await refused_run(real)
+    assert set(real.rows[LEASE][refused_talks.FIELD]) == {'b'}
+
+
+def test_the_refused_minutes_grow_and_stay_bounded():
+    at = lambda minutes: AT + timedelta(minutes=minutes)
+    talk = lambda start, end: {'start': at(start), 'end': at(end)}
+    first = refused_talks.merged(None, {'a': {'x': talk(5, 9)}}, frozenset(), at(20))
+    again = refused_talks.merged(first, {'a': {'x': talk(4, 6), 'y': talk(30, 31)}}, frozenset(), at(40))
+    assert again == {'a': {'x': {**talk(4, 9), 'since': at(20)}, 'y': {**talk(30, 31), 'since': at(40)}}}
+    many = {f'r{i}': {'x': talk(0, 1)} for i in range(refused_talks.LIMIT)}
+    full = refused_talks.merged(again, many, frozenset(), at(50))
+    assert len(full) == refused_talks.LIMIT and 'a' not in full
+
+
+@pytest.mark.parametrize(
+    'case, back',
+    [
+        ('takes them', True),
+        ('takes the copy of another recording', True),
+        ('begins right after them', False),
+        ('had them already', False),
+        ('had a part of them', True),
+        ('they were on another card', True),
+        ('they are marked', False),
+        ('they are marked in part', True),
+        ('nothing is said in them', False),
+        ('the deleted conversation itself', False),
+    ],
+)
+def test_only_a_card_that_would_show_the_deleted_words_anew_brings_them_back(case, back):
+    """The recording says two things in the deleted minutes and one after them, and the card's minutes span them all."""
+    at = lambda second: AT + timedelta(seconds=second)
+    claim_of = lambda cid, end: {'conversation_id': cid, 'start': at(0), 'end': at(end)}
+    said = [
+        {'text': text, 'start': start, 'end': start + 10} for start, text in ((0, 'one'), (20, 'two'), (40, 'kept'))
+    ]
+    a = {'started_at': at(0), 'claims': [], 'transcript_segments': said}
+    a[refused_talks.MARK] = {'dead': {'start': at(0), 'end': at(30)}}
+    row = {'id': 'card', '_v3_claims': {'a': [{'start': at(0), 'end': at(50)}]}}
+    if case == 'takes the copy of another recording':
+        row['_v3_claims'] = {'z': row['_v3_claims']['a']}
+    elif case == 'begins right after them':
+        row['_v3_claims'] = {'a': [{'start': at(30), 'end': at(50)}]}
+    elif case.startswith('had'):
+        a['claims'] = [claim_of('card', 30 if 'already' in case else 10)]
+    elif case == 'they were on another card':
+        a['claims'] = [claim_of('other', 30)]
+    elif case.startswith('they are marked'):
+        a['deleted_spans'] = [claim_of('dead', 10 if 'part' in case else 30)]
+    elif case == 'nothing is said in them':
+        a['transcript_segments'] = [*({**s, 'text': ' '} for s in said[:2]), said[2]]
+    elif case == 'the deleted conversation itself':
+        row['id'] = 'dead'
+    recordings = {'a': a, 'z': {'started_at': at(0), 'claims': []}}
+    assert refused_talks.returning([row], recordings) == ({'dead': {'a'}} if back else {})
+
+
+async def test_the_words_of_a_deleted_talk_do_not_return_through_a_copy_of_the_same_recording(today):
+    """The plan drops the line that the copy repeats, so only the copy is on the planned card."""
+    await held_talk(today, 'one recording')
+    arrives(today, 'z', -5, [(4, WORDS['a'])])
+    await today.run(6)
+    assert hidden(today, WORDS['a']) and owed(today.rows) == {'a', 'z'} and cards(today.rows) == [('c',)]
+
+
+@pytest.mark.parametrize('seconds', [-5, 5])
+async def test_a_copy_that_is_taken_alone_waits_for_the_refused_recording(today, seconds):
+    """The recording is no longer held when a late one of its minutes has brought it back once."""
+    await held_talk(today, 'one recording')
+    arrives(today, 'z', 5, [(0, AGAIN)])
+    await today.run(2)
+    assert today.rows[LEASE][WHY]['a'] == store.PULLED_BACK
+    arrives(today, 'y', seconds, [(0, WORDS['a'])])
+    today.rows[LEASE]['v3_bounded_pending_limit'] = 1
+    await today.run(8)
+    assert hidden(today, WORDS['a'], AGAIN) and {'a', 'y', 'z'} <= owed(today.rows)
+
+
+async def test_speech_on_both_sides_of_the_marked_minutes_is_shown(real):
+    """The card spans the deleted minutes and shows none of their words."""
+    delete_conversation(real.rows, 20)
+    dead = delete_conversation(real.rows)
+    said = [(0, KEPT_WORDS), (20, DELETED_WORDS[0]), (40, WORDS['e'])]
+    recording(real.rows, 'a', 0, said)
+    await refused_run(real)
+    del real.rows[MARKERS + dead]
+    real.rows[C + 'a']['deleted_spans'] = [interval('other', 20, 30)]
+    real.rows[LEASE].update(hold('a', ago=store.SIZE_QUARANTINE_HOLD))
+    await real.run(3)
+    shown = outside_recordings(real.rows)
+    assert KEPT_WORDS in shown and WORDS['e'] in shown and DELETED_WORDS[0] not in shown

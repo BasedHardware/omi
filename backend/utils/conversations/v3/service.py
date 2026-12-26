@@ -2465,6 +2465,7 @@ async def reconcile(
                     token,
                     reason,
                     on_open=on_open,
+                    refused=getattr(error, 'refused', None),
                     **await run_blocking(
                         db_executor, _quarantine_park, error, bounded_pending_limit, unlocked_page, uid=uid
                     ),

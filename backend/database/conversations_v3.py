@@ -148,6 +148,7 @@ from utils.conversations.v3 import (
     card_trace,
     metrics,
     policy,
+    refused_talks,
     preview_wakes,
     request_log_trace_id,
     sync_repeats,
@@ -577,6 +578,10 @@ PULLED_BACK = 'pulled_back'
 # held head does, so another copy of the same talk never gets a card without it. It takes none of HEAD_SET_ASIDE_MAX.
 FULL_CARD = 'full_card'
 FOREVER = datetime.max.replace(tzinfo=timezone.utc)
+# A recording held for a deleted conversation again after this long is reported: speech in it that nobody deleted
+# waits too, and a file the phone sent may have only the copy that its bucket deletes two weeks after it came.
+DELETED_TALK_LONG = 2 * SIZE_QUARANTINE_HOLD
+UPLOADED_FILE_KEPT = timedelta(days=14)
 
 # Transient load mark, never stored: a held recording that a closure still loads (the open window's source, a
 # claimed row's co-source). Firestore cannot grow it (#27655: the recording's own transcript fills the 1 MiB
@@ -656,6 +661,7 @@ def record_blocked(
     size_head=None,
     group=(),
     pulled=(),
+    refused=None,
     firestore_client=None,
 ):
     """Deterministic conflicts back off per owner instead of retrying through the shared queue.
@@ -670,6 +676,7 @@ def record_blocked(
     Only a proven oversize dependency (``size_head``) can start a size run, never a bare size error.
     Holds pulled back into another failing closure end here (PULLED_BACK).
     ``full_card``: the quarantine feeds a full closed card (v3/full_card), so it is held as that rule holds it.
+    ``refused``: the deleted conversations this commit was refused for (v3/refused_talks), remembered at once.
     Returns when the first park since the last commit was, or None when a stale pass parked nothing.
     """
     client = firestore_client or get_firestore_client()
@@ -684,6 +691,7 @@ def record_blocked(
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     stopped_since = None
+    long_waits = {}
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
     talk = frozenset(group) if due else frozenset()
@@ -698,7 +706,7 @@ def record_blocked(
 
     @firestore.transactional
     def park(tx):
-        nonlocal stopped_since
+        nonlocal stopped_since, long_waits
         row = ref.get(transaction=tx).to_dict() or {}
         now = datetime.now(timezone.utc)
         if row.get('token') != token or row.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= now:
@@ -722,6 +730,8 @@ def record_blocked(
                 bool(row.get('v3_bounded_pending_attempted')) if on_open else bounded_pending_enabled()
             ),
         }
+        if refused:
+            update[refused_talks.FIELD] = refused_talks.merged(row.get(refused_talks.FIELD), refused, settled, now)
         stored = list(row.get(SIZE_QUARANTINE_FIELD) or [])
         stamps = dict(row.get(SIZE_QUARANTINE_AT_FIELD) or {})
         reasons = dict(row.get(SET_ASIDE_REASON_FIELD) or {})
@@ -807,6 +817,12 @@ def record_blocked(
             if reasons or heading or why:
                 kept = {rid: reasons[rid] for rid in listed if rid in reasons and rid not in added}
                 update[SET_ASIDE_REASON_FIELD] = {**kept, **why}
+        long_waits = {}
+        for rid in added if reason == 'target_deleted' else ():
+            talks = (update.get(refused_talks.FIELD) or row.get(refused_talks.FIELD) or {}).get(rid) or {}
+            first = min((talk['since'] for talk in talks.values()), default=now)
+            if now - first >= DELETED_TALK_LONG:
+                long_waits[rid] = first
         if added and quarantine and reason == 'document_too_large':
             from database.processing_attention import record_size_quarantine
 
@@ -819,6 +835,8 @@ def record_blocked(
         # Count indirect holds separately. Only direct size quarantine proves the recording itself is full.
         kind = 'oversize_dependency' if reason == 'document_too_large' and (heading or pulling) else reason
         metrics.safe_metric(lambda: metrics.SET_ASIDE.labels(kind, result).inc())
+    if result == 'set_aside' and long_waits:
+        _report_long_waits(client, uid, long_waits)
     if result in ('set_aside', 'full'):
         # The builder stops retrying these obligations and carries on with the rest: a degraded mode, and it
         # outlives the park (a later commit clears the park, not the set-aside). A full list is exhausted: the
@@ -838,6 +856,29 @@ def record_blocked(
             log=logger,
         )
     return stopped_since if result else None
+
+
+def _report_long_waits(client, uid, waits):
+    """Count recordings held again for a deleted conversation (DELETED_TALK_LONG) by how long their sound stays."""
+    now = datetime.now(timezone.utc)
+    try:
+        coll = user_conversations(client, uid)
+        left = []
+        for snapshot in client.get_all([coll.document(rid) for rid in sorted(waits)], field_paths=['audio_files']):
+            if (snapshot.to_dict() or {}).get('audio_files'):
+                metrics.DELETED_TALK_WAITS.labels('kept').inc()
+            elif snapshot.exists:
+                days = (snapshot.create_time + UPLOADED_FILE_KEPT - now) / timedelta(days=1)
+                left.append(days)
+                metrics.DELETED_TALK_WAITS.labels('under_3_days' if days < 3 else 'over_3_days').inc()
+        logger.warning(
+            'event=v3_deleted_talk_waits recordings=%d days=%d sound_days_left=%s',
+            len(waits),
+            (now - min(waits.values())).days,
+            max(0, int(min(left))) if left else 'kept',
+        )
+    except Exception as error:
+        logger.warning('event=v3_deleted_talk_waits outcome=error exception_type=%s', type(error).__name__)
 
 
 def _speech_span(row) -> tuple[datetime, datetime] | None:
@@ -920,6 +961,10 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
         complete = revisions is not None and stable_budget_member(
             source, getattr(snapshot, 'update_time', None), cutoff
         )
+        for doc in peers if talk else ():  # The talk's own time first: what meets any part of it is held with it.
+            member = _speech_span(recording_input(uid, doc, skip_terminal=True)) if doc.id in talk else None
+            if member is not None and member[1] != FOREVER and member[1] + SET_ASIDE_SLACK <= right:
+                span = span[0], max(span[1], member[1])
         for index, doc in enumerate(peers):
             if extend:
                 # Ascending starts let us close the union at the first gap. Even a full page
@@ -980,7 +1025,8 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
 def _held_head_spans(client, uid, coll, state, held, page):
     """The time of each held set-aside head that is still pending (id -> span, None when unknown): one batched
     read of the heads, once per load ladder (kept on its page), and none when no head is held."""
-    heads = sorted(held & (state.get(SET_ASIDE_REASON_FIELD) or {}).keys())
+    known = (state.get(SET_ASIDE_REASON_FIELD) or {}).keys() | (state.get(refused_talks.FIELD) or {}).keys()
+    heads = sorted(held & known)
     if not heads:
         return {}
     if page.head_spans is None:
@@ -1005,10 +1051,7 @@ def _heads_met(client, uid, coll, state, held, rows, page):
         for rid, span in _held_head_spans(client, uid, coll, state, held, page).items()
         if rid in held and (span is None or any(_spans_meet(span, other) for other in spans))
     }
-    why = state.get(SET_ASIDE_REASON_FIELD) or {}
-    if any(why.get(rid) == 'target_deleted' for rid in met):
-        met |= {rid for rid in held if why.get(rid) == 'target_deleted'}
-    return met
+    return met | refused_talks.same_talk(state, met, held)
 
 
 def _settled_quarantine(client, uid, ref):
@@ -1019,7 +1062,7 @@ def _settled_quarantine(client, uid, ref):
     """
     try:
         row = ref.get().to_dict() or {}
-        held = frozenset(row.get(SIZE_QUARANTINE_FIELD) or ())
+        held = frozenset(row.get(SIZE_QUARANTINE_FIELD) or ()) | (row.get(refused_talks.FIELD) or {}).keys()
         owed = _pending_since(client, uid, held)
         return held - owed.keys(), row, owed
     except Exception as error:
@@ -1614,6 +1657,9 @@ def load(
     held = _held_ids(state, datetime.now(timezone.utc)) if size_quarantine_filters() else frozenset()
     size_held = held.difference(state.get(SET_ASIDE_REASON_FIELD) or ())
     quarantined = held if unlocked_page is not None and not conversation_id else frozenset()
+    refused = state.get(refused_talks.FIELD) or {}
+    # A recording refused for a deleted talk is loaded with whatever meets its time also when it is no longer held.
+    fencing = quarantined | refused.keys() if unlocked_page is not None and not conversation_id else frozenset()
     # The terminal scan already loaded these full snapshots under this pass's lease.
     # Never extend the pending query just to speculate about a linked source.
     scanned_sources = {}
@@ -1844,15 +1890,15 @@ def load(
                 unreadable[rid] = row
             else:
                 recordings[rid] = row
-        if unlocked_page is not None and quarantined - fence:
+        if unlocked_page is not None and fencing - fence:
             # Seeds and every source the closure read, owed or not: none is planned without a set-aside head
             # of its time. The head loads next round like any source, and its own closure follows.
             new = [recordings[rid] for rid in recordings.keys() - fenced]
             fenced.update(recordings)
-            met = _heads_met(client, uid, coll, state, quarantined - fence, new, unlocked_page)
+            met = _heads_met(client, uid, coll, state, fencing - fence, new, unlocked_page)
             if met:
                 fence |= met
-                unlocked_page.fenced = frozenset(fence)
+                unlocked_page.fenced = frozenset(fence & quarantined)
         fresh = [r for rid, r in recordings.items() if rid not in queried and r and r.get('started_at')]
         if not fresh:
             break
@@ -1953,6 +1999,8 @@ def load(
     # Last, so every read above (time neighbours, successors, sibling holds) is main's.
     for rid in recordings.keys() & (held - size_held):
         recordings[rid][HELD_WHOLE] = True
+    for rid in recordings.keys() & refused.keys():
+        recordings[rid][refused_talks.MARK] = refused[rid]
     frozen = sorted(recordings.keys() & size_held)
     if frozen:
         owed = sum(freeze_size_held(recordings[rid]) for rid in frozen)
@@ -2252,7 +2300,11 @@ def _deleted_group(gone, rows, existing, recordings):
     group = _direct_documents(first) - {first['id']}
     while any(group & sources and not sources <= group for sources in feeds):
         group = group.union(*(sources for sources in feeds if sources & group))
-    return tuple(sorted(group, key=lambda rid: ((recordings.get(rid) or {}).get('started_at') or FOREVER, rid)))
+    return _oldest_first(group, recordings)
+
+
+def _oldest_first(ids, recordings):
+    return tuple(sorted(ids, key=lambda rid: ((recordings.get(rid) or {}).get('started_at') or FOREVER, rid)))
 
 
 def _deleted_targets(gone, rows, existing, recordings):
@@ -2603,6 +2655,7 @@ def commit_projection(
     locking_sync = locking_sync_sources(key, rows, existing, recordings)
     moved = set()
     coll = user_conversations(client, uid)
+    returning = refused_talks.returning(rows, recordings)
     held = leases.lease_ref(client, uid, key)
     open_ids = [r['id'] for r in rows if r['status'] == 'in_progress' and not r.get('deleted')]
     if len(open_ids) > 1:
@@ -2829,7 +2882,7 @@ def commit_projection(
         patched = [*absorbed, *((patches.keys() | settle.keys()) if final else ())]
 
         def refuse_deleted(ids):
-            ids = list(dict.fromkeys(ids))
+            ids = list(dict.fromkeys([*ids, *returning]))
             gone = {
                 cid
                 for cid, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
@@ -2837,11 +2890,20 @@ def commit_projection(
             }
             if gone:
                 conflict = Conflict('target_deleted')
-                conflict.feeders = _deleted_feeders(gone, batch_rows, existing)
-                conflict.head = _deleted_head(gone, batch_rows, existing, recordings)
+                planned = {row['id'] for row in rows}
+                own = {cid for cid in gone if cid in planned or cid not in returning}
+                moved_words = {rid for cid in gone for rid in returning.get(cid, ())}
+                conflict.refused = refused_talks.planned(gone, rows, existing, recordings, _direct_documents)
+                conflict.feeders = _deleted_feeders(own, batch_rows, existing) if own else ()
+                conflict.head = _deleted_head(own, batch_rows, existing, recordings) if own else None
                 if conflict.head is None:
-                    conflict.group = _deleted_group(gone, rows, existing, recordings)
+                    conflict.group = (
+                        _deleted_group(own, rows, existing, recordings)
+                        if own
+                        else _oldest_first(moved_words, recordings)
+                    )
                     conflict.head = next(iter(conflict.group), None)
+                conflict.feeders = tuple(sorted({*conflict.feeders, *moved_words}))
                 conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
                 raise conflict
 

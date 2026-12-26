@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from types import MappingProxyType
 from typing import Any, Iterator, Mapping
 
 from omi_logging import trace_context
@@ -40,6 +41,8 @@ class Conflict(RuntimeError):
     feeders: tuple[str, ...] = ()
     # The recordings the earliest refused talk was planned from, when no single one feeds every deleted id.
     group: tuple[str, ...] = ()
+    # The deleted conversations a target_deleted commit planned, with their minutes, for each recording behind them.
+    refused: Mapping = MappingProxyType({})
     # The recordings behind a source_changed commit that their owner deleted. The commit has set them aside.
     deleted_sources: tuple[str, ...] = ()
     # What the park log may say about the conflict (#27655): kinds and counts, never ids or content.
