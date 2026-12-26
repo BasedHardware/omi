@@ -13,7 +13,9 @@ Now the rolled-back job stays owed (`leftovers_owed`, no `expires_at`), and the 
 3. Then it checks what names that ID: a recording, a listen session, a deletion marker, an original's forward link or a
    regional route. Any of them keeps every copy. Listen saves its session or its row before it stores sound, so sound
    that was in the list always has one of them. Only a recording ends the job, because export and deletion find sound
-   under it. Anything else is asked again the next day.
+   under it. If the job records that the owner deleted its own card and the row is marked deleted with that same
+   job ID, keep every copy and check daily until erasure removes the row. Otherwise a late copy can outlive erasure.
+   A deleted row with a different or missing job ID still ends cleanup. A forward link still blocks cleanup.
    One marker keeps nothing: that of the owner's delete of this merge's own card, once the job says so
    (`card_deleted_by_owner` is `true`) and no other merge took the card in. An earlier version of this change kept copies
    for it too. A copy that landed after the card's erasure then stayed for good, because the marker never goes away and
@@ -22,6 +24,11 @@ Now the rolled-back job stays owed (`leftovers_owed`, no `expires_at`), and the 
    recordings only. The card's own erasure takes the same sound at once, so nothing is deleted here that the owner hadn't
    already deleted.
 4. It deletes only the listed versions, and never one stored before the job was admitted.
+
+The server assigns a new UUID to each merge. Shipped clients generate their own recording IDs for listen.
+A custom client that deliberately reuses the returned merge ID during copying or rollback could mix sound or
+lose related data within that account. Reopen the admission and rollback review if any Omi client starts sending
+a server-returned merge ID to listen.
 
 A merge copies framed audio to private storage and reserves no route for it, so those copies are removed like the others.
 Only a merge that a worker stopped between #30752 and that change can have a route under its merged ID. The route keeps

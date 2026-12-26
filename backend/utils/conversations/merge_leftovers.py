@@ -111,7 +111,7 @@ def listed(uid: str, target: str) -> list[Any]:
         canonical_regional_bucket(),
     }
     copies = []
-    for bucket in (storage._get_storage_client().bucket(name) for name in sorted(filter(None, names))):
+    for bucket in (storage.chunk_source_bucket(name) for name in sorted(filter(None, names))):
         versions = {'versions': True} if storage.uses_real_gcs_bucket(bucket) else {}
         for prefix in PREFIXES:
             copies += bucket.list_blobs(prefix=f'{prefix}/{uid}/{target}/', timeout=30, retry=RETRY, **versions)

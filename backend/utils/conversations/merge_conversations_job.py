@@ -26,8 +26,11 @@ AUDIO_WAIT_STEP = timedelta(seconds=30)
 
 # ``held``: the sources stay claimed until a person decides. ``target_kept``: they are back, and a merged row was left.
 NEEDS_PERSON = Counter('omi_conversation_merge_needs_person_total', 'Stopped merges only a person can end', ['outcome'])
-for _outcome in ('held', 'target_kept'):
-    NEEDS_PERSON.labels(outcome=_outcome)  # Starts at 0, so that the first one counts as an increase.
+# Start both series at zero so the first event counts as an increase.
+_PERSON_COUNTERS = {
+    'held': NEEDS_PERSON.labels(outcome='held'),
+    'target_kept': NEEDS_PERSON.labels(outcome='target_kept'),
+}
 
 
 class MergeLeaseLost(RuntimeError):
@@ -231,7 +234,7 @@ def remind(job_id: str, *, firestore_client: Any = None) -> str:
 
 
 def _needs_a_person(outcome: str) -> None:
-    NEEDS_PERSON.labels(outcome=outcome).inc()
+    _PERSON_COUNTERS[outcome].inc()
     record_fallback(
         component='other', from_mode='conversation_merge', to_mode='manual_recovery', reason='other', outcome='degraded'
     )

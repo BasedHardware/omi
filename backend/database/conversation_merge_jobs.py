@@ -436,6 +436,11 @@ def owner_deleted_card(job_id: str, epoch: int, *, firestore_client: Any = None)
     return commit(client.transaction())
 
 
+def _awaiting_erasure(job: dict, job_id: str, target: dict) -> bool:
+    """The owner deleted this job's card, but its asynchronous erasure hasn't removed the row yet."""
+    return job.get(CARD_DELETED) is True and target.get('deleted') is True and target.get(TARGET_JOB) == job_id
+
+
 def finish_recovery(
     job_id: str,
     epoch: int,
@@ -466,7 +471,8 @@ def finish_recovery(
             # Read here, because the owner can delete the card after the caller has looked.
             if conversation_tombstones.deletion_of(client, row['uid'], target, transaction=transaction):
                 return False
-        unused = not _source(client, row['uid'], target).get(transaction=transaction).exists and not any(
+        snapshot = _source(client, row['uid'], target).get(transaction=transaction)
+        unused = (not snapshot.exists or _awaiting_erasure(row, job_id, snapshot.to_dict() or {})) and not any(
             data.get('transcript_corrections_moved_to') == target for data in sources
         )
         now = _now()
@@ -594,8 +600,10 @@ def leftovers_named_by(job: dict, *, firestore_client: Any = None) -> str | None
 
     client = client_for(firestore_client)
     uid, target = job['uid'], job['merge_target_id']
-    if _source(client, uid, target).get().exists:
-        return 'row'
+    snapshot = _source(client, uid, target).get()
+    if snapshot.exists:
+        # Every row protects the files. Only a pending erasure needs another check after the row goes.
+        return 'other' if _awaiting_erasure(job, job['job_id'], snapshot.to_dict() or {}) else 'row'
     ours = job.get(CARD_DELETED) is True and conversation_tombstones.deletion_of(client, uid, target)
     claimed = listen_session if ours else claimed_elsewhere
     if (
@@ -623,6 +631,7 @@ def settle_leftovers(
         if not row.get(LEFTOVERS) or row.get('reconcile_after_at') != job['reconcile_after_at']:
             return False
         now = _now()
+        patch: dict[str, Any]
         if retry_in is None:
             patch = {
                 LEFTOVERS: firestore.DELETE_FIELD,

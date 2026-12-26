@@ -115,3 +115,36 @@ def test_a_hold_on_the_deleted_card_still_waits(everywhere):
     assert everywhere.run() == 'held' and left() == before and everywhere.job[jobs.LEFTOVERS] is True
     del everywhere.rows[('legal_holds', UID)]
     assert everywhere.run(timedelta(days=1)) == 'done' and left() == 0
+
+
+def test_owner_delete_during_stall_keeps_cleanup_due_until_erasure(stopped, monkeypatch):  # noqa: F811
+    from tests.unit.test_merge_leftovers import Cleanup
+
+    rows = stopped.rows.rows
+    target = ('users', UID, 'conversations', stopped.target)
+    rows[target] = {'deleted': True, TARGET_JOB: stopped.job['job_id']}
+    rows[('users', UID, 'deleted_conversations', stopped.target)] = {TARGET_JOB: stopped.job['job_id']}
+    monkeypatch.setattr('utils.conversations.merge_conversations_job._delete_sources', MagicMock())
+    pending = Cleanup(stopped, monkeypatch)
+    assert pending.job[jobs.LEFTOVERS] is True and 'expires_at' not in pending.job
+    assert pending.run() == 'referenced' and pending.copies == stopped.copies
+    assert pending.due_in() == timedelta(days=1)
+    del rows[target]
+    pending.bucket.blob(f'playback/{UID}/{stopped.target}/late.bin').upload_from_string(b'late', if_generation_match=0)
+    assert pending.run(timedelta(days=1)) == 'done' and not pending.copies
+    assert jobs.LEFTOVERS not in pending.job
+
+
+@pytest.mark.parametrize('binding', ['own', 'other', 'missing'])
+def test_only_the_deleted_jobs_own_row_waits_for_erasure(everywhere, binding):
+    left = late_copy(everywhere)
+    row = {'deleted': True}
+    if binding != 'missing':
+        row[TARGET_JOB] = everywhere.stopped.job['job_id'] if binding == 'own' else 'another'
+    everywhere.rows[everywhere.row('conversations')] = row
+    before = left()
+    assert everywhere.run() == 'referenced' and left() == before
+    assert (jobs.LEFTOVERS in everywhere.job) is (binding == 'own')
+    if binding == 'own':
+        del everywhere.rows[everywhere.row('conversations')]
+        assert everywhere.run(timedelta(days=1)) == 'done' and left() == 0
