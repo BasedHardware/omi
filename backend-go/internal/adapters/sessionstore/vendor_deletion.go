@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -29,28 +30,84 @@ const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_
 // A handle asks only whether its whole upload is deleted, so a cut inside one
 // chunk is a no. That chunk still cannot be sent: its own check refuses it.
 func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
+	_, err := s.checkVendorDeletion(ctx, a, key, handle)
+	return err
+}
+
+// Only CheckVendorSend exports the reason, and only for an unavailable check.
+// The pool, query and document reads share the original deadline.
+func (s *Store) checkVendorDeletion(parent context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) (string, error) {
 	if err := a.Err(); err != nil {
-		return err
+		return "other", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+	ctx, cancel := context.WithTimeout(parent, 350*time.Millisecond)
 	defer cancel()
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		if parent.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return "postgres_wait", err
+		}
+		return "other", err
+	}
+	ids, fenced, err := deletionBindings(ctx, conn, a.Tenant(), key, handle)
+	if err != nil {
+		return "other", err
+	}
+	if len(ids) == 0 {
+		if fenced {
+			return "", session.ErrDeleted
+		}
+		if handle != "" {
+			// Purging just one chunk cancels the receipt. Only consult this bit
+			// when no session remains. A silent-only upload may have no session.
+			return "other", s.checkCancelledReceipt(ctx, a.Tenant(), handle)
+		}
+		return "other", session.ErrPrivacyPending
+	}
+	if s.ReadDeletion == nil {
+		return "other", session.ErrPrivacyPending
+	}
+	gone, err := s.ReadDeletion(ctx, a, ids)
+	if handle != "" && (errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown)) {
+		return "", nil
+	}
+	if err != nil {
+		return documentFailure(parent, err), err
+	}
+	if gone {
+		return "", session.ErrDeleted
+	}
+	return "", nil
+}
+
+func documentFailure(parent context.Context, err error) string {
+	switch {
+	case parent.Err() != nil, errors.Is(err, context.Canceled):
+		return "other"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "firestore_timeout"
+	default:
+		return "firestore_error"
+	}
+}
+
+func deletionBindings(ctx context.Context, conn *pgxpool.Conn, uid string, key session.IdempotencyKey, handle string) (ids []docstore.DeletionBinding, fenced bool, err error) {
+	defer conn.Release()
 	query, arg := chunkBindingSQL, string(key)
 	if handle != "" {
 		query, arg = uploadBindingSQL, handle
 	}
-	rows, err := s.pool.Query(ctx, query, a.Tenant(), arg)
+	rows, err := conn.Query(ctx, query, uid, arg)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	defer rows.Close()
-	var ids []docstore.DeletionBinding
-	var fenced bool
 	for rows.Next() {
 		var sid, cid, target string
 		var deleted bool
 		var binding docstore.DeletionBinding
 		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted); err != nil {
-			return err
+			return nil, false, err
 		}
 		if deleted {
 			fenced = true
@@ -59,34 +116,7 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
 		ids = append(ids, binding)
 	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if len(ids) == 0 {
-		if fenced {
-			return session.ErrDeleted
-		}
-		if handle != "" {
-			// Purging just one chunk cancels the receipt. Only consult this bit
-			// when no session remains. A silent-only upload may have no session.
-			return s.checkCancelledReceipt(ctx, a.Tenant(), handle)
-		}
-		return session.ErrPrivacyPending
-	}
-	if s.ReadDeletion == nil {
-		return session.ErrPrivacyPending
-	}
-	gone, err := s.ReadDeletion(ctx, a, ids)
-	if handle != "" && (errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown)) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if gone {
-		return session.ErrDeleted
-	}
-	return nil
+	return ids, fenced, rows.Err()
 }
 
 // VendorStage identifies the grant and payment state at a deletion check.
@@ -170,7 +200,7 @@ func (s *Store) CheckSonioxPost(ctx context.Context, a queue.Admitting, key stri
 
 // CheckVendorSend classifies every refusal other than a deletion as pending.
 func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, stage VendorStage) error {
-	err := s.CheckVendorDeletion(ctx, a, key, "")
+	reason, err := s.checkVendorDeletion(ctx, a, key, "")
 	outcome := "allow"
 	deleted := errors.Is(err, session.ErrDeleted)
 	switch {
@@ -188,7 +218,7 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 		outcome = "unavailable"
 	}
 	if s.ObserveDeletion != nil {
-		s.ObserveDeletion(string(stage), outcome)
+		s.ObserveDeletion(string(stage), outcome, reason)
 	}
 	if err == nil && stage != AfterReply {
 		// Sound already sent cannot be called back. Before a send, it waits.

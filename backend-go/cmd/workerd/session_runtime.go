@@ -465,10 +465,22 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 	}
 }
 
-func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
+func newDeletionMetrics(registry *prometheus.Registry) func(string, string, string) {
 	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
-	registry.MustRegister(checks)
-	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
+	missing := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_unavailable_total",
+		Help: "Unavailable deletion checks by boundary and reason, one per failed check."}, []string{"stage", "reason"})
+	for _, stage := range []string{"before", "soniox_post", "after"} {
+		for _, reason := range []string{"postgres_wait", "firestore_timeout", "firestore_error", "other"} {
+			missing.WithLabelValues(stage, reason)
+		}
+	}
+	registry.MustRegister(checks, missing)
+	return func(stage, outcome, reason string) {
+		checks.WithLabelValues(stage, outcome).Inc()
+		if outcome == "unavailable" {
+			missing.WithLabelValues(stage, reason).Inc()
+		}
+	}
 }
 
 func newServerTextMetrics(registry *prometheus.Registry) func(string, string) {

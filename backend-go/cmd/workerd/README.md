@@ -526,6 +526,11 @@ its recording yet, `span_overlap` a chunk that a cut covers in part, `span_unkno
 that cannot be compared with the chunk because its bounds or the capture clock are not
 usable, and `invalid_binding` a broken merge chain. These chunks wait and are asked about
 again. `unavailable` is a check that could not be read.
+`omi_session_vendor_deletion_unavailable_total{stage,reason}` counts that same subset once.
+`postgres_wait` means the check expired acquiring a connection. `firestore_timeout`
+means the document read returned a deadline error, possibly after SQL spent most
+of the shared 350 ms. Other document read errors use `firestore_error`. A caller
+cancellation, missing binding or query failure falls under `other`.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and

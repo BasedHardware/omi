@@ -33,7 +33,7 @@ type CopyLookup interface {
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
-	ObserveDeletion func(stage, outcome string)
+	ObserveDeletion func(stage, outcome, reason string)
 	ReadDeletion    func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error)
 	// ReadServerTextOff reports an owner whose sound no recogniser may get. Nil asks nobody.
 	ReadServerTextOff func(context.Context, docstore.Live) (bool, error)
