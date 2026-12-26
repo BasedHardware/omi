@@ -1386,6 +1386,31 @@ async def test_an_untouched_neighbour_loses_only_the_texts_that_hold_a_deleted_w
     assert bool(card.get('v3_process_pending')) is again and (world.shown() == (title, 'Summary of kept')) is not again
 
 
+async def test_open_notes_are_refused_when_only_a_repeated_copy_was_removed(world):
+    apart(world, title='About kept', live_summary={'text': SECRET})
+    client = world.firestore()
+    before = deepcopy(world.cards['kept'])
+    world.delete('gone', client=client)
+    card = world.cards['kept']
+    assert card['sync_content_revision'] == before['sync_content_revision']
+    assert card['transcript_segments'] == before['transcript_segments']
+    assert card[CLEAN_OF] == ['gone'] and not card.get('live_summary')
+    until = datetime.now(timezone.utc) + timedelta(minutes=5)
+    client.rows['users', 'u', leases.LEASE_COLLECTION, 'summary-kept'] = {'token': 'token', 'until': until}
+    with pytest.raises(Conflict, match='summary_source_changed'):
+        writers.store_summary(
+            'u',
+            'kept',
+            'token',
+            'earlier',
+            {'title': SECRET, 'overview': SECRET},
+            card['finished_at'],
+            summary_input=before,
+            firestore_client=client,
+        )
+    assert client.rows[path('conversations', 'kept')]['structured']['title'] == 'About kept'
+
+
 async def test_the_open_loops_of_an_untouched_neighbour_are_compared_too(world):
     for said, stays in (('Lunch', True), (f'The {SECRET}', False)):
         apart(world)
