@@ -316,9 +316,8 @@ def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any
     """The mark of the owner's delete, read live. None without one, or if a merge removed the card."""
     ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
     snapshot = ref.get(transaction=transaction)
-    mark = snapshot.to_dict() or {}
-    by_merge = mark.get('sync_merged_into') or mark.get('kept_by_merge')
-    return mark if snapshot.exists and not by_merge else None
+    mark = (snapshot.to_dict() or {}) if snapshot.exists else None
+    return mark if deleted_by_owner(mark) else None
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:

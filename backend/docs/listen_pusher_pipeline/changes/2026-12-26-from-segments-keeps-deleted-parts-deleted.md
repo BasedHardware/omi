@@ -19,6 +19,9 @@ Refused and unclear texts are not stored. The answer is 422 with the code `recor
 is nowhere else. Released apps keep the text, and the Mac asks again about once an hour. A read that fails is the
 retryable 503 `from_segments_text_unreadable`.
 
+An account has 30 uploads an hour. A refused text gives its upload back (`utils/other/from_segments_uploader.py`), up to
+300 an hour: otherwise thirty refused recordings, each sent again every hour, would keep every new one waiting.
+
 `deleted` now stands only for a delete by the owner. A merge leaves a marker too, and its words live on. An upload that
 a merge absorbed is answered `completed`. An upload that the server took back under a legal hold keeps a marker with
 `taken_back` and is refused again.
@@ -32,7 +35,8 @@ gives up on a refused text, it closes the row hidden instead of visible.
 A save that did not happen is no longer answered `completed`. The request asks for a retry, and the job runs again.
 
 `omi_from_segments_text_checks_total` counts the answers by outcome (`clear`, `refused`, `unclear`), and the unclear ones
-by reason.
+by reason. A refused recording is counted again at every attempt. The log lines `from_segments_text_refused` and
+`from_segments_text_unclear` carry a hash of the upload's id (`upload=`), so different hashes are different recordings.
 
 An upload whose recording is not on the server under that id is stored as before. No flag, no change for rows that
 already exist. The realtime webhook of an on-device recording is still sent when its text is stored, so a delete a

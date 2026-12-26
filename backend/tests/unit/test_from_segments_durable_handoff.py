@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import threading
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -11,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
 import pytest
+from redis.exceptions import RedisError
 
 import database.conversations as conversations_db
 from database import conversation_terminal_title, conversation_tombstones, legal_holds, recording_text_replay
@@ -20,6 +22,7 @@ from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline import realtime_webhooks
 from utils.byok import set_byok_keys
 from utils.conversations import deleted_upload, finalizer
+from utils.other import endpoints, from_segments_uploader
 
 PATH = '/v1/conversations/from-segments'
 
@@ -491,6 +494,57 @@ def test_marks_that_cannot_be_read_ask_for_a_retry(store, client):
     assert answer.headers['Retry-After']
     assert (store.rows, store.jobs) == ({}, [])
     assert _checks('unclear', 'unreadable') == before + 1
+
+
+@pytest.fixture
+def used(monkeypatch):
+    """How much of each hourly limit is used up."""
+    used = Counter()
+
+    def check(_key, policy, limit, _window):
+        used[policy] += 1
+        return used[policy] <= limit, 0, 60
+
+    def release(_key, policy):
+        used[policy] -= 1
+
+    monkeypatch.setattr(endpoints, 'check_rate_limit', check)
+    monkeypatch.setattr(from_segments_uploader, 'check_rate_limit', check)
+    monkeypatch.setattr(from_segments_uploader, 'release_rate_limit', release)
+    monkeypatch.setattr(from_segments_uploader, 'get_effective_limit', lambda _policy: (REFUSED_AN_HOUR, 3600))
+    return used
+
+
+REFUSED_AN_HOUR = 40
+
+
+def test_refused_texts_never_keep_a_new_recording_waiting(store, client, used):
+    store.rows['session-1'] = CUT
+    for _ in range(REFUSED_AN_HOUR):
+        assert _refused(client.post(PATH, json=_body()))
+    assert used['conversations:from-segments'] == 0
+
+    assert client.post(PATH, json=_body(client_session_id='new')).status_code == 503
+    assert len(store.jobs) == 1
+    assert used['conversations:from-segments'] == 1
+
+    # Past their own limit refused texts use up uploads again, so nobody can ask without an end.
+    answers = [client.post(PATH, json=_body()).status_code for _ in range(30)]
+    assert answers == [422] * 29 + [429]
+
+
+def test_every_other_answer_uses_up_an_upload(store, client, used):
+    store.tombstones['gone'] = {'deleted_at': datetime.now(timezone.utc)}
+    assert client.post(PATH, json=_body(client_session_id='gone')).json()['status'] == 'deleted'
+    assert client.post(PATH, json=_body()).status_code == 503
+    assert used['conversations:from-segments'] == 2
+    assert used['conversations:from-segments-refused'] == 0
+
+
+def test_a_refusal_stays_one_when_its_upload_cannot_be_given_back(store, client, used, monkeypatch):
+    store.rows['session-1'] = CUT
+    monkeypatch.setattr(from_segments_uploader, 'release_rate_limit', MagicMock(side_effect=RedisError('down')))
+    assert _refused(client.post(PATH, json=_body()))
 
 
 @pytest.mark.parametrize('recording_id', ['a/b', '..', '__x__', 'x' * 1501])

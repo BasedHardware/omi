@@ -101,6 +101,7 @@ from utils.apps import update_personas_async
 from utils.log_sanitizer import sanitize
 from utils.other.endpoints import with_rate_limit, get_current_user_uid
 from utils.other.from_segments_503 import FromSegments503Route
+from utils.other.from_segments_uploader import get_uploader_uid
 from utils.other.raise_site import serialized_detail_bytes
 from utils.llm.gateway_error_contract import (
     is_retryable_processing_http_exception,
@@ -2688,7 +2689,7 @@ async def _await_from_segments(
 async def create_conversation_from_segments_user(
     request: CreateConversationFromTranscriptRequest,
     http_request: Request,
-    uid: str = Depends(with_rate_limit(get_current_user_uid, "conversations:from-segments")),
+    uid: str = Depends(get_uploader_uid),
 ):
     """Create a conversation from already-transcribed segments (Firebase-authed).
 

@@ -14,6 +14,7 @@ from database.legal_holds import LegalHoldActive, assert_account_deletion_permit
 from database.recording_text_replay import RecordingTextRefused, RecordingTextUnclear, hide_unstorable
 from utils.conversations.media_disclosure import READ_ERRORS
 from utils.llm.gateway_error_contract import retryable_processing_response
+from utils.log_sanitizer import hash_log_identifier
 from utils.metrics import OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL
 from utils.observability.reasons import ReasonFamily, RecordingTextReason, reason_label
 
@@ -75,37 +76,43 @@ def deleted_or_merged(uid: str, conversation_id: str, recording_id: str) -> Lite
     if mark is None:
         return None
     if mark.get(conversation_tombstones.TAKEN_BACK):
-        with _checked():
+        with _checked(conversation_id):
             raise RecordingTextRefused
     return 'merged'
 
 
-def _not_stored() -> HTTPException:
+class RecordingTextNotStored(HTTPException):
     """Neither ``completed`` nor ``deleted``: after one a client may drop its copy, and after the other it does."""
-    return HTTPException(
-        status_code=422,
-        detail={
-            'code': 'recording_text_not_stored',
-            'message': 'Words of this recording were deleted or corrected. Its text was not stored.',
-        },
-    )
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=422,
+            detail={
+                'code': 'recording_text_not_stored',
+                'message': 'Words of this recording were deleted or corrected. Its text was not stored.',
+            },
+        )
 
 
 @contextmanager
-def _checked() -> Iterator[None]:
-    """Count the verdict on a recording's text. A refusal and a doubt store nothing, a failed read asks for a retry."""
+def _checked(conversation_id: str) -> Iterator[None]:
+    """Count the verdict on a recording's text. A refusal and a doubt store nothing, a failed read asks for a retry.
+
+    The counter counts answers, and apps ask again every hour. The lines tell how many recordings those are.
+    """
     try:
         yield
     except RecordingTextRefused as refusal:
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='refused', reason='none').inc()
-        logger.info('from_segments_text_refused')
-        raise _not_stored() from refusal
+        logger.warning('from_segments_text_refused upload=%s', hash_log_identifier(conversation_id))
+        raise RecordingTextNotStored() from refusal
     except RecordingTextUnclear as doubt:
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(
             outcome='unclear', reason=reason_label(ReasonFamily.RECORDING_TEXT, doubt.reason, RecordingTextReason)
         ).inc()
-        logger.warning('from_segments_text_unclear reason=%s', doubt.reason)
-        raise _not_stored() from doubt
+        upload = hash_log_identifier(conversation_id)
+        logger.warning('from_segments_text_unclear reason=%s upload=%s', doubt.reason, upload)
+        raise RecordingTextNotStored() from doubt
     except READ_ERRORS as error:
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='unclear', reason='unreadable').inc()
         raise retryable_processing_response('from_segments_text_unreadable') from error
@@ -113,7 +120,7 @@ def _checked() -> Iterator[None]:
 
 def store_text(create: Callable[..., bool], uid: str, payload: dict[str, Any], **options: Any) -> bool:
     """Create the conversation. ``create`` checks the recording in its own transaction."""
-    with _checked():
+    with _checked(payload['id']):
         created = create(uid, payload, **options)
     if created:
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='clear', reason='none').inc()
@@ -130,7 +137,7 @@ def take_back(uid: str, conversation_id: str) -> RecordingTextRefused | Recordin
 
 def take_back_or_retry(uid: str, conversation_id: str) -> None:
     """The same for a request, which then says that the text is not stored."""
-    with _checked():
+    with _checked(conversation_id):
         try:
             refusal = take_back(uid, conversation_id)
         except READ_ERRORS:
