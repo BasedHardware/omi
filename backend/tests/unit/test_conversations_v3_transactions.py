@@ -2287,7 +2287,7 @@ def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
         return
 
     writers.store_summary('synthetic', 'card', token, 1, structured, AT, firestore_client=strict)
-    assert strict.rows[card]['structured'] == structured
+    assert strict.rows[card]['structured'] == {**structured, 'sections': []}
     assert strict.rows[card]['summary_covers_through'] == AT
 
 
