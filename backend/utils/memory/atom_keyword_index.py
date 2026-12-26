@@ -42,6 +42,8 @@ from utils.memory.memory_system import (
 from utils.memory_search_coverage import mark_search_incomplete
 from utils.observability.fallback import record_fallback
 from utils.retrieval.lexical_recall import (
+    PLAIN_SEARCH_CUTOFF_MS,
+    LexicalRecallTimeout,
     Document,
     is_typesense_transient_error,
     plan_query,
@@ -117,6 +119,13 @@ def _typesense_client() -> Any:
     from utils.conversations.search import client
 
     return client
+
+
+def _typesense_search_client() -> Any:
+    """A read client that never retries; writes keep the SDK's retries."""
+    from utils.conversations.search import keyword_search_client
+
+    return keyword_search_client()
 
 
 def memories_collection_name() -> str:
@@ -335,7 +344,7 @@ def _schema_field_names(schema: Payload) -> set[str]:
     return {str(field.get("name")) for field in _payload_list(schema.get("fields")) if field.get("name")}
 
 
-def ensure_ledger_keyword_schema() -> None:
+def ensure_ledger_keyword_schema(client: Any = None) -> None:
     """Adopt the ledger index fields on a pre-ledger collection; fail closed otherwise.
 
     ``ensure_memories_collection`` includes the ledger fields only when it
@@ -345,11 +354,11 @@ def ensure_ledger_keyword_schema() -> None:
     are all optional and additive, so adopting them is a bounded idempotent
     alter. A concurrent adopter can win the race; the post-alter re-read is
     the authority, and a collection still missing fields after the attempt
-    keeps failing closed.
+    keeps failing closed. A search passes its own client, which never retries.
     """
 
     collection_name = memories_collection_name()
-    collection = _typesense_client().collections[collection_name]
+    collection = (client or _typesense_client()).collections[collection_name]
     try:
         schema = _payload_or_empty(collection.retrieve())
     except Exception as exc:
@@ -534,13 +543,12 @@ def _recall_memory_ids(query: str, *, filter_by: str, limit: int) -> Optional[Li
     if not plan:
         return None
     rows = recall_documents(
-        _typesense_client(),
+        _typesense_search_client(),
         memories_collection_name(),
         plan,
         query_by="content,entity_terms,predicate",
         filter_by=filter_by,
         include_fields="id,memory_id,content,entity_terms,predicate,created_at",
-        want=limit,
     )
     documents = [
         Document(
@@ -552,6 +560,29 @@ def _recall_memory_ids(query: str, *, filter_by: str, limit: int) -> Optional[Li
         for row in rows
     ]
     return [hit.id for hit in rank_documents(plan, documents)][:limit]
+
+
+def _plain_search_memory_ids(client: Any, query: str, *, filter_by: str, limit: int) -> List[str]:
+    """Memory ids from one newest-first search. A search the index cut short raises, like an outage."""
+    search_parameters = {
+        "q": query,
+        "query_by": "content,entity_terms,predicate",
+        "filter_by": filter_by,
+        "sort_by": "created_at:desc",
+        "per_page": max(1, min(limit, 60)),
+        "page": 1,
+        "search_cutoff_ms": PLAIN_SEARCH_CUTOFF_MS,
+    }
+    results = _payload_or_empty(client.collections[memories_collection_name()].documents.search(search_parameters))
+    if results.get("search_cutoff") is True:
+        raise LexicalRecallTimeout("search timed out in the index")
+    memory_ids: List[str] = []
+    for hit in _payload_list(results.get("hits")):
+        doc = _payload_or_empty(hit.get("document"))
+        memory_id = doc.get("memory_id") or doc.get("id")
+        if memory_id:
+            memory_ids.append(str(memory_id))
+    return memory_ids
 
 
 def keyword_search_memory_ids(
@@ -601,24 +632,7 @@ def keyword_search_memory_ids(
                     component="other", from_mode="none", to_mode="none", reason="other", outcome="degraded", log=logger
                 )
 
-        search_parameters = {
-            "q": query,
-            "query_by": "content,entity_terms,predicate",
-            "filter_by": filter_by,
-            "sort_by": "created_at:desc",
-            "per_page": max(1, min(limit, 60)),
-            "page": 1,
-        }
-        results = _payload_or_empty(
-            _typesense_client().collections[memories_collection_name()].documents.search(search_parameters)
-        )
-        memory_ids: List[str] = []
-        for hit in _payload_list(results.get("hits")):
-            doc = _payload_or_empty(hit.get("document"))
-            memory_id = doc.get("memory_id") or doc.get("id")
-            if memory_id:
-                memory_ids.append(str(memory_id))
-        return memory_ids
+        return _plain_search_memory_ids(_typesense_search_client(), query, filter_by=filter_by, limit=limit)
     except Exception as exc:
         logger.warning("keyword_search_memory_ids failed uid=%s, falling back to vector-only: %s", uid, exc)
         mark_search_incomplete()
@@ -644,7 +658,8 @@ def keyword_search_ledger_memory_ids(
     if not user_allows_atom_keyword_index(uid, db_client=db_client) or not (query or "").strip():
         return []
     try:
-        ensure_ledger_keyword_schema()
+        client = _typesense_search_client()
+        ensure_ledger_keyword_schema(client)
         filter_by = (
             f"userId:={_typesense_filter_literal(uid)} && layer:={MemoryLayer.long_term.value} "
             f"&& status:={MemoryItemStatus.active.value} && schema_version:=1 "
@@ -653,27 +668,7 @@ def keyword_search_ledger_memory_ids(
             "&& ledger_row_state:=`open` "
             f"&& ledger_kind:=[{','.join(_typesense_filter_literal(kind) for kind in sorted(parsed_kinds))}]"
         )
-        results = _payload_or_empty(
-            _typesense_client()
-            .collections[memories_collection_name()]
-            .documents.search(
-                {
-                    "q": query,
-                    "query_by": "content,entity_terms,predicate",
-                    "filter_by": filter_by,
-                    "sort_by": "created_at:desc",
-                    "per_page": max(1, min(limit, 60)),
-                    "page": 1,
-                }
-            )
-        )
-        memory_ids: List[str] = []
-        for hit in _payload_list(results.get("hits")):
-            doc = _payload_or_empty(hit.get("document"))
-            memory_id = doc.get("memory_id") or doc.get("id")
-            if memory_id:
-                memory_ids.append(str(memory_id))
-        return memory_ids
+        return _plain_search_memory_ids(client, query, filter_by=filter_by, limit=limit)
     except Exception as exc:
         logger.warning("ledger keyword search failed closed uid=%s error_type=%s", uid, type(exc).__name__)
         return []
