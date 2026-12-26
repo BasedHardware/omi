@@ -92,7 +92,7 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 	owner := &alive{tenant: "owner"}
 	chunk := func(age time.Duration) []docstore.DeletionBinding {
 		start := float64(deletedAt.Add(-age).Unix())
-		return []docstore.DeletionBinding{{IDs: []string{"from"}, Start: start, End: start + 30}}
+		return []docstore.DeletionBinding{{IDs: []string{"from"}, Start: start, End: start + 30, Send: true}}
 	}
 	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || chains.reads != 0 || reader.TimeSet(t.Context(), owner) {
 		t.Fatalf("off: %v %v, %d reads", gone, err, chains.reads)
@@ -107,6 +107,11 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 	}
 	if gone, err := reader.Deleted(t.Context(), owner, chunk(-time.Minute)); gone || err != nil {
 		t.Fatalf("new chunk: %v %v", gone, err)
+	}
+	receipt, before := chunk(time.Hour), chains.reads
+	receipt[0].Send = false
+	if gone, err := reader.Deleted(t.Context(), owner, receipt); gone || err != nil || chains.reads != before {
+		t.Fatalf("upload receipt: %v %v, %d reads", gone, err, chains.reads-before)
 	}
 	if !reader.TimeSet(t.Context(), owner) {
 		t.Fatal("the upload door was not told")

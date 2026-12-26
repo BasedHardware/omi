@@ -60,6 +60,11 @@ func (r *DeletionReader) readsTime() bool {
 	return r.Time == DeletedTimeCount || r.Time == DeletedTimeOn
 }
 
+// sendsTime is false for upload receipts and replays: they do not send sound anywhere.
+func (r *DeletionReader) sendsTime(groups []DeletionBinding) bool {
+	return r.readsTime() && slices.ContainsFunc(groups, func(b DeletionBinding) bool { return b.Send })
+}
+
 func (r *DeletionReader) timePath(uid string) (string, error) {
 	ref, err := Doc("users", uid, "deletion_times", "current")
 	return r.database + "/documents/" + ref.path, err
