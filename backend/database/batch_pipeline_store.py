@@ -67,6 +67,7 @@ from database.batch_pipeline_transaction_labels import (
 )
 from utils.sync.stage import collection_name
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, status_read_budget
+from utils.batch_pipeline.held_terminal import HELD_FIELDS, MAX_QUARANTINED, may_come_back
 from utils.batch_pipeline.input_retention import (
     INPUT_AGE_DELETED_FIELD,
     age_deleted,
@@ -479,8 +480,9 @@ class FirestoreStore:
         return [doc.id for doc in query.limit(max(1, min(limit, 100))).stream()]
 
     def unsettled_pieces(self, owner_key: str, limit: int) -> list[str]:
-        """The owner's pieces outside the merge queue that a charge may still come for, at most ``limit`` of a kind:
-        published ones whose upload is not settled, and quarantined ones. A long read: not for a transaction."""
+        """The owner's pieces outside the merge queue that a charge may still come for: published ones whose upload is
+        not settled, at most ``limit``, and quarantined ones that did not fail for good. A long read: not for a
+        transaction."""
         published = (
             self.client.collection(f'{self.namespace}_results')
             .where('owner_key', '==', owner_key)
@@ -495,7 +497,12 @@ class FirestoreStore:
             .order_by('segment_id')
         )
         size = max(1, min(limit, 500))
-        return [doc.id for query in (published, held) for doc in query.select([]).limit(size).stream(timeout=60)]
+        pieces, rows = [], []
+        for doc in published.select([]).limit(size).stream(timeout=20):
+            pieces.append(doc.id)
+        for doc in held.select(HELD_FIELDS).limit(MAX_QUARANTINED).stream(timeout=20):
+            rows.append((doc.id, doc.to_dict()))
+        return [*pieces, *may_come_back(rows)]
 
     def __init__(self, namespace: str, *, firestore_client: Any = None):
         # Require a stage-qualified name; never infer dev from the customer project.

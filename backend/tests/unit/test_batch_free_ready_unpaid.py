@@ -26,7 +26,7 @@ from tests.unit.test_batch_free_ready import (
 from tests.unit.test_batch_pipeline_merge_deleted_head import DeletionStore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
 from utils.batch_pipeline import backlog_release_checks as checks
-from utils.batch_pipeline import free_ready, go_uncounted
+from utils.batch_pipeline import free_ready, go_uncounted, held_terminal
 from utils.batch_pipeline import free_ready_unpaid as unpaid
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.merge import GPU_DEPTH_HOLD_AGE_SECONDS, OrderedMerge
@@ -264,16 +264,84 @@ def sent_again(tx, job, now):
     tx.put('owners', KEY, {**owner, 'revision': owner['revision'] + 1})  # As ``restore_reupload`` does.
 
 
-BACK = [
-    (parked_since_last_month, Scheduler.release_backlog_in_transaction),
-    (parked_for_the_allowance, a_new_month),
-    (recovery_gave_up, Scheduler.requeue_quarantined_in_transaction),
-    (its_audio_was_lost, sent_again),
-]
+def test_a_piece_the_idle_release_lets_go_counts_all_the_time(asks):
+    """350 of 300 again: ``next`` was let through, then ``g`` came back and was charged to the same month."""
+    parked_since_last_month(asks)
+    asks.open()
+    assert owed(asks)['u9']['2026-12'] == 60 * MINUTE
+    assert publish(asks) is None and publish(asks) is None and asks.refusal() == 'free_uncharged'
+    change(asks, lambda tx, job: Scheduler.release_backlog_in_transaction(tx, job, asks.now))
+    assert owed(asks) == {'u9': {'2026-12': 60 * MINUTE}}
+    finish(asks)
+    assert publish(asks)['segment_id'] == 'g'
+    settle(asks)
 
 
-@pytest.mark.parametrize(('leave', 'back'), BACK, ids=['idle_release', 'new_month', 'operator_redrive', 'sent_again'])
-def test_a_piece_that_comes_back_counts_from_that_moment(asks, leave, back):
+def test_a_parked_piece_that_will_be_judged_leaves_this_month_alone(asks):
+    asks.open()
+    asks.now += 60
+    parked_since_last_month(asks)
+    asks.store.rows['owners', KEY][checks.FIELD] = {'started_at': asks.now + 60}
+    assert owed(asks) == {'u9': {'2026-12': 60 * MINUTE}}
+    asks.store.rows['jobs', 'g']['capture_at'] = at('2026-10-20T12:00')
+    assert owed(asks) == {'u9': {'2026-10': 60 * MINUTE}} and known(asks)
+    change(asks, lambda tx, job: a_new_month(tx, job, asks.now))
+    assert owed(asks) == {} and known(asks) is None  # The answer from before is of another queue.
+
+
+def test_a_piece_that_is_not_parked_counts_only_where_it_is_charged(asks):
+    asks.now = at('2027-01-05T12:00')
+    asks.store.rows['intakes', 'job-u9'] = {'usage_period': '2027-01'}
+    piece(asks)
+    assert owed(asks) == {'u9': {'2027-01': 60 * MINUTE}}
+
+
+def test_a_piece_of_the_same_upload_that_failed_for_good_does_not_count(asks):
+    both = ['g', 'f']
+    piece(asks, siblings=both)
+    row = piece(asks, 'f', FRONT + 3600, 60, siblings=both, merge_pending=False, recovery_state='failed_held')
+    row['state'] = 'quarantined'
+    assert owed(asks) == COMES
+    asks.store.rows['jobs', 'f']['recovery_state'] = 'prepared'
+    assert owed(asks) == {'u9': {'2026-12': 120 * MINUTE}}
+
+
+def queued_after_the_release_began(world, row):
+    world.store.rows['owners', KEY][checks.FIELD] = {'started_at': row['enqueued_at'] - 60}
+
+
+def let_through_before(world, row):
+    world.store.rows['owners', KEY][unpaid.FIELD] = {'at': world.now, 'pieces': ['g']}
+
+
+def recognised_after_all(world, row):
+    row['source_alias_fallback'] = {'source_segment_id': 'original'}
+
+
+@pytest.mark.parametrize('why', [queued_after_the_release_began, let_through_before, recognised_after_all])
+def test_a_parked_piece_that_will_not_be_judged_counts_this_month_too(asks, why):
+    parked_since_last_month(asks)
+    asks.store.rows['owners', KEY][checks.FIELD] = {'started_at': asks.now + 60}
+    why(asks, asks.store.rows['jobs', 'g'])
+    assert owed(asks) == {'u9': {'2026-12': 60 * MINUTE, '2027-01': 60 * MINUTE}}
+    change(asks, lambda tx, job: a_new_month(tx, job, asks.now))
+    assert owed(asks)['u9']['2027-01'] == 60 * MINUTE
+
+
+def test_a_piece_parked_with_a_broken_clock_counts_where_the_idle_release_charges_it(asks):
+    parked_for_the_allowance(asks)
+    asks.store.rows['jobs', 'g']['capture_at'] = asks.now + 90 * 86400
+    asks.store.rows['owners', KEY][checks.FIELD] = {'started_at': asks.now + 60}
+    assert owed(asks) == {'u9': {'2026-11': 60 * MINUTE}}
+    asks.store.rows['jobs', 'g']['idle_backlog'] = {'period': '2026-10'}  # Released once before.
+    assert owed(asks) == {'u9': {'2026-10': 60 * MINUTE}}
+
+
+BACK = [(recovery_gave_up, Scheduler.requeue_quarantined_in_transaction), (its_audio_was_lost, sent_again)]
+
+
+@pytest.mark.parametrize(('leave', 'back'), BACK, ids=['operator_redrive', 'sent_again'])
+def test_a_piece_that_failed_for_good_counts_from_the_moment_it_is_sent_again(asks, leave, back):
     """The answer read before is not used: ``next`` would have fitted by it."""
     leave(asks)
     asks.open()
@@ -523,6 +591,28 @@ def test_an_owner_with_more_than_can_be_counted_is_held(asks, monkeypatch, limit
     assert asked == ('free_uncounted', None)
 
 
+def test_too_many_parked_pieces_hold_the_owner(asks, monkeypatch):
+    for index in range(4):
+        piece(
+            asks, f'g{index}', FRONT + index * 61, 0.01, upload=f'v{index}', state='allowance_held', merge_pending=False
+        )
+    monkeypatch.setattr(unpaid, 'PAGE_ROWS', 2)
+    assert len(owed(asks)) == 4
+    monkeypatch.setattr(unpaid, 'MAX_PENDING', 4)
+    assert owed(asks) is None
+
+
+def test_pieces_that_failed_for_good_do_not_stop_the_account(asks, monkeypatch):
+    for index in range(5):
+        row = piece(asks, f'g{index}', FRONT + index * 61, 1, upload=f'v{index}', merge_pending=False)
+        row.update(state='quarantined', recovery_state='failed_held')
+    monkeypatch.setattr(unpaid, 'MAX_UNSETTLED', 4)
+    assert owed(asks) == {}
+    monkeypatch.setattr(held_terminal, 'MAX_QUARANTINED', 5)
+    asks.open()
+    assert publish(asks) is None and publish(asks) is None and asks.refusal() == free_ready.UNREAD
+
+
 @pytest.fixture
 def go(asks, monkeypatch):
     """The owner's uploads go through Go, except what Python already has."""
@@ -555,6 +645,12 @@ def test_nothing_is_given_out_while_go_has_audio_that_was_over_the_cap(asks, go)
     asks.over_cap_in_go = False
     ten_minutes_later()
     assert asks.drain() == ['next']
+
+
+def test_go_is_asked_after_a_way_back_to_python_too(asks, go):
+    asks.store.rows['owners', KEY] = {'batch_engine': 'python', 'batch_engine_epoch': 3}
+    go.uncounted.return_value = {'2026-12': 60 * MINUTE}
+    assert asks.drain() == [] and asks.refusal() == 'free_uncharged'
 
 
 def test_an_owner_whose_uploads_never_went_to_go_is_not_asked_about(asks, go):

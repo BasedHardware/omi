@@ -547,14 +547,14 @@ def test_a_recording_with_too_many_pieces_stays_held(world, monkeypatch):
     assert len(world.drain()) == 9
 
 
-def test_an_upload_of_too_many_pieces_stops_the_account(world, monkeypatch):
-    """Where such a recording ends is not known, so nothing behind it is taken for another."""
+def test_an_upload_of_too_many_pieces_does_not_stop_the_account(world, monkeypatch):
+    """None of its pieces goes, also not one that comes hours later. What was recorded after it does."""
     monkeypatch.setattr(free_ready, 'MAX_SIBLINGS', 2)
     names = ['a', 'b', 'c']
     for index, name in enumerate(names):
         world.piece(name, DEC + index * 3600, 1, siblings=names)
     world.piece('next', DEC + 9 * 3600, 1, upload='u2')
-    assert world.drain() == [] and world.refusal() == 'free_uncounted' and world.passed() == []
+    assert world.drain() == ['next'] and world.passed() == ['free_unfinished'] * 3
 
 
 @pytest.mark.parametrize('state', ['provider_pending', 'result_ready'])

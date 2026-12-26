@@ -271,10 +271,10 @@ EXCEPTIONS: dict[str, SelectorException] = {
     ),
     'database.batch_pipeline_store.FirestoreStore.unsettled_pieces': _legacy(
         'Everything one free owner is not charged for yet; a cut-off answer releases nothing',
-        1000,
+        5000,
         'at most once a minute and process for an owner of the free-ready-text cohort',
         'Keep uncharged seconds on the owner row, or retire with the cohort',
-        'c5d5b4e062e12ae21d350fe910b6d9a1d607398c1300db60ab41b85bd212dea8',
+        'ec3b7f3da5fec624d7e80053497013d4a6fe6c4a423dcf781a7f79091479b098',
     ),
     'database.batch_pipeline_store.FirestoreStore.packing_candidates': _legacy(
         'Projected owner prefix includes intervening unready rows to detect order barriers',
@@ -585,8 +585,8 @@ _SQL_PORTS = (
     (
         'PostgresStore.unsettled_pieces',
         'FirestoreStore.unsettled_pieces',
-        1000,
-        '6c850d78c9dc9f40cf28dec2ad2fa46029f2f4dd3bf441745e878a825383743e',
+        5000,
+        '1e18ae3506c24ca4975461588fdb71d3b894464a47bc90497c2c42d4e315dae5',
     ),
     ('PostgresStore.due', 'due', 100, 'c3e6159d781d54bcf3f6c1c8598ecdb3c3c40e3544cb73e7e4e4cec4c1285d04'),
     (

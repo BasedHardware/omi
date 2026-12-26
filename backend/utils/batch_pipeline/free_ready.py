@@ -75,7 +75,7 @@ def judge(
         return 'free_uncounted', None
     rows, whole = _recording(tx, owner, job, early, whole=reason is None)
     if not rows:
-        return 'free_uncounted', None
+        return 'free_uncounted', None  # A piece without a length: how much would go cannot be told.
     if not whole or (parked and _parked(tx, store, rows)):
         return reason or 'free_unfinished', place(rows[-1])
     reason = _no_room(tx, owner, job, rows, owed.uploads, owed.waiting, now)
@@ -99,7 +99,7 @@ def _no_room(tx, owner: dict, job: dict, rows: list[dict], unpaid_uploads: dict,
     if limit is None:
         return 'free_minutes'
     others = [months for content, months in unpaid_uploads.items() if content not in uploads]
-    for month, seconds in unpaid.by_month(tx, own, now).items():
+    for month, seconds in unpaid.by_month(tx, owner, own, now).items():
         room = limit - _used(client, owner_id, month)  # Read last: a charge is in the rows above or in this.
         if seconds > room:
             return 'free_minutes'
@@ -134,9 +134,10 @@ def _recording(
 ) -> tuple[list[dict], bool]:
     """The pending pieces of the recording from this one on, and whether all of them can go now.
 
-    No pieces when it belongs to more than can be read here. Its end is found also when it cannot go, so that none of
-    its later pieces is taken for the start of another. One that came into a recording already let through ends at the
-    next piece of that, which goes in any case.
+    Its end is found also when it cannot go, so that none of its later pieces is taken for the start of another. When
+    its uploads have more pieces than can be read here, it ends at the next pause: what comes of them later is passed
+    over in the same way. One that came into a recording already let through ends at the next piece of that, which goes
+    in any case.
     """
     rows: list[dict] = []
     siblings: set[str] = set()  # All pieces of the uploads met so far,
@@ -158,7 +159,8 @@ def _recording(
             siblings |= new
             wanted |= new
             if len(siblings) > MAX_SIBLINGS:
-                return [], False
+                whole = False
+                wanted.clear()
             end = max(end, row['capture_at'] + row['duration_seconds'])
         page = tx.pending_page(job['owner_key'], PAGE_ROWS, after=place(rows[-1]))
         if not page:

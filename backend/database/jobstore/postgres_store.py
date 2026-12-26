@@ -62,6 +62,7 @@ from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
+from utils.batch_pipeline.held_terminal import HELD_FIELDS, MAX_QUARANTINED, may_come_back
 from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
@@ -328,11 +329,13 @@ class PostgresStore:
                 (self.namespace, owner_key, list(PROJECTION_OBLIGATION_STATES), size),
             ).fetchall()
             held = conn.execute(
-                "SELECT key FROM jobs WHERE namespace=%s AND state='quarantined' AND owner_key=%s "
+                "SELECT key, (SELECT COALESCE(jsonb_object_agg(field, jobs.doc -> field), '{}'::jsonb) "
+                'FROM unnest(%s::text[]) AS requested(field) WHERE jobs.doc ? field) FROM jobs '
+                "WHERE namespace=%s AND state='quarantined' AND owner_key=%s "
                 'ORDER BY capture_at, key COLLATE "C" LIMIT %s',
-                (self.namespace, owner_key, size),
+                (list(HELD_FIELDS), self.namespace, owner_key, MAX_QUARANTINED),
             ).fetchall()
-        return [row[0] for row in (*published, *held)]
+        return [*(row[0] for row in published), *may_come_back(held)]
 
     def __init__(
         self,

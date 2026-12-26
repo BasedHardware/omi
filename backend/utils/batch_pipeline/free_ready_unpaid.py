@@ -7,12 +7,15 @@ report itself. The answer is read from the rows the charge is made from:
 - Published pieces whose upload is not settled, until ``prepare_accounting`` has them.
 - Pieces in the queue, or still in recovery, that will be published without asking ``free_ready``: fresh ones, those of
   our own recogniser, an alias. One that will ask is judged when its turn comes.
+- Every piece parked for the allowance, in the month it was recorded in: the idle release lets it go without asking for
+  room in that month. A credit or a new month puts it back in the queue. When it will not ask there, it counts in the
+  months it would be charged to then as well.
 - Every piece ``free_ready`` already let through, also a parked one: it goes whenever it returns.
-- For an owner of the Go engine, what Go says it can still put on the counter. Audio that was over the cap before is
-  charged here once Go is done with it (``open_in_go``): while there is some, nothing is given out.
+- For an owner whose uploads went to Go at any time, what Go says it can still put on the counter. Audio that was over
+  the cap before is charged here once Go is done with it (``open_in_go``): while there is some, nothing is given out.
 
-Not here: a piece of another recording that is parked until someone decides about it. It counts from the moment it is
-back in the queue.
+Not here: a piece of another recording that failed for good and only an operator can send again, and audio that has not
+reached the queue. Both count from the moment they are in it.
 
 The read is too long for the commit transaction, so it goes before it. Its answer holds while the queue of the owner is
 as it was (``_queue``): every admission, recovery and commit changes the owner row, and a release of the allowance hold
@@ -30,8 +33,10 @@ from time import monotonic
 
 from cachetools import TTLCache
 
+from config import batch_idle_backlog
 from database._client import get_data_plane_firestore_client
 from database.batch_engine_pin import read_pin
+from database.batch_pipeline_allowance_hold import STATE as PARKED
 from database.batch_pipeline_legacy_period import capture_period, legacy_period, stamped_period
 from database.batch_pipeline_projection_usage import usage_stamp
 from database.sync_content_documents import sync_content_document
@@ -100,16 +105,16 @@ def _read(store, owner_id: str, now: float) -> Unpaid:
     # First of all: whatever joins the queue or is published after this changes one of the two.
     owner, allowance = store.run(lambda tx: (tx.get('owners', key), tx.get('allowance_holds', key)))
     queue, through = _queue(owner, allowance), granted(owner)
-    in_go = _in_go(owner_id, read_pin(owner).engine)
+    in_go = _in_go(owner_id, read_pin(owner).epoch)
     if in_go is None:
         return Unpaid(queue, None, ())
-    outside = store.unsettled_pieces(key, MAX_UNSETTLED + 1)
-    if len(outside) > MAX_UNSETTLED:
+    outside, parked = store.unsettled_pieces(key, MAX_UNSETTLED + 1), _parked(store, key)
+    if len(outside) > MAX_UNSETTLED or parked is None:
         return Unpaid(queue, None, ())
 
     def body(tx) -> Unpaid:
         uploads: dict[str, list[str]] = {}
-        rows = [tx.get('jobs', segment) for segment in {*through, *outside}]
+        rows = [tx.get('jobs', segment) for segment in {*through, *outside, *parked}]
         cursor = None
         for _ in range(MAX_PENDING // PAGE_ROWS):
             page = tx.pending_page(key, PAGE_ROWS, after=cursor)
@@ -130,7 +135,7 @@ def _read(store, owner_id: str, now: float) -> Unpaid:
             known = ledger(client, owner_id, content)
             left = [] if _closed(known) else uncharged(tx, known, segments, lambda row: comes(owner, row))
             if left:
-                months[content] = by_month(tx, left, now)
+                months[content] = by_month(tx, owner, left, now)
                 waiting += [
                     place(row) for row, _ in left if row['segment_id'] in through and row['state'] != 'committed'
                 ]
@@ -140,22 +145,40 @@ def _read(store, owner_id: str, now: float) -> Unpaid:
     return snapshot(body, deadline=monotonic() + READ_SECONDS) if snapshot else store.run(body)
 
 
-def _in_go(owner_id: str, engine: str) -> dict[str, float] | None:
-    """Seconds by month; None while they cannot be told."""
-    known = uncounted(owner_id) if engine != 'python' else {}
+def _parked(store, key: str) -> list[str] | None:
+    """All pieces parked for the allowance; None when there are too many."""
+    pieces, after = [], None
+    while len(pieces) < MAX_PENDING:
+        page = store.allowance_page(key, after, PAGE_ROWS)
+        pieces += page
+        if len(page) < PAGE_ROWS:
+            return pieces
+        after = place(store.run(lambda tx: tx.get('jobs', page[-1])))
+    return None
+
+
+def _in_go(owner_id: str, epoch: int) -> dict[str, float] | None:
+    """Seconds by month; None while they cannot be told. Zero is an owner who was never on Go; one who came back can still
+    have some there."""
+    known = uncounted(owner_id) if epoch else {}
     return None if open_in_go(owner_id) else known  # Second: a hold is reserved here before Go can be done with it.
 
 
 def comes(owner: dict, row: dict) -> bool:
     """Whether this piece is, or will be, published without a judgement."""
-    if row['state'] == 'committed' or row['segment_id'] in granted(owner):
+    if row['state'] in ('committed', PARKED) or row['segment_id'] in granted(owner):
         return True
     asks = (row.get('stt_route') or {}).get('stt_route') == 'provider' and row.get('fresh_capture') is not True
     # A later part of the same recording can still take one of ours along.
-    asks = asks or (queued_behind(owner, row) and not (row.get('projection_binding') or {}).get('native_record'))
+    asks = asks or _waited_before(owner, row)
     if asks and not row.get('source_alias_fallback'):
         return False
     return bool(row.get('merge_pending')) or (row['state'] == 'quarantined' and not held_without_recovery(row))
+
+
+def _waited_before(owner: dict, row: dict) -> bool:
+    """Whether it is judged on any recogniser: it was in the queue when the release of this account began."""
+    return queued_behind(owner, row) and not (row.get('projection_binding') or {}).get('native_record')
 
 
 def uncharged(tx, known: dict, segments: list[str], counts: Callable[[dict], bool]) -> list[tuple[dict, float]]:
@@ -189,13 +212,18 @@ def _closed(known: dict) -> bool:
     return not known or known.get('status') == 'completed' or reason == 'source_deleted'
 
 
-def by_month(tx, pieces: list[tuple[dict, float]], now: float) -> dict[str, float]:
+def by_month(tx, owner: dict, pieces: list[tuple[dict, float]], now: float) -> dict[str, float]:
     needed: dict[str, float] = {}
     for row, seconds in pieces:
         intake = tx.get('intakes', row['projection_binding']['job_id'])
         if row['projection_binding'].get('native_record') and intake.get('server_batch_only') is not True:
             continue  # Charged while it was recorded, not from here.
-        for month in _months(row, intake, now):
+        months = _months(row, intake, now)
+        if row['state'] == PARKED:
+            asks = _waited_before(owner, row) and not row.get('source_alias_fallback')
+            asks = asks and row['segment_id'] not in granted(owner)
+            months = {_idle_month(row, now)} | (set() if asks else months)
+        for month in months:
             needed[month] = needed.get(month, 0.0) + seconds
     return needed
 
@@ -217,6 +245,15 @@ def _months(job: dict, intake: dict, now: float) -> set[str]:
     soon = current + timedelta(seconds=RECENT_SECONDS)
     months = {current.strftime('%Y-%m'), soon.strftime('%Y-%m')}
     return months | {capture_period(job, enqueued_before=math.inf) or current.strftime('%Y-%m')}
+
+
+def _idle_month(job: dict, now: float) -> str:
+    """As ``Scheduler.release_backlog_in_transaction`` picks it."""
+    capture = batch_idle_backlog.trustworthy_capture(job, now)
+    month = batch_idle_backlog.capture_period(
+        batch_idle_backlog.capture_cutoff(now + 600) - 1 if capture is None else capture
+    )
+    return (job.get('idle_backlog') or {}).get('period', month)
 
 
 def measured(row: dict) -> bool:
