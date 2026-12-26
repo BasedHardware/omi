@@ -10978,6 +10978,27 @@ class AppLocalizationsKo extends AppLocalizations {
   String get captureStarting => '시작하는 중…';
 
   @override
+  String get audioCleanupTomorrow => '동기화된 사본은 24시간 후 이 휴대폰에서 삭제될 수 있습니다. 녹음 공간이 필요하면 더 일찍 삭제될 수 있습니다.';
+
+  @override
+  String get phoneStorageAlmostFull => '휴대폰 저장 공간 부족';
+
+  @override
+  String get phoneStorageAlmostFullBody => '녹음을 계속하려면 공간을 확보하세요.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi가 오디오를 저장할 수 없습니다.';
+
+  @override
+  String get phoneOnlyFreeSpace => '휴대폰 공간을 확보하세요.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi가 오디오를 저장할 수 없습니다.';
+
+  @override
+  String get phoneStorageCannotSaveBody => '휴대폰 공간을 확보하세요.';
+
+  @override
   String get capturePhoneStorageFull => '휴대폰 저장 공간 부족';
 
   @override
@@ -14405,7 +14426,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncHealthAlerts => '동기화 상태 알림';
 
   @override
-  String get syncHealthAlertsDescription => 'Omi가 하루 이상 녹음을 동기화하지 않으면 알림 표시';
+  String get syncHealthAlertsDescription => '휴대폰 저장 공간 부족 또는 동기화가 중단된 녹음 파일에 대해 경고합니다.';
 
   @override
   String get syncStallAlertTitle => 'Omi가 동기화되지 않습니다';

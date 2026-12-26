@@ -11175,6 +11175,28 @@ class AppLocalizationsLv extends AppLocalizations {
   String get captureStarting => 'Sāk…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Sinhronizētās kopijas var tikt dzēstas no tālruņa pēc 24 stundām vai agrāk, ja ierakstīšanai vajadzīga vieta.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Tālruņa atmiņa gandrīz pilna';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Atbrīvojiet vietu, lai turpinātu ierakstīšanu.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi nevar saglabāt audio';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Atbrīvojiet vietu tālrunī.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi nevar saglabāt audio';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Atbrīvojiet vietu tālrunī.';
+
+  @override
   String get capturePhoneStorageFull => 'Tālruņa krātuve ir pilna';
 
   @override
@@ -14645,7 +14667,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncHealthAlerts => 'Sinhronizācijas stāvokļa brīdinājumi';
 
   @override
-  String get syncHealthAlertsDescription => 'Brīdināt, ja Omi vairāk nekā dienu nav sinhronizējis ierakstus';
+  String get syncHealthAlertsDescription =>
+      'Brīdināt mani par zemu tālruņa atmiņu vai ierakstiem, kas pārtrauc sinhronizāciju.';
 
   @override
   String get syncStallAlertTitle => 'Omi nesinhronizējas';

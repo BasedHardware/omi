@@ -11141,6 +11141,28 @@ class AppLocalizationsEt extends AppLocalizations {
   String get captureStarting => 'Käivitamine…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Sünkroonitud koopiad võidakse telefonist eemaldada 24 tunni pärast või varem, kui salvestamiseks on vaja ruumi.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Telefoni mälu on peaaegu täis';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Salvestamise jätkamiseks vabastage ruumi.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi ei saa heli salvestada';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Vabastage ruumi oma telefonis.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ei saa heli salvestada';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Vabastage ruumi oma telefonis.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefoni mälu on täis';
 
   @override
@@ -14608,7 +14630,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncHealthAlerts => 'Sünkroonimise hoiatused';
 
   @override
-  String get syncHealthAlertsDescription => 'Teavita, kui Omi pole üle päeva salvestusi sünkrooninud';
+  String get syncHealthAlertsDescription =>
+      'Hoiata mind telefoni mälu nappuse või sünkroonimise lõpetanud salvestiste kohta.';
 
   @override
   String get syncStallAlertTitle => 'Omi ei sünkrooni';

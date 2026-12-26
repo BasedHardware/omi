@@ -1,3 +1,5 @@
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
+import '../support/cleanup_warning_fixture.dart';
 import '../support/wait_for_condition.dart';
 import '../support/wal_audio_proof.dart';
 // SCA-6336 PR 2: while wal_index.sqlite is the index, the phone ledger keeps
@@ -104,6 +106,9 @@ int _slowColdSummary(List<Wal> rows) {
 }
 
 void main() {
+  setUp(() {
+    AudioCleanupNotice.instance = PreviouslyWarned();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
   final ledgers = <LocalWalSyncImpl>[];
@@ -564,6 +569,69 @@ void main() {
     expect(sync.hasColdHistory, isTrue);
     expect(store((s) => s.rowCount), synced + active, reason: 'boot writes nothing and loses nothing');
   });
+
+  for (final policy in ['recent', 'legacy', 'upgrade']) {
+    test('automatic cleanup waits a full day after warning, $policy', () async {
+      var now = _sweepDay;
+      var posts = 0;
+      final row = _row(1);
+      await seed([row], files: true);
+      final sync = await startLedger(now: () => now, existingRetentionOff: () async => policy != 'upgrade');
+      AudioCleanupNotice.instance = AudioCleanupNotice(
+        now: () => now,
+        lifecycle: () => AppLifecycleState.paused,
+        post: (current) async {
+          expect(current(), isTrue);
+          posts++;
+          return true;
+        },
+      );
+      SharedPreferencesUtil()
+        ..unlimitedLocalStorageEnabled = false
+        ..localAudioRetention = policy == 'recent' ? 'recent' : ''
+        ..autoRemoveSyncedCopies = true;
+      await sync.applySyncedCopyRetention();
+      await pumpEventQueue();
+      expect(posts, 1);
+      expect(onDisk(row), isTrue);
+      now = now.add(const Duration(hours: 23, minutes: 59));
+      await SharedPreferencesUtil.reload();
+      await sync.applySyncedCopyRetention();
+      expect(onDisk(row), isTrue);
+      now = now.add(const Duration(minutes: 1));
+      await sync.applySyncedCopyRetention();
+      expect(onDisk(row), isFalse);
+      expect(posts, 1);
+    });
+  }
+
+  for (final shortfall in [-1024, 1]) {
+    test('without a warning only reclaim the recording shortfall: $shortfall bytes', () async {
+      final data = Uint8List(2048);
+      final rows = [_row(1), _row(2)];
+      await seed([for (final row in rows) row..custodyDigest = confirmedDigest(data)]);
+      for (final row in rows) {
+        File('${dir.path}/${row.filePath}').writeAsBytesSync(data);
+      }
+      final sync = await startLedger(now: () => _sweepDay, freeBytes: (512 << 20) - shortfall);
+      AudioCleanupNotice.instance = AudioCleanupNotice(lifecycle: () => AppLifecycleState.resumed);
+      SharedPreferencesUtil()
+        ..unlimitedLocalStorageEnabled = false
+        ..localAudioRetention = 'recent';
+      await sync.applySyncedCopyRetention();
+      expect(rows.every(onDisk), isTrue, reason: 'idle phone');
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      sync.setDeviceInfo('omi-1', 'Omi');
+      sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+      if (shortfall > 0) {
+        await expectLater(sync.sealForRouteChange(), throwsStateError);
+      } else {
+        await sync.sealForRouteChange();
+      }
+      await sync.retentionSweepInFlightForTesting;
+      expect(rows.where(onDisk).length, shortfall > 0 ? 1 : 2);
+    });
+  }
 
   group('history consumers reach cold rows', () {
     setUp(() => WalFileManager.warmTerminalRows = 10);

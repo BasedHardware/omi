@@ -679,7 +679,7 @@ class UserProvider with ChangeNotifier {
     );
     // Clear the notification after a few seconds
     Future.delayed(const Duration(seconds: 5), () {
-      NotificationService.instance.clearNotification(_migrationNotificationId);
+      unawaited(NotificationService.instance.clearNotification(_migrationNotificationId));
     });
 
     notifyListeners();

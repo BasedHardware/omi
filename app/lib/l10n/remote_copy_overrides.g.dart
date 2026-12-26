@@ -322,6 +322,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'attentionRerunNotes',
     'attentionSummaryFailed',
     'audioBytes',
+    'audioCleanupTomorrow',
     'audioDataReceived',
     'audioDownloadFailed',
     'audioDownloadSuccess',
@@ -3134,7 +3135,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneNoVerifiedNumbersTitle',
     'phoneNumberCallerIdHint',
     'phoneNumberHint',
+    'phoneOnlyCannotSave',
     'phoneOnlyDownloadAll',
+    'phoneOnlyFreeSpace',
     'phoneOnlyRecordingPaused',
     'phoneOnlyRemindLater',
     'phoneOnlySaveAll',
@@ -3162,6 +3165,10 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneSetupStep3Title',
     'phoneSpeaker',
     'phoneStorage',
+    'phoneStorageAlmostFull',
+    'phoneStorageAlmostFullBody',
+    'phoneStorageCannotSave',
+    'phoneStorageCannotSaveBody',
     'phoneStorageDesc',
     'phoneTryAgain',
     'phoneUnmute',
@@ -6446,6 +6453,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get audioBytes => RemoteCopy.active?.text('audioBytes', localeName) ?? super.audioBytes;
+
+  @override
+  String get audioCleanupTomorrow =>
+      RemoteCopy.active?.text('audioCleanupTomorrow', localeName) ?? super.audioCleanupTomorrow;
 
   @override
   String get audioDataReceived => RemoteCopy.active?.text('audioDataReceived', localeName) ?? super.audioDataReceived;
@@ -18415,8 +18426,16 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get phoneNumberHint => RemoteCopy.active?.text('phoneNumberHint', localeName) ?? super.phoneNumberHint;
 
   @override
+  String get phoneOnlyCannotSave =>
+      RemoteCopy.active?.text('phoneOnlyCannotSave', localeName) ?? super.phoneOnlyCannotSave;
+
+  @override
   String get phoneOnlyDownloadAll =>
       RemoteCopy.active?.text('phoneOnlyDownloadAll', localeName) ?? super.phoneOnlyDownloadAll;
+
+  @override
+  String get phoneOnlyFreeSpace =>
+      RemoteCopy.active?.text('phoneOnlyFreeSpace', localeName) ?? super.phoneOnlyFreeSpace;
 
   @override
   String get phoneOnlyRecordingPaused =>
@@ -18529,6 +18548,22 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get phoneStorage => RemoteCopy.active?.text('phoneStorage', localeName) ?? super.phoneStorage;
+
+  @override
+  String get phoneStorageAlmostFull =>
+      RemoteCopy.active?.text('phoneStorageAlmostFull', localeName) ?? super.phoneStorageAlmostFull;
+
+  @override
+  String get phoneStorageAlmostFullBody =>
+      RemoteCopy.active?.text('phoneStorageAlmostFullBody', localeName) ?? super.phoneStorageAlmostFullBody;
+
+  @override
+  String get phoneStorageCannotSave =>
+      RemoteCopy.active?.text('phoneStorageCannotSave', localeName) ?? super.phoneStorageCannotSave;
+
+  @override
+  String get phoneStorageCannotSaveBody =>
+      RemoteCopy.active?.text('phoneStorageCannotSaveBody', localeName) ?? super.phoneStorageCannotSaveBody;
 
   @override
   String get phoneStorageDesc => RemoteCopy.active?.text('phoneStorageDesc', localeName) ?? super.phoneStorageDesc;

@@ -11195,6 +11195,28 @@ class AppLocalizationsTe extends AppLocalizations {
   String get captureStarting => 'ప్రారంభమవుతోంది…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'సింక్ చేసిన కాపీలు 24 గంటల తర్వాత ఈ ఫోన్ నుంచి తొలగవచ్చు. రికార్డింగ్‌కు స్థలం అవసరమైతే ముందే తొలగవచ్చు.';
+
+  @override
+  String get phoneStorageAlmostFull => 'ఫోన్ నిల్వ తక్కువగా ఉంది';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'రికార్డింగ్ కొనసాగించడానికి స్థలాన్ని ఖాళీ చేయండి.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi ప్రస్తుతం ఆడియోను సేవ్ చేయలేకపోతోంది';
+
+  @override
+  String get phoneOnlyFreeSpace => 'మీ ఫోన్‌లో స్థలాన్ని ఖాళీ చేయండి.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ప్రస్తుతం ఆడియోను సేవ్ చేయలేకపోతోంది';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'మీ ఫోన్‌లో స్థలాన్ని ఖాళీ చేయండి.';
+
+  @override
   String get capturePhoneStorageFull => 'ఫోన్ స్టోరేజ్ నిండింది';
 
   @override
@@ -14671,7 +14693,8 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncHealthAlerts => 'సింక్ ఆరోగ్య అలర్ట్‌లు';
 
   @override
-  String get syncHealthAlertsDescription => 'Omi రికార్డింగ్‌లను రోజు కంటే ఎక్కువ సింక్ చేయకపోతే అలర్ట్ చేయండి';
+  String get syncHealthAlertsDescription =>
+      'తక్కువ ఫోన్ నిల్వ లేదా సమకాలీకరించడం ఆగిపోయిన రికార్డింగ్‌ల గురించి నాకు హెచ్చరించండి.';
 
   @override
   String get syncStallAlertTitle => 'Omi సింక్ కావడం లేదు';

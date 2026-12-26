@@ -11201,6 +11201,28 @@ class AppLocalizationsRo extends AppLocalizations {
   String get captureStarting => 'Se pornește…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Copiile sincronizate pot fi șterse de pe telefon peste 24 de ore sau mai devreme dacă e nevoie de spațiu pentru înregistrare.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Spațiu de stocare al telefonului aproape plin';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Eliberați spațiu pentru a continua înregistrarea.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi nu poate salva înregistrări audio';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Eliberați spațiu pe telefon.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi nu poate salva înregistrări audio';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Eliberați spațiu pe telefon.';
+
+  @override
   String get capturePhoneStorageFull => 'Spațiul telefonului e plin';
 
   @override
@@ -14674,7 +14696,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncHealthAlerts => 'Alerte de stare a sincronizării';
 
   @override
-  String get syncHealthAlertsDescription => 'Avertizează-mă dacă Omi nu a sincronizat înregistrări de peste o zi';
+  String get syncHealthAlertsDescription =>
+      'Avertizează-mă despre spațiul de stocare redus al telefonului sau despre înregistrările care nu se mai sincronizează.';
 
   @override
   String get syncStallAlertTitle => 'Omi nu se sincronizează';

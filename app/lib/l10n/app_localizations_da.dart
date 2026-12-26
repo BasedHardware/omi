@@ -11133,6 +11133,28 @@ class AppLocalizationsDa extends AppLocalizations {
   String get captureStarting => 'Starter…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Synkroniserede kopier kan fjernes fra telefonen om 24 timer eller før, hvis optagelse kræver plads.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Telefonlager næsten fuldt';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Frigør plads for at fortsætte optagelsen.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi kan ikke gemme lyd';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Frigør plads på din telefon.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi kan ikke gemme lyd';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Frigør plads på din telefon.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefonens lager er fuldt';
 
   @override
@@ -14603,7 +14625,8 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncHealthAlerts => 'Synkroniseringsadvarsler';
 
   @override
-  String get syncHealthAlertsDescription => 'Advar, hvis Omi ikke har synkroniseret optagelser i over et døgn';
+  String get syncHealthAlertsDescription =>
+      'Advar mig om lav telefonlagerplads eller optagelser, der stopper med at synkronisere.';
 
   @override
   String get syncStallAlertTitle => 'Omi synkroniserer ikke';

@@ -11134,6 +11134,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String get captureStarting => 'Starting…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Synced copies may be removed from this phone in 24 hours, or sooner if recording needs space.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Phone storage low';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Free up space to keep recording.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Can\'t save audio on this phone.';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Free up space.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi can’t save audio';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Free up space on your phone.';
+
+  @override
   String get capturePhoneStorageFull => 'Phone storage full';
 
   @override
@@ -14594,7 +14616,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncHealthAlerts => 'Sync Health Alerts';
 
   @override
-  String get syncHealthAlertsDescription => 'Alert if Omi hasn\'t synced recordings for over a day';
+  String get syncHealthAlertsDescription => 'Warn me about low phone storage or recordings that stop syncing.';
 
   @override
   String get syncStallAlertTitle => 'Omi Not Syncing';

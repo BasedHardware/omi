@@ -11060,6 +11060,28 @@ class AppLocalizationsHe extends AppLocalizations {
   String get captureStarting => 'מתחיל…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'עותקים מסונכרנים עשויים להימחק מהטלפון בעוד 24 שעות או קודם אם יידרש מקום להקלטה.';
+
+  @override
+  String get phoneStorageAlmostFull => 'אחסון הטלפון כמעט מלא';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'פנה מקום כדי להמשיך להקליט.';
+
+  @override
+  String get phoneOnlyCannotSave => 'אומי לא יכול לשמור שמע';
+
+  @override
+  String get phoneOnlyFreeSpace => 'פנה מקום בטלפון שלך.';
+
+  @override
+  String get phoneStorageCannotSave => 'אומי לא יכול לשמור שמע';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'פנה מקום בטלפון שלך.';
+
+  @override
   String get capturePhoneStorageFull => 'אחסון הטלפון מלא';
 
   @override
@@ -14504,7 +14526,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncHealthAlerts => 'התראות תקינות סנכרון';
 
   @override
-  String get syncHealthAlertsDescription => 'התראה אם Omi לא סנכרן הקלטות במשך יותר מיממה';
+  String get syncHealthAlertsDescription => 'התראה על אחסון טלפון נמוך או הקלטות שמפסיקות להסתנכרן.';
 
   @override
   String get syncStallAlertTitle => 'Omi לא מסתנכרן';

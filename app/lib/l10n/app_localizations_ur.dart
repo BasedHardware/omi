@@ -11160,6 +11160,28 @@ class AppLocalizationsUr extends AppLocalizations {
   String get captureStarting => 'شروع ہو رہا ہے…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'مطابقت پذیر نقول اس فون سے 24 گھنٹے بعد یا ریکارڈنگ کے لیے جگہ چاہیے تو اس سے پہلے بھی ہٹ سکتی ہیں۔';
+
+  @override
+  String get phoneStorageAlmostFull => 'فون کی اسٹوریج کم ہے';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'ریکارڈنگ جاری رکھنے کے لیے جگہ خالی کریں۔';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi آڈیو محفوظ نہیں کر سکتا';
+
+  @override
+  String get phoneOnlyFreeSpace => 'اپنے فون پر جگہ خالی کریں۔';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi آڈیو محفوظ نہیں کر سکتا';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'اپنے فون پر جگہ خالی کریں۔';
+
+  @override
   String get capturePhoneStorageFull => 'فون اسٹوریج بھر گئی';
 
   @override
@@ -14624,7 +14646,8 @@ class AppLocalizationsUr extends AppLocalizations {
   String get syncHealthAlerts => 'سنک ہیلتھ الرٹس';
 
   @override
-  String get syncHealthAlertsDescription => 'اگر Omi ایک دن سے زیادہ ریکارڈنگز سنک نہ کرے تو الرٹ دیں';
+  String get syncHealthAlertsDescription =>
+      'مجھے فون کی کم اسٹوریج یا ریکارڈنگز جو ہم آہنگ ہونا بند کر دیں کے بارے میں خبردار کریں۔';
 
   @override
   String get syncStallAlertTitle => 'Omi سنک نہیں ہو رہا';

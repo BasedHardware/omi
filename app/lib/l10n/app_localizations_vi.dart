@@ -11145,6 +11145,28 @@ class AppLocalizationsVi extends AppLocalizations {
   String get captureStarting => 'Đang bắt đầu…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Các bản sao đã đồng bộ có thể bị xóa khỏi điện thoại sau 24 giờ hoặc sớm hơn nếu cần chỗ để ghi âm.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Bộ nhớ điện thoại sắp đầy';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Giải phóng dung lượng để tiếp tục ghi âm.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi không thể lưu âm thanh';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Giải phóng dung lượng trên điện thoại của bạn.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi không thể lưu âm thanh';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Giải phóng dung lượng trên điện thoại của bạn.';
+
+  @override
   String get capturePhoneStorageFull => 'Bộ nhớ điện thoại đầy';
 
   @override
@@ -14609,7 +14631,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncHealthAlerts => 'Cảnh báo tình trạng đồng bộ';
 
   @override
-  String get syncHealthAlertsDescription => 'Cảnh báo nếu Omi không đồng bộ bản ghi hơn một ngày';
+  String get syncHealthAlertsDescription =>
+      'Cảnh báo tôi về bộ nhớ điện thoại thấp hoặc các bản ghi ngừng đồng bộ hóa.';
 
   @override
   String get syncStallAlertTitle => 'Omi không đồng bộ';

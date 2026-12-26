@@ -33,10 +33,10 @@ abstract class NotificationInterface {
     String body = '',
     int notificationId = 1,
     Map<String, String?>? payload,
-    bool Function()? canPost,
+    FutureOr<bool> Function()? canPost,
   });
 
-  void clearNotification(int id);
+  Future<void> clearNotification(int id);
   Future<void> listenForMessages();
 
   Stream<ServerMessage> get listenForServerMessages;

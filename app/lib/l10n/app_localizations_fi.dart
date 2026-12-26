@@ -11148,6 +11148,28 @@ class AppLocalizationsFi extends AppLocalizations {
   String get captureStarting => 'Käynnistetään…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Synkronoidut kopiot voidaan poistaa puhelimesta 24 tunnin kuluttua tai aiemmin, jos tallennus vaatii tilaa.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Puhelimen tallennustila vähissä';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Vapauta tilaa jatkaaksesi tallennusta.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi ei voi tallentaa ääntä';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Vapauta tilaa puhelimestasi.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ei voi tallentaa ääntä';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Vapauta tilaa puhelimestasi.';
+
+  @override
   String get capturePhoneStorageFull => 'Puhelimen tallennustila täynnä';
 
   @override
@@ -14614,7 +14636,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncHealthAlerts => 'Synkronoinnin tila-ilmoitukset';
 
   @override
-  String get syncHealthAlertsDescription => 'Ilmoita, jos Omi ei ole synkronoinut tallenteita yli vuorokauteen';
+  String get syncHealthAlertsDescription =>
+      'Varoita minua, jos puhelimen tallennustila on vähissä tai tallennukset lakkaavat synkronoitumasta.';
 
   @override
   String get syncStallAlertTitle => 'Omi ei synkronoi';

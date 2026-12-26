@@ -11244,6 +11244,28 @@ class AppLocalizationsFr extends AppLocalizations {
   String get captureStarting => 'Démarrage…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Les copies synchronisées peuvent être supprimées du téléphone dans 24 h ou avant si un enregistrement nécessite de la place.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Stockage du téléphone faible';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Libérez de l\'espace pour continuer l\'enregistrement.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi ne peut pas sauvegarder l\'audio';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Libérez de l\'espace sur votre téléphone.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ne peut pas sauvegarder l\'audio';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Libérez de l\'espace sur votre téléphone.';
+
+  @override
   String get capturePhoneStorageFull => 'Stockage du téléphone plein';
 
   @override
@@ -14734,7 +14756,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get syncHealthAlertsDescription =>
-      'Alerter si Omi n\'a pas synchronisé d\'enregistrements depuis plus d\'un jour';
+      'M\'avertir en cas de faible espace de stockage du téléphone ou d\'enregistrements qui cessent de se synchroniser.';
 
   @override
   String get syncStallAlertTitle => 'Omi ne se synchronise pas';

@@ -11157,6 +11157,28 @@ class AppLocalizationsTr extends AppLocalizations {
   String get captureStarting => 'Başlatılıyor…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Eşitlenen kopyalar 24 saat sonra veya kayıt için yer gerekirse daha erken telefondan kaldırılabilir.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Telefon depolama alanı düşük';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Kaydetmeye devam etmek için yer açın.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi sesi kaydedemiyor';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Telefonunuzda yer açın.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi sesi kaydedemiyor';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Telefonunuzda yer açın.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefon depolama alanı dolu';
 
   @override
@@ -14626,7 +14648,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncHealthAlerts => 'Eşitleme durumu uyarıları';
 
   @override
-  String get syncHealthAlertsDescription => 'Omi bir günden uzun süre kayıt eşitlemezse uyar';
+  String get syncHealthAlertsDescription =>
+      'Düşük telefon depolama alanı veya senkronize etmeyi durduran kayıtlar hakkında beni uyar.';
 
   @override
   String get syncStallAlertTitle => 'Omi eşitlemiyor';

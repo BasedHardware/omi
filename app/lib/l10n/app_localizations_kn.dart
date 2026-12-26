@@ -11179,6 +11179,28 @@ class AppLocalizationsKn extends AppLocalizations {
   String get captureStarting => 'ಪ್ರಾರಂಭವಾಗುತ್ತಿದೆ…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'ಸಿಂಕ್ ಆದ ಪ್ರತಿಗಳು 24 ಗಂಟೆಗಳ ನಂತರ ಈ ಫೋನ್‌ನಿಂದ ಅಳಿಯಬಹುದು. ರೆಕಾರ್ಡಿಂಗ್‌ಗೆ ಸ್ಥಳ ಬೇಕಾದರೆ ಮೊದಲೇ ಅಳಿಯಬಹುದು.';
+
+  @override
+  String get phoneStorageAlmostFull => 'ಫೋನ್ ಸಂಗ್ರಹಣೆ ಕಡಿಮೆಯಾಗಿದೆ';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'ರೆಕಾರ್ಡಿಂಗ್ ಮುಂದುವರಿಸಲು ಸ್ಥಳಾವಕಾಶವನ್ನು ಮುಕ್ತಗೊಳಿಸಿ.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi ಆಡಿಯೊವನ್ನು ಉಳಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ';
+
+  @override
+  String get phoneOnlyFreeSpace => 'ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಸ್ಥಳಾವಕಾಶವನ್ನು ಮುಕ್ತಗೊಳಿಸಿ.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ಆಡಿಯೊವನ್ನು ಉಳಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಸ್ಥಳಾವಕಾಶವನ್ನು ಮುಕ್ತಗೊಳಿಸಿ.';
+
+  @override
   String get capturePhoneStorageFull => 'ಫೋನ್ ಸಂಗ್ರಹಣೆ ತುಂಬಿದೆ';
 
   @override
@@ -14657,7 +14679,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get syncHealthAlertsDescription =>
-      'Omi ಒಂದು ದಿನಕ್ಕಿಂತ ಹೆಚ್ಚು ಕಾಲ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಸಿಂಕ್ ಮಾಡದಿದ್ದರೆ ಎಚ್ಚರಿಸಿ';
+      'ಕಡಿಮೆ ಫೋನ್ ಸಂಗ್ರಹಣೆ ಅಥವಾ ಸಿಂಕ್ ಮಾಡುವುದನ್ನು ನಿಲ್ಲಿಸುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳ ಬಗ್ಗೆ ನನಗೆ ಎಚ್ಚರಿಕೆ ನೀಡಿ.';
 
   @override
   String get syncStallAlertTitle => 'Omi ಸಿಂಕ್ ಆಗುತ್ತಿಲ್ಲ';

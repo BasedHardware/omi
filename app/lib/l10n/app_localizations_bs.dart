@@ -11172,6 +11172,28 @@ class AppLocalizationsBs extends AppLocalizations {
   String get captureStarting => 'Pokretanje…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Sinhronizovane kopije mogu se ukloniti s telefona za 24 sata ili ranije ako zatreba prostora za snimanje.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Memorija telefona je skoro puna';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Oslobodite prostor za nastavak snimanja.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi ne može sačuvati zvuk';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Oslobodite prostor na telefonu.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ne može sačuvati zvuk';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Oslobodite prostor na telefonu.';
+
+  @override
   String get capturePhoneStorageFull => 'Memorija telefona je puna';
 
   @override
@@ -14639,7 +14661,8 @@ class AppLocalizationsBs extends AppLocalizations {
   String get syncHealthAlerts => 'Upozorenja o stanju sinhronizacije';
 
   @override
-  String get syncHealthAlertsDescription => 'Upozori me ako Omi nije sinhronizovao snimke više od jednog dana';
+  String get syncHealthAlertsDescription =>
+      'Upozori me na nisku memoriju telefona ili snimke koji prestaju da se sinhronizuju.';
 
   @override
   String get syncStallAlertTitle => 'Omi se ne sinhronizuje';

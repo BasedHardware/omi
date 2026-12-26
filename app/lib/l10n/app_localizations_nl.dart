@@ -11177,6 +11177,28 @@ class AppLocalizationsNl extends AppLocalizations {
   String get captureStarting => 'Starten…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Gesynchroniseerde kopieën kunnen over 24 uur van deze telefoon verdwijnen, of eerder als er ruimte nodig is om op te nemen.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Telefoonopslag bijna vol';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Maak ruimte vrij om door te gaan met opnemen.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi kan geen audio opslaan';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Maak ruimte vrij op je telefoon.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi kan geen audio opslaan';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Maak ruimte vrij op je telefoon.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefoonopslag vol';
 
   @override
@@ -14653,7 +14675,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get syncHealthAlerts => 'Waarschuwingen over synchronisatiestatus';
 
   @override
-  String get syncHealthAlertsDescription => 'Waarschuw als Omi langer dan een dag geen opnames heeft gesynchroniseerd';
+  String get syncHealthAlertsDescription =>
+      'Waarschuw me voor weinig telefoonopslag of opnamen die niet meer synchroniseren.';
 
   @override
   String get syncStallAlertTitle => 'Omi synchroniseert niet';

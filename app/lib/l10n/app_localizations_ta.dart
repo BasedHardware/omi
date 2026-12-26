@@ -11229,6 +11229,28 @@ class AppLocalizationsTa extends AppLocalizations {
   String get captureStarting => 'தொடங்குகிறது…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'ஒத்திசைத்த நகல்கள் 24 மணிநேரத்தில் இந்த மொபைலில் இருந்து அகற்றப்படலாம். பதிவுக்கு இடம் தேவைப்பட்டால் முன்னதாகவே அகற்றப்படலாம்.';
+
+  @override
+  String get phoneStorageAlmostFull => 'ஃபோன் சேமிப்பகம் குறைவாக உள்ளது';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'பதிவு செய்வதைத் தொடர இடத்தை விடுவிக்கவும்.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi ஆடியோவைச் சேமிக்க முடியாது';
+
+  @override
+  String get phoneOnlyFreeSpace => 'உங்கள் ஃபோனில் இடத்தை விடுவிக்கவும்.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ஆடியோவைச் சேமிக்க முடியாது';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'உங்கள் ஃபோனில் இடத்தை விடுவிக்கவும்.';
+
+  @override
   String get capturePhoneStorageFull => 'ஃபோன் சேமிப்பகம் நிரம்பியது';
 
   @override
@@ -14714,7 +14736,8 @@ class AppLocalizationsTa extends AppLocalizations {
   String get syncHealthAlerts => 'ஒத்திசைவு நிலை எச்சரிக்கைகள்';
 
   @override
-  String get syncHealthAlertsDescription => 'Omi ஒரு நாளுக்கு மேல் பதிவுகளை ஒத்திசைக்கவில்லை என்றால் எச்சரிக்கவும்';
+  String get syncHealthAlertsDescription =>
+      'குறைந்த ஃபோன் சேமிப்பகம் அல்லது ஒத்திசைப்பதை நிறுத்தும் பதிவுகள் குறித்து எனக்கு எச்சரிக்கை செய்.';
 
   @override
   String get syncStallAlertTitle => 'Omi ஒத்திசைக்கவில்லை';

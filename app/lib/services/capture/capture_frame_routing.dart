@@ -3,6 +3,11 @@
 part of 'capture_controller.dart';
 
 extension _CaptureFrameRouting on CaptureController {
+  bool get _sendsLive =>
+      _socketRouteCurrent &&
+      _socket?.state == SocketServiceState.connected &&
+      !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal;
+
   @hotPath
   void _consumeCaptureFrames({
     required String deviceId,
@@ -70,7 +75,10 @@ extension _CaptureFrameRouting on CaptureController {
         final handle = _wedgeSession?.handle;
         if (handle != null && handle >= 0) _wedgeMonitor.setTranscriptExpected(handle, !batched);
       }
-      if (batched) return;
+      if (batched) {
+        FullPhoneNotice.instance.onFrameAccepted();
+        return;
+      }
     }
 
     // Local safety copy. A connected socket proves only that send() accepted
@@ -88,6 +96,21 @@ extension _CaptureFrameRouting on CaptureController {
         if (frames.length == 1) positionedFrame = positioned;
         if (phone is LocalWalSyncImpl && !phone.lastFrameAccepted) walAccepted = false;
       }
+      if (frames.isNotEmpty && phone is LocalWalSyncImpl) {
+        if (walAccepted || !phone.storageRefusedFrame || (!microphone && _sendsLive)) {
+          FullPhoneNotice.instance.onFrameAccepted();
+        } else {
+          final recording = activeRecordingId;
+          final bytes = payload.length;
+          FullPhoneNotice.instance.onSoundRefused(
+            capture: (deviceId, recording, phone.sessionGeneration, _preferences.uid),
+            microphone: microphone,
+            requiredFreeBytes: phone.requiredFrameSpace(bytes),
+            stillBlocked: () async =>
+                await phone.cannotSaveFrame(bytes) && (microphone || (activeRecordingId == recording && !_sendsLive)),
+          );
+        }
+      }
     }
 
     if (_lockedPark.parked && frames.isNotEmpty) {
@@ -101,9 +124,7 @@ extension _CaptureFrameRouting on CaptureController {
     if (microphone && !walAccepted) throw StateError('Microphone audio could not be journaled');
 
     // Send WS. A local-preview socket may hold the frame until its verdict.
-    if (_socketRouteCurrent &&
-        _socket?.state == SocketServiceState.connected &&
-        !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
+    if (_sendsLive) {
       _localPreview.routePendant(
         HeldPendantFrame(payload, positionedFrame, walAccepted, _now(), packetIndex),
         socketDeclared: _socket?.localPreview == true,

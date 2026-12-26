@@ -11168,6 +11168,28 @@ class AppLocalizationsMs extends AppLocalizations {
   String get captureStarting => 'Memulakan…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Salinan disegerakkan boleh dipadam daripada telefon ini dalam 24 jam atau lebih awal jika rakaman memerlukan ruang.';
+
+  @override
+  String get phoneStorageAlmostFull => 'Storan telefon rendah';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Kosongkan ruang untuk terus merakam.';
+
+  @override
+  String get phoneOnlyCannotSave => 'Omi tidak dapat menyimpan audio';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Kosongkan ruang pada telefon anda.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi tidak dapat menyimpan audio';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Kosongkan ruang pada telefon anda.';
+
+  @override
   String get capturePhoneStorageFull => 'Storan telefon penuh';
 
   @override
@@ -14648,7 +14670,8 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncHealthAlerts => 'Amaran kesihatan segerak';
 
   @override
-  String get syncHealthAlertsDescription => 'Maklumkan saya jika Omi tidak menyegerakkan rakaman selama lebih sehari';
+  String get syncHealthAlertsDescription =>
+      'Beritahu saya tentang storan telefon yang rendah atau rakaman yang berhenti menyegerak.';
 
   @override
   String get syncStallAlertTitle => 'Omi tidak disegerakkan';

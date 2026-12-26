@@ -11077,6 +11077,28 @@ class AppLocalizationsAr extends AppLocalizations {
   String get captureStarting => 'جارٍ البدء…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'قد تُحذف النسخ المتزامنة من هذا الهاتف بعد 24 ساعة، أو قبل ذلك لإتاحة مساحة للتسجيل.';
+
+  @override
+  String get phoneStorageAlmostFull => 'مساحة تخزين الهاتف منخفضة';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'حرر مساحة لمتابعة التسجيل.';
+
+  @override
+  String get phoneOnlyCannotSave => 'لا يمكن لـ Omi حفظ الصوت';
+
+  @override
+  String get phoneOnlyFreeSpace => 'حرر مساحة على هاتفك.';
+
+  @override
+  String get phoneStorageCannotSave => 'لا يمكن لـ Omi حفظ الصوت';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'حرر مساحة على هاتفك.';
+
+  @override
   String get capturePhoneStorageFull => 'مساحة الهاتف ممتلئة';
 
   @override
@@ -14525,7 +14547,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncHealthAlerts => 'تنبيهات سلامة المزامنة';
 
   @override
-  String get syncHealthAlertsDescription => 'تنبيه إذا لم تتم مزامنة التسجيلات من Omi لأكثر من يوم';
+  String get syncHealthAlertsDescription => 'حذرني بشأن انخفاض مساحة تخزين الهاتف أو التسجيلات التي تتوقف عن المزامنة.';
 
   @override
   String get syncStallAlertTitle => 'Omi لا يتزامن';

@@ -20349,6 +20349,48 @@ abstract class AppLocalizations {
   /// **'Starting…'**
   String get captureStarting;
 
+  /// Warning shown at least one day before routine cleanup of synced recording copies.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced copies may be removed from this phone in 24 hours, or sooner if recording needs space.'**
+  String get audioCleanupTomorrow;
+
+  /// Low phone space notification title
+  ///
+  /// In en, this message translates to:
+  /// **'Phone storage low'**
+  String get phoneStorageAlmostFull;
+
+  /// Low phone space notification body
+  ///
+  /// In en, this message translates to:
+  /// **'Free up space to keep recording.'**
+  String get phoneStorageAlmostFullBody;
+
+  /// Home card title when phone storage refuses an audio write. Live streaming may continue.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t save audio on this phone.'**
+  String get phoneOnlyCannotSave;
+
+  /// Home card advice after a storage refusal. This card does not delete recordings.
+  ///
+  /// In en, this message translates to:
+  /// **'Free up space.'**
+  String get phoneOnlyFreeSpace;
+
+  /// Current capture cannot save audio because phone space is low
+  ///
+  /// In en, this message translates to:
+  /// **'Omi can’t save audio'**
+  String get phoneStorageCannotSave;
+
+  /// Current capture cannot save audio because phone space is low
+  ///
+  /// In en, this message translates to:
+  /// **'Free up space on your phone.'**
+  String get phoneStorageCannotSaveBody;
+
   /// Transcribe Later card, line 2 after the timer: recording paused because the phone is out of storage.
   ///
   /// In en, this message translates to:
@@ -25947,10 +25989,10 @@ abstract class AppLocalizations {
   /// **'Sync Health Alerts'**
   String get syncHealthAlerts;
 
-  /// Device Settings toggle subtitle under Sync Health Alerts
+  /// Explain recording and phone storage alerts.
   ///
   /// In en, this message translates to:
-  /// **'Alert if Omi hasn\'t synced recordings for over a day'**
+  /// **'Warn me about low phone storage or recordings that stop syncing.'**
   String get syncHealthAlertsDescription;
 
   /// Local notification title when the sync stall alert fires
