@@ -129,7 +129,7 @@ def _assert_untouched(plane):
 def test_a_delete_cuts_the_recording_in_the_commit_of_its_mark(cards):
     tombstones.record_deletion(cards.uid, 'gone')
     _assert_cut(cards)
-    assert _mark(cards).update_time == _recording(cards).update_time
+    assert _mark(cards).create_time == _recording(cards).update_time
 
 
 def test_an_accepted_delete_blocks_the_interval_in_the_commit_of_its_mark(cards):
@@ -146,7 +146,7 @@ def test_a_process_lost_at_the_commit_leaves_no_half_of_a_delete(monkeypatch, ca
             path(cards.uid, 'gone')
     _assert_untouched(cards)
     path(cards.uid, 'gone')
-    assert _mark(cards).update_time == _recording(cards).update_time
+    assert _mark(cards).create_time == _recording(cards).update_time
 
 
 @pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
@@ -630,7 +630,7 @@ def test_speech_that_lands_before_a_delete_commits_is_kept(monkeypatch, cards, p
     assert landed
     row = _recording(cards).to_dict()
     assert _claim('new', 160, 170) in row['claims'] and _claim('kept', 90, 150) in row['claims']
-    assert _mark(cards).update_time == _recording(cards).update_time
+    assert _mark(cards).create_time == _recording(cards).update_time
     if path is tombstones.record_deletion:
         assert len(plans) == 2 and row['deleted_spans'] == [_claim('gone', 0, 60)] and len(row['claims']) == 2
     else:
@@ -658,7 +658,7 @@ def test_a_card_of_many_recordings_still_commits_whole(plane, monkeypatch, path)
     batch.close()
     _rows(plane).document('gone').set(_card('gone', 0, 600, *rids))
     path(plane.uid, 'gone')
-    marked = _mark(plane).update_time
+    marked = _mark(plane).create_time
     changed = list(plane.client.get_all([_rows(plane).document(rid) for rid in rids], field_paths=['claims']))
     assert len(changed) == 600 and {snapshot.update_time for snapshot in changed} == {marked}
 

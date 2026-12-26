@@ -2,22 +2,25 @@
 
 One outline names every conversation of a stretch, and nothing stored says which words a name came from. So a
 title written while the deleted words were readable is not proof of anything. Once ``record_deletion`` has cut the
-recordings, each living conversation on them is looked at once:
+recordings, each living conversation on them, or spoken at the same time on another device, is looked at once:
 
 - the deletion cuts into its time: lines that touch deleted time leave its transcript, and its title and summary go
   with them and are written again from the lines that remain;
-- its time is untouched: it keeps both, unless they hold a word only the deleted conversation said;
-- its notes were already written again after an earlier deletion and it loses no line now: it keeps both.
+- its time is untouched: it keeps both, unless they name something only the deleted conversation said;
+- its notes were already written again after an earlier deletion and it loses no line now: it keeps both;
+- another device heard deleted lines too: those lines leave its transcript, and both are written again.
 
 New notes wait until the deletion has erased the conversation (``policy.NOTES_AFTER_ERASURE``, ``wake_neighbours``).
-They are notes only: nobody is told again, and the tasks, memories and own words of the owner stay.
+They are notes only: nobody is told again, and the tasks, memories and own words of the owner stay. A notes pass that
+began before (``policy.NOTES_VOID_BEFORE``) stores nothing.
 
-Another device may have heard the deleted words too. ``UNREAD`` marks that time on the recordings of the neighbour the
-deletion did not name, and ``UNREAD_LINES`` the deleted lines inside time a neighbour owns: no outline, line or title
-of a later builder pass takes them from there.
+``UNREAD`` marks the deleted time on the recordings of the neighbour the deletion did not name, and ``UNREAD_LINES``
+the deleted lines inside time a neighbour owns: no outline, line or title of a later builder pass takes them from there.
 
-``CLEAN_OF`` then names the deletion, and only for a named deletion does ``media_disclosure`` show the title and summary
-again. Whatever this step skips, fails on or has no time for stays hidden there. Nothing here logs an id or a word.
+The commit of the deletion puts ``UNCHECKED`` on its marker, so none is forgotten: what the request does not get to is
+finished in the background, and what that leaves, by the delayed purge (``finish_neighbours``). ``CLEAN_OF`` then names
+the deletion on the conversation; one the deletion cuts into shows no title and summary before that
+(``media_disclosure``). Nothing here logs an id or a word.
 """
 
 from collections.abc import Callable, Iterable, Mapping
@@ -430,7 +433,7 @@ def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None
         if rows is None:  # more at one time than are read
             outcomes.append('error')
         for row in rows or []:
-            if row['id'] != deleted_id and not row.get('deleted'):
+            if row['id'] != deleted_id:
                 cuts.setdefault(row['id'], [])
     if (left := unchecked.get('left')) is not None:
         cuts = {cid: spans for cid, spans in cuts.items() if cid in left}

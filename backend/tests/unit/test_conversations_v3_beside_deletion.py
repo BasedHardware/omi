@@ -18,7 +18,7 @@ from google.cloud import firestore
 import pytest
 
 from database import batch_pipeline_purge, conversation_tombstones, conversations as conversations_db
-from database import conversations_v3 as store, from_segments_chunks, legal_holds
+from database import conversations_v3 as store, from_segments_chunks, legal_holds, rpc_deadline
 from database import conversations_v3_leases as leases
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database import conversations_v3_beside_deletion as beside
@@ -1041,7 +1041,7 @@ def fallbacks(monkeypatch):
 @pytest.mark.parametrize('slow', ['words', 'neighbours', 'wake'])
 async def test_a_deletion_waits_a_bounded_time_and_the_work_goes_on_without_it(world, fallbacks, slow):
     apart(world, title=f'The {SECRET}')
-    worker, go_on, started_late = ThreadPoolExecutor(4), threading.Event(), threading.Event()
+    worker, go_on, started_late, left = ThreadPoolExecutor(4), threading.Event(), threading.Event(), []
     world.monkeypatch.setattr(beside, 'postprocess_executor', worker)
     world.monkeypatch.setattr(beside, '_SECONDS', 0.4)
     world.monkeypatch.setattr(beside, '_WAKE_SECONDS', 0.2)
@@ -1049,6 +1049,7 @@ async def test_a_deletion_waits_a_bounded_time_and_the_work_goes_on_without_it(w
     real, client = getattr(beside, name), world.firestore()
 
     def late(*args, **kwargs):
+        left.append(rpc_deadline.remaining())
         started_late.set()
         go_on.wait(3)
         return real(*args, **kwargs)
@@ -1060,6 +1061,7 @@ async def test_a_deletion_waits_a_bounded_time_and_the_work_goes_on_without_it(w
     beside.wake_neighbours('u', ['gone'], firestore_client=client)
     assert time.monotonic() - started < 1.5 and started_late.is_set() and not world.wakes
     assert client.rows[path('conversations', 'live')]['deleted_spans']
+    assert slow == 'words' or left[0] > 20, 'the wait of the request is not the end of the work'
     go_on.set()
     for _ in range(100):
         if world.wakes and client.rows[path('deleted_conversations', 'gone')].get(UNCHECKED) is firestore.DELETE_FIELD:
@@ -1338,16 +1340,17 @@ async def test_a_pass_whose_notes_a_deletion_took_away_leaves_new_ones_owed(worl
 # ---- the summary of a template ------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize('live, kept', [('live_summary', 'v3_live_summary'), ('v3_live_summary', 'live_summary')])
 @pytest.mark.parametrize('title, again', [('About kept', False), (f'The {SECRET}', True)])
-async def test_an_untouched_neighbour_loses_only_the_texts_that_hold_a_deleted_word(world, title, again):
+async def test_an_untouched_neighbour_loses_only_the_texts_that_hold_a_deleted_word(world, title, again, live, kept):
     clean, named = {'app_id': 'gone', 'content': 'Lunch'}, {'app_id': 'b', 'content': f'Lunch and the {SECRET}'}
-    other = {'plugins_results': [named], 'v3_live_summary': {'text': SECRET}, 'live_summary': {'text': 'Lunch'}}
+    other = {'plugins_results': [named], live: {'text': SECRET}, kept: {'text': 'Lunch'}}
     apart(world, title=title, apps_results=[clean, named], **other)
     world.cards['kept']['structured']['action_items'] = deepcopy(TASKS)
     world.delete('gone')
     card = world.cards['kept']
-    assert card['apps_results'] == [clean] and not card.get('plugins_results') and not card.get('v3_live_summary')
-    assert card['live_summary'] == {'text': 'Lunch'} and card['structured']['action_items'] == TASKS
+    assert card['apps_results'] == [clean] and not card.get('plugins_results') and not card.get(live)
+    assert card[kept] == {'text': 'Lunch'} and card['structured']['action_items'] == TASKS
     assert bool(card.get('v3_process_pending')) is again and (world.shown() == (title, 'Summary of kept')) is not again
 
 
@@ -1401,6 +1404,19 @@ async def test_a_separate_conversation_at_the_same_time_keeps_everything(world):
     world.delete('gone', client=client)
     assert client.rows[path('conversations', 'kept')] == before and not world.wakes
     assert UNREAD_LINES not in world.recordings['mac']
+
+
+async def test_a_line_right_after_the_deletion_on_the_same_recording_stays(world):
+    said = [(0, 50, GONE), (51, 54, f'the {SECRET}'), (60, 95, OWN)]
+    world.store(
+        [recording('live', *said)],
+        [
+            conversation('gone', 0, 50, [('live', *said[0])]),
+            conversation('kept', 51, 95, [('live', *line) for line in said[1:]]),
+        ],
+    )
+    world.delete('gone')
+    assert len(world.cards['kept']['transcript_segments']) == 2 and world.shown() == ('About kept', 'Summary of kept')
 
 
 async def test_a_title_from_another_device_is_compared_without_a_common_line(world):
@@ -1549,6 +1565,31 @@ async def test_neighbours_the_request_did_not_reach_are_finished_by_the_purge(wo
     assert all(world.shown(cid) == ('', '') and world.cards[cid]['v3_process_pending'] for cid in names)
     world.notes()
     assert all(OWN in world.shown(cid)[1] for cid in names) and not world.leaks()
+
+
+async def test_the_purge_leaves_those_alone_that_the_request_found_clean(world):
+    names, client = crowd(world, 2), world.firestore()
+    client.rows[path('conversations', names[0])]['structured']['title'] = 'About lunch'
+    patch = stop_after(world, 0)
+    with pytest.raises(SystemExit):
+        world.commit_deletion('gone', client)
+    patch.undo()
+    later(client)
+    assert marker(client)[UNCHECKED]['left'] == names[1:]
+    before = deepcopy(client.rows[path('conversations', names[0])])
+    assert beside.finish_neighbours('u', ['gone'], firestore_client=client) is True
+    assert client.rows[path('conversations', names[0])] == before
+
+
+async def test_a_list_that_cannot_be_read_is_not_done(world, fallbacks):
+    apart(world)
+    client = world.firestore()
+    with pytest.MonkeyPatch().context() as patch:
+        patch.setattr(beside, '_concerned', lambda *a: 1 / 0)
+        world.commit_deletion('gone', client)
+        later(client)
+        assert beside.finish_neighbours('u', ['gone'], firestore_client=client) is False
+    assert marker(client)[UNCHECKED] and fallbacks == ['hidden', 'hidden']
 
 
 async def test_the_obligation_is_part_of_the_commit_of_the_deletion(world):
