@@ -22,8 +22,9 @@ It also checks nearby conversations on other devices. A merge skips this step.
 **When.** A pending notes pass that could have read the deleted conversation must restart, even if its own
 transcript stayed intact. After erasure the deletion wakes these conversations. The delayed purge retries
 a failed wake before it closes the job, up to `NEIGHBOUR_ATTEMPTS`. If a deletion stopped before the erasure and
-nobody repeats it, that purge wakes them too: the deletion marker already keeps the deleted title, transcript and
-memories out of the prompts. An unreadable line or section cannot interrupt the deletion. The marker keeps unfinished
+nobody repeats it, that purge wakes them too, and waits for the work: the deletion marker already keeps the deleted
+title, transcript, memories and tasks out of the prompts. A task that came from a deleted conversation can stay in the
+list, but no notes are written from it. An unreadable line or section cannot interrupt the deletion. The marker keeps unfinished
 checks for the purge.
 
 **Early recordings that are closed.** One under `pre_pairing_quarantine_hold` stays as it is. Any other loses the deleted
@@ -55,6 +56,13 @@ New fields, none of which holds readable text:
 
 The line marks are written in the commit that holds the deletion mark and the cut, and both recording fields belong to
 `SOURCE_FENCE_FIELDS`. The rule for the deleted interval (`recording_cuts.py`) is unchanged.
+
+**Room for the marks.** They may use half of the space `conversation_headroom.py` keeps free. A nearly full recording
+gets marks with the id alone. Without room for those the conversation is not marked as clean, so its title and summary
+stay hidden, and the marker keeps it for another look.
+
+**An earlier deletion nearby.** One whose own check is finished is cleaned up together with the new one. One whose check
+still waits keeps its own turn, and until then title and summary stay hidden.
 
 A failure, unreadable words or a recording without room for the marks count as
 `omi_fallback_total{from="rewrite",to="hidden"}`. Under a legal hold nothing is cut and nothing here runs, and each neighbour's own transaction reads the hold again. While a cut is still owed (an accepted

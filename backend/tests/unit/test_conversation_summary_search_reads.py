@@ -14,6 +14,8 @@ from database import _client, vector_db
 from tests.unit import test_action_item_search_reach as tasks
 from tests.unit import test_recent_word_candidates as memories
 from utils.agent_capabilities import search as agent_search
+from utils.conversations import notes_agent_tools
+from utils.conversations import notes_agent_tools
 from utils.conversations.notes_agent_tools import NotesToolbox
 from utils.memory.memory_service import MemoryService
 from utils.other.list_budget import ListReadBudget
@@ -69,3 +71,33 @@ async def test_the_notes_agent_reads_only_the_newest_open_tasks(account):
     account.ledger.clear()
     tasks._search('canoe permit')
     assert tasks._reads(account) > 1000
+
+
+@pytest.mark.asyncio
+async def test_the_notes_agent_reads_no_task_of_a_deleted_conversation(monkeypatch):
+    hits = [{'ref': f'action_items/{name}', 'snippet': name} for name in ('living', 'of the deleted')]
+
+    async def found(*_args):
+        return hits
+
+    toolbox = _toolbox(tasks.UID)
+    monkeypatch.setattr(toolbox, '_owner_search', found)
+    asked = []
+    monkeypatch.setattr(notes_agent_tools, 'living_tasks', lambda uid, ids: asked.append((uid, ids)) or {'living'})
+    assert await toolbox.search_tasks('canoe') == {'tasks': [{'id': 'living', 'text': 'living'}]}
+    assert asked == [(tasks.UID, ['living', 'of the deleted'])]
+
+
+@pytest.mark.asyncio
+async def test_the_notes_agent_reads_no_task_of_a_deleted_conversation(monkeypatch):
+    hits = [{'ref': f'action_items/{name}', 'snippet': name} for name in ('living', 'of the deleted')]
+
+    async def found(*_args):
+        return hits
+
+    toolbox = _toolbox(tasks.UID)
+    monkeypatch.setattr(toolbox, '_owner_search', found)
+    asked = []
+    monkeypatch.setattr(notes_agent_tools, 'living_tasks', lambda uid, ids: asked.append((uid, ids)) or {'living'})
+    assert await toolbox.search_tasks('canoe') == {'tasks': [{'id': 'living', 'text': 'living'}]}
+    assert asked == [(tasks.UID, ['living', 'of the deleted'])]

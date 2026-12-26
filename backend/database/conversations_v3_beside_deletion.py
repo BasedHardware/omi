@@ -247,7 +247,8 @@ def _rewrite(
         **retold,
     }
     if not kept:  # its own reader already answers 404: nothing to name, nothing to list
-        patch.update(v3_process_pending=False, home_hidden=True, home_hidden_reason='source_unavailable')
+        reason = raw.get('home_hidden_reason') if is_pre_pairing_quarantined(row) else 'source_unavailable'
+        patch.update(v3_process_pending=False, home_hidden=True, home_hidden_reason=reason)
     # The next builder pass names an open one, or one whose words are still being transcribed.
     elif row.get('status') != 'in_progress' and row.get('tile_state') != 'transcribing':
         owed = _notes_owed(row, kept)
@@ -345,7 +346,7 @@ def _also_heard(tx, ref, row: Mapping[str, Any], touching: list[_Cut]) -> list[t
         if new := [mark for mark in marks if mark not in known]:
             patch = {UNREAD: [*known, *new]}
             whole = recording.get(transaction=tx).to_dict() or {}
-            full = conversation_headroom.needs_space({**whole, **patch}, recording.id)
+            full = conversation_headroom.needs_space({**whole, **patch}, recording.id, unread_lines.RESERVE)
             found.append((recording, None if full else patch))
     return found
 
@@ -379,6 +380,10 @@ def _heard_elsewhere(tx, uid, ref, recordings, lines, *, mixed):
     return ids, found
 
 
+def _unchecked(tx, marker) -> dict[str, Any]:
+    return marker.get(field_paths=[UNCHECKED], transaction=tx).to_dict() or {}
+
+
 def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unchecked) -> str:
     """One neighbour, in one transaction. Returns what was done, never what was read."""
     snapshot = ref.get(transaction=tx)
@@ -402,8 +407,10 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
         return 'held'
     row = decode_row(uid, snapshot, data=dict(raw)) or {}
     touching = _touching(row, cuts)
-    # A deletion from before this step existed is cleaned up with the new one.
-    ids = list(dict.fromkeys([*known, *(cid for cid, _, _ in touching), deleted_id]))
+    earlier = list(dict.fromkeys(cid for cid, _, _ in touching if cid not in (*known, deleted_id)))
+    # A deletion from before this step existed is cleaned up with the new one. One whose own check still waits is not:
+    # nothing here compares the conversation with what that one said.
+    done = [cid for cid in earlier if UNCHECKED not in _unchecked(tx, marker.parent.document(cid))]
     stored = raw.get('transcript_segments')
     # Raw lines, so that what is written back is what was stored. Parts and offloaded text are not edited here.
     inline = not isinstance(stored, dict)
@@ -421,7 +428,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
     recordings = set(row.get('v3_recording_ids') or [])
     other = recordings.difference(unchecked['recordings'])
     marked = []
-    if said and other and _overlaps(row, unchecked):
+    if said and other and origin is not None and _overlaps(row, unchecked):
         echoes = []
         for segment in kept:
             start, end = (origin + timedelta(seconds=segment[key]) for key in ('start', 'end'))
@@ -446,8 +453,8 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
     foreign = repeats(_written(row))
     marked += _also_heard(tx, ref, row, touching)
     remade = bool(
-        set(ids) == {*known, deleted_id}
-        and known
+        known
+        and not earlier
         and row.get('v3_notes_written')
         and row.get('summary_covers_through')
         and not row.get('v3_process_pending')
@@ -479,10 +486,12 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
     for recording, marks in marked:
         if marks:
             tx.update(recording, marks)
-    tx.update(ref, {**patch, CLEAN_OF: ids})
+    # Without its marks a later builder pass can bring a line back, so the conversation is not clean of the deletion.
+    unmarked = any(marks is None for _, marks in marked)
+    tx.update(ref, {**patch, CLEAN_OF: known if unmarked else [*known, *done, deleted_id]})
     if waiting is not None:
         tx.update(marker, {WAITING_NOTES: list(dict.fromkeys([*waiting, ref.id]))})
-    if any(marks is None for _, marks in marked):
+    if unmarked:
         return 'unmarked'
     return 'cleared' if patch else 'kept'
 
@@ -566,7 +575,7 @@ def _look(client, uid, deleted_id, unchecked: Mapping[str, Any], said: Said | No
                 outcome = 'error'
                 _log_error(error)
             outcomes.append(outcome)
-            if outcome in {'error', 'held'}:
+            if outcome in {'error', 'held', 'unmarked'}:
                 left.append(cid)
             if outcome in {'cleared', 'unmarked'}:
                 submit_with_context(postprocess_executor, conversations.sync_conversation_search_index_public, uid, cid)
@@ -680,6 +689,8 @@ def wake_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client=No
     """After the erasure of ``deleted_ids``: the conversations beside them get their notes now.
 
     Called at the end of a deletion, which waits for ``_WAKE_SECONDS``, and again by its delayed purge. Never raises. A
-    conversation that still exists wakes nobody, except in the ``last`` pass: nothing would come back for its neighbours.
+    conversation that still exists wakes nobody, except in the ``last`` pass: nothing would come back for its neighbours,
+    and so that pass waits for the whole work.
     """
-    return _go_on(lambda: _wake_all(firestore_client, uid, list(deleted_ids), last), _WAKE_SECONDS)
+    wait = _WORK_SECONDS if last else _WAKE_SECONDS
+    return _go_on(lambda: _wake_all(firestore_client, uid, list(deleted_ids), last), wait)

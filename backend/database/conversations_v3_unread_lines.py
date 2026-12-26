@@ -15,6 +15,8 @@ from utils.conversations.quality_text import tokens
 
 # Beyond this many a mark is the id alone, so that they never crowd out the recording itself.
 _FULL_MARKS = 1000
+# The marks of a deletion may use half of the space that ``conversation_headroom`` keeps free.
+RESERVE = 16 * 1024
 
 
 def _said(rid: str, text: Any) -> str:
@@ -41,7 +43,7 @@ def uncovered(gone: Mapping[str, Any], spans: Iterable[Mapping[str, Any]]) -> li
 
 
 def marked(ref: Any, recording: Mapping[str, Any], lines: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The patch that adds ``lines`` to a recording; None when it has no room left for them."""
+    """The patch that adds ``lines`` to a recording, by id alone when it is nearly full; None without room for that."""
     from database.conversation_headroom import needs_space  # imports utils.encryption, see _said
 
     known = list(recording.get(UNREAD_LINES) or [])
@@ -49,10 +51,12 @@ def marked(ref: Any, recording: Mapping[str, Any], lines: list[dict[str, Any]]) 
     new = [line for line in lines if line['id'] not in ids]
     if not new:
         return {}
-    room = max(0, _FULL_MARKS - len(known))
-    marks = [{**line, 'text': _said(ref.id, line['text'])} for line in new[:room]]
-    patch = {UNREAD_LINES: [*known, *marks, *({'id': line['id']} for line in new[room:])]}
-    return None if needs_space({**recording, **patch}, ref.id) else patch
+    for room in (max(0, _FULL_MARKS - len(known)), 0):
+        marks = [{**line, 'text': _said(ref.id, line['text'])} for line in new[:room]]
+        patch = {UNREAD_LINES: [*known, *marks, *({'id': line['id']} for line in new[room:])]}
+        if not needs_space({**recording, **patch}, ref.id, RESERVE):
+            return patch
+    return None
 
 
 def matcher(row: Mapping[str, Any]) -> Callable[[Mapping[str, Any], datetime, datetime], bool]:

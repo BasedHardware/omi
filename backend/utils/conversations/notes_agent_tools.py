@@ -27,6 +27,7 @@ from models.agent_tools import Search
 from utils.agent_capabilities.search import OwnerSearch
 from utils.conversations.meeting_context import call_tile_names, call_tile_agent_names
 from utils.conversations.meeting_context_pack import gather_prior_meetings, load_people_documents
+from utils.conversations.notes_task_context import living_tasks
 from utils.conversations.screen_people_leads import LEAD_MINUTES_BEFORE, screen_people_leads
 from utils.conversations.screen_text_digest import MESSAGING_APPS
 from utils.executors import db_executor, run_blocking
@@ -234,7 +235,9 @@ class NotesToolbox:
 
     async def search_tasks(self, query: str = '', limit: int = 10):
         hits = await self._owner_search('action_items', query, min(_bounded(limit) or 10, 15), 'semantic')
-        return {'tasks': [{'id': hit['ref'].partition('/')[2], 'text': hit.get('snippet')} for hit in hits]}
+        found = [{'id': hit['ref'].partition('/')[2], 'text': hit.get('snippet')} for hit in hits]
+        living = await run_blocking(db_executor, living_tasks, self.uid, [task['id'] for task in found])
+        return {'tasks': [task for task in found if task['id'] in living]}
 
     async def search_past_meetings(
         self, query: str = '', person: str = '', start: Any = None, end: Any = None, limit: int = 6

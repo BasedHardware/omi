@@ -23,6 +23,8 @@ from database import batch_pipeline_purge, conversation_tombstones, conversation
 from database import conversations_v3 as store, from_segments_chunks, legal_holds, rpc_deadline
 from database import conversations_v3_leases as leases
 from database.conversations_v3_fence import ProcessingPersistenceFenced
+from database.conversations_v3_unread_lines import RESERVE
+from database.conversations_v3_unread_lines import RESERVE
 from database import conversations_v3_beside_deletion as beside
 from database import conversations_v3_processing as writers, conversations_v3_source_fence as source_fence
 from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNREAD, UNREAD_LINES, WAITING_NOTES
@@ -647,6 +649,30 @@ async def test_a_second_deletion_that_takes_no_line_keeps_the_new_title(world):
     assert world.shown() == kept and OWN in kept[0] and not world.cards['kept']['v3_process_pending']
 
 
+@pytest.mark.parametrize('waits', [True, False], ids=['its own check waits', 'from before this step'])
+async def test_a_deletion_does_not_vouch_for_an_earlier_one_that_was_never_compared(world, waits):
+    three(world)
+    echo = {'id': 'mac-54', 'text': f'the {SECRET}', 'is_user': True, 'start': 54, 'end': 56}
+    world.recordings['mac']['transcript_segments'].insert(1, echo)
+    world.cards['kept']['transcript_segments'].insert(1, {**echo, 'start': 7.0, 'end': 9.0})
+    client = world.firestore()
+    with pytest.MonkeyPatch().context() as patch:
+        patch.setattr(beside, 'clean_neighbours', lambda *a: None)
+        row = world.delete('gone', client=client)
+    if not waits:
+        del marker(client)[UNCHECKED]
+    world.delete('last', client=client)
+    assert set(world.cards['kept'][CLEAN_OF]) == ({'last'} if waits else {'gone', 'last'})
+    if waits:
+        assert world.shown() == ('', '')
+        world.delete('gone', client=client, row=row)
+        assert set(world.cards['kept'][CLEAN_OF]) == {'gone', 'last'}
+        world.notes()
+        world.recordings['mac']['v3_pending'] = True
+        await world.build()
+        assert OWN in world.shown()[1] and not world.leaks()
+
+
 async def test_repeating_a_deletion_changes_nothing(world, fallbacks):
     beside_each_other(world, 'before', shared=True, title=f'The {SECRET}')
     row = world.delete('gone')
@@ -818,6 +844,28 @@ async def test_a_closed_early_neighbour_owes_no_notes_and_opens_with_a_title(wor
     assert SECRET not in json.dumps([card['structured'], card['transcript_segments']])
     card.update({QUARANTINE_FIELD: False, 'home_hidden': False, 'home_hidden_reason': None})  # Support opens it
     assert world.shown()[0] and not world.leaks()
+
+
+async def test_a_closed_early_neighbour_that_loses_every_line_stays_closed_as_early(world):
+    beside_each_other(world, 'before', title=f'The {SECRET}', **CLOSED_EARLY)
+    world.cards['kept'].update(
+        finished_at=at(50), transcript_segments=[{'id': 'x', 'text': SECRET, 'start': 0, 'end': 2}]
+    )
+    world.delete('gone')
+    card = world.cards['kept']
+    assert card['home_hidden'] and card['home_hidden_reason'] == QUARANTINE_REASON and card[QUARANTINE_FIELD]
+    assert SECRET not in json.dumps([card['structured'], card['transcript_segments']])
+
+
+async def test_a_closed_early_neighbour_that_loses_every_line_stays_closed_as_early(world):
+    beside_each_other(world, 'before', title=f'The {SECRET}', **CLOSED_EARLY)
+    world.cards['kept'].update(
+        finished_at=at(50), transcript_segments=[{'id': 'x', 'text': SECRET, 'start': 0, 'end': 2}]
+    )
+    world.delete('gone')
+    card = world.cards['kept']
+    assert card['home_hidden'] and card['home_hidden_reason'] == QUARANTINE_REASON and card[QUARANTINE_FIELD]
+    assert SECRET not in json.dumps([card['structured'], card['transcript_segments']])
 
 
 async def test_a_neighbour_without_a_line_of_its_own_left_leaves_home(world):
@@ -1173,19 +1221,19 @@ async def test_words_of_a_second_device_that_arrive_after_the_deletion_stay_out(
     assert not world.leaks() and OWN in world.shown()[1]
 
 
-async def test_a_recording_without_room_for_the_deleted_time_is_counted_and_the_neighbour_cleaned(world, fallbacks):
+async def test_a_recording_without_room_for_the_deleted_time_is_counted_and_the_notes_stay_hidden(world, fallbacks):
     beside_each_other(world, 'before', shared=True, title=f'The {SECRET}')
     asked = []
 
-    def full(row, name):
-        asked.append(name)
+    def full(row, name, reserve):
+        asked.append((name, reserve))
         return UNREAD in row and bool(row.get('transcript_segments'))  # measured with everything that is stored
 
     world.monkeypatch.setattr('database.conversation_headroom.needs_space', full)
     world.delete('gone')
-    assert UNREAD not in world.recordings['mac'] and 'mac' in asked and fallbacks == ['hidden']
+    assert UNREAD not in world.recordings['mac'] and ('mac', RESERVE) in asked and fallbacks == ['hidden']
     world.notes()
-    assert OWN in world.shown()[1] and not world.leaks()
+    assert world.shown() == ('', '') and not world.leaks() and not world.cards['kept'][CLEAN_OF]
 
 
 async def test_the_marks_spare_the_time_of_another_living_conversation(world):
@@ -1253,6 +1301,22 @@ async def test_the_budget_is_three_seconds():
     assert beside._SECONDS + beside._WAKE_SECONDS == 3
 
 
+@pytest.mark.parametrize('last', [False, True], ids=['the request', 'the delayed purge'])
+async def test_only_the_last_pass_waits_for_the_whole_work(world, last):
+    waits = []
+    world.monkeypatch.setattr(beside, '_go_on', lambda work, wait: waits.append(wait) or True)
+    assert beside.wake_neighbours(UID, ['gone'], last=last)
+    assert waits == [beside._WORK_SECONDS if last else beside._WAKE_SECONDS]
+
+
+@pytest.mark.parametrize('last', [False, True], ids=['the request', 'the delayed purge'])
+async def test_only_the_last_pass_waits_for_the_whole_work(world, last):
+    waits = []
+    world.monkeypatch.setattr(beside, '_go_on', lambda work, wait: waits.append(wait) or True)
+    assert beside.wake_neighbours(UID, ['gone'], last=last)
+    assert waits == [beside._WORK_SECONDS if last else beside._WAKE_SECONDS]
+
+
 async def test_a_title_the_reader_would_go_on_showing_comes_first(world):
     three(world)
     world.cards['last'].update(started_at=at(200), finished_at=at(240))
@@ -1309,7 +1373,7 @@ async def test_a_failed_write_is_counted(world, fallbacks):
 
 async def test_a_recording_without_room_for_the_marks_is_still_released(world, fallbacks):
     talk_at_once(world)
-    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, path: UNREAD_LINES in row)
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
     world.delete('gone')
     live = world.recordings['live']
     assert UNREAD_LINES not in live and {c['conversation_id'] for c in live['claims']} == {'kept'}
@@ -1726,9 +1790,28 @@ async def test_only_the_same_words_at_the_same_time_are_one_line(world, start, e
 
 async def test_a_line_without_room_for_its_mark_still_goes_and_is_counted(world, fallbacks):
     two_devices(world, (45, 50, f'and the {SECRET} too'), (51, 95, OWN), title=f'The {SECRET}')
-    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, path: UNREAD_LINES in row)
-    world.delete('gone')
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
+    client = world.firestore()
+    world.delete('gone', client=client)
     assert not world.leaks() and fallbacks == ['hidden']
+    assert not world.cards['kept'][CLEAN_OF] and marker(client)[UNCHECKED]['left'] == ['kept'], 'looked at again'
+
+
+async def test_a_nearly_full_recording_is_marked_by_id_alone(world, fallbacks):
+    two_devices(world, (45, 50, f'and the {SECRET} too'), (51, 95, OWN), title=f'The {SECRET}')
+    asked = []
+
+    def full(row, name, reserve):
+        asked.append(reserve)
+        return any(mark.get('text') for mark in row.get(UNREAD_LINES) or [])
+
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', full)
+    world.delete('gone')
+    assert world.recordings['mac'][UNREAD_LINES] == [{'id': 'mac-45'}] and set(asked) == {RESERVE} and not fallbacks
+    world.notes()
+    world.recordings['mac']['v3_pending'] = True
+    await world.build()
+    assert OWN in world.shown()[1] and not world.leaks()
 
 
 async def test_more_conversations_at_one_time_than_are_read_is_an_error(world, fallbacks):

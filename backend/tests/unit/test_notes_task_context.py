@@ -9,6 +9,7 @@ import pytest
 
 from database import action_items as items
 from database import action_item_dedup as dedup
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.pinecone_provider_errors import ActionItemQueryThrottled
 from testing.import_isolation import load_module_fresh, stub_modules
 
@@ -132,6 +133,7 @@ def flow(context, monkeypatch):
     hydrate = Mock(return_value=[{'id': 'task', 'created_at': datetime.now(timezone.utc)}])
     monkeypatch.setattr(context, 'find_similar_action_items', pinecone)
     monkeypatch.setattr(items, 'get_action_items_by_ids', hydrate)
+    monkeypatch.setattr(context, 'deleted_ids', lambda uid, ids: set())
     return context, pinecone, hydrate
 
 
@@ -231,6 +233,7 @@ def test_throttle_uses_one_fresh_owner_batch_and_only_mentioned_open_tasks(flow,
         'status',
         'updated_at',
         'created_at',
+        'source_conversation_ids',
     } == set(kwargs['field_paths'])
     fallback.assert_called_once_with(
         component='conversation_notes',
@@ -292,3 +295,54 @@ def test_failed_probe_and_throttle_do_not_scan_or_retry(flow, monkeypatch):
     pinecone.assert_called_once()
     client.assert_not_called()
     hydrate.assert_not_called()
+
+
+TEXT = 'We talked about the zebra blanket today'
+
+
+def _with_deleted_source(flow, monkeypatch, path, gone):
+    """Four open tasks that every path finds: of a living conversation, of ``gone`` ones, and one typed by hand."""
+    context, pinecone, hydrate = flow
+    now = datetime.now(timezone.utc)
+    rows = [
+        {'id': 'living', 'conversation_id': 'here'},
+        {'id': 'of the deleted', 'conversation_id': 'gone'},
+        {'id': 'also of the deleted', 'conversation_id': 'here', 'source_conversation_ids': ['gone']},
+        {'id': 'by hand'},
+    ]
+    rows = [{**row, 'description': 'the zebra blanket', 'created_at': now} for row in rows]
+    monkeypatch.setattr(context, 'probe_recent_dedup_ids', lambda *a: [row['id'] for row in rows])
+    monkeypatch.setattr(context, 'deleted_ids', gone)
+    monkeypatch.setattr(context, 'read_dedup_probe_items', lambda *a: rows)
+    monkeypatch.setattr(items, 'get_action_items', lambda *a, **kw: rows)
+    hydrate.return_value = rows
+    monkeypatch.setattr(context, 'pinecone_enabled', lambda: path != 'words')
+    if path == 'throttled':
+        pinecone.side_effect = ActionItemQueryThrottled
+    return context
+
+
+@pytest.mark.parametrize('path', ['vectors', 'words', 'throttled'])
+def test_the_tasks_of_a_deleted_conversation_stay_out_of_new_notes(flow, monkeypatch, path):
+    asked = Mock(return_value={'gone'})
+    context = _with_deleted_source(flow, monkeypatch, path, asked)
+    found = context.fetch_dedup_candidates_for_query('owner', TEXT)
+    assert len(found) == 2
+    if path != 'throttled':  # which passes on the words alone
+        assert {item['id'] for item in found} == {'living', 'by hand'}
+    asked.assert_called_once_with('owner', {'here', 'gone'})
+
+
+@pytest.mark.parametrize('path', ['vectors', 'words', 'throttled'])
+def test_without_the_deletion_markers_no_task_is_used(flow, monkeypatch, path):
+    context = _with_deleted_source(flow, monkeypatch, path, Mock(side_effect=ConversationMarkersUnavailable()))
+    fallback = Mock()
+    monkeypatch.setattr(context, 'record_fallback', fallback)
+    assert context.fetch_dedup_candidates_for_query('owner', TEXT) == []
+    assert fallback.call_args_list[0].kwargs['from_mode'] == 'deletion_markers'
+
+
+def test_only_living_tasks_may_be_read_by_the_notes_agent(flow, monkeypatch):
+    context = _with_deleted_source(flow, monkeypatch, 'vectors', Mock(return_value={'gone'}))
+    assert context.living_tasks('owner', ['living', 'of the deleted']) == {'living', 'by hand'}
+    assert context.living_tasks('owner', []) == set()

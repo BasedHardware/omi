@@ -63,7 +63,7 @@ def read_dedup_probe_items(uid: str, ids: list[str], *, firestore_client: Any = 
     refs = [collection.document(item_id) for item_id in ids[:_PAGE_SIZE]]
     docs = client.get_all(
         refs,
-        field_paths=[*_ELIGIBILITY_FIELDS, 'description', 'deleted', 'is_locked'],
+        field_paths=[*_ELIGIBILITY_FIELDS, 'description', 'deleted', 'is_locked', 'source_conversation_ids'],
         timeout=1,
         retry=FIRESTORE_NO_RETRY,
     )

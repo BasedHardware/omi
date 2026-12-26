@@ -16,7 +16,7 @@ from database.account_deletion_policy import account_deletion_marker_blocks_acce
 from database.conversation_effect_fence import require_account_not_erasing
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
 
-_TARGET = FIRESTORE_MAX_DOCUMENT_BYTES - 32 * 1024
+_RESERVE = 32 * 1024
 _BINARY = '_omi_binary_zlib_v1'
 
 
@@ -49,8 +49,8 @@ def restore_metadata(data):
     return data
 
 
-def needs_space(row, path):
-    return estimate_firestore_document_bytes(row, path) > _TARGET
+def needs_space(row, path, reserve=_RESERVE):
+    return estimate_firestore_document_bytes(row, path) > FIRESTORE_MAX_DOCUMENT_BYTES - reserve
 
 
 def make_space(tx, ref, uid, current, patch, *, lane=None):

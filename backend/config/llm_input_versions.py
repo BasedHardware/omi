@@ -18,7 +18,10 @@ construction): those must not re-buy anything.
 
 from __future__ import annotations
 
-NOTES_PROMPT_VERSION = 'notes-19'
+NOTES_PROMPT_VERSION = 'notes-20'
+# notes-20 leaves tasks of a deleted conversation out of the notes agent's task search
+# (utils/conversations/notes_agent_tools.py). Prompts and output are unchanged, and a changed source gets its own input
+# fingerprint, so validated notes-19 checkpoints for identical inputs stay reusable and nothing is re-bought.
 # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED) in
 # utils/llm/conversation_processing.py and script_counts() in utils/llm/output_language.py. Validated notes-18
 # checkpoints for identical inputs stay reusable, so nothing is re-bought.
@@ -60,6 +63,7 @@ NOTES_PROMPT_VERSION = 'notes-19'
 # Unchanged notes-4 checkpoints are filtered locally, not invalidated by the
 # quality prompt. Retain the earlier unscaled notes-3 alias.
 NOTES_REUSABLE_PREVIOUS_VERSIONS = (
+    'notes-19',
     'notes-18',
     'notes-17',
     'notes-16',
