@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-memory-link-offline-light.png",
+      "platform": "mobile-ios",
+      "description": "Memories in the light theme after the conversation of a memory could not be read: the message and Try Again (widget test, made-up data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-memory-link-offline-dark.png",
+      "platform": "mobile-ios",
+      "description": "Memories in the dark theme after the conversation of a memory could not be read: the message and Try Again (widget test, made-up data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

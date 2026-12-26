@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/conversation_open.dart';
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/services/client_device_service.dart';
 import 'package:omi/pages/settings/usage_page.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -31,6 +35,9 @@ class MemoryItem extends StatelessWidget {
   /// the Undo toast itself; this is for hosts that track deletes.
   final void Function(String content, Memory memory)? onDeleteNotification;
 
+  /// Reads the conversation this memory came from. Tests replace it.
+  final Future<ConversationOpen> Function(String id) conversationById;
+
   const MemoryItem({
     super.key,
     required this.memory,
@@ -39,6 +46,7 @@ class MemoryItem extends StatelessWidget {
     this.showDismissible = true,
     this.highlighted = false,
     this.onDeleteNotification,
+    this.conversationById = openConversationById,
   });
 
   @override
@@ -356,24 +364,38 @@ class MemoryItem extends StatelessWidget {
       builder: (context) => const Center(child: OmiSpinner(size: OmiSpinnerSize.large)),
     );
 
-    final conversation = await getConversationById(memory.conversationId!);
+    final opened = await conversationById(memory.conversationId!);
 
     if (!context.mounted) return;
     Navigator.of(context).pop();
 
-    if (conversation != null) {
-      final conversationProvider = Provider.of<ConversationProvider>(context, listen: false);
-      final detailProvider = Provider.of<ConversationDetailProvider>(context, listen: false);
-
-      // One derivation for both the group insert and the selected day, in local
-      // time — inserting under the UTC day and selecting another key opened the
-      // detail page on a day nothing was grouped under (#10980).
-      final conversationDate = conversationProvider.ensureConversationInGroup(conversation);
-      detailProvider.updateConversation(conversation.id, conversationDate);
-
-      routeToPage(context, ConversationDetailPage(conversation: conversation));
-    } else {
-      OmiFeedback.error(context, context.l10n.conversationNotFoundOrDeleted);
+    // The same answers as a conversation link: a failed read is never "deleted".
+    switch (opened) {
+      case ConversationOpenFound(:final conversation):
+        _openConversation(context, conversation);
+      case ConversationOpenGone():
+        OmiMissingTarget.conversationGone.show(context);
+      case ConversationOpenOlderThanPlan():
+        unawaited(showOlderNotesInfo(context));
+      case ConversationOpenLocked():
+        OmiMissingTarget.conversationLocked.show(context);
+      case ConversationOpenUnreachable():
+        OmiMissingTarget.offline.show(context, onRetry: () {
+          if (context.mounted) unawaited(_navigateToConversation(context));
+        });
     }
+  }
+
+  void _openConversation(BuildContext context, ServerConversation conversation) {
+    final conversationProvider = Provider.of<ConversationProvider>(context, listen: false);
+    final detailProvider = Provider.of<ConversationDetailProvider>(context, listen: false);
+
+    // One derivation for both the group insert and the selected day, in local
+    // time — inserting under the UTC day and selecting another key opened the
+    // detail page on a day nothing was grouped under (#10980).
+    final conversationDate = conversationProvider.ensureConversationInGroup(conversation);
+    detailProvider.updateConversation(conversation.id, conversationDate);
+
+    routeToPage(context, ConversationDetailPage(conversation: conversation));
   }
 }
