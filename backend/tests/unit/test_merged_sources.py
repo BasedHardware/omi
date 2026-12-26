@@ -500,6 +500,12 @@ def test_a_delete_erases_its_whole_chain_even_when_it_stops_and_repeats(world, o
     assert db.notices() == ['d', 'x'] and db.held('other') == len(PLACES)
 
 
+def test_the_mark_of_a_source_says_nothing_about_recordings_it_did_not_read(world):
+    db = world(s={'sync_merged_from': ['d']}, d=into('s', status='in_progress'))
+    assert merged_sources.claim('u', 's', ['d']) == ['d']
+    assert 'open_at_delete' not in db.rows[mark_of('d')]
+
+
 def test_no_merge_moves_a_source_once_the_delete_has_claimed_it(world):
     db = world(s={'sync_merged_from': ['d']}, d=into('s'), l={})
     assert merged_sources.claim('u', 's', ['d']) == ['d']

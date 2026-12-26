@@ -180,6 +180,7 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
             payload = tombstones._tombstone_payload(  # pyright: ignore[reportPrivateUsage]  # the delete's own mark
                 source, row, kept_by_merge=merging
             )
+            payload.pop('open_at_delete', None)  # The recordings are not read here, so nothing is said about them.
             tx.create(ref, {**payload, **fields})
         arm(tx, client, uid, source, row, owner_deleted=not merging)
         if covered is None:
