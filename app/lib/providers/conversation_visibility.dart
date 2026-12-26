@@ -26,6 +26,15 @@ extension _ConversationVisibility on ConversationProvider {
       _pendingMerges.isNotEmpty && _pendingMerges.values.any((m) => m.ids.contains(id));
   bool _hiddenByMerge(String id) => _mergedAwayConversationIds.contains(id);
 
+  // A temporary merging row cannot replace the selected, readable original.
+  List<ServerConversation> _homeRows(List<ServerConversation> rows) => _filterPendingDeletes(_pendingMerges.isEmpty
+      ? rows
+      : rows
+          .where((row) =>
+              !_pendingMergeSource(row.id) ||
+              (row.status == ConversationStatus.completed && !row.isMergedDonor && !row.deleted))
+          .toList());
+
   Future<void> _cacheHomePage(List<ServerConversation> rows, bool Function() current) async {
     if (_pendingMerges.isNotEmpty || memoriesToDelete.isNotEmpty) {
       final saved = {for (final row in rows) row.id: row};
@@ -46,7 +55,7 @@ extension _ConversationVisibility on ConversationProvider {
   // still leaves each unresolved original available on Home.
   Future<void> _restorePendingRows(List<ServerConversation> page, bool Function() current) async {
     final absent = {for (final merge in _pendingMerges.values) ...merge.ids}
-      ..removeAll(page.map((row) => row.id))
+      ..removeAll(_homeRows(page).map((row) => row.id))
       ..removeAll(conversations.map((row) => row.id))
       ..removeAll(processingConversations.map((row) => row.id));
     if (absent.isEmpty) return;
@@ -63,96 +72,102 @@ extension _ConversationVisibility on ConversationProvider {
     }
   }
 
-  Future<bool> _missingMergeSource(String id, Duration remaining) async {
-    try {
-      final result = await _mergeConversationFetcher(id).timeout(remaining);
-      return result is ApiFailure<ServerConversation> && result.problem.kind == ApiProblemKind.notFound;
-    } catch (_) {
-      // Keep this original and its journal entry for the next refresh.
-      return false;
+  void _scopeMergeJournal() {
+    final owner = SharedPreferencesUtil().uid;
+    final origin = Env.apiBaseUrl;
+    if (_mergeJournalOwner != owner || _mergeJournalOrigin != origin) {
+      for (final watcher in _mergeWatchers.values) {
+        watcher.cancel();
+      }
+      _mergeWatchers.clear();
+      _pendingMerges.clear();
+      _admittingMerges.clear();
+      _mergedAwayConversationIds.clear();
+      _mergeJournalOwner = owner;
+      _mergeJournalOrigin = origin;
     }
   }
 
-  // Only a complete, current, unfiltered page can corroborate a missing detail.
-  // A known completed target is direct evidence even on a shorter page.
-  Future<void> _reconcileMergePage(
-      _HomePage page, Map<String, PendingConversationMerge> pending, bool unfiltered, bool Function() current) async {
-    final rows = {for (final row in page.items) row.id: row};
-    final typed = page.typed;
-    final complete = unfiltered &&
-        !page.truncated &&
-        page.page.nextCursor == null &&
-        !page.page.more(
-            storageCount: page.storageCount,
-            pageSize: ConversationProvider._conversationPageSize,
-            truncated: page.truncated) &&
-        (typed is! ApiSuccess<List<ServerConversation>> || typed.rejectedRows == 0);
-    final removed = <String>{};
-    final merged = <String>{};
-    final settled = <String>{};
-    final clock = Stopwatch()..start();
-    const budget = Duration(seconds: 4);
-    for (final entry in pending.entries) {
-      final merge = entry.value;
-      if (_pendingMerges[entry.key] != merge) continue;
-      final target = rows[merge.target];
-      if (target != null &&
-          target.status == ConversationStatus.completed &&
-          !target.isLocked &&
-          !target.deleted &&
-          !target.isMergedDonor &&
-          !merge.ids.contains(target.id)) {
-        merged.addAll(merge.ids);
-        removed.addAll(merge.ids);
-        settled.add(entry.key);
-        continue;
-      }
-      if (!complete) continue;
-      for (final id in merge.ids) {
-        if (rows.containsKey(id) || clock.elapsed >= budget) continue;
-        if (!current()) return;
-        if (await _missingMergeSource(id, budget - clock.elapsed)) removed.add(id);
-      }
-      if (merge.ids.any(removed.contains) &&
-          merge.ids.every((id) => removed.contains(id) || rows[id]?.status == ConversationStatus.completed)) {
-        settled.add(entry.key);
-      }
-    }
-    if (!current() || removed.isEmpty) return;
-    await _queueConversationPersistence(() async {
-      bool ownsRead() => current() && pending.entries.every((e) => _pendingMerges[e.key] == e.value);
-      if (!ownsRead()) return;
+  // Cover the interval before admission answers, including rows paged in by
+  // scrolling. Store the rows in the ordinary owner cache so older apps and
+  // deletion handling use the same copy. The journal still holds only IDs.
+  String _protectSelection(List<String> ids) {
+    _scopeMergeJournal();
+    final key = (ids.toList()..sort()).join(',');
+    if (ids.length < 2 || _admittingMerges.containsKey(key)) return key;
+    final selected = [
+      for (final row in conversations)
+        if (ids.contains(row.id)) row
+    ];
+    final generation = _sessionGeneration;
+    final pending = (ids: List.of(ids), target: null);
+    _pendingMerges[key] = pending;
+    mergingConversationIds.addAll(ids);
+    unawaited(_persistMergeWatches());
+    _admittingMerges[key] = _queueConversationPersistence(() async {
+      bool current() => generation == _sessionGeneration && _hasScopedMerges && _pendingMerges.containsKey(key);
+      if (!current() || selected.isEmpty) return;
       final cached = await _conversationCacheLoader();
-      if (!ownsRead()) return;
-      final saved = {
-        for (final row in cached)
-          if (!removed.contains(row.id) && !_hiddenByMerge(row.id)) row.id: row
-      };
-      // Starting the next page can supersede the first page's queued cache
-      // write. Carry its already displayed server rows into the same commit.
-      for (final row in _filterPendingDeletes([
-        for (final row in conversations)
-          if (_conversationServerLoadedIds.contains(row.id)) row,
-        ...page.items,
-      ])) {
-        if (!removed.contains(row.id) && _isHomeListRow(row)) {
-          saved[row.id] = row.keepingTranscriptOf(saved[row.id]);
-        }
+      if (!current()) return;
+      final saved = {for (final row in cached) row.id: row};
+      for (final row in selected) {
+        saved[row.id] = row.keepingTranscriptOf(saved[row.id]);
       }
       await SharedPreferencesUtil().cacheConversations(saved.values.toList());
-      if (!ownsRead()) return;
-      _searchRequestGeneration++;
-      _isLoadingConversationSearch = false;
-      _mergedAwayConversationIds.addAll(merged);
-      conversations.removeWhere((row) => removed.contains(row.id));
-      searchedConversations.removeWhere((row) => removed.contains(row.id));
-      processingConversations.removeWhere((row) => removed.contains(row.id));
-      for (final key in settled) {
-        _mergeWatchers.remove(key)?.cancel();
-        mergingConversationIds.removeAll(_pendingMerges.remove(key)!.ids);
-      }
-      await _persistMergeWatches();
+    }).catchError((Object _) {
+      Logger.debug('Could not save selected conversations');
     });
+    return key;
+  }
+
+  bool _canReplaceOriginals(ServerConversation target, List<String> ids) {
+    final pending = _pendingMerges[(ids.toList()..sort()).join(',')];
+    if (pending == null && ids.any(_pendingMergeSource)) return false;
+    final expected = pending?.target;
+    return ids.isNotEmpty &&
+        !ids.contains(target.id) &&
+        (expected == null || expected == target.id) &&
+        target.status == ConversationStatus.completed &&
+        !target.isLocked &&
+        !_hiddenByMerge(target.id) &&
+        !_isHiddenByDelete(target.id) &&
+        _matchesActiveConversationFilters(target);
+  }
+
+  Future<void> _verifyMerge(ServerConversation target, List<String> ids, bool Function() current) async {
+    if (!current() || !_canReplaceOriginals(target, ids)) return;
+    final key = (ids.toList()..sort()).join(',');
+    final pending = _pendingMerges[key];
+    final check = _mergeWatchers[key]?.sources ?? MergeSourceCheck(ids, _mergeConversationFetcher, current);
+    if (await check.allMissing()) {
+      await _commitMerge(target, ids, () => current() && _pendingMerges[key] == pending);
+    }
+  }
+
+  // Only a complete, current page may supply a target. The watch owns the
+  // detail reads. A pull never waits for them or races a second round.
+  void _offerMergeTargets(_HomePage page, Map<String, PendingConversationMerge> pending, bool Function() current) {
+    final typed = page.typed;
+    if (page.truncated ||
+        page.page.nextCursor != null ||
+        page.page.more(
+            storageCount: page.storageCount,
+            pageSize: ConversationProvider._conversationPageSize,
+            truncated: page.truncated) ||
+        (typed is ApiSuccess<List<ServerConversation>> && typed.rejectedRows != 0)) return;
+    final rows = {for (final row in page.items) row.id: row};
+    for (final entry in pending.entries) {
+      final merge = entry.value;
+      final target = rows[merge.target];
+      if (target == null || merge.ids.any(rows.containsKey) || !_canReplaceOriginals(target, merge.ids)) continue;
+      bool valid() => current() && _pendingMerges[entry.key] == merge;
+      Timer.run(() {
+        if (!valid()) return;
+        unawaited(_verifyMerge(target, merge.ids, valid).catchError((Object _) {
+          Logger.debug('Pending merge could not be verified');
+        }));
+      });
+    }
   }
 
   /// A list refresh can fail after the detail reads confirmed rollback. Restore

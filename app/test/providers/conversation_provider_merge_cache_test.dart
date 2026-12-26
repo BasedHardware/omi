@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -28,6 +29,7 @@ void main() {
     final originals = [row('a'), row('b')];
     SharedPreferencesUtil().cachedConversations = originals;
     final provider = ConversationProvider(
+      mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
       conversationLifecycleFetcher: (_) async => (item: row('new-target'), ok: true),
       isSignedIn: () => true,
     )
@@ -52,6 +54,7 @@ void main() {
   test('a page already in flight cannot restore merged-away sources', () async {
     final page = Completer<({List<ServerConversation> items, bool ok})>();
     final provider = ConversationProvider(
+      mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
       conversationListFetcher: () => page.future,
       conversationLifecycleFetcher: (_) async => (item: row('new-target'), ok: true),
       isSignedIn: () => true,
@@ -76,6 +79,7 @@ void main() {
       final release = Completer<void>();
       var reads = 0;
       final provider = ConversationProvider(
+        mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
         isSignedIn: () => true,
         conversationListFetcher: () async => (items: originals, ok: true),
         conversationCacheLoader: () async {
@@ -120,6 +124,7 @@ void main() {
     SharedPreferencesUtil().cachedConversations = originals;
     var reads = 0;
     final provider = ConversationProvider(
+      mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
       isSignedIn: () => true,
       conversationCacheLoader: () async {
         if (++reads == 1) throw StateError('synthetic cache read failure');
@@ -143,6 +148,7 @@ void main() {
       final entered = Completer<void>();
       final release = Completer<void>();
       final provider = ConversationProvider(
+        mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
         isSignedIn: () => true,
         conversationCacheLoader: () async {
           entered.complete();
@@ -188,6 +194,7 @@ void main() {
     final entered = Completer<void>();
     final response = Completer<({ServerConversation? item, bool ok})>();
     final provider = ConversationProvider(
+      mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
       isSignedIn: () => true,
       conversationLifecycleFetcher: (_) {
         entered.complete();
@@ -204,7 +211,7 @@ void main() {
     expect((await SharedPreferencesUtil().loadCachedConversations()).map((c) => c.id), ['final-target']);
   });
 
-  test('merge completion retires its sources without publishing a deleted target', () async {
+  test('merge completion keeps its sources if the target is deleted during the cache read', () async {
     final sourceA = row('source-a');
     final sourceB = row('source-b');
     final target = row('target');
@@ -217,6 +224,7 @@ void main() {
     final readStarted = Completer<void>();
     final read = Completer<List<ServerConversation>>();
     final home = ConversationProvider(
+      mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
       isSignedIn: () => true,
       conversationCacheLoader: () {
         readStarted.complete();
@@ -232,8 +240,8 @@ void main() {
     read.complete(snapshot);
     await completion;
 
-    expect(home.conversations, [keep]);
-    expect((await prefs.loadCachedConversations()).map((c) => c.id), ['keep']);
+    expect(home.conversations, [sourceA, sourceB, keep]);
+    expect((await prefs.loadCachedConversations()).map((c) => c.id), ['source-a', 'source-b', 'keep']);
   });
 
   test('late completion cannot change a replacement account', () async {

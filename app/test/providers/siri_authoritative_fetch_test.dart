@@ -166,6 +166,7 @@ void main() {
           status: ConversationStatus.completed,
         );
     final provider = ConversationProvider(
+      mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
       conversationLifecycleFetcher: (_) async => (item: row('merged'), ok: true),
       isSignedIn: () => true,
     );
@@ -189,6 +190,7 @@ void main() {
     );
     var fetches = 0;
     final provider = ConversationProvider(
+      mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
       conversationLifecycleFetcher: (_) async {
         fetches++;
         return (item: row, ok: true);
@@ -213,6 +215,7 @@ void main() {
     final row =
         ServerConversation(id: 'merged', createdAt: DateTime.now(), structured: Structured('Merged', 'summary'));
     final provider = ConversationProvider(
+      mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
       conversationLifecycleFetcher: (_) async {
         fetches++;
         return (item: row, ok: true);

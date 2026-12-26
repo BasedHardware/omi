@@ -8,8 +8,44 @@ typedef MergeConversationFetcher = Future<ApiResult<ServerConversation>> Functio
 
 enum MergeRefreshReason { inconclusive, sourcesGone, sourcesReleased }
 
-/// A missing source can prompt a refresh. The provider reconciles it with
-/// the current list and owns the account and backend generation checks.
+typedef _SourceState = ({MergeRefreshReason reason, bool merging, Map<String, ServerConversation> released});
+
+/// One round of point reads, shared by the timer, list refresh and completion
+/// event. Never reuse a result after the round finishes.
+class MergeSourceCheck {
+  MergeSourceCheck(this.ids, this.fetch, this.current);
+  final List<String> ids;
+  final MergeConversationFetcher fetch;
+  final bool Function() current;
+  Future<_SourceState>? _flight;
+
+  Future<bool> allMissing() async => (await _read()).reason == MergeRefreshReason.sourcesGone;
+
+  Future<_SourceState> _read() => _flight ??= _inspect().whenComplete(() => _flight = null);
+
+  Future<_SourceState> _inspect() async {
+    const unknown = (reason: MergeRefreshReason.inconclusive, merging: false, released: <String, ServerConversation>{});
+    final released = <String, ServerConversation>{};
+    for (final id in ids) {
+      final result = await fetch(id);
+      if (!current()) return unknown;
+      if (result is ApiFailure<ServerConversation> && result.problem.kind == ApiProblemKind.notFound) continue;
+      if (result is! ApiSuccess<ServerConversation> || result.data.id != id) return unknown;
+      if (result.data.status == ConversationStatus.merging) {
+        return (reason: MergeRefreshReason.inconclusive, merging: true, released: const <String, ServerConversation>{});
+      }
+      if (result.data.status != ConversationStatus.completed) return unknown;
+      released[id] = result.data;
+    }
+    final reason = released.isEmpty
+        ? MergeRefreshReason.sourcesGone
+        : released.length == ids.length
+            ? MergeRefreshReason.sourcesReleased
+            : MergeRefreshReason.inconclusive;
+    return (reason: reason, merging: false, released: released);
+  }
+}
+
 class ConversationMergeWatch {
   ConversationMergeWatch({
     required this.sourceIds,
@@ -82,46 +118,22 @@ class ConversationMergeWatch {
     _deadline.cancel();
   }
 
-  void _recordProbe(MergeRefreshReason reason, Map<String, ServerConversation> released) {
-    _reason = reason;
-    _releasedSources = released;
-  }
+  late final sources = MergeSourceCheck(sourceIds, fetch, () => !_cancelled && isCurrent());
 
   Future<void> probe() async {
     if (_cancelled || _probing || !isCurrent()) return;
     _probing = true;
     try {
-      final completed = <String, ServerConversation>{};
-      for (final id in sourceIds) {
-        final result = await fetch(id);
-        if (_cancelled || !isCurrent()) return;
-        // Manual merge allocates a NEW ID. A remaining original is never
-        // inferred to be the merged result, even if it is completed.
-        if (result is ApiSuccess<ServerConversation>) {
-          if (result.data.id != id) return _recordProbe(MergeRefreshReason.inconclusive, const {});
-          if (result.data.status == ConversationStatus.merging) {
-            _sawMerging = true;
-            return _recordProbe(MergeRefreshReason.inconclusive, const {});
-          }
-          if (result.data.status != ConversationStatus.completed) {
-            return _recordProbe(MergeRefreshReason.inconclusive, const {});
-          }
-          completed[id] = result.data;
-          continue;
-        }
-        if (result is! ApiFailure<ServerConversation> || result.problem.kind != ApiProblemKind.notFound) {
-          return _recordProbe(MergeRefreshReason.inconclusive, const {});
-        }
-      }
-      if (completed.isNotEmpty) {
-        if (completed.length != sourceIds.length) return _recordProbe(MergeRefreshReason.inconclusive, completed);
-        // Admission marks every source merging before returning the target ID.
-        // Without admission evidence, allow a lost response the full fast window.
-        _recordProbe(MergeRefreshReason.sourcesReleased, completed);
-        if (targetId != null || _sawMerging) _stopAndRefresh();
+      final state = await sources._read();
+      if (_cancelled || !isCurrent()) return;
+      _reason = state.reason;
+      _releasedSources = state.released;
+      _sawMerging |= state.merging;
+      if (_reason == MergeRefreshReason.sourcesReleased && (targetId != null || _sawMerging)) {
+        _stopAndRefresh();
         return;
       }
-      _recordProbe(MergeRefreshReason.sourcesGone, const {});
+      if (_reason != MergeRefreshReason.sourcesGone) return;
       if (targetId == null) {
         // Compatibility with an older server that does not return a target.
         cancel();
@@ -133,7 +145,6 @@ class ConversationMergeWatch {
       if (target case ApiSuccess<ServerConversation>(:final data)
           when data.id == targetId && data.status == ConversationStatus.completed && !data.isLocked) {
         await onCompleted(data);
-        cancel();
       }
     } catch (_) {
       // Inconclusive reads retain both the pending journal and visible rows.

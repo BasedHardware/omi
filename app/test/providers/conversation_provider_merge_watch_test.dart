@@ -450,7 +450,7 @@ void main() {
     });
 
     for (final target in [null, 'target']) {
-      test('a complete page plus a current 404 retires only the absent original, $target', () async {
+      test('a complete page without a replacement retains both originals, $target', () async {
         final prefs = SharedPreferencesUtil()..cachedConversations = [row('a'), row('b')];
         var unavailable = true;
         final provider = ConversationProvider(
@@ -468,10 +468,9 @@ void main() {
         expect(provider.conversations.map((c) => c.id), unorderedEquals(['a', 'b']));
         unavailable = false;
         await provider.fetchConversations();
-        expect(provider.conversations.map((c) => c.id), ['a']);
-        await until(() => prefs.cachedConversations.length == 1);
-        expect(prefs.cachedConversations.single.id, 'a');
-        expect(journal(), isNot(contains('"a"')));
+        expect(provider.conversations.map((c) => c.id), unorderedEquals(['a', 'b']));
+        expect(prefs.cachedConversations.map((c) => c.id), unorderedEquals(['a', 'b']));
+        expect(journal(), contains('"a"'));
       });
     }
 
@@ -491,6 +490,7 @@ void main() {
         ..memoriesToDelete = {'undo': row('undo')};
       provider.watchMerge(['a', 'b'], targetId: 'target');
       await provider.fetchConversations();
+      await until(() => !journal().contains('"a"'));
       expect(provider.conversations.map((c) => c.id), ['target']);
       expect(provider.addConversationWithDateGrouped(row('a')).$1, -1);
       expect(provider.conversations.single.id, 'target');
@@ -503,7 +503,7 @@ void main() {
       await reopened.showCachedConversations();
       expect(reopened.conversations.map((c) => c.id), isNot(contains('a')));
       await reopened.fetchConversations();
-      expect(probes, 0);
+      expect(probes, 2);
     });
 
     for (final header in ['x-omi-has-more', 'x-omi-list-truncated']) {
@@ -523,7 +523,7 @@ void main() {
       });
     }
 
-    test('a matching target on an older page replaces both originals', () async {
+    test('a matching target on an older page cannot retire either original', () async {
       var first = true;
       final prefs = SharedPreferencesUtil()..cachedConversations = [row('a'), row('b')];
       final api = ConversationApi(
@@ -542,9 +542,134 @@ void main() {
       await provider.fetchConversations();
       expect(provider.conversations.map((r) => r.id), unorderedEquals(['a', 'b', 'other']));
       expect(await provider.getMoreConversationsFromServer(), isTrue);
-      expect(provider.conversations.map((r) => r.id), unorderedEquals(['other', 'target']));
-      expect(prefs.cachedConversations.map((r) => r.id), unorderedEquals(['other', 'target']));
-      expect(journal(), isNot(contains('"a"')));
+      expect(provider.conversations.map((r) => r.id), unorderedEquals(['a', 'b', 'other', 'target']));
+      expect(prefs.cachedConversations.map((r) => r.id), containsAll(['a', 'b']));
+      expect(journal(), contains('"a"'));
+    });
+
+    for (final rejected in [true, false]) {
+      test('protect scrolled originals at confirmation until admission answers, rejected=$rejected', () async {
+        PlatformManager.initializeForLocalHarness();
+        final prefs = SharedPreferencesUtil()..cachedConversations = [row('first')];
+        final admission = Completer<MergeAdmission>();
+        final provider = ConversationProvider(
+          isSignedIn: () => true,
+          mergeConversationFetcher: (_) async => fail('no poll before admission'),
+          conversationListFetcher: () async => (items: [row('other')], ok: true),
+        )
+          ..conversations = [row('first'), row('a'), row('b')]
+          ..selectedConversationIds.addAll(['a', 'b'])
+          ..mergeAdmissionOverride = (_) => admission.future;
+        addTearDown(provider.dispose);
+        final ids = provider.markSelectedAsMergingAndExit();
+        final merge = provider.initiateConversationMerge(conversationIds: ids);
+        await provider.fetchConversations();
+        await until(() => prefs.cachedConversations.any((r) => r.id == 'other'));
+        expect(provider.conversations.map((r) => r.id), containsAll(ids));
+        expect(prefs.cachedConversations.map((r) => r.id), containsAll(ids));
+        admission.complete((
+          response: rejected
+              ? null
+              : MergeConversationsResponse(
+                  status: 'merging', message: '', conversationIds: ids, mergedConversationId: 'target'),
+          rejected: rejected
+        ));
+        await merge;
+        expect(provider.isConversationMerging('a'), !rejected);
+        expect(journal().contains('"a"'), !rejected);
+        final reopened = ConversationProvider(isSignedIn: () => true);
+        addTearDown(reopened.dispose);
+        await reopened.showCachedConversations();
+        expect(reopened.conversations.map((r) => r.id), containsAll(ids));
+      });
+    }
+
+    for (final reason in ['deleted', 'present', 'unavailable', 'mixed']) {
+      test('leave both originals when the target or a source is unresolved: $reason', () async {
+        final prefs = SharedPreferencesUtil()..cachedConversations = [row('a'), row('b')];
+        if (reason == 'deleted') await prefs.recordConfirmedConversationDelete('target');
+        final calls = <String>[];
+        final provider = ConversationProvider(
+          isSignedIn: () => true,
+          mergeConversationFetcher: (id) async {
+            calls.add(id);
+            if (id == 'b' && reason == 'present') return ApiSuccess(row(id));
+            if (id == 'b' && reason == 'unavailable') return const ApiFailure(ApiProblem(ApiProblemKind.transport));
+            return missing;
+          },
+          conversationListFetcher: () async => (items: [if (reason == 'mixed') row('a'), row('target')], ok: true),
+        )..conversations = [row('a'), row('b')];
+        addTearDown(provider.dispose);
+        provider.watchMerge(['a', 'b'], targetId: 'target');
+        await provider.fetchConversations();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(calls, reason == 'mixed' || reason == 'deleted' ? isEmpty : equals(['a', 'b']));
+        expect(provider.conversations.map((r) => r.id), containsAll(['a', 'b']));
+        expect(prefs.cachedConversations.map((r) => r.id), containsAll(['a', 'b']));
+        expect(journal(), contains('"a"'));
+      });
+    }
+
+    test('a pull shares the poll in progress without waiting for the source reads', () async {
+      final read = Completer<ApiResult<ServerConversation>>();
+      final calls = <String>[];
+      final provider = ConversationProvider(
+        isSignedIn: () => true,
+        mergeConversationFetcher: (id) async {
+          calls.add(id);
+          return id == 'a' ? await read.future : missing;
+        },
+        conversationListFetcher: () async => (items: [row('target')], ok: true),
+      )
+        ..conversations = [row('a'), row('b')]
+        ..mergeProbeInterval = const Duration(milliseconds: 20);
+      addTearDown(provider.dispose);
+      provider.watchMerge(['a', 'b'], targetId: 'target');
+      await until(() => calls.isNotEmpty);
+      await provider.fetchConversations().timeout(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(calls, ['a']);
+      expect(provider.conversations.map((r) => r.id), containsAll(['a', 'b', 'target']));
+      read.complete(missing);
+      await until(() => provider.conversations.length == 1);
+      expect(provider.conversations.single.id, 'target');
+      expect(calls.where((id) => id != 'target'), ['a', 'b']);
+    });
+
+    test('a deadline and an empty successful page cannot retire originals without a target', () async {
+      final prefs = SharedPreferencesUtil()..cachedConversations = [row('a'), row('b')];
+      var refreshes = 0;
+      final provider = ConversationProvider(
+        isSignedIn: () => true,
+        mergeConversationFetcher: (_) async => missing,
+        conversationListFetcher: () async {
+          refreshes++;
+          return (items: <ServerConversation>[], ok: true);
+        },
+      )
+        ..conversations = [row('a'), row('b')]
+        ..mergeProbeInterval = const Duration(milliseconds: 5)
+        ..mergeProbeLimit = const Duration(milliseconds: 35);
+      addTearDown(provider.dispose);
+      provider.watchMerge(['a', 'b'], targetId: 'target');
+      await until(() => refreshes > 0 && !provider.isLoadingConversations);
+      expect(provider.conversations.map((r) => r.id), unorderedEquals(['a', 'b']));
+      expect(prefs.cachedConversations.map((r) => r.id), unorderedEquals(['a', 'b']));
+      expect(journal(), contains('"target"'));
+    });
+
+    test('a push cannot bypass the source checks or choose another target', () async {
+      final provider = ConversationProvider(
+        isSignedIn: () => true,
+        mergeConversationFetcher: (id) async => id == 'b' ? ApiSuccess(row('b')) : missing,
+      )..conversations = [row('a'), row('b')];
+      addTearDown(provider.dispose);
+      provider.watchMerge(['a', 'b'], targetId: 'target');
+      await provider.onMergeCompleted('other', ['a', 'b'], merged: row('other'));
+      await provider.onMergeCompleted('target', ['a', 'b'], merged: row('target'));
+      await provider.onMergeCompleted('other', ['a'], merged: row('other'));
+      expect(provider.conversations.map((r) => r.id), unorderedEquals(['a', 'b']));
+      expect(journal(), contains('"target"'));
     });
 
     test('a superseded list cannot use its late detail to retire an original', () async {
@@ -557,17 +682,17 @@ void main() {
           waiting = true;
           return read.future;
         },
-        conversationListFetcher: () async => (items: [row('a'), if (waiting) row('b')], ok: true),
+        conversationListFetcher: () async => (items: waiting ? [row('a'), row('b')] : [row('target')], ok: true),
       )..conversations = [row('a'), row('b')];
       addTearDown(provider.dispose);
       provider.watchMerge(['a', 'b'], targetId: 'target');
-      final stale = provider.fetchConversations();
+      await provider.fetchConversations().timeout(const Duration(seconds: 1));
       await until(() => waiting);
       await provider.fetchConversations();
       read.complete(missing);
-      await stale;
-      expect(provider.conversations.map((r) => r.id), unorderedEquals(['a', 'b']));
-      expect(prefs.cachedConversations.map((r) => r.id), unorderedEquals(['a', 'b']));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(provider.conversations.map((r) => r.id), containsAll(['a', 'b']));
+      expect(prefs.cachedConversations.map((r) => r.id), containsAll(['a', 'b']));
     });
 
     test('rollback with one confirmed deletion restores the survivor even if Home is offline', () async {
@@ -627,7 +752,7 @@ void main() {
       expect(await provider.initiateConversationMerge(conversationIds: ['a', 'b']), isNull);
       expect(provider.mergingConversationIds, isEmpty);
       await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(journal(), isEmpty);
+      expect(journal(), isNot(contains('"a"')));
     });
 
     test('a merge whose answer was lost is still watched', () async {
@@ -643,13 +768,17 @@ void main() {
 
     test('released originals stay selectable through refresh and restart and can be merged again', () async {
       PlatformManager.initializeForLocalHarness();
+      var refreshes = 0;
       var status = ConversationStatus.merging;
       ServerConversation serverRow(String id) => row(id, status: status);
       ConversationProvider make() => ConversationProvider(
             isSignedIn: () => true,
             mergeConversationFetcher: (id) async => ApiSuccess(serverRow(id)),
             conversationLifecycleFetcher: (id) async => (item: serverRow(id), ok: true),
-            conversationListFetcher: () async => (items: [serverRow('a'), serverRow('b')], ok: true),
+            conversationListFetcher: () async {
+              refreshes++;
+              return (items: [serverRow('a'), serverRow('b')], ok: true);
+            },
           );
       final provider = make()
         ..conversations = [row('a'), row('b')]
@@ -657,12 +786,13 @@ void main() {
         ..mergeProbeLimit = const Duration(milliseconds: 200)
         ..mergeRecoveryInterval = const Duration(milliseconds: 20);
       provider.watchMerge(['a', 'b'], targetId: 'target');
-      await until(() => provider.processingConversations.length == 2); // Entered slow recovery.
+      await until(() => refreshes > 0); // Entered slow recovery.
+      expect(provider.conversations.map((r) => r.id), unorderedEquals(['a', 'b']));
       expect(journal(), contains('"target"'));
       expect(provider.isConversationEligibleForMerge('a'), isFalse);
 
       status = ConversationStatus.completed;
-      await until(() => provider.processingConversations.isEmpty);
+      await until(() => provider.mergingConversationIds.isEmpty);
       expect(journal(), isNot(contains('"target"')));
       expect(provider.mergingConversationIds, isEmpty);
       expect(provider.isConversationEligibleForMerge('a'), isTrue);

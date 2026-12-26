@@ -74,7 +74,10 @@ void main() {
           requests.add(uri);
           return serve(uri);
         });
-    final provider = ConversationProvider(conversationApi: api, isSignedIn: () => true);
+    final provider = ConversationProvider(
+        mergeConversationFetcher: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
+        conversationApi: api,
+        isSignedIn: () => true);
     addTearDown(provider.dispose);
     return provider;
   }
@@ -230,6 +233,8 @@ void main() {
           final held = Completer<http.Response>();
           var hold = firstPage;
           final provider = ConversationProvider(
+              mergeConversationFetcher: (_) async =>
+                  const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404)),
               conversationApi: ConversationApi(
                   baseUrl: 'http://127.0.0.1:1/',
                   send: (request) {

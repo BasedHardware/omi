@@ -163,7 +163,7 @@ extension _ConversationHomeFetch on ConversationProvider {
         selectedSpeakerId == null;
     final page = await _readHomePage(since);
     if (page.ok && current()) {
-      await _reconcileMergePage(page, pending, unfiltered, current);
+      if (unfiltered) _offerMergeTargets(page, pending, current);
       if (current() && _pendingMerges.isNotEmpty) await _restorePendingRows(page.items, current);
     }
     if (owner != SharedPreferencesUtil().uid || origin != Env.apiBaseUrl) {
