@@ -1428,7 +1428,7 @@ _add(
             'app_id': [None, 'app-1'],
             'chat_session_id': [None, 'sess-1'],
         },
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
+        neutrals={'limit': _LIMIT, 'offset': _OFFSET, 'budget': _BUDGET},
     )
 )
 
@@ -5751,6 +5751,14 @@ for _entry in (
             'database.conversation_merge_jobs.merged_into',
         ),
         reason='the one query behind both lookups',
+    ),
+    DriverEntry(
+        'utils.second_audio_comparison._routes',
+        base={
+            'job': SimpleNamespace(account=UID, recording='conv-1', rpc=dict),
+            'bucket': 'regional',
+            'prefix': f'raw-live/{UID}/conv-1/',
+        },
     ),
 ):
     _add(_entry)
