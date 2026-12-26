@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from models.daily_summary_payload import LearnedMemoryRef
 
@@ -103,6 +103,16 @@ class DailySummaryResponse(BaseModel):
     window_start: Optional[datetime] = None
     window_end: Optional[datetime] = None
     conversation_refs: Optional[List[DailySummaryConversationRef]] = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def _without_bookkeeping(cls, data: Any) -> Any:
+        """Which conversations stood behind an earlier recap is for the deletion check, not for clients."""
+        return without_bookkeeping(data) if isinstance(data, dict) else data
+
+
+def without_bookkeeping(recap: dict) -> dict:
+    return {key: value for key, value in recap.items() if key != 'earlier_recap_refs'}
 
 
 class DailySummariesResponse(BaseModel):

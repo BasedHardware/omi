@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 from google.api_core.exceptions import DeadlineExceeded
 
-from database import daily_summaries
+from database import daily_summaries, recap_sources
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.mcp_server import transport
 from utils.mcp_server.auth import MCPAuthContext
@@ -32,6 +32,9 @@ def reads(monkeypatch):
     query.stream.return_value = [_summary()]
     monkeypatch.setattr(daily_summaries, 'db', client)
     monkeypatch.setattr(daily_summaries, 'get_firestore_client', lambda: client)
+    # These tests time the read of the deletion markers. Every conversation is stored.
+    monkeypatch.setattr(recap_sources, 'has_markers', lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(recap_sources, '_stored_rows', lambda _reads, _collection, ids: {key: {} for key in ids})
     return query, client.get_all
 
 
@@ -72,13 +75,12 @@ def test_retry_filters_tombstone_and_returns_only_verified_summary(reads):
     query.stream.return_value = [_summary(), _summary(source='second')]
     markers.side_effect = [
         DeadlineExceeded('first attempt'),
-        [SimpleNamespace(id='first', exists=True)],
-        [SimpleNamespace(id='second', exists=False)],
+        [SimpleNamespace(id='first', exists=True), SimpleNamespace(id='second', exists=False)],
     ]
     query.count.return_value.get.return_value = [[SimpleNamespace(value=0)]]
     result = other.get_daily_summaries('u', {**DAY, 'fields': ['id']})
     assert result == {'daily_summaries': [{'date': '2026-01-02', 'id': 'second'}]}
-    assert markers.call_count == 3
+    assert markers.call_count == 2
     assert query.count.return_value.get.call_args.kwargs['retry'] is FIRESTORE_NO_RETRY
 
 

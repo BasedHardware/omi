@@ -447,6 +447,7 @@ def test_recap_sources_are_checked_before_offset_and_detail(monkeypatch):
     store = Store(
         {
             'users/owner/deleted_conversations/hidden': {},
+            'users/owner/conversations/kept': {},
             'users/owner/daily_summaries/a': {'id': 'a', 'date': '2026-10-04', 'conversation_refs': [{'id': 'hidden'}]},
             'users/owner/daily_summaries/b': {'id': 'b', 'date': '2026-10-03', 'conversation_refs': [{'id': 'kept'}]},
             'users/owner/daily_summaries/c': {

@@ -45,19 +45,76 @@ def test_deep_reflection_uses_only_earlier_recaps_and_active_goals(ext):
         return_value={'time_zone': 'UTC', 'language': 'en', 'daily_summary_depth': 'deep'}
     )
     ext.daily_summaries_db.get_daily_summaries.return_value = [
-        {'date': '2026-09-29', 'headline': 'Made progress', 'overview': 'Shipped the first prototype.'}
+        {
+            'date': '2026-09-29',
+            'headline': 'Made progress',
+            'overview': 'Shipped the first prototype.',
+            'earlier_recap_refs': [],
+        }
     ]
     ext.goals_db.get_user_goals.return_value = [
         {'title': 'Finish the project', 'description': 'Ship a working release'}
     ]
 
-    ext.generate_comprehensive_daily_summary('user-1', [_Convo('conversation-1')], '2026-09-30')
+    recap = ext.generate_comprehensive_daily_summary('user-1', [_Convo('conversation-1')], '2026-09-30')
 
+    assert recap['earlier_recap_refs'] == []
     prompt = ext.get_llm.return_value.invoke.call_args.args[0]
     assert '2026-09-29: Made progress — Shipped the first prototype.' in prompt
     assert 'Finish the project: Ship a working release' in prompt
     ext.daily_summaries_db.get_daily_summaries.assert_called_once_with('user-1', limit=3, end_date='2026-09-29')
     ext.goals_db.get_user_goals.assert_called_once_with('user-1', limit=3)
+
+
+def test_a_deep_recap_names_the_conversations_behind_the_earlier_recaps_it_used(ext, monkeypatch):
+    _configure(ext)
+    monkeypatch.setattr(ext, 'gone_conversations', lambda _uid, ids: set())
+    ext.users_db.get_user_profile = MagicMock(
+        return_value={'time_zone': 'UTC', 'language': 'en', 'daily_summary_depth': 'deep'}
+    )
+    ext.daily_summaries_db.get_daily_summaries.return_value = [
+        {
+            'date': '2026-09-29',
+            'headline': 'Made progress',
+            'conversation_refs': [{'id': 'earlier-2'}, {'id': 'earlier-1'}],
+            'earlier_recap_refs': [],
+        },
+        # Written from an earlier recap itself.
+        {'date': '2026-09-28', 'headline': 'Second hand', 'earlier_recap_refs': [{'id': 'old'}]},
+        # Written before a recap said whether it used earlier ones.
+        {'date': '2026-09-27', 'headline': 'Unknown origin', 'conversation_refs': [{'id': 'old'}]},
+    ]
+    ext.goals_db.get_user_goals.return_value = []
+
+    recap = ext.generate_comprehensive_daily_summary('user-1', [_Convo('conversation-1')], '2026-09-30')
+
+    prompt = ext.get_llm.return_value.invoke.call_args.args[0]
+    assert 'Made progress' in prompt
+    assert 'Second hand' not in prompt and 'Unknown origin' not in prompt
+    assert recap['earlier_recap_refs'] == [{'id': 'earlier-1'}, {'id': 'earlier-2'}]
+
+
+def test_a_recap_without_earlier_recaps_says_so(ext):
+    _configure(ext)
+
+    recap = ext.generate_comprehensive_daily_summary('user-1', [_Convo('conversation-1')], '2026-09-30')
+
+    assert recap['earlier_recap_refs'] == []
+
+
+def test_a_recap_leaves_out_tasks_of_a_conversation_that_is_gone(ext, monkeypatch):
+    _configure(ext)
+    tasks = [
+        {'id': key, 'description': key, 'conversation_id': cid}
+        for key, cid in (('a', 'gone'), ('b', 'kept'), ('c', None))
+    ]
+    ext.action_items_db.get_action_items = MagicMock(return_value=tasks)
+    monkeypatch.setattr(ext, 'gone_conversations', lambda uid, ids: ids & {'gone'})
+
+    recap = ext.generate_comprehensive_daily_summary('user-1', [_Convo('conversation-1')], '2026-09-30')
+
+    assert [task['id'] for task in recap['action_items']] == ['b', 'c']
+    assert recap['stats']['action_items_count'] == 2
 
 
 def test_daily_recap_normalizes_a_sentinel_language_to_english(ext):

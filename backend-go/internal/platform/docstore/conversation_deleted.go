@@ -15,7 +15,32 @@ func ConversationTombstone(id string, row map[string]any, now time.Time) map[str
 	if external, ok := row["external_data"].(map[string]any); ok && external["merge_metadata"] != nil {
 		marker["has_merged_sources"] = true
 	}
+	if sources := mergedSources(row); len(sources) > 0 {
+		marker["merged_source_ids"] = sources
+	}
 	return marker
+}
+
+const maxMergedSources = 500
+
+// mergedSources lists every conversation whose words this one took over, as far as its row names them.
+// It mirrors merged_sources (backend/database/conversation_tombstones.py): after the deletion nothing
+// else ties those ids to it.
+func mergedSources(row map[string]any) []string {
+	external, _ := row["external_data"].(map[string]any)
+	merge, _ := external["merge_metadata"].(map[string]any)
+	var sources []string
+	seen := map[string]bool{}
+	for _, field := range []any{merge["source_conversation_ids"], merge["earlier_source_ids"], row["sync_merged_from"]} {
+		ids, _ := field.([]any)
+		for _, value := range ids {
+			if id, _ := value.(string); id != "" && !seen[id] && len(sources) < maxMergedSources {
+				seen[id] = true
+				sources = append(sources, id)
+			}
+		}
+	}
+	return sources
 }
 
 // A merge redirects at most once per absorbed row. The cap only stops corrupt data.

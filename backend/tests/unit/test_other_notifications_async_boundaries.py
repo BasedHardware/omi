@@ -95,6 +95,12 @@ def _loaded_other_notifications() -> Iterator[tuple[ModuleType, ModuleType]]:
             'utils.durable_queue_metrics',
             observe_oldest_ready_age=lambda *_args, **_kwargs: None,
         ),
+        'database.conversation_markers': _module(
+            'database.conversation_markers', ConversationMarkersUnavailable=type('Unavailable', (RuntimeError,), {})
+        ),
+        'database.recap_sources': _module(
+            'database.recap_sources', summary_is_whole=lambda *_args: True, refuse_deleted=lambda *_args: None
+        ),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,

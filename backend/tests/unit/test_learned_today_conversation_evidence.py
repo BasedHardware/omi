@@ -9,6 +9,7 @@ memories genuinely produced by one of the summarised day's conversations.
 
 from datetime import datetime, timedelta, timezone
 
+from database import recap_sources
 from models.memories import MemoryCategory, MemoryDB
 import utils.memory.learned_today as learned_today
 from utils.memory.learned_today import memories_learned_for_summary, select_memories_learned
@@ -64,9 +65,10 @@ def test_non_conversation_evidence_does_not_attribute_a_memory_to_the_day():
     assert _select([api]) == [], 'only conversation evidence attributes a memory to the summarised set'
 
 
-def test_the_scan_pages_past_a_full_page_and_stops_at_the_first_short_one():
+def test_the_scan_pages_past_a_full_page_and_stops_at_the_first_short_one(monkeypatch):
     """`MemoryService.read` orders by updated_at, so a bulk touch can push more
     than one page of older memories in front of the day being summarised."""
+    monkeypatch.setattr(recap_sources, 'check_sources', lambda *_a, **_k: recap_sources.Sources(set(), set(), True))
     calls = []
     day_memory = _memory('wanted', conversation_id='c-today')
 

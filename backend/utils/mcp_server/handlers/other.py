@@ -16,6 +16,7 @@ import database.users as users_db
 from database._client import db
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.person_aliases import normalized_person_alias
+from database.recap_sources import one_page
 import database.vector_db as vector_db
 import database.x_posts as x_posts_db
 from config.llm_spend import pinecone_enabled
@@ -608,8 +609,10 @@ def _list_daily_summaries(
         first = datetime.strptime(start_date, '%Y-%m-%d').date()
         available = max(0, (last - first).days + 1 - offset)
         dates = [(last - timedelta(days=offset + index)).isoformat() for index in range(min(limit, available))]
+        checks = one_page()
         rows_by_date = {
-            date: daily_summaries_db.get_daily_summary_by_date(uid, date, read_budget=budget) for date in dates
+            date: daily_summaries_db.get_daily_summary_by_date(uid, date, read_budget=budget, or_part=True, page=checks)
+            for date in dates
         }
         later_windows = {
             date: window for date, row in rows_by_date.items() if (window := _generated_recap_start(row)) is not None

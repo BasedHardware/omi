@@ -197,6 +197,12 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
         'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
+        'database.conversation_markers': _module(
+            'database.conversation_markers', ConversationMarkersUnavailable=type('Unavailable', (RuntimeError,), {})
+        ),
+        'database.recap_sources': _module(
+            'database.recap_sources', summary_is_whole=lambda *_args: True, refuse_deleted=lambda *_args: None
+        ),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -766,6 +772,12 @@ def _loaded_send_path(
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
         'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
+        'database.conversation_markers': _module(
+            'database.conversation_markers', ConversationMarkersUnavailable=type('Unavailable', (RuntimeError,), {})
+        ),
+        'database.recap_sources': _module(
+            'database.recap_sources', summary_is_whole=lambda *_args: True, refuse_deleted=lambda *_args: None
+        ),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,

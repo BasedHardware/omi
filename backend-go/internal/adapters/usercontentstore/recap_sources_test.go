@@ -22,7 +22,7 @@ func list(section, field string, sources ...any) map[string]any {
 	return map[string]any{section: rows}
 }
 
-// The fields are those of _summary_sources (backend/database/conversation_sources.py).
+// The fields are those of summary_sources (backend/database/conversation_sources.py).
 func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 	t.Parallel()
 	b := openSliceBBench(t)

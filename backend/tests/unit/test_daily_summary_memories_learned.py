@@ -9,6 +9,7 @@ non-empty, so older clients see exactly the message they saw before.
 
 from datetime import datetime, timedelta, timezone
 
+from database import recap_sources
 from models.daily_summary_payload import DailySummaryDayStatsPayload, LearnedMemoryRef
 from models.memories import MemoryCategory, MemoryDB
 from models.notification_message import NotificationMessage
@@ -160,7 +161,8 @@ def test_read_failure_degrades_to_no_card_not_no_summary():
     )
 
 
-def test_read_uses_one_bounded_newest_first_page():
+def test_read_uses_one_bounded_newest_first_page(monkeypatch):
+    monkeypatch.setattr(recap_sources, 'check_sources', lambda *_a, **_k: recap_sources.Sources(set(), set(), True))
     calls = []
 
     def _reader(uid, *, limit, offset):

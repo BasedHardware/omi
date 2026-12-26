@@ -12,7 +12,8 @@ from weakref import WeakValueDictionary
 import httpx
 
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
-from database.conversation_sources import visible_records
+from database.recap_sources import summary_is_whole
+from models.daily_summary import without_bookkeeping
 from database.redis_db import (
     get_user_webhook_db,
     user_webhook_status_db,
@@ -62,7 +63,7 @@ class _SourceRemoved(RuntimeError):
 def _check_webhook_source(uid, conversation_id, summary):
     if conversation_id is not None and deleted_ids(uid, [conversation_id]):
         raise _SourceRemoved()
-    if summary and not visible_records(uid, [summary], client=None, summaries=True):
+    if summary and not summary_is_whole(uid, summary):
         raise _SourceRemoved()
 
 
@@ -194,6 +195,7 @@ async def _post_dev_webhook(
     idempotency_key: Optional[str] = None,
     dlq_uid: Optional[str] = None,
     conversation_id: Optional[str] = None,
+    recap: Optional[dict] = None,
     **request_kwargs,
 ):
     if retry_delays is None:
@@ -203,11 +205,9 @@ async def _post_dev_webhook(
     headers.setdefault('Idempotency-Key', idempotency_key or str(uuid.uuid4()))
     request_kwargs['headers'] = headers
 
-    summary = (request_kwargs.get('json') or {}).get('summary_json') if webhook_name == 'day_summary_webhook' else None
-
     async def check_source():
-        if conversation_id is not None or summary:
-            await run_blocking(db_executor, _check_webhook_source, dlq_uid, conversation_id, summary)
+        if conversation_id is not None or recap:
+            await run_blocking(db_executor, _check_webhook_source, dlq_uid, conversation_id, recap)
 
     client = get_pinned_delivery_client()
     attempts = len(retry_delays) + 1
@@ -483,12 +483,13 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
                 webhook_url,
                 json={
                     'summary': summary,
-                    'summary_json': summary_json,
+                    'summary_json': without_bookkeeping(summary_json) if summary_json else summary_json,
                     'uid': uid,
                     'created_at': datetime.now(timezone.utc).isoformat(),
                 },
                 headers={'Content-Type': 'application/json'},
                 dlq_uid=uid,
+                recap=summary_json,
             )
             if response.status_code >= 200 and response.status_code < 300:
                 cb.record_success()
