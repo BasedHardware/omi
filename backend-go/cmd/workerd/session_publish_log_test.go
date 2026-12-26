@@ -6,7 +6,12 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -15,10 +20,10 @@ import (
 func TestPublicationFailureLogNamesCauseAndSizeOnly(t *testing.T) {
 	var out bytes.Buffer
 	p := recordPublisher{logger: slog.New(slog.NewTextHandler(&out, nil))}
-	p.logFailure(&sessionstore.FlushError{Chunks: 1733, ResultBytes: 4646912, Lag: 402,
+	p.logFailure(&sessionstore.FlushError{Kind: "native_record", Protection: "enhanced", NeverFlushed: true, Chunks: 1733, ResultBytes: 4646912, Lag: 402,
 		Err: fmt.Errorf("users/private-owner/conversations/private-id said private words: %w", &docstore.DocumentSizeError{})})
 	line := out.String()
-	for _, want := range []string{"go_batch_publication_failed", "cause=size", "chunks=1733", "result_bytes=4646912", "revision_lag=402"} {
+	for _, want := range []string{"go_batch_publication_failed", "cause=size", "kind=native_record", "protection=enhanced", "never_flushed=true", "chunks=1733", "result_bytes=4646912", "revision_lag=402"} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("log line %q lacks %q", line, want)
 		}
@@ -26,4 +31,27 @@ func TestPublicationFailureLogNamesCauseAndSizeOnly(t *testing.T) {
 	if strings.Contains(line, "private") {
 		t.Fatalf("log line leaks the error text: %q", line)
 	}
+}
+
+func TestPublicationSizeCacheCountsDistinctSessions(t *testing.T) {
+	p := recordPublisher{publicationSchedule: newPublicationSchedule(prometheus.NewRegistry())}
+	now := time.Now()
+	row := sessionprivacy.PublicationCandidate{UID: "a", ID: "one", Since: now, Revision: 1}
+	for range 3 {
+		p.failed(row, &docstore.DocumentSizeError{}, now)
+	}
+	row.ID = "two"
+	p.failed(row, &docstore.DocumentSizeError{}, now)
+	check := func(at time.Time, want float64) {
+		t.Helper()
+		p.sweep(at)
+		metric := &dto.Metric{}
+		if err := p.sizeSessions.Write(metric); err != nil || metric.GetGauge().GetValue() != want {
+			t.Fatal(err, metric)
+		}
+	}
+	check(now, 2)
+	p.failed(row, fmt.Errorf("temporary"), now)
+	check(now, 1)
+	check(now.Add(publicationForget+publicationRetryMax+time.Second), 0)
 }

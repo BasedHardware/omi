@@ -40,15 +40,20 @@ func publicationDelay(err error, waited time.Duration, failures int) time.Durati
 // One publish loop owns the cursors and holds. Losing them can repeat a
 // fenced attempt, never acknowledge a revision or change its eligibility.
 type publicationSchedule struct {
-	cursor   sessionprivacy.PublicationCursor
-	after    [2]string
-	wait     *prometheus.HistogramVec
-	retries  prometheus.Counter
-	failures *prometheus.CounterVec
+	cursor       sessionprivacy.PublicationCursor
+	after        [2]string
+	wait         *prometheus.HistogramVec
+	retries      prometheus.Counter
+	failures     *prometheus.CounterVec
+	sizeSessions prometheus.Gauge
 }
 
 func newPublicationSchedule(registry *prometheus.Registry) publicationSchedule {
 	p := publicationSchedule{
+		sizeSessions: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "omi_go_batch_publication_size_sessions",
+			Help: "Distinct sessions in this replica's retry cache whose latest publication failure was size. May overlap other replicas.",
+		}),
 		wait: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "omi_go_batch_publication_selected_age_seconds",
 			Help:    "Age since first dirty result or intake at selection, including retries.",
@@ -63,7 +68,7 @@ func newPublicationSchedule(registry *prometheus.Registry) publicationSchedule {
 			Help: "Failed publication attempts deferred until a later pass.",
 		}),
 	}
-	registry.MustRegister(p.wait, p.retries, p.failures)
+	registry.MustRegister(p.wait, p.retries, p.failures, p.sizeSessions)
 	return p
 }
 
@@ -266,7 +271,7 @@ func (p *recordPublisher) logFailure(err error) {
 	}
 	attrs := []any{"cause", sessionFailureCause(err)}
 	if stats, ok := errors.AsType[*sessionstore.FlushError](err); ok {
-		attrs = append(attrs, "chunks", stats.Chunks, "result_bytes", stats.ResultBytes, "revision_lag", stats.Lag)
+		attrs = append(attrs, "kind", stats.Kind, "protection", stats.Protection, "never_flushed", stats.NeverFlushed, "chunks", stats.Chunks, "result_bytes", stats.ResultBytes, "revision_lag", stats.Lag)
 	}
 	p.logger.Warn("go_batch_publication_failed", attrs...)
 }

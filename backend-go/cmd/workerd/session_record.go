@@ -96,14 +96,25 @@ type publicationHold struct {
 	revision int64
 	failures int
 	handoff  bool
+	size     bool
 }
 
 // sweep forgets sessions that stopped being offered, such as erased ones. A
 // session waiting for its turn keeps its failure count.
 func (p *recordPublisher) sweep(now time.Time) {
+	n := 0
 	maps.DeleteFunc(p.parked, func(_ sessionprivacy.PublicationTarget, hold publicationHold) bool {
-		return now.Sub(hold.until) > publicationForget
+		if now.Sub(hold.until) > publicationForget {
+			return true
+		}
+		if hold.size {
+			n++
+		}
+		return false
 	})
+	if p.sizeSessions != nil {
+		p.sizeSessions.Set(float64(n))
+	}
 }
 
 func (p *recordPublisher) hold(row sessionprivacy.PublicationCandidate) (publicationHold, bool) {
@@ -121,7 +132,7 @@ func (p *recordPublisher) failed(row sessionprivacy.PublicationCandidate, err er
 		failures += prior.failures
 	}
 	p.set(row, publicationHold{until: now.Add(publicationDelay(err, now.Sub(row.Since), failures)),
-		revision: row.Revision, failures: failures})
+		revision: row.Revision, failures: failures, size: sessionFailureCause(err) == "size"})
 }
 
 func (p *recordPublisher) set(row sessionprivacy.PublicationCandidate, hold publicationHold) {
