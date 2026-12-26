@@ -601,7 +601,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   @override
   void clearUserData({String? ownerUid}) {
-    SharedPreferencesUtil().retireRecordingsThrough(currentEpochSeconds);
+    // The clock may already have been behind at startup. Include every
+    // existing recording. Cold rows start before the working set's cutoff.
+    final latestStart = _ledgerRows.fold<int>(_coldBefore ?? 0,
+        (latest, wal) => wal.playbackCopy || wal.audioReclaimed ? latest : max(latest, wal.timerStart));
+    SharedPreferencesUtil().retireRecordingsThrough(currentEpochSeconds, latestStart: latestStart);
     mobileBatchUploadHold?.clear();
     _backlogTelemetry.clearUserData();
     _heldWalSignal.clearUserData();
@@ -3092,8 +3096,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   Future<int> _removeExpiredSyncedCopiesOnce() async {
     try {
-      SharedPreferencesUtil().observeRecordingTime(currentEpochSeconds);
-      return await _sweepRetainedCopies();
+      final prefs = SharedPreferencesUtil();
+      prefs.observeRecordingTime(currentEpochSeconds);
+      return await WalFileManager.duringRetention(
+        _sweepRetainedCopies,
+        clockValid: () => prefs.observeRecordingTime(currentEpochSeconds),
+      );
     } finally {
       // Rows a sweep read in and kept go back to SQLite only.
       _evictCold();

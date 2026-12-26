@@ -246,6 +246,54 @@ void main() {
     }
   }
 
+  test('an existing recording ahead of the launch clock stays in the sign-out window', () async {
+    final epoch = _sweepDay.millisecondsSinceEpoch ~/ 1000;
+    final copy = _row(1)
+      ..timerStart = epoch - 300
+      ..syncedAt = epoch;
+    await seed([copy], files: true);
+    var now = _sweepDay.subtract(const Duration(hours: 1));
+    final sync = await startLedger(now: () => now);
+    await sync.applySyncedCopyRetention();
+    final prefs = SharedPreferencesUtil()
+      ..localAudioRetention = 'recent'
+      ..unlimitedLocalStorageEnabled = false;
+    sync.clearUserData();
+    await clearPreferencesForSignOut();
+    prefs.uid = _owner;
+    now = _sweepDay.add(const Duration(days: 8));
+    await sync.rehydrateForCurrentUser();
+    await sync.applySyncedCopyRetention();
+    expect(onDisk(copy), isTrue);
+    expect(stored(copy), isTrue);
+  });
+
+  for (final policy in ['recent', 'upgrade', 'legacy']) {
+    test('recheck the ledger clock at worker dispatch, $policy', () async {
+      final row = _row(3);
+      final confirmed = DateTime.fromMillisecondsSinceEpoch(row.syncedAt * 1000);
+      var clock = confirmed.add(Duration(days: policy == 'legacy' ? 31 : 8));
+      await seed([row], files: true);
+      final sync = await startLedger(now: () => clock, existingRetentionOff: () async => policy != 'upgrade');
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil()
+        ..localAudioRetention = policy == 'recent' ? 'recent' : ''
+        ..autoRemoveSyncedCopies = true
+        ..unlimitedLocalStorageEnabled = false;
+      var requests = 0;
+      WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
+        if ((request as List).first != WalSqliteOp.cleanupBatch.index) return;
+        requests++;
+        clock = confirmed.add(const Duration(days: 2));
+      };
+      addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
+      await sync.applySyncedCopyRetention();
+      expect(requests, 1);
+      expect(onDisk(row), isTrue);
+      expect(stored(row), isTrue);
+    });
+  }
+
   for (final mode in ['older', 'held older', 'young only', 'future', 'recovered', 'rolled back']) {
     test('early cleanup needs a blocked recording and a current clock: $mode', () async {
       var now = _sweepDay;

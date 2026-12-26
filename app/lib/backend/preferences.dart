@@ -71,9 +71,9 @@ class SharedPreferencesUtil {
   int get recordingsAtSignOut => max(_retiringThrough, getInt(recordingBoundaryKey));
 
   // Use the ledger's clock when retiring rows, even if the phone clock moves back during logout.
-  void retireRecordingsThrough(int seconds) {
+  void retireRecordingsThrough(int seconds, {required int latestStart}) {
     _clockReversedAtSignOut = !observeRecordingTime(seconds);
-    _extendRecordingBoundary(seconds);
+    _extendRecordingBoundary(max(seconds, latestStart));
   }
 
   void _extendRecordingBoundary(int seconds) {
