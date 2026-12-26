@@ -103,6 +103,19 @@ void main() {
     expect(fields['recording_wait_count'], 1);
   });
 
+  test('a file on the daily retry still tells a general refusal from one for its own recording', () async {
+    await waits.defer({'wal:own', 'wal:both'}, 30, recordingOnly: true);
+    for (final own in [true, false]) {
+      now = now.add(const Duration(days: 4));
+      await waits.defer({'wal:own'}, 30, recordingOnly: true);
+      await waits.defer({'wal:both'}, 30, recordingOnly: own);
+    }
+    await waits.clear({'wal:own', 'wal:both'});
+    final fields = waits.takeRefusalRecovery()!.properties;
+    expect(fields['wait_over_3d_count'], 2);
+    expect(fields['recording_wait_count'], 1);
+  });
+
   test('a waiting file is a snapshot of every day until two days after its last try was due', () async {
     await waits.defer({'wal:gone'}, 3600);
     now = now.add(const Duration(hours: 5));
@@ -316,9 +329,10 @@ void main() {
 
     test('what was counted without consent is never sent', () async {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('product_analytics_enabled', false);
       await recover('wal:a');
+      await prefs.setBool('product_analytics_enabled', false);
       await telemetry.refusalRecovery(waits.takeRefusalRecovery, now);
+      await recover('wal:b');
       await prefs.setBool('product_analytics_enabled', true);
       await telemetry.refusalRecovery(waits.takeRefusalRecovery, now);
       expect(events, isEmpty);

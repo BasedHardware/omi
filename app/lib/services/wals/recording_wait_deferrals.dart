@@ -361,10 +361,10 @@ class RecordingWaitDeferrals {
         }
         continue;
       }
-      // Only [park] is a 409. A file on the daily retry without a mark got there by one.
+      // Only [park] is a 409. A file on the daily retry without a mark got there by one, or in an older build.
       if (park) {
         _refusals.forget(id);
-      } else if (key.startsWith('wal:') && !_daily.contains(id)) {
+      } else if (key.startsWith('wal:') && (!_daily.contains(id) || _refusals.has(id))) {
         _refusals.refused(id, recordingOnly: recordingOnly);
       }
       final first = min(now, previous?.firstMs ?? now);
@@ -416,6 +416,7 @@ class RecordingWaitDeferrals {
     if (keys.isEmpty) return;
     _loadOwner();
     if (_waits.isEmpty) return;
+    final consent = _prefs?.getBool('product_analytics_enabled', defaultValue: true) ?? true;
     var changed = false, transientOnly = true;
     for (final key in keys) {
       final id = _storageKey(key);
@@ -424,7 +425,7 @@ class RecordingWaitDeferrals {
       if (daily || hold != null) transientOnly = false;
       final wait = _waits.remove(id);
       if (wait != null) changed = true;
-      if (wait != null && accepted) {
+      if (wait != null && accepted && consent) {
         _refusals.accepted(id, _now().millisecondsSinceEpoch - wait.firstMs);
       } else {
         _refusals.forget(id);

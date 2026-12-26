@@ -24,6 +24,8 @@ class WalRefusalRecovery {
 
   void refused(String id, {required bool recordingOnly}) => _refused[id] = (_refused[id] ?? true) && recordingOnly;
 
+  bool has(String id) => _refused.containsKey(id);
+
   void forget(String id) => _refused.remove(id);
 
   void accepted(String id, int waitedMs) {
