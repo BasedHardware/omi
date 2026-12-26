@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -9,7 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 func TestDuePoolIsSeparateAndBounded(t *testing.T) {
@@ -38,5 +45,113 @@ func TestDuePoolIsSeparateAndBounded(t *testing.T) {
 	defer cancel()
 	if err = store.Ready(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Hold the clock row in Postgres until every deletion check and the purge
+// have finished. A second publication must still return committed receipts.
+func TestDuePoolBusyDoesNotDelayDeletion(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admitVendor(session.Modulate)
+	ctx := t.Context()
+	store := f.gpu.store
+	err := openDueReads(ctx, store, f.gpu.queue, f.pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := store.DueReads
+	defer pool.Close()
+	defer store.DueTenants.Close()
+	f.exec(`INSERT INTO owner_usage(uid) VALUES ('owner') ON CONFLICT DO NOTHING;
+ UPDATE sessions SET conversation_id='bound';
+ INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES
+ ('owner','monthly:2026-12','2026-12','processing',6),('owner','claimat:speech_due','','none',0);
+ UPDATE session_chunks SET state='complete',speech_seconds=6,settled_at=now(),
+ metadata=metadata||'{"speech_due":true,"free_settled":true,"free_period":"2026-12","free_reserved":10,"client_device_id":"ios_0123abcd"}'`)
+	card := f.db.Raw.Doc("users/owner/conversations/bound")
+	if _, err = card.Set(ctx, map[string]any{"deleted": false}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+			t.Error(e)
+		}
+	}()
+	if _, err = tx.Exec(ctx, "SELECT FROM session_audio_reservations WHERE request_key='claimat:speech_due' FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	var pid int32
+	if err = pool.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, _, _, readErr := store.OwnerSpeech(ctx, "owner"); done <- readErr }()
+	wait, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	for {
+		var blocked bool
+		if err = tx.QueryRow(wait, "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1))", pid).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	check := func(want error) {
+		t.Helper()
+		f.tenant(func(a queue.Admitting) error {
+			key := handoverKey()
+			for stage, err := range map[string]error{
+				"before":  store.CheckVendorSend(ctx, a, key, sessionstore.BeforeGrant),
+				"post":    store.CheckSonioxPost(ctx, a, string(key)),
+				"after":   store.CheckVendorSend(ctx, a, key, sessionstore.AfterReply),
+				"receipt": store.CheckVendorDeletion(ctx, a, "", key.UploadID()),
+			} {
+				if !errors.Is(err, want) {
+					t.Fatalf("%s: %v, want %v", stage, err, want)
+				}
+			}
+			return nil
+		})
+	}
+	check(nil)
+	if _, err = card.Set(ctx, map[string]any{"deleted": true}); err != nil {
+		t.Fatal(err)
+	}
+	check(session.ErrDeleted)
+	if err = f.privacy.EnqueueConversation(ctx, "owner", "bound"); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		f.exec("UPDATE session_privacy_purges SET retry_at=now()")
+		if _, err = f.privacy.Purge(ctx, sessionprivacy.Eraser{Begin: noHold, Remove: func(context.Context, string, string) error { return nil }}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read, stop := context.WithTimeout(ctx, time.Second)
+	defer stop()
+	all, _, metered, err := store.OwnerSpeech(read, "owner")
+	if err != nil || all["2026-12"] != 6 || metered["2026-12"] != 6 {
+		t.Fatalf("purge while busy %v %v %v", all, metered, err)
+	}
+	select {
+	case err = <-done:
+		t.Fatalf("scan ended before unlock: %v", err)
+	default:
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	all, _, metered, err = store.OwnerSpeech(ctx, "owner")
+	if err != nil || all["2026-12"] != 6 || metered["2026-12"] != 6 {
+		t.Fatalf("replay %v %v %v", all, metered, err)
 	}
 }

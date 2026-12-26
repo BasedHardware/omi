@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -57,19 +58,15 @@ const takeScanSQL = `INSERT INTO session_audio_reservations(uid,request_key,peri
 func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 	ctx, cancel := context.WithTimeout(ctx, heldReleaseTime)
 	defer cancel()
-	// Wait for the scan slot before pinning a tenant connection. Release it
-	// as soon as the rows are collected, before any recording lookup.
-	conn, err := cmp.Or(s.DueReads, s.pool).Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	return s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
-		tag, err := conn.Exec(ctx, takeScanSQL, uid)
+	// Reserve the erasure barrier first. A busy replica returns committed
+	// receipts without borrowing either the worker or the vendor pool for the scan.
+	pool := cmp.Or(s.DueReads, s.pool)
+	run := func(sc *queue.Scope) error {
+		tag, err := pool.Exec(ctx, takeScanSQL, uid)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		rows, err := conn.Query(ctx, dueSQL, uid)
+		rows, err := pool.Query(ctx, dueSQL, uid)
 		if err != nil {
 			return err
 		}
@@ -77,26 +74,37 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 			d.dated, d.due = true, true
 			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace, &d.expiredProof)
 		})
-		conn.Release()
 		if err != nil || len(due) == 0 {
 			return err
 		}
-		recorded, err := s.compareDue(ctx, sc.Admitting(), due)
+		// Keep the held-file query and any subsequent decisions off the
+		// vendor pool as well. Only the erasure barrier spans Firestore.
+		scan := New(pool, s.queue)
+		scan.Plans, scan.observeRepeat = s.Plans, s.observeRepeat
+		recorded, err := scan.compareDue(ctx, sc.Admitting(), due)
 		if errors.Is(err, errReadTaken) {
 			return nil
 		}
 		// An incomplete read cannot prove a file is new.
-		return s.applyDue(ctx, uid, due, recorded)
-	})
+		return scan.applyDue(ctx, uid, due, recorded)
+	}
+	if s.DueTenants == nil {
+		return s.queue.Tenant(ctx, uid, run)
+	}
+	err := s.DueTenants.Tenant(ctx, 100*time.Millisecond, uid, run)
+	if errors.Is(err, queue.ErrDeferred) {
+		return nil
+	}
+	return err
 }
 
-func (d dueFile) outcome(repeat float64, checked bool) string {
+func (d dueFile) outcome(repeat float64, checked, progress bool) string {
 	switch {
 	case repeat > 0:
 		return "repeat"
 	case checked && d.pastGrace:
 		return "counted"
-	case d.expiredProof:
+	case d.expiredProof && !progress:
 		return "waived_unproven_old"
 	default:
 		return "waiting"
@@ -104,11 +112,18 @@ func (d dueFile) outcome(repeat float64, checked bool) string {
 }
 
 func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorded map[session.IdempotencyKey]float64) error {
+	// A bounded read can stop after 40 windows or 800 conversations.
+	// If this pass clears any due rows, retry the untouched tail on the
+	// next pass. A single crowded window must not block an owner forever.
+	progress := slices.ContainsFunc(due, func(d dueFile) bool {
+		repeat, checked := recorded[d.key]
+		return checked && (repeat > 0 || d.pastGrace)
+	})
 	freed := map[string]bool{}
 	for _, d := range due {
 		repeat, checked := recorded[d.key]
 		delete(recorded, d.key)
-		outcome := d.outcome(repeat, checked)
+		outcome := d.outcome(repeat, checked, progress)
 		var seconds float64
 		if outcome != "waiting" {
 			var err error
@@ -137,7 +152,6 @@ func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorde
 		}
 	}
 	return nil
-
 }
 
 // Reserve part of the publication budget for the 24-hour fallback on read failure.

@@ -2,11 +2,14 @@ package sessionstore
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 type dueQueries struct{ scans atomic.Int32 }
@@ -37,6 +40,11 @@ func TestDueScanSharedAcrossReplicas(t *testing.T) {
 		}
 		t.Cleanup(pool.Close)
 		store.DueReads = pool
+		store.DueTenants, err = f.queue.OpenTenantPool(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(store.DueTenants.Close)
 	}
 	settlePhone(t, f, freshPhone)
 	f.exec(twoHours)
@@ -50,8 +58,68 @@ func TestDueScanSharedAcrossReplicas(t *testing.T) {
 		}
 	}
 	f.exec(nextMinute)
-	publishTogether(t, f, 30)
+	var burst sync.WaitGroup
+	for range 10 {
+		for _, pod := range []*Store{f.Store, other} {
+			burst.Go(func() {
+				all, _, _, err := pod.OwnerSpeech(t.Context(), "owner")
+				if err != nil || all[thisMonth()] != 30 {
+					t.Errorf("receipt during burst: %v %v", all, err)
+				}
+			})
+		}
+	}
+	burst.Wait()
 	if queries.scans.Load() != 2 || f.one(monthlyReserved) != 30 {
 		t.Fatalf("next minute scans %d", queries.scans.Load())
+	}
+}
+
+func TestDueScanFinishesTruncatedHistoryOnNextPass(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	const files = recordedWindows + 5
+	for i := 1; i < files; i++ {
+		admitWithMetadata(t, f.Store, "owner", 1000+float64(i)*86400, 40, freshPhone,
+			&session.AllowanceClaim{Period: thisMonth(), Seconds: 40 * files})
+		settleNext(t, f.Store, "owner", session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
+	}
+	f.exec("UPDATE session_chunks SET settled_at=statement_timestamp()-interval '24 hours'")
+	if got := speechOf(t, f.Store, "owner"); got != recordedWindows*30 || f.one(dueCount) != 5 || f.one(monthlyReserved) != files*30 {
+		t.Fatalf("first pass: speech %v pending %v reserved %v", got, f.one(dueCount), f.one(monthlyReserved))
+	}
+	f.exec(nextMinute)
+	if got := speechOf(t, f.Store, "owner"); got != files*30 || f.one(dueCount) != 0 || f.one(monthlyReserved) != files*30 {
+		t.Fatalf("second pass: speech %v pending %v reserved %v", got, f.one(dueCount), f.one(monthlyReserved))
+	}
+}
+
+func TestDueScanRecoversAfterReplicaDisconnect(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	f.exec(twoHours)
+	ctx := t.Context()
+	// The first replica disappears immediately after committing the clock.
+	conn, err := f.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if tag, err := conn.Exec(ctx, takeScanSQL, "owner"); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("claim %v %v", tag, err)
+	}
+	if err := conn.Conn().Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other := New(f.pool, f.queue)
+	other.Plans = f.Plans
+	if got := speechOf(t, other, "owner"); got != 0 || f.one(dueCount) != 1 {
+		t.Fatalf("premature decision: %v", got)
+	}
+	f.exec(nextMinute)
+	for range 2 {
+		if got := speechOf(t, other, "owner"); got != 30 || f.one(dueCount) != 0 || f.one(monthlyReserved) != 30 {
+			t.Fatalf("recovered speech: %v", got)
+		}
 	}
 }

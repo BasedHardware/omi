@@ -65,6 +65,7 @@ type Store struct {
 	DisableRepeatCheck bool
 	// DueReads isolates the file history scan from vendor deletion checks.
 	DueReads      *pgxpool.Pool
+	DueTenants    *queue.TenantPool
 	observeRepeat func(outcome string, seconds float64)
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
