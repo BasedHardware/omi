@@ -27,7 +27,11 @@ func (s *Store) sharedRecap(ctx context.Context, c docstore.Live, id string) (re
 		if row["visibility"] != "shared" || playback.Quarantined(row) || row["hidden"] == true {
 			return usercontent.ErrMissing
 		}
-		gone, readErr := sourceGone(tx, recapSources(row))
+		earlier, readErr := earlierRecapIDs(row)
+		if readErr != nil {
+			return readErr
+		}
+		gone, readErr := sourceGone(tx, append(recapSources(row), earlier...))
 		if readErr == nil && gone {
 			return usercontent.ErrMissing
 		}
@@ -36,9 +40,10 @@ func (s *Store) sharedRecap(ctx context.Context, c docstore.Live, id string) (re
 	return row, err
 }
 
-// sourceGone reports whether one of these conversations has a deletion marker, is hidden or is no
-// longer stored. A merge by hand removes its sources without a marker. An automatic one points a
-// source at the conversation that holds its words now, so that conversation is checked instead.
+// sourceGone reports whether one of these conversations has a deletion marker, is hidden, is
+// untrusted or is no longer stored. A merge by hand removes its sources without a marker. An
+// automatic one points a source at the conversation that holds its words now, so that conversation
+// is checked too.
 func sourceGone(tx docstore.TenantReadTx, ids []string) (bool, error) {
 	seen := make(map[string]bool)
 	for len(ids) > 0 {
@@ -69,21 +74,49 @@ func mergedInto(tx docstore.TenantReadTx, ids []string) (merged []string, gone b
 	if slices.ContainsFunc(markers, func(m docstore.Snapshot) bool { return m.Exists }) {
 		return nil, true, nil
 	}
-	rows, err := tx.GetMasked("conversations", ids, []string{"deleted", "sync_merged_into", "pre_pairing_quarantined", "home_hidden_reason"})
+	fields := append([]string{"deleted", "sync_merged_into"}, playback.PairingReadFields...)
+	rows, err := tx.GetMasked("conversations", ids, fields)
 	if err != nil {
 		return nil, false, err
 	}
 	for _, row := range rows {
+		if playback.Quarantined(row.Fields) {
+			return nil, true, nil
+		}
 		if into, ok := row.Fields["sync_merged_into"].(string); ok && into != "" {
 			merged = append(merged, into)
-		} else if !row.Exists || row.Fields["deleted"] == true || playback.Quarantined(row.Fields) {
+		} else if !row.Exists || row.Fields["deleted"] == true {
 			return nil, true, nil
 		}
 	}
 	return merged, false, nil
 }
 
-// recapSources lists each conversation a recap names once, from the fields _summary_sources
+// earlierRecapIDs lists the conversations behind the earlier recaps a recap was written from. The
+// field holds a list of {"id": <document id>}. Anything else in it is an error, as in Python
+// (shared_summary_source_gone, backend/database/conversation_sources.py).
+func earlierRecapIDs(row record) ([]string, error) {
+	stored := row["earlier_recap_refs"]
+	if stored == nil {
+		return nil, nil
+	}
+	refs, ok := stored.([]any)
+	if !ok {
+		return nil, docstore.ErrPath
+	}
+	ids := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		fields, _ := ref.(record)
+		id, _ := fields["id"].(string)
+		if !docstore.StorableID(id) {
+			return nil, docstore.ErrPath
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// recapSources lists each conversation the recap's own fields name once, from those _summary_sources
 // (backend/database/conversation_sources.py) reads, private ones included.
 func recapSources(row record) []string {
 	var ids []string
