@@ -89,6 +89,12 @@ bool isRetryableConversationProcessingResponse(http.Response? response) {
   }
 }
 
+// Finish can return the whole transcript. Keep the isolate closure free of
+// the account guard, transport and controller captured by the retry.
+Future<CreateConversationResponse> _decodeFinish(String body) =>
+    offUiIsolate(() => CreateConversationResponse.fromGeneratedWireJson(jsonDecode(body) as Map<String, dynamic>),
+        size: body.length, threshold: conversationListBackgroundParseBytes, debugName: 'conversation_finish_parse');
+
 /// Sends the serialized Process Now request.
 typedef InProgressConversationRequestSender = Future<http.Response?> Function(ApiRequest request);
 
@@ -174,26 +180,28 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
       );
 
   final send = sendRequest ?? sendProductionRequest;
+  CreateConversationResponse? decoded;
   Future<http.Response?> attempt() async {
     if (canSend?.call() == false) return null;
     final response = await send(request);
+    if (canSend?.call() == false) return null;
+    decoded = response != null && response.statusCode == 200 && !endAcceptedWithNoConversationYet(response)
+        ? await _decodeFinish(response.body)
+        : null;
     return canSend?.call() == false ? null : response;
   }
 
   bool waiting(http.Response? reply) {
-    if (finalizeId == null || reply == null) return false;
-    if (reply.statusCode == 503) return true;
-    if (reply.statusCode != 200) return false;
-    final row = jsonDecode(reply.body)['conversation'];
-    return row?['id'] == finalizeId && row?['status'] == 'in_progress';
+    final row = decoded?.conversation;
+    return finalizeId != null &&
+        (reply?.statusCode == 503 || (row?.id == finalizeId && row?.status == ConversationStatus.in_progress));
   }
 
   var response = await attempt();
   if (waiting(response) || isRetryableConversationProcessingResponse(response)) {
     final delay = parseApiRetryAfter(response!, DateTime.now) ?? const Duration(seconds: 2);
     await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(delay);
-    // This typed failure rolls back admission, so replay the same request once.
-    // Other 5xx responses may have left work in flight.
+    // Only retry typed admission failures or the idempotent exact close.
     response = await attempt();
   }
   if (response == null || waiting(response)) return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
@@ -203,7 +211,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
       Logger.debug('processInProgressConversation: End stored; its conversation has not landed yet');
       return InProgressProcessOutcome(absence: ProcessAbsence.notFound, endStoredAt: endedAt);
     }
-    final parsed = CreateConversationResponse.fromGeneratedWireJson(jsonDecode(response.body) as Map<String, dynamic>);
+    final parsed = decoded!;
     if (parsed.conversation == null) {
       return InProgressProcessOutcome(response: parsed, absence: ProcessAbsence.emptyBody);
     }
