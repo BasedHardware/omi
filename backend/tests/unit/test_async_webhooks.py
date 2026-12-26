@@ -10,7 +10,7 @@ import os
 import re
 import socket
 import sys
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import ANY, MagicMock, AsyncMock, patch
 
 import pytest
 
@@ -27,6 +27,8 @@ def _stub_webhook_db_helpers(monkeypatch):
     etc. Individual tests override specific names via ``with patch(...)`` as needed.
     """
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0))])
+    monkeypatch.setattr("utils.conversations.transcript_delivery.allowed", lambda *_: True)
+    monkeypatch.setattr("utils.conversations.transcript_delivery.account_allowed", lambda *_: True)
     monkeypatch.setattr(webhooks_module, "deleted_ids", lambda uid, ids: set())
     monkeypatch.setattr(webhooks_module, "enqueue_dev_webhook_dlq", MagicMock())
     monkeypatch.setattr(webhooks_module, "user_webhook_status_db", MagicMock(return_value=True))
@@ -73,7 +75,7 @@ class TestRealtimeTranscriptWebhook:
             "utils.webhooks.send_webhook_notification"
         ) as mock_notify:
             await realtime_transcript_webhook("uid-1", [{"text": "hello"}])
-            mock_notify.assert_called_once_with("uid-1", "Important alert here")
+            mock_notify.assert_called_once_with("uid-1", "Important alert here", before_send=ANY)
 
     @pytest.mark.asyncio
     async def test_no_notification_on_short_message(self):

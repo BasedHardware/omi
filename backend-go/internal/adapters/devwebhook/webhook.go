@@ -75,11 +75,15 @@ type Observer interface {
 // Notifier sends the user a push notification (Python's send_notification). Delivery never
 // waits on its outcome beyond the call.
 type Notifier interface {
-	Notify(ctx context.Context, uid, title, body string) error
+	NotifyIfCurrent(ctx context.Context, uid, title, body string, current func(context.Context) bool) error
 }
 
-// Config tunes the adapter. Zero values take Python's.
+// SourceCheck reads the current account and, for transcript events, recording.
+type SourceCheck func(ctx context.Context, uid string, hook Webhook, recording string) bool
+
+// Config tunes the adapter. Source is required.
 type Config struct {
+	Source SourceCheck
 	// RetryDelays is DEV_WEBHOOK_RETRY_DELAYS: (1, 5, 30) seconds.
 	RetryDelays []time.Duration
 	// ConnectTimeout and ResponseTimeout are the pinned delivery client's httpx.Timeout(30,
@@ -92,6 +96,7 @@ type Config struct {
 
 // Webhooks delivers developer webhooks. It is safe for concurrent use.
 type Webhooks struct {
+	source   SourceCheck
 	redis    *redisx.Client
 	client   *http.Client
 	clock    clock.Clock
@@ -118,8 +123,8 @@ func New(redis *redisx.Client, c clock.Clock, notify Notifier, obs Observer, cfg
 }
 
 func newWithTransport(redis *redisx.Client, c clock.Clock, notify Notifier, obs Observer, cfg Config, rt http.RoundTripper) (*Webhooks, error) {
-	if redis == nil || c == nil || notify == nil || obs == nil {
-		return nil, errors.New("devwebhook: redis, clock, notifier and observer are required")
+	if cfg.Source == nil || redis == nil || c == nil || notify == nil || obs == nil {
+		return nil, errors.New("devwebhook: source, redis, clock, notifier and observer are required")
 	}
 	if cfg.RetryDelays == nil {
 		cfg.RetryDelays = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second}
@@ -138,7 +143,7 @@ func newWithTransport(redis *redisx.Client, c clock.Clock, notify Notifier, obs 
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return &Webhooks{
-		redis: redis, client: client, clock: c, breakers: safehttp.NewBreakers(c), notify: notify, obs: obs,
+		source: cfg.Source, redis: redis, client: client, clock: c, breakers: safehttp.NewBreakers(c), notify: notify, obs: obs,
 		delays: cfg.RetryDelays, slots: make(chan struct{}, cfg.Concurrency), locks: uidLocks{held: map[string]*uidLock{}},
 	}, nil
 }
@@ -163,9 +168,9 @@ func (w *Webhooks) Transcript(ctx context.Context, uid, _ string, item pushd.Tra
 		w.obs.Delivery(RealtimeTranscript, BreakerOpen)
 		return nil
 	}
-	resp, err := w.post(ctx, delivery{hook: RealtimeTranscript, uid: uid, target: target, body: body,
+	resp, err := w.post(ctx, delivery{hook: RealtimeTranscript, uid: uid, recording: item.MemoryID, target: target, body: body,
 		contentType: "application/json", readMessage: true})
-	return w.settle(ctx, RealtimeTranscript, uid, target, resp, err)
+	return w.settle(ctx, RealtimeTranscript, uid, target, item.MemoryID, resp, err)
 }
 
 // Audio is send_audio_bytes_developer_webhook for one batched webhook item: one request per
@@ -209,7 +214,7 @@ func (w *Webhooks) Audio(ctx context.Context, uid string, item pushd.AudioItem) 
 			break
 		}
 	}
-	return w.settle(ctx, AudioBytes, uid, target, resp, err)
+	return w.settle(ctx, AudioBytes, uid, target, "", resp, err)
 }
 
 // target reads the webhook's toggle and stored setting from Redis. A non-empty outcome means
@@ -249,11 +254,17 @@ func webhookSettingKey(uid string, hook Webhook) string {
 
 // settle applies Python's post-delivery bookkeeping: breaker, Redis health, auto-disable and
 // the `message` notification. A cancelled delivery records nothing.
-func (w *Webhooks) settle(ctx context.Context, hook Webhook, uid, target string, resp response, err error) error {
+func (w *Webhooks) settle(ctx context.Context, hook Webhook, uid, target, recording string, resp response, err error) error {
 	if ctx.Err() != nil {
 		w.breakers.Release(target)
 		w.obs.Delivery(hook, Cancelled)
 		return ctx.Err()
+	}
+	current := func(ctx context.Context) bool { return w.source(ctx, uid, hook, recording) }
+	if errors.Is(err, errSourceUnavailable) || !current(ctx) {
+		w.breakers.Release(target)
+		w.obs.Delivery(hook, Cancelled)
+		return nil
 	}
 	if err == nil && success(resp.status) {
 		w.breakers.Success(target)
@@ -261,7 +272,7 @@ func (w *Webhooks) settle(ctx context.Context, hook Webhook, uid, target string,
 		w.obs.Delivery(hook, Delivered)
 		if message := resp.message; resp.status == http.StatusOK && utf8.RuneCountInString(message) > 5 {
 			// Python swallows a failed `message` notification.
-			if notifyErr := w.notify.Notify(ctx, uid, "Webhook says", message); notifyErr != nil {
+			if notifyErr := w.notify.NotifyIfCurrent(ctx, uid, "Webhook says", message, current); notifyErr != nil {
 				w.obs.Attempt(hook, "notify_error")
 			}
 		}
@@ -274,8 +285,8 @@ func (w *Webhooks) settle(ctx context.Context, hook Webhook, uid, target string,
 		status, cause, outcome = 0, exceptionName(err), Failed
 	}
 	w.obs.Delivery(hook, outcome)
-	if w.recordFailure(ctx, uid, hook, status, cause) {
-		return w.disable(ctx, uid, hook)
+	if w.recordFailure(ctx, uid, hook, status, cause) && current(ctx) {
+		return w.disable(ctx, uid, hook, current)
 	}
 	return nil
 }

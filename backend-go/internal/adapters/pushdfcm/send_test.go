@@ -347,3 +347,21 @@ func TestClassifyMirrorsFirebaseAdminsErrorParser(t *testing.T) {
 		t.Errorf("an empty 200 = %+v", got)
 	}
 }
+
+func TestSourceCheckedAfterTokensAndOnRetry(t *testing.T) {
+	for _, allowed := range []int32{0, 1} {
+		var calls, checks atomic.Int32
+		server := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		sender := newSender(t, server, &memTokens{tokens: []string{"synthetic"}}, newRecord())
+		current := func(context.Context) bool { return checks.Add(1) <= allowed }
+		if err := sender.NotifyIfCurrent(t.Context(), "owner", "title", "body", current); err != nil {
+			t.Fatal(err)
+		}
+		if calls.Load() != allowed || checks.Load() != allowed+1 {
+			t.Fatalf("posts=%d checks=%d", calls.Load(), checks.Load())
+		}
+	}
+}

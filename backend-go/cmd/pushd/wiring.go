@@ -59,11 +59,11 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 			return sinks{}, closeAll, errors.Join(notifyErr, closeAll())
 		}
 		closers = append(closers, closeNotify)
-		hooks, hooksErr := devwebhook.New(redis, clock.System{}, notify, webhookObserver{m: m}, devwebhook.Config{})
+		hooks, closeHooks, hooksErr := openDeveloperWebhooks(ctx, cfg, redis, notify, m)
 		if hooksErr != nil {
 			return sinks{}, closeAll, errors.Join(hooksErr, closeAll())
 		}
-		closers = append(closers, func() error { hooks.Close(); return nil })
+		closers = append(closers, closeHooks)
 		s.transcripts[sinkTranscriptWebhook] = timedTranscript{name: sinkTranscriptWebhook, inner: hooks, m: m}
 		s.audio[pushd.AudioWebhook] = timedAudio{name: sinkAudioWebhook, inner: hooks, m: m}
 	}
@@ -248,7 +248,23 @@ func (o fcmObserver) Device(code string) { o.m.fcmDevices.WithLabelValues(code).
 // counts the notification and sends nothing. serve stays refused while it is used.
 type unsentNotifier struct{ m *metrics }
 
-func (n unsentNotifier) Notify(context.Context, string, string, string) error {
+func (n unsentNotifier) NotifyIfCurrent(ctx context.Context, _ string, _ string, _ string, current func(context.Context) bool) error {
+	if !current(ctx) {
+		return nil
+	}
 	n.m.unported.WithLabelValues("webhook_notification").Inc()
 	return nil
+}
+
+func openDeveloperWebhooks(ctx context.Context, cfg config, redis *redisx.Client, notify devwebhook.Notifier, m *metrics) (*devwebhook.Webhooks, func() error, error) {
+	docs, err := docstore.Open(ctx, cfg.adapters.firestore)
+	if err != nil {
+		return nil, nil, err
+	}
+	clk := clock.System{}
+	hooks, err := devwebhook.New(redis, clk, notify, webhookObserver{m: m}, devwebhook.Config{Source: liveSource(docs, clk)})
+	if err != nil {
+		return nil, nil, errors.Join(err, docs.Close())
+	}
+	return hooks, func() error { hooks.Close(); return docs.Close() }, nil
 }

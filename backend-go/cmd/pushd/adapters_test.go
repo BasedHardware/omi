@@ -354,10 +354,10 @@ func TestLiveFCMIsWiredAndMeasured(t *testing.T) {
 			t.Error(closeErr)
 		}
 	}()
-	if err := sender.Notify(t.Context(), "u1", "Webhook says", "**hi** there"); err != nil {
+	if err := sender.NotifyIfCurrent(t.Context(), "u1", "Webhook says", "**hi** there", func(context.Context) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
-	if err := sender.Notify(t.Context(), "nobody", "Webhook says", "hello"); err != nil {
+	if err := sender.NotifyIfCurrent(t.Context(), "nobody", "Webhook says", "hello", func(context.Context) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

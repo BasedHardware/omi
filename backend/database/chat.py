@@ -9,7 +9,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterator, List, Optional, cast
+from typing import Any, Callable, Dict, Iterator, List, Optional, cast
 
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
 from google.cloud import firestore, firestore_v1
@@ -221,7 +221,8 @@ def add_app_message(
     owner_token: Optional[str] = None,
     owner_epoch: Optional[int] = None,
     delivery_key: Optional[str] = None,
-) -> Message:
+    source_fence: Optional[Callable[[Any, Any], bool]] = None,
+) -> Optional[Message]:
     """Add a chat message an app posted for the user, linking it to that app's chat session so it
     appears in the chat feed. get_messages filters by chat_session_id whenever a session exists, so
     a message stored without one is never returned on that path.
@@ -237,9 +238,10 @@ def add_app_message(
         document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-message:{uid}:{request_id}:{app_id}'))
     elif delivery_key:
         document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-delivery:{uid}:{delivery_key}:{app_id}'))
-    client = get_data_plane_firestore_client() if claim is not None else db
+    fenced = claim is not None or source_fence is not None
+    client = get_data_plane_firestore_client() if fenced else db
 
-    if claim is None:
+    if not fenced:
         chat_session = get_chat_session(uid, app_id=app_id)
     else:
         chat_session = get_chat_session(uid, app_id=app_id, firestore_client=client)
@@ -259,22 +261,24 @@ def add_app_message(
     payload = ai_message.model_dump()
     if proactivity_item_id:
         payload['proactivity_item_id'] = proactivity_item_id
-    if claim is not None:
-        assert document_id is not None
-        _add_app_message_with_owner_fence(
+    if fenced:
+        stored = _add_app_message_with_owner_fence(
             uid,
             payload,
-            document_id=document_id,
+            document_id=ai_message.id,
             chat_session_id=chat_session_id,
+            source_fence=source_fence,
             claim=claim,
             firestore_client=client,
         )
+        if not stored:
+            return None
     else:
         try:
             add_message(uid, payload, document_id=document_id)
         except AlreadyExists:
             pass  # An earlier attempt at this delivery stored it.
-    if chat_session_id and claim is None:
+    if chat_session_id and not fenced:
         add_message_to_chat_session(uid, chat_session_id, ai_message.id)
     return ai_message
 
@@ -287,9 +291,10 @@ def _add_app_message_with_owner_fence(
     *,
     document_id: str,
     chat_session_id: Optional[str],
-    claim: Claim,
+    claim: Optional[Claim],
     firestore_client: Any,
-) -> None:
+    source_fence: Optional[Callable[[Any, Any], bool]] = None,
+) -> bool:
     """Commit the app message and session link under the durable request epoch."""
     message_data.pop('memories', None)
     user_ref = firestore_client.collection('users').document(uid)
@@ -300,7 +305,10 @@ def _add_app_message_with_owner_fence(
 
     @firestore.transactional
     def apply(transaction):
-        assert_transaction_owner(transaction, firestore_client, claim)
+        if claim is not None:
+            assert_transaction_owner(transaction, firestore_client, claim)
+        if source_fence is not None and not source_fence(transaction, firestore_client):
+            return False
         existing_message = message_ref.get(transaction=transaction)
         session_snapshot = session_ref.get(transaction=transaction) if session_ref is not None else None
         if not existing_message.exists:
@@ -313,17 +321,23 @@ def _add_app_message_with_owner_fence(
                 message_ids.append(document_id)
                 transaction.update(session_ref, {'message_ids': message_ids})
 
-    run_with_transaction_contention_retry(
+        return True
+
+    return run_with_transaction_contention_retry(
         firestore_client.transaction,
         apply,
         operation_name='pushd_app_message_write',
     )
 
 
-def add_integration_chat_message(text: str, app_id: Optional[str], uid: str) -> Message:
+def add_integration_chat_message(text: str, app_id: Optional[str], uid: str) -> Optional[Message]:
     """Add a chat message from an external integration (e.g. notification API),
     linking it to the user's existing chat session so it appears in the chat feed."""
-    chat_session = get_chat_session(uid, app_id=app_id)
+    from utils.conversations.transcript_delivery import owner_present_in
+    from database.conversation_effect_fence import ConversationEffectFenced
+
+    client = get_data_plane_firestore_client()
+    chat_session = get_chat_session(uid, app_id=app_id, firestore_client=client)
     chat_session_id = chat_session['id'] if chat_session else None
 
     ai_message = Message(
@@ -336,10 +350,19 @@ def add_integration_chat_message(text: str, app_id: Optional[str], uid: str) -> 
         type='text',  # type: ignore[reportArgumentType]  # pydantic accepts str for MessageType enum
         chat_session_id=chat_session_id,
     )
-    add_message(uid, ai_message.model_dump())
-    if chat_session_id:
-        add_message_to_chat_session(uid, chat_session_id, ai_message.id)
-    return ai_message
+    try:
+        stored = _add_app_message_with_owner_fence(
+            uid,
+            ai_message.model_dump(),
+            document_id=ai_message.id,
+            chat_session_id=chat_session_id,
+            claim=None,
+            firestore_client=client,
+            source_fence=lambda transaction, db: owner_present_in(transaction, db, uid),
+        )
+    except ConversationEffectFenced:
+        return None
+    return ai_message if stored else None
 
 
 def add_summary_message(text: str, uid: str) -> Message:

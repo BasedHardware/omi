@@ -390,6 +390,7 @@ class Sinks:
 
 @pytest.fixture
 def sinks(monkeypatch):
+    monkeypatch.setattr("utils.conversations.transcript_delivery.allowed", lambda *_: True)
     return Sinks(monkeypatch)
 
 

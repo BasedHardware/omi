@@ -57,6 +57,7 @@ def _inline():
 
 @pytest.fixture
 def sinks(monkeypatch):
+    monkeypatch.setattr("utils.conversations.transcript_delivery.allowed", lambda *_: True)
     webhook, apps = AsyncMock(), AsyncMock()
     monkeypatch.setattr(rw, 'realtime_transcript_webhook', webhook)
     monkeypatch.setattr(rw, 'trigger_realtime_integrations', apps)
@@ -119,7 +120,7 @@ def test_realtime_app_receives_segments_and_claim_dedupes(monkeypatch, sinks):
     assert results == ['dispatched', 'skipped_dedupe']
     args, kwargs = apps.await_args
     assert args[0] == 'owner' and args[2] == 'conv-1'
-    assert kwargs == {'source': 'omi', 'client_kind': 'mobile_ios'}
+    assert kwargs == {'source': 'omi', 'client_kind': 'mobile_ios', 'session_id': None}
     webhook.assert_not_awaited()
 
 

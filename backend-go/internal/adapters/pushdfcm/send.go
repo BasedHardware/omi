@@ -74,6 +74,7 @@ type Config struct {
 
 // Sender sends Python's plain notification. It is safe for concurrent use.
 type Sender struct {
+	current func(context.Context) bool
 	client  *http.Client
 	tokens  Tokens
 	clock   clock.Clock
@@ -105,15 +106,6 @@ func New(client *http.Client, tokens Tokens, clk clock.Clock, obs Observer, cfg 
 		client: client, tokens: tokens, clock: clk, obs: obs, timeout: cfg.RequestTimeout,
 		url: strings.TrimSuffix(cfg.Endpoint, "/") + "/v1/projects/" + cfg.Project + "/messages:send",
 	}, nil
-}
-
-// Notify is send_notification(uid, title, body) with no data. Like Python it reports only
-// a token read failure: a deleting owner, a failed send or a failed token cleanup is counted
-// and swallowed.
-func (s *Sender) Notify(ctx context.Context, uid, title, body string) error {
-	outcome, err := s.notify(ctx, uid, title, body)
-	s.obs.Notification(outcome)
-	return err
 }
 
 func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, error) {
@@ -201,6 +193,9 @@ type result struct {
 func (s *Sender) sendOne(ctx context.Context, payload []byte) result {
 	statusRetries, transportRetried, consecutive := 0, false, 0
 	for {
+		if s.current != nil && !s.current(ctx) {
+			return result{code: "CANCELLED", abort: true}
+		}
 		status, header, body, err := s.post(ctx, payload)
 		if ctx.Err() != nil {
 			return result{code: "CANCELLED"}

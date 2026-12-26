@@ -18,7 +18,10 @@ import (
 
 const responseLimit = 64 << 10
 
+var errSourceUnavailable = errors.New("devwebhook: source unavailable")
+
 type delivery struct {
+	recording   string
 	hook        Webhook
 	uid         string
 	target      string
@@ -52,6 +55,8 @@ func (w *Webhooks) post(ctx context.Context, d delivery) (response, error) {
 		switch {
 		case ctx.Err() != nil:
 			return response{}, ctx.Err()
+		case errors.Is(err, errSourceUnavailable) || !w.source(ctx, d.uid, d.hook, d.recording):
+			return response{}, errSourceUnavailable
 		case errors.Is(err, errUnsafeTarget):
 			last, lastErr = response{status: http.StatusBadRequest}, nil
 			w.obs.Attempt(d.hook, "unsafe")
@@ -107,6 +112,9 @@ func (w *Webhooks) attempt(ctx context.Context, d delivery, key string) (respons
 		return response{}, ctx.Err()
 	}
 	defer func() { <-w.slots }()
+	if !w.source(ctx, d.uid, d.hook, d.recording) {
+		return response{}, errSourceUnavailable
+	}
 	resp, err := w.client.Do(req)
 	// Python resolves the host in safe_request_targets and turns any socket.gaierror into
 	// UnsafeWebhookURLError (utils/http_client.py), which is a synthetic 400 with no retry.

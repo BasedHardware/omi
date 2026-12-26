@@ -125,3 +125,21 @@ def test_app_notification_requires_current_app(monkeypatch):
     assert exc.value.status_code == 404
     app_lookup.assert_called_once_with('app1', 'uid1', fresh=True)
     get_enabled_apps.assert_not_called()
+
+
+@pytest.mark.parametrize('reason,code', [('account_pending_deletion', 403), ('deletion_authority_unavailable', 503)])
+def test_suppression_before_rate_limit_is_an_http_response(monkeypatch, reason, code):
+    monkeypatch.setattr(notif_mod, 'verify_api_key', lambda *_: True)
+    monkeypatch.setattr(notif_mod, 'get_available_app_by_id', lambda *a, **kw: {'id': 'app1'})
+    monkeypatch.setattr(notif_mod, 'App', lambda **kw: MagicMock(id='app1', external_integration=None))
+    monkeypatch.setattr(notif_mod, 'get_enabled_apps', lambda *_: ['app1'])
+    monkeypatch.setattr(notif_mod, 'require_account_open_to_apps', lambda *_: None)
+    outcome = MagicMock(rate_limit=None, status=notif_mod.NotificationDispatchStatus.SUPPRESSED, reason=reason)
+    monkeypatch.setattr(notif_mod, 'dispatch_notification', lambda *_: outcome)
+    with pytest.raises(HTTPException) as error:
+        notif_mod.send_app_notification_to_user(
+            request=MagicMock(),
+            data={'aid': 'app1', 'message': 'Hello', 'uid': 'uid1'},
+            authorization='Bearer synthetic-key',
+        )
+    assert error.value.status_code == code

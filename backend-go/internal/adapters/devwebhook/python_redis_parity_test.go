@@ -52,7 +52,7 @@ func TestPythonRedisKeyParityForBothWebhookTypes(t *testing.T) {
 
 	rec := &recorder{}
 	hooks, err := newWithTransport(redis, &waitClock{now: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)}, rec, rec,
-		Config{RetryDelays: []time.Duration{}}, &http.Transport{})
+		Config{Source: syntheticSource, RetryDelays: []time.Duration{}}, &http.Transport{})
 	if err != nil {
 		t.Fatal(err)
 	}

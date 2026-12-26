@@ -39,6 +39,7 @@ from models.transcript_segment import transcript_segment_for_client
 from models.users import WebhookType, webhook_url_from_setting
 from utils.app_integrations import trigger_realtime_integrations
 from utils.apps import get_available_apps
+from utils.conversations import transcript_delivery
 from utils.executors import db_executor, run_blocking
 from utils.journey_metrics_contract import ClientKind, resolve_client_kind
 from utils.observability.reasons import BatchRealtimeWebhookOutcome, ReasonFamily, reason_label
@@ -104,6 +105,7 @@ async def _deliver(
     client_kind: ClientKind,
     has_dev_webhook: bool,
     has_enabled_apps: bool,
+    session_id: str | None = None,
 ) -> str:
     has_realtime_app = False
     if has_enabled_apps:
@@ -113,6 +115,8 @@ async def _deliver(
             logger.warning('batch realtime app lookup failed type=%s', type(exc).__name__)
     if not has_dev_webhook and not has_realtime_app:
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_NO_CONSUMER)
+    if not await run_blocking(db_executor, transcript_delivery.allowed, uid, conversation_id, session_id, False, True):
+        return _record(BatchRealtimeWebhookOutcome.SKIPPED_LOCKED)
     if not await run_blocking(db_executor, try_claim_batch_realtime_webhook_delivery, segment_id, part_index):
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_DEDUPE)
     _record(BatchRealtimeWebhookOutcome.DISPATCHED)
@@ -128,11 +132,20 @@ async def _deliver(
         calls.append(
             run(
                 'integrations',
-                trigger_realtime_integrations(uid, segments, conversation_id, source=source, client_kind=client_kind),
+                trigger_realtime_integrations(
+                    uid, segments, conversation_id, source=source, client_kind=client_kind, session_id=session_id
+                ),
             )
         )
     if has_dev_webhook:
-        calls.append(run('webhook', realtime_transcript_webhook(uid, segments, client_kind=client_kind)))
+        calls.append(
+            run(
+                'webhook',
+                realtime_transcript_webhook(
+                    uid, segments, conversation_id=conversation_id, client_kind=client_kind, session_id=session_id
+                ),
+            )
+        )
     await asyncio.gather(*calls)
     return 'dispatched'
 
@@ -254,6 +267,7 @@ def _queue(
     source: str | None,
     client_kind: ClientKind,
     submit_fn: Callable[[Callable[[], Awaitable[Any]]], bool] | None,
+    session_id: str | None = None,
 ) -> str:
     """Submit one delivery when the owner has a consumer."""
     has_dev_webhook = bool(user_webhook_status_db(uid, WebhookType.realtime_transcript)) and bool(
@@ -280,6 +294,7 @@ def _queue(
             client_kind=client_kind,
             has_dev_webhook=has_dev_webhook,
             has_enabled_apps=has_enabled_apps,
+            session_id=session_id,
         )
 
     if not (submit_fn or _dispatcher.submit)(make):
@@ -366,6 +381,7 @@ def dispatch_uploaded_transcript(
         return _queue(
             uid=uid,
             conversation_id=conversation.id,
+            session_id=session_id,
             segments=[segment.model_dump() for segment in conversation.transcript_segments],
             segment_id=f'upload:{conversation.id}',
             part_index=0,

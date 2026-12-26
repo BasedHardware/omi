@@ -419,3 +419,55 @@ func TestAnUnresolvableHostIsASynthetic400WithoutRetry(t *testing.T) {
 		t.Fatalf("calls %d waits %v letters %v attempts %v outcomes %v", calls.Load(), b.clock.asked(), letters, attempts, outcomes)
 	}
 }
+
+func TestSourceChangesDuringWebhook(t *testing.T) {
+	for _, status := range []int{0, 200, 403, 503} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			current := true
+			posts := 0
+			check := func(_ context.Context, uid string, hook Webhook, id string) bool {
+				if uid == "" || hook != RealtimeTranscript || id != "card" {
+					t.Fatal("missing delivery identity")
+				}
+				return current
+			}
+			e := newEndpoint(t, `{"message":"synthetic reply"}`, status)
+			b := open(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				posts++
+				current = false
+				if status == 0 {
+					return nil, errors.New("interrupted")
+				}
+				return e.server.Client().Transport.RoundTrip(req)
+			}), Config{Source: check})
+			b.configure(t, RealtimeTranscript, "true", e.server.URL)
+			item := segments(`{"text":"test"}`)
+			item.MemoryID = "card"
+			for range 2 {
+				if err := b.hooks.Transcript(t.Context(), b.uid, "ios", item); err != nil {
+					t.Fatal(err)
+				}
+			}
+			notes, _, _ := b.rec.snapshot()
+			if posts != 1 || len(notes) != 0 || len(b.health(t)) != 0 || len(b.deadLetters(t)) != 0 || len(b.clock.asked()) != 0 {
+				t.Fatalf("unexpected settlement or repeat, posts=%d notes=%d", posts, len(notes))
+			}
+		})
+	}
+}
+
+func TestAudioRechecksBeforeEachChunk(t *testing.T) {
+	e := newEndpoint(t, "", 200)
+	checks := 0
+	b := open(t, e.server.Client().Transport, Config{Source: func(_ context.Context, _ string, hook Webhook, id string) bool {
+		checks++
+		return hook == AudioBytes && id == "" && checks <= 2
+	}})
+	b.configure(t, AudioBytes, "true", e.server.URL+"/audio,2")
+	if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{SampleRate: 8000, Data: make([]byte, 32000)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(e.requests()); got != 1 || len(b.deadLetters(t)) > 0 {
+		t.Fatalf("posts=%d", got)
+	}
+}
