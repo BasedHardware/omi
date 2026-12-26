@@ -50,10 +50,17 @@ class ConversationDeleteReceipt {
     try {
       final file = await _file();
       if (_reserved != null) {
-        await _reserved!.rename(file.path);
+        try {
+          await _reserved!.rename(file.path);
+        } on FileSystemException {
+          // The directory may have disappeared since reservation. The receipt
+          // is empty, so recreate it for the same attempt if storage allows.
+          await file.create(recursive: true);
+          await release();
+        }
         _reserved = null;
       } else {
-        await file.create();
+        await file.create(recursive: true);
       }
     } catch (error) {
       Logger.debug('Conversation refusal receipt unavailable: ${error.runtimeType}');

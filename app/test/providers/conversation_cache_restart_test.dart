@@ -4,7 +4,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
@@ -99,6 +101,106 @@ void main() {
     ..conversations = [old, keep]
     ..groupConversationsByDate();
 
+  for (final uncertain in [true, false]) {
+    test('Undo on Home wins after an older Day swipe and a late reply, uncertain=$uncertain', () async {
+      final day = provider();
+      final entered = Completer<void>(), reply = Completer<bool>();
+      day.conversationDeleteFetcherOverride = (_) {
+        entered.complete();
+        return reply.future;
+      };
+      final edited = _row('old')..structured.title = 'New title';
+      var page = [edited, keep];
+      final home = ConversationProvider(
+        isSignedIn: () => true,
+        dailySummariesChecker: () async => false,
+        conversationListFetcher: () async => (items: page, ok: true),
+      );
+      await home.fetchConversations();
+      await day.deleteConversationLocally(old);
+      final sending = day.deleteConversationOnServer(old.id);
+      await entered.future;
+      day.dispose();
+      await home.deleteConversationLocally(home.conversations.singleWhere((r) => r.id == old.id));
+      page = [keep];
+      await home.fetchConversations();
+      await Future<void>.delayed(Duration.zero);
+      if (uncertain) disk.reject.add(_rows);
+      await home.undoDeletedConversation(edited);
+      expect(home.displayedConversations.singleWhere((r) => r.id == old.id).structured.title, 'New title');
+      if (uncertain) {
+        reply.completeError(const ConversationDeleteUncertain());
+      } else {
+        reply.complete(false);
+      }
+      await sending;
+      home.dispose();
+      expect(await _restart(await disk.getAll()), unorderedEquals(['old', 'keep']));
+      expect(prefs.cachedConversations.singleWhere((r) => r.id == old.id).structured.title, 'New title');
+    });
+  }
+
+  test('an earlier detail read cannot reverse Undo, even if clearing its pending ID fails', () async {
+    final started = Completer<void>(), read = Completer<ServerConversation?>();
+    final day = provider()
+      ..conversationDeleteFetcherOverride = (_) async {
+        throw const ConversationDeleteUncertain();
+      }
+      ..conversationDetailsFetcherOverride = (_) {
+        started.complete();
+        return read.future;
+      };
+    await day.deleteConversationLocally(old);
+    final deleting = day.deleteConversationOnServer(old.id);
+    await started.future;
+    final home = provider();
+    await home.deleteConversationLocally(old);
+    disk.reject.add(_pending);
+    await home.undoDeletedConversation(old);
+    read.complete(null);
+    await deleting;
+    home.dispose();
+    day.dispose();
+    expect(await _restart(await disk.getAll()), unorderedEquals(['old', 'keep']));
+  });
+
+  test('a failed detail check retries with backoff without replaying DELETE or polling every page', () async {
+    await disk.setValue('StringList', _pending, ['old', 'attempt:fixture:old']);
+    await _restart(await disk.getAll());
+    fakeAsync((time) {
+      var reads = 0, sends = 0;
+      final home = ConversationProvider(
+        foreground: () => true,
+        isSignedIn: () => true,
+        dailySummariesChecker: () async => false,
+        conversationListFetcher: () async => (items: [keep], ok: true),
+      )
+        ..conversationDeleteFetcherOverride = (_) async {
+          sends++;
+          return true;
+        }
+        ..conversationDetailsFetcherOverride = (_) async {
+          if (++reads < 3) throw const SocketException('offline');
+          return old;
+        };
+      for (var i = 0; i < 12; i++) {
+        home.fetchConversations();
+        time.flushMicrotasks();
+      }
+      expect(reads, 1);
+      time.elapse(const Duration(seconds: 2));
+      expect(reads, 2);
+      time.elapse(const Duration(seconds: 3));
+      expect(reads, 2);
+      time.elapse(const Duration(seconds: 1));
+      expect(home.displayedConversations.map((r) => r.id), unorderedEquals(['old', 'keep']));
+      time.elapse(const Duration(minutes: 2));
+      expect([reads, sends], [3, 0]);
+      home.dispose();
+    });
+    expect(await _restart(await SharedPreferencesStorePlatform.instance.getAll()), unorderedEquals(['old', 'keep']));
+  });
+
   for (final background in [false, true]) {
     for (final undo in [false, true]) {
       test('an older page cannot undo the edit made before a swipe, background=$background undo=$undo', () async {
@@ -190,9 +292,9 @@ void main() {
     expect(prefs.cachedConversations.singleWhere((r) => r.id == old.id).structured.title, 'During request');
   });
 
-  for (final timeout in [false, true]) {
+  for (final failure in ['timeout', 'null', '503']) {
     for (final deleteOther in [false, true]) {
-      test('lost reply after refresh never restores the deleted row, timeout=$timeout deleteOther=$deleteOther',
+      test('lost reply after refresh never restores the deleted row, failure=$failure deleteOther=$deleteOther',
           () async {
         final entered = Completer<void>(), reply = Completer<void>();
         final server = [old, keep];
@@ -217,7 +319,8 @@ void main() {
               server.removeWhere((r) => r.id == id);
               entered.complete();
               await reply.future;
-              if (timeout) throw TimeoutException('lost');
+              if (failure == 'timeout') throw TimeoutException('lost');
+              if (failure == '503') return http.Response('', 503);
               return null;
             });
           };
@@ -290,43 +393,52 @@ void main() {
     }, getSystemTempDirectory: () => Directory('${temp.path}/missing'));
   });
 
-  test('after both stores fail mid-request, a different page checks the pending ID without replay', () async {
-    final temp = await Directory.systemTemp.createTemp('delete-test');
-    addTearDown(() async {
-      if (await temp.exists()) await temp.delete(recursive: true);
+  for (final blocked in [true, false]) {
+    test('refusal after losing receipt storage recovers without replay, blocked=$blocked', () async {
+      final temp = await Directory.systemTemp.createTemp('delete-test');
+      addTearDown(() async {
+        if (await temp.exists()) await temp.delete(recursive: true);
+        if (await File(temp.path).exists()) await File(temp.path).delete();
+      });
+      await IOOverrides.runZoned(() async {
+        var sends = 0;
+        final home = provider()
+          ..conversationDeleteFetcherOverride = (_) async {
+            sends++;
+            disk.reject.addAll([_pending, _rows, _confirmed]);
+            await temp.delete(recursive: true);
+            if (blocked) await File(temp.path).create();
+            return false;
+          };
+        await home.deleteConversationLocally(old);
+        await home.deleteConversationOnServer(old.id);
+        home.dispose();
+        if (!blocked) {
+          expect(await _restart(await disk.getAll()), unorderedEquals(['old', 'keep']));
+          return;
+        }
+        expect(await _restart(await disk.getAll()), ['keep']);
+        final reads = <String>[];
+        final reopened = ConversationProvider(
+          isSignedIn: () => true,
+          dailySummariesChecker: () async => false,
+          conversationListFetcher: () async => (items: [keep], ok: true),
+        )..conversationDetailsFetcherOverride = (id) async {
+            reads.add(id);
+            return _row(id)..structured.title = 'Verified';
+          };
+        await reopened.showCachedConversations();
+        await reopened.fetchConversations();
+        await Future<void>.delayed(Duration.zero);
+        expect(reads, [old.id]);
+        expect(sends, 1);
+        expect(reopened.displayedConversations.map((r) => r.id), unorderedEquals(['old', 'keep']));
+        reopened.dispose();
+        expect(
+            await _restart(await SharedPreferencesStorePlatform.instance.getAll()), unorderedEquals(['old', 'keep']));
+      }, getSystemTempDirectory: () => temp);
     });
-    await IOOverrides.runZoned(() async {
-      var sends = 0;
-      final home = provider()
-        ..conversationDeleteFetcherOverride = (_) async {
-          sends++;
-          disk.reject.addAll([_pending, _rows, _confirmed]);
-          await temp.delete(recursive: true);
-          return false;
-        };
-      await home.deleteConversationLocally(old);
-      await home.deleteConversationOnServer(old.id);
-      home.dispose();
-      expect(await _restart(await disk.getAll()), ['keep']);
-      final reads = <String>[];
-      final reopened = ConversationProvider(
-        isSignedIn: () => true,
-        dailySummariesChecker: () async => false,
-        conversationListFetcher: () async => (items: [keep], ok: true),
-      )..conversationDetailsFetcherOverride = (id) async {
-          reads.add(id);
-          return _row(id)..structured.title = 'Verified';
-        };
-      await reopened.showCachedConversations();
-      await reopened.fetchConversations();
-      await Future<void>.delayed(Duration.zero);
-      expect(reads, [old.id]);
-      expect(sends, 1);
-      expect(reopened.displayedConversations.map((r) => r.id), unorderedEquals(['old', 'keep']));
-      reopened.dispose();
-      expect(await _restart(await SharedPreferencesStorePlatform.instance.getAll()), unorderedEquals(['old', 'keep']));
-    }, getSystemTempDirectory: () => temp);
-  });
+  }
 
   test('clearing preferences removes a prior refusal file for a different account after restart', () async {
     final home = provider()
@@ -664,8 +776,7 @@ void main() {
         for (final (key, state) in disk.cuts) {
           expect(await _restart(state), unorderedEquals(['old', 'keep']), reason: 'stopped after $key');
         }
-        expect(await _restart(await disk.getAll()),
-            unorderedEquals(undo && failure == _rows ? ['keep'] : ['old', 'keep']));
+        expect(await _restart(await disk.getAll()), unorderedEquals(['old', 'keep']));
       });
     }
   }

@@ -7,6 +7,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/held_local_replay.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
@@ -227,6 +228,23 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
   }
+
+  test('the HTTP pool never replays a conversation DELETE on 503', () {
+    PlatformManager.initializeForLocalHarness();
+    Env.overrideApiBaseUrl('http://pool-http-fake.invalid/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    fakeAsync((clock) {
+      Object? failure;
+      deleteConversationServer('row').then<void>((_) {}, onError: (Object error) {
+        failure = error;
+      });
+      clock.flushMicrotasks();
+      client.opens.single.complete(_FakeRequest(_FakeResponse(503, '{}')));
+      clock.elapse(const Duration(seconds: 2));
+      expect(client.openCount, 1);
+      expect(failure, isA<ConversationDeleteUncertain>());
+    });
+  });
 
   test('held WAV download allows time for the body after slow headers while listing keeps 30s', () {
     PlatformManager.initializeForLocalHarness();

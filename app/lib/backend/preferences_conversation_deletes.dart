@@ -65,16 +65,16 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
     ];
   }
 
-  Future<void> stageRefusedConversationDeletes(Iterable<ServerConversation> missing) async {
+  Future<void> stageRestoredConversations(Iterable<ServerConversation> missing) async {
     final owner = uid;
     final key = _pendingDeleteKey(owner);
     final pending = getStringList(key);
-    final refused = missing.where((row) => _active.containsKey((owner, row.id)) && pending.contains(row.id)).toList();
-    if (refused.isEmpty) return;
-    final ids = refused.map((row) => row.id).toSet();
+    final restored = missing.where((row) => !isConversationDeleteConfirmed(row.id)).toList();
+    if (restored.isEmpty) return;
+    final ids = restored.map((row) => row.id).toSet();
     await _saveRemainingDeletes(key, [
       ...pending.where((id) => !ids.contains(id)),
-      for (final encoded in encodeConversationCacheSnapshot(refused)) '$_restorePrefix$encoded',
+      for (final encoded in encodeConversationCacheSnapshot(restored)) '$_restorePrefix$encoded',
     ]);
   }
 
@@ -146,9 +146,11 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
   }
 
   Future<void> finishConversationDelete(String owner, String id, {bool refused = false}) async {
-    final receipt = _active.remove((owner, id));
     final key = _pendingDeleteKey(owner);
     final pending = getStringList(key);
+    final attempt = pending.firstWhereOrNull((entry) => _attemptId(entry) == id);
+    final receipt = _active.remove((owner, id)) ??
+        (refused && attempt != null ? ConversationDeleteReceipt(owner, id, attempt) : null);
     final session = accountSession;
     if (pending.contains(id)) {
       final confirmed = isConversationDeleteConfirmed(id);

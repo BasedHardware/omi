@@ -108,13 +108,21 @@ void main() {
   });
 
   test('distinguish a refusal from a missing response without retrying', () async {
-    expect(await delete((_) => http.Response('', 500)), isFalse);
+    expect(await delete((_) => http.Response('', 403)), isFalse);
     expect(attempts, 1);
     attempts = 0;
     await expectLater(delete((_) => null), throwsA(isA<ConversationDeleteUncertain>()));
     expect(attempts, 1);
     expect(waits, isEmpty);
   });
+
+  for (final code in [500, 502, 503, 504]) {
+    test('a $code leaves the delete uncertain without retrying it', () async {
+      await expectLater(delete((_) => http.Response('', code)), throwsA(isA<ConversationDeleteUncertain>()));
+      expect(attempts, 1);
+      expect(waits, isEmpty);
+    });
+  }
 
   test('Retry-After is clamped to 1–10 s and defaults to 2 s', () {
     DateTime now() => clock;
