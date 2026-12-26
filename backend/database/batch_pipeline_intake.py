@@ -1,6 +1,7 @@
 """Atomic batch protocol ownership, durable projection binding and queue admission."""
 
 from database import batch_privacy_cert, record_pause_custody as custody
+from database import record_repair_hold as repair_hold
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields
 from config import batch_pipeline_ambient as ambient
@@ -219,6 +220,12 @@ def admit(
             return {'outcome': 'busy', 'job_id': existing.get('job_id')}
         if RETAINED_AT in row:
             raise ValueError('registered record target unavailable')
+        if (
+            (binding.native_record or binding.partial_record)
+            and binding.target_conversation_id
+            and repair_hold.is_held(binding.owner_id, binding.target_conversation_id)
+        ):
+            raise AdmissionDisabled('continuation held' if binding.partial_record else 'record admission held')
         if wal_overlap_commit is not None:
             wal_overlap_commit(tx)
         pending = tx.get('jobs', binding.segment_ids[0])

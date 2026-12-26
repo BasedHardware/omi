@@ -3232,6 +3232,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get public => 'Avalik';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Selle transkriptsiooni muudatuste piirarv on täis. Sinu muudatust ei salvestatud.';
+
+  @override
   String get failedToSaveCheckConnection => 'Salvestamine ebaõnnestus. Kontrolli ühendust.';
 
   @override
@@ -13268,10 +13272,13 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Salvesta oma telefonikõned Omiga';
+
+  @override
   String get paywallTrialHeadline => 'Nii töötab sinu tasuta prooviperiood.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Piiramatult kokkuvõtteid, hoitud igavesti';
+  String get paywallTrialSlideSummariesTitle => 'Piiramatult kokkuvõtteid, Pro-ga alati avatud';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16098,6 +16105,39 @@ class AppLocalizationsEt extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Turvaliselt salvestatud · töötlemine peatatud';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count vanemat märget',
+      one: '1 vanem märge',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Üle 30 päeva vana · pole kustutatud';
+
+  @override
+  String get olderNotesTitle => 'Vanemad kui 30 päeva';
+
+  @override
+  String get olderNotesPlan => 'Tasuta pakett näitab viimase 30 päeva märkmeid. Pro näitab vanemaid uuesti.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Vanemate märkmete jaoks on vaja Prod';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Alates $date näitab tasuta pakett viimase $days päeva märkmeid. Vanemad märkmed on peidetud, mitte kustutatud. Pro näitab neid kõiki uuesti. Saad kõik igal ajal eksportida seadetes jaotises $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Midagi pole kustutatud. Saad kõik eksportida seadetes jaotises $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Võtab tavapärasest rohkem aega';
 
   @override
@@ -18194,4 +18234,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Tuletame sulle meelde enne prooviperioodi lõppu.';
+
+  @override
+  String get doubleTapAskOmi => 'Küsi Omilt (üksikkoputus väljas)';
 }

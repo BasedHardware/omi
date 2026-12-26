@@ -1,4 +1,4 @@
-import { powerMonitor, nativeImage } from 'electron'
+import { BrowserWindow, powerMonitor, nativeImage } from 'electron'
 import { writeFileSync } from 'fs'
 import { basename } from 'path'
 import { getForegroundExePath, getForegroundWindowTitle } from '../usage/nativeForeground'
@@ -8,11 +8,16 @@ import { rewindFramePath } from './paths'
 import { helperProcess } from '../ocr/helperProcess'
 import { insertRewindFrame } from '../ipc/db'
 import { persistFrameOcr, type FrameContext } from './ocrPersist'
-import { setCurrentScreen } from './currentScreen'
+import { clearCurrentScreen, setCurrentScreen } from './currentScreen'
 import { markRewindCaptured } from './captureSignal'
 import { signalRewindOcrPending } from './ocrService'
 import { getPersistedRewindSettings, persistRewindSettings } from './rewindSettings'
-import { startCaptureDirective, setBaseCaptureInterval } from './captureDirective'
+import {
+  startCaptureDirective,
+  setBaseCaptureInterval,
+  setCaptureSignedIn
+} from './captureDirective'
+import { getRewindAccount, getRewindAccountEpoch, onRewindAccountChange } from './rewindAccount'
 import { BUILT_IN_EXCLUDED_APPS } from '../../shared/rewindExclusions'
 import { isRewindFrameSizeAllowed } from './frameFile'
 import type { RewindSettings } from '../../shared/types'
@@ -28,17 +33,10 @@ let lastHash: string | null = null
 // KEYFRAME_ANCHOR_MS so long-running static screens still appear in the timeline).
 let lastCapturedAtMs: number | null = null
 let powerListenersBound = false
-// In-memory mirror of the persisted settings. startRewindCapture() loads the
-// saved value (defaulting to capture-on) at startup; updateRewindSettings()
-// keeps this and the on-disk copy in sync. Defaults to capture-on for any
-// pre-startup getRewindSettings() read.
-let settings: RewindSettings = {
-  captureEnabled: true,
-  intervalMs: 1000,
-  retentionDays: 14,
-  excludedApps: [],
-  captureQuality: 'standard'
-}
+// In-memory mirror of the persisted settings, loaded on first use so nobody ever works
+// with, or saves, anything but the person's choices. updateRewindSettings() keeps it and
+// the on-disk copy in sync.
+let settings: RewindSettings | null = null
 
 function bindPowerListeners(): void {
   if (powerListenersBound) return
@@ -46,6 +44,13 @@ function bindPowerListeners(): void {
   powerMonitor.on('unlock-screen', () => (locked = false))
   powerListenersBound = true
 }
+
+onRewindAccountChange((account) => {
+  clearCurrentScreen()
+  lastHash = null
+  lastCapturedAtMs = null
+  setCaptureSignedIn(account !== null)
+})
 
 export type IngestResult = { captured: boolean; reason?: string }
 
@@ -73,8 +78,14 @@ async function refreshCurrentScreen(
     return
   }
   screenOcrInFlight = true
+  const epoch = getRewindAccountEpoch()
   try {
     const res = await helperProcess.ocr(jpeg)
+    if (epoch !== getRewindAccountEpoch()) {
+      // If the frame is still there it is indexed=0, so the backlog sweep picks it up.
+      signalRewindOcrPending()
+      return
+    }
     if (res.ok) {
       setCurrentScreen(res.fullText)
       // Persist per-line boxes (Track 4) alongside the flattened text so the search
@@ -105,9 +116,13 @@ async function refreshCurrentScreen(
  * Electron's heavyweight `desktopCapturer` full-resolution thumbnail path,
  * which froze the whole system when polled. The main process keeps the cheap
  * parts: foreground-window metadata, idle/lock/dup gating, and storage.
+ * `epoch` is the account epoch when the frame arrived.
  */
-export async function ingestRewindFrame(jpeg: Buffer): Promise<IngestResult> {
-  if (!settings.captureEnabled) return { captured: false, reason: 'disabled' }
+export async function ingestRewindFrame(jpeg: Buffer, epoch: number): Promise<IngestResult> {
+  const account = getRewindAccount()
+  if (account === null) return { captured: false, reason: 'signed-out' }
+  if (epoch !== getRewindAccountEpoch()) return { captured: false, reason: 'account-changed' }
+  if (!getRewindSettings().captureEnabled) return { captured: false, reason: 'disabled' }
   if (!isRewindFrameSizeAllowed(jpeg.length)) return { captured: false, reason: 'frame-too-large' }
 
   // NOTE: we don't skip capture while an Omi window is focused. The main window is
@@ -154,17 +169,18 @@ export async function ingestRewindFrame(jpeg: Buffer): Promise<IngestResult> {
     appName: win.app,
     processName: win.processName,
     windowTitle: win.title,
-    excludedApps: [...BUILT_IN_EXCLUDED_APPS, ...settings.excludedApps],
+    excludedApps: [...BUILT_IN_EXCLUDED_APPS, ...getRewindSettings().excludedApps],
     hash,
     lastHash,
     nowMs,
     lastCapturedAtMs
   })
   if (!decision.capture) return { captured: false, reason: decision.reason }
+  if (epoch !== getRewindAccountEpoch()) return { captured: false, reason: 'account-changed' }
 
   try {
     const ts = nowMs
-    const path = rewindFramePath(ts)
+    const path = rewindFramePath(account, ts)
     writeFileSync(path, jpeg)
     const { width, height } = image.getSize()
     const id = insertRewindFrame({
@@ -195,16 +211,12 @@ export async function ingestRewindFrame(jpeg: Buffer): Promise<IngestResult> {
   }
 }
 
-/**
- * Load the user's persisted settings (capture-on by default for a fresh
- * install) + bind power listeners. The renderer drives cadence.
- */
+/** Bind power listeners and start the capture directive. The renderer drives cadence. */
 export function startRewindCapture(): void {
   bindPowerListeners()
-  settings = getPersistedRewindSettings()
   // Own the runtime capture directive (battery cadence now; sleep/lock later) and
   // seed it with the user's base interval so the renderer paces correctly.
-  startCaptureDirective(settings.intervalMs)
+  startCaptureDirective(getRewindSettings().intervalMs)
 }
 
 /** Update the live settings and persist them so the choice survives restarts. */
@@ -214,6 +226,13 @@ export function updateRewindSettings(next: RewindSettings): void {
   setBaseCaptureInterval(settings.intervalMs)
 }
 
+/** Tell every window, so the capture host re-paces at once and no window saves old values. */
+export function announceRewindSettings(): void {
+  for (const w of BrowserWindow.getAllWindows()) {
+    w.webContents.send('rewind:settings', getRewindSettings())
+  }
+}
+
 export function getRewindSettings(): RewindSettings {
-  return settings
+  return (settings ??= getPersistedRewindSettings())
 }

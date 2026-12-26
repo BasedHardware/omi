@@ -54,7 +54,8 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `RECONCILE_MAX_ATTEMPTS` | 20 | 1–1000000 attempts |
 | `GO_BATCH_SESSION_BYOK` | `on` | `on` or `off`. Kill switch for session admissions whose signed owner proof claims BYOK funding; `off` refuses them with 403 |
 | `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
-| `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `on` or `off`. A published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
+| `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for pull. |
+| `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull` leases up to 64 owed sessions at a time to the saver, and sends a task only for those it hands back. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
@@ -383,7 +384,7 @@ A chunk is not released when a live recording already has the words of more than
 streamed that audio live and sent it again as a file, and transcribing it would write the words twice. One with more
 than 10 s that no recording has, or with more new than repeated audio, is released whole, so that this audio never waits for
 the bucket to delete it. The rest is set aside: `failed`, with the repeated seconds in `metadata.already_recorded`, its stored copy untouched. Its upload still
-answers `allowance_held`, so the phone keeps its copy and does not send it again, and no release takes it. Next to a
+answers `processing` with `batch_unit_held`, so the phone keeps its copy, does not send it again and does not show it as waiting for minutes, and no release takes it. Next to a chunk that does wait for minutes the upload answers `allowance_held`. Next to a
 chunk that failed it reads as failed too, because the phone sends an upload again only once it is over.
 A recording proves words only when every unit of its last seal landed with words (`capture_end.units_landed`, no
 `record_transcription_empty`) and nothing came after that seal (closed, no open or failed upload, not partial, not
@@ -451,7 +452,7 @@ is `{"version":1,"pieces":[{"key","state","conversation_id","capture_start","cap
 plus `result` when `results` is true. It only reads. An erased owner answers `{"version":1,"gone":true}`.
 
 `ready`: its words are in the conversation and its staged audio is still there. `refused`: the owner, the session
-or the conversation was deleted or is being purged, or cloud sync was off. `expired`: the audio was deleted, or its
+or the conversation was deleted or is being purged, or cloud sync is or was off. `expired`: the audio was deleted, or its
 deletion is scheduled. The last two answer with nothing but the key and the state. A piece that is unknown, belongs
 to someone else, was withheld or is not written yet is left out. Results stop at 4 MiB but always include the first
 one, so the caller asks again for the rest. Python checks privacy, deletion and cloud sync in Firestore as well.

@@ -3225,6 +3225,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get public => 'Público';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Esta transcripción ha alcanzado su límite de ediciones. Tu cambio no se guardó.';
+
+  @override
   String get failedToSaveCheckConnection => 'Error al guardar. Por favor, verifica tu conexión.';
 
   @override
@@ -13312,10 +13316,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Graba tus llamadas telefónicas con Omi';
+
+  @override
   String get paywallTrialHeadline => 'Así funciona tu prueba gratuita.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Resúmenes Unlimited, guardados para siempre';
+  String get paywallTrialSlideSummariesTitle => 'Resúmenes Unlimited, siempre abiertos con Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16152,6 +16159,40 @@ class AppLocalizationsEs extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'A salvo · procesamiento en pausa';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count notas anteriores',
+      one: '1 nota anterior',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Más de 30 días · no se eliminó';
+
+  @override
+  String get olderNotesTitle => 'De hace más de 30 días';
+
+  @override
+  String get olderNotesPlan =>
+      'El plan gratuito muestra las notas de los últimos 30 días. Pro vuelve a mostrar las anteriores.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Las notas anteriores necesitarán Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'A partir del $date, el plan gratuito muestra las notas de los últimos $days días. Las notas anteriores se ocultan, no se eliminan. Pro vuelve a mostrarlas todas. Puedes exportarlo todo en cualquier momento en Ajustes, en $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'No se eliminó nada. Puedes exportarlo todo en Ajustes, en $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Está tardando más de lo habitual';
 
   @override
@@ -18259,4 +18300,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Te avisaremos antes de que termine tu prueba.';
+
+  @override
+  String get doubleTapAskOmi => 'Pregunta a Omi (un solo toque desactivado)';
 }

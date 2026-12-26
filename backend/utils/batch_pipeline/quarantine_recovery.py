@@ -6,6 +6,7 @@ from dataclasses import fields
 import hashlib
 import math
 import os
+import random
 import re
 from urllib.parse import urlsplit
 import logging
@@ -16,7 +17,7 @@ from cachetools import TTLCache
 from prometheus_client import Counter, Gauge, Histogram
 from google.api_core.exceptions import NotFound
 
-from utils.batch_pipeline import upload_entitlement
+from utils.batch_pipeline import dispatch_hold, upload_entitlement, vendor_admission, vendor_route_metrics
 from utils.batch_pipeline.admission import LegacyWaiver, admitted_as_byok
 from utils.stt_cap_dispatch import sync_allowed, funded_allowance
 from config.stt_cap_dispatch import offline_admission_enabled as cap_enabled
@@ -32,7 +33,7 @@ from config.batch_pipeline import (
     second_multilingual_enabled,
 )
 from database.batch_pipeline_staging import ResultReservationUnavailable
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked
 from database.batch_pipeline_policy import load_stage_policy, refresh_disabled_recovery
 from config.policy import kill_switch
 from config.reliability_experiments import (
@@ -102,6 +103,7 @@ from utils.batch_pipeline.recovery_recognizers import (
 from utils.batch_pipeline.recovery_steps import ProviderStep, run_sync, run_async
 from utils.batch_pipeline.source_audio import InvalidRetainedManifest, RetainedPcmDigestChanged
 from utils.batch_pipeline.recovery_disposition import (
+    AUDIO_DURATION_TOLERANCE_SECONDS,
     inspect_audio,
     silence_payload,
     RecoveryFailure,
@@ -124,14 +126,17 @@ from utils.batch_pipeline.recovery_disposition import (
 )
 
 from utils.observability.queue_flow import record_queue_rows
+from utils.observability.reasons import DispatchRefusalReason
 from utils.cloud_tasks import enqueue_named_task, named_task_exists
+from utils.stt.modulate_batch import wav_duration_seconds
 from utils.sync.stage import current_stage
 
 logger = logging.getLogger(__name__)
 
 # A delivered wake that could not start (allowance, cap or transient refusal)
-# is retried on the former 120s cadence rather than waiting out the lease.
+# is retried after 120s; each held delivery in a row doubles the pause.
 REWAKE_AFTER_HELD_SECONDS = 120
+MAX_REWAKE_SECONDS = 1800
 # Consecutive failed custody probes before a new wake is minted regardless.
 MAX_WAKE_PROBE_ERRORS = 3
 # Billing label from config.stt_provider_policy.HELD_RECOVERY_SECOND_PROVIDER.
@@ -169,6 +174,13 @@ PARKED_EMPTY_ASR_RECOVERY = Counter(
     ['outcome'],
 )
 PARKED_EMPTY_ASR_OUTCOMES = DISPATCH_OUTCOMES | {'ineligible', 'refused', 'rate_limited', 'allowance_held', 'unpaid'}
+
+
+def rewake_seconds(seq: int) -> float:
+    """Pause after held wake number ``seq`` of one intent: 2, 4, 8, 16, then 30 minutes."""
+    if seq <= 1:
+        return REWAKE_AFTER_HELD_SECONDS
+    return min(MAX_REWAKE_SECONDS, REWAKE_AFTER_HELD_SECONDS * 2 ** min(seq - 1, 4)) * random.uniform(0.75, 1.0)
 
 
 def count_parked_empty_asr(outcome) -> None:
@@ -365,6 +377,7 @@ class QuarantineRecovery:
         first_empty=True,
         job=None,
         waiver=None,
+        may_send=None,
     ):
         """At most one independent call inside the running intent; None leaves custody held."""
         waiver = waiver if waiver is not None else LegacyWaiver(job, DispatchPath.QUARANTINE)
@@ -396,8 +409,11 @@ class QuarantineRecovery:
                     self.second_stt,
                     (item, audio, empty, not guarded) if self.second_stt is second_transcribe else (item, audio, empty),
                     second_transcribe_async if self.second_stt is second_transcribe else None,
+                    may_send,
                 )
                 payload, outcome, word_count = recognizer_attempt(reply.result)
+                if may_send is not None and may_send.refusals:
+                    payload, outcome, word_count = None, 'refused', None
         except (BatchPrivacyBlocked, ProjectionBlocked):
             raise
         except Exception:
@@ -468,6 +484,36 @@ class QuarantineRecovery:
             )
             return terminal_empty_payload(empty.duration, empty.spans, evidence, recognizer_receipts=both_empty)
         return payload
+
+    def _refuse_send(self, segment_id, token, refusal, *, started=False, spent=False):
+        """Deleted audio ends here. Anything undecided keeps its audio and its unspent intent."""
+        vendor_route_metrics.dispatch_blocked(refusal.outcome)
+        settled = self.protocol.refuse_send(segment_id, token, self.clock(), refusal, started=started, spent=spent)
+        return 'failed_held' if settled and refusal.outcome == DispatchRefusalReason.DELETED else 'held'
+
+    def _refused_attempt(self, segment_id, token, may_send):
+        """How an attempt that the check stopped ends, or None. After a request that may cost money it fails like
+        any other, so nothing is paid twice: the unit is held with its audio, as after a denied allowance."""
+        if not may_send.refusals:
+            return None
+        refusal = may_send.refusals[0]
+        if may_send.spent and refusal.outcome != DispatchRefusalReason.DELETED:
+            vendor_route_metrics.dispatch_blocked(refusal.outcome)
+            return None
+        return self._refuse_send(segment_id, token, refusal, started=True, spent=may_send.spent)
+
+    def _refused_before_download(self, item, job):
+        """``(refusal, decide_by_length)``. The declared time may be deleted while live audio follows the cut."""
+        refusal = dispatch_hold.refusal(self.store, item, job)
+        if refusal is None or not refusal.inside_live:
+            return refusal, False
+        # Still deleted at the longest length the decoder accepts?
+        longest = dispatch_hold.refusal(
+            self.store, item, job, seconds=item.duration_seconds + AUDIO_DURATION_TOLERANCE_SECONDS
+        )
+        if longest is not None and longest.outcome == DispatchRefusalReason.SPAN_OVERLAP:
+            return None, True
+        return longest, False
 
     def recover(self, segment_id, owner_id):
         """Synchronous operator/test entrypoint; serving uses recover_async."""
@@ -558,6 +604,20 @@ class QuarantineRecovery:
             )
             return b'', 'failed_held'
 
+    def _fetch_wanted_audio(self, segment_id: str, token: str, item: WorkItem, job: dict):
+        """``(audio, send gate, ended)``. Deleted audio is downloaded only if its decoded length has to decide."""
+        refusal, decide_by_length = self._refused_before_download(item, job)
+        if refusal is not None:
+            return b'', None, self._refuse_send(segment_id, token, refusal)
+        audio, ended = self._fetch_recovery_audio(segment_id, token, item)
+        if ended is not None:
+            return b'', None, ended
+        may_send = dispatch_hold.SendGate(self.store, item, job, seconds=wav_duration_seconds(audio))
+        refusal = may_send.refusal() if decide_by_length else None
+        if refusal is not None:
+            return b'', None, self._refuse_send(segment_id, token, refusal)
+        return audio, may_send, None
+
     def _recover_steps(self, segment_id, owner_id):
         try:
             job, policy = load_stage_policy(self.store, segment_id, 'recovery')
@@ -622,7 +682,8 @@ class QuarantineRecovery:
                         return 'held'
                     # No usable receipt: retain the existing bounded dwell.
                     failure = {'stage': 'provider', 'reason': 'abandoned_running'}
-                    if self.protocol.settle(segment_id, token, self.clock(), failure=failure):
+                    started_at = job['recovery']['started_at']
+                    if self.protocol.settle(segment_id, token, self.clock(), failure=failure, started_at=started_at):
                         log_failure(failure)
                 return 'held'
             previous = self._previous_result(job, item, token)
@@ -645,9 +706,9 @@ class QuarantineRecovery:
                 and not sync_allowed(owner_id, item.duration_seconds, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 return 'held'
-            audio, fetch_outcome = self._fetch_recovery_audio(segment_id, token, item)
-            if fetch_outcome is not None:
-                return fetch_outcome
+            audio, may_send, ended = self._fetch_wanted_audio(segment_id, token, item, job)
+            if ended is not None:
+                return ended
             duration = item.duration_seconds
             # The input-bound worker VAD is acoustic evidence for ordinary
             # empty/ownership failures too. A later zero CPU VAD cannot turn
@@ -725,22 +786,23 @@ class QuarantineRecovery:
             try:
                 if inspection_failure is not None:
                     raise inspection_failure
-                payload = (
-                    local_payload
-                    if local_payload is not None
-                    else (
-                        self.stt(
-                            item,
-                            normalized_binding(job['projection_binding']),
-                            audio,
-                            multilingual=multilingual,
-                            force_recognition=language_guarded(job) or worker is not None,
-                            worker_speech=worker,
+                with vendor_admission.attempt(None, dispatch_check=may_send):
+                    payload = (
+                        local_payload
+                        if local_payload is not None
+                        else (
+                            self.stt(
+                                item,
+                                normalized_binding(job['projection_binding']),
+                                audio,
+                                multilingual=multilingual,
+                                force_recognition=language_guarded(job) or worker is not None,
+                                worker_speech=worker,
+                            )
+                            if self.stt is transcribe
+                            else self.stt(item, normalized_binding(job['projection_binding']), audio)
                         )
-                        if self.stt is transcribe
-                        else self.stt(item, normalized_binding(job['projection_binding']), audio)
                     )
-                )
                 result_outcome(payload)
                 if vendor_answered(payload):
                     metered(record_accepted, owner_id, 'modulate' if multilingual else 'unknown', item.duration_seconds)
@@ -784,6 +846,9 @@ class QuarantineRecovery:
                         failure = None
             else:
                 failure = None
+            refused = self._refused_attempt(segment_id, token, may_send)
+            if refused is not None:
+                return refused
             first_empty = empty is not None
             # Preserve bounded outcomes for ordinary multilingual recovery too;
             # an absent receipt must not be mistaken for an empty recognizer.
@@ -848,7 +913,11 @@ class QuarantineRecovery:
                         first_empty=first_empty,
                         job=job,
                         waiver=waiver,
+                        may_send=may_send,
                     )
+                    refused = self._refused_attempt(segment_id, token, may_send)
+                    if refused is not None:
+                        return refused
                     if payload is not None:
                         failure = None
                 elif failure and language_guarded(job):
@@ -900,18 +969,25 @@ class QuarantineRecovery:
             except Exception as error:
                 log_result_held('quarantine', stage, exception_type=type(error).__name__)
                 return 'result_held'
-        except BatchPrivacyBlocked:
-            cancel_fenced_recovery(self.store, segment_id)
-            return 'cancelled'
+        except BatchPrivacyBlocked as error:
+            if error.reason in STRUCTURAL_REASONS:
+                vendor_route_metrics.dispatch_blocked(DispatchRefusalReason.UNAVAILABLE)
+            return self._fenced(segment_id, error)
         except ProjectionBlocked:
             return 'held'
+
+    def _fenced(self, segment_id, error):
+        """A broken merge link is no deletion, so the intent stays. Every other fence ends it."""
+        if error.reason in STRUCTURAL_REASONS:
+            return 'held'
+        cancel_fenced_recovery(self.store, segment_id)
+        return 'cancelled'
 
     def dispatch(self, segment_id, owner_id):
         try:
             return self._dispatch(segment_id, owner_id)
-        except BatchPrivacyBlocked:
-            cancel_fenced_recovery(self.store, segment_id)
-            return 'cancelled'
+        except BatchPrivacyBlocked as error:
+            return self._fenced(segment_id, error)
         except ProjectionBlocked:
             return 'held'
         except Exception as error:
@@ -1019,11 +1095,13 @@ class QuarantineRecovery:
         return 'queued'
 
     def delivered(self, segment_id, outcome, task_name=None):
-        """A delivery of wake ``-w<seq>`` that left the intent prepared re-arms the
-        120s cadence for that wake only. Legacy or unnamed deliveries change nothing."""
+        """A delivery of wake ``-w<seq>`` that left the intent prepared re-arms that wake only.
+
+        Legacy or unnamed deliveries change nothing."""
         match = re.search(r'-w([0-9]{1,9})$', str(task_name or '').rsplit('/', 1)[-1])
         if outcome == 'held' and match and recovery_wake_lease_seconds():
-            self.protocol.shorten_wake(segment_id, int(match.group(1)), self.clock(), REWAKE_AFTER_HELD_SECONDS)
+            seq = int(match.group(1))
+            self.protocol.shorten_wake(segment_id, seq, self.clock(), rewake_seconds(seq), outlast_lease=True)
 
     def sweep(self):
         if not self._sweeping.acquire(blocking=False):

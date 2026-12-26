@@ -15,10 +15,12 @@ class OmiLockedPreview extends StatelessWidget {
     required this.onPressed,
     this.status,
     this.interactive = false,
+    this.icon = Icons.hourglass_empty,
   });
 
   final Widget child;
   final String label;
+  final IconData icon;
   final String? status;
   final FutureOr<void> Function() onPressed;
 
@@ -68,7 +70,7 @@ class OmiLockedPreview extends StatelessWidget {
                   OmiButton.tertiary(
                     key: const Key('locked_preview_action'),
                     label: label,
-                    icon: Icons.hourglass_empty,
+                    icon: icon,
                     size: OmiButtonSize.compact,
                     onPressed: onPressed,
                   ),

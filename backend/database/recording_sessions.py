@@ -29,6 +29,7 @@ from database import (
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database.live_producer import LiveProducer, TOKEN, VERSION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
+from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 from database._client import get_firestore_client, run_in_transaction
 from database.people_stats_cache import invalidate_people_stats_cache
@@ -118,7 +119,7 @@ def _binding(data: dict[str, Any], recording_session_id: str, *, mapping_conflic
 def _create_or_get_recording_session_txn(
     transaction: Any,
     session_ref: Any,
-    conversations_collection: Any,
+    user_ref: Any,
     uid: str,
     recording_session_id: str,
     proposed_conversation_id: str,
@@ -156,9 +157,14 @@ def _create_or_get_recording_session_txn(
     # before either write, then commit marker + session binding atomically so a
     # sweep can never observe a durable live session whose conversation is
     # still unfenced.
-    conversation_ref = conversations_collection.document(binding['conversation_id'])
+    conversation_ref = user_ref.collection(CONVERSATIONS_COLLECTION).document(binding['conversation_id'])
     conversation_snapshot = conversation_ref.get(transaction=transaction)
     conversation = conversation_snapshot.to_dict() or {} if getattr(conversation_snapshot, 'exists', False) else None
+    if conversation is not None and not conversation.get('deleted'):
+        # A delete writes its marker before the row says so. A reconnect must not record into that row.
+        marker_ref = user_ref.collection(TOMBSTONES).document(binding['conversation_id'])
+        if getattr(marker_ref.get(transaction=transaction), 'exists', False):
+            conversation['deleted'] = True
 
     if live_producer is not None:
         if not live_producer.matches(
@@ -174,6 +180,7 @@ def _create_or_get_recording_session_txn(
             current.get('conversation_id') == proposed_conversation_id
             and str(current.get('lifecycle_phase') or 'in_progress') == 'in_progress'
             and not listen_reconnect.producer(conversation or {})
+            and not (conversation or {}).get('deleted')
         ):
             renewal: dict[str, Any] = {'lease_expires_at': now + RECORDING_SESSION_LEASE_DURATION, 'updated_at': now}
             if live_producer is not None:
@@ -182,7 +189,7 @@ def _create_or_get_recording_session_txn(
     else:
         transaction.create(session_ref, current)
 
-    if conversation is not None and not listen_reconnect.producer(conversation):
+    if conversation is not None and not conversation.get('deleted') and not listen_reconnect.producer(conversation):
         external_data = conversation.get('external_data')
         marker = dict(external_data) if isinstance(external_data, Mapping) else {}
         if marker.get('recording_session_id') != recording_session_id:
@@ -213,7 +220,7 @@ def create_or_get_recording_session(
         client,
         _create_or_get_recording_session_txn,
         _session_ref(client, uid, recording_session_id),
-        client.collection('users').document(uid).collection(CONVERSATIONS_COLLECTION),
+        client.collection('users').document(uid),
         uid,
         recording_session_id,
         proposed_conversation_id,

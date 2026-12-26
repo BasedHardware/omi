@@ -420,10 +420,14 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
     );
   }
 
+  /// The device picture is smaller on a short window, so what is said under it stays in view.
+  bool get _short => MediaQuery.sizeOf(context).height < 640;
+  double get _imageSize => _short ? 100 : 140;
+
   Widget _buildOmiWithPulse() {
     final pixelRatio = MediaQuery.of(context).devicePixelRatio;
-    const imageSize = 140.0;
-    const containerSize = imageSize + 120.0;
+    final imageSize = _imageSize;
+    final containerSize = imageSize + (_short ? 60 : 120);
 
     return AnimatedBuilder(
       animation: _animController,
@@ -466,7 +470,7 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
 
   Widget _buildOmiWithBounce() {
     final pixelRatio = MediaQuery.of(context).devicePixelRatio;
-    const imageSize = 140.0;
+    final imageSize = _imageSize;
 
     return AnimatedBuilder(
       animation: _bounceController,

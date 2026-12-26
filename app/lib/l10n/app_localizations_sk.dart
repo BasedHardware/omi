@@ -3237,6 +3237,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get public => 'Verejná';
 
   @override
+  String get transcriptEditLimitReached => 'Tento prepis dosiahol limit úprav. Vaša zmena nebola uložená.';
+
+  @override
   String get failedToSaveCheckConnection => 'Uloženie zlyhalo. Skontrolujte pripojenie.';
 
   @override
@@ -13270,10 +13273,13 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Nahrávajte svoje telefonické hovory s Omi';
+
+  @override
   String get paywallTrialHeadline => 'Takto funguje vaša bezplatná skúšobná verzia.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Neobmedzené súhrny, uchované navždy';
+  String get paywallTrialSlideSummariesTitle => 'Neobmedzené súhrny, vždy prístupné s Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16099,6 +16105,39 @@ class AppLocalizationsSk extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Bezpečne uložené · spracovanie pozastavené';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Staršie poznámky: $count',
+      one: '1 staršia poznámka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Staršie ako 30 dní · nevymazané';
+
+  @override
+  String get olderNotesTitle => 'Staršie ako 30 dní';
+
+  @override
+  String get olderNotesPlan => 'Bezplatný plán zobrazuje poznámky za posledných 30 dní. Pro znova zobrazí aj staršie.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Staršie poznámky budú vyžadovať Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Od $date zobrazuje bezplatný plán poznámky za posledných $days dní. Staršie poznámky sú skryté, nie vymazané. Pro ich znova zobrazí všetky. Všetko môžete kedykoľvek exportovať v Nastaveniach, v časti $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nič nie je vymazané. Všetko môžete exportovať v Nastaveniach, v časti $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Trvá to dlhšie ako zvyčajne';
 
   @override
@@ -18190,4 +18229,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Pripomenieme vám to skôr, než sa skúšobné obdobie skončí.';
+
+  @override
+  String get doubleTapAskOmi => 'Spýtať sa Omi (jedno ťuknutie vypnuté)';
 }

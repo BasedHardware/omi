@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Ta prepis je dosegel omejitev urejanj. Vaša sprememba ni bila shranjena.",
     "failedToSaveCheckConnection": "Shranjevanje je spodletelo. Prosimo, preverite svojo povezavo.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11417,8 +11418,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/leto} other{/mesec}}",
     "billingTrialPrice": "{days} dni brezplačno, nato {price}{interval, select, year{/leto} other{/mesec}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Snemajte svoje telefonske klice z Omi",
     "paywallTrialHeadline": "Tako deluje vaša brezplačna preizkusna doba.",
-    "paywallTrialSlideSummariesTitle": "Neomejeni povzetki, shranjeni za vedno",
+    "paywallTrialSlideSummariesTitle": "Neomejeni povzetki, vedno odprti s Pro",
     "paywallTrialSlideSummariesBody": "Vsak pogovor postane jasen povzetek z naslednjimi koraki, da nič ne uide.",
     "paywallTrialSlideTranscriptionTitle": "Najboljša transkripcija v svojem razredu",
     "paywallTrialChipDetails": "Zajame več podrobnosti",
@@ -12254,6 +12256,13 @@
     "homeLockedTitle": "{count, plural, =1{1 čakajoči posnetek} other{Čakajoči posnetki: {count}}}",
     "homeLockedSubtitle": "Varno shranjeno · odklenite za branje",
     "homeLockedSubtitleNoPlans": "Varno shranjeno · obdelava prekinjena",
+    "homeOlderNotesTitle": "{count, plural, =1{1 starejši zapisek} other{Starejši zapiski: {count}}}",
+    "homeOlderNotesSubtitle": "Starejše od 30 dni · ni izbrisano",
+    "olderNotesTitle": "Starejše od 30 dni",
+    "olderNotesPlan": "Brezplačni paket prikazuje zapiske zadnjih 30 dni. Pro znova prikaže starejše.",
+    "freeHistoryNoticeTitle": "Za starejše zapiske bo potreben Pro",
+    "freeHistoryNoticeBody": "Začetek: {date}. Od takrat brezplačni paket prikazuje zapiske zadnjih {days} dni. Starejši zapiski so skriti, ne izbrisani. Pro znova prikaže vse. Vse lahko kadar koli izvozite v nastavitvah, v razdelku »{page}«.",
+    "olderNotesSafe": "Nič ni izbrisano. Vse lahko izvozite v nastavitvah, v razdelku »{page}«.",
     "homeTakingLonger": "Traja dlje kot običajno",
     "homeFinishingOpensWhenReady": "Odpre se takoj, ko bo pripravljen",
     "activityOnThisPhone": "Na tem telefonu",
@@ -12906,5 +12915,6 @@
     "freshKickerAlmostThere": "Skoraj končano",
     "freshUseOnMac": "Uporabljajte Omi na Macu",
     "freshWhileYouWait": "Medtem ko čakate",
-    "freshTrialReminder": "Opomnili vas bomo, preden se preizkusno obdobje konča."
+    "freshTrialReminder": "Opomnili vas bomo, preden se preizkusno obdobje konča.",
+    "doubleTapAskOmi": "Vprašaj Omi (enojni tap izklopljen)"
 }

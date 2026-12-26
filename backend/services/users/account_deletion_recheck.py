@@ -138,6 +138,24 @@ def _check_vectors(uid: str, *, sleep: Callable[[float], None] = time.sleep) -> 
     return sorted(hits)
 
 
+def _check_search_indexes(uid: str) -> tuple[list[str], list[str]]:
+    """The indexes that still answer for this owner, and the ones that could not be asked."""
+    if _offline():
+        return [], []
+    from utils.conversations.typesense_index import user_has_indexed_conversations  # lazy, as in the wipe's own purge
+    from utils.memory.atom_keyword_index import user_has_indexed_memories
+
+    probes = {'conversations': user_has_indexed_conversations, 'memories': user_has_indexed_memories}
+    nonempty, unreadable = list[str](), list[str]()
+    for name, still_indexed in probes.items():
+        try:
+            if still_indexed(uid):
+                nonempty.append(name)
+        except Exception as exc:
+            unreadable.append(f'search_index:{name}:{type(exc).__name__}')
+    return nonempty, unreadable
+
+
 def _check_redis(uid: str) -> list[str]:
     if _offline():
         return []
@@ -161,11 +179,13 @@ def verify_account_deletion(
         vectors = _check_vectors(uid)
     except Exception as exc:
         errors.append(f'vectors:{type(exc).__name__}')
+    indexes, unasked = _check_search_indexes(uid)
+    errors.extend(unasked)
     try:
         redis_keys = _check_redis(uid)
     except Exception as exc:
         errors.append(f'redis:{type(exc).__name__}')
-    residual = bool(root_exists or subcollections or buckets or vectors or redis_keys)
+    residual = bool(root_exists or subcollections or buckets or vectors or indexes or redis_keys)
     return {
         'checked_at': now or datetime.now(timezone.utc),
         'clean': not residual and not errors,
@@ -175,6 +195,7 @@ def verify_account_deletion(
         'gcs_buckets_checked': checked,
         'gcs_nonempty_buckets': buckets,
         'vector_nonempty_namespaces': vectors,
+        'search_nonempty_indexes': indexes,
         'redis_keys': redis_keys,
         'probe_errors': errors,
     }
@@ -183,19 +204,21 @@ def verify_account_deletion(
 def _log_failure(stage: str, uid: str, result: dict[str, Any]) -> None:
     logger.error(
         'event=account_deletion_recheck_failed stage=%s owner_hash=%s firestore_root=%s '
-        'firestore_subcollections=%d gcs_buckets=%d vector_namespaces=%d redis_keys=%d probe_errors=%d',
+        'firestore_subcollections=%d gcs_buckets=%d vector_namespaces=%d search_indexes=%d redis_keys=%d '
+        'probe_errors=%d',
         stage,
         privacy_owner_key(uid)[:12],
         str(result['firestore_root_exists']).lower(),
         len(result['firestore_subcollections']),
         len(result['gcs_nonempty_buckets']),
         len(result['vector_nonempty_namespaces']),
+        len(result['search_nonempty_indexes']),
         len(result['redis_keys']),
         len(result['probe_errors']),
     )
 
 
-def _sign_in_exists(uid: str) -> bool:
+def sign_in_exists(uid: str) -> bool:
     try:
         firebase_auth.get_user(uid)
     except firebase_auth.UserNotFoundError:
@@ -274,7 +297,7 @@ def run_due_t7_checks(
                 result['clean'] = False
             # Leftovers run the same idempotent wipe again, which ends in a new recheck. Never for an account
             # that can sign in again: the wipe would delete it.
-            if result['residual'] and not _sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result):
+            if result['residual'] and not sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result):
                 outcome = recheck_db.RECHECK_STATUS_RESIDUAL
             else:
                 outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts)

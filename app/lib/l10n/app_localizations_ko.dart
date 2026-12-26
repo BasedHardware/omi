@@ -3183,6 +3183,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get public => '공개';
 
   @override
+  String get transcriptEditLimitReached => '이 텍스트의 편집 한도에 도달했습니다. 변경 사항이 저장되지 않았습니다.';
+
+  @override
   String get failedToSaveCheckConnection => '저장 실패. 연결을 확인하세요.';
 
   @override
@@ -13087,10 +13090,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omi로 전화 통화를 녹음하세요';
+
+  @override
   String get paywallTrialHeadline => '무료 체험은 이렇게 진행됩니다.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited 요약, 영구 보관';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited 요약, Pro에서 항상 열람 가능';
 
   @override
   String get paywallTrialSlideSummariesBody => '모든 대화가 다음 단계가 포함된 깔끔한 요약으로 정리되어 놓치는 것이 없습니다.';
@@ -15866,6 +15872,39 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => '안전하게 보관 중 · 처리 일시 중지';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '이전 메모 $count개',
+      one: '이전 메모 1개',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30일 이상 지남 · 삭제되지 않음';
+
+  @override
+  String get olderNotesTitle => '30일이 지난 메모';
+
+  @override
+  String get olderNotesPlan => '무료 요금제는 최근 30일의 메모를 보여줍니다. Pro를 사용하면 이전 메모가 다시 표시됩니다.';
+
+  @override
+  String get freeHistoryNoticeTitle => '이전 메모를 보려면 Pro가 필요합니다';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date부터 무료 요금제는 최근 $days일의 메모를 보여줍니다. 이전 메모는 숨겨지며 삭제되지 않습니다. Pro를 사용하면 모두 다시 표시됩니다. 설정의 $page에서 언제든지 모두 내보낼 수 있습니다.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return '삭제된 것은 없습니다. 설정의 $page에서 모두 내보낼 수 있습니다.';
+  }
+
+  @override
   String get homeTakingLonger => '평소보다 오래 걸리고 있습니다';
 
   @override
@@ -17929,4 +17968,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get freshTrialReminder => '체험 기간이 끝나기 전에 알려드릴게요.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi에게 질문 (한 번 탭 비활성화)';
 }

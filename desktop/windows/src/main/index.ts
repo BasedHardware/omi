@@ -127,6 +127,8 @@ import { startTaskPromotionService } from './assistants/tasks/promotionService'
 import { registerGoalGeneration } from './assistants/goals/register'
 import { startRendererServer, rendererBaseUrl } from './rendererServer'
 import { startRewindCapture } from './rewind/captureService'
+import { setRewindAccount } from './rewind/rewindAccount'
+import { registerRewindAccountHandlers } from './rewind/accountIpc'
 import {
   startRewindForegroundCaptureTrigger,
   stopRewindForegroundCaptureTrigger
@@ -461,8 +463,7 @@ import {
   recordVoiceTurnFailure,
   pruneOrphanedRewindEmbeddings,
   getDbRecoveryStatus,
-  initDatabase,
-  wipeUserData
+  initDatabase
 } from './ipc/db'
 import {
   beginUpload,
@@ -858,9 +859,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:recordVoiceTurnFailure', async (_e, idempotencyKey: string, error: string) =>
     recordVoiceTurnFailure(idempotencyKey, error)
   )
-  // Sign-out teardown: clear every user-scoped table so a second account on this
-  // machine can't see the prior user's local data (renderer authTeardown.ts).
-  ipcMain.handle('db:wipeUserData', async () => wipeUserData())
+  registerRewindAccountHandlers(() => mainWindow?.webContents)
   registerOmiListenHandlers((ownerId) => {
     const captureWc = getCaptureWc()
     const mainWc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
@@ -1006,6 +1005,8 @@ app.whenReady().then(async () => {
   onSessionReset(() => {
     resetPendingDeletes()
     resetBackendDegraded()
+    // Second signal next to rewind:setAccount. The E2E shell has no Firebase session.
+    if (process.env.OMI_E2E_FAKE_AUTH !== '1') setRewindAccount(null)
   })
   // FIX (ii): keep the in-memory task-embedding index consistent — every hard-delete
   // path in the sync engine (deleteTask + the reconcile sweep) hands the storage-
