@@ -63,17 +63,16 @@ final class AccountSettingsTests: XCTestCase {
 
   /// Preferences of a second Omi app on the same Mac.
   private func withOtherApp(
+    accountsHere: [String] = [],
     _ body: (UserDefaults, _ start: (_ previous: String?, _ next: String) -> Void) throws -> Void
-  )
-    throws
-  {
+  ) throws {
     let otherSuite = suite + ".other"
     let other = try XCTUnwrap(UserDefaults(suiteName: otherSuite))
     defer { other.removePersistentDomain(forName: otherSuite) }
     try body(other) { previous, next in
       AccountSettings.handOver(
-        from: previous, to: next, sharedFolder: sharedFolder, defaults: other, domain: otherSuite, accountsHere: [],
-        claimsSharedFolder: true)
+        from: previous, to: next, sharedFolder: sharedFolder, defaults: other, domain: otherSuite,
+        accountsHere: accountsHere, claimsSharedFolder: true)
     }
   }
 
@@ -249,13 +248,23 @@ final class AccountSettingsTests: XCTestCase {
 
   func testAnAccountInAnotherOmiAppKeepsItsServersAndSkills() throws {
     let shared = try writeOwnFiles()
+    try LocalMcpStore.upsertServer(
+      "one", entry: ["url": "https://example.com", "headers": ["X-Key": "k"], "auth": ["refresh_token": "r"]],
+      in: shared.servers)
     signIn("a", after: "a")
     try withOtherApp { other, start in
       start("b", "b")
       let folder = AccountSettings.folder(in: sharedFolder, defaults: other)
       XCTAssertEqual(folder.path, sharedFolder.path + "/accounts/b")
       let servers = folder.appendingPathComponent("mcp.json")
-      XCTAssertEqual(try Data(contentsOf: servers), Data("{}".utf8))
+      let copy = try XCTUnwrap(LocalMcpStore.readAllServers(in: servers)["one"] as? [String: Any])
+      XCTAssertEqual(copy["url"] as? String, "https://example.com")
+      XCTAssertEqual(copy["headers"] as? [String: String], ["X-Key": "k"])
+      XCTAssertNil(copy["auth"], "a sign-in that renews itself works in one file only")
+      let original = LocalMcpStore.readAllServers(in: shared.servers)["one"] as? [String: Any]
+      XCTAssertNotNil(original?["auth"])
+      let mode = try FileManager.default.attributesOfItem(atPath: servers.path)[.posixPermissions] as? Int
+      XCTAssertEqual(mode, 0o600)
       XCTAssertTrue(exists(folder.appendingPathComponent("skills/one/SKILL.md")))
 
       erase("a")
@@ -264,6 +273,43 @@ final class AccountSettingsTests: XCTestCase {
       try FileManager.default.removeItem(at: servers)
       start("b", "b")
       XCTAssertFalse(exists(servers), "the copy is made once")
+    }
+  }
+
+  func testLinkedSkillsWorkInTheCopy() throws {
+    let shared = try writeOwnFiles()
+    let elsewhere = sharedFolder.appendingPathComponent("elsewhere/two", isDirectory: true)
+    try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+    try Data("two".utf8).write(to: elsewhere.appendingPathComponent("SKILL.md"))
+    for (name, target) in ["sibling": "one", "outside": "../elsewhere/two", "broken": "none"] {
+      try FileManager.default.createSymbolicLink(
+        atPath: sharedFolder.appendingPathComponent("skills/\(name)").path, withDestinationPath: target)
+    }
+    signIn("a", after: "a")
+    try withOtherApp { other, start in
+      start("b", "b")
+      let skills = AccountSettings.folder(in: sharedFolder, defaults: other).appendingPathComponent("skills")
+      XCTAssertEqual(
+        try Data(contentsOf: skills.appendingPathComponent("outside/SKILL.md")), Data("two".utf8))
+      try Data("changed".utf8).write(to: skills.appendingPathComponent("sibling/SKILL.md"))
+      XCTAssertEqual(
+        try Data(contentsOf: skills.appendingPathComponent("one/SKILL.md")), Data("changed".utf8),
+        "a link to another skill leads to its copy")
+      XCTAssertEqual(try Data(contentsOf: shared.skill), Data("skill".utf8))
+      XCTAssertEqual(
+        try FileManager.default.contentsOfDirectory(atPath: skills.path).sorted(), ["one", "outside", "sibling"])
+    }
+  }
+
+  func testAnAccountThatWasSignedOutKeepsItsSkillsToo() throws {
+    let shared = try writeOwnFiles()
+    try Data("{".utf8).write(to: shared.servers)
+    signIn("a", after: "a")
+    try withOtherApp(accountsHere: ["b"]) { other, start in
+      start(nil, "b")
+      let folder = AccountSettings.folder(in: sharedFolder, defaults: other)
+      XCTAssertTrue(exists(folder.appendingPathComponent("skills/one/SKILL.md")))
+      XCTAssertFalse(exists(folder.appendingPathComponent("mcp.json")), "a file that can't be read is not copied")
     }
   }
 

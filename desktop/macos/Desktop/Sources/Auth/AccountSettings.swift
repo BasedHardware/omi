@@ -210,21 +210,43 @@ enum AccountSettings {
   private static func copyFiles(of shared: URL, for ownerID: String) {
     guard let owner = owner(ofSharedFolder: shared), owner != ownerID else { return }
     let own = ownFolder(of: ownerID, in: shared)
-    for name in ["mcp.json", "skills"] {
-      let source = shared.appendingPathComponent(name)
-      let target = own.appendingPathComponent(name)
-      guard FileManager.default.fileExists(atPath: source.path), !FileManager.default.fileExists(atPath: target.path)
-      else { continue }
-      let draft = own.appendingPathComponent(".\(name)-\(UUID().uuidString)")
-      do {
-        try createPrivateFolder(own)
-        try FileManager.default.copyItem(at: source, to: draft)
-        try FileManager.default.moveItem(at: draft, to: target)
-      } catch {
-        try? FileManager.default.removeItem(at: draft)
-        logError("AccountSettings: could not copy \(name) to the account's own folder", error: error)
-      }
+    do {
+      try LocalMcpStore.copyServers(
+        from: shared.appendingPathComponent("mcp.json"), to: own.appendingPathComponent("mcp.json"))
+    } catch {
+      logError("AccountSettings: could not copy the servers to the account's own folder", error: error)
     }
+    do {
+      try copySkills(from: shared.appendingPathComponent("skills"), into: own)
+    } catch {
+      logError("AccountSettings: could not copy the skills to the account's own folder", error: error)
+    }
+  }
+
+  private static func copySkills(from source: URL, into own: URL) throws {
+    let files = FileManager.default
+    let target = own.appendingPathComponent("skills")
+    guard files.fileExists(atPath: source.path), !files.fileExists(atPath: target.path) else { return }
+    let draft = own.appendingPathComponent(".skills-\(UUID().uuidString)", isDirectory: true)
+    defer { try? files.removeItem(at: draft) }
+    try createPrivateFolder(draft)
+    let inside = source.resolvingSymlinksInPath().path + "/"
+    for name in try files.contentsOfDirectory(atPath: source.path) {
+      let skill = source.appendingPathComponent(name)
+      let copy = draft.appendingPathComponent(name)
+      guard (try? files.destinationOfSymbolicLink(atPath: skill.path)) != nil else {
+        try files.copyItem(at: skill, to: copy)
+        continue
+      }
+      guard files.fileExists(atPath: skill.path) else { continue }
+      // A link to another skill leads to the copy of that skill, any other link
+      // to where it led before.
+      let linked = skill.resolvingSymlinksInPath().path
+      try files.createSymbolicLink(
+        atPath: copy.path,
+        withDestinationPath: linked.hasPrefix(inside) ? String(linked.dropFirst(inside.count)) : linked)
+    }
+    try files.moveItem(at: draft, to: target)
   }
 
   private static func createPrivateFolder(_ folder: URL) throws {
