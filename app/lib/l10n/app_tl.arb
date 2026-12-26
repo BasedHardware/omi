@@ -5120,6 +5120,8 @@
     "@cancelSubscription": {
         "description": "Button text to cancel a subscription"
     },
+    "appSubscriptions": "Mga subscription sa app",
+    "couldNotLoadAppSubscriptions": "Hindi ma-load ang iyong mga subscription sa app.",
     "endsOnDate": "Nagtatapos sa {date}",
     "@endsOnDate": {
         "description": "Shows end date",

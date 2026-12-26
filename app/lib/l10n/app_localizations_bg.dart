@@ -4493,6 +4493,12 @@ class AppLocalizationsBg extends AppLocalizations {
   String get cancelSubscription => 'Отмени абонамента';
 
   @override
+  String get appSubscriptions => 'Абонаменти за приложения';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Абонаментите за приложения не можаха да се заредят.';
+
+  @override
   String endsOnDate(String date) {
     return 'Изтича на $date';
   }

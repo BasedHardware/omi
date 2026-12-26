@@ -25,6 +25,7 @@ import 'package:omi/pages/settings/fair_use_page.dart';
 import 'package:omi/pages/settings/transcription/cloud_balance.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
+import 'package:omi/pages/settings/widgets/app_subscriptions_section.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/pages/settings/widgets/plans/contextual_plans.dart';
 import 'package:omi/pages/settings/widgets/usage/usage_chart.dart';
@@ -46,6 +47,10 @@ class UsagePage extends StatefulWidget {
   final String paywallSource;
   @visibleForTesting
   final bool debugSkipFetch;
+
+  /// Stands in for the section that reads the app subscriptions; [debugSkipFetch] alone leaves it out.
+  @visibleForTesting
+  final Widget? debugAppSubscriptions;
   @visibleForTesting
   final DateTime? debugNow;
   @visibleForTesting
@@ -60,6 +65,7 @@ class UsagePage extends StatefulWidget {
     this.paywallSource = 'usage_page',
     this.forceNativePaywall = false,
     this.debugSkipFetch = false,
+    this.debugAppSubscriptions,
     this.debugNow,
     this.debugTooltipIndex,
   });
@@ -424,27 +430,21 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
           if (provider.error != null && !hasAnyData) {
             // Usage data failed to load, but plan management/cancellation must stay
             // reachable whenever subscription data did load (see #20621).
-            return Column(
-              children: [
+            return _aboveState(
+              [
                 if (provider.subscription != null) _buildSubscriptionInfo(context, provider),
+                _appSubscriptions(inList: false),
                 _buildFairUseBanner(),
-                Expanded(
-                  child: OmiErrorState(
-                    message: provider.error!,
-                    onRetry: () => provider.fetchUsageStats(period: _getPeriodForIndex(_tabController.index)),
-                  ),
-                ),
               ],
+              OmiErrorState(
+                message: provider.error!,
+                onRetry: () => provider.fetchUsageStats(period: _getPeriodForIndex(_tabController.index)),
+              ),
             );
           }
 
           if (!provider.isLoading && !hasAnyData && provider.error == null) {
-            return Column(
-              children: [
-                _buildFairUseBanner(),
-                Expanded(child: _buildEmptyState()),
-              ],
-            );
+            return _aboveState([_appSubscriptions(inList: false), _buildFairUseBanner()], _buildEmptyState());
           }
 
           return TabBarView(
@@ -654,6 +654,22 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     );
   }
 
+  /// Rows above a state that fills what is left of the page; many rows scroll.
+  Widget _aboveState(List<Widget> rows, Widget state) => CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(child: Column(children: rows)),
+          SliverFillRemaining(hasScrollBody: false, child: state),
+        ],
+      );
+
+  Widget _appSubscriptions({bool inList = true}) {
+    final section = widget.debugAppSubscriptions ?? (widget.debugSkipFetch ? null : const AppSubscriptionsSection());
+    if (section == null) return const SizedBox.shrink();
+    return inList
+        ? section
+        : Padding(padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.md, OmiSpacing.md, 0), child: section);
+  }
+
   Widget _buildEmptyState() {
     return OmiEmptyState(
       icon: Icons.insights_outlined,
@@ -692,6 +708,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.md, OmiSpacing.md, OmiSpacing.xl),
             children: [
               _buildSubscriptionInfo(context, provider),
+              _appSubscriptions(),
               const BudgetUpsellBanner(),
               _buildFairUseBanner(),
               if (stats == null)

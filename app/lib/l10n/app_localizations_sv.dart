@@ -4484,6 +4484,12 @@ class AppLocalizationsSv extends AppLocalizations {
   String get cancelSubscription => 'Avsluta prenumeration';
 
   @override
+  String get appSubscriptions => 'Appabonnemang';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Det gick inte att läsa in dina appabonnemang.';
+
+  @override
   String endsOnDate(String date) {
     return 'Slutar $date';
   }

@@ -4470,6 +4470,12 @@ class AppLocalizationsDa extends AppLocalizations {
   String get cancelSubscription => 'Annuller abonnement';
 
   @override
+  String get appSubscriptions => 'Appabonnementer';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Dine appabonnementer kunne ikke indlæses.';
+
+  @override
   String endsOnDate(String date) {
     return 'Slutter $date';
   }

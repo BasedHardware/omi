@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Makseseadeid ei saanud avada. Palun proovi uuesti.",
     "managePaymentMethod": "Halda makseviisi",
     "cancelSubscription": "Tühista tellimus",
+    "appSubscriptions": "Rakenduste tellimused",
+    "couldNotLoadAppSubscriptions": "Rakenduste tellimusi ei õnnestunud laadida.",
     "endsOnDate": "Lõpeb {date}",
     "active": "Aktiivne",
     "freePlan": "Tasuta plaan",

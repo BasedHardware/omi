@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Zahlungseinstellungen konnten nicht geöffnet werden. Bitte versuchen Sie es erneut.",
     "managePaymentMethod": "Zahlungsmethode verwalten",
     "cancelSubscription": "Abonnement kündigen",
+    "appSubscriptions": "App-Abonnements",
+    "couldNotLoadAppSubscriptions": "Deine App-Abonnements konnten nicht geladen werden.",
     "endsOnDate": "Endet am {date}",
     "active": "Aktiv",
     "freePlan": "Kostenloser Plan",

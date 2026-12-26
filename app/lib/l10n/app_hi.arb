@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "भुगतान सेटिंग्स नहीं खुल सकीं। कृपया पुनः प्रयास करें।",
     "managePaymentMethod": "भुगतान विधि प्रबंधित करें",
     "cancelSubscription": "सदस्यता रद्द करें",
+    "appSubscriptions": "ऐप सदस्यताएँ",
+    "couldNotLoadAppSubscriptions": "ऐप सदस्यताएँ लोड नहीं हो सकीं।",
     "endsOnDate": "{date} को समाप्त होता है",
     "active": "सक्रिय",
     "freePlan": "मुफ्त योजना",

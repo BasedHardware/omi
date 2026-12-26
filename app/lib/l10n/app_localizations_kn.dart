@@ -4497,6 +4497,12 @@ class AppLocalizationsKn extends AppLocalizations {
   String get cancelSubscription => 'ಸದಸ್ಯತೆ ರದ್ದುಗೊಳಿಸಿ';
 
   @override
+  String get appSubscriptions => 'ಆ್ಯಪ್ ಚಂದಾದಾರಿಕೆಗಳು';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'ಆ್ಯಪ್ ಚಂದಾದಾರಿಕೆಗಳನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ.';
+
+  @override
   String endsOnDate(String date) {
     return '$date ಮೇಲೆ ಕೊನೆಗೊಳ್ಳುತ್ತದೆ';
   }

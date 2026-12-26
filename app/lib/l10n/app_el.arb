@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Δεν ήταν δυνατό το άνοιγμα των ρυθμίσεων πληρωμής. Παρακαλώ δοκιμάστε ξανά.",
     "managePaymentMethod": "Διαχείριση μεθόδου πληρωμής",
     "cancelSubscription": "Ακύρωση συνδρομής",
+    "appSubscriptions": "Συνδρομές εφαρμογών",
+    "couldNotLoadAppSubscriptions": "Δεν ήταν δυνατή η φόρτωση των συνδρομών εφαρμογών.",
     "endsOnDate": "Λήγει στις {date}",
     "active": "Ενεργό",
     "freePlan": "Δωρεάν πρόγραμμα",

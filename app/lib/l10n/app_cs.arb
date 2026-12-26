@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Nelze otevřít nastavení platby. Zkuste to prosím znovu.",
     "managePaymentMethod": "Spravovat platební metodu",
     "cancelSubscription": "Zrušit předplatné",
+    "appSubscriptions": "Předplatná aplikací",
+    "couldNotLoadAppSubscriptions": "Předplatná aplikací se nepodařilo načíst.",
     "endsOnDate": "Končí {date}",
     "active": "Aktivní",
     "freePlan": "Bezplatný plán",

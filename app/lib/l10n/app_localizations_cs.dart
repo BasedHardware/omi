@@ -4473,6 +4473,12 @@ class AppLocalizationsCs extends AppLocalizations {
   String get cancelSubscription => 'Zrušit předplatné';
 
   @override
+  String get appSubscriptions => 'Předplatná aplikací';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Předplatná aplikací se nepodařilo načíst.';
+
+  @override
   String endsOnDate(String date) {
     return 'Končí $date';
   }

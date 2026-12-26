@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Kunde inte öppna betalningsinställningar. Försök igen.",
     "managePaymentMethod": "Hantera betalningsmetod",
     "cancelSubscription": "Avsluta prenumeration",
+    "appSubscriptions": "Appabonnemang",
+    "couldNotLoadAppSubscriptions": "Det gick inte att läsa in dina appabonnemang.",
     "endsOnDate": "Slutar {date}",
     "active": "Aktiv",
     "freePlan": "Gratisplan",

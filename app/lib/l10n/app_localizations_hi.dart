@@ -4455,6 +4455,12 @@ class AppLocalizationsHi extends AppLocalizations {
   String get cancelSubscription => 'सदस्यता रद्द करें';
 
   @override
+  String get appSubscriptions => 'ऐप सदस्यताएँ';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'ऐप सदस्यताएँ लोड नहीं हो सकीं।';
+
+  @override
   String endsOnDate(String date) {
     return '$date को समाप्त होता है';
   }

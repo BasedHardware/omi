@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Maksuasetuksia ei voitu avata. Yritä uudelleen.",
     "managePaymentMethod": "Hallitse maksutapaa",
     "cancelSubscription": "Peruuta tilaus",
+    "appSubscriptions": "Sovellustilaukset",
+    "couldNotLoadAppSubscriptions": "Sovellustilauksia ei voitu ladata.",
     "endsOnDate": "Päättyy {date}",
     "active": "Aktiivinen",
     "freePlan": "Ilmainen tilaus",

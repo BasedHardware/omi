@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-app-subscriptions.png",
+      "platform": "mobile-ios",
+      "description": "The plan and usage page with the new section, rendered by a widget test with example data: one app subscription that can be cancelled and one already set to end.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-cancel-question.png",
+      "platform": "mobile-ios",
+      "description": "The question before cancelling, rendered by a widget test: it names the end date and promises no access.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-list-not-read.png",
+      "platform": "mobile-ios",
+      "description": "The list could not be read, rendered by a widget test: the page says so and offers Try Again.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

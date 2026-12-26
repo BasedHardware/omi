@@ -5120,6 +5120,8 @@
     "@cancelSubscription": {
         "description": "Button text to cancel a subscription"
     },
+    "appSubscriptions": "Падпіскі на праграмы",
+    "couldNotLoadAppSubscriptions": "Не ўдалося загрузіць падпіскі на праграмы.",
     "endsOnDate": "Скончыцца {date}",
     "@endsOnDate": {
         "description": "Shows end date",

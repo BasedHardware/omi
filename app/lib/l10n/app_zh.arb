@@ -1370,6 +1370,8 @@
     "couldNotOpenPaymentSettings": "无法打开支付设置。请重试。",
     "managePaymentMethod": "管理支付方式",
     "cancelSubscription": "取消订阅",
+    "appSubscriptions": "应用订阅",
+    "couldNotLoadAppSubscriptions": "无法加载应用订阅。",
     "endsOnDate": "于{date}结束",
     "active": "活跃",
     "freePlan": "免费计划",

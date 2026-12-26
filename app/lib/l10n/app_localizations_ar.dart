@@ -4445,6 +4445,12 @@ class AppLocalizationsAr extends AppLocalizations {
   String get cancelSubscription => 'إلغاء الاشتراك';
 
   @override
+  String get appSubscriptions => 'اشتراكات التطبيقات';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'تعذّر تحميل اشتراكات التطبيقات.';
+
+  @override
   String endsOnDate(String date) {
     return 'ينتهي في $date';
   }

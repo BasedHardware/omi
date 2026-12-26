@@ -4482,6 +4482,12 @@ class AppLocalizationsNo extends AppLocalizations {
   String get cancelSubscription => 'Avbryt abonnement';
 
   @override
+  String get appSubscriptions => 'Appabonnementer';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Kunne ikke laste inn appabonnementene dine.';
+
+  @override
   String endsOnDate(String date) {
     return 'Slutter $date';
   }
