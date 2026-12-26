@@ -241,7 +241,9 @@ def test_get_calendar_meeting_dotdot_id_returns_404_not_500(monkeypatch):
     mock_doc = MagicMock()
     mock_doc.exists = False
     mock_client = MagicMock()
-    mock_client.collection.return_value.document.return_value.collection.return_value.document.return_value.get.return_value = mock_doc
+    mock_client.collection.return_value.document.return_value.collection.return_value.document.return_value.get.return_value = (
+        mock_doc
+    )
     monkeypatch.setattr(calendar_db, 'db', mock_client)
     with pytest.raises(HTTPException) as excinfo:
         calendar_router.get_calendar_meeting('..', uid='owner')
