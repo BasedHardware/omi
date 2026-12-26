@@ -235,7 +235,7 @@ extension _WalCleanup on LocalWalSyncImpl {
       if (gone.isEmpty) rethrow;
       Logger.debug('WAL cleanup interrupted: $error');
     }
-    if (gone.isNotEmpty && _isCurrent(generation)) {
+    if (gone.isNotEmpty && (!purge || _isCurrent(generation))) {
       _wals.removeWhere(gone.contains);
       _retiredWals.removeWhere(gone.contains);
       _foreignWals.removeWhere(gone.contains);

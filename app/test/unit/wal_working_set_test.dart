@@ -33,6 +33,7 @@ import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart' show WalCleanupResult;
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -60,9 +61,9 @@ class _Listener implements IWalSyncListener {
 
 class _NoTimer implements Timer {
   @override
-  void cancel() {}
+  void cancel() => isActive = false;
   @override
-  bool get isActive => true;
+  bool isActive = true;
   @override
   int get tick => 0;
 }
@@ -1553,15 +1554,25 @@ void main() {
   }
 
   for (final policy in ['recent', 'legacy', 'upgrade']) {
-    for (final dispatch in [false, true]) {
-      test('a stopped recording no longer permits unwarned removal, $policy, dispatch=$dispatch', () async {
+    for (final (dispatch, shutdown) in [(false, false), (true, false), (false, true), (true, true)]) {
+      test('a stopped recording no longer permits unwarned removal, $policy, dispatch=$dispatch, shutdown=$shutdown',
+          () async {
         final row = _row(1);
         await seed([row], files: true);
         var measured = false, stopped = false;
         late LocalWalSyncImpl sync;
+        final drain = Completer<void>();
+        Future<void>? stopping;
         void stopRecording() {
-          sync.setDeviceInfo(null, null);
+          if (stopped) return;
           stopped = true;
+          if (shutdown) {
+            // Let the sweep resume while stop is still waiting to drain the buffer.
+            unawaited(sync.testQueueWalIo(drain.future));
+            stopping = sync.stop();
+          } else {
+            sync.setDeviceInfo(null, null);
+          }
         }
 
         sync = await startLedger(
@@ -1588,14 +1599,75 @@ void main() {
           if (measured && op == (dispatch ? WalSqliteOp.cleanupBatch : WalSqliteOp.cleanupPlan).index) stopRecording();
         };
         addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
-        await expectLater(sync.sealForRouteChange(), throwsStateError);
-        await sync.retentionSweepInFlightForTesting;
-        expect(stopped, isTrue, reason: 'stop after measuring the unwarned file');
-        expect(onDisk(row), isTrue);
-        expect(stored(row), isTrue);
+        try {
+          await expectLater(sync.sealForRouteChange(), throwsStateError);
+          await sync.retentionSweepInFlightForTesting;
+          expect(stopped, isTrue, reason: 'stop after measuring the unwarned file');
+          expect(onDisk(row), isTrue);
+          expect(stored(row), isTrue);
+        } finally {
+          drain.complete();
+          await stopping;
+        }
+        if (shutdown) {
+          ledgers.remove(sync);
+          await sync.retentionSweepInFlightForTesting;
+          expect(onDisk(row), isTrue);
+          expect(stored(row), isTrue);
+          expect(sync.requiredFrameSpace(0), minFreeDiskReserveBytes);
+        }
       });
     }
   }
+
+  test('a refused final flush during shutdown cannot authorize unwarned cleanup', () async {
+    final row = _row(1);
+    await seed([row], files: true);
+    final sync = await startLedger(now: () => _sweepDay, freeBytes: minFreeDiskReserveBytes - 1);
+    await sync.applySyncedCopyRetention();
+    AudioCleanupNotice.instance = AudioCleanupNotice(lifecycle: () => AppLifecycleState.resumed);
+    await sync.onAudioCodecChanged(BleAudioCodec.opus);
+    sync.setDeviceInfo('omi-1', 'Omi');
+    sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+    await expectLater(sync.sealForRouteChange(), throwsStateError);
+    expect(sync.requiredFrameSpace(0), greaterThan(minFreeDiskReserveBytes));
+    SharedPreferencesUtil()
+      ..unlimitedLocalStorageEnabled = false
+      ..localAudioRetention = 'recent';
+    await sync.stop();
+    ledgers.remove(sync);
+    await sync.retentionSweepInFlightForTesting;
+    expect(onDisk(row), isTrue);
+    expect(stored(row), isTrue);
+    expect(sync.requiredFrameSpace(0), minFreeDiskReserveBytes);
+  });
+
+  test('sign-out after the worker unlink reconciles the retired index', () async {
+    final row = _row(1);
+    await seed([row], files: true);
+    final sync = await startLedger(now: () => _sweepDay);
+    await sync.applySyncedCopyRetention();
+    SharedPreferencesUtil()
+      ..unlimitedLocalStorageEnabled = false
+      ..localAudioRetention = 'recent';
+    var retired = false;
+    // Intercept the real SQLite response after deletion but before the
+    // waiting sweep can update the ledger. No timing delay or mock unlink.
+    final removed = await runZoned(() => sync.applySyncedCopyRetention(), zoneSpecification: ZoneSpecification(
+      runUnary: <R, T>(self, parent, zone, R Function(T) run, T value) {
+        if (!retired && value is WalCleanupResult && value.removed.isNotEmpty) {
+          retired = true;
+          expect(onDisk(row), isFalse);
+          sync.clearUserData(ownerUid: _owner);
+        }
+        return parent.runUnary(zone, run, value);
+      },
+    ));
+    expect(retired, isTrue);
+    expect(removed, 1);
+    expect(sync.testRetiredWals, isEmpty);
+    expect(stored(row), isFalse);
+  });
 
   for (final shortfall in [-1024, 1]) {
     test('without a warning only reclaim the recording shortfall: $shortfall bytes', () async {

@@ -1492,6 +1492,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final pending = _stopDrain;
     if (pending != null) return pending;
     _cancelBlockedCleanup();
+    _refusedRecordingWrite = null;
     _orphanFrameCache = const OrphanAudioFrameCache.empty();
     final generation = _sessionGeneration;
     BleBridge.instance.removeBatchRecordingFinalizedListener(
@@ -1500,6 +1501,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _chunkingTimer?.cancel();
     _orphanReclaimDue = null;
     _flushingTimer?.cancel();
+    _flushingTimer = null;
     _custody.removeLiveListener(_tailCustodyListener);
     AnalyticsManager().featureFlagRefreshes.removeListener(_tailFlagListener);
     _pendantTimer?.cancel();
@@ -2128,6 +2130,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     int generation, {
     void Function(String stage)? onIndexSave,
   }) async {
+    // A final flush still saves audio, but it cannot authorize an early
+    // removal. A restart during encoding must not revive that permission.
+    final recordingEpoch = _startEpoch;
     _backlogTelemetry.flushPendantDrops();
     Logger.debug("_flushing");
     int flushedCount = 0;
@@ -2196,6 +2201,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           bytes: data.length,
           admittedGeneration: generation,
           failClosedOnUnknownSpace: false,
+          recordingEpoch: recordingEpoch,
         )) {
           if (_isPendantWal(wal)) {
             _pendantBlockedByStorage = true;
@@ -2668,6 +2674,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     required int bytes,
     required int admittedGeneration,
     required bool failClosedOnUnknownSpace,
+    int? recordingEpoch,
   }) {
     return _enqueueAdmission(
       () => _checkStorageAdmissionLocked(
@@ -2675,6 +2682,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         bytes: bytes,
         admittedGeneration: admittedGeneration,
         failClosedOnUnknownSpace: failClosedOnUnknownSpace,
+        recordingEpoch: recordingEpoch,
       ),
     );
   }
@@ -2855,10 +2863,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       if (removed.isEmpty) return (removed: 0, bytes: 0);
       if (onRemoved != null) removed.forEach(onRemoved);
       final bytes = removed.fold<int>(0, (total, wal) => total + (sizeOf?.call(wal) ?? 0));
-      if (_isCurrent(generation)) {
-        await _saveWalsToFile(generation);
-        _notifyUpdated(generation);
-      }
+      await _saveWalsToFile(_sessionGeneration);
+      _notifyUpdated(generation);
       return (removed: removed.length, bytes: bytes);
     }
     final names = doomed.map(nameOf).toSet();

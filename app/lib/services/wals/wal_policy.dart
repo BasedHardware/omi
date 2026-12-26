@@ -218,12 +218,14 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
     required int admittedGeneration,
     required bool failClosedOnUnknownSpace,
     Object? spoolReservation,
+    int? recordingEpoch,
   }) async {
     if (!_isCurrent(admittedGeneration)) return false;
     final retained = _pendingDiskWalCount + _admissionReservations.length;
     String? blockReason;
     var unknownSpaceDiagnostic = false;
     final free = await _freeDiskBytes();
+    if (_flushingTimer == null || _stopDrain != null || recordingEpoch != _startEpoch) recording = null;
     if (recording != null && _isCurrent(admittedGeneration)) _cancelBlockedCleanup();
     if (!_isCurrent(admittedGeneration)) return false;
     final blocked = recording != null &&
