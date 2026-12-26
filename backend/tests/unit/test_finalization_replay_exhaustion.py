@@ -854,12 +854,19 @@ def test_refused_recording_still_reads_as_failed(stored_audio):
     assert policy.transcription_failed(stored_audio.rows[ROW_PATH])
 
 
-@pytest.mark.parametrize('landed', [False, True])
-def test_live_filler_waits_for_the_stored_audio(stored_audio, landed):
+@pytest.mark.parametrize(
+    ('landed', 'kept'),
+    [
+        ({}, True),
+        ({'record_projection_revision': 1}, True),  # one unit, not all
+        ({'record_units_landed_seal_at': 640.0}, True),  # an older seal
+        ({'record_projection_revision': 2, 'record_units_landed_seal_at': 700.0}, False),
+    ],
+)
+def test_filler_waits_until_every_stored_unit_has_landed(stored_audio, landed, kept):
     row = stored_audio.rows[ROW_PATH]
     row['transcript_segments'] = [{'text': 'Yeah.', 'start': 1, 'end': 2, 'is_user': True, 'speaker': 'SPEAKER_00'}]
-    if landed:
-        row['record_projection_revision'] = 2
+    row.update(record_sealed_at=700.0, **landed)
     assert _fail(stored_audio)
-    assert stored_audio.rows[ROW_PATH]['discarded'] is landed
-    assert len(_records(stored_audio)) == (0 if landed else 1)
+    assert stored_audio.rows[ROW_PATH]['discarded'] is not kept
+    assert len(_records(stored_audio)) == int(kept)

@@ -15,6 +15,7 @@ import re
 from config import server_batch
 from utils.batch_pipeline import empty_transcription
 from utils.conversations.relevance_rules import RULES_VERSION, deterministic_relevance
+from utils.sync import capture_end
 
 from utils.conversation_relevance_labels import TERMINAL_PATHS, DECISION_TRIGGERS, DECIDERS
 
@@ -128,8 +129,8 @@ def terminal_decision(
             rule_verdict == 'discard'
             and server_batch.has_retained_audio(row)
             and not empty_transcription.terminal(row)
-            # Live filler is provisional too, until the batch transcript lands.
-            and (rule == 'empty_transcript' or not row.get('record_projection_revision'))
+            # Filler is provisional too, until every stored unit has landed.
+            and (rule == 'empty_transcript' or not capture_end.units_landed(row))
         ):
             # Stored audio is not evidence of silence until STT covered the whole recording.
             reason = 'awaiting_transcription'
