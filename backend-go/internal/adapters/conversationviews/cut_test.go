@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"cloud.google.com/go/firestore"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -58,6 +60,56 @@ func TestDetailCutsTheDeletedPart(t *testing.T) {
 		for _, gone := range []string{"deleted middle", "Synthetic title", "Synthetic overview"} {
 			if strings.Contains(body, gone) {
 				t.Errorf("%q serves %q: %s", query, gone, body)
+			}
+		}
+	}
+}
+
+// Once the deletion has gone through the card beside it, the title and the overview come from the lines that are left.
+// A repeated deleted line that a later pass can bring back withholds them again.
+func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.cutCard()
+	at := listNow.Add(-time.Hour)
+	card := f.bench.Raw.Doc("users/" + ownerID + "/conversations/card")
+	set := func(ref *firestore.DocumentRef, updates ...firestore.Update) {
+		t.Helper()
+		if _, err := ref.Update(t.Context(), updates); err != nil {
+			t.Fatal(err)
+		}
+	}
+	span := func(start, end time.Duration) map[string]any {
+		return map[string]any{"conversation_id": "gone", "start": at.Add(start), "end": at.Add(end)}
+	}
+	set(f.bench.Raw.Doc("users/"+ownerID+"/conversations/rec"), firestore.Update{Path: "deleted_spans", Value: []any{span(2*time.Second, 5*time.Second)}})
+	line := func(id, text string, start, end float64) map[string]any {
+		return map[string]any{"id": id, "text": text, "speaker": "SPEAKER_00", "is_user": true, "start": start, "end": end}
+	}
+	set(card, firestore.Update{Path: "transcript_segments", Value: []any{line("a", "kept first", 0, 2), line("c", "kept last", 5, 7)}},
+		firestore.Update{Path: "finished_at", Value: at.Add(7 * time.Second)})
+	for _, tc := range []struct {
+		name  string
+		marks []firestore.Update
+		shown bool
+	}{
+		{"not looked at", nil, false},
+		{"written again", []firestore.Update{{Path: "v3_clean_of_deletions", Value: []any{"gone"}}}, true},
+		{"can come back", []firestore.Update{{Path: "v3_beside_unmarked", Value: []any{span(5*time.Second, 7*time.Second)}}}, false},
+	} {
+		if tc.marks != nil {
+			set(card, tc.marks...)
+		}
+		for _, query := range []string{poll, ""} {
+			res := f.detail("card", query)
+			body := res.Body.String()
+			if res.Code != http.StatusOK || !strings.Contains(body, "kept first") || strings.Contains(body, "deleted middle") {
+				t.Errorf("%s %q: %d %s", tc.name, query, res.Code, body)
+			}
+			for _, note := range []string{"Synthetic title", "Synthetic overview"} {
+				if strings.Contains(body, note) != tc.shown {
+					t.Errorf("%s %q: %q shown = %v: %s", tc.name, query, note, !tc.shown, body)
+				}
 			}
 		}
 	}

@@ -1,6 +1,7 @@
 package disclosure
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -117,6 +118,13 @@ func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
 	card["transcript_segments"] = kept
 	card["structured"] = map[string]any{"title": "", "overview": ""}
 	return card, nil
+}
+
+// notes is what the card's notes say, without the tasks, events and claims that other readers act on.
+func notes(row readmodel.Row) map[string]any {
+	out := map[string]any{"title": "", "overview": ""}
+	maps.Copy(out, pick(as[map[string]any](row["structured"]), "title", "overview", "sections", "emoji", "category"))
+	return out
 }
 
 func pick(row map[string]any, keys ...string) readmodel.Row {

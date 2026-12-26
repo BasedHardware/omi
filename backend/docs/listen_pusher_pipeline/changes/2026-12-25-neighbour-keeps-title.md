@@ -67,6 +67,9 @@ A repeated passage heard by another recording without room for marks leaves the 
 keeps the time of those lines in `v3_beside_unmarked`. If a later builder pass brings them back, every reader still cuts
 them. Title and summary stay withheld.
 
+**Go.** The detail read in `apid` follows the same rule (`readmodel/disclosure`, held to Python by `TestPythonAnswers`).
+Release `apid` before the backend: an older one hides the new title and summary and does not know `v3_beside_unmarked`.
+
 **An earlier deletion nearby.** One whose own check is finished is cleaned up together with the new one. One whose check
 still has to look at this conversation keeps its own turn, and until then title and summary stay hidden.
 
