@@ -12273,6 +12273,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get playbackBackToCurrent => 'Späť na aktuálne';
 
   @override
+  String get recordingAudioUnavailable => 'Zvuk tejto nahrávky nie je k dispozícii. Váš prepis je v bezpečí.';
+
+  @override
   String get playbackAudioUnavailable => 'Zvuk nie je k dispozícii';
 
   @override

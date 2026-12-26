@@ -12381,6 +12381,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get playbackBackToCurrent => 'Bumalik sa Kasalukuyan';
 
   @override
+  String get recordingAudioUnavailable => 'Hindi available ang audio ng recording na ito. Ligtas ang transcript mo.';
+
+  @override
   String get playbackAudioUnavailable => 'Hindi Magagamit ang Audio';
 
   @override

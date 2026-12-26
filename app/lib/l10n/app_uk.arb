@@ -3792,6 +3792,7 @@
     "nameSpeakerTitle": "Назвати спікера",
     "playbackPreparingAudio": "Підготовка аудіо…",
     "playbackBackToCurrent": "Назад до поточного",
+    "recordingAudioUnavailable": "Аудіо цього запису недоступне. Ваша розшифровка в безпеці.",
     "playbackAudioUnavailable": "Аудіо недоступне",
     "playbackAudioLoadFailed": "Не вдалося завантажити аудіо",
     "playbackAudioNetworkFailed": "Перевірте з'єднання",

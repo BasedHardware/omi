@@ -12096,6 +12096,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get playbackBackToCurrent => '現在の位置に戻る';
 
   @override
+  String get recordingAudioUnavailable => 'この録音の音声は利用できません。文字起こしは安全に保存されています。';
+
+  @override
   String get playbackAudioUnavailable => '音声を利用できません';
 
   @override

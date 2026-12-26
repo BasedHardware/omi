@@ -18,8 +18,10 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/pages/conversation_detail/widgets/audio_unavailable_text.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/providers/user_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -31,6 +33,7 @@ import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/audio/partial_audio_coverage.dart';
 import 'package:omi/utils/audio/playback_transport.dart';
 import 'package:omi/utils/audio/playback_readiness.dart';
+import 'package:omi/services/playback/audio_unavailable_line.dart';
 import 'package:omi/services/playback/local_conversation_audio.dart';
 import 'package:omi/services/playback/local_playback.dart';
 import 'package:omi/services/playback/local_wal_audio_source.dart';
@@ -280,6 +283,20 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   bool get _localAudioMissing =>
       !(widget.conversation?.hasAudio() ?? false) && _localAudio?.coverage == LocalAudioCoverage.partial;
 
+  /// The conversation [AudioUnavailableLine] was last proven for; null shows no line.
+  String? _audioGoneId;
+  int _audioGoneCheck = 0;
+
+  /// [answer] is the `/urls` answer of a playback attempt that found nothing to play.
+  Future<void> _checkAudioUnavailableLine([AudioUrlsResponse? answer]) async {
+    final check = ++_audioGoneCheck;
+    final conversation = widget.conversation;
+    if (conversation == null || !AudioUnavailableLine.qualifies(conversation)) return;
+    final applies = await AudioUnavailableLine.applies(conversation,
+        answer: answer, fetch: widget.fetchAudioUrls ?? getConversationAudioSignedUrls);
+    if (applies && mounted && check == _audioGoneCheck) setState(() => _audioGoneId = conversation.id);
+  }
+
   Future<LocalConversationAudio> _findLocal(ServerConversation conversation) =>
       (widget.findLocalAudio ?? LocalPlayback.find)(conversation);
 
@@ -323,6 +340,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _audioSourceSnapshot = _audioSourceFingerprint();
     _calculateTotalDuration();
     _probeLocalAudio();
+    unawaited(_checkAudioUnavailableLine());
     widget.playbackController?.attachSeekHandler(_seekWallHandler, playableAt: _clipPlayableAt);
     widget.playbackController?.attachPauseHandler(_pauseHandler);
     // Provide the seek function to parent widget
@@ -343,15 +361,22 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       _teardownPlayer(newConversation: true);
       _calculateTotalDuration();
       _probeLocalAudio();
+      _audioGoneId = null;
+      unawaited(_checkAudioUnavailableLine());
       return;
     }
     final snapshot = _audioSourceFingerprint();
     final sourceChanged = !_sourceEquality.equals(snapshot, _audioSourceSnapshot);
     _audioSourceSnapshot = snapshot;
     if (sourceChanged) {
+      _audioGoneId = null;
       _invalidateAudioSource();
     } else {
       _refreshWaveformMetadata();
+    }
+    // The page opens on a list or cached copy; the server's own copy follows.
+    if (_audioGoneId == null && !identical(widget.conversation, oldWidget.conversation)) {
+      unawaited(_checkAudioUnavailableLine());
     }
   }
 
@@ -916,6 +941,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       // Both plan failures mean nothing can play — a genuinely empty answer is
       // unavailable audio, not a load error.
       _setFailure(_AudioFailure.unavailable, analyticsReason: plan.failure);
+      unawaited(_checkAudioUnavailableLine(urls));
       return false;
     }
 
@@ -1319,7 +1345,14 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     // after a rollback does not grow an End button.
     final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
     final live = v3 && widget.conversation?.v3?.tileState == ConversationTileState.live;
-    final showPlayer = widget.selectedTab == ConversationTab.transcript && hasAudio && !_noPlayerWhileLive(v3);
+    // The storage setting is the person's choice: unknown or off, the bar stays as it is.
+    final showGone = widget.selectedTab == ConversationTab.transcript &&
+        _audioGoneId != null &&
+        _audioGoneId == widget.conversation?.id &&
+        AudioUnavailableLine.qualifies(widget.conversation!) &&
+        context.select<UserProvider?, bool>((u) => u?.privateCloudSyncEnabled ?? false);
+    final showPlayer =
+        widget.selectedTab == ConversationTab.transcript && hasAudio && !showGone && !_noPlayerWhileLive(v3);
     if (live) {
       final exp = ExperimentalDesign.of(context);
       final currentLiveId = context.select<ConversationsV3Provider?, String?>((v3) => v3?.live?.id);
@@ -1350,13 +1383,15 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
-      child: showPlayer
+      child: showPlayer || showGone
           ? Row(
               // The Ask button stays level with the bar's bottom row when the player expands.
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
-                  child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer()),
+                  child: showGone
+                      ? const AudioUnavailableText()
+                      : KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer()),
                 ),
                 if (!widget.askOmiBeside) ...[const SizedBox(width: 10), _buildAskButton(context)],
               ],

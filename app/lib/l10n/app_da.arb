@@ -3834,6 +3834,7 @@
     "nameSpeakerTitle": "Navngiv taler",
     "playbackPreparingAudio": "Forbereder lyd…",
     "playbackBackToCurrent": "Tilbage til aktuel",
+    "recordingAudioUnavailable": "Lyden til denne optagelse er ikke tilgængelig. Din transskription er i sikkerhed.",
     "playbackAudioUnavailable": "Lyd ikke tilgængelig",
     "playbackAudioLoadFailed": "Lyden kunne ikke indlæses",
     "playbackAudioNetworkFailed": "Tjek forbindelsen",

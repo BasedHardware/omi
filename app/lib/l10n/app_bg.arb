@@ -3792,6 +3792,7 @@
     "nameSpeakerTitle": "Наименувай говорителя",
     "playbackPreparingAudio": "Подготвяне на аудиото…",
     "playbackBackToCurrent": "Обратно към текущото",
+    "recordingAudioUnavailable": "Аудиото за този запис не е достъпно. Транскриптът ви е в безопасност.",
     "playbackAudioUnavailable": "Аудиото е недостъпно",
     "playbackAudioLoadFailed": "Аудиото не можа да се зареди",
     "playbackAudioNetworkFailed": "Проверете връзката",

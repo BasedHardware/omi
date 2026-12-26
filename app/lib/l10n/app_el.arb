@@ -3792,6 +3792,7 @@
     "nameSpeakerTitle": "Ονομασία ομιλητή",
     "playbackPreparingAudio": "Προετοιμασία ήχου…",
     "playbackBackToCurrent": "Πίσω στο τρέχον",
+    "recordingAudioUnavailable": "Ο ήχος αυτής της ηχογράφησης δεν είναι διαθέσιμος. Η μεταγραφή σας είναι ασφαλής.",
     "playbackAudioUnavailable": "Ο ήχος δεν είναι διαθέσιμος",
     "playbackAudioLoadFailed": "Δεν ήταν δυνατή η φόρτωση του ήχου",
     "playbackAudioNetworkFailed": "Ελέγξτε τη σύνδεση",

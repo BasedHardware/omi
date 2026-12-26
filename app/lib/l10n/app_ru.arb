@@ -3827,6 +3827,7 @@
     "nameSpeakerTitle": "Назвать говорящего",
     "playbackPreparingAudio": "Подготовка аудио…",
     "playbackBackToCurrent": "К текущему",
+    "recordingAudioUnavailable": "Аудио этой записи недоступно. Ваша расшифровка в безопасности.",
     "playbackAudioUnavailable": "Аудио недоступно",
     "playbackAudioLoadFailed": "Не удалось загрузить аудио",
     "playbackAudioNetworkFailed": "Проверьте соединение",

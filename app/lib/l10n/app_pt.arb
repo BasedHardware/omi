@@ -3827,6 +3827,7 @@
     "nameSpeakerTitle": "Nomear falante",
     "playbackPreparingAudio": "A preparar áudio…",
     "playbackBackToCurrent": "Voltar ao atual",
+    "recordingAudioUnavailable": "O áudio desta gravação não está disponível. Sua transcrição está segura.",
     "playbackAudioUnavailable": "Áudio indisponível",
     "playbackAudioLoadFailed": "Não foi possível carregar o áudio",
     "playbackAudioNetworkFailed": "Verifique a ligação",

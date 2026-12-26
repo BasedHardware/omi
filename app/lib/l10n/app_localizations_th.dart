@@ -12218,6 +12218,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get playbackBackToCurrent => 'กลับไปที่ปัจจุบัน';
 
   @override
+  String get recordingAudioUnavailable => 'เสียงของการบันทึกนี้ไม่พร้อมใช้งาน บันทึกคำพูดของคุณปลอดภัย';
+
+  @override
   String get playbackAudioUnavailable => 'เสียงไม่พร้อมใช้งาน';
 
   @override

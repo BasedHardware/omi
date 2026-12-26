@@ -11129,6 +11129,7 @@
     "nameSpeakerTitle": "பேச்சாளருக்கு பெயரிடவும்",
     "playbackPreparingAudio": "ஆடியோ தயாராகிறது…",
     "playbackBackToCurrent": "தற்போதையதற்குத் திரும்பு",
+    "recordingAudioUnavailable": "இந்தப் பதிவின் ஆடியோ கிடைக்கவில்லை. உங்கள் எழுத்துப்படி பாதுகாப்பாக உள்ளது.",
     "playbackAudioUnavailable": "ஆடியோ கிடைக்கவில்லை",
     "playbackAudioLoadFailed": "ஆடியோவை ஏற்ற முடியவில்லை",
     "playbackAudioNetworkFailed": "இணைப்பைச் சரிபார்க்கவும்",

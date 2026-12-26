@@ -12099,6 +12099,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get playbackBackToCurrent => '현재 위치로 돌아가기';
 
   @override
+  String get recordingAudioUnavailable => '이 녹음의 오디오를 사용할 수 없습니다. 텍스트는 안전합니다.';
+
+  @override
   String get playbackAudioUnavailable => '오디오를 사용할 수 없음';
 
   @override

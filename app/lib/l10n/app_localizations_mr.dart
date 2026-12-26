@@ -12286,6 +12286,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get playbackBackToCurrent => 'वर्तमानावर परत जा';
 
   @override
+  String get recordingAudioUnavailable => 'या रेकॉर्डिंगचा ऑडिओ उपलब्ध नाही. तुमची ट्रान्सक्रिप्ट सुरक्षित आहे.';
+
+  @override
   String get playbackAudioUnavailable => 'ऑडिओ उपलब्ध नाही';
 
   @override

@@ -22011,6 +22011,12 @@ abstract class AppLocalizations {
   /// **'Back to Current'**
   String get playbackBackToCurrent;
 
+  /// One quiet line in the audio player's place on a finished recording whose transcript is complete and whose sound cannot be played. Neutral. Never say the sound is lost and never promise that it comes back.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio for this recording isn\'t available. Your transcript is safe.'**
+  String get recordingAudioUnavailable;
+
   /// Inline label when the conversation's audio cannot be played at all
   ///
   /// In en, this message translates to:

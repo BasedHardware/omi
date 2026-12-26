@@ -3792,6 +3792,7 @@
     "nameSpeakerTitle": "Pomenovať rečníka",
     "playbackPreparingAudio": "Pripravuje sa zvuk…",
     "playbackBackToCurrent": "Späť na aktuálne",
+    "recordingAudioUnavailable": "Zvuk tejto nahrávky nie je k dispozícii. Váš prepis je v bezpečí.",
     "playbackAudioUnavailable": "Zvuk nie je k dispozícii",
     "playbackAudioLoadFailed": "Zvuk sa nepodarilo načítať",
     "playbackAudioNetworkFailed": "Skontrolujte pripojenie",

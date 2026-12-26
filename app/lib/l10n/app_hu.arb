@@ -3885,6 +3885,7 @@
     "nameSpeakerTitle": "Beszélő elnevezése",
     "playbackPreparingAudio": "Hang előkészítése…",
     "playbackBackToCurrent": "Vissza az aktuálishoz",
+    "recordingAudioUnavailable": "Ennek a felvételnek a hangja nem érhető el. Az átiratod biztonságban van.",
     "playbackAudioUnavailable": "A hang nem érhető el",
     "playbackAudioLoadFailed": "A hang nem tölthető be",
     "playbackAudioNetworkFailed": "Ellenőrizze a kapcsolatot",

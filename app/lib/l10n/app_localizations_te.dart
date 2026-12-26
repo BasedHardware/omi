@@ -12328,6 +12328,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get playbackBackToCurrent => 'ప్రస్తుతానికి తిరిగి వెళ్లండి';
 
   @override
+  String get recordingAudioUnavailable => 'ఈ రికార్డింగ్ ఆడియో అందుబాటులో లేదు. మీ ట్రాన్‌స్క్రిప్ట్ సురక్షితంగా ఉంది.';
+
+  @override
   String get playbackAudioUnavailable => 'ఆడియో అందుబాటులో లేదు';
 
   @override

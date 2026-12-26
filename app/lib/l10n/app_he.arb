@@ -11129,6 +11129,7 @@
     "nameSpeakerTitle": "תן שם לדובר",
     "playbackPreparingAudio": "מכין אודיו…",
     "playbackBackToCurrent": "חזרה לנוכחי",
+    "recordingAudioUnavailable": "האודיו של ההקלטה הזו אינו זמין. התמלול שלך בטוח.",
     "playbackAudioUnavailable": "האודיו לא זמין",
     "playbackAudioLoadFailed": "לא ניתן לטעון את האודיו",
     "playbackAudioNetworkFailed": "בדקו את החיבור",

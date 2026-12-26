@@ -12305,6 +12305,9 @@ class AppLocalizationsBs extends AppLocalizations {
   String get playbackBackToCurrent => 'Natrag na trenutno';
 
   @override
+  String get recordingAudioUnavailable => 'Zvuk za ovaj snimak nije dostupan. Vaša transkripcija je sigurna.';
+
+  @override
   String get playbackAudioUnavailable => 'Zvuk nije dostupan';
 
   @override

@@ -3792,6 +3792,7 @@
     "nameSpeakerTitle": "ตั้งชื่อผู้พูด",
     "playbackPreparingAudio": "กำลังเตรียมเสียง…",
     "playbackBackToCurrent": "กลับไปที่ปัจจุบัน",
+    "recordingAudioUnavailable": "เสียงของการบันทึกนี้ไม่พร้อมใช้งาน บันทึกคำพูดของคุณปลอดภัย",
     "playbackAudioUnavailable": "เสียงไม่พร้อมใช้งาน",
     "playbackAudioLoadFailed": "ไม่สามารถโหลดเสียงได้",
     "playbackAudioNetworkFailed": "ตรวจสอบการเชื่อมต่อ",

@@ -3792,6 +3792,7 @@
     "nameSpeakerTitle": "話者に名前を付ける",
     "playbackPreparingAudio": "音声を準備中…",
     "playbackBackToCurrent": "現在の位置に戻る",
+    "recordingAudioUnavailable": "この録音の音声は利用できません。文字起こしは安全に保存されています。",
     "playbackAudioUnavailable": "音声を利用できません",
     "playbackAudioLoadFailed": "音声を読み込めませんでした",
     "playbackAudioNetworkFailed": "接続を確認してください",

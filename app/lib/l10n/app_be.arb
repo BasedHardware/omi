@@ -11129,6 +11129,7 @@
     "nameSpeakerTitle": "Назваць дыктара",
     "playbackPreparingAudio": "Падрыхтоўка аўдыё…",
     "playbackBackToCurrent": "Назад да бягучага",
+    "recordingAudioUnavailable": "Аўдыё гэтага запісу недаступнае. Ваша стэнаграма ў бяспецы.",
     "playbackAudioUnavailable": "Аўдыё недаступнае",
     "playbackAudioLoadFailed": "Не ўдалося загрузіць аўдыё",
     "playbackAudioNetworkFailed": "Праверце злучэнне",

@@ -12382,6 +12382,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get playbackBackToCurrent => 'Revenir à l\'actuel';
 
   @override
+  String get recordingAudioUnavailable =>
+      'L\'audio de cet enregistrement n\'est pas disponible. Votre transcription est en sécurité.';
+
+  @override
   String get playbackAudioUnavailable => 'Audio indisponible';
 
   @override

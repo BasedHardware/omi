@@ -12281,6 +12281,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get playbackBackToCurrent => 'Takaisin nykyiseen';
 
   @override
+  String get recordingAudioUnavailable => 'Tämän tallenteen ääni ei ole saatavilla. Litterointisi on turvassa.';
+
+  @override
   String get playbackAudioUnavailable => 'Ääni ei saatavilla';
 
   @override

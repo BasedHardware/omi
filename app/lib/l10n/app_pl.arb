@@ -3827,6 +3827,7 @@
     "nameSpeakerTitle": "Nazwij mówcę",
     "playbackPreparingAudio": "Przygotowywanie dźwięku…",
     "playbackBackToCurrent": "Wróć do bieżącego",
+    "recordingAudioUnavailable": "Dźwięk tego nagrania jest niedostępny. Twoja transkrypcja jest bezpieczna.",
     "playbackAudioUnavailable": "Dźwięk niedostępny",
     "playbackAudioLoadFailed": "Nie udało się wczytać dźwięku",
     "playbackAudioNetworkFailed": "Sprawdź połączenie",

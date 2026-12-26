@@ -12313,6 +12313,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get playbackBackToCurrent => 'Terug naar huidige';
 
   @override
+  String get recordingAudioUnavailable => 'De audio van deze opname is niet beschikbaar. Je transcriptie is veilig.';
+
+  @override
   String get playbackAudioUnavailable => 'Audio niet beschikbaar';
 
   @override

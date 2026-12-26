@@ -487,6 +487,13 @@ class ServerConversation {
   /// Coverage projected from the server capture receipt; absent on legacy rows.
   final String? captureCoverage;
 
+  /// Audio was being saved to the cloud when the server took this recording. Only a server answer
+  /// says so: [toJson] leaves it out, as it leaves out [audioFiles], so a cached copy reads false.
+  final bool cloudAudioOn;
+
+  /// The server marked this transcript as covering only part of the recording.
+  final bool transcriptPartial;
+
   /// Voices whose whole-voice `not_a_person` decision still wins the server's
   /// manual speaker receipt. Server-authored receipt authority; null when the
   /// conversation carries no manual speaker decision.
@@ -538,6 +545,8 @@ class ServerConversation {
     this.summaryRetryable = false,
     this.processingDeferred = false,
     this.captureCoverage,
+    this.cloudAudioOn = false,
+    this.transcriptPartial = false,
     this.excludedSpeakers,
     this.homeStep,
     this.transcriptionWait,
@@ -606,6 +615,8 @@ class ServerConversation {
         summaryRetryable: summaryRetryable,
         processingDeferred: processingDeferred,
         captureCoverage: captureCoverage,
+        cloudAudioOn: cloudAudioOn,
+        transcriptPartial: transcriptPartial,
         homeStep: homeStep ?? this.homeStep,
         transcriptionWait: transcriptionWait,
         transcriptionAdmission: transcriptionAdmission,
@@ -734,6 +745,8 @@ class ServerConversation {
       summaryRetryable: generated.summaryRetryable == true,
       processingDeferred: processingDeferred ?? generated.toJson()['processing_deferred'] == true,
       captureCoverage: generated.captureCoverage,
+      cloudAudioOn: generated.privateCloudSyncEnabled,
+      transcriptPartial: generated.recordAudioPartial != null,
       excludedSpeakers: generated.excludedSpeakers,
       homeStep: homeStep,
       transcriptionWait: transcriptionWait,

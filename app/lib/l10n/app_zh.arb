@@ -3792,6 +3792,7 @@
     "nameSpeakerTitle": "命名说话者",
     "playbackPreparingAudio": "正在准备音频…",
     "playbackBackToCurrent": "回到当前位置",
+    "recordingAudioUnavailable": "此录音的音频不可用。您的文字记录是安全的。",
     "playbackAudioUnavailable": "音频不可用",
     "playbackAudioLoadFailed": "无法加载音频",
     "playbackAudioNetworkFailed": "请检查网络连接",

@@ -12299,6 +12299,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get playbackBackToCurrent => 'Atgal prie dabartinio';
 
   @override
+  String get recordingAudioUnavailable => 'Šio įrašo garsas nepasiekiamas. Jūsų transkripcija saugi.';
+
+  @override
   String get playbackAudioUnavailable => 'Garsas nepasiekiamas';
 
   @override

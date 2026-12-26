@@ -9,8 +9,8 @@ applies.
 
 ## Values
 
-All values are whole numbers. A key left out keeps its default. `onboarding_connect_first` and `fresh_look`
-are switches: 0 is off.
+All values are whole numbers. A key left out keeps its default. `onboarding_connect_first`, `fresh_look` and
+`audio_unavailable_line` are switches: 0 is off.
 
 | Payload key | Default | Range | What it changes |
 |---|---|---|---|
@@ -26,6 +26,7 @@ are switches: 0 is off.
 | `update_toast_after_days` | 2 | 1–30 | Days behind the store version before the update toast |
 | `onboarding_connect_first` | 0 | 0–100 | Percent of accounts whose onboarding starts with connecting an Omi, in the omi.me look (`DeviceGateFlow`). The others get the order before it. The place is permanent per account: raising the number only adds accounts |
 | `fresh_look` | 0 | 0–1 | 1: the omi.me look outside onboarding (page colour, buttons, the wash behind Home) in light mode |
+| `audio_unavailable_line` | 0 | 0–1 | 1: a finished recording with a complete transcript and no sound says so in the player's place ([conditions](audio-unavailable-line.md)) |
 
 `quiet_row_days` cannot go below 5: the row's title says "No recordings in 5 days" in every
 locale. A shorter wait needs the title changed to take the number, which is a store build.

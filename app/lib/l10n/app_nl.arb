@@ -3792,6 +3792,7 @@
     "nameSpeakerTitle": "Spreker benoemen",
     "playbackPreparingAudio": "Audio wordt voorbereid…",
     "playbackBackToCurrent": "Terug naar huidige",
+    "recordingAudioUnavailable": "De audio van deze opname is niet beschikbaar. Je transcriptie is veilig.",
     "playbackAudioUnavailable": "Audio niet beschikbaar",
     "playbackAudioLoadFailed": "Audio kon niet worden geladen",
     "playbackAudioNetworkFailed": "Controleer verbinding",

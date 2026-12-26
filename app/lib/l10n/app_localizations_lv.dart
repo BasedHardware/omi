@@ -12307,6 +12307,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get playbackBackToCurrent => 'Atpakaļ uz pašreizējo';
 
   @override
+  String get recordingAudioUnavailable => 'Šī ieraksta audio nav pieejams. Jūsu transkripcija ir drošībā.';
+
+  @override
   String get playbackAudioUnavailable => 'Audio nav pieejams';
 
   @override

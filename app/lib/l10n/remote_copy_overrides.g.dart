@@ -3401,6 +3401,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'recording',
     'recordingActive',
     'recordingAndTranscription',
+    'recordingAudioUnavailable',
     'recordingDetails',
     'recordingDiscarded',
     'recordingIdLabel',
@@ -19446,6 +19447,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get recordingAndTranscription =>
       RemoteCopy.active?.text('recordingAndTranscription', localeName) ?? super.recordingAndTranscription;
+
+  @override
+  String get recordingAudioUnavailable =>
+      RemoteCopy.active?.text('recordingAudioUnavailable', localeName) ?? super.recordingAudioUnavailable;
 
   @override
   String get recordingDetails => RemoteCopy.active?.text('recordingDetails', localeName) ?? super.recordingDetails;

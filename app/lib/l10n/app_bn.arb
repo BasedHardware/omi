@@ -11129,6 +11129,7 @@
     "nameSpeakerTitle": "স্পিকারের নাম দিন",
     "playbackPreparingAudio": "অডিও প্রস্তুত হচ্ছে…",
     "playbackBackToCurrent": "বর্তমানে ফিরে যান",
+    "recordingAudioUnavailable": "এই রেকর্ডিংয়ের অডিও উপলব্ধ নয়। আপনার ট্রান্সক্রিপ্ট নিরাপদ আছে।",
     "playbackAudioUnavailable": "অডিও উপলব্ধ নয়",
     "playbackAudioLoadFailed": "অডিও লোড করা যায়নি",
     "playbackAudioNetworkFailed": "সংযোগ পরীক্ষা করুন",

@@ -3792,6 +3792,7 @@
     "nameSpeakerTitle": "Navngi taler",
     "playbackPreparingAudio": "Forbereder lyd…",
     "playbackBackToCurrent": "Tilbake til gjeldende",
+    "recordingAudioUnavailable": "Lyden til dette opptaket er ikke tilgjengelig. Transkripsjonen din er trygg.",
     "playbackAudioUnavailable": "Lyd ikke tilgjengelig",
     "playbackAudioLoadFailed": "Kunne ikke laste lyden",
     "playbackAudioNetworkFailed": "Sjekk tilkoblingen",

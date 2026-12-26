@@ -57,7 +57,11 @@ enum RetentionKnob {
 
   /// 1: the omi.me look outside onboarding, in light mode: its page colour, raised pill buttons and the
   /// colour wash behind Home. 0: today's look. Followed while the app runs, like the appearance setting.
-  freshLook('fresh_look', 0, min: 0, max: 1);
+  freshLook('fresh_look', 0, min: 0, max: 1),
+
+  /// 1: a finished recording with a complete transcript and no sound says so in the player's place
+  /// (AudioUnavailableLine). 0: no line, as before.
+  audioUnavailableLine('audio_unavailable_line', 0, min: 0, max: 1);
 
   const RetentionKnob(this.wireName, this.fallback, {required this.min, required this.max});
 

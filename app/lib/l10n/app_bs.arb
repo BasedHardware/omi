@@ -11129,6 +11129,7 @@
     "nameSpeakerTitle": "Imenuj govornika",
     "playbackPreparingAudio": "Priprema zvuka…",
     "playbackBackToCurrent": "Natrag na trenutno",
+    "recordingAudioUnavailable": "Zvuk za ovaj snimak nije dostupan. Vaša transkripcija je sigurna.",
     "playbackAudioUnavailable": "Zvuk nije dostupan",
     "playbackAudioLoadFailed": "Zvuk nije moguće učitati",
     "playbackAudioNetworkFailed": "Provjerite vezu",

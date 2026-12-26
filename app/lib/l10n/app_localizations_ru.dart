@@ -12320,6 +12320,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get playbackBackToCurrent => 'К текущему';
 
   @override
+  String get recordingAudioUnavailable => 'Аудио этой записи недоступно. Ваша расшифровка в безопасности.';
+
+  @override
   String get playbackAudioUnavailable => 'Аудио недоступно';
 
   @override

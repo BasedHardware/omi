@@ -14751,6 +14751,10 @@
     "@playbackBackToCurrent": {
         "description": "Pill above the player that scrolls the transcript back to the currently playing line"
     },
+    "recordingAudioUnavailable": "Audio for this recording isn't available. Your transcript is safe.",
+    "@recordingAudioUnavailable": {
+        "description": "One quiet line in the audio player's place on a finished recording whose transcript is complete and whose sound cannot be played. Neutral. Never say the sound is lost and never promise that it comes back."
+    },
     "playbackAudioUnavailable": "Audio Unavailable",
     "@playbackAudioUnavailable": {
         "description": "Inline label when the conversation's audio cannot be played at all"

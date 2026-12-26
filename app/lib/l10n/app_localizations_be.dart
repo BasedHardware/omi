@@ -12311,6 +12311,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get playbackBackToCurrent => 'Назад да бягучага';
 
   @override
+  String get recordingAudioUnavailable => 'Аўдыё гэтага запісу недаступнае. Ваша стэнаграма ў бяспецы.';
+
+  @override
   String get playbackAudioUnavailable => 'Аўдыё недаступнае';
 
   @override

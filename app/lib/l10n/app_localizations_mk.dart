@@ -12338,6 +12338,9 @@ class AppLocalizationsMk extends AppLocalizations {
   String get playbackBackToCurrent => 'Назад кон тековното';
 
   @override
+  String get recordingAudioUnavailable => 'Аудиото за оваа снимка не е достапно. Вашиот препис е безбеден.';
+
+  @override
   String get playbackAudioUnavailable => 'Аудиото не е достапно';
 
   @override
