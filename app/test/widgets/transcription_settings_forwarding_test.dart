@@ -94,6 +94,27 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('choosing a provider again after a sign-out keeps raw audio off, as shown', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.runAsync(() async {
+      await SharedPreferencesUtil.init();
+      final prefs = SharedPreferencesUtil()..uid = 'owner';
+      const off = CustomSttConfig(provider: SttProvider.openai, apiKey: 'k', sendRawAudioToOmi: false);
+      await prefs.saveCustomSttConfig(off);
+      await prefs.saveConfigForProvider(SttProvider.openai, off);
+      await prefs.clear();
+      prefs.uid = 'owner';
+    });
+
+    await openPage(tester);
+    await tester.ensureVisible(find.byKey(const Key('transcription_source_cloud_provider')));
+    await tester.tap(find.byKey(const Key('transcription_source_cloud_provider')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+    final row = find.widgetWithText(OmiSettingsRow, 'Send raw audio to Omi');
+    expect(tester.widget<OmiSwitch>(find.descendant(of: row, matching: find.byType(OmiSwitch))).value, isFalse);
+  });
+
   testWidgets('a language edit saves an on-device config set up before, without pinning it', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     SharedPreferences.setMockInitialValues({});

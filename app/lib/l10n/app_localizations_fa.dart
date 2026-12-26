@@ -9065,6 +9065,10 @@ class AppLocalizationsFa extends AppLocalizations {
       'بارگذاری خودکار خاموش است چون از سرویس رونویسی خودتان استفاده می‌کنید. «همگام‌سازی» این ضبط‌ها را به Omi می‌فرستد.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'برخی ضبط‌ها با سرویس رونویسی خودتان انجام شده‌اند. «همگام‌سازی» این ضبط‌ها را به Omi می‌فرستد.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'بارگذاری خودکار خاموش است چون «همگام‌سازی خودکار» خاموش است. «همگام‌سازی» این ضبط‌ها را به Omi می‌فرستد.';
 
@@ -9254,6 +9258,10 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'همگام‌سازی از رونویسی Omi استفاده می‌کند';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'برخی ضبط‌ها با سرویس رونویسی خودتان انجام شده‌اند. همگام‌سازی این ضبط‌ها آن‌ها را روی سرورهای Omi رونویسی می‌کند و در سقف رونویسی پلن شما محاسبه می‌شوند.';
 
   @override
   String get syncCustomSttWarningMessage =>

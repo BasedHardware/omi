@@ -76,7 +76,7 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 | `omibatchlimitless` | Limitless flash drained in batch mode | auto (it may be the only copy) |
 | `omibatchwatch` | Apple Watch recovery copy, one per minute | dropped when the live safety copy already covers it; otherwise auto |
 | `omibatchoverflow` | on-device overflow | admitted by `services/on_device/on_device_overflow_intake.dart` as `onDeviceOnly` custody |
-| pendant ring drain (on-device STT) | drained device audio while the user chose on-device transcription | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
+| pendant drain (on-device STT) | drained device audio from the time the user chose on-device transcription | `persistDeviceChunk`, decided by `DrainedAudioCustody.phoneOnlyAtPersist`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
 | server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. One linked to a conversation (`isLinkedAudioKept`) is never transcribed here, because that could make a duplicate; only an upgrade sends it (`releaseLinkedAudioForUpgrade`: all of it on a plan without a monthly limit; newest first, those whose recorded length fits, on the first read after a free account that was out moved to a limited plan, and the rest stays). A new month releases nothing, and a copy with `serverAudio` proof is never sent. On a phone with no speech engine an upgrade also sends the unlinked kept recordings (`includeUnlinked`), because nothing else can transcribe them. Until then the kept card counts linked recordings (`linkedKeptSeconds`) and offers only the upgrade for them. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left. A recording with a record wait and no linked conversation uploads instead, because only the server knows whether it already holds the audio. A row an older build saved with both returns to the upload path on load |
 
 Overflow discovery runs before native migration retires the legacy owners file, and also in
@@ -1088,12 +1088,20 @@ later mode switch never rewrites custody.
   every chunk of the group to `synced` with `syncedAt` in one save, so a crash never strands audio
   outside retention or splits a group. Only the existing synced-copy retention deletes the bytes.
   Keep-everything-on-device never posts, so it never releases.
-- A manual Sync the user confirmed (after the custom-STT and SD-card warnings) calls
-  `SyncProvider.syncWalsAfterConfirmation`. Whatever mode is selected now, it returns drained device
-  audio that is still waiting (no on-device conversation, no prepared upload, not claimed by the
-  runner) to the ordinary upload path, and for 15 minutes chunks drained by that Sync are persisted
-  uploadable for the same account and provider revision. A cancelled warning releases nothing. Phone-captured on-device audio is never
-  released there.
+- A manual Sync the user confirmed (after the SD-card and custom-STT warnings; the second also
+  comes with Omi selected when such audio waits) calls `SyncProvider.syncWalsAfterConfirmation`.
+  Whatever mode is selected now, it returns the drained device audio the question named
+  (`Wal.syncApproval`) that is still waiting (no on-device conversation, no prepared upload, not
+  claimed by the runner) to the ordinary upload path, and for 15 minutes chunks drained by that Sync are persisted
+  uploadable for the same account and provider revision if they were recorded before the
+  confirmation. A cancelled warning releases nothing. After the same
+  account switches away from on-device STT, pendant sound that may be from that time is still persisted
+  phone-only
+  (`OwnProviderPeriods.keepsOnPhone`), in `persistDeviceChunk` for every storage lane, unless a
+  confirmed Sync named it. After a sign-in that does not have that choice it is not clear whose sound
+  it is, so it waits for a Sync like an own provider's (`OwnProviderHold`) and is not transcribed. Files
+  that native code saved in that time wait too (`OwnProviderPeriods.stampNative`). Phone-captured on-device
+  audio is never released there.
 - The runner claims the WALs it is transcribing (`claimForOnDevice`), and re-checks custody before
   posting, so a manual Sync and the runner never both process the same audio.
 - Drained chunks keep their drain-time consent: after a switch back to cloud STT the runner still

@@ -322,6 +322,27 @@ class Wal implements CustodyIndexRow {
   @override
   final bool playbackCopy;
 
+  /// Set when the audio is saved on the phone (`OwnProviderPeriods.stamp`): 0 when Omi transcribed,
+  /// else when it was recorded with an own provider. Null is a row from before this mark.
+  int? _ownProviderAt;
+  int? get ownProviderAt => _ownProviderAt;
+  set ownProviderAt(int? value) {
+    if (_ownProviderAt == value) return;
+    _changing();
+    _ownProviderAt = value;
+    _changed();
+  }
+
+  /// `OwnProviderPeriods.approval` when the user confirmed sending this recording to Omi.
+  int? _syncApproval;
+  int? get syncApproval => _syncApproval;
+  set syncApproval(int? value) {
+    if (_syncApproval == value) return;
+    _changing();
+    _syncApproval = value;
+    _changed();
+  }
+
   bool _holdForUser;
   bool get holdForUser => _holdForUser;
   set holdForUser(bool value) {
@@ -1257,6 +1278,8 @@ class Wal implements CustodyIndexRow {
     bool holdForUser = false,
     this.recoveredOrphan = false,
     this.playbackCopy = false,
+    int? ownProviderAt,
+    int? syncApproval,
     DeviceType? deviceType,
     Map<String, dynamic>? onDeviceConversation,
     Map<String, dynamic>? onDevicePreparedUpload,
@@ -1329,6 +1352,8 @@ class Wal implements CustodyIndexRow {
         _storage = storage,
         _onDeviceOnly = onDeviceOnly,
         _holdForUser = holdForUser,
+        _ownProviderAt = ownProviderAt,
+        _syncApproval = syncApproval,
         _deviceType = deviceType,
         _onDeviceConversation = onDeviceConversation,
         _onDevicePreparedUpload = onDevicePreparedUpload,
@@ -1405,6 +1430,8 @@ class Wal implements CustodyIndexRow {
       storage: WalStorage.values.asNameMap()[json['storage']] ?? WalStorage.mem,
       onDeviceOnly: json['on_device_only'] == true,
       holdForUser: json['hold_for_user'] == true,
+      ownProviderAt: json['own_provider_at'] is int ? json['own_provider_at'] as int : null,
+      syncApproval: json['sync_approval'] is int ? json['sync_approval'] as int : null,
       recoveredOrphan: json['recovered_orphan'] == true,
       playbackCopy: json['playback_copy'] == true,
       deviceType: DeviceType.values.asNameMap()[json['device_type']],
@@ -1502,6 +1529,8 @@ class Wal implements CustodyIndexRow {
       'storage': storage.name,
       'on_device_only': _onDeviceOnly,
       'hold_for_user': holdForUser,
+      if (ownProviderAt != null) 'own_provider_at': ownProviderAt,
+      if (syncApproval != null) 'sync_approval': syncApproval,
       if (recoveredOrphan) 'recovered_orphan': true,
       if (playbackCopy) 'playback_copy': true,
       if (deviceType != null) 'device_type': deviceType!.name,
@@ -1594,6 +1623,8 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, storage.index);
     h = _mixFingerprint(h, _onDeviceOnly ? 1 : 0);
     h = _mixFingerprint(h, holdForUser ? 1 : 0);
+    h = _mixFingerprint(h, ownProviderAt ?? -1);
+    h = _mixFingerprint(h, syncApproval ?? -1);
     h = _mixFingerprint(h, recoveredOrphan ? 1 : 0);
     h = _mixFingerprint(h, playbackCopy ? 1 : 0);
     h = _mixFingerprint(h, deviceType?.index ?? -1);

@@ -250,7 +250,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
     _hostController.text = config?.host ?? '127.0.0.1';
     _portController.text = (config?.port ?? 8080).toString();
     _urlController.text = config?.url ?? '';
-    _sendRawAudioToOmi = config?.sendRawAudioToOmi ?? true;
+    _sendRawAudioToOmi = config?.sendRawAudioToOmi ?? SharedPreferencesUtil().sendRawAudioToOmiByDefault;
 
     // Auto-detect model for on-device whisper if not set
     if (_selectedProvider == SttProvider.onDeviceWhisper && _urlController.text.isEmpty) {

@@ -93,7 +93,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final processing = context.watch<ConversationProvider?>()?.processingConversations ?? const [];
         final now = widget.clock?.call() ?? clock.now();
         final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
-        final uploadOff = autoUploadOffShown(syncing: p.syncState.isSyncing);
+        final uploadOff = autoUploadOffShown(
+            syncing: p.syncState.isSyncing, rows: p.derivedWals.pendingWorkAt(nowSeconds: nowSeconds));
         final work =
             _PendingWork.collect(p, processing, store.pending, l, nowSeconds: nowSeconds, uploadOff: uploadOff);
         final stalled = p.derivedWals.stalledUploadsAt(nowSeconds: nowSeconds);
@@ -125,7 +126,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
           final dates = dateFormat(context, widget.clock);
           final days = _groupByDay(work.dated.where((i) => !i.isServer).toList());
           final serverDays = _groupByDay(work.dated.where((i) => i.isServer).toList());
-          final statuses = _dayStatuses(days, work.undated.where((i) => !i.isServer).toList(), l);
+          final statuses = _dayStatuses(days, work.undated.where((i) => !i.isServer).toList(), l,
+              someUpload: uploadOff == AutoUploadOff.ownProviderRecordings);
           body = ListView(
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
             children: [
@@ -275,7 +277,9 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
   /// the rest are Queued; a day moving now is Uploading, and a day whose audio has all landed is
   /// awaiting the server. Attention and server-reported stages retain their actual labels.
   /// Keyed by local midnight; null is the undated row.
-  static Map<DateTime?, String> _dayStatuses(List<_Day> days, List<_PendingItem> undated, AppLocalizations l) {
+  /// [someUpload]: only some recordings wait for a Sync, so a day with others keeps their status.
+  static Map<DateTime?, String> _dayStatuses(List<_Day> days, List<_PendingItem> undated, AppLocalizations l,
+      {bool someUpload = false}) {
     final statuses = <DateTime?, String>{};
     final waiting = <DateTime?>[];
     void classify(DateTime? day, List<_PendingItem> items) {
@@ -283,7 +287,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         statuses[day] = items.firstWhere((i) => i.needsAttention).label;
       } else if (items.any((i) => i.moving)) {
         statuses[day] = l.onTheWayDayUploading;
-      } else if (items.any((i) => i.waitsForManualSync)) {
+      } else if (items.any((i) => i.waitsForManualSync) &&
+          !(someUpload && items.any((i) => i.step == 1 && !i.waitsForManualSync))) {
         // Not Next or Queued: no upload drain takes these.
         statuses[day] = l.syncStatusAutoUploadOff;
       } else if (items.any((i) => i.step == 1)) {
@@ -366,11 +371,12 @@ class _PendingWork {
         // (ruling David 2026-12-14): only Sync details' support export counts them. They still upload.
         continue;
       } else {
+        final off = uploadOff == null ? null : autoUploadOffShown(syncing: false, rows: block.wals);
         item = _PendingItem.block(block,
             start: start,
-            label: _syncingLabel(block, l, uploadOff),
+            label: _syncingLabel(block, l, off),
             step: 1,
-            waitsForManualSync: uploadOff != null && block.wals.any(walWaitsForManualSync));
+            waitsForManualSync: off != null && block.wals.any(walWaitsForManualSync));
       }
       addRecord(item);
     }

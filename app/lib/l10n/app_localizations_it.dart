@@ -9116,6 +9116,10 @@ class AppLocalizationsIt extends AppLocalizations {
       'Il caricamento automatico è disattivato perché usi un tuo fornitore di trascrizione. «Sincronizza» invia queste registrazioni a Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Alcune registrazioni sono state fatte con il tuo fornitore di trascrizione. «Sincronizza» invia queste registrazioni a Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Il caricamento automatico è disattivato perché «Sincronizzazione automatica» è disattivata. «Sincronizza» invia queste registrazioni a Omi.';
 
@@ -9305,6 +9309,10 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'La sincronizzazione usa la trascrizione di Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Alcune registrazioni sono state fatte con il tuo fornitore di trascrizione. Sincronizzare queste registrazioni le trascrive sui server di Omi e contano per il limite di trascrizione del tuo piano.';
 
   @override
   String get syncCustomSttWarningMessage =>

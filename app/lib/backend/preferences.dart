@@ -8,7 +8,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' show max;
 
+import 'package:clock/clock.dart';
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -31,6 +33,7 @@ import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
 import 'package:omi/services/experiments/pendant_absence.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart' show deletedAccountUidsKey;
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/analytics/analytics_choice.dart';
@@ -41,6 +44,7 @@ import 'package:omi/utils/conversation_cache_encode.dart';
 import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/env/physical_qualification.dart';
 
+part 'own_provider_periods.dart';
 part 'preferences_memory_deletes.dart';
 part 'transcription_preference.dart';
 
@@ -151,6 +155,7 @@ class SharedPreferencesUtil {
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
+    await OwnProviderPeriods._load(_instance);
     await AnalyticsChoice.load(_preferences!);
     await _migrateAppearanceDefault();
     await _migratePendantReconnectNudgeCap(_preferences!);
@@ -604,7 +609,11 @@ class SharedPreferencesUtil {
 
   bool get pendantStorageAlmostFull => getBool('pendantStorageAlmostFull');
 
-  set uid(String value) => saveString('uid', value);
+  set uid(String value) {
+    final signIn = value != uid;
+    saveString('uid', value);
+    unawaited(OwnProviderPeriods._follow(this, signIn: signIn));
+  }
 
   String get uid => getString('uid');
 
@@ -2126,16 +2135,21 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
+    await _keepRawAudioChoice();
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
-    // The reconnect display cap also belongs to this installation across accounts, and so does the
-    // analytics choice: "off" stays off, also for the next account, until someone turns it on.
+    // The reconnect display cap also belongs to this installation across accounts, and so do the
+    // periods whose recordings must not upload by themselves and the analytics choice: "off" stays
+    // off, also for the next account, until someone turns it on.
     final kept = {
       ...keep,
       ownerStampPendingKey,
       deviceIdHashKey,
       deviceIdHashPinnedKey,
+      OwnProviderPeriods.key,
+      OwnProviderPeriods.phoneKey,
+      RawAudioChoice.offUidsKey,
       _pendantReconnectNudgeLastShownKey,
       AnalyticsChoice.key,
     };

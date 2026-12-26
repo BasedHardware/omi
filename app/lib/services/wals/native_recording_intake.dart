@@ -379,6 +379,7 @@ class NativeRecordingIntake {
           device: info.marker,
           ownerUid: owner,
           holdForUser: info.holdForUser || reviewWatchCopy,
+          ownProviderAt: OwnProviderPeriods.stampNative(info.timerStart, info.secondsFromFrameCount(frames)),
           jobId: job,
           geolocation: await readNativeBatchGeolocation(file.path))
         ..frameSize = info.frameSize;

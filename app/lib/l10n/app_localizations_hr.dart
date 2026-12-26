@@ -9094,6 +9094,10 @@ class AppLocalizationsHr extends AppLocalizations {
       'Automatski prijenos je isključen jer koristite vlastiti pružatelj transkripcije. „Sinkroniziraj“ šalje ove snimke u Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Neke su snimke napravljene s vašim vlastitim pružateljem transkripcije. „Sinkroniziraj“ šalje ove snimke u Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automatski prijenos je isključen jer je opcija „Automatska sinkronizacija“ isključena. „Sinkroniziraj“ šalje ove snimke u Omi.';
 
@@ -9284,6 +9288,10 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Sinkronizacija koristi Omi transkripciju';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Neke su snimke napravljene s vašim vlastitim pružateljem transkripcije. Sinkronizacija ovih snimaka transkribira ih na Omijevim poslužiteljima i broje se u ograničenje transkripcije vašeg plana.';
 
   @override
   String get syncCustomSttWarningMessage =>

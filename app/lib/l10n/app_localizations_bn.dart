@@ -9071,6 +9071,10 @@ class AppLocalizationsBn extends AppLocalizations {
       'আপনি নিজের ট্রান্সক্রিপশন প্রদানকারী ব্যবহার করেন বলে স্বয়ংক্রিয় আপলোড বন্ধ আছে। “সিঙ্ক করুন” এই রেকর্ডিংগুলি Omi-তে পাঠায়।';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'কিছু রেকর্ডিং আপনার নিজের ট্রান্সক্রিপশন প্রদানকারী দিয়ে করা হয়েছিল। “সিঙ্ক করুন” এই রেকর্ডিংগুলি Omi-তে পাঠায়।';
+
+  @override
   String get autoUploadOffAutoSync =>
       '“স্বয়ংক্রিয় সিঙ্ক” বন্ধ থাকায় স্বয়ংক্রিয় আপলোড বন্ধ আছে। “সিঙ্ক করুন” এই রেকর্ডিংগুলি Omi-তে পাঠায়।';
 
@@ -9259,6 +9263,10 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'সিঙ্ক Omi-এর ট্রান্সক্রিপশন ব্যবহার করে';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'কিছু রেকর্ডিং আপনার নিজের ট্রান্সক্রিপশন প্রদানকারী দিয়ে করা হয়েছিল। এই রেকর্ডিংগুলি সিঙ্ক করলে সেগুলি Omi-এর সার্ভারে ট্রান্সক্রাইব হবে এবং আপনার প্ল্যানের ট্রান্সক্রিপশন সীমার মধ্যে গণনা হবে।';
 
   @override
   String get syncCustomSttWarningMessage =>

@@ -18,14 +18,22 @@ abstract final class DrainedAudioCustody {
 
   static void clearApproval() => _approval = null;
 
-  static bool phoneOnlyAtPersist() {
+  /// [recordedAt] in epoch seconds: what was recorded after the confirmation was not part of it.
+  /// With another choice now, sound that [pendant] may have recorded while this phone transcribed
+  /// stays phone-only too, unless a confirmed Sync named it.
+  static bool phoneOnlyAtPersist({int recordedAt = 0, String? pendant}) {
     final prefs = SharedPreferencesUtil();
     final approval = _approval;
-    return prefs.onDeviceSttSelected &&
-        (approval == null ||
-            approval.owner != prefs.uid ||
-            approval.revision != prefs.sttRevision ||
-            !now().isBefore(approval.until));
+    if (!prefs.onDeviceSttSelected) {
+      return pendant != null &&
+          OwnProviderPeriods.keepsOnPhone(recordedAt, pendant) &&
+          OwnProviderPeriods.pendantApproval(recordedAt, pendant) == null;
+    }
+    return approval == null ||
+        approval.owner != prefs.uid ||
+        approval.revision != prefs.sttRevision ||
+        !now().isBefore(approval.until) ||
+        recordedAt * 1000 > approval.until.subtract(cloudSyncWindow).millisecondsSinceEpoch;
   }
 
   @visibleForTesting
@@ -241,6 +249,9 @@ extension DeviceChunkPersistence on LocalWalSync {
     // LittleFS prepares its restart proof after the file flush and before the index commit.
     Future<void> Function(Wal)? beforeRegistration,
   }) async {
+    phoneOnly = phoneOnly ||
+        OwnProviderHold.onPendant(source) &&
+            DrainedAudioCustody.phoneOnlyAtPersist(recordedAt: timerStart, pendant: source.device);
     final frameCount = frames.length;
     if (frameCount == 0) throw StateError('refusing to persist an empty chunk');
     final data = encodeWalFrames(frames);
@@ -299,6 +310,7 @@ extension DeviceChunkPersistence on LocalWalSync {
       await File('${dir.path}/$name').writeAsBytes(data, flush: true);
       PhoneWorkCounters.walWritten += data.length;
       final fps = source.codec.getFramesPerSecond();
+      final effectiveSeconds = seconds ?? (fps > 0 ? frameCount ~/ fps : 0);
       final wal = Wal(
           codec: codec ?? source.codec,
           channel: channel ?? source.channel,
@@ -309,7 +321,7 @@ extension DeviceChunkPersistence on LocalWalSync {
           status: WalStatus.miss,
           device: source.device,
           deviceModel: deviceModel ?? source.deviceModel,
-          seconds: seconds ?? (fps > 0 ? frameCount ~/ fps : 0),
+          seconds: effectiveSeconds,
           totalFrames: frameCount,
           originalStorage: originalStorage,
           recordingSessionId: recordingSessionId,
@@ -322,6 +334,10 @@ extension DeviceChunkPersistence on LocalWalSync {
           downloadFileBytes: downloadRingId != null ? data.length : null,
           fileSha256: downloadRingId != null || stampFileDigest ? payloadSha256 : null,
           clockRun: clockRun,
+          // A repaired copy keeps the mark and the approval of its original.
+          ownProviderAt:
+              source.ownProviderAt ?? OwnProviderPeriods.stamp(timerStart, effectiveSeconds, pendant: source.device),
+          syncApproval: source.syncApproval ?? OwnProviderPeriods.pendantApproval(timerStart, source.device),
           onDeviceOnly: phoneOnly,
           capturedOnDeviceOnly: phoneOnly ? true : null);
       if (beforeRegistration != null) await beforeRegistration(wal);

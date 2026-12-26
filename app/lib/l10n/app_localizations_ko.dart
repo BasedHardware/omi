@@ -8937,6 +8937,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get autoUploadOffCustomStt => '직접 설정한 전사 제공자를 사용 중이어서 자동 업로드가 꺼져 있습니다. ‘동기화’를 누르면 이 녹음을 Omi로 보냅니다.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings => '일부 녹음은 직접 설정한 전사 제공자를 사용할 때 만들어졌습니다. ‘동기화’를 누르면 이 녹음을 Omi로 보냅니다.';
+
+  @override
   String get autoUploadOffAutoSync => '‘자동 동기화’가 꺼져 있어 자동 업로드가 꺼져 있습니다. ‘동기화’를 누르면 이 녹음을 Omi로 보냅니다.';
 
   @override
@@ -9120,6 +9123,10 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => '동기화는 Omi 전사를 사용합니다';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      '일부 녹음은 직접 설정한 전사 제공자를 사용할 때 만들어졌습니다. 이 녹음을 동기화하면 Omi 서버에서 전사되며 요금제의 전사 한도에 포함됩니다.';
 
   @override
   String get syncCustomSttWarningMessage => '직접 설정한 전사 제공자를 사용 중입니다. 이 녹음을 동기화하면 Omi 서버에서 전사되며 요금제의 전사 한도에 포함됩니다.';

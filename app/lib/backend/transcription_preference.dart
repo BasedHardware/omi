@@ -46,6 +46,7 @@ class _TranscriptionPreference {
       // to see the previous private route, including during a failed write.
       if (!local && previous.provider == SttProvider.onDeviceWhisper) _leavingPhone = previous;
       if (changed && _leavingPhone == null) _sttRevision++;
+      final periodBegun = OwnProviderPeriods._begin(value, OwnProviderPeriods._nowSeconds());
       try {
         if (!await _prefs.saveString('customSttConfig', jsonEncode(value.toJson()))) {
           throw StateError('Transcription preference was not saved');
@@ -60,10 +61,34 @@ class _TranscriptionPreference {
         rethrow;
       } finally {
         _leavingPhone = null;
+        await periodBegun;
+        await OwnProviderPeriods._follow(_prefs, sameAccount: true);
       }
     } finally {
       if (identical(_sttWrites, done.future)) _sttWrites = null;
       done.complete();
     }
+  }
+}
+
+/// Sign-out erases the provider configs with their API keys. Only an account's choice not to send
+/// raw audio stays, so choosing a provider again does not turn it back on.
+extension RawAudioChoice on SharedPreferencesUtil {
+  static const offUidsKey = 'rawAudioToOmiOffUids';
+
+  /// What "Send raw audio to Omi" starts as for a provider with no saved config.
+  bool get sendRawAudioToOmiByDefault => !getStringList(offUidsKey).contains(uid);
+
+  Future<void> _keepRawAudioChoice() async {
+    final configs = [customSttConfig, for (final p in SttProvider.values) getConfigForProvider(p)]
+        .nonNulls
+        .where(OwnProviderPeriods._isOwn);
+    // Nothing about a deleted account stays.
+    final deleted = getStringList(deletedAccountUidsKey).contains(uid);
+    if (uid.isEmpty || configs.isEmpty && !deleted) return;
+    await saveStringList(offUidsKey, [
+      ...getStringList(offUidsKey).where((u) => u != uid),
+      if (!deleted && configs.any((c) => !c.sendRawAudioToOmi)) uid,
+    ]);
   }
 }

@@ -9108,6 +9108,10 @@ class AppLocalizationsRo extends AppLocalizations {
       'Încărcarea automată este oprită deoarece folosești propriul furnizor de transcriere. „Sincronizează” trimite aceste înregistrări către Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Unele înregistrări au fost făcute cu propriul tău furnizor de transcriere. „Sincronizează” trimite aceste înregistrări către Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Încărcarea automată este oprită deoarece „Sincronizare automată” este oprită. „Sincronizează” trimite aceste înregistrări către Omi.';
 
@@ -9299,6 +9303,10 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Sincronizarea folosește transcrierea Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Unele înregistrări au fost făcute cu propriul tău furnizor de transcriere. Sincronizarea acestor înregistrări le transcrie pe serverele Omi și se iau în calcul pentru limita de transcriere a planului tău.';
 
   @override
   String get syncCustomSttWarningMessage =>

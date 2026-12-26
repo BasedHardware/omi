@@ -9077,6 +9077,10 @@ class AppLocalizationsTr extends AppLocalizations {
       'Kendi transkripsiyon sağlayıcınızı kullandığınız için otomatik yükleme kapalı. “Senkronize Et” bu kayıtları Omi\'ye gönderir.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Bazı kayıtlar kendi transkripsiyon sağlayıcınızla yapıldı. “Senkronize Et” bu kayıtları Omi\'ye gönderir.';
+
+  @override
   String get autoUploadOffAutoSync =>
       '“Otomatik eşitleme” kapalı olduğu için otomatik yükleme kapalı. “Senkronize Et” bu kayıtları Omi\'ye gönderir.';
 
@@ -9265,6 +9269,10 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Eşitleme, Omi transkripsiyonunu kullanır';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Bazı kayıtlar kendi transkripsiyon sağlayıcınızla yapıldı. Bu kayıtları eşitlemek onları Omi sunucularında yazıya döker ve planınızın transkripsiyon sınırına sayılır.';
 
   @override
   String get syncCustomSttWarningMessage =>

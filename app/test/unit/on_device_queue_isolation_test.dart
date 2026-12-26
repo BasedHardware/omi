@@ -19,6 +19,7 @@ import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
@@ -372,6 +373,7 @@ void main() {
     SharedPreferencesUtil().userPrimaryLanguage = 'de';
     await runner.run(transcribeNow: true);
     expect(decodes, [1, 1]);
+    OwnProviderHold.approve([wal]);
     expect(await sync.releaseDrainedDeviceAudioForUpload(), 1);
     expect(wal.onDeviceTranscript, isNull);
   });

@@ -139,7 +139,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     _buildOverallStatusCard(syncProvider, syncState, ringFirmware: ringFirmware),
                     AutoUploadOffLine(
                         wals: syncProvider.derivedWals.pendingWork,
-                        off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
+                        off: autoUploadOffShown(
+                            syncing: syncProvider.syncState.isSyncing, rows: syncProvider.derivedWals.pendingWork)),
                     PhoneRecordings(syncProvider),
                     const OnDeviceChargerWaitLine(),
                     if (syncState.hasError && !rowShowsError) ...[
@@ -298,7 +299,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
           child: pill(l.retry, OmiColors.accent, () async {
-            if (await confirmSyncForCustomStt(context) && context.mounted) p.retryNeedsAttentionWals();
+            if (await confirmSyncForCustomStt(context, only: p.retryableAttentionWals) && context.mounted) {
+              p.retryNeedsAttentionWals();
+            }
           }),
         );
       }
@@ -477,7 +480,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           ),
           const SizedBox(width: 8),
           GestureDetector(
-            onTap: () => syncProvider.retrySync(),
+            onTap: () async {
+              if (await confirmSyncForCustomStt(context, only: syncProvider.retryTargets)) {
+                await syncProvider.retrySync();
+              }
+            },
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               decoration: BoxDecoration(
@@ -817,6 +824,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         size: OmiButtonSize.compact,
         onPressed: () async {
           final sync = context.read<SyncProvider>();
+          if (!await confirmSyncForCustomStt(context, only: block.wals)) return;
           for (final wal in block.wals.where(walRetryCanHelpOrRetrying)) {
             await sync.syncWal(wal);
           }
@@ -1020,7 +1028,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     }
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);
-    final off = autoUploadOffShown(syncing: context.read<SyncProvider>().syncState.isSyncing);
+    final off = autoUploadOffShown(syncing: context.read<SyncProvider>().syncState.isSyncing, rows: block ?? [wal]);
     if (state == WalSyncDisplayState.waiting) {
       label = walWaitingLabel(block ?? [wal], context.l10n, off);
     } else if (state == WalSyncDisplayState.retrying && off != null && (block ?? [wal]).any(walWaitsForManualSync)) {
@@ -1047,7 +1055,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       return OmiButton.secondary(
         label: context.l10n.tryAgain,
         size: OmiButtonSize.compact,
-        onPressed: () => context.read<SyncProvider>().syncWal(wal),
+        onPressed: () async {
+          final sync = context.read<SyncProvider>();
+          if (await confirmSyncForCustomStt(context, only: [wal])) await sync.syncWal(wal);
+        },
       );
     }
     // Nothing can move these forward, so the only honest action is removal.

@@ -9066,6 +9066,10 @@ class AppLocalizationsFi extends AppLocalizations {
       'Automaattinen lähetys on pois päältä, koska käytät omaa litterointipalveluasi. ”Synkronoi” lähettää nämä tallenteet Omiin.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Osa tallenteista tehtiin, kun käytit omaa litterointipalveluasi. ”Synkronoi” lähettää nämä tallenteet Omiin.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automaattinen lähetys on pois päältä, koska ”Automaattinen synkronointi” on pois päältä. ”Synkronoi” lähettää nämä tallenteet Omiin.';
 
@@ -9254,6 +9258,10 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Synkronointi käyttää Omin litterointia';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Osa tallenteista tehtiin, kun käytit omaa litterointipalveluasi. Näiden tallenteiden synkronointi litteroi ne Omin palvelimilla, ja ne lasketaan tilauksesi litterointirajaan.';
 
   @override
   String get syncCustomSttWarningMessage =>

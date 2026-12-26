@@ -9085,6 +9085,10 @@ class AppLocalizationsSl extends AppLocalizations {
       'Samodejno nalaganje je izklopljeno, ker uporabljate svojega ponudnika prepisa. »Sinhroniziraj« pošlje te posnetke v Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Nekateri posnetki so nastali z vašim lastnim ponudnikom prepisa. »Sinhroniziraj« pošlje te posnetke v Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Samodejno nalaganje je izklopljeno, ker je možnost »Samodejna sinhronizacija« izklopljena. »Sinhroniziraj« pošlje te posnetke v Omi.';
 
@@ -9276,6 +9280,10 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Sinhronizacija uporablja prepis Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Nekateri posnetki so nastali z vašim lastnim ponudnikom prepisa. Sinhronizacija teh posnetkov jih prepiše na strežnikih Omi in se štejejo v omejitev prepisa vašega paketa.';
 
   @override
   String get syncCustomSttWarningMessage =>

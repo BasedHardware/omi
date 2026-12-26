@@ -9021,6 +9021,10 @@ class AppLocalizationsTh extends AppLocalizations {
       'การอัปโหลดอัตโนมัติปิดอยู่เพราะคุณใช้ผู้ให้บริการถอดเสียงของคุณเอง “ซิงค์” จะส่งการบันทึกเหล่านี้ไปยัง Omi';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'การบันทึกบางรายการทำขึ้นโดยใช้ผู้ให้บริการถอดเสียงของคุณเอง “ซิงค์” จะส่งการบันทึกเหล่านี้ไปยัง Omi';
+
+  @override
   String get autoUploadOffAutoSync =>
       'การอัปโหลดอัตโนมัติปิดอยู่เพราะ “ซิงค์อัตโนมัติ” ปิดอยู่ “ซิงค์” จะส่งการบันทึกเหล่านี้ไปยัง Omi';
 
@@ -9206,6 +9210,10 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'การซิงค์ใช้การถอดเสียงของ Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'การบันทึกบางรายการทำขึ้นโดยใช้ผู้ให้บริการถอดเสียงของคุณเอง การซิงค์การบันทึกเหล่านี้จะถอดเสียงบนเซิร์ฟเวอร์ของ Omi และจะนับรวมในขีดจำกัดการถอดเสียงของแพ็กเกจของคุณ';
 
   @override
   String get syncCustomSttWarningMessage =>

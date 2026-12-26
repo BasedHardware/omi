@@ -8995,6 +8995,10 @@ class AppLocalizationsHe extends AppLocalizations {
       'ההעלאה האוטומטית כבויה כי אתה משתמש בספק תמלול משלך. ״סינכרון״ שולח את ההקלטות האלה אל Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'חלק מההקלטות נעשו עם ספק התמלול שלך. ״סינכרון״ שולח את ההקלטות האלה אל Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'ההעלאה האוטומטית כבויה כי ״סנכרון אוטומטי״ כבוי. ״סינכרון״ שולח את ההקלטות האלה אל Omi.';
 
@@ -9186,6 +9190,10 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'הסנכרון משתמש בתמלול של Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'חלק מההקלטות נעשו עם ספק התמלול שלך. סנכרון ההקלטות האלה יתמלל אותן בשרתי Omi והן ייכללו במגבלת התמלול של התוכנית שלך.';
 
   @override
   String get syncCustomSttWarningMessage =>

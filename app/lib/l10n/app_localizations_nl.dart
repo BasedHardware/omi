@@ -9088,6 +9088,10 @@ class AppLocalizationsNl extends AppLocalizations {
       'Automatisch uploaden staat uit omdat je je eigen transcriptieprovider gebruikt. ‘Synchroniseren’ stuurt deze opnames naar Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Sommige opnames zijn gemaakt met je eigen transcriptieprovider. ‘Synchroniseren’ stuurt deze opnames naar Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automatisch uploaden staat uit omdat ‘Automatisch synchroniseren’ uit staat. ‘Synchroniseren’ stuurt deze opnames naar Omi.';
 
@@ -9276,6 +9280,10 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Synchroniseren gebruikt Omi-transcriptie';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Sommige opnames zijn gemaakt met je eigen transcriptieprovider. Door deze opnames te synchroniseren worden ze op de servers van Omi getranscribeerd en tellen ze mee voor de transcriptielimiet van je abonnement.';
 
   @override
   String get syncCustomSttWarningMessage =>

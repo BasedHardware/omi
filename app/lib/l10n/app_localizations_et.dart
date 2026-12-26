@@ -9061,6 +9061,10 @@ class AppLocalizationsEt extends AppLocalizations {
       'Automaatne üleslaadimine on väljas, sest kasutate oma transkriptsiooniteenust. „Sünkrooni“ saadab need salvestised Omi-sse.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Mõned salvestised tehti teie oma transkriptsiooniteenusega. „Sünkrooni“ saadab need salvestised Omi-sse.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automaatne üleslaadimine on väljas, sest „Automaatne sünkroonimine“ on välja lülitatud. „Sünkrooni“ saadab need salvestised Omi-sse.';
 
@@ -9249,6 +9253,10 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Sünkroonimine kasutab Omi transkriptsiooni';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Mõned salvestised tehti teie oma transkriptsiooniteenusega. Nende salvestiste sünkroonimine transkribeerib need Omi serverites ja need arvestatakse teie paketi transkriptsioonilimiidi sisse.';
 
   @override
   String get syncCustomSttWarningMessage =>

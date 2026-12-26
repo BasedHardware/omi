@@ -5,6 +5,8 @@ import '../support/capture/capture_replay_world.dart';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -60,6 +62,23 @@ void main() {
     expect(stuck.status, WalStatus.miss);
     expect(stuck.retryCount, walMaxAutoRetries);
     expect(sync.testWals, hasLength(8));
+  });
+  test('a recording that waits for a Sync by design is not stuck', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'owner'});
+    await SharedPreferencesUtil.init();
+    final events = <Map<String, Object?>>[];
+    final old = start.millisecondsSinceEpoch ~/ 1000 - 2000;
+    final waiting = wal(old)..ownProviderAt = old;
+    final phoneOnly = wal(old)
+      ..ownProviderAt = old
+      ..onDeviceOnly = true;
+    final sync = LocalWalSyncImpl(Listener(), now: () => start, staleWalTelemetry: events.add)..testWals = [waiting];
+    sync.reportStaleMissingWals(trigger: 'startup');
+    expect(events, isEmpty);
+    sync.testWals = [waiting, phoneOnly, wal(old)..ownProviderAt = 0];
+    sync.reportStaleMissingWals(trigger: 'startup');
+    expect(events.single, containsPair('pending_wal_count', 2));
+    expect(events.single, containsPair('on_device_only_count', 1));
   });
   test('foreground reports after readiness, throttles noise, and repeats while stuck', () async {
     var now = start;

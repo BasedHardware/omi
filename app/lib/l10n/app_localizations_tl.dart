@@ -9148,6 +9148,10 @@ class AppLocalizationsTl extends AppLocalizations {
       'Naka-off ang awtomatikong pag-upload dahil gumagamit ka ng sarili mong transcription provider. Ipinapadala ng “I-sync” ang mga recording na ito sa Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Ginawa ang ilang recording gamit ang sarili mong transcription provider. Ipinapadala ng “I-sync” ang mga recording na ito sa Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Naka-off ang awtomatikong pag-upload dahil naka-off ang “Awtomatikong pag-sync”. Ipinapadala ng “I-sync” ang mga recording na ito sa Omi.';
 
@@ -9337,6 +9341,10 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Gumagamit ang pag-sync ng transcription ng Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Ginawa ang ilang recording gamit ang sarili mong transcription provider. Kapag in-sync ang mga recording na ito, ita-transcribe ang mga ito sa mga server ng Omi at mabibilang sa limitasyon ng transcription ng iyong plan.';
 
   @override
   String get syncCustomSttWarningMessage =>

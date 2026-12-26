@@ -9054,6 +9054,10 @@ class AppLocalizationsSk extends AppLocalizations {
       'Automatické nahrávanie je vypnuté, pretože používate vlastného poskytovateľa prepisu. „Synchronizovať“ odošle tieto nahrávky do Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Niektoré nahrávky vznikli s vaším vlastným poskytovateľom prepisu. „Synchronizovať“ odošle tieto nahrávky do Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automatické nahrávanie je vypnuté, pretože je vypnutá možnosť „Automatická synchronizácia“. „Synchronizovať“ odošle tieto nahrávky do Omi.';
 
@@ -9245,6 +9249,10 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Synchronizácia používa prepis Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Niektoré nahrávky vznikli s vaším vlastným poskytovateľom prepisu. Synchronizácia týchto nahrávok ich prepíše na serveroch Omi a započítajú sa do limitu prepisu vášho plánu.';
 
   @override
   String get syncCustomSttWarningMessage =>

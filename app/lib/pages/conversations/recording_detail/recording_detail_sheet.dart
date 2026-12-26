@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/utils/sync_confirmation.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/services/app_review_service.dart';
@@ -331,6 +332,7 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> with Widge
   }
 
   Future<void> _handleTranscribe(LocalRecordingsProvider provider, LocalRecording rec) async {
+    if (!await confirmTranscribeForCustomStt(context, [rec])) return;
     final outcome = await provider.upload(rec);
     if (!mounted) return;
     switch (outcome) {

@@ -229,7 +229,10 @@ class WalListItem extends StatelessWidget {
       return OmiButton.secondary(
         label: context.l10n.tryAgain,
         size: OmiButtonSize.compact,
-        onPressed: () => _members.length == 1 ? syncProvider.syncWal(wal) : syncProvider.retryRecordingFiles(_members),
+        onPressed: () async {
+          if (!await confirmSyncForCustomStt(context, only: _members)) return;
+          await (_members.length == 1 ? syncProvider.syncWal(wal) : syncProvider.retryRecordingFiles(_members));
+        },
       );
     }
     // No upload can resolve these, so offer removal rather than a chevron that
@@ -254,8 +257,8 @@ class WalListItem extends StatelessWidget {
         final failed = syncProvider.failedWal;
         final hasError = failed != null && _members.any((w) => w.id == failed.id && w.storage == failed.storage);
         final displayState = wal.syncDisplayState;
-        final (statusColor, statusLabel) =
-            _rowStatus(context, hasError, autoUploadOffShown(syncing: syncProvider.syncState.isSyncing));
+        final (statusColor, statusLabel) = _rowStatus(
+            context, hasError, autoUploadOffShown(syncing: syncProvider.syncState.isSyncing, rows: _members));
         final start = recordingStart;
         final time = start == null ? null : OmiDateFormat.of(context).time(start);
         final duration = OmiDuration.compact(recording?.seconds ?? wal.seconds, context.l10n);
@@ -609,18 +612,12 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   void _handleSyncWals(BuildContext context, SyncProvider syncProvider) async {
-    // Custom STT users: offline files are transcribed on Omi and count toward
-    // the limit. Confirm before proceeding.
-    if (!await confirmSyncForCustomStt(context)) return;
-    if (!context.mounted) return;
-
     final sdCardWals = syncProvider.missingWals.where((wal) => wal.storage == WalStorage.sdcard).toList();
-
-    if (sdCardWals.isNotEmpty) {
-      _showSdCardWarningDialog(context, syncProvider, sdCardWals.length);
-    } else {
-      syncProvider.syncWalsAfterConfirmation();
-    }
+    if (sdCardWals.isNotEmpty && !await _confirmSdCard(context, sdCardWals.length)) return;
+    if (!context.mounted) return;
+    // Custom STT users: offline files are transcribed on Omi and count toward the limit. Asked
+    // last: a yes is saved with the recordings, so nothing may cancel the Sync after it.
+    if (await confirmSyncForCustomStt(context)) syncProvider.syncWalsAfterConfirmation();
   }
 
   String _formatErrorMessage(BuildContext context, String errorMessage) {
@@ -638,15 +635,12 @@ class _SyncPageState extends State<SyncPage> {
     return errorMessage;
   }
 
-  void _showSdCardWarningDialog(BuildContext context, SyncProvider syncProvider, int sdCardCount) async {
-    final process = await showOmiConfirm(
-      context,
-      title: context.l10n.sdCardProcessing,
-      message: context.l10n.sdCardProcessingMessage(sdCardCount),
-      confirmLabel: context.l10n.process,
-    );
-    if (process) syncProvider.syncWalsAfterConfirmation();
-  }
+  Future<bool> _confirmSdCard(BuildContext context, int sdCardCount) => showOmiConfirm(
+        context,
+        title: context.l10n.sdCardProcessing,
+        message: context.l10n.sdCardProcessingMessage(sdCardCount),
+        confirmLabel: context.l10n.process,
+      );
 
   Widget _buildProcessCard(SyncProvider syncProvider) {
     final l = context.l10n;
@@ -829,7 +823,9 @@ class _SyncPageState extends State<SyncPage> {
   Widget _buildSyncErrorCard(SyncProvider syncProvider) {
     return SyncErrorCard(
       message: _formatErrorMessage(context, syncProvider.syncError!),
-      onRetry: () => syncProvider.retrySync(),
+      onRetry: () async {
+        if (await confirmSyncForCustomStt(context, only: syncProvider.retryTargets)) await syncProvider.retrySync();
+      },
     );
   }
 
@@ -988,7 +984,8 @@ class _SyncPageState extends State<SyncPage> {
                       _buildProcessCard(syncProvider),
                       AutoUploadOffLine(
                           wals: views.pendingMembers,
-                          off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
+                          off: autoUploadOffShown(
+                              syncing: syncProvider.syncState.isSyncing, rows: views.pendingMembers)),
                       PhoneRecordings(syncProvider),
                       const OnDeviceChargerWaitLine(),
                       const SizedBox(height: 16),

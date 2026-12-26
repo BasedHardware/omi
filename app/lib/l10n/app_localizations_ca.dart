@@ -9116,6 +9116,10 @@ class AppLocalizationsCa extends AppLocalizations {
       'La pujada automàtica està desactivada perquè utilitzes el teu propi proveïdor de transcripció. «Sincronitzar» envia aquests enregistraments a Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Alguns enregistraments es van fer amb el teu propi proveïdor de transcripció. «Sincronitzar» envia aquests enregistraments a Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'La pujada automàtica està desactivada perquè «Sincronització automàtica» està desactivada. «Sincronitzar» envia aquests enregistraments a Omi.';
 
@@ -9305,6 +9309,10 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'La sincronització utilitza la transcripció d\'Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Alguns enregistraments es van fer amb el teu propi proveïdor de transcripció. Sincronitzar aquests enregistraments els transcriu als servidors d\'Omi i compten per al límit de transcripció del teu pla.';
 
   @override
   String get syncCustomSttWarningMessage =>

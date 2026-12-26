@@ -9055,6 +9055,10 @@ class AppLocalizationsDa extends AppLocalizations {
       'Automatisk upload er slået fra, fordi du bruger din egen transskriptionsudbyder. “Synkroniser” sender disse optagelser til Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Nogle optagelser blev lavet med din egen transskriptionsudbyder. “Synkroniser” sender disse optagelser til Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automatisk upload er slået fra, fordi “Automatisk synkronisering” er slået fra. “Synkroniser” sender disse optagelser til Omi.';
 
@@ -9243,6 +9247,10 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Synkronisering bruger Omi-transskription';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Nogle optagelser blev lavet med din egen transskriptionsudbyder. Synkronisering af disse optagelser transskriberer dem på Omis servere i stedet, og de tæller med i din plans transskriptionsgrænse.';
 
   @override
   String get syncCustomSttWarningMessage =>

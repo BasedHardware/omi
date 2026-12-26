@@ -4336,6 +4336,33 @@ void main() {
     expect((events.single['counts'] as Map)['pressureCap'], 3);
   });
 
+  test('audio that waits for a Sync because of its own provider leaves the 720 threshold free', () async {
+    await SharedPreferencesUtil().saveString(OwnProviderPeriods.key, '[[0,${now - 3600}]]');
+    await SharedPreferencesUtil.init();
+    addTearDown(() async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+    });
+    await json('wals.json', {
+      'wals': [
+        // Half with a mark, half from before marks existed, matched by time.
+        for (var i = 0; i < 800; i++)
+          {...row('own$i.bin'), 'status': 'miss', 'timer_start': now - 86400 - i, if (i.isEven) 'own_provider_at': 1},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    await audio(name(now - 7200));
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    final adopted = {for (final w in sync.testWals.where((w) => w.recoveredOrphan)) w.timerStart: w.ownProviderAt};
+    expect(adopted, {for (var i = 0; i < 5; i++) now - i: 0, now - 7200: now - 7200},
+        reason: 'five recorded with Omi, one with the own provider');
+    expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
+  });
+
   test('daily cap survives a fresh ledger instance', () async {
     for (var i = 0; i < 450; i++) {
       await audio(name(now - i));

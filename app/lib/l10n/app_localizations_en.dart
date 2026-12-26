@@ -9059,6 +9059,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Automatic upload is off because you use your own transcription provider. Sync sends these recordings to Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Some recordings were made with your own transcription provider. Sync sends these recordings to Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automatic upload is off because Auto-Sync is turned off. Sync sends these recordings to Omi.';
 
@@ -9246,6 +9250,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Sync uses Omi transcription';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Some recordings were made with your own transcription provider. Syncing these recordings transcribes them on Omi\'s servers instead, and they count toward your plan\'s transcription limit.';
 
   @override
   String get syncCustomSttWarningMessage =>

@@ -9073,6 +9073,10 @@ class AppLocalizationsLt extends AppLocalizations {
       'Automatinis įkėlimas išjungtas, nes naudojate savo transkripcijos paslaugą. „Sinchronizuoti“ išsiunčia šiuos įrašus į Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Kai kurie įrašai padaryti naudojant jūsų transkripcijos paslaugą. „Sinchronizuoti“ išsiunčia šiuos įrašus į Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automatinis įkėlimas išjungtas, nes „Automatinis sinchronizavimas“ išjungtas. „Sinchronizuoti“ išsiunčia šiuos įrašus į Omi.';
 
@@ -9266,6 +9270,10 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Sinchronizavimas naudoja Omi transkripciją';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Kai kurie įrašai padaryti naudojant jūsų transkripcijos paslaugą. Sinchronizuojant šiuos įrašus jie transkribuojami Omi serveriuose ir įskaičiuojami į jūsų plano transkripcijos limitą.';
 
   @override
   String get syncCustomSttWarningMessage =>

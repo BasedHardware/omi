@@ -14,6 +14,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -283,7 +284,8 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
     if (sync == null || _uploading) return;
     setState(() => _uploading = true);
     try {
-      if (!await confirmSyncForCustomStt(context) || !mounted) return;
+      final kept = sync.allWals.where(isPhoneKeptWaiting).toList();
+      if (!await confirmSyncForCustomStt(context, only: kept) || !mounted) return;
       final moved = await sync.uploadPhoneKeptAudio();
       if (mounted && moved > 0) OmiFeedback.confirm(context, context.l10n.phoneKeptUploadStarted);
     } catch (_) {

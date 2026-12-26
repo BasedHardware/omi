@@ -20,6 +20,7 @@ import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'dart:async';
 
 import 'package:omi/services/capture/uplink_silence_timer.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'dart:convert';
@@ -1293,7 +1294,9 @@ class CaptureController extends ChangeNotifier
   /// at a time with a repaint after each, so the indicator tracks progress
   /// even when nothing else in the session is notifying.
   Future<void> retryFailedSessionWalUploads() async {
-    final failed = unsyncedSessionWals.where((w) => isRetryableSyncState(w.syncDisplayState)).toList();
+    final failed = unsyncedSessionWals
+        .where((w) => isRetryableSyncState(w.syncDisplayState) && !OwnProviderHold.holds(w))
+        .toList();
     if (failed.isEmpty) return;
     final phoneSync = _wal.getSyncs().phone;
     for (final wal in failed) {
