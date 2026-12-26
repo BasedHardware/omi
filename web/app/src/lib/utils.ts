@@ -134,12 +134,3 @@ export function urlWithUidParam(rawUrl: string, uid: string): string {
     .filter((pair) => pair !== '' && pair.split('=', 1)[0] !== 'uid');
   return `${head.slice(0, queryIndex)}?${[...kept, uidParam].join('&')}${fragment}`;
 }
-
-/** Whether an app's own link is a full http(s) address, the only kind we open for a person. */
-export function isWebUrl(url: string): boolean {
-  try {
-    return ['http:', 'https:'].includes(new URL(url).protocol);
-  } catch {
-    return false;
-  }
-}

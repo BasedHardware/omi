@@ -3,7 +3,6 @@ import logging
 import os
 import secrets
 from typing import Optional
-from urllib.parse import urlsplit
 from fastapi import APIRouter, Cookie, Request, HTTPException, Form
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
@@ -16,6 +15,7 @@ from utils.executors import critical_executor, db_executor, run_blocking
 from utils.other.endpoints import enforce_account_deletion_http_access
 from utils.http_client import safe_request_target, get_auth_client, get_pinned_delivery_client, UnsafeWebhookURLError
 from utils.plugin_transport import plugin_transport, replace_query_params
+from utils.request_validation import is_web_url
 from database.redis_db import enable_app
 from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
 from models.app import App as AppModel, ActionType
@@ -53,15 +53,6 @@ templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 OAUTH_CSRF_COOKIE_NAME = 'omi_oauth_csrf'
 
 
-def _has_web_home(app: AppModel) -> bool:
-    """The consent page opens the app's home address, so it must be an http(s) address with a host."""
-    try:
-        home = urlsplit(app.external_integration.app_home_url or '')
-        return home.scheme in ('http', 'https') and bool(home.hostname)
-    except ValueError:
-        return False
-
-
 @router.get("/v1/oauth/authorize", response_class=HTMLResponse)
 def oauth_authorize(
     request: Request,
@@ -76,7 +67,7 @@ def oauth_authorize(
     if not app.external_integration:
         raise HTTPException(status_code=400, detail="App does not support external integration")
 
-    if not _has_web_home(app):
+    if not is_web_url(app.external_integration.app_home_url):
         raise HTTPException(status_code=400, detail="App home URL not configured for this app.")
 
     # Prepare permission strings
@@ -206,7 +197,7 @@ async def oauth_token(
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
-    if not app.external_integration or not _has_web_home(app):
+    if not app.external_integration or not is_web_url(app.external_integration.app_home_url):
         raise HTTPException(status_code=400, detail="App not configured for OAuth or app home URL not set")
 
     try:
