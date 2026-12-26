@@ -4491,18 +4491,10 @@ def delete_imported_limitless_conversations(
         delete_conversation(uid, cid)
 
     if batch_delete_refs:
-        review_journal_erasure.release_conversations(uid, batch_delete_ids, client=client)
-        batch = client.batch()
-        pending = 0
-        for ref in batch_delete_refs:
-            batch.delete(ref)
-            pending += 1
-            if pending >= bounded_batch_size:
-                batch.commit()
-                batch = client.batch()
-                pending = 0
-        if pending > 0:
-            batch.commit()
+        for start in range(0, len(batch_delete_refs), bounded_batch_size):
+            batch = batch_delete_refs[start : start + bounded_batch_size]
+            review_journal_erasure.delete_with_entries(uid, batch, client=client)
+        # An edit can have been saved in between.
         review_journal_erasure.release_conversations(uid, batch_delete_ids, client=client)
 
     deleted_ids = [*full_delete_ids, *batch_delete_ids]

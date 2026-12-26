@@ -74,13 +74,27 @@ from tests.support import firestore_outside_query_drivers as outside
 _JOURNAL = 'database.review_journal_erasure.'
 _JOURNAL_DRIVERS = (_JOURNAL + 'release_conversation', _JOURNAL + 'release_conversations')
 _JOURNAL_HELPERS = (
-    CoveredByEntry(_JOURNAL + '_named', _JOURNAL_DRIVERS, 'the query of both callers runs here'),
+    CoveredByEntry(_JOURNAL + '_named', _JOURNAL_DRIVERS, 'the query of every caller runs here'),
     CoveredByEntry(
         _JOURNAL + '_delete_named',
         _JOURNAL_DRIVERS,
         'only calls _named, which records the query',
         expect_observed=False,
-        body_digest='2449368b5c80c09133685a27922b8460c45998565e1773d2a23c0d7b9f3e0e8d',
+        body_digest='2b6d460eac42399926bcf95f8e5308ad10566eecc4fba56377042d4261172fd2',
+    ),
+    CoveredByEntry(
+        _JOURNAL + 'delete_with_entries',
+        _JOURNAL_DRIVERS,
+        'the query of _named, inside the commit that deletes',
+        expect_observed=False,
+        body_digest='a3e119fa5fe3ff6a88da6ad839aec9116f72f4725d3f8a7034ca58b04b2c3099',
+    ),
+    CoveredByEntry(
+        _JOURNAL + 'has_entries',
+        _JOURNAL_DRIVERS,
+        'only calls _named, which records the query',
+        expect_observed=False,
+        body_digest='0689c42a3d18f49ba7e684720fa1e3edae56266b2580a4ebdc9620e512634c02',
     ),
 )
 

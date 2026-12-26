@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from google.api_core.exceptions import ServiceUnavailable
 from google.cloud import firestore
 import pytest
 
@@ -100,6 +101,11 @@ def _words(owner):
 
 def _entries(owner):
     return [row.to_dict() for row in _user(owner).collection('review_changes').stream()]
+
+
+def _entry_id(owner):
+    (snapshot,) = _user(owner).collection('review_changes').stream()
+    return snapshot.id
 
 
 def _fail_once(monkeypatch, *, call):
@@ -225,7 +231,8 @@ def test_a_failed_removal_at_a_joined_recording_stops_the_delete(owner, route, m
     assert _entries(owner) == []
 
 
-def test_an_interrupted_merge_clean_up_moves_the_entries_when_it_resumes(owner, monkeypatch):
+def _clean_up(owner, monkeypatch):
+    """A merge of both conversations, edited before, that still has to remove its sources."""
     _edit(owner, 'gone')
     _retitle(owner, 'gone')
     _learn(owner, 'gone')
@@ -246,10 +253,60 @@ def test_an_interrupted_merge_clean_up_moves_the_entries_when_it_resumes(owner, 
         'lease_epoch': 1,
         'conversation_ids': ['gone', 'kept'],
     }
-    _fail_once(monkeypatch, call=1)
-    with pytest.raises(RuntimeError, match='store unavailable'):
-        merge_conversations_job.resume_source_cleanup(job)
-    assert merge_conversations_job.resume_source_cleanup(job)
+    return lambda: merge_conversations_job.resume_source_cleanup(job)
+
+
+def _interrupted(monkeypatch, resume):
+    """The first source is gone, and its entries were not moved."""
+    with monkeypatch.context() as lost:
+        _fail_once(lost, call=1)
+        with pytest.raises(RuntimeError, match='store unavailable'):
+            resume()
+    return resume
+
+
+@pytest.mark.parametrize('held', [False, True])
+def test_deleting_the_merged_conversation_takes_the_entries_an_interrupted_clean_up_left(
+    owner, route, monkeypatch, held
+):
+    resume = _interrupted(monkeypatch, _clean_up(owner, monkeypatch))
+    assert not _user(owner).collection('conversations').document('gone').get().exists
+    assert _delete(route, 'merged').status_code == 204
+    left = _entries(owner)
+    assert any('gone' in row['conversation_ids'] for row in left)
+    if held:
+        _hold(owner)
+    assert resume()
+    if held:
+        assert set(_drain_erasures(monkeypatch, route, passes=2)) == {'held'}
+        assert _entries(owner) == left
+        _hold(owner, active=False)
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    (entry,) = _entries(owner)
+    assert not entry.get('conversation_ids') and 'Invented' not in str(review_store.require_doc(owner.uid, entry))
+    assert _words(owner) == ['Zorblat']
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_a_resumed_clean_up_leaves_no_entry_at_a_source_that_is_a_redirect(owner, route, monkeypatch, deleted):
+    resume = _clean_up(owner, monkeypatch)
+    _user(owner).collection('conversations').document('gone').update({'sync_batch_session_id': 'session'})
+    _interrupted(monkeypatch, resume)
+    assert _user(owner).collection('conversations').document('gone').get().to_dict()['sync_merged_into'] == 'merged'
+    if deleted:
+        assert _delete(route, 'merged').status_code == 204
+        assert resume()
+        _drain_erasures(monkeypatch, route)
+        (entry,) = _entries(owner)
+        assert not entry.get('conversation_ids') and 'Invented' not in str(review_store.require_doc(owner.uid, entry))
+        return
+    assert resume()
+    assert {tuple(row['conversation_ids']) for row in _entries(owner)} == {('merged',)}
+
+
+def test_an_interrupted_merge_clean_up_moves_the_entries_when_it_resumes(owner, monkeypatch):
+    resume = _clean_up(owner, monkeypatch)
+    assert _interrupted(monkeypatch, resume)()
     assert {tuple(row['conversation_ids']) for row in _entries(owner)} == {('merged',)}
 
     conversations.delete_conversation(owner.uid, 'merged')
@@ -267,6 +324,87 @@ def test_deleting_a_limitless_import_takes_the_entries(owner, edit):
     conversations.delete_imported_limitless_conversations(owner.uid, firestore_client=owner.client)
     assert sorted(tuple(row['conversation_ids']) for row in _entries(owner)) == [(), ('kept',)]
     assert 'Invented line of gone' not in str([review_store.require_doc(owner.uid, row) for row in _entries(owner)])
+
+
+def test_an_import_that_is_deleted_in_part_keeps_the_undo_and_the_quotes_of_the_rest(owner, monkeypatch):
+    rows = _user(owner).collection('conversations')
+    for cid in ('gone', 'kept'):
+        rows.document(cid).update({'imported': True, 'source': 'limitless'})
+        _retitle(owner, cid)
+    _learn(owner, 'kept')
+    commit = firestore.Transaction._commit
+
+    def unavailable(self):
+        if any(write.delete.endswith('/conversations/kept') for write in self._write_pbs):
+            raise ServiceUnavailable('store unavailable')
+        return commit(self)
+
+    def delete():
+        return conversations.delete_imported_limitless_conversations(
+            owner.uid, firestore_client=owner.client, batch_size=1
+        )['deleted_ids']
+
+    with monkeypatch.context() as lost:
+        lost.setattr(firestore.Transaction, '_commit', unavailable)
+        with pytest.raises(ServiceUnavailable):
+            delete()
+    assert not rows.document('gone').get().exists and rows.document('kept').get().exists
+    assert _journal(owner)[1] > {'title-kept'} and 'title-gone' not in _journal(owner)[1]
+    assert 'Invented line of kept' in str([review_store.require_doc(owner.uid, row) for row in _entries(owner)])
+    review_changes.set_undone(owner.uid, 'title-kept', True)
+
+    assert delete() == ['kept']
+    (entry,) = _entries(owner)
+    assert 'Invented' not in str(review_store.require_doc(owner.uid, entry))
+
+
+def _many(owner, cid, count):
+    for start in range(0, count, 400):
+        batch = owner.client.batch()
+        for i in range(start, min(start + 400, count)):
+            ref = _user(owner).collection('review_changes').document(f'{cid}-{i}')
+            batch.set(ref, {'conversation_ids': [cid]})
+        batch.commit()
+
+
+@pytest.mark.parametrize('counts', [{'gone': 230, 'kept': 230}, {'gone': 460}])
+def test_more_entries_than_one_commit_takes_go_with_an_import(owner, counts):
+    for cid, count in counts.items():
+        _user(owner).collection('conversations').document(cid).update({'imported': True, 'source': 'limitless'})
+        _many(owner, cid, count)
+    result = conversations.delete_imported_limitless_conversations(owner.uid, firestore_client=owner.client)
+    assert set(result['deleted_ids']) == set(counts) and _entries(owner) == []
+    left = {row.id for row in _user(owner).collection('conversations').stream()}
+    assert left == {'gone', 'kept'} - set(counts)
+
+
+def test_more_entries_than_one_batch_go_with_a_conversation(owner, route):
+    _many(owner, 'gone', 405)
+    assert _delete(route).status_code == 204
+    assert _entries(owner) == []
+
+
+def test_a_correction_that_names_an_entry_of_another_conversation_leaves_it(owner, route):
+    for cid in ('gone', 'kept'):
+        _edit(owner, cid)
+    _without_ids(owner)
+    corrections = _user(owner).collection('transcript_corrections')
+    both = [review_store.require_doc(owner.uid, corrections.document(c).get().to_dict()) for c in ('gone', 'kept')]
+    mixed = {**both[0], 'source': [{}, *both[0]['source'], *both[1]['source']]}  # The first names no entry at all.
+    corrections.document('gone').set(review_store.encode_doc(owner.uid, mixed))
+    assert _delete(route).status_code == 204
+    lines = _journal(owner)[0]
+    assert set(lines) == {'kept'}
+    review_changes.set_undone(owner.uid, lines['kept'], True)
+    assert _line(owner, 'kept') == 'Invented line of kept'
+
+
+@pytest.mark.parametrize('field', ['quoted_conversation_ids', 'overlay_merged_from'])
+def test_an_entry_with_a_damaged_field_does_not_stop_the_deletion(owner, route, field):
+    _retitle(owner, 'gone')
+    _user(owner).collection('review_changes').document(_entry_id(owner)).update({field: 5})
+    assert _delete(route).status_code == 204
+    assert _entries(owner) == []
 
 
 def test_an_entry_that_quotes_the_conversation_loses_the_quote_and_keeps_its_undo(owner, route, monkeypatch):

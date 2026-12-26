@@ -4,7 +4,7 @@ from unittest.mock import Mock, call
 import pytest
 from utils.conversations import merge_conversations_job as coordinator
 from utils.conversations import merge_conversations as merge
-from database import conversation_tombstones, conversations
+from database import conversation_tombstones, conversations, review_journal_erasure
 from database.legal_holds import LegalHoldActive
 from utils import notification_dispatch
 
@@ -23,6 +23,15 @@ def deleted_by_owner(monkeypatch):
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda _owner, cid: cid in marks)
     monkeypatch.setattr(conversation_tombstones, 'marked_by_merge', lambda *_: False)
     return marks
+
+
+@pytest.fixture(autouse=True)
+def left_edits(monkeypatch):
+    """Sources whose entries an interrupted clean-up left. These tests have no store for them."""
+    left = set()
+    monkeypatch.setattr(review_journal_erasure, 'has_entries', lambda _owner, cid, *, client: cid in left)
+    monkeypatch.setattr(review_journal_erasure, 'release_conversation', Mock())
+    return left
 
 
 @pytest.mark.parametrize('failed_source', ['a', 'b'])
@@ -201,7 +210,9 @@ def test_a_failed_delete_keeps_the_sources_claimed_for_the_next_try(rolled_back,
 
 
 @pytest.mark.parametrize('case', ['no mark', 'removed by another merge', 'sources of another merge'])
-def test_a_rolled_back_merge_hands_its_sources_back_otherwise(monkeypatch, rolled_back, deleted_by_owner, case):
+def test_a_rolled_back_merge_hands_its_sources_back_otherwise(
+    monkeypatch, rolled_back, deleted_by_owner, left_edits, case
+):
     rows, order, reconcile = rolled_back
     if case != 'no mark':
         deleted_by_owner.add('target')
@@ -209,6 +220,7 @@ def test_a_rolled_back_merge_hands_its_sources_back_otherwise(monkeypatch, rolle
         monkeypatch.setattr(conversation_tombstones, 'marked_by_merge', lambda _owner, cid: cid == 'target')
     if case == 'sources of another merge':
         rows.update(a={'id': 'a', 'merge_job_id': 'new-job'}, b=None)
+        left_edits.add('b')  # That merge has not moved them yet.
     assert reconcile() == 'rolled_back'
     order.accept.assert_not_called()
     order.release.assert_called_once()

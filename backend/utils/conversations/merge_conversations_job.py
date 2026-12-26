@@ -182,7 +182,7 @@ def _delete_sources_with_their_card(job: dict, *, sealed: bool = False) -> bool:
 
     Before the seal the rollback removes the card without a mark, so a mark is always the owner's.
     """
-    from database import conversations
+    from database import conversations, review_journal_erasure
 
     owner, target = job['uid'], job['merge_target_id']
     if not _owner_deleted(owner, target):
@@ -193,6 +193,10 @@ def _delete_sources_with_their_card(job: dict, *, sealed: bool = False) -> bool:
         # Raw: the erasure of a source that an earlier try deleted can already have taken its transcript.
         source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
+            # The lost worker may have stopped right after the row went, before its edits moved to the merged card.
+            # Before the seal another merge took it, and the edits are that merge's.
+            if sealed and review_journal_erasure.has_entries(owner, cid, client=conversations.db):
+                _accept_owner_delete(owner, cid)
             continue
         bound = source.get('merge_job_id') == job['job_id']
         if sealed and not (bound and source.get('transcript_corrections_moved_to') == target):
@@ -249,7 +253,8 @@ def resume_source_cleanup(job: dict) -> bool:
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')
         if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:
-            # The prior delivery already replaced this Go-bound source with its redirect.
+            # The prior delivery already replaced this Go-bound source with its redirect. It may have stopped right after.
+            review_journal_erasure.release_conversation(owner, cid, merged_into=target, client=conversations.db)
             continue
         if enforces_audio(job):
             claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
