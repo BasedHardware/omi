@@ -1683,9 +1683,11 @@ class Wal implements CustodyIndexRow {
 
   /// `_clke<run>` sits directly before the timestamp: older backends read only
   /// `_fs<n>` and the trailing part, so they ignore it.
-  getFileNameByTimeStarts(int timestarts, {String? clockRun}) {
+  getFileNameByTimeStarts(int timestarts, {String? clockRun, String? captureDeviceKey}) {
+    final token =
+        captureDeviceKey == null ? device.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toLowerCase() : 'pk$captureDeviceKey';
     final clock = clockRun == null ? '' : '_clke$clockRun';
-    return "audio_${device.replaceAll(RegExp(r'[^a-zA-Z0-9]'), "").toLowerCase()}_${codec}_${sampleRate}_${channel}_fs$frameSize${clock}_$timestarts.bin";
+    return "audio_${token}_${codec}_${sampleRate}_${channel}_fs$frameSize${clock}_$timestarts.bin";
   }
 
   /// A fresh run name for audio whose recording time the app had to estimate.

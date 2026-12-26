@@ -938,6 +938,9 @@ void main() {
       expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 80);
       expect(ring.readSeq, 58);
       expect(calls, [false]); // Cached true; never calls mark_paired: true.
+      expect(local.added.map((wal) => wal.filePath),
+          everyElement(startsWith('audio_pk43fe477e553d3cb4a8fa46c47067ed99_')));
+      expect(local.added.map((wal) => wal.device), everyElement(ring.device.id));
 
       // Reconnect in the same session hits in-memory cache without spamming server.
       ring.writeSeq = 62;
@@ -1309,6 +1312,7 @@ void main() {
       await sync.syncAll();
 
       expect(calls, 0);
+      expect(local.added.map((wal) => wal.filePath), everyElement(isNot(startsWith('audio_pk'))));
       expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 60);
       expect(ring.readSeq, 6);
     });
