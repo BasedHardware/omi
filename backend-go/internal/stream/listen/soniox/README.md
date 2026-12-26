@@ -62,3 +62,11 @@ control checks the actual pre/post bump and pending set. Production
 Firestore and Redis costs are zero. A future serving path still needs
 live owner, spend, privacy and custody authority, clock reconciliation,
 provider recovery, finalization and a production segment writer.
+
+`TestSonioxReceiveBoundariesMatchPython` compares each response's callback
+batches and checkpoint with the real Python receive loop. The stub transport
+includes a truncated message mid-word, non-object tokens, invalid progress
+clocks and Python whitespace boundaries. `TestLiveHandlerFinalDrain` checks
+that the mock WebSocket still delivers and stores words after malformed JSON.
+To record again, run
+`../backend/.venv/bin/python cmd/listend/testdata/provider.py` from `backend-go`.
