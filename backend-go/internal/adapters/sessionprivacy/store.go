@@ -3,8 +3,10 @@ package sessionprivacy
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -45,6 +47,31 @@ type Store struct {
 // New constructs a privacy store using the supplied pool.
 func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
 
+// Check the Ready and PurgeReady dependencies in the catalogs. Even LIMIT 0
+// would take read locks on the application tables before the advisory lock.
+const privacyCurrent = `SELECT
+    obj_description(to_regprocedure('session_publication_targets(timestamptz,integer)'), 'pg_proc')
+        IS NOT DISTINCT FROM $1
+    AND to_regclass('session_privacy_refresh') IS NOT NULL
+    AND NOT EXISTS (
+        SELECT FROM (VALUES
+            ('session_owner_privacy','purge_staging'),
+            ('session_chunks','staging_purge_at'),
+            ('session_chunks','staging_purge_if_refused_at'),
+            ('session_privacy_purges','wait_reason'),
+            ('session_chunks','staging_wait_reason'),
+            ('session_chunks','staging_wait_since'),
+            ('session_external_parts','wait_reason'),
+            ('session_external_parts','retry_at'),
+            ('session_owner_privacy','withheld_text'),
+            ('session_owner_privacy','withheld_since'),
+            ('session_owner_privacy','withheld_retry_at'),
+            ('session_owner_privacy','withheld_wait_reason')
+        ) AS required(tbl,col)
+        WHERE NOT EXISTS (SELECT FROM pg_attribute
+            WHERE attrelid=to_regclass(tbl) AND attname=col AND NOT attisdropped)
+    )`
+
 // Migrate installs the session privacy schema.
 func (s Store) Migrate(ctx context.Context) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -52,10 +79,24 @@ func (s Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '500ms'; SET LOCAL statement_timeout = '120s'"); err != nil {
 			return err
 		}
+		sql := schema + refreshSchema + purgeSchema + refusedStagingSchema + publicationSchema + publicationParkedSchema + purgeWaitSchema
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(sql)))
+		var current bool
+		if err := tx.QueryRow(ctx, privacyCurrent, hash).Scan(&current); err != nil || current {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+purgeWaitSchema)
+		// Another migrator may have finished while we waited.
+		if err := tx.QueryRow(ctx, privacyCurrent, hash).Scan(&current); err != nil || current {
+			return err
+		}
+		if _, err := tx.Exec(ctx, sql); err != nil {
+			return err
+		}
+		// COMMENT requires a literal. The hash contains only hexadecimal digits.
+		_, err := tx.Exec(ctx, "COMMENT ON FUNCTION session_publication_targets(timestamptz,integer) IS '"+hash+"'")
 		return err
 	})
 }

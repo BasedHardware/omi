@@ -24,7 +24,9 @@ func TestPrivacyMigrationYieldsToSessionWriter(t *testing.T) {
 	if err = migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('test');
+	// Force a real replay so the migration needs to replace the trigger.
+	if _, err = pool.Exec(ctx, `COMMENT ON FUNCTION session_publication_targets(timestamptz,integer) IS NULL;
+		INSERT INTO queue_tenants(uid) VALUES ('test');
 		INSERT INTO sessions(uid, session_id, capture_start_s, capture_end_s) VALUES ('test','first',1,2)`); err != nil {
 		t.Fatal(err)
 	}
