@@ -45,6 +45,7 @@ func sourceFields() []string {
 		"v3_claims_transferred_to", "sync_merged_into", "sync_merged_from", "is_locked", "claims", "deleted_spans",
 		"pre_pairing_quarantined", "home_hidden_reason", "capture_time_trust", "v3_derived", "manual_end",
 		"client_device_id", "device_key", "capture_device_key", "started_at", "finished_at",
+		"arrival_at",
 	}
 }
 

@@ -32,6 +32,7 @@ from utils.conversations.pre_pairing_quarantine import (
     QUARANTINE_FIELD,
     QUARANTINE_HOLD_FIELD,
     QUARANTINE_REASON,
+    PairingDates,
     is_pre_pairing_quarantined,
     should_quarantine_derived,
     stamp_quarantine,
@@ -841,7 +842,7 @@ def build(
     existing=None,
     *,
     allocated=None,
-    quarantine_anchor: datetime | None = None,
+    quarantine_anchor: datetime | PairingDates | None = None,
     quarantine_now: datetime | None = None,
 ):
     lines = window['lines']
@@ -1191,9 +1192,8 @@ def build(
     ):
         stamp_quarantine(row, now=quarantine_now or datetime.now(timezone.utc), existing=existing)
     else:
-        row.pop(QUARANTINE_FIELD, None)
-        row.pop(QUARANTINE_EXPIRES_FIELD, None)
-        row.pop(QUARANTINE_HOLD_FIELD, None)
+        for field in (QUARANTINE_FIELD, QUARANTINE_EXPIRES_FIELD, QUARANTINE_HOLD_FIELD):
+            row.pop(field, None)
         if row.get('home_hidden_reason') == QUARANTINE_REASON:
             row['home_hidden'] = hidden
             row['home_hidden_reason'] = reason

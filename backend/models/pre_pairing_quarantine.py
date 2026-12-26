@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 from typing import Any
@@ -14,6 +15,10 @@ QUARANTINE_HOLD_FIELD = 'pre_pairing_quarantine_hold'
 SKEW_MARGIN = timedelta(minutes=15)
 RETENTION_DAYS = 30
 DEVICE_KEY_HASH_LENGTH = 32
+# On ``users/{uid}``: the first Omi recording with a trusted clock, stored with the first pairing date when it is older.
+FIRST_USE_FIELD = 'first_omi_use_at'
+# What arrives this soon after a pairing is compared with that pairing, whatever the account recorded before.
+NEW_PAIRING_WINDOW = timedelta(hours=24)
 
 
 def _field(row: Mapping[str, Any] | Any, key: str) -> Any:
@@ -66,3 +71,25 @@ def hash_device_key(device_key: str) -> str:
     if not normalized:
         raise ValueError('device_key must not be blank')
     return hashlib.sha256(normalized.encode('utf-8')).hexdigest()[:DEVICE_KEY_HASH_LENGTH]
+
+
+@dataclass(frozen=True)
+class PairingDates:
+    """The dates an untrusted capture is compared with when one pairing date does not fit every recording."""
+
+    stamps: tuple[datetime, ...]
+    first_use: datetime | None = None
+
+    def for_arrival(self, arrival: Any) -> datetime:
+        arrived = utc_datetime(arrival)
+        if arrived is None:
+            return min(self.stamps)
+        recent = [stamp for stamp in self.stamps if stamp <= arrived < stamp + NEW_PAIRING_WINDOW]
+        return max(recent) if recent else self.first_use or min(self.stamps)
+
+
+def anchor_for(anchor: datetime | PairingDates | None, sources: Iterable[Mapping[str, Any]]) -> datetime | None:
+    """The one date for a row made from ``sources``: the latest that any of them has to respect."""
+    if not isinstance(anchor, PairingDates):
+        return utc_datetime(anchor)
+    return max((anchor.for_arrival(source.get('arrival_at')) for source in sources), default=min(anchor.stamps))

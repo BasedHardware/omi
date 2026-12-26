@@ -25,6 +25,7 @@ from services.users.data_export_iterators import (
     SpooledExportIterator,
 )
 from utils.conversations.pre_pairing_quarantine import (
+    PairingDates,
     QUARANTINE_REASON,
     is_pre_pairing_quarantined,
     resolve_pairing_anchor,
@@ -349,10 +350,10 @@ def _iter_user_data_export_from_spool(
         )
     )
     claim_status_cache: dict[str, str] = {}
-    anchor_by_device: dict[str, datetime | None] = {}
+    anchor_by_device: dict[str, datetime | PairingDates | None] = {}
     whole_conv_ids: list[str] = []
 
-    def _anchor_for_row(row: Mapping[str, Any]) -> datetime | None:
+    def _anchor_for_row(row: Mapping[str, Any]) -> datetime | PairingDates | None:
         raw_device = row.get("client_device_id") or row.get("device_key")
         device_key = raw_device.strip() if isinstance(raw_device, str) and raw_device.strip() else ""
         if device_key not in anchor_by_device:

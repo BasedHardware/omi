@@ -13,6 +13,9 @@ import (
 // skewMargin is pre_pairing_quarantine.SKEW_MARGIN.
 const skewMargin = 15 * time.Minute
 
+// newPairingWindow is pre_pairing_quarantine.NEW_PAIRING_WINDOW.
+const newPairingWindow = 24 * time.Hour
+
 // pairingAllows is media_disclosure.pairing_allows: a capture whose clock is not trusted is shown
 // only when it ends up after the owner's device was paired. Quarantine stamps came later than
 // some of these rows. Every other row is allowed without a read.
@@ -31,8 +34,8 @@ func (c *Cards) pairingAllows(row map[string]any) (bool, error) {
 	return err == nil && !captured.Before(anchor.Add(-skewMargin)), err
 }
 
-// anchor is resolve_pairing_anchor: when the capture's device was paired, else the owner's first
-// pairing, else the account's creation. Python's last resort is the Firebase Auth record.
+// anchor is resolve_pairing_anchor: when the capture's device was paired, else the pairing the
+// capture arrived with, else the account's creation. Python's last resort is the Firebase Auth record.
 func (c *Cards) anchor(row map[string]any) (time.Time, error) {
 	if c.user == nil {
 		user := map[string]any{}
@@ -57,12 +60,35 @@ func (c *Cards) anchor(row map[string]any) (time.Time, error) {
 	for _, pendant := range pendants {
 		paired = append(paired, pairedAt(pendant))
 	}
-	for _, dates := range [][]any{device, paired, {c.user["first_pairing_seen_at"]}, {c.user["created_at"]}} {
+	for _, dates := range [][]any{device, c.arrivedWith(row, paired), {c.user["first_pairing_seen_at"]}, {c.user["created_at"]}} {
 		if at := earliest(dates...); !at.IsZero() {
 			return at, nil
 		}
 	}
 	return time.Time{}, ErrPairingUnknown
+}
+
+// arrivedWith is PairingDates.for_arrival: the latest pairing in whose first day the row arrived, else
+// the first use, else every pairing date.
+func (c *Cards) arrivedWith(row map[string]any, paired []any) []any {
+	arrived, known := instant(row["arrival_at"])
+	if !known || earliest(paired...).IsZero() {
+		return paired
+	}
+	var recent time.Time
+	for _, raw := range paired {
+		at, ok := instant(raw)
+		if ok && !arrived.Before(at) && arrived.Before(at.Add(newPairingWindow)) && at.After(recent) {
+			recent = at
+		}
+	}
+	if !recent.IsZero() {
+		return []any{recent}
+	}
+	if first, ok := instant(c.user["first_omi_use_at"]); ok {
+		return []any{first}
+	}
+	return paired
 }
 
 func pairedAt(pendant any) any { return as[map[string]any](pendant)["first_paired_at"] }

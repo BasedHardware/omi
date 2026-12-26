@@ -22,6 +22,7 @@ PAIRING_FIELDS = (
     'capture_device_key',
     'started_at',
     'finished_at',
+    'arrival_at',
 )
 
 

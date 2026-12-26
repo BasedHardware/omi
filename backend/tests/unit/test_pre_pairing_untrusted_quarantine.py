@@ -423,7 +423,7 @@ def test_quarantine_anchor_zero_reads_for_trusted_and_resolution_order():
     assert (
         pre_pairing_quarantine.resolve_pairing_anchor(
             'owner-synth', recordings={'r3': untrusted_plain}, firestore_client=db
-        )
+        ).for_arrival(None)
         == account_first_pair
     )
 

@@ -1209,7 +1209,7 @@
   },
   "backend/database/device_pairing_state.py:collection": {
     "policy": "both",
-    "reason": "Pre-pairing first-time buyer classification: performs one bounded .select(['capture_time_trust']).limit(5) probe across owner conversations when neither paired_pendants nor first_pairing_seen_at is set; never reads transcript or user content."
+    "reason": "Pre-pairing first-time buyer classification: performs one bounded .select(['capture_time_trust']).limit(5) probe across owner conversations when neither paired_pendants nor first_pairing_seen_at is set. The first pairing write also reads the source, times and clock marks of up to 300 rows, once per account, to find the first Omi recording; never reads transcript or user content."
   },
   "backend/scripts/regenerate_quarantined_mixed_daily_summaries.py:get_conversations_by_id": {
     "policy": "operator",

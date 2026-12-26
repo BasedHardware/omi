@@ -172,7 +172,7 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 	}
 	if row.Metadata.UntrustedCapture {
 		fields["capture_time_trust"] = "untrusted"
-		if shouldQuarantineUntrustedCapture(row, policy) {
+		if shouldQuarantineUntrustedCapture(row, policy, s.Clock.Now()) {
 			stampQuarantineFields(fields, nil, policy, s.Clock.Now())
 		}
 	}

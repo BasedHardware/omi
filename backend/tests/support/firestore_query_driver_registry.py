@@ -2240,6 +2240,18 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.device_pairing_state.first_trusted_omi_use',
+        base={'user_ref': ref_document(f'users/{UID}'), 'before': T0},
+    )
+)
+_add(
+    DriverEntry(
+        'database.device_pairing_state._first_use_before_first_pairing',
+        base={'user_ref': ref_document(f'users/{UID}'), 'device_hash': 'synthetic', 'now_utc': T0},
+    )
+)
+_add(
+    DriverEntry(
         'database.device_pairing_state.get_or_update_device_pairing_state',
         base={'uid': UID, 'device_key': '00:11:22:33:44:55'},
         domains={'mark_paired': [False, True]},

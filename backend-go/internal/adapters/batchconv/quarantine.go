@@ -3,7 +3,6 @@ package batchconv
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"maps"
 	"strings"
 	"time"
 
@@ -18,6 +17,11 @@ const (
 	quarantineSkewMargin   = 15 * time.Minute
 	quarantineRetention    = 30 * 24 * time.Hour
 	deviceKeyHashLength    = 32
+	// firstUseField on users/{uid} is the first Omi recording with a trusted clock, stored when it is older than the
+	// first pairing date.
+	firstUseField = "first_omi_use_at"
+	// newPairingWindow is pre_pairing_quarantine.NEW_PAIRING_WINDOW.
+	newPairingWindow = 24 * time.Hour
 )
 
 func isPrePairingQuarantined(row map[string]any) bool {
@@ -70,10 +74,10 @@ func parsePolicyTime(raw any) time.Time {
 
 // resolvePairingAnchor mirrors backend/utils/conversations/pre_pairing_quarantine.py:resolve_pairing_anchor:
 //  1. paired_pendants[sha256(lower(trim(client_device_id)))[:32]].first_paired_at
-//  2. earliest paired_pendants[*].first_paired_at / first_device_paired_at
+//  2. paired_pendants[*].first_paired_at / first_device_paired_at, see pairingAnchor
 //  3. first_pairing_seen_at
 //  4. created_at fallback
-func resolvePairingAnchor(policy map[string]any, clientDeviceID string) time.Time {
+func resolvePairingAnchor(policy map[string]any, clientDeviceID string, arrived time.Time) time.Time {
 	if policy == nil {
 		return time.Time{}
 	}
@@ -84,8 +88,8 @@ func resolvePairingAnchor(policy map[string]any, clientDeviceID string) time.Tim
 	if pairedAt := devicePairingAnchor(pendants, clientDeviceID); !pairedAt.IsZero() {
 		return pairedAt
 	}
-	if earliest := earliestPendantPairingAnchor(policy, pendants); !earliest.IsZero() {
-		return earliest
+	if anchor := pairingAnchor(policy, pendants, arrived); !anchor.IsZero() {
+		return anchor
 	}
 	if seenAt := parsePolicyTime(policy["first_pairing_seen_at"]); !seenAt.IsZero() {
 		return seenAt
@@ -118,37 +122,44 @@ func devicePairingAnchor(pendants map[string]any, clientDeviceID string) time.Ti
 	return time.Time{}
 }
 
-func earliestPendantPairingAnchor(policy, pendants map[string]any) time.Time {
-	earliest := parsePolicyTime(policy["first_device_paired_at"])
-	for _, key := range slicesSortedKeys(pendants) {
-		entry, ok := pendants[key].(map[string]any)
-		if !ok {
+// pairingAnchor is PairingDates.for_arrival: the latest pairing in whose first day the recording arrived, else the
+// first use, else the first pairing.
+func pairingAnchor(policy, pendants map[string]any, arrived time.Time) time.Time {
+	stamps := []time.Time{parsePolicyTime(policy["first_device_paired_at"])}
+	for _, raw := range pendants {
+		if entry, ok := raw.(map[string]any); ok {
+			stamps = append(stamps, parsePolicyTime(entry["first_paired_at"]))
+		}
+	}
+	var earliest, recent time.Time
+	for _, at := range stamps {
+		if at.IsZero() {
 			continue
 		}
-		pairedAt := parsePolicyTime(entry["first_paired_at"])
-		if !pairedAt.IsZero() && (earliest.IsZero() || pairedAt.Before(earliest)) {
-			earliest = pairedAt
+		if earliest.IsZero() || at.Before(earliest) {
+			earliest = at
 		}
+		if !arrived.Before(at) && arrived.Before(at.Add(newPairingWindow)) && at.After(recent) {
+			recent = at
+		}
+	}
+	if earliest.IsZero() || !recent.IsZero() {
+		return recent
+	}
+	if firstUse := parsePolicyTime(policy[firstUseField]); !firstUse.IsZero() {
+		return firstUse
 	}
 	return earliest
 }
 
-func slicesSortedKeys(m map[string]any) []string {
-	if len(m) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(m))
-	for k := range maps.Keys(m) {
-		keys = append(keys, k)
-	}
-	return keys
-}
-
-func shouldQuarantineUntrustedCapture(row session.Session, policy map[string]any) bool {
+func shouldQuarantineUntrustedCapture(row session.Session, policy map[string]any, arrived time.Time) bool {
 	if !row.Metadata.UntrustedCapture {
 		return false
 	}
-	anchor := resolvePairingAnchor(policy, row.Metadata.ClientDeviceID)
+	if held := row.Metadata.HoldAcceptedAt; held != nil {
+		arrived = *held
+	}
+	anchor := resolvePairingAnchor(policy, row.Metadata.ClientDeviceID, arrived)
 	if anchor.IsZero() {
 		return false
 	}

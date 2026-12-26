@@ -174,7 +174,7 @@ KNOWN_RAW = {
     ),
     ('database/device_pairing_state.py', 'get_or_update_device_pairing_state._mark', 'users', 'set'): (
         1,
-        'Records only paired_pendants and first_device_paired_at (set-once) for pre-pairing quarantine anchor resolution; never writes account, entitlement, privacy, or deletion fields.',
+        'Records only paired_pendants, first_device_paired_at and first_omi_use_at (set-once) for pre-pairing quarantine anchor resolution; never writes account, entitlement, privacy, or deletion fields.',
     ),
     ('database/voice_preferences.py', 'set_assistant_voice', 'users', 'set'): (
         1,
