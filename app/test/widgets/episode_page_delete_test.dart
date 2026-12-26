@@ -23,8 +23,8 @@ void main() {
   late ConversationAnalyticsAdapter adapter;
   setUp(() async {
     AnalyticsManager.resetForTesting();
-    SharedPreferences.setMockInitialValues({});
-    await SharedPreferencesUtil.init();
+    SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
+    await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
     adapter = ConversationAnalyticsAdapter();
     AnalyticsManager.configure(adapter);
     await AnalyticsManager.init();

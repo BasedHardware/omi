@@ -2,6 +2,7 @@
 // flight nor restarts paging at page two, and the periodic v3 re-read asks only for recent rows.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +10,6 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
-import 'package:omi/backend/http/api/conversation_page_headers.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
@@ -40,6 +40,26 @@ http.Response page(Iterable<ServerConversation> rows, {String? cursor, bool more
     });
 
 List<ServerConversation> rows(int from, int to) => [for (var i = from; i < to; i++) row(i)];
+
+// The virtual clock can flush microtasks, but cannot complete real file I/O.
+class _ReceiptFile extends Fake implements File {
+  bool _exists = false;
+
+  @override
+  Future<File> create({bool recursive = false, bool exclusive = false}) async {
+    _exists = true;
+    return this;
+  }
+
+  @override
+  Future<bool> exists() async => _exists;
+
+  @override
+  Future<File> delete({bool recursive = false}) async {
+    _exists = false;
+    return this;
+  }
+}
 
 class _HeldCacheWrite extends InMemorySharedPreferencesStore {
   _HeldCacheWrite() : super.empty();
@@ -214,7 +234,10 @@ void main() {
   for (final change in <String, Future<void> Function(ConversationProvider)>{
     'a confirmed delete': (provider) {
       provider.conversationDeleteFetcherOverride = (_) async => true;
-      return provider.deleteConversationOnServer('c3');
+      return IOOverrides.runZoned(
+        () => provider.deleteConversationOnServer('c3'),
+        createFile: (_) => _ReceiptFile(),
+      );
     },
     'a finished merge': (provider) => provider.onMergeCompleted('c2', ['c3', 'c4'], merged: row(2)),
   }.entries) {

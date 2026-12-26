@@ -42,8 +42,8 @@ void main() {
   late ConversationProvider provider;
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
-    await SharedPreferencesUtil.init();
+    SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
+    await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
     deleted = [];
     provider = ConversationProvider(
       conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
