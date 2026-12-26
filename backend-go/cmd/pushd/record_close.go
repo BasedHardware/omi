@@ -96,7 +96,7 @@ func (c *connection) scanCloses(ctx context.Context) {
 	}
 	c.scanDone = make(chan struct{})
 	d := c.custody
-	attempt := closeAttempt{d, &c.custodyMu}
+	attempt := closeAttempt{d, c}
 	// Dispatch may append requests while a store call is in flight.
 	for _, cid := range slices.Clone(d.closeRequests) {
 		if d.latched() || len(d.retained) > 0 || c.ended.Load() || ctx.Err() != nil {

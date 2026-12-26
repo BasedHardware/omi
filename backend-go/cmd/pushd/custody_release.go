@@ -7,7 +7,6 @@ import (
 	"maps"
 	"math/big"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
@@ -23,6 +22,10 @@ import (
 // seal, retried with backoff while the process lives (keep_close_pending). It returns when
 // every request settled or ctx ends.
 func (c *custodySession) drain(ctx context.Context) {
+	if c.pendingWake != "" {
+		wakeLearning(ctx, c.speaker, c.uid, c.pendingWake, c.log)
+		c.pendingWake = ""
+	}
 	for len(c.closeRequests) > 0 {
 		var remaining []string
 		next := time.Time{}
@@ -61,13 +64,13 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 // the session exclusively and runs the same transitions without a lock.
 type closeAttempt struct {
 	*custodySession
-	mu *sync.Mutex
+	live *connection
 }
 
 func (c closeAttempt) outsideLock(call func()) {
-	if c.mu != nil {
-		c.mu.Unlock()
-		defer c.mu.Lock()
+	if c.live != nil {
+		c.live.custodyMu.Unlock()
+		defer c.live.custodyMu.Lock()
 	}
 	call()
 }
@@ -94,7 +97,7 @@ func (c closeAttempt) finish(ctx context.Context, cid string) bool {
 		c.retire(cid)
 		return true // The Mark was refused for a deleting owner: its executor owns the tokens.
 	}
-	if c.mu != nil && (c.latched() || len(c.retained) > 0 || (cid == c.conversation && c.buffer.Bytes() > 0) || c.failed[cid] || c.blocked[cid] || c.uploadFailed) {
+	if c.live != nil && (c.latched() || len(c.retained) > 0 || (cid == c.conversation && c.buffer.Bytes() > 0) || c.failed[cid] || c.blocked[cid] || c.uploadFailed) {
 		return false
 	}
 	return c.releaseProducer(ctx, cid)
@@ -131,7 +134,7 @@ func (c closeAttempt) releaseProducer(ctx context.Context, cid string) bool {
 		if c.minted[cid] == ref.token {
 			delete(c.minted, cid)
 		}
-		if c.checked[cid] || c.fenced || (c.mu != nil && c.unresolved) {
+		if c.checked[cid] || c.fenced || (c.live != nil && c.unresolved) {
 			return false
 		}
 	}
@@ -139,6 +142,9 @@ func (c closeAttempt) releaseProducer(ctx context.Context, cid string) bool {
 }
 
 func (c closeAttempt) sealDrained(ctx context.Context, cid string) bool {
+	if c.live != nil && c.live.ended.Load() {
+		return false
+	}
 	call, cancel, ok := c.admitClose(ctx)
 	if !ok {
 		return c.retryAdmission(cid)
@@ -163,9 +169,13 @@ func (c closeAttempt) sealDrained(ctx context.Context, cid string) bool {
 		c.m.sealRefusals.WithLabelValues(label).Inc()
 	}
 	if outcome == sealDone && projection.SealedAt > 0 && c.speaker != nil {
-		if projection.Ready {
+		switch {
+		case projection.Ready && c.live != nil && c.live.ended.Load():
+			// Only the first seal returns the projection. Carry its wake past the tail.
+			c.pendingWake = cid
+		case projection.Ready:
 			c.outsideLock(func() { wakeLearning(ctx, c.speaker, c.uid, cid, c.log) })
-		} else if c.drains != nil {
+		case c.drains != nil:
 			c.drains.awaitAudio(ctx, c.tokens, c.speaker, c.uid, cid, projection.SealedAt)
 		}
 	}

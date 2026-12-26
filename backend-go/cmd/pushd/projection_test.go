@@ -157,3 +157,50 @@ func TestPythonMarkerAttempt(t *testing.T) {
 		t.Fatalf("marker deadline %v, Python %v", timed.remaining, want)
 	}
 }
+
+type disconnectTokens struct {
+	*fakeTokens
+	conn   *connection
+	during string
+	seals  int
+}
+
+func (d *disconnectTokens) Clear(ctx context.Context, uid, cid, token string) error {
+	if d.during == "clear" {
+		d.conn.ended.Store(true)
+	}
+	return d.fakeTokens.Clear(ctx, uid, cid, token)
+}
+
+func (d *disconnectTokens) Seal(context.Context, string, string) (sealOutcome, pushdrecord.Projection, error) {
+	d.seals++
+	d.conn.ended.Store(true)
+	return sealDone, pushdrecord.Projection{Ready: true, SealedAt: 1}, nil
+}
+
+func TestLiveScanYieldsToDrainOnDisconnect(t *testing.T) {
+	for during, liveSeals := range map[string]int{"clear": 0, "seal": 1} {
+		t.Run(during, func(t *testing.T) {
+			f := newCustodyFixture()
+			c := f.session(newMetrics())
+			conn := &connection{custody: c}
+			tokens := &disconnectTokens{fakeTokens: f.tokens, conn: conn, during: during}
+			learning := &observedLearning{}
+			c.tokens, c.speaker = tokens, learning
+			c.begin(t.Context(), "a")
+			c.requestClose("a")
+			conn.scanCloses(t.Context())
+			if tokens.seals != liveSeals || len(learning.wakes) != 0 || (c.pendingWake != "") != (during == "seal") {
+				t.Fatalf("live seals=%d wakes=%v pending=%v", tokens.seals, learning.wakes, c.closeRequests)
+			}
+			registry := newDrainRegistry(c.m, c.log)
+			registry.handoff(t.Context(), c)
+			if err := registry.shutdown(t.Context(), time.Second); err != nil {
+				t.Fatal(err)
+			}
+			if tokens.seals != 1 || len(learning.wakes) != 1 || len(c.closeRequests) != 0 {
+				t.Fatalf("drain seals=%d wakes=%v pending=%v", tokens.seals, learning.wakes, c.closeRequests)
+			}
+		})
+	}
+}

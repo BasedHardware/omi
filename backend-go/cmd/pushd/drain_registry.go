@@ -77,7 +77,7 @@ func (r *drainRegistry) handoff(ctx context.Context, c *custodySession) {
 		r.m.custodyDrains.WithLabelValues("fenced").Inc()
 		return
 	}
-	if len(c.closeRequests) == 0 {
+	if len(c.closeRequests) == 0 && c.pendingWake == "" {
 		r.keepHeld(ctx, c)
 		return
 	}

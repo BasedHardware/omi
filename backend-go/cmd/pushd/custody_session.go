@@ -74,6 +74,8 @@ type custodySession struct {
 	marked map[string]bool
 	// closeRequests are conversations whose producer release the drain owes, in order.
 	closeRequests []string
+	// At most one live scan can be in Seal when the socket ends.
+	pendingWake string
 	// unresolved latches an unknown storage outcome; fenced latches an owner that may no
 	// longer receive custody. Both stop every later storage and token write.
 	unresolved bool
