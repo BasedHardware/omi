@@ -477,6 +477,7 @@ def mark(
     now: float | None = None,
     mutate: Callable | None = None,
     end_tail: bool = False,
+    tail_summary_seen: bool = False,
     effects_only: bool = False,
     snapshot_summary: bool = False,
     sync_hold: bool = False,
@@ -526,6 +527,7 @@ def mark(
         current=current,
         settle_at=current + (10 if end_tail else settle_seconds()),
         coalesce='end_tail' if end_tail else 'max',
+        tail_summary_seen=tail_summary_seen,
         effects_only=effects_only,
         batch=mutate is not None,
         snapshot_summary=snapshot_summary,
@@ -564,6 +566,7 @@ def mark_update(
     coalesce: Literal['min', 'max', 'end_tail'],
     effects_only: bool,
     batch: bool,
+    tail_summary_seen: bool = False,
     policy_id: str | None = None,
     new_dispatch: Callable[[], dict[str, str] | None] | None = None,
     snapshot_summary: bool = False,
@@ -660,6 +663,8 @@ def mark_update(
         if old and old.get('dormant') and row.get('go_late'):
             row['go_late'] = None  # The late-words rebuild ended; this one is Python's own.
 
+        if coalesce == 'end_tail' and tail_summary_seen and (not old or old.get('dormant')):
+            row['summary_seen'] = True
         if first_summary_pending(row):
             row['summary_deadline_at'] = min(
                 row.get('summary_deadline_at', float('inf')),
@@ -902,6 +907,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         stamp_claim_policy(row, cache, stamps)
         if row.get('sync_hold') and not processing_hold.enabled_for(row):
             row['due_at'] = current
+        tail_refresh.protect_first(row)
         if row['due_at'] > current and (not effects_may_run_early(row) or not enabled(row['uid'])):
             row.update(task_token=uuid.uuid4().hex, task_due_at=row['due_at'])
             return row, ('deferred', row)

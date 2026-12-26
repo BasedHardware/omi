@@ -294,8 +294,8 @@ def test_finalized_speech_does_not_dispatch_blocked_rows(capture, blocked):
         (1800, 11, 0.25, 2, 2),
         (1800, 15, 8, 2, 1),
         (1800, 30, 8, 3, 3),
-        (7200, 60, 8, 4, 4),
-        (7200, 360, 8, 7, 7),
+        (7200, 60, 8, 7, 7),
+        (7200, 360, 8, 9, 9),
     ],
 )
 def test_completed_live_stream_refreshes_latest_once_after_quiet(
@@ -311,7 +311,7 @@ def test_completed_live_stream_refreshes_latest_once_after_quiet(
     from utils.enrichment.consumer import EnrichmentConsumer
 
     store, path, fresh = capture
-    store.rows[path]['status'] = 'completed'
+    store.rows[path].update(status='completed', summary_output_present=True)
     key = transcripts.enrichment.key('u', 'c')
     obligation = (transcripts.enrichment.COLLECTION, key)
     arrivals = deque(range(0, span, spacing))
@@ -372,3 +372,91 @@ def test_completed_live_stream_refreshes_latest_once_after_quiet(
     assert (len(starts), len(saves)) == (starts_expected, saves_expected)
     assert saves.count(len(words)) == 1 and store.rows[obligation]['dormant']
     assert all(b - a >= duration for a, b in zip(starts, starts[1:]))
+
+
+@pytest.mark.parametrize('action', ['reprocess', 'merge'])
+async def test_user_request_uses_latest_words_immediately_during_tail_cap(world, capture, monkeypatch, action):
+    from importlib import import_module
+    from fastapi import BackgroundTasks
+    from database import conversation_merge_jobs, processing_attention, review_overlay_merge
+    from routers import conversations as route
+    from utils.conversations import merge_conversations as merge
+    from utils.enrichment import tail_refresh
+    from utils import notification_dispatch
+
+    store, path, fresh = capture
+    store.rows[path].update(status='completed', language='en', structured={'overview': 'First summary'})
+    flush(fresh)
+    debt = store.rows[(transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))]
+    now = debt['latest_pending_at']
+    debt['tail_starts'] = [now - 5000 + i * 400 for i in range(12)]
+    assert tail_refresh.admit(debt, now + 600).window == '24h'
+    cap_until = debt['due_at']
+    assert cap_until == now - 5000 + 86400
+
+    def get_row(uid, cid, **kwargs):
+        row = read((store, (*path[:-1], cid), []))
+        # StrictFirestore leaves the Firestore DELETE_FIELD sentinel on this cleared projection.
+        row.pop('client_processing', None)
+        return row
+
+    seen = []
+
+    def summarize(uid, language, conversation, **kwargs):
+        seen.append(conversation.id)
+        assert fresh['text'] in ' '.join(s.text for s in conversation.transcript_segments)
+        conversation.structured.overview = 'Updated summary'
+        conversation.status = ConversationStatus.completed
+        assert db.persist_processing_result_with_lifecycle(uid, conversation.model_dump())
+        if kwargs.get('speaker_receipt_observer'):
+            kwargs['speaker_receipt_observer'](True)
+        return conversation
+
+    monkeypatch.setattr(route, '_get_valid_conversation_by_id', get_row)
+    if action == 'reprocess':
+        monkeypatch.setattr(processing_attention, 'db', store)
+        monkeypatch.setattr(route, 'process_conversation', summarize)
+        target = route.reprocess_conversation(conversation_id='c', uid='u', source='omi').id
+    else:
+        store.rows[(*path[:-1], 'other')] = dict(
+            id='other',
+            status='completed',
+            language='en',
+            source='omi',
+            created_at=NOW,
+            started_at=NOW + timedelta(seconds=10),
+            finished_at=NOW + timedelta(seconds=11),
+            transcript_segments=[dict(fresh, id='other-word', start=0, end=1, text='Second recording.')],
+        )
+        monkeypatch.setattr(conversation_merge_jobs, 'get_firestore_client', lambda: store)
+        monkeypatch.setattr(db, 'get_conversation', get_row)
+        monkeypatch.setattr(
+            db,
+            'upsert_conversation_with_lifecycle',
+            lambda uid, row: store.rows.update({(*path[:-1], row['id']): db.encode_conversation_for_write(uid, row)}),
+        )
+        monkeypatch.setattr(
+            import_module('utils.conversations.process_conversation'), 'process_conversation', summarize
+        )
+        monkeypatch.setattr(merge, '_collect_all_photos', lambda *_: [])
+        monkeypatch.setattr(merge, '_copy_audio_chunks_for_merge', lambda *a, **kw: [])
+        monkeypatch.setattr(merge, '_keep_touched_tasks', lambda *_: [])
+        monkeypatch.setattr(merge, 'canonical_intake_is_fenced', lambda: False)
+        monkeypatch.setattr(merge, '_delete_conversation_and_related_data', lambda *a, **kw: None)
+        monkeypatch.setattr(route.lifecycle_service.merge_jobs, 'regional_pack_paths', lambda *a, **kw: set())
+        monkeypatch.setattr(review_overlay_merge, 'transfer', lambda *a, **kw: False)
+        monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', lambda *_: None)
+        tasks = BackgroundTasks()
+        response = route.merge_conversations(
+            route.MergeConversationsRequest(conversation_ids=['c', 'other'], reprocess=True), tasks, 'u'
+        )
+        target = response.merged_conversation_id
+        await tasks()
+    assert seen == [target]
+    saved = get_row('u', target)
+    assert saved['status'] == 'completed'
+    text = ' '.join(s['text'] for s in saved['transcript_segments'])
+    assert text.count(fresh['text']) == 1
+    if action == 'merge':
+        assert 'Second recording.' in text
+    assert debt['due_at'] == cap_until

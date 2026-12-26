@@ -19,8 +19,15 @@ the quiet period doubles from 10 seconds to at most 600 seconds. The outbox
 keeps the last 12 lease times across acknowledgments. Each conversation can
 start at most six automatic tail refreshes in a rolling 30 minutes and twelve
 in 24 hours. Failed or superseded starts count. New words save immediately.
-A single pending refresh waits for quiet and the next legal slot. Non-tail
-sync retains its own schedule and admission rules.
+During continuous speech, a refresh becomes due 30 minutes after the first
+unclaimed word, subject to those same limits. Once speech stops, a single
+refresh covers all remaining words at the next legal slot. A provider error
+does not establish whether earlier work was billed, so it keeps its slot.
+
+An existing first-summary deadline always takes priority. Both producers
+carry the stored summary status into the same queue entry so a recording
+that already has notes uses the refresh budget. Ordinary sync, manual
+reprocessing and user-requested merges retain their own admission rules.
 
 `omi_enrichment_tail_starts_per_conversation` samples each rolling count on a
 committed lease. `omi_enrichment_tail_limited_total` counts committed deferrals

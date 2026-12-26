@@ -5,12 +5,14 @@ import uuid
 
 from prometheus_client import Counter, Histogram
 
+from config.summary_guarantee import first_summary_pending
 from database.enrichment_outbox_schema import summary_receipt_fields
 
 HALF_HOUR = 30 * 60
 DAY = 24 * 60 * 60
 HALF_HOUR_LIMIT = 6
 DAY_LIMIT = 12
+INITIAL_QUIET_SECONDS = 10
 MAX_QUIET_SECONDS = 600
 
 STARTS = Histogram(
@@ -26,6 +28,18 @@ LIMITED = Counter(
 )
 
 
+def metadata(conversation: dict[str, Any]) -> dict[str, bool]:
+    """An inline Finish can deliver notes without creating a queue receipt."""
+    from utils.conversations.summary_delivery import present
+    from utils.sync import processing_hold
+
+    return {
+        'tail_summary_seen': conversation.get('summary_output_present') is True
+        or present(conversation.get('structured')),
+        'sync_hold': bool(conversation.get(processing_hold.FIELD)),
+    }
+
+
 def pending(row: dict[str, Any] | None) -> bool:
     return bool(
         row and row.get('tail_version') and not row.get('dormant') and row['tail_version'] == row.get('version')
@@ -37,7 +51,23 @@ def _starts(row: dict[str, Any], now: float) -> list[float]:
 
 
 def _quiet(starts: list[float]) -> int:
-    return min(MAX_QUIET_SECONDS, 10 * 2 ** len(starts))
+    return min(MAX_QUIET_SECONDS, INITIAL_QUIET_SECONDS * 2 ** len(starts))
+
+
+def protect_first(row: dict[str, Any]) -> None:
+    """A new tail cannot postpone the first summary, even on an older over-budget row."""
+    if pending(row) and first_summary_pending(row):
+        row['due_at'] = min(
+            row['due_at'],
+            row.get('summary_deadline_at', float('inf')),
+            row['latest_pending_at'] + INITIAL_QUIET_SECONDS,
+        )
+
+
+def _speech_due(row: dict[str, Any], quiet: int) -> float:
+    latest = row['latest_pending_at']
+    first = row.get('tail_pending_since')
+    return min(latest + quiet, (latest if first is None else first) + HALF_HOUR)
 
 
 def schedule(row: dict[str, Any], old: dict[str, Any] | None, now: float) -> None:
@@ -49,11 +79,18 @@ def schedule(row: dict[str, Any], old: dict[str, Any] | None, now: float) -> Non
         and (old.get('lease_until') or 0) <= now
     ):
         # An unrelated pending summary keeps its own schedule and admission policy.
-        row['due_at'] = old['due_at']
+        row['due_at'] = (
+            min(old['due_at'], row.get('summary_deadline_at', float('inf')))
+            if first_summary_pending(row)
+            else old['due_at']
+        )
         return
-    # A fresh word must never bring forward a wait already imposed by the budget.
-    previous = old.get('due_at') if old and pending(old) else None
-    row.update(tail_version=row['version'], due_at=max(previous or 0, now + _quiet(_starts(row, now))))
+    # Keep the first unclaimed word's clock across appends and never shorten an active cap.
+    active = old if old and pending(old) else {}
+    since = active.get('tail_pending_since')
+    row.update(tail_version=row['version'], tail_pending_since=now if since is None else since)
+    row['due_at'] = max(active.get('due_at') or 0, _speech_due(row, _quiet(_starts(row, now))))
+    protect_first(row)
 
 
 class Decision(NamedTuple):
@@ -65,11 +102,12 @@ class Decision(NamedTuple):
 
 def admit(row: dict[str, Any], now: float) -> Decision | None:
     """Reserve a start in the lease transaction. A failed or superseded run still spent its slot."""
-    if not pending(row):
+    if not pending(row) or first_summary_pending(row):
         return None
     starts = _starts(row, now)
     recent = sum(at > now - HALF_HOUR for at in starts)
-    due = max(row['latest_pending_at'], starts[-1] if starts else 0) + _quiet(starts)
+    quiet = _quiet(starts)
+    due = max(_speech_due(row, quiet), starts[-1] + quiet if starts else 0)
     window = ''
     if recent >= HALF_HOUR_LIMIT and starts[-HALF_HOUR_LIMIT] + HALF_HOUR > due:
         due, window = starts[-HALF_HOUR_LIMIT] + HALF_HOUR, '30m'
@@ -78,7 +116,7 @@ def admit(row: dict[str, Any], now: float) -> Decision | None:
     if due > now:
         row.update(due_at=due, task_due_at=due, task_token=uuid.uuid4().hex)
         return Decision(True, window)
-    row['tail_starts'] = [*starts, now]
+    row.update(tail_starts=[*starts, now], tail_pending_since=None)
     return Decision(False, recent=recent + 1, daily=len(starts) + 1)
 
 

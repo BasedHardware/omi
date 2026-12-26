@@ -430,6 +430,8 @@ class FirestoreEnrichmentOutbox:
                 effects_only=effects_only,
                 # Live tails share their transcript transaction without changing lanes.
                 batch=tx is not None and coalesce != 'end_tail',
+                tail_summary_seen=payload.get('tail_summary_seen') is True,
+                sync_hold=coalesce == 'end_tail' and payload.get('sync_hold') is True,
                 policy_id=policy_id,
                 new_dispatch=new_dispatch,
                 snapshot_summary=snapshot_summary,
@@ -614,6 +616,7 @@ class FirestoreEnrichmentOutbox:
             outbox.stamp_claim_policy(row, cache, stamps)
             if row.get('sync_hold') and not outbox.processing_hold.enabled_for(row):
                 row['due_at'] = now
+            tail_refresh.protect_first(row)
             if row['due_at'] > now and (not outbox.effects_may_run_early(row) or not enabled(row['uid'])):
                 early = True
                 row.update(task_token=uuid.uuid4().hex, task_due_at=row['due_at'])

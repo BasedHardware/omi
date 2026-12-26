@@ -152,6 +152,7 @@ def _stage_tail_rewrite(uid: str, conversation_id: str, client, transaction, cur
         {
             'conversation_id': conversation_id,
             'language': current.get('language') or 'en',
+            **enrichment.tail_refresh.metadata(current),
             'first_week_summary': enrichment._first_week_for_obligation(uid, metadata=current, now=now),
         },
         now + 10,
