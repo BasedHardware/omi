@@ -28,6 +28,7 @@ firebase_admin 6.5.0 `send_each` to a scripted local FCM.
 | Error bodies are classified as firebase_admin's parser does, including the shapes it raises on. | `TestClassifyMirrorsFirebaseAdminsErrorParser` |
 | Tokens are read in Python's order with the legacy token last and not repeated; a deletion marker refuses the read. | `TestTokensReadsLikeGetAllTokens`, `TestTokensStopsPastTheSendEachLimit` |
 | Removal deletes only the owner's documents holding a listed token, and is fenced. | `TestRemoveDeletesOnlyTheOwnersListedTokens` |
+| A token created in the last 10 minutes survives "not registered", and no other refusal. | `TestRemoveKeepsAFreshTokenOnlyWhenNotRegistered` |
 | The collapse tag is MD5, checked against `crypto/md5`. | `TestMD5MatchesTheStandardLibrary` |
 
 Known differences, at the edges:

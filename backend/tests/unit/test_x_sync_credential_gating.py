@@ -71,7 +71,7 @@ async def test_rapidapi_fallback_skipped_when_key_unset(monkeypatch):
     monkeypatch.setattr(
         x_connector.users_db,
         'set_integration',
-        lambda _uid, _key, payload: integration_updates.append(payload),
+        lambda _uid, _key, payload, **_: integration_updates.append(payload),
     )
     monkeypatch.setattr(x_connector.x_posts_db, 'get_newest_tweet_id', lambda _uid: None)
 

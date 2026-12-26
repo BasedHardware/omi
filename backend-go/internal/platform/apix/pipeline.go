@@ -204,7 +204,7 @@ func (x *exchange) handle(request, ctx context.Context, body []byte) {
 	in := x.input(body)
 	in.CanForwardDetail = x.s.cfg.DetailFallback != nil && x.authed && x.gated && !x.m.records &&
 		x.m.unit == "conversations" && x.m.route.Pattern == "/v1/conversations/{conversation_id}" &&
-		x.r.Method == http.MethodGet && x.r.URL.RawQuery == "" && x.m.route.Policy.Effect == EffectPureRead
+		x.r.Method == http.MethodGet && ForwardableDetailQuery(x.r.URL.RawQuery) && x.m.route.Policy.Effect == EffectPureRead
 	out, err := x.m.route.Handle(ctx, x.requestCall(ctx), in)
 	if in.CanForwardDetail && errors.Is(err, ErrForwardDetail) {
 		if stopped := x.interrupted(ctx); stopped != nil {
