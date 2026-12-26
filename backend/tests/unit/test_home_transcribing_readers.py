@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from database import conversations, mcp_conversation_pages
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from routers import developer, integration
 from tests.unit.test_external_list_routes import routes
 from tests.unit.test_sync_donor_tombstone_visibility import _install_listing
@@ -104,7 +105,12 @@ def mcp_store(monkeypatch, row):
     monkeypatch.setattr(integration.media_disclosure, 'has_markers', lambda *a, **k: False)
     monkeypatch.setattr(integration.media_disclosure, 'deleted_ids', lambda *a, **k: set())
     query = MagicMock()
-    for name in ('collection', 'document', 'where', 'order_by', 'select', 'limit', 'offset', 'start_after'):
+    markers = MagicMock()
+    owner = query.collection.return_value.document.return_value
+    owner.collection.side_effect = {'conversations': query, 'deleted_conversations': markers}.__getitem__
+    query.document.side_effect = lambda cid: SimpleNamespace(id=cid, path=f'users/u/conversations/{cid}')
+    markers.document.side_effect = lambda cid: SimpleNamespace(id=cid, path=f'users/u/deleted_conversations/{cid}')
+    for name in ('where', 'order_by', 'select', 'limit', 'offset', 'start_after'):
         getattr(query, name).return_value = query
 
     def document(fields):
@@ -123,8 +129,18 @@ def mcp_store(monkeypatch, row):
                 target[parts[-1]] = deepcopy(value)
         return SimpleNamespace(id='capture', exists=True, update_time=None, to_dict=lambda: deepcopy(payload))
 
+    def get_all(refs, *, field_paths, retry, timeout):
+        assert retry is FIRESTORE_NO_RETRY and timeout > 0
+        card, marker = sorted(refs, key=lambda ref: ref.path)
+        assert card.path == 'users/u/conversations/capture'
+        assert marker.path == 'users/u/deleted_conversations/capture'
+        snapshot = document(field_paths)
+        snapshot.reference = card
+        # BatchGet can return the missing marker before the card with the same ID.
+        return [SimpleNamespace(id=marker.id, reference=marker, exists=False), snapshot]
+
     query.stream.side_effect = lambda **kwargs: [document(query.select.call_args.args[0])]
-    query.get_all.side_effect = lambda refs, *, field_paths: [document(field_paths)]
+    query.get_all.side_effect = get_all
     monkeypatch.setattr(conversations, 'get_firestore_client', lambda: query)
     monkeypatch.setattr(mcp_conversation_pages, 'get_firestore_client', lambda: query)
     monkeypatch.setattr(mcp_conversation_pages, 'lever_enabled', lambda *a: False)
