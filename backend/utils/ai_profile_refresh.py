@@ -247,19 +247,25 @@ def collect_sources(
     return sources, inputs[: profile_llm.MAX_LINES_PER_SOURCE]
 
 
-def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None) -> tuple[dict, bool]:
+def _read_previous(uid: str) -> tuple[dict, dict, Optional[str]]:
+    """The stored profile, what of it may be used, and the database's time of that read. Raises if unreadable."""
+    stored, read_at = users_db.get_ai_user_profile_and_time(uid)
+    return stored or {}, current_profile(uid, stored) or {}, read_at
+
+
+def _generate(
+    uid: str,
+    before: tuple[dict, dict, Optional[str]],
+    *,
+    effect_source: ConversationEffectSource | None = None,
+) -> tuple[dict, bool]:
     """Synthesize and write; returns (stored profile, written). Raises ``RefreshError`` without writing.
 
-    To use the text it returns, pass it through ``usable_profile``.
+    ``before`` is a ``_read_previous`` under the same lock. It came before the sources, so its time also
+    dates them. To use the text this returns, pass it through ``usable_profile``.
     """
     now = datetime.now(timezone.utc)
-    # Read before the sources, so its time also dates them.
-    stored, sources_read_at = users_db.get_ai_user_profile_and_time(uid)
-    stored = stored or {}
-    try:
-        previous = current_profile(uid, stored) or {}
-    except ConversationMarkersUnavailable as error:
-        raise RefreshError('ai_profile_refresh_unavailable') from error
+    stored, previous, sources_read_at = before
     previous_text = str(previous.get('profile_text') or '').strip()
     sources, conversation_inputs = collect_sources(uid, now)
     if sources.total_items() == 0:
@@ -330,7 +336,11 @@ def refresh_now(uid: str) -> dict:
     if not acquired:
         raise RefreshError('ai_profile_refresh_in_progress')
     try:
-        return usable_profile(uid, _generate(uid)[0]) or {}
+        try:
+            before = _read_previous(uid)
+        except ConversationMarkersUnavailable as error:
+            raise RefreshError('ai_profile_refresh_unavailable') from error
+        return usable_profile(uid, _generate(uid, before)[0]) or {}
     except ConversationEffectFenced as error:
         raise RefreshError('ai_profile_refresh_superseded') from error
     finally:
@@ -344,11 +354,12 @@ def _refresh_under_cooldown(uid: str, effect_source: ConversationEffectSource | 
     except Exception:
         return 'lock_unavailable'
     try:
-        if not is_stale(current_profile(uid, users_db.get_ai_user_profile_fresh(uid))):
+        before = _read_previous(uid)
+        if not is_stale(before[1]):
             return 'fresh'
         if not generated_compute_allowed(uid, 'memories'):
             return 'compute_denied'
-        return 'written' if _generate(uid, effect_source=effect_source)[1] else 'superseded'
+        return 'written' if _generate(uid, before, effect_source=effect_source)[1] else 'superseded'
     finally:
         _release_in_progress(uid)
 

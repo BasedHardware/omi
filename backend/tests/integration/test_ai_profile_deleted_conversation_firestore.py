@@ -197,14 +197,16 @@ def generate(db, monkeypatch):  # noqa: F811
     service = SimpleNamespace(read=lambda *args, **kwargs: memories)
     monkeypatch.setattr(ai_profile_refresh, 'MemoryService', lambda **kwargs: service)
 
-    def run(during=lambda: None, refresh=ai_profile_refresh._generate):
+    def run(during=lambda: None, refresh=None):
         def synthesize(uid, sources, **options):
             seen.sources, seen.options = sources, options
             during()
             return ProfileSynthesis(profile_text='- Buys tape', data_sources_used=['tasks'], item_count=1)
 
         monkeypatch.setattr(ai_profile_refresh.profile_llm, 'synthesize_ai_user_profile', synthesize)
-        return refresh(UID)
+        if refresh:
+            return refresh(UID)
+        return ai_profile_refresh._generate(UID, ai_profile_refresh._read_previous(UID))
 
     run.seen = seen
     return run
@@ -321,7 +323,7 @@ def checks(monkeypatch):
     return seen
 
 
-@pytest.mark.parametrize('failing', [1, 2, 3, 4])
+@pytest.mark.parametrize('failing', [1, 2, 3])
 def test_a_failed_check_never_replaces_a_good_profile(db, generate, monkeypatch, checks, failing):  # noqa: F811
     """The first check decides whether a new one is due, the later ones what it is made from and whether it is stored."""
     good = profile(written=datetime.now(timezone.utc) - (timedelta() if failing == 1 else timedelta(days=2)))
