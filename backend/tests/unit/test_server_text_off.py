@@ -53,7 +53,7 @@ class Reader:
 @pytest.fixture
 def listing(monkeypatch):
     """Binds a list that answers inline; returns a setter for its owners."""
-    monkeypatch.setattr(server_text, 'rollout_environment', lambda: 'prod')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
 
     def bind(*owners, reader=None):
         source = reader or Reader(owners)
@@ -64,6 +64,12 @@ def listing(monkeypatch):
 
     bind()
     return bind
+
+
+@pytest.fixture
+def own_key(monkeypatch):
+    """Whether the owner brings a transcription key of their own."""
+    return lambda key: monkeypatch.setattr(cap, 'get_byok_key', lambda _: key)
 
 
 # --- the list ---
@@ -89,7 +95,7 @@ def test_the_rollout_runtime_binds_the_list(monkeypatch):
 def test_an_unread_list_holds_everyone_in_production_only(listing, monkeypatch):
     listing(reader=Reader(RuntimeError('synthetic outage')))
     assert server_text.refusal('anyone') is DispatchReason.ALLOWANCE_UNAVAILABLE
-    monkeypatch.setattr(server_text, 'rollout_environment', lambda: 'local')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')
     assert server_text.refusal('anyone') is None
 
 
@@ -106,7 +112,7 @@ def test_the_last_good_answer_survives_an_outage_and_a_change_is_seen_within_a_m
 def test_the_first_read_is_waited_for(monkeypatch):
     import threading
 
-    monkeypatch.setattr(server_text, 'rollout_environment', lambda: 'prod')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     slow = server_text.OwnerList(lambda: (LISTED,), submit=lambda fn: threading.Timer(0.05, fn).start())
     monkeypatch.setattr(server_text, '_list', slow)
     assert server_text.refused(LISTED) and not server_text.refused('other')
@@ -116,9 +122,9 @@ def test_the_first_read_is_waited_for(monkeypatch):
 
 
 @pytest.mark.parametrize('path', [DispatchPath.SYNC_V2, DispatchPath.BATCH_GPU])
-def test_neither_own_keys_nor_an_unlimited_plan_lifts_it(listing, monkeypatch, path):
+def test_neither_own_keys_nor_an_unlimited_plan_lifts_it(listing, own_key, monkeypatch, path):
     listing(LISTED)
-    monkeypatch.setattr(cap, 'get_byok_key', lambda _: 'synthetic-key')
+    own_key('synthetic-key')
     monkeypatch.setattr(cap, 'funded_allowance', Mock(side_effect=AssertionError('funding was read')))
     assert cap.sync_admission(LISTED, 'deepgram', path=path) == (False, 'server_text_off')
     assert not cap.sync_allowed(LISTED)
@@ -128,9 +134,9 @@ def test_neither_own_keys_nor_an_unlimited_plan_lifts_it(listing, monkeypatch, p
 
 
 @pytest.fixture
-def live(monkeypatch):
+def live(monkeypatch, own_key):
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
-    monkeypatch.setattr(cap, 'get_byok_key', lambda _: None)
+    own_key(None)
     monkeypatch.setattr(cap, 'record_audio', Mock())
     admission = cap.LiveAdmission(LISTED)
     admission.managed, admission.remaining, admission.reason = True, None, 'plan_unlimited'
@@ -164,8 +170,8 @@ async def test_an_open_session_stops_and_starts_with_the_list(listing, live):
     assert raw.send.call_count == 2
 
 
-async def test_own_keys_do_not_open_a_live_session(listing, live, monkeypatch):
-    monkeypatch.setattr(cap, 'get_byok_key', lambda _: 'synthetic-key')
+async def test_own_keys_do_not_open_a_live_session(listing, live, own_key):
+    own_key('synthetic-key')
     listing(LISTED)
     raw = Mock()
     live.send(raw, b'00', 'deepgram', 16000)
@@ -271,13 +277,13 @@ def test_an_unread_list_defers_a_stored_piece_for_a_minute(listing, monkeypatch)
 
 
 @pytest.mark.parametrize('reason', ['unsupported_language', 'byok'])
-def test_a_stored_vendor_piece_waits(listing, world, monkeypatch, reason):  # noqa: F811
+def test_a_stored_vendor_piece_waits(listing, own_key, world, monkeypatch, reason):  # noqa: F811
     _, store = world
     vendors.admit(
         monkeypatch, store, [vendors.item('p1', 10)], 'content-p', SttRoute('provider', reason, 'soniox', 'tr')
     )
     artifacts, vendor = vendors.Artifacts(), vendors.Vendor()
-    monkeypatch.setattr(cap, 'get_byok_key', lambda _: None)
+    own_key(None)
     listing(vendors.OWNER)
     stage = vendors.stage(store, artifacts, vendor)
     stage.allowed = vendors.provider_stt._default_allowed
@@ -310,8 +316,8 @@ def test_every_sender_refuses_before_a_request(listing, monkeypatch, sender):
         monkeypatch.setenv(name, 'synthetic')
     monkeypatch.setenv('HOSTED_PARAKEET_API_URL', 'http://parakeet.invalid')
     sent = Mock(side_effect=AssertionError('sound left the server'))
-    monkeypatch.setattr(httpx.Client, 'send', sent)
-    monkeypatch.setattr(httpx.AsyncClient, 'send', sent)
+    for client in (httpx.Client, httpx.AsyncClient):
+        monkeypatch.setattr(client, 'send', sent)
     provider = 'modulate' if sender == 'language' else sender.split()[0]
     before = server_text.REFUSED.labels(provider)._value.get()
     with server_text.sound_of(LISTED), pytest.raises(Exception) as refusal:
