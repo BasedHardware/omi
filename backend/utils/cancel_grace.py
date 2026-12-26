@@ -41,15 +41,18 @@ from config import prepaid_code_redeem, prepaid_year
 # The Shopify year before Nov 2 2026 (100% off, once): only its first invoice names it, so the term is the period
 # that invoice paid for. Live, every such subscription is active with a 365-day period.
 FIRST_INVOICE_YEAR_COUPONS = frozenset({'PchpQw20'})
-# Shopify terms redeemed as an amount-off coupon, by the calendar months the shop sold.
+# Shopify terms by the calendar months the shop sold, including the older USD amount-off coupons.
 SHOP_TERM_MONTHS = {
     '31HHBoYp': 1,  # Omi Monthly: first month included
+    'omi_shopify_pro_month_20261217': 1,
     'B5XN4vco': 3,  # first 3 months included (its discount ends about a week early after a trial: not used)
+    'omi_shopify_pro_3month_20261217': 3,
     '7Yu36kA7': 12,  # Omi Pro Shopify, yearly
     'OJTiG8hS': 12,  # omi Bundle, yearly
 }
-# Free months Stripe takes off the next invoice (once): a month owed, not yet given while still on the subscription.
-FREE_MONTH_COUPONS = frozenset({'J772qq1M'})  # Late shipping: 1 free month Omi Pro
+# Late shipping: the USD coupon disappears on use, the repeating coupon can stay until its month ends.
+REPEATING_FREE_MONTH = 'omi_late_ship_month_20261217'
+FREE_MONTH_COUPONS = frozenset({'J772qq1M', REPEATING_FREE_MONTH})
 TERM_COUPONS = frozenset(SHOP_TERM_MONTHS) | FREE_MONTH_COUPONS
 SHOPIFY_ORDER = 'shopify_order'
 PREPAID_DAYS = 'prepaid_days'
@@ -125,9 +128,14 @@ def _free_month_from(stripe_sub: Mapping, now: int) -> int:
     return min(now, period_end - 1) if period_end else now
 
 
-def _full_discount(*holders: object) -> bool:
+def _full_discount(*holders: object, ignore_free_month: bool = False) -> bool:
     coupons = [_coupon(d) for d in _discounts(*holders)]
-    return any(isinstance(c, Mapping) and (c.get('percent_off') or 0) >= 100 for c in coupons)
+    return any(
+        isinstance(c, Mapping)
+        and (c.get('percent_off') or 0) >= 100
+        and not (ignore_free_month and c.get('id') == REPEATING_FREE_MONTH)
+        for c in coupons
+    )
 
 
 def _charged_nothing(stripe_sub: Mapping, invoice: object) -> bool:
@@ -178,7 +186,10 @@ def kept_until(stripe_sub: Mapping, invoice: object, now: int, refunded: Callabl
         trial_end = _ts(stripe_sub.get('trial_end'))
         ended = min(_ts(stripe_sub.get('ended_at')) or _ts(stripe_sub.get('canceled_at')) or at, at)
         in_trial = trial_end is not None and ended < trial_end
-        return future(trial_end, at=at) if in_trial and not _full_discount(stripe_sub, invoice) else None
+        # A late-shipping month follows the free trial, even when listed on the trial invoice.
+        if in_trial and not _full_discount(stripe_sub, invoice, ignore_free_month=True):
+            return future(trial_end, at=at)
+        return None
 
     year = future(prepaid_year.year_end(stripe_sub))
     if year is not None:
@@ -193,6 +204,9 @@ def kept_until(stripe_sub: Mapping, invoice: object, now: int, refunded: Callabl
     # period of a shop term. A trial or a period that ran out after a period-end cancel comes through here too and
     # gets the same date; to change that for every coupon, stop here when ``ended_at`` reached ``current_period_end``.
     free_month = _free_month_waiting(stripe_sub)
+    # Unlike a once coupon, a repeating discount can appear on both the subscription and the invoice it covered.
+    if free_month and zero and REPEATING_FREE_MONTH in _coupon_ids(invoice):
+        free_month = stripe_sub.get('trial_end') == stripe_sub.get('current_period_end')
     made_free = zero and (not free_month or bool(coupons & frozenset(SHOP_TERM_MONTHS)))
     at = _free_month_from(stripe_sub, now) if free_month else now
     kept = future(stripe_sub.get('current_period_end') if made_free else None, later_rules(at), at=at)
