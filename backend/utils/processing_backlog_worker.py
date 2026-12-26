@@ -12,7 +12,6 @@ from typing import Any
 from google.cloud import firestore
 from database import processing_backlog as store, conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
-from database.firestore_transaction_retry import is_transaction_retry_failure
 from models.conversation import Conversation
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils import backlog_release, funded_processing
@@ -23,6 +22,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import Conflict as V3Conflict
 from utils.executors import db_executor, postprocess_executor, storage_executor, run_blocking
 from utils.sync import cap_hold, cap_hold_recovery, cap_hold_reservations, cap_work_budget
+from utils.workers.retry import firestore_retry_reason
 from config.backlog_release import enabled as release_enabled, upgrade_release_rolls
 from config.rate_card import recording_units_per_hour
 from config.stt_cap_dispatch import hold_lane, recovery_admission_enabled, recovery_cohort_admits
@@ -349,7 +349,7 @@ async def run(
     async def finish_after_failure(error):
         # A failed visit must not end a release that is still waiting for intake, nor one whose Firestore
         # transaction expired or lost to another writer: nothing was written, so the next sweep tries again.
-        if job.get('intake_wait') or is_transaction_retry_failure(error):
+        if job.get('intake_wait') or firestore_retry_reason(error):
             return False
         return await finish()
 
