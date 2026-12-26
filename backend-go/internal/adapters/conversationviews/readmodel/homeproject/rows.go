@@ -131,10 +131,10 @@ func relevanceDiscarded(row map[string]any) bool {
 func (p *projector) heldForNotes(row map[string]any) bool {
 	hold, _ := asMap(row["sync_processing_hold"])
 	bridge, bridged := asMap(row["sync_bridge_pending"])
-	if !isTrue(hold["held"]) && (!bridged || !truthy(bridge["target_id"])) {
-		return false
-	}
-	if row[keyStatus] != statusCompleted || row["sync_relevance"] != "keep" || !truthy(row["has_content"]) {
+	waiting := (isTrue(hold["held"]) || bridged && truthy(bridge["target_id"])) && row["sync_relevance"] == "keep"
+	goWaiting := truthy(row["sync_batch_session_id"]) && row["sync_batch_session_id"] == row["id"] &&
+		row["sync_relevance"] == nil && row["summary_due_at"] != nil
+	if !waiting && !goWaiting || row[keyStatus] != statusCompleted || !truthy(row["has_content"]) {
 		return false
 	}
 	for _, key := range []string{

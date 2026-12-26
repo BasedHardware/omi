@@ -50,7 +50,7 @@ from utils.mcp_server.cursors import (
     offset_position,
     serialize_timestamp,
 )
-from utils.mcp_server import search_views
+from utils.mcp_server import search_timing, search_views
 from utils.mcp_server.errors import ToolExecutionError, raise_conversation_index_error
 from utils.mcp_server.detail_cursors import decode_detail_cursor, encode_detail_cursor, open_mcp_cursor, seal_mcp_cursor
 from utils.mcp_server.helpers import (
@@ -1198,13 +1198,7 @@ def search_conversation_hits(
     include_transcript: bool = True,
     mcp_search: bool = False,
 ) -> ConversationSearchHits:
-    """Ask summary vectors and the keyword index, merge, and hydrate once.
-
-    Keyword hits are no longer only a zero-result fallback: one semantic hit
-    used to hide every exact title or overview match.
-    The keyword search is one five-second attempt without retries for every
-    caller. ``mcp_search`` adds the MCP-specific 503 log event.
-    """
+    """Merge both indexes and hydrate. Keyword search gets one five-second attempt, without retries."""
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
     history_cutoff = history_gate.HistoryGate(uid).cutoff()
     if history_cutoff is not None and (start_dt is None or start_dt < history_cutoff):
@@ -1239,19 +1233,20 @@ def search_conversation_hits(
             vector_ids, vectors_ok = [], False
     keyword_error_type = None
     try:
-        keyword_ids = keyword_search_conversation_ids(
-            uid,
-            query,
-            limit=limit,
-            start_date=starts_at,
-            end_date=ends_at,
-            raise_on_error=True,
-            read_budget=(
-                ListReadBudget(deadline_monotonic=time.monotonic() + _MCP_KEYWORD_BUDGET_SECONDS)
-                if mcp_search
-                else None
-            ),
-        )
+        with search_timing.phase('search_service'):
+            keyword_ids = keyword_search_conversation_ids(
+                uid,
+                query,
+                limit=limit,
+                start_date=starts_at,
+                end_date=ends_at,
+                raise_on_error=True,
+                read_budget=(
+                    ListReadBudget(deadline_monotonic=time.monotonic() + _MCP_KEYWORD_BUDGET_SECONDS)
+                    if mcp_search
+                    else None
+                ),
+            )
     except Exception as exc:
         cause: BaseException = exc
         while cause.__cause__ is not None:
@@ -1263,13 +1258,12 @@ def search_conversation_hits(
 
     budget = ListReadBudget(deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
 
-    # Date filters must be checked against hydrated storage as well as indexes:
-    # stale index metadata must never widen the authorized result window.
+    # Recheck hydrated dates so stale indexes cannot widen the authorized window.
     def hydrate(ids: List[str]) -> List[Dict[str, Any]]:
         if not ids:
             return []
         try:
-            with transcript_multipart.use_document_budget(budget):
+            with search_timing.phase('firestore_read'), transcript_multipart.use_document_budget(budget):
                 rows = _read_conversations_by_id(
                     uid, ids, include_transcript=include_transcript, extra_field_paths=extra_field_paths, budget=budget
                 )
@@ -1342,6 +1336,11 @@ def search_conversations(
     )
 
     hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, mcp_search=True)
+    with search_timing.phase('result_work'):
+        return _search_result(hits, arguments, query, zone)
+
+
+def _search_result(hits: ConversationSearchHits, arguments: Dict[str, Any], query: Any, zone: Any) -> Dict[str, Any]:
     coverage, unavailable = search_views.search_coverage(vectors_ok=hits.vectors_ok, keyword_ok=hits.keyword_ok)
     envelope: Dict[str, Any] = {"search_coverage": coverage, "unavailable_indexes": unavailable}
     history_note = history_gate.search_note(hits.history_cutoff)

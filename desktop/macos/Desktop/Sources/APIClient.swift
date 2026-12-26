@@ -113,12 +113,14 @@ actor APIClient {
     includeBYOK: Bool = true,
     expectedAuthOwnerId: String? = nil
   ) async throws -> [String: String] {
-    try await transport.buildHeaders(
+    let headers = try await transport.buildHeaders(
       requireAuth: requireAuth,
       forceRefreshAuth: forceRefreshAuth,
       includeBYOK: includeBYOK,
       expectedAuthOwnerId: expectedAuthOwnerId ?? RecordingOwnerScope.authorization?.ownerID
     )
+    try RecordingOwnerScope.requireAuthorization()
+    return headers
   }
 
   /// Executes a fresh public-only lookup through the desktop chat endpoint.
