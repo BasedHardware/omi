@@ -6,11 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// Hold the monthly usage row until both settlements are waiting. A writer
+// Hold the owner usage row until both settlements are waiting. A writer
 // taking the session before usage would now deadlock with its sibling.
 func TestNativeRecordConcurrentEmptyAndWords(t *testing.T) {
 	s, q := testStore(t)
@@ -44,7 +46,11 @@ func TestNativeRecordConcurrentEmptyAndWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = block.Rollback(ctx) }()
+	defer func() {
+		if undo := block.Rollback(context.Background()); undo != nil && !errors.Is(undo, pgx.ErrTxClosed) {
+			t.Error(undo)
+		}
+	}()
 	if err = meterOwner(ctx, block, recordOwner, session.Result{}); err != nil {
 		t.Fatal(err)
 	}
