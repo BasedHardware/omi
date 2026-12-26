@@ -4131,6 +4131,15 @@
    ],
    "note": "Pre-release sizing estimate. At most one event per phone and UTC day, only when a failed recording file is still on the phone."
   },
+  "WAL Refusal Recovery Daily": {
+   "est_events_per_day": 2000,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/wal-refusal-recovery.sql"
+   ],
+   "note": "Pre-release sizing estimate. At most one event per phone and UTC day, only when the server refused one of its recording files with a 503. Only 2% of people send it, so the number of accounts is an estimate (times 50), and rare cases can be missing entirely."
+  },
   "WAL Reconcile Poll Summary": {
    "est_events_per_day": 177871,
    "identified": true,

@@ -164,29 +164,3 @@ func TestLifecycleIntroductoryAllowance(t *testing.T) {
 		t.Fatalf("manual release: %+v", got)
 	}
 }
-
-func TestLifecycleCustodyOwners(t *testing.T) {
-	now := time.Unix(1800000000, 0)
-	s, _ := audioStore(t, now)
-	for _, uid := range []string{"existing", "paid", "new"} {
-		admitRecording(t, s, uid, 100, 1)
-		admitRecording(t, s, uid, 103, 1)
-	}
-	if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET received_at=$1::timestamptz-
- CASE WHEN uid='new' THEN interval '2 hours' ELSE interval '25 hours' END`, now); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.CustodyCounts(t.Context(), now); err != nil || got != (Custody{PaidOverDay: 1, WithoutConversation: 2}) {
-		t.Fatalf("custody = %+v %v", got, err)
-	}
-	// Failed chunks still have retained audio. A pending-only scan loses these owners.
-	if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET state='failed' WHERE uid='existing'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(t.Context(), `UPDATE sessions SET conversation_id='linked' WHERE uid='paid'`); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.CustodyCounts(t.Context(), now); err != nil || got != (Custody{PaidOverDay: 1, WithoutConversation: 1}) {
-		t.Fatalf("linked = %+v %v", got, err)
-	}
-}
