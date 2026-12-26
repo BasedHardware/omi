@@ -211,6 +211,9 @@ BODY_DIGEST = {
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.deletion_requests.marked_uids': 'a036016114963cd1826bbc79fe06c2b8b053e9f0c1f568d5a6102c6fded4b581',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
+    'utils.support.early_recordings._marked': 'f4ed0b1c017a12a636a780627850228ab9e0f5a30889930655287508fa131182',
+    'utils.support.early_recordings._opened': 'd5f04afa48815508ac5265fb346f3de79d5addc9a1be4def648cf1287ece50b7',
+    'utils.support.early_recordings._rows': '0a14dd8a7eeb816d21b3de9d2e29170f3a90e3c36e181fa2527e75f82fdd86b8',
     'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
     'utils.support.holds._held_deferred_deletes': '612a521045553ef1b02d1eb81aac37a3c63a75c598ce5e99484c007c7c87e878',
@@ -219,7 +222,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '6b2b866396550223961f9d200e4a6381dc35816bc95115c43887ba431a2f0c26',
-    'database.conversations_v3.commit_projection': 'e5f85987bdbac02f3c58a40a3d22418acf2b1bdcbd019c86b9d65bac584dd74c',
+    'database.conversations_v3.commit_projection': '18c63a6beb3d18b3ab8dfbdfd99d2051ddc3dcd5bcfee77a3dc961565b7f7ded',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
@@ -1096,7 +1099,14 @@ _add(
         'database.action_items.delete_action_items_for_conversation', base={'uid': UID, 'conversation_id': 'conv-1'}
     )
 )
-_add(DriverEntry('database.action_items.get_action_item_ids', base={'uid': UID}, neutrals={'budget': _BUDGET}))
+_add(
+    DriverEntry(
+        'database.action_items.get_action_item_ids',
+        base={'uid': UID},
+        domains={'product': [False, True]},
+        neutrals={'budget': _BUDGET},
+    )
+)
 _add(
     DriverEntry(
         'database.action_item_dedup.probe_recent_dedup_ids',
@@ -1127,6 +1137,7 @@ _add(
                 'Python-only post-read owner default preservation; query shape unchanged',
             ),
             'fill_with_completed': (True, 'False only skips the completed read; no query shape of its own'),
+            'check_recording': (True, 'reads one conversation document by id; no query of its own'),
         },
     )
 )
@@ -1883,6 +1894,13 @@ _add(
         'database.conversation_visibility_counts.count_hidden',
         covered_by=('database.conversations.get_conversations_count',),
         reason='tombstone count query invoked by the count driver on every combo',
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversation_visibility_counts.count_early_with_geolocation',
+        covered_by=('database.conversations.count_conversations_with_geolocation',),
+        reason='equality reads of the marked rows that the geolocation count leaves out',
     )
 )
 _add(
@@ -4461,7 +4479,8 @@ for entry in (
         'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query. '
         'Re-reviewed 2026-12-25: a failed write is sorted by the shared size-limit text check; no new query. '
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
-        'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query.',
+        'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query. '
+        'Task removals use the conversation snapshot already read by the revision fence.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -5480,6 +5499,15 @@ for _key, _reason in (
         'Support operator CLI `hold status/release` only: one account\'s deleted_conversations tombstones, '
         'paged by document id (built-in __name__ order, start_after, limit) up to a fixed cap; held_deferred '
         'filtered in Python.',
+    ),
+    *(
+        (
+            f'utils.support.early_recordings.{name}',
+            'Support operator CLI and API `early-recordings` only: one account\'s conversations with a single '
+            'equality filter on a boolean mark (automatic single-field index, no order_by, no composite index), '
+            'field-masked.',
+        )
+        for name in ('_marked', '_opened', '_rows')
     ),
     (
         'utils.support.held_uploads._held_ledger_rows',

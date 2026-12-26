@@ -536,10 +536,14 @@ Automatic `SMART_MERGE` and `SYNC_UPDATE` refreshes with prior tasks use `utils/
 extraction omits them. Exact duplicates and conservative near-duplicates are skipped, including matches against completed or deleted rows
 and earlier additions in the same refresh. Token-set Jaccard similarity must be at least 0.8 after filler removal and a small verb synonym
 map; substitutions are refused and extra content is limited to final/latest/updated/revised modifiers. Numbers, codes, negation and
-directional/time qualifiers stay distinct. No model or embedding call is added, and matching is scoped to one conversation. A bounded
+directional/time qualifiers stay distinct in that rule. For tasks heard on the same transcript lines, both writers also
+pair similar wordings one to one, after exact matches. A shared line alone never suffices. A bounded
 conversation receipt (`action_item_refresh`, generation + hashed keys and task ids) retains aliases after edits and suppresses recreation
 after hard deletion; soft-deleted rows also suppress it. **The commit that creates tasks writes the first receipt; for older
-tasks, hard deletions and original titles edited before it are unknowable.**
+tasks, hard deletions and original titles edited before it are unknowable.** With preservation enabled, single and bulk
+task deletes store the wording hash, transcript line ids and a 32-byte fingerprint keyed with the server's secret
+in the same commit as removal. At most the newest 100 fingerprints survive, with at most 2,000 comparisons per
+task list. The receipt is omitted from conversation reads and data exports. It goes with the conversation on erasure.
 
 Before smart-merge or sync-bridge donor cleanup, an atomic transaction transfers donor task ids to the survivor without delivery. Exact
 matches are annotated with `refresh_duplicate_of`; ordinary unedited generated duplicates are soft-hidden, keeping the survivor ID.
@@ -573,18 +577,19 @@ Reconciling N existing rows and A additions reads two control/conversation docum
 reads, and writes A tasks and one receipt. Pending P rows add P vector-payload reads, P+2 claim reads and up to P claim writes and P worker
 reads. Donor transfer adds one conversation read, a second query/full-read pair, one patch per donor and the survivor receipt. Retries
 multiply these counts.
-A manual merge carries touched tasks with `carry_touched` and filters known suggestions with `drop_known`.
+A manual merge carries touched tasks and the newest 100 removals with `carry_touched` and filters known suggestions with `drop_known`.
 Every rewrite (first capture, a second finish, `USER_REPROCESS`, `SERVER_RECOVERY`, first open, or
 automatic preservation disabled) is one transaction in `action_item_refresh.stage_rewrite`. It reads the conversation and all of its
 task rows, and commits the new tasks, the removals, the receipt and the notes' own task list together, so a stopped worker
 leaves either the old tasks or the new ones, and of two workers the second sees what the first wrote.
 
 - **Only a task nobody touched is replaced:** extracted from the conversation, open, of the current account generation, and
-  known to be untouched by the same check a manual merge uses. A delivery claim alone does not make the task the
-  owner's. A completion, cancellation, edit, soft deletion, export or accepted suggestion does. An unknown history
-  keeps the task.
+  known to be untouched by the same check a manual merge uses. A notes rewrite stamps `updated_at` and
+  `notes_written_at` together. A delivery claim alone does not make the task the owner's. A completion, cancellation,
+  edit, soft deletion, export or accepted suggestion does. An unknown history keeps the task. A merge's hidden copy
+  never stands in for the live task.
 - **No new item repeats a task that stays or that the receipt knows is gone or reworded**, by exact identity or the
-  conservative near-duplicate rule. An untouched task with the same identity and due time is not written at all.
+  matching rules above. A rewording at the same due time keeps its id. Identical tasks need no write.
 - **Tasks linked to an outside app always stay.** That app may hold changes Omi has not read yet. New items are delivered.
 - **The receipt is joined, never replaced.** When it would pass 200 identities or 400 ids, or a conversation with tasks passes
   200 rows, it is marked `full`. The rewrite reads at most 201 task documents, including the overflow check.
