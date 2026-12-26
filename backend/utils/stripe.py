@@ -11,7 +11,7 @@ import stripe
 from config import prepaid_year, subscription_end
 from database import redis_db
 from database.checkout_intents import AccountChanged
-from utils.checkout_guard import AlreadySubscribed, create as guarded_checkout
+from utils.checkout_guard import AlreadySubscribed, ExistingPlan as ExistingPlan, create as guarded_checkout
 from utils import local_currency, subscription_schedule_discounts
 from utils.trial_reminder import checkout_trial_terms
 import logging

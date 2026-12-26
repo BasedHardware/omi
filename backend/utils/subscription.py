@@ -1175,6 +1175,63 @@ def _first_active_paid(uid: str, subs: List[Any]) -> Optional[Tuple[Subscription
     return None
 
 
+RENEWING_STATUSES = (*stripe_uid_heal.LIVE_STATUSES, 'past_due')
+
+
+def is_renewing_plan(uid: str, sub: Any) -> bool:
+    """An Omi plan of this account that can charge again. ``cancel_at`` also ends one (a prepaid year)."""
+    status = sub.get('status')
+    # Stripe can still collect a past_due renewal, even on a plan set to end.
+    ends = status != 'past_due' and (sub.get('cancel_at_period_end') or sub.get('cancel_at'))
+    return status in RENEWING_STATUSES and not ends and _first_active_paid(uid, [sub]) is not None
+
+
+def renewing_plans(uid: str, except_id: Optional[str] = None) -> List[Any]:
+    """This account's renewing plans on any Stripe customer, verified by id. Raises when Stripe cannot answer."""
+    found = stripe_uid_heal.verified_candidates(uid, except_id, RENEWING_STATUSES)
+    return [live for live in found if is_renewing_plan(uid, live)]
+
+
+def link_renewing_plan(uid: str) -> None:
+    """Store the plan that refused a checkout, so a refresh shows it and the billing portal opens. Never raises.
+
+    Same proof as the heal: ``verified_candidates`` and a write that fails if the account changed meanwhile.
+    """
+    try:
+        previous, fields = users_db.get_existing_user_subscription_and_fields(uid, ('stripe_customer_id',))
+        # A grant, a promo or Google Play can give access without a Stripe subscription.
+        if previous and (
+            previous.provider or (is_paid_plan(previous.plan) and not _stored_paid_period_lapsed(previous))
+        ):
+            return
+        plans = renewing_plans(uid)
+        paid = _first_active_paid(uid, [live for live in plans if live.get('status') != 'past_due'])
+        if paid:
+            plan, customer = paid
+        elif plans:
+            # An unpaid renewal gives no access. Stored as the webhook stores it, the app offers to pay it.
+            owed = plans[0]
+            customer = owed['customer']
+            plan = Subscription(
+                plan=PlanType.basic,
+                status=SubscriptionStatus.active,
+                stripe_subscription_id=owed['id'],
+                current_period_end=owed.get('current_period_end'),
+                current_period_start=owed.get('current_period_start'),
+                limits=get_basic_plan_limits(),
+            )
+        else:
+            return
+        users_db.update_user_subscription(
+            uid,
+            plan.model_dump(),
+            stripe_write=StripeSubscriptionWrite(previous, customer, fields.get('stripe_customer_id')),
+        )
+    except Exception as error:
+        # The refusal stands without the link. Provider errors can carry account data: log the type only.
+        logger.warning('Refused checkout could not link the existing plan: %s', type(error).__name__)
+
+
 def is_pending_cancellation(subscription: Optional[Subscription], now: Optional[int] = None) -> bool:
     if not subscription or not subscription.cancel_at_period_end:
         return False
