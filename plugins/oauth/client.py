@@ -181,9 +181,15 @@ class NotionClient:
         uid = record.get("uid") if isinstance(record, dict) else None
         return uid if uid else None
 
-    def get_oauth_url(self, uid: str):
+    def oauth_url_and_state(self, uid: str) -> tuple[str, str]:
+        """Return the provider URL and the single-use state it carries."""
         state = self.issue_state_token(uid)
-        return f"{self.auth_url}&state={requests.utils.quote(state, safe='')}"
+        url = f"{self.auth_url}&state={requests.utils.quote(state, safe='')}"
+        return url, state
+
+    def get_oauth_url(self, uid: str):
+        url, _state = self.oauth_url_and_state(uid)
+        return url
 
     def get_database(self, database_id: str, access_token: str, timeout: float = DEFAULT_TIMEOUT):
         resp: requests.Response
