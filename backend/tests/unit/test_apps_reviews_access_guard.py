@@ -127,6 +127,31 @@ def test_private_app_by_owner_succeeds(monkeypatch):
     assert reviews[0]['review'] == 'Excellent app, loved the workflow!'
 
 
+def test_app_with_missing_private_by_non_owner_returns_403(monkeypatch):
+    """Verify that an app with missing 'private' field fails closed (403) for non-owners."""
+    missing_private_app = _sample_app(id='missing-private-app', uid='owner-uid', approved=True)
+    missing_private_app.pop('private')
+    monkeypatch.setattr(apps_mod, 'get_available_app_by_id', lambda app_id, uid: missing_private_app)
+
+    with pytest.raises(HTTPException) as exc_info:
+        apps_mod.app_reviews('missing-private-app', uid='attacker-uid')
+
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.detail == 'You are not authorized to view this app'
+
+
+def test_app_with_missing_private_by_owner_succeeds(monkeypatch):
+    """Verify that the owner can still view reviews when 'private' field is missing."""
+    missing_private_app = _sample_app(id='missing-private-app', uid='owner-uid', approved=True)
+    missing_private_app.pop('private')
+    monkeypatch.setattr(apps_mod, 'get_available_app_by_id', lambda app_id, uid: missing_private_app)
+    monkeypatch.setattr(apps_mod, 'get_app_reviews', lambda app_id: _sample_reviews())
+
+    reviews = apps_mod.app_reviews('missing-private-app', uid='owner-uid')
+    assert len(reviews) == 1
+    assert reviews[0]['review'] == 'Excellent app, loved the workflow!'
+
+
 def test_public_approved_app_accessible_by_any_user(monkeypatch):
     """Verify that any authenticated user can view reviews of a public approved app."""
     public_app = _sample_app(id='public-app', uid='owner-uid', approved=True, private=False)
