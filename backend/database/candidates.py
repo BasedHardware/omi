@@ -16,6 +16,7 @@ from google.cloud.firestore_v1 import FieldFilter
 import database.action_items as action_items_db
 from database._client import db, get_firestore_client
 from database.action_items_cache import bump_action_items_list_version
+from database.conversation_effect_fence import require_conversation_not_tombstoned
 from database.firestore_index_registry import CANDIDATES_COMPATIBILITY_QUERY
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
@@ -524,8 +525,12 @@ def create_candidate(
     idempotency_key: str,
     account_generation: int,
     now: Optional[datetime] = None,
+    source_conversation_id: Optional[str] = None,
 ) -> CandidateRecord:
-    """Create one Candidate per request, coalescing exact pending or still-active accepted task creates."""
+    """Create one Candidate per request, coalescing exact pending or still-active accepted task creates.
+
+    Refused with ``ConversationEffectFenced`` once ``source_conversation_id`` was deleted.
+    """
 
     if not idempotency_key.strip():
         raise ValueError('idempotency_key is required')
@@ -552,6 +557,8 @@ def create_candidate(
     def apply(write_transaction):
         control_snapshot = _task_control_ref(uid).get(transaction=write_transaction)
         _validate_write_control(control_snapshot, uid=uid, account_generation=account_generation)
+        if source_conversation_id is not None:
+            require_conversation_not_tombstoned(write_transaction, db, uid, source_conversation_id)
 
         alias_snapshot = alias_ref.get(transaction=write_transaction)
         if alias_snapshot.exists:

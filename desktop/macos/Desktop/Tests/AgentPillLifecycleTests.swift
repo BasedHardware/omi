@@ -1474,8 +1474,10 @@ import XCTest
         && apiSource.contains("throw CredentialHealthError.requiresLogin"),
       "Definitive session 401 after retry must invalidate and require login")
     XCTAssertTrue(
-      apiSource.contains("} catch AuthError.notSignedIn {\n      await invalidateSessionAfterUnauthorized"),
-      "Only definitive not-signed-in refresh failures should invalidate and require login")
+      apiSource.contains(
+        "} catch AuthError.notSignedIn {\n      try validateExpectedOwner(authPolicy)\n"
+          + "      await invalidateSessionAfterUnauthorized"),
+      "Only definitive not-signed-in refresh failures of the current session should invalidate and require login")
     XCTAssertTrue(
       hubSource.contains("self.releaseMint(generation: mintGeneration, ownerScope: ownerScope)")
         && hubSource.contains(

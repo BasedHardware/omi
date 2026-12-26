@@ -3,15 +3,19 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:omi/backend/http/api/conversation_page_headers.dart';
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 
@@ -37,12 +41,30 @@ http.Response page(Iterable<ServerConversation> rows, {String? cursor, bool more
 
 List<ServerConversation> rows(int from, int to) => [for (var i = from; i < to; i++) row(i)];
 
+class _HeldCacheWrite extends InMemorySharedPreferencesStore {
+  _HeldCacheWrite() : super.empty();
+
+  final release = Completer<void>();
+  bool held = false;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (key == 'flutter.cachedConversations') {
+      held = true;
+      await release.future;
+    }
+    return super.setValue(valueType, key, value);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {
+    Env.overrideApiBaseUrl('http://127.0.0.1:1/');
     SharedPreferences.setMockInitialValues({'uid': 'fixture-home'});
     await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
   });
+  tearDown(Env.clearApiBaseUrlOverrideForTesting);
 
   ConversationProvider providerFor(Future<http.Response> Function(Uri) serve, List<Uri> requests) {
     final api = ConversationApi(
@@ -126,6 +148,198 @@ void main() {
     await provider.fetchConversations();
     await provider.getMoreConversationsFromServer();
     expect(requests.last.queryParameters['cursor'], 'k1');
+  });
+
+  for (final failed in {
+    'a page cut before its first row': http.Response('[]', 200, headers: {
+      'x-omi-conversation-page-size': '0',
+      'x-omi-has-more': 'true',
+      'x-omi-list-truncated': 'true',
+    }),
+    'a 503': http.Response('{}', 503),
+  }.entries) {
+    test('a filter change that ends in ${failed.key} does not page from the old position', () async {
+      final requests = <Uri>[];
+      var fail = false;
+      final provider = providerFor((uri) async => fail ? failed.value : await threePages(uri), requests);
+      await provider.fetchConversations();
+      await provider.getMoreConversationsFromServer();
+
+      fail = true;
+      provider.showStarredOnly = true;
+      expect(await provider.fetchConversations(), isFalse);
+      fail = false;
+      expect(await provider.getMoreConversationsFromServer(), isFalse);
+      expect(requests, hasLength(3), reason: 'nothing is asked at row 100 of the unfiltered list');
+
+      // A refresh can answer before the retry; paging then goes on from the first page of the filter.
+      await provider.forceRefreshConversations();
+      expect(provider.hasMoreConversations, isTrue);
+      await provider.getMoreConversationsFromServer();
+      expect(requests.last.queryParameters['starred'], 'true');
+      expect(requests.last.queryParameters['cursor'], 'k1');
+    });
+  }
+
+  for (final refreshFails in [true, false]) {
+    test('a refresh that overtakes a filter change starts from the new filter (fails: $refreshFails)', () async {
+      final requests = <Uri>[];
+      final first = Completer<http.Response>();
+      var overtaken = false;
+      final provider = providerFor((uri) {
+        if (uri.queryParameters['starred'] != 'true') return threePages(uri);
+        if (!overtaken) {
+          overtaken = true;
+          return first.future;
+        }
+        return refreshFails ? Future.value(http.Response('{}', 503)) : threePages(uri);
+      }, requests);
+      await provider.fetchConversations();
+      await provider.getMoreConversationsFromServer();
+
+      provider.showStarredOnly = true;
+      final change = provider.fetchConversations();
+      await provider.forceRefreshConversations();
+      first.complete(page(rows(0, 50), cursor: 'late'));
+      await change;
+
+      expect(provider.isAwaitingInitialFetchRetry, refreshFails);
+      expect(await provider.getMoreConversationsFromServer(), !refreshFails);
+      expect(
+          requests.where((uri) => uri.queryParameters['starred'] == 'true').map((uri) => uri.queryParameters['cursor']),
+          [null, null, if (!refreshFails) 'k1']);
+    });
+  }
+
+  for (final change in <String, Future<void> Function(ConversationProvider)>{
+    'a confirmed delete': (provider) {
+      provider.conversationDeleteFetcherOverride = (_) async => true;
+      return provider.deleteConversationOnServer('c3');
+    },
+    'a finished merge': (provider) => provider.onMergeCompleted('c2', ['c3', 'c4'], merged: row(2)),
+  }.entries) {
+    for (final firstPage in [true, false]) {
+      test('${change.key} during ${firstPage ? 'the first read: Home reads it again' : 'a refresh: no extra read'}',
+          () {
+        // Virtual time does not reach the isolate that encodes a longer list for the cache.
+        final encodeThreshold = SharedPreferencesUtil.cachedConversationsBackgroundEncodeThreshold;
+        SharedPreferencesUtil.cachedConversationsBackgroundEncodeThreshold = 1000;
+        addTearDown(() => SharedPreferencesUtil.cachedConversationsBackgroundEncodeThreshold = encodeThreshold);
+        fakeAsync((async) {
+          final requests = <Uri>[];
+          final held = Completer<http.Response>();
+          var hold = firstPage;
+          final provider = ConversationProvider(
+              conversationApi: ConversationApi(
+                  baseUrl: 'http://127.0.0.1:1/',
+                  send: (request) {
+                    final uri = Uri.parse(request.url);
+                    requests.add(uri);
+                    return hold ? held.future : threePages(uri);
+                  }),
+              conversationCacheLoader: () async => [],
+              isSignedIn: () => true);
+          if (!firstPage) {
+            unawaited(provider.fetchConversations());
+            async.flushMicrotasks();
+            hold = true;
+          }
+          unawaited(provider.fetchConversations());
+          async.flushMicrotasks();
+          final before = requests.length;
+
+          unawaited(change.value(provider));
+          async.flushMicrotasks();
+          hold = false;
+          held.complete(page(rows(0, 50), cursor: 'dropped'));
+          async.elapse(const Duration(milliseconds: 1900));
+          expect(requests, hasLength(before));
+          async.elapse(const Duration(milliseconds: 100));
+
+          expect(requests, hasLength(firstPage ? before + 1 : before));
+          expect(provider.conversations.map((c) => c.id), isNot(contains('c3')));
+          expect(provider.isAwaitingInitialFetchRetry, isFalse);
+          unawaited(provider.getMoreConversationsFromServer());
+          async.flushMicrotasks();
+          expect(requests.last.queryParameters['cursor'], 'k1');
+          expect(provider.conversations.map((c) => c.id), contains('c99'));
+          provider.dispose();
+        });
+      });
+    }
+  }
+
+  test('a read that starts while a merge writes the cache is not read again', () {
+    fakeAsync((async) {
+      final store = _HeldCacheWrite();
+      SharedPreferencesStorePlatform.instance = store;
+      final requests = <Uri>[];
+      final answers = <Completer<http.Response>>[];
+      final provider = providerFor((uri) {
+        answers.add(Completer());
+        return answers.last.future;
+      }, requests);
+      unawaited(provider.fetchConversations());
+      async.flushMicrotasks();
+      var merged = false;
+      unawaited(provider.onMergeCompleted('c2', ['c3', 'c4'], merged: row(2)).then((_) => merged = true));
+      async.flushMicrotasks();
+      expect(store.held, isTrue);
+
+      provider.showStarredOnly = true;
+      unawaited(provider.fetchConversations());
+      async.flushMicrotasks();
+      store.release.complete();
+      async.elapse(const Duration(seconds: 5));
+      expect(merged, isTrue);
+      expect(provider.isLoadingConversations, isTrue);
+      expect(requests, hasLength(2));
+
+      answers.last.complete(page([row(0)..starred = true], cursor: 'k1'));
+      async.flushMicrotasks();
+      expect(provider.hasMoreConversations, isTrue);
+      expect(provider.isAwaitingInitialFetchRetry, isFalse);
+    });
+  });
+
+  test('two failed merges that drop the first read leave Home with its first page', () {
+    final encodeThreshold = SharedPreferencesUtil.cachedConversationsBackgroundEncodeThreshold;
+    SharedPreferencesUtil.cachedConversationsBackgroundEncodeThreshold = 1000;
+    addTearDown(() => SharedPreferencesUtil.cachedConversationsBackgroundEncodeThreshold = encodeThreshold);
+    fakeAsync((async) {
+      final requests = <Uri>[];
+      final held = Completer<http.Response>();
+      var hold = true;
+      final provider = ConversationProvider(
+          conversationApi: ConversationApi(
+              baseUrl: 'http://127.0.0.1:1/',
+              send: (request) {
+                final uri = Uri.parse(request.url);
+                requests.add(uri);
+                return hold ? held.future : threePages(uri);
+              }),
+          conversationCacheLoader: () async => [],
+          mergeConversationFetcher: (id) async => ApiSuccess(row(int.parse(id.substring(1)))),
+          isSignedIn: () => true);
+      unawaited(provider.fetchConversations());
+      async.flushMicrotasks();
+      provider.watchMerge(['c1', 'c2'], targetId: 'first');
+      provider.watchMerge(['c3', 'c4'], targetId: 'second');
+      async.elapse(provider.mergeProbeInterval);
+      expect(provider.mergingConversationIds, isEmpty);
+
+      hold = false;
+      held.complete(page(rows(0, 50), cursor: 'dropped'));
+      async.elapse(const Duration(seconds: 5));
+      // The first read, the refresh after the first merge that the second one drops, and the read in its place.
+      expect(requests, hasLength(3));
+      expect(provider.isAwaitingInitialFetchRetry, isFalse);
+      unawaited(provider.getMoreConversationsFromServer());
+      async.flushMicrotasks();
+      expect(requests.last.queryParameters['cursor'], 'k1');
+      expect(provider.conversations.map((c) => c.id), contains('c99'));
+      provider.dispose();
+    });
   });
 
   test('a refresh waits for an older page in flight instead of throwing it away', () async {

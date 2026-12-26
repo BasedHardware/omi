@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import os
 
 @testable import Omi_Computer
 
@@ -213,10 +214,13 @@ import XCTest
       let retried = expectation(description: "connect is tried again after an offline token refresh")
       let ended = expectation(description: "the last attempt has ended")
       let (thirdAttempt, release) = AsyncStream<Void>.makeStream()
-      var attempts = 0
-      service.authHeaderHookForTesting = {
-        attempts += 1
-        if attempts == 3 {
+      let attempts = OSAllocatedUnfairLock(initialState: 0)
+      service.authHeaderForTesting = {
+        let attempt = attempts.withLock { count in
+          count += 1
+          return count
+        }
+        if attempt == 3 {
           retried.fulfill()
           for await _ in thirdAttempt {}
           ended.fulfill()
@@ -239,7 +243,7 @@ import XCTest
     func testSignedOutConnectFailsAtOnce() async throws {
       let service = try makeService(FrameLog())
       let failed = expectation(description: "signed out is surfaced")
-      service.authHeaderHookForTesting = { throw AuthError.notSignedIn }
+      service.authHeaderForTesting = { throw AuthError.notSignedIn }
       service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in failed.fulfill() })
       await fulfillment(of: [failed], timeout: 10)
       XCTAssertEqual(service.reconnectAttempts, 0)

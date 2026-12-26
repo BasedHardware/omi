@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Background service for retrying failed transcription uploads
 /// Runs a periodic timer to check for pending/failed sessions and attempt upload
@@ -12,6 +13,8 @@ class TranscriptionRetryService: @unchecked Sendable {
   private let retryInterval: TimeInterval = 60  // Check every 60 seconds
   private var consecutiveDBFailures = 0
   private let maxConsecutiveDBFailures = 3
+  /// Accounts whose recordings from earlier launches were already recovered.
+  private let recoveredOwners = OSAllocatedUnfairLock<Set<String>>(initialState: [])
 
   private init() {}
 
@@ -47,27 +50,48 @@ class TranscriptionRetryService: @unchecked Sendable {
 
   // MARK: - Recovery
 
-  /// Recover pending transcriptions on app launch
-  /// Call this after database initialization
+  /// Recover the signed-in account's pending transcriptions of earlier launches.
+  /// Called once at launch, after database initialization; an account that signs
+  /// in later is recovered by its first retry pass.
   func recoverPendingTranscriptions() async {
+    let owner = RecordingOwnerScope.binding
+    guard owner == RuntimeOwnerIdentity.currentOwnerId() else {
+      log("TranscriptionRetryService: Recovery deferred until an account is signed in")
+      return
+    }
+    await RecordingOwnerScope.$ownerID.withValue(owner) {
+      guard await recoverSessionsOfEarlierLaunches() else { return }
+      recoveredOwners.withLock { _ = $0.insert(owner) }
+    }
+  }
+
+  /// False when something is left for the next pass. One unreadable row must not
+  /// keep the account's other recordings from being finished.
+  private func recoverSessionsOfEarlierLaunches() async -> Bool {
     log("TranscriptionRetryService: Checking for pending transcriptions...")
+    var recoveredAll = true
 
     do {
       // First, find any crashed sessions (status = 'recording' from previous run)
-      let crashedSessions = try await TranscriptionStorage.shared.getCrashedSessions()
+      // This launch's rows may still be recording; the abandoned-row sweep owns them.
+      // The clock can step back, so the rows known to be live are excluded by id too.
+      let (active, protected) = await liveRecordings()
+      let crashedSessions = try await TranscriptionStorage.shared.getCrashedSessions().filter { session in
+        session.createdAt < CaptureLaunchContext.launchedAt && session.id != active
+          && !(session.captureAttemptId.map(protected.contains) ?? false)
+      }
       if !crashedSessions.isEmpty {
         log("TranscriptionRetryService: Found \(crashedSessions.count) crashed sessions")
         for session in crashedSessions {
-          // Skip sessions that are too recent - they might be actively recording
-          // (race condition: recovery runs before segments arrive)
-          let sessionAge = Date().timeIntervalSince(session.createdAt)
-          if sessionAge < 30 {
-            log(
-              "TranscriptionRetryService: Skipping recent session \(session.id!) (age: \(String(format: "%.1f", sessionAge))s)"
-            )
+          do {
+            try await recoverUnfinishedRecordingSession(session, label: "crashed")
+          } catch is CancellationError {
+            return false
+          } catch {
+            logError("TranscriptionRetryService: Failed to recover crashed session \(session.id ?? -1)", error: error)
+            recoveredAll = false
             continue
           }
-
           // The armed capture attempt that owned this session died with the
           // process; emit its terminal record as `pending` so the attempt
           // funnel can bound mid-flight deaths. Only the persisted join key
@@ -77,7 +101,6 @@ class TranscriptionRetryService: @unchecked Sendable {
               AnalyticsManager.shared.captureAttemptPendingOutcome(attemptId: attemptId)
             }
           }
-          try await recoverUnfinishedRecordingSession(session, label: "crashed")
         }
       }
 
@@ -88,9 +111,10 @@ class TranscriptionRetryService: @unchecked Sendable {
       log(
         "TranscriptionRetryService: Stats - total=\(stats.totalSessions), pending=\(stats.pendingCount), failed=\(stats.failedCount), completed=\(stats.completedCount)"
       )
-
+      return recoveredAll
     } catch {
       logError("TranscriptionRetryService: Recovery failed", error: error)
+      return false
     }
   }
 
@@ -125,13 +149,31 @@ class TranscriptionRetryService: @unchecked Sendable {
     createdOnOrAfter: Date? = nil,
     now: Date = Date()
   ) async throws {
-    // Snapshot both sides of the stop handoff in one actor turn. Keep this
-    // snapshot through the sweep even if the drain finishes during the query.
+    try await RecordingOwnerScope.$ownerID.withValue(RecordingOwnerScope.binding) {
+      try await sweepAbandonedRecordingSessions(
+        activeSessionId: activeSessionId, createdOnOrAfter: createdOnOrAfter, now: now)
+    }
+  }
+
+  /// The running recording's row, and the capture attempts whose rows are still
+  /// being created or finished.
+  @MainActor
+  private func liveRecordings(activeSessionId: Int64? = nil) -> (active: Int64?, protected: Set<String>) {
     let active = activeSessionId ?? AppState.current?.currentSessionId
     var protected = AppState.pendingCaptureStops
     if active == nil, let unbound = AppState.current?.captureAttempt?.attemptId {
       protected.insert(unbound)
     }
+    return (active, protected)
+  }
+
+  @MainActor
+  private func sweepAbandonedRecordingSessions(
+    activeSessionId: Int64?, createdOnOrAfter: Date?, now: Date
+  ) async throws {
+    // Snapshot both sides of the stop handoff in one actor turn. Keep this
+    // snapshot through the sweep even if the drain finishes during the query.
+    let (active, protected) = liveRecordings(activeSessionId: activeSessionId)
     let abandoned = try await TranscriptionStorage.shared.getAbandonedRecordingSessions(
       excluding: active,
       createdOnOrAfter: createdOnOrAfter ?? CaptureLaunchContext.launchedAt,
@@ -202,6 +244,18 @@ class TranscriptionRetryService: @unchecked Sendable {
 
   // MARK: - Retry Queue Processing
 
+  /// One retry pass over the open account's unfinished recordings. The first one
+  /// for an account that signed in after launch also covers earlier launches.
+  func recoverOpenAccount() async throws {
+    try await recoverAbandonedRecordingSessions()
+    let owner = RecordingOwnerScope.binding
+    if recoveredOwners.withLock({ $0.contains(owner) }) {
+      await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    } else {
+      await recoverPendingTranscriptions()
+    }
+  }
+
   /// Process the retry queue (called periodically by timer)
   private func processRetryQueue() async {
     // Skip if user is signed out (tokens are cleared)
@@ -226,8 +280,7 @@ class TranscriptionRetryService: @unchecked Sendable {
       _ = try await TranscriptionStorage.shared.getStats()
       if consecutiveDBFailures > 0 { log("TranscriptionRetryService: DB healthy again") }
       consecutiveDBFailures = 0
-      try await recoverAbandonedRecordingSessions()
-      await ConversationFinalizationService.shared.recoverPendingFinalizations()
+      try await recoverOpenAccount()
       let left = try await TranscriptionStorage.shared.getStats()
       waitingUploads = left.pendingCount + left.failedCount
 

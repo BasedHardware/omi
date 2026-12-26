@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -54,7 +56,7 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 			fenced = true
 			continue
 		}
-		binding.IDs = []string{sid, cid, target}
+		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
 		ids = append(ids, binding)
 	}
 	if err = rows.Err(); err != nil {
@@ -115,7 +117,8 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 	if UnsettledDeletion(cause) {
 		longest = 750
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks SET
+	var charged string // the month whose claim reserved the chunk's seconds
+	err := s.pool.QueryRow(ctx, `UPDATE session_chunks SET
  state=CASE WHEN $4 THEN 'failed' ELSE 'pending' END,
  settled_at=CASE WHEN $4 THEN statement_timestamp() END,
  attempts=attempts-CASE WHEN $4 THEN 0 ELSE 1 END,
@@ -125,19 +128,20 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
  ready_at=statement_timestamp()+`+refusalPause+`
  FROM (SELECT 0.8+0.4*random() AS jitter) spread
  WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
- AND route IN ('modulate','soniox') AND result IS NULL AND (authorized_at IS NOT NULL)=$6`,
-		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest)
+ AND route IN ('modulate','soniox') AND result IS NULL AND (authorized_at IS NOT NULL)=$6
+ RETURNING COALESCE(metadata->>'free_period','')`,
+		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest).Scan(&charged)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return session.ErrLease
+	}
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return session.ErrLease
 	}
 	if stage == AfterReply {
 		s.observeResent(settledAudio{l.Chunk.Route, l.Chunk.CaptureEnd - l.Chunk.CaptureStart}, true)
 	}
-	if deleted {
-		s.releaseSettled(ctx, a.Tenant())
+	if deleted && charged != "" {
+		s.releaseSettled(ctx, a, charged)
 	}
 	return nil
 }
@@ -173,6 +177,8 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 		outcome = "span_overlap"
 	case errors.Is(err, docstore.ErrSpanUnknown):
 		outcome = "span_unknown"
+	case errors.Is(err, docstore.ErrSendBlocked):
+		outcome = "send_blocked"
 	case errors.Is(err, docstore.ErrPath):
 		outcome = "invalid_binding"
 	case err != nil:
@@ -190,5 +196,6 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 // UnsettledDeletion reports a binding that a repeated read cannot resolve
 // soon. Its reply holds audio that may be deleted, so nobody should wait on it.
 func UnsettledDeletion(err error) bool {
-	return errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown) || errors.Is(err, docstore.ErrPath)
+	return errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown) || errors.Is(err, docstore.ErrPath) ||
+		errors.Is(err, docstore.ErrSendBlocked)
 }
