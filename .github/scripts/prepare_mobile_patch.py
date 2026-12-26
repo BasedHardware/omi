@@ -35,13 +35,16 @@ def common_ancestor(first: str, second: str) -> str:
 
 MAIN = "refs/remotes/origin/main"
 CUSTODY_DOC = "app/lib/services/wals/CUSTODY.md"
+CAPTURE_DOC = "app/lib/services/capture/CAPTURE_POLICY.md"
 # Repository records that CI makes a Dart fix change in the same PR: a flagged one, or one
 # that removes a battery lint exception. None is an app build input, so the candidate keeps
 # the store source's copy of each.
 RECORDS = (
     CUSTODY_DOC,
+    CAPTURE_DOC,
     "app/contracts/battery/lint-allowlist.json",
     "backend/docs/feature-flag-registry.md",
+    "config/feature-flag-settlements.json",
     "config/feature-flags.yaml",
     "web/admin/docs/posthog-events.md",
 )
@@ -144,6 +147,7 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                 "app/integration_test",
                 "app/changelog/unreleased",
                 f":(exclude,literal){CUSTODY_DOC}",
+                f":(exclude,literal){CAPTURE_DOC}",
             )
             git("apply", "--cached", "--whitespace=nowarn", index=index, data=diff)
         tooling = git("ls-tree", "-z", MAIN, "--", *RELEASE_TOOLING)

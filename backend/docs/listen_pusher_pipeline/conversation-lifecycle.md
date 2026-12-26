@@ -23,6 +23,8 @@ before an upload's first words land and clears it when the upload held none, so 
 ## Conversation ownership after End
 
 For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.
+It is the first End after its last line starts, also when that line
+[runs past the End](changes/2026-12-26-v3-end-instant-crossing-line.md).
 Its stored transcript and recording claims retain priority. It can also take unclaimed speech from
 up to one silence gap before its start, bounded by the previous End and the end of an earlier
 conversation. Its reach stops at its End or the start of a later row that begins at or after
@@ -1086,6 +1088,10 @@ Task payloads and the reconciler protocol are unchanged. The workspace release
 floor excludes older workers whose completion cannot fence a re-arm. For
 emergency handback, roll out the switch off to all purge consumers. See the
 [rollback and canary contract](../runbooks/conversation-purge-coalescing.md).
+
+### Summary progress streams
+
+Wire contract moved to [summary progress streams](changes/2026-12-23-summary-progress-streams.md).
 
 ### Abandoned conversation audio purges
 
