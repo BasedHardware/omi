@@ -20,7 +20,8 @@ list, its rate, the age rule and the privacy fence still decide.
   a day after the last piece was published. A charge that is later than that is missing from the next comparison.
 - A recording that began to appear is finished. Its pieces go before a held or unfinished one that comes in front of
   them later, also when other uploads used the minutes meanwhile or the account left the cohort. When the release refuses
-  such a piece, what is in front of it gets its ordinary turn for a minute.
+  such a piece, also for the hour's budget or the projection, what is in front of it gets its ordinary turn for a
+  minute.
 - No paid plan or trial stored, cloud storage not switched off, our own recognition in use. An unreadable record holds.
 - Recordings go in order: what waits behind one that does not fit, or is unfinished, waits too.
 
@@ -31,7 +32,9 @@ no live fair use.
 ([allowance checks](../entitlement-and-caps.md)). Next to a release it can still end past the limit, by the length of
 what is in recognition and what was released but not charged at that moment. A piece that an operator runs again inside
 a recording shown already is not judged again. A quarantined piece of another upload inside the recording is not seen:
-check for one before adding an account.
+check for one before adding an account. A piece of the upload that ended for good without a result (its conversation was
+deleted, or it was replaced or cancelled) holds its recording and what waits behind it: `prepare_accounting` does not
+charge such an upload either.
 
 **Refusals** in `omi_batch_pipeline_backlog_refused_total{reason}`: `free_minutes` (does not fit),
 `free_unfinished` (a piece is missing or the recording is too long), `free_uncharged` (waits for the last charge).

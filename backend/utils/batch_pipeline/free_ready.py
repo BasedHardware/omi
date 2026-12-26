@@ -24,7 +24,7 @@ from threading import Lock
 
 from cachetools import TTLCache
 
-from config.conversations_v3 import boundary_seconds
+from config.conversations_v3_timing import boundary_seconds
 from config.plan_catalog import allocation_limit
 from config.rollout_cohorts import FREE_READY_TEXT_COHORT, in_rollout_cohort
 from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
@@ -32,7 +32,8 @@ from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_legacy_period import capture_period, legacy_period, stamped_period
 from database.batch_pipeline_projection_usage import usage_stamp
 from database.funded_usage_session import read_month
-from database.sync_ledger import BATCH_PARTIAL_STATUS, sync_content_ledger_ref
+from database.sync_content_documents import sync_content_document
+from database.sync_ledger_ownership import BATCH_PARTIAL_STATUS  # sync_ledger pulls Cloud Tasks into the GPU worker.
 from models.users import Subscription
 from utils.batch_pipeline.held_terminal import held_without_recovery
 
@@ -78,9 +79,12 @@ def first_pending(tx, owner: dict, key: str, held) -> dict | None:
     return head
 
 
-def step_back(owner: dict, key: str) -> None:
-    """The release refused: what waits in front of a begun recording gets its ordinary turn for a minute."""
-    if grant := owner.get(FIELD):
+def step_back(owner: dict, key: str, job: dict) -> None:
+    """The release refused a piece of a begun recording: what waits in front of it gets its ordinary turn for a minute.
+
+    A refusal of what is in front does not count, or the turn would never end.
+    """
+    if (grant := owner.get(FIELD)) and _covers(grant, job):
         with _refused_lock:
             _retry[(key, grant['at'])] = 'refused'
 
@@ -116,8 +120,10 @@ def _judge(tx, client, job: dict, now: float, store) -> tuple[str, dict | None]:
     owner_id = job['owner_id']
     if not _free(client, owner_id, now):
         return 'unpaid', None
+    # Parking and its release both write this row. Read before the pending pieces, so none changes sides in between.
+    parked = tx.get('allowance_holds', job['owner_key'])
     rows, siblings = _recording(tx, job)
-    if not rows or _parked(tx, store, rows):
+    if not rows or (parked and _parked(tx, store, rows)):
         return 'free_unfinished', None
     needed: dict[str, float] = {}
     uploads = {row['projection_binding']['content_id'] for row in rows}
@@ -232,8 +238,6 @@ def _waiting(tx, wanted: set[str], siblings: list[dict]) -> bool:
 def _parked(tx, store, rows: list[dict]) -> bool:
     """Whether a piece parked for the allowance, of any upload, belongs to this recording. It is not pending."""
     key, gap = rows[0]['owner_key'], boundary_seconds(cohesion=True)[0]
-    if not tx.get('allowance_holds', key):  # Parking writes this row, so a piece parked meanwhile is a conflict.
-        return False
     start = rows[0]['capture_at'] - gap
     end = max(row['capture_at'] + row['duration_seconds'] for row in rows) + gap
     page = store.allowance_page(key, (start - PARKED_SECONDS, ''), PAGE_ROWS, before=end)
@@ -269,7 +273,7 @@ def _used(client, owner_id: str, month: str) -> float:
 
 
 def _ledger(client, owner_id: str, content: str) -> dict:
-    return sync_content_ledger_ref(client, owner_id, content).get().to_dict() or {}
+    return sync_content_document(client, owner_id, content).get().to_dict() or {}
 
 
 def _paid(client, owner_id: str, siblings: list[dict]) -> float:

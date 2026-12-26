@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
+from cachetools import TTLCache
 
 from config import rollout_cohorts
 from database import batch_pipeline_legacy_period as legacy_period
@@ -44,7 +45,7 @@ class World:
         monkeypatch.setattr(free_ready, 'read_month', self._month)
         monkeypatch.setattr(
             free_ready,
-            'sync_content_ledger_ref',
+            'sync_content_document',
             lambda _, uid, content: Mock(
                 get=lambda: Mock(to_dict=lambda: self.ledgers.get(content, {'status': 'partial'})),
             ),
@@ -89,6 +90,9 @@ class World:
         self.store.run(lambda tx: tx.put(table, key, row))
 
     def open(self):
+        # A counter set back to zero below a block that is already prepaid reads as closed.
+        for row in [row for row in self.store.rows if row[0] == 'backlog_release' and row[1] != 'gate']:
+            del self.store.rows[row]
         self.put(
             'backlog_release',
             'gate',
@@ -367,6 +371,37 @@ def test_a_begun_recording_the_release_refuses_gives_way_to_what_is_in_front(wor
     assert merge.commit_next(OWNER, world.now) is None and world.refusal() == 'allowlist'
     assert head()['segment_id'] == 'early'
     assert world.drain() == ['b']
+
+
+@pytest.mark.parametrize('stop', ['list', 'budget', 'projection'])
+def test_a_begun_recording_goes_on_a_minute_after_one_refusal(world, monkeypatch, stop):
+    """What is in front is refused at every visit meanwhile, which must not give it another minute."""
+    clock = [0.0]
+    monkeypatch.setattr(free_ready, '_retry', TTLCache(10_000, free_ready.RETRY_SECONDS, timer=lambda: clock[0]))
+    world.piece('a', DEC, 10, siblings=['a', 'b'])
+    world.piece('b', DEC + 11 * MINUTE, 10, siblings=['a', 'b'])
+    world.open()
+    merge = OrderedMerge(world.store, catch_up_depth=0)
+    assert merge.commit_next(OWNER, world.now)['segment_id'] == 'a'
+    world.piece('early', DEC - 3600, 10, upload='u0')
+    row = world.store.rows['owners', owner_key(OWNER)]
+    if stop == 'list':
+        world.store.rows['backlog_release', 'gate'].update(schema_version=2, mode='allowlist_only', owner_keys=[])
+    elif stop == 'budget':
+        world.open()
+        world.store.rows['backlog_release', 'gate'].update(rate_per_hour=1, tokens_used=1)
+    else:
+        row['projection_watermark'] = 7
+    assert merge.commit_next(OWNER, world.now) is None
+    assert world.refusal() == {'list': 'allowlist', 'budget': 'rate', 'projection': 'projection'}[stop]
+    world.open()
+    row.pop('projection_watermark', None)
+    went = []
+    for _ in range(4):  # The pump comes back every 20 seconds.
+        entry = merge.commit_next(OWNER, world.now)
+        went.append(entry and entry['segment_id'])
+        clock[0] += 20
+    assert went == [None, None, None, 'b'] and world.refusal() == 'free_uncharged'
 
 
 def test_a_begun_recording_is_finished_after_the_cohort_or_the_minutes_end(world, monkeypatch):
