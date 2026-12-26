@@ -558,6 +558,15 @@ Uploads carrying BYOK keys, deployments without Cloud Tasks and the developer AP
 run the notes in the API process, because a job cannot hold request keys and the
 developer API answers with the finished conversation.
 
+For a repeatable signed-in upload with a personal language model key, the
+20-second wait includes preparation and queueing. Work gets 19 seconds.
+The upload reserves its notes attempt on the stored transcript before dispatch.
+A timeout or uncertain provider outcome ends automatic notes for that upload.
+A matching repeat can acknowledge the saved transcript without another request.
+Different or additional words stay retryable. A screenshot pass that stores
+no frames still records adjudication and schedules no notes refresh.
+See the [timeout change](changes/2026-12-26-upload-notes-deadline.md).
+
 A delete during processing wins: the job finds the row gone, or the recording's
 session id tombstoned, and writes nothing. See the
 [change note](changes/2026-12-22-from-segments-durable-handoff.md).

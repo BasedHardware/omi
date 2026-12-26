@@ -17,6 +17,7 @@ from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
 
 import logging
+import httpx
 import os
 import threading
 from datetime import datetime, timedelta, timezone
@@ -65,6 +66,7 @@ from utils.llm.gateway_error_contract import (
 )
 from utils.observability.fallback import record_fallback
 from utils.observability.transcription import record_sync_intake_outcome
+from utils.other.request_deadline import take_unused_upload_attempt
 from utils.other.storage import count_retained_raw_conversation_objects
 from utils.journey_metrics_contract import bounded_client_kind
 from utils.observability.journeys import record_client_journey_accepted, record_journey_accepted
@@ -375,7 +377,7 @@ def reclaim_stale_processing(
         conversation_id,
         ConversationStatus.processing,
         ConversationStatus.processing,
-        extra_updates={**extra_updates, 'processing_admitted_at': datetime.now(timezone.utc)},
+        extra_updates={'processing_admitted_at': datetime.now(timezone.utc), **extra_updates},
         expected_fields=expected_fields,
     )
 
@@ -560,6 +562,54 @@ def close_oversized_in_progress_conversation(
         firestore_client=firestore_client,
         recovery_fences=recovery_fences,
         recovery_cutoff=recovery_cutoff,
+    )
+
+
+OWN_KEY_AUTOMATIC_NOTES_TRIES = 5
+
+
+def settle_own_key_upload_failure(
+    uid: str,
+    conversation_id: str,
+    error: BaseException | None,
+    *,
+    admitted_at: datetime,
+    started: bool = True,
+    expected_metadata: dict,
+    words: tuple[str, ...],
+    expected_updated_at: datetime | None = None,
+) -> bool:
+    """Only the upload that owns this admission may stop or release it."""
+    failures = int(expected_metadata.get('own_key_notes_failures') or 0) + int(started)
+    # An HTTP error or a dropped response can follow a billable request.
+    # A failed connection is the only automatic retry after entering processing.
+    retry_connect = (
+        isinstance(error, httpx.ConnectError)
+        and failures < OWN_KEY_AUTOMATIC_NOTES_TRIES
+        and take_unused_upload_attempt()
+    )
+    stop = started and not retry_connect
+    return conversations_db.claim_conversation_status(
+        uid,
+        conversation_id,
+        ConversationStatus.processing,
+        ConversationStatus.completed if stop else ConversationStatus.in_progress,
+        upload_words=words,
+        **({'expected_updated_at': expected_updated_at} if expected_updated_at is not None else {}),
+        expected_fields={
+            'processing_admitted_at': admitted_at,
+            'external_data': expected_metadata,
+            'finalization_job_id': None,
+            'recording': False,
+            'deleted': False,
+            'is_locked': False,
+            'deferred': False,
+        },
+        extra_updates={
+            'external_data.from_segments_own_key_attempt': False,
+            'external_data.own_key_notes_failures': failures,
+            **({'external_data.from_segments_transcript_only': True} if stop else {}),
+        },
     )
 
 
