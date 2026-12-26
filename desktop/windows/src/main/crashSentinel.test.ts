@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterAll, beforeEach } from 'vitest'
-import { mkdtempSync, writeFileSync, rmSync } from 'fs'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -11,7 +11,12 @@ import { join } from 'path'
 // the tests call it), so referencing it in the hoisted mock is safe — same pattern
 // as appSettings.test.ts.
 const tmpDir = mkdtempSync(join(tmpdir(), 'omi-crashsentinel-'))
-vi.mock('electron', () => ({ app: { getPath: (): string => tmpDir } }))
+const h = vi.hoisted(() => ({ on: vi.fn(), reportCrash: vi.fn() }))
+vi.mock('electron', () => ({ app: { getPath: (): string => tmpDir, on: h.on } }))
+vi.mock('./observability/healthEvents', async (original) => ({
+  ...(await original<typeof import('./observability/healthEvents')>()),
+  reportCrash: h.reportCrash
+}))
 
 import {
   previousSessionCrashed,
@@ -20,7 +25,7 @@ import {
   writeSentinelFile,
   initCrashSentinel,
   markCleanExit,
-  noteFault,
+  logFatal,
   type Sentinel,
   type SentinelDeps
 } from './crashSentinel'
@@ -169,17 +174,22 @@ describe('readSentinelFile / writeSentinelFile — real file I/O', () => {
 })
 
 describe('the fault before a crash', () => {
-  beforeEach(() => rmSync(sentinelPath, { force: true }))
+  beforeEach(() => {
+    rmSync(sentinelPath, { force: true })
+    vi.clearAllMocks()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
 
   it('is kept for the next launch, and only from the known list', () => {
-    noteFault('render-process-gone') // before this process owns the flag
+    logFatal('render-process-gone', 'before this process owns the flag')
     expect(readSentinelFile()).toBeNull()
     initCrashSentinel()
-    noteFault('render-process-gone')
-    noteFault('C:\\Users\\Jane')
-    const report = vi.fn()
-    runCrashDetection({ read: readSentinelFile, write: writeSentinelFile, report })
-    expect(report).toHaveBeenCalledExactlyOnceWith('render-process-gone')
+    logFatal('render-process-gone', new Error('the page died'))
+    logFatal('C:\\Users\\Jane', '')
+    expect(readFileSync(join(tmpDir, 'crash.log'), 'utf-8')).toContain('the page died')
+    expect(h.reportCrash).not.toHaveBeenCalled()
+    initCrashSentinel()
+    expect(h.reportCrash).toHaveBeenCalledExactlyOnceWith('render-process-gone')
     // The next session starts without it.
     expect(readSentinelFile()).toEqual({ cleanExit: false })
   })
@@ -187,7 +197,19 @@ describe('the fault before a crash', () => {
   it('does not turn a clean exit into a crash', () => {
     initCrashSentinel()
     markCleanExit()
-    noteFault('child-process-gone')
+    logFatal('child-process-gone', '')
+    expect(readSentinelFile()).toEqual({ cleanExit: true })
+  })
+
+  it('counts a Windows shutdown or sign-out as a clean exit', () => {
+    initCrashSentinel()
+    const win = { on: vi.fn() }
+    const [event, created] = h.on.mock.calls[0]
+    expect(event).toBe('browser-window-created')
+    created({}, win)
+    const [ended, handler] = win.on.mock.calls[0]
+    expect(ended).toBe('session-end')
+    handler()
     expect(readSentinelFile()).toEqual({ cleanExit: true })
   })
 

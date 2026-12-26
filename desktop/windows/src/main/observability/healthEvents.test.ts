@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -27,12 +27,14 @@ const sent = (): Record<string, unknown>[] =>
   h.fetch.mock.calls.map(([, init]) => JSON.parse(init.body as string))
 
 beforeEach(() => {
+  vi.stubEnv('GITHUB_ACTIONS', '')
   vi.useFakeTimers()
   h.dir = mkdtempSync(join(tmpdir(), 'omi-health-'))
   h.app.isPackaged = true
   h.fetch.mockReset().mockResolvedValue({ ok: true })
 })
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.useRealTimers()
   rmSync(h.dir, { recursive: true, force: true })
 })
@@ -86,11 +88,23 @@ it('sends a damaged database without the error text, once per outcome and launch
       windows_version: '10.0.26100',
       $process_person_profile: false,
       $geoip_disable: true,
-      $ip: null
+      $ip: '0.0.0.0'
     }
   })
   expect(repaired.properties).toMatchObject({ error_code: 'other', outcome: 'repaired' })
   expect(repaired.distinct_id).toBe(damaged.distinct_id)
+  expect(h.fetch.mock.calls[0][1]).toMatchObject({
+    credentials: 'omit',
+    signal: expect.any(AbortSignal)
+  })
+})
+
+it('replaces a saved id that is not a random UUID', async () => {
+  writeFileSync(join(h.dir, 'health-installation-id'), '-'.repeat(36))
+  const { reportCrash } = await load()
+  reportCrash('none')
+  await vi.waitFor(() => expect(h.fetch).toHaveBeenCalledOnce())
+  expect(sent()[0].distinct_id).toMatch(/^[0-9a-f]{8}-/)
 })
 
 it('keeps the installation id across launches and sends one crash per launch', async () => {
@@ -112,8 +126,9 @@ it('retries an offline start with the same event id, then stops', async () => {
   expect(new Set(sent().map((event) => event.uuid)).size).toBe(1)
 })
 
-it('sends nothing from a development build', async () => {
-  h.app.isPackaged = false
+it.each(['a development build', 'the CI upgrade check'])('sends nothing from %s', async (where) => {
+  if (where === 'a development build') h.app.isPackaged = false
+  else vi.stubEnv('GITHUB_ACTIONS', 'true')
   const { reportCrash, reportDatabase } = await load()
   reportCrash('none')
   reportDatabase('damaged', null)

@@ -9,7 +9,6 @@ import {
   powerMonitor
 } from 'electron'
 import { join } from 'path'
-import { appendFileSync } from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { supportsMica } from './windowsVersion'
 import { defaultOzonePlatform } from './linuxCompositor'
@@ -145,7 +144,7 @@ import { scheduleStartupSteps } from './startupScheduler'
 import * as devBench from './dev/bench'
 import { initMainLog } from './mainLog'
 import { registerMicPermissionHandlers } from './ipc/micPermission'
-import { initCrashSentinel, crashDetectedOnBoot, markCleanExit, noteFault } from './crashSentinel'
+import { initCrashSentinel, crashDetectedOnBoot, logFatal, markCleanExit } from './crashSentinel'
 import { isQuitting, quitApp } from './lifecycle'
 import { classifyChildProcessGone } from './childProcessGone'
 import { isHideWindowShortcut } from './windowShortcuts'
@@ -235,22 +234,6 @@ perfMark('app:start')
 // fatal events to a crash log under userData so field failures are diagnosable,
 // and keep the app usable on a renderer crash by reloading rather than leaving
 // a blank window. Handlers are best-effort and must never throw themselves.
-function logFatal(kind: string, detail: unknown): void {
-  const body = detail instanceof Error ? (detail.stack ?? detail.message) : String(detail)
-  try {
-    // Resolve the path at call time, not module load: the sandbox block below
-    // re-pins userData, and a path captured at import would send sandbox-mode
-    // crash logs to the production profile.
-    appendFileSync(
-      join(app.getPath('userData'), 'crash.log'),
-      `${new Date().toISOString()} [${kind}] ${body}\n`
-    )
-  } catch {
-    /* best-effort; never throw from a crash handler */
-  }
-  noteFault(kind)
-  console.error(`[fatal] ${kind}:`, detail)
-}
 process.on('uncaughtException', (err) => logFatal('uncaughtException', err))
 process.on('unhandledRejection', (reason) => logFatal('unhandledRejection', reason))
 // Reload a crashed renderer instead of leaving a white window — but cap rapid
@@ -408,8 +391,6 @@ if (import.meta.env.DEV && gotSingleInstanceLock) devBench.clearStaleGpuCaches()
 // losing duplicate process (same userData → same sentinel file) never reads or
 // rewrites the live instance's flag. The clean-exit write is in will-quit below.
 if (gotSingleInstanceLock) initCrashSentinel()
-// Windows shutdown, restart and sign-out end the process without will-quit.
-app.on('browser-window-created', (_e, win) => win.on('session-end', markCleanExit))
 
 // Linux: default to XWayland (x11 ozone). On a native Wayland session Electron
 // cannot register global shortcuts (push-to-talk / overlay summon) and the X11

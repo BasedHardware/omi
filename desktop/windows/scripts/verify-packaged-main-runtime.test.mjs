@@ -72,6 +72,10 @@ describe('packaged main runtime guard', () => {
     expect(options.env.OMI_PACKAGED_APP_ROOT).toBe(join(unpackedDir, 'resources', 'app.asar'))
     expect(packagedRuntimeDriver()).toContain('manifest.main')
     expect(packagedRuntimeDriver()).toContain('electron-updater')
+    expect(packagedRuntimeDriver()).toContain(
+      'createRequire(createRequire(updaterPath).resolve("builder-util-runtime"))'
+    )
+    expect(packagedRuntimeDriver()).toContain('updaterRequire.resolve("debug")')
     expect(packagedRuntimeDriver()).toContain('debugRequire.resolve("ms")')
     expect(packagedRuntimeDriver()).toContain('ms resolved outside packaged app root')
   })

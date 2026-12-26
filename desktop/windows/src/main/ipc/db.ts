@@ -240,9 +240,8 @@ function noteCorruption(handle: Database.Database, err: unknown): void {
   if (corruptionNoticed) return
   corruptionNoticed = true
   console.error('db: a live query raised a corruption error — flagging for repair on restart', err)
-  reportDatabase('damaged', err)
   try {
-    markCorruptionSuspected(handle as unknown as RecoveryDb)
+    markCorruptionSuspected(handle as unknown as RecoveryDb, err, reportDatabase)
   } catch {
     // Too damaged even to record it; the startup detector covers that class.
   }
@@ -323,29 +322,19 @@ function get(): Database.Database {
   // Detect + recover corruption BEFORE any schema work. A healthy database is
   // opened untouched; only a positively-classified corrupt one is backed up,
   // salvaged and replaced. See dbRecovery.ts.
-  let damage: unknown
-  let opened: ReturnType<typeof openDatabaseWithRecovery>
-  try {
-    opened = openDatabaseWithRecovery(file, betterSqliteDriver, {
-      backupsDir: backups,
-      hooks: {
-        log,
-        onCorruption: (err) => {
-          // Silent UX healing is fine; silent ops is not (AGENTS.md).
-          console.error('db: CORRUPTION DETECTED in omi.db — recovering', err)
-          damage = err
-          reportDatabase('damaged', err)
-        }
+  const opened = openDatabaseWithRecovery(file, betterSqliteDriver, {
+    backupsDir: backups,
+    hooks: {
+      log,
+      report: reportDatabase,
+      onCorruption: (err) => {
+        // Silent UX healing is fine; silent ops is not (AGENTS.md).
+        console.error('db: CORRUPTION DETECTED in omi.db — recovering', err)
       }
-    })
-  } catch (err) {
-    if (damage) reportDatabase('not_repaired', damage)
-    throw err
-  }
+    }
+  })
   let handle = opened.db
   recoveryStatus = opened.status
-  // A reset starts empty: the app works again, the data was not repaired.
-  if (damage) reportDatabase(recoveryStatus.reset ? 'not_repaired' : 'repaired', damage)
 
   // The next-launch half of the runtime trip: a previous session saw a live query
   // raise a corrupt error and flagged it. The flag is only a SUSPICION — repair
@@ -354,9 +343,9 @@ function get(): Database.Database {
   if (!recoveryStatus.recovered && isCorruptionSuspected(handle)) {
     const hooks = {
       log,
+      report: reportDatabase,
       onCorruption: (err: unknown) => {
         console.error('db: corruption confirmed on restart — repairing', err)
-        reportDatabase('damaged', err)
       }
     }
     const outcome = repairSuspectedCorruption(handle, file, betterSqliteDriver, {
@@ -368,7 +357,6 @@ function get(): Database.Database {
       recoveryStatus = outcome.status
       // The salvage copied app_meta across, flag and all — clear it on the repaired DB.
       clearCorruptionFlags(handle)
-      reportDatabase('repaired', null)
     } else if (outcome.action === 'abandoned' || outcome.action === 'kept_original') {
       // Confirmed damage we deliberately did NOT rebuild. Leave the DB alone, tell
       // the user, and report — never silently keep limping.
@@ -380,7 +368,6 @@ function get(): Database.Database {
             // be moved aside so we refused to touch it. Either way, nothing changed.
             'a safe rebuild was not possible (would lose readable rows, or the corrupt file could not be archived)'
       console.error(`db: corruption confirmed but NOT repaired — ${reason}`)
-      reportDatabase('not_repaired', null)
       recoveryStatus = {
         ...NO_RECOVERY,
         unrepairable: true,

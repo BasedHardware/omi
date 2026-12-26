@@ -21,7 +21,7 @@
 // crash (flag left dirty) reports, never a double-count.
 import { app } from 'electron'
 import { join } from 'path'
-import { readFileSync, writeFileSync } from 'fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'fs'
 import { CRASH_CODES, reportCrash, type CrashCode } from './observability/healthEvents'
 
 /** `fault` is the last fault the running session recorded. */
@@ -101,6 +101,8 @@ let running = false
  */
 export function initCrashSentinel(): boolean {
   running = true
+  // Windows shutdown, restart and sign-out end the process without will-quit.
+  app.on('browser-window-created', (_e, win) => win.on('session-end', markCleanExit))
   bootCrashDetected = runCrashDetection({
     read: readSentinelFile,
     write: writeSentinelFile,
@@ -116,9 +118,28 @@ export function crashDetectedOnBoot(): boolean {
 
 /** Remember the last fault, so a crash that follows it can be told apart. Faults
  *  during a clean exit are ignored: the flag must stay clean. */
-export function noteFault(kind: string): void {
+function noteFault(kind: string): void {
   const fault = CRASH_CODES.find((code) => code === kind)
   if (running && fault) writeSentinelFile({ cleanExit: false, fault })
+}
+
+/** Write a fatal event to crash.log and remember it for the next launch.
+ *  Best-effort: never throws from a crash handler. */
+export function logFatal(kind: string, detail: unknown): void {
+  const body = detail instanceof Error ? (detail.stack ?? detail.message) : String(detail)
+  try {
+    // Resolve the path at call time, not module load: the sandbox block in index.ts
+    // re-pins userData, and a path captured at import would send sandbox-mode
+    // crash logs to the production profile.
+    appendFileSync(
+      join(app.getPath('userData'), 'crash.log'),
+      `${new Date().toISOString()} [${kind}] ${body}\n`
+    )
+  } catch {
+    /* best-effort; never throw from a crash handler */
+  }
+  noteFault(kind)
+  console.error(`[fatal] ${kind}:`, detail)
 }
 
 /** Mark a clean exit on the real quit path. Cheap synchronous write — call early

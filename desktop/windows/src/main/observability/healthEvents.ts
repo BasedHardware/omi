@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync } from 'fs'
 import { release } from 'os'
 import { join } from 'path'
 import { POSTHOG_HOST, POSTHOG_KEY } from '../../shared/posthog'
+import type { DatabaseOutcome } from '../ipc/dbRecovery'
 
 /** The last fault the app recorded before it died; `none` when there was none. */
 export const CRASH_CODES = [
@@ -19,7 +20,6 @@ export const CRASH_CODES = [
   'unresponsive'
 ] as const
 export type CrashCode = (typeof CRASH_CODES)[number]
-export type DatabaseOutcome = 'damaged' | 'repaired' | 'not_repaired'
 
 type HealthEventName = 'Windows App Crashed' | 'Windows Database Damage'
 
@@ -45,7 +45,7 @@ function installationId(): string {
   const file = join(app.getPath('userData'), 'health-installation-id')
   try {
     const saved = readFileSync(file, 'utf-8').trim()
-    if (/^[0-9a-f-]{36}$/.test(saved)) return saved
+    if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(saved)) return saved
   } catch {
     // First event on this installation.
   }
@@ -76,10 +76,11 @@ async function send(event: HealthEventName, input: Record<string, unknown>): Pro
         app_version: app.getVersion(),
         windows_version: release()
       }),
-      // No person profile, address or location.
+      // No person profile or location. PostHog stores the sender's address unless
+      // the event brings one of its own; an empty one counts as missing.
       $process_person_profile: false,
       $geoip_disable: true,
-      $ip: null
+      $ip: '0.0.0.0'
     }
   })
   for (const delay of [...RETRY_DELAYS_MS, null]) {
@@ -87,6 +88,8 @@ async function send(event: HealthEventName, input: Record<string, unknown>): Pro
       const response = await net.fetch(`${POSTHOG_HOST}/i/v0/e/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'omit',
+        signal: AbortSignal.timeout(30_000),
         body
       })
       if (response.ok) return
@@ -102,7 +105,9 @@ const reported = new Set<string>()
 
 /** Each event and outcome goes out at most once per launch. */
 function reportOnce(event: HealthEventName, input: { outcome: string; error_code: string }): void {
-  if (!app.isPackaged || reported.has(event + input.outcome)) return
+  // The CI upgrade check kills the old app and starts this one on its profile.
+  if (!app.isPackaged || process.env.GITHUB_ACTIONS === 'true') return
+  if (reported.has(event + input.outcome)) return
   reported.add(event + input.outcome)
   void send(event, input).catch(() => {})
 }

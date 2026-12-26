@@ -25,7 +25,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   archiveCorruptDb,
   clearCorruptionFlags,
@@ -351,8 +351,13 @@ describe('openDatabaseWithRecovery — corruption is detected and handled', () =
     buildDb(dbFile)
     damage(dbFile)
 
-    const { db, status } = openDatabaseWithRecovery(dbFile, driver, { backupsDir })
+    const report = vi.fn()
+    const { db, status } = openDatabaseWithRecovery(dbFile, driver, {
+      backupsDir,
+      hooks: { report }
+    })
 
+    expect(report.mock.calls.map(([outcome]) => outcome)).toEqual(['damaged', 'not_repaired'])
     expect(status.recovered).toBe(true)
     expect(status.reset).toBe(true) // schema is dead — nothing salvageable
     expect(status.rowsRecovered).toBe(0)
@@ -523,13 +528,20 @@ describe('runtime corruption trip (option B)', () => {
     // --- session 1: a live query trips the flag ---
     const s1 = openDb(dbFile)
     expect(() => s1.prepare('SELECT * FROM rewind_frames').all()).toThrow()
-    markCorruptionSuspected(s1)
+    const live = vi.fn()
+    markCorruptionSuspected(s1, 'the error', live)
+    expect(live).toHaveBeenCalledExactlyOnceWith('damaged', 'the error')
     s1.close()
 
     // --- session 2 (next launch): re-verify, salvage, swap ---
     const s2 = openDb(dbFile)
     expect(isCorruptionSuspected(s2)).toBe(true)
-    const outcome = repairSuspectedCorruption(s2, dbFile, driver, { backupsDir })
+    const report = vi.fn()
+    const outcome = repairSuspectedCorruption(s2, dbFile, driver, {
+      backupsDir,
+      hooks: { report }
+    })
+    expect(report.mock.calls.map(([outcome]) => outcome)).toEqual(['damaged', 'repaired'])
 
     expect(outcome.action).toBe('repaired')
     if (outcome.action !== 'repaired') throw new Error('unreachable')
@@ -576,9 +588,14 @@ describe('runtime corruption trip (option B)', () => {
     // misclassification. Rebuilding here would be destroying good data.
     const db = openDb(dbFile)
     markCorruptionSuspected(db)
-    const outcome = repairSuspectedCorruption(db, dbFile, driver, { backupsDir })
+    const report = vi.fn()
+    const outcome = repairSuspectedCorruption(db, dbFile, driver, {
+      backupsDir,
+      hooks: { report }
+    })
 
     expect(outcome.action).toBe('no_repair_needed')
+    expect(report).not.toHaveBeenCalled()
     expect(backupNames()).toEqual([]) // nothing backed up
     expect(isCorruptionSuspected(db)).toBe(false) // flag cleared
     db.close()
@@ -611,7 +628,12 @@ describe('runtime corruption trip (option B)', () => {
       ...(['db_repair_attempts', String(MAX_REPAIR_ATTEMPTS)] as never[])
     )
 
-    const outcome = repairSuspectedCorruption(db, dbFile, driver, { backupsDir })
+    const report = vi.fn()
+    const outcome = repairSuspectedCorruption(db, dbFile, driver, {
+      backupsDir,
+      hooks: { report }
+    })
+    expect(report).toHaveBeenCalledExactlyOnceWith('not_repaired', null)
     expect(outcome.action).toBe('abandoned')
     if (outcome.action !== 'abandoned') throw new Error('unreachable')
     expect(outcome.attempts).toBe(MAX_REPAIR_ATTEMPTS)
@@ -709,12 +731,15 @@ describe('runtime corruption trip (option B)', () => {
     mkdirSync(fallback, { recursive: true })
     writeFileSync(join(fallback, 'squatter'), 'x')
 
+    const report = vi.fn()
     const outcome = repairSuspectedCorruption(db, dbFile, driver, {
       backupsDir,
+      hooks: { report },
       now: () => now
     })
 
     expect(outcome.action).toBe('kept_original')
+    expect(report.mock.calls.map(([outcome]) => outcome)).toEqual(['damaged', 'not_repaired'])
     // Nothing lost: the original database is still in place and still serves the
     // tables it always served.
     expect(countRows(dbFile, 'local_conversation')).toBe(300)
