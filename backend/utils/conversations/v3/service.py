@@ -44,6 +44,7 @@ from config.conversations_v3 import (
     bounded_pending_enabled,
     outline_tail_bleed_guard_enabled,
     outline_policy,
+    released_audio_purge_paused,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
     SPEECH_LANDED_FIELD,
@@ -63,6 +64,7 @@ from config.conversations_v3 import (
 from utils.conversations.v3.triggers import enqueue, changed, enqueue_memory
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
+from config.firestore_size_limit import firestore_size_limit
 from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations_v3_row_codec import ESTIMATE_MARK
@@ -178,9 +180,7 @@ def redacted_cause(error):
     if cause is None:
         return detail or '-'
     text = str(cause)
-    # Pure string checks on store's size markers (no store call): this runs on the event loop.
-    big = store.DOCUMENT_TOO_LARGE in text or all(m in text for m in store.PROPERTY_TOO_LARGE)
-    kind = 'document' if big else 'request' if store.REQUEST_TOO_LARGE in text else None
+    kind = firestore_size_limit(text)  # pure string checks: this runs on the event loop
     if not kind:
         return ' '.join(filter(None, (type(cause).__name__, detail)))
     sizes = ','.join(n.replace(',', '') for n in re.findall(r'(\d[\d,]*) bytes', text)) or '-'
@@ -646,10 +646,10 @@ _SIZE_ERROR_DOCUMENT = re.compile(r"/documents/users/[^/]+/conversations/([^/'\"
 def size_error_document(error):
     """The conversation id a Firestore document-size rejection names, or None. Never logged: it holds ids.
 
-    Pure string checks on store's size marker (no store call): this runs on the event loop.
+    Pure string checks: this runs on the event loop.
     """
     text = str(error) if error is not None else ''
-    match = _SIZE_ERROR_DOCUMENT.search(text) if store.DOCUMENT_TOO_LARGE in text else None
+    match = _SIZE_ERROR_DOCUMENT.search(text) if firestore_size_limit(text) == 'document' else None
     return match.group(1) if match else None
 
 
@@ -2652,7 +2652,7 @@ def _commit(
     except InvalidArgument as error:
         # A document over Firestore's 1 MiB limit, or a commit request over its payload limit, fails the
         # same way on every retry; park the owner instead of cycling the shared queue with 500s.
-        kind = store.size_error(error)
+        kind = firestore_size_limit(error)
         if kind == 'document':
             conflict = Conflict('document_too_large')
             # What the rejected commit wrote, for the size quarantine's attribution.
@@ -3281,6 +3281,9 @@ async def sweep():
         ('transcript_parts', partial(_sweep_transcript_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
+        if phase == 'audio_purges' and released_audio_purge_paused():
+            recovery_sweep.paused(phase)
+            continue
         failures += await recovery_sweep.run_phase(phase, run)
     if failures:
         raise SweepIncomplete(f'v3 sweep finished with {failures} failures')
@@ -3462,7 +3465,7 @@ def purge_audio(uid, rid):
             # each donor's own prefixes, then their canonical packs with the recording's.
             for donor in claim.donor_ids:
                 storage.delete_conversation_audio_files(uid, donor)
-            packs = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
+            packs: dict[str, Any] = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
             storage.delete_privacy_conversation_audio(uid, rid, **packs)
     except legal_holds.LegalHoldActive:
         metrics.AUDIO_PURGES.labels('held').inc()

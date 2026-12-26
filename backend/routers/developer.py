@@ -125,6 +125,7 @@ from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
+from config.conversations_v3 import released_audio_purge_paused
 from config.home import home_transcription_presentation_gate_enabled
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
 from utils.mcp_server.errors import ToolExecutionError
@@ -2933,7 +2934,12 @@ def delete_conversation_endpoint(
                         ) from error
                     source_ids = list((raw or {}).get('sync_merged_from') or [])
                 try:
-                    delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
+                    delete_privacy_conversation_audio(
+                        uid,
+                        conversation_id,
+                        source_ids=source_ids,
+                        keep_shared_originals=released_audio_purge_paused(),
+                    )
                 except StoragePrefixPurgeError as error:
                     logger.error(
                         'event=conversation_audio_purge uid=%s conversation_id=%s outcome=%s reason=%s',

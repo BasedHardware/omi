@@ -147,7 +147,12 @@ func (s Source) OwnerTail(ctx context.Context, a queue.Admitting, owner string) 
 	// A new owner row may have no log yet. Only return the stored pair, without
 	// synthesizing a tail from the watermark (backend/utils/batch_pipeline/merge.py:946,989-995).
 	fields := snaps[0].Fields
-	return field[string](fields, "log_tail"), field[int64](fields, "log_sequence"), nil
+	tail, sequence := field[string](fields, "log_tail"), field[int64](fields, "log_sequence")
+	if !optionalField[string](fields, "log_tail") || !optionalField[int64](fields, "log_sequence") ||
+		sequence < 0 || (sequence > 0) != (tail != "") {
+		return "", 0, errUnreadable
+	}
+	return tail, sequence, nil
 }
 
 func (s Source) ref(table, id string) (docstore.Ref, error) {
