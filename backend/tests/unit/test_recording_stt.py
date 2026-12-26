@@ -271,6 +271,14 @@ def test_clear_distinguishes_storage_loss(runtime_session, queue, events):
     assert events[0]['outcome'] == 'words_unsaved'
 
 
+def test_saved_words_win_over_unsaved(events):
+    tracker = session().recording_stt
+    tracker.committed('recording', [NS(text='two words')])
+    tracker.unsaved()
+    tracker.finish()
+    assert events[0]['outcome'] == 'words'
+
+
 @pytest.mark.parametrize(
     'age,words,expected', [(11, False, 'uncertain'), (12, False, 'speech_no_words'), (1, True, 'words')]
 )

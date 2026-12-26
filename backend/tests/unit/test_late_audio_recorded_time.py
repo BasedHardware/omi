@@ -280,6 +280,7 @@ def test_late_transcript_user_managed_anchor_is_terminal_not_retried(monkeypatch
         state=SimpleNamespace(capture_timeline_v2=False),
         persistence=SimpleNamespace(call=call),
     )
+    processor.host.recording_stt = RecordingSTT(processor.host)
     processor.cache = SimpleNamespace(protection_level='standard')
     original = Conversation(
         id='socket-live',
@@ -305,3 +306,4 @@ def test_late_transcript_user_managed_anchor_is_terminal_not_retried(monkeypatch
     # Subclass of the existing terminal handler: callers drop the batch instead
     # of backing off and replaying the same user-authority guard.
     assert isinstance(raised.value, LateTranscriptReplyError)
+    assert processor.host.recording_stt.lost
