@@ -67,7 +67,7 @@ func TestAFailedFileWaitsForNothing(t *testing.T) {
 
 // What costs the owner nothing needs no room, held or not.
 func TestOnlyFilesThatCanStillBeChargedWait(t *testing.T) {
-	s := claimStore(t, map[string]map[string]any{"byok": {}, "record": {}, "journal": {}, "cap": {}})
+	s := claimStore(t, map[string]map[string]any{"byok": {}, "record": {}, "cap": {}})
 	s.Plans.Clock = clock.System{}
 	change := func(uid, set string) {
 		t.Helper()
@@ -81,12 +81,6 @@ func TestOnlyFilesThatCanStillBeChargedWait(t *testing.T) {
 		waitingFor(t, s, uid, map[string]float64{})
 		change(uid, "ready_at='infinity'")
 		waitingFor(t, s, uid, map[string]float64{})
-	}
-	admitWithMetadata(t, s, "journal", 1000, 100, `{"journal_content":"c"}`, funded)
-	waitingFor(t, s, "journal", map[string]float64{thisMonth(): 100})
-	next := time.Now().AddDate(0, 0, 40) // Python charges it on the day it reads the result
-	if got, err := s.OwnerWaiting(t.Context(), "journal", next); err != nil || got[thisMonth()] != 100 || got[next.UTC().Format("2006-01")] != 100 {
-		t.Fatalf("a journal file waits for %v: %v", got, err)
 	}
 	// Python charges it to the month it was held in, also when it goes later.
 	admitWithMetadata(t, s, "cap", 1000, 100, `{"hold_content":"c","hold_period":"`+lastMonth()+`"}`, funded)
@@ -118,7 +112,7 @@ func TestAHeldFileWaitsInEveryMonthItCanBeReleasedIn(t *testing.T) {
 		{waitingLate - time.Minute, both}, // a release may be about to commit
 		{waitingLate + 2*time.Hour, map[string]float64{month: 100}},
 	} {
-		if _, err := s.pool.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=$1 WHERE uid='held' AND request_key ~ '^claimat:'`, float64(time.Now().Add(-c.age).Unix())); err != nil {
+		if _, err := s.pool.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=$1 WHERE uid='held' AND request_key ~ '^claimat:'`, float64(awayFromTheEdge(time.Now()).Add(-c.age).Unix())); err != nil {
 			t.Fatal(err)
 		}
 		waitingFor(t, s, "held", c.want)
@@ -372,28 +366,42 @@ func TestAFileWhoseHoldRanOutWaitsUntilItCannotBeReopened(t *testing.T) {
 	}
 }
 
-// Python charges these itself, a while after they are transcribed, and OwnerSpeech never has them.
-func TestAFilePythonChargesWaitsForAWhileAfterItsTranscript(t *testing.T) {
-	for metadata, month := range map[string]string{
-		`{"journal_content":"c"}`:                                  thisMonth(),
-		`{"hold_content":"c","hold_period":"` + lastMonth() + `"}`: lastMonth(),
-	} {
-		s := claimStore(t, map[string]map[string]any{"o": {}})
-		s.Plans.Clock = clock.System{}
-		admitWithMetadata(t, s, "o", 1000, 100, metadata, funded)
-		settleNext(t, s, "o", session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
-		for _, c := range []struct {
-			age  time.Duration
-			want float64
-		}{{0, 30}, {waitingLate - time.Minute, 30}, {waitingLate + time.Hour, 0}} {
-			if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET settled_at=$1`, awayFromTheEdge(time.Now()).Add(-c.age)); err != nil {
-				t.Fatal(err)
-			}
-			want := map[string]float64{}
-			if c.want > 0 {
-				want[month] = c.want
-			}
-			waitingFor(t, s, "o", want)
+// Python charges what it held over the cap in one go, once the last file of it is done.
+func TestFilesPythonChargesWaitUntilAWhileAfterTheLastOne(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"o": {}, "other": {}})
+	s.Plans.Clock = clock.System{}
+	last, month := lastMonth(), thisMonth()
+	hold := func(content string) string { return `{"hold_content":"` + content + `","hold_period":"` + last + `"}` }
+	settled := func(start float64, ago time.Duration) {
+		t.Helper()
+		at := awayFromTheEdge(time.Now()).Add(-ago)
+		if tag, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET settled_at=$1 WHERE uid='o' AND capture_start_s=$2`, at, start); err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("%d rows: %v", tag.RowsAffected(), err)
 		}
 	}
+	done := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)}
+	admitWithMetadata(t, s, "o", 1000, 100, hold("two files"), funded)
+	settleNext(t, s, "o", done)
+	settled(1000, 9*time.Hour)
+	waitingFor(t, s, "o", map[string]float64{})
+	admitWithMetadata(t, s, "o", 5000, 200, hold("two files"), funded)
+	waitingFor(t, s, "o", map[string]float64{last: 230})
+	settleNext(t, s, "o", done)
+	settled(5000, 30*time.Minute)
+	waitingFor(t, s, "o", map[string]float64{last: 60})
+	settled(5000, waitingLate+30*time.Minute)
+	// Another hold, an ordinary file and another owner do not keep it.
+	admitWithMetadata(t, s, "o", 9000, 7, hold("another"), funded)
+	admitWithMetadata(t, s, "o", 13000, 5, `{}`, funded)
+	admitWithMetadata(t, s, "other", 1000, 3, hold("two files"), funded)
+	waitingFor(t, s, "o", map[string]float64{last: 7, month: 5})
+	// One more file of it does, also while a worker has it.
+	admitWithMetadata(t, s, "o", 17000, 40, hold("two files"), funded)
+	waitingFor(t, s, "o", map[string]float64{last: 107, month: 5})
+	for range 4 {
+		if claims, err := s.Claim(t.Context(), session.GPU, 1, 7200, time.Minute); err != nil || len(claims) != 1 {
+			t.Fatalf("claim = %v, %v", claims, err)
+		}
+	}
+	waitingFor(t, s, "o", map[string]float64{last: 107, month: 5})
 }

@@ -264,19 +264,20 @@ func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metere
 // yet, so they count in every month around now and in those of the decisions still current too:
 //   - a held one goes to the month of the decision that releases it, or to its own when the
 //     release is funded;
-//   - so does one whose hold ran out, while a covered release can still reopen it;
-//   - Python charges a journal's on the day it reads the result.
+//   - so does one whose hold ran out, while a covered release can still reopen it.
 //
-// One that was over the cap is charged to the month it was held in, whenever it goes.
-const waitingSQL = `WITH files AS (
+// One that was over the cap is charged to the month it was held in, whenever it goes. Python charges
+// it, with all the files it was held with, once the last of them is done.
+const waitingSQL = `WITH held AS (
+ SELECT DISTINCT metadata->>'hold_content' AS content FROM session_chunks WHERE uid=$1 AND kind='external_upload'
+ AND metadata ? 'hold_content' AND (state IN ('pending','reserved') OR settled_at>=to_timestamp($3))
+ ), files AS (
  SELECT COALESCE(c.metadata->>'hold_period',c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')) AS period,
  CASE WHEN c.state='complete' THEN c.speech_seconds ELSE c.capture_end_s-c.capture_start_s END AS seconds,
- c.state='failed' OR (c.state='pending' AND ` + parkedChunk + ` AND NOT COALESCE(c.metadata ? 'hold_period',false))
-  OR COALESCE(c.metadata ?| ARRAY['journal_generation','journal_content'],false) AS open
+ c.state='failed' OR (c.state='pending' AND ` + parkedChunk + ` AND NOT COALESCE(c.metadata ? 'hold_period',false)) AS open
  FROM session_chunks c WHERE c.uid=$1 AND c.kind='external_upload' AND NOT ` + byokChunk + `
  AND (c.state IN ('pending','reserved') OR (` + expiredHold + ` AND ` + copyKept + `)
-  OR (c.state='complete' AND (c.metadata ? 'speech_due' OR (c.settled_at>=to_timestamp($3)
-   AND c.metadata ?| ` + serverHeldKeys + `))))
+  OR (c.state='complete' AND (c.metadata ? 'speech_due' OR c.metadata->>'hold_content' IN (SELECT content FROM held))))
  ), months AS (
  SELECT to_char(to_timestamp(at) AT TIME ZONE 'UTC','YYYY-MM') AS period FROM unnest(ARRAY[$3::float8,$4::float8]) AS at
  UNION SELECT period FROM session_audio_reservations WHERE uid=$1 AND request_key=$2||period AND seconds>=$3::float8)
@@ -288,13 +289,13 @@ const (
 	waitingKept = 5 * time.Minute
 	// waitingLate is how much later than expected a charge may come. An upload can bring a decision
 	// for the month its request began in, a release can commit after its decision ran out, and
-	// Python charges its own files a few minutes after they are transcribed.
+	// Python charges its own files a few minutes after the last of them is transcribed.
 	waitingLate = time.Hour
 )
 
 // OwnerWaiting is the most the owner's files can still add to each month without a new file or a
-// failed one that is sent again. Files Python charges itself, a journal's and those that were over
-// the cap, are here until waitingLate after they are transcribed.
+// failed one that is sent again. Files Python charges itself, those that were over the cap, are here
+// until waitingLate after the last of them is transcribed. From then on only its reservation has them.
 // A caller that needs both reads this before OwnerSpeech: a file that settles in between is
 // then in both, never in neither.
 func (s *Store) OwnerWaiting(ctx context.Context, uid string, now time.Time) (map[string]float64, error) {
