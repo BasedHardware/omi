@@ -1204,7 +1204,13 @@ def delete_conversation_with_sync_sources(
     row = (
         conversation_row
         if conversation_row is not None
-        else read_product_conversation(conversations_db.get_conversation, uid, conversation_id) or {}
+        else read_product_conversation(
+            # A merged source was copied already, and an interrupted delete can have taken its transcript.
+            conversations_db.get_conversation_raw_snapshot if merged_into else conversations_db.get_conversation,
+            uid,
+            conversation_id,
+        )
+        or {}
     )
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
@@ -1219,7 +1225,7 @@ def delete_conversation_with_sync_sources(
                     # A tombstoned donor gives no picture away, so its pictures go first.
                     settle_merged_screen_frames(uid, source_id, merged_into)
                 conversation_tombstones.record_deletion(
-                    uid, source_id, **({'merged_into': merged_into} if merged_into else {})
+                    uid, source_id, **({'kept_by_merge': True, 'merged_into': merged_into} if merged_into else {})
                 )
             _delete_conversation_and_related_data(
                 uid,

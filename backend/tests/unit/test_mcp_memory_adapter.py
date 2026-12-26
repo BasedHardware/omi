@@ -1,14 +1,22 @@
 """MCP memory surfaces use the universal MemoryService while keeping auth wire contracts."""
 
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
+from google.api_core.exceptions import DeadlineExceeded
 
+from database.conversation_markers import ConversationMarkersUnavailable
 import utils.memory.memory_service as service_mod
 from models.memories import compute_veracity
+from utils.mcp_server import transport
+from utils.mcp_server.auth import MCPAuthContext
+from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import memories
 from utils.memory.default_read_rollout import MemoryReadDecision
+from utils.memory.product_authorization import ProductAuthorizationContext
 from utils.mcp_memories import (
     McpMemoryListResult,
     McpMemorySearchResult,
@@ -17,8 +25,10 @@ from utils.mcp_memories import (
     search_default_mcp_memories,
     search_default_mcp_memories_vector,
 )
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 BACKEND = Path(__file__).resolve().parents[2]
+MEMORY_CONTEXT = ProductAuthorizationContext(uid='owner', consumer='mcp', surface='get_memories')
 
 
 def test_mcp_legacy_read_is_never_authorized_after_universal_cutover():
@@ -220,6 +230,132 @@ def test_hosted_compatibility_list_reports_partial_read_budget(monkeypatch):
     assert result['scan_truncated'] is True
     assert result['returned_count'] == result['scanned_count'] == 1
     assert result['memories'][0]['id'] == 'partial'
+
+
+@pytest.fixture
+def hosted_memory_client(monkeypatch):
+    client = MagicMock()
+    monkeypatch.setattr(memories, 'db', client)
+    monkeypatch.setattr(
+        memories, 'authorize_memory_external_default_memory_read', lambda *args, **kwargs: SimpleNamespace(allowed=True)
+    )
+    return client
+
+
+def _linked_memory(cid):
+    row = _Memory(cid)
+    row.conversation_id = cid
+    return row
+
+
+def test_hosted_memory_deadline_after_first_marker_batch_is_retryable(hosted_memory_client, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(memories, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(memories, 'ListReadBudget', partial(ListReadBudget, clock=lambda: now[0]))
+
+    def window(*args, **kwargs):
+        now[0] += 23
+        return [_linked_memory(str(i)) for i in range(31)]
+
+    monkeypatch.setattr(memories.MemoryService, '_read_merged_window', window)
+    markers = hosted_memory_client.collection.return_value.document.return_value.collection.return_value
+    markers.select.return_value.limit.return_value.stream.return_value = [object()]
+    markers.document.side_effect = lambda cid: SimpleNamespace(id=cid)
+    stream = markers.where.return_value.select.return_value.stream
+
+    def first_batch(**kwargs):
+        refs = markers.where.call_args.kwargs['filter'].value
+        now[0] += 1
+        return [refs[0]]
+
+    stream.side_effect = first_batch
+    _assert_hosted_memory_retry(monkeypatch)
+    stream.assert_called_once()
+    assert len(markers.where.call_args.kwargs['filter'].value) == 30
+    assert 0 < stream.call_args.kwargs['timeout'] <= 0.5
+
+
+def _assert_hosted_memory_retry(monkeypatch):
+    monkeypatch.setattr(transport, 'enforce_daily_cap', lambda uid: None)
+    monkeypatch.setattr(transport, 'schedule_mcp_tool_call', MagicMock())
+    exception = MagicMock()
+    monkeypatch.setattr(transport.logger, 'exception', exception)
+    response = transport.handle_mcp_message(
+        MCPAuthContext(uid='owner', auth_type='oauth', scopes=['memories.read'], memory_context=MEMORY_CONTEXT),
+        {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'get_memories', 'arguments': {}}},
+    )
+    exception.assert_not_called()
+    assert response['result']['isError'] is True
+    assert response['result']['structuredContent'] == {
+        'error': {'code': 'unavailable', 'message': 'Memory list temporarily unavailable. Retry shortly.'}
+    }
+
+
+@pytest.mark.parametrize('reason', ['deadline', 'documents'])
+def test_hosted_memory_window_exhausted_before_visibility(hosted_memory_client, monkeypatch, reason):
+    def exhausted(*args, budget, **kwargs):
+        if reason == 'documents':
+            budget.charge(budget.remaining_documents)
+            assert budget.remaining_documents == 0 and budget.remaining_seconds > 0
+            assert not budget.truncated
+        else:
+            budget.mark_exhausted('deadline')
+        return [_linked_memory('unchecked')]
+
+    monkeypatch.setattr(memories.MemoryService, '_read_merged_window', exhausted)
+    with pytest.raises(ToolExecutionError) as caught:
+        memories.get_memories('owner', {}, MEMORY_CONTEXT)
+    assert (caught.value.code, caught.value.http_status) == (-32009, 503)
+    _assert_hosted_memory_retry(monkeypatch)
+    hosted_memory_client.get_all.assert_not_called()
+
+
+@pytest.mark.parametrize('with_prefix', [False, True])
+def test_hosted_memory_exact_document_limit_preserves_empty_or_verified_rows(
+    hosted_memory_client, monkeypatch, with_prefix
+):
+    def window(*args, budget, **kwargs):
+        budget.charge(budget.remaining_documents)
+        return [_Memory('manual'), _linked_memory('unchecked')] if with_prefix else []
+
+    monkeypatch.setattr(memories.MemoryService, '_read_merged_window', window)
+    result = memories.get_memories('owner', {}, MEMORY_CONTEXT)
+    assert [row['id'] for row in result['memories']] == (['manual'] if with_prefix else [])
+    assert 'next_cursor' not in result
+    hosted_memory_client.get_all.assert_not_called()
+
+
+def test_hosted_memory_window_suppresses_deleted_sources_after_retry(hosted_memory_client, monkeypatch):
+    rows = [_linked_memory('deleted'), _linked_memory('visible')]
+    monkeypatch.setattr(memories.MemoryService, '_read_merged_window', MagicMock(return_value=rows))
+    hosted_memory_client.get_all.side_effect = [
+        DeadlineExceeded('marker timeout'),
+        [SimpleNamespace(id='visible', exists=False), SimpleNamespace(id='deleted', exists=True)],
+    ]
+    result = memories.get_memories('owner', {}, MEMORY_CONTEXT)
+    assert [row['id'] for row in result['memories']] == ['visible']
+    assert result['returned_count'] == result['scanned_count'] == 1
+
+
+@pytest.mark.parametrize(
+    'arguments, method, error',
+    [
+        ({}, 'read', ConversationMarkersUnavailable('private marker error')),
+        ({'sort': 'updated_desc'}, 'read_page', DeadlineExceeded('private deadline')),
+        ({'reviewed': True}, 'read_mcp_filtered', ListReadBudgetExhausted('documents')),
+    ],
+)
+def test_hosted_memory_read_errors_preserve_budget_and_retry_status(
+    hosted_memory_client, monkeypatch, arguments, method, error
+):
+    read = MagicMock(side_effect=error)
+    monkeypatch.setattr(memories.MemoryService, method, read)
+    with pytest.raises(ToolExecutionError) as caught:
+        memories.get_memories('owner', arguments, MEMORY_CONTEXT)
+    budget = read.call_args.kwargs['request_budget' if method == 'read_page' else 'budget']
+    assert 0 < budget.remaining_seconds <= 24
+    assert (caught.value.code, caught.value.http_status) == (-32009, 503)
+    assert caught.value.__cause__ is error
 
 
 @pytest.mark.parametrize('capture', [0.65, 0.8, None])

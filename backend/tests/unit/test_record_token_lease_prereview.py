@@ -430,7 +430,8 @@ def test_retained_late_acceptance_keeps_receipt_without_recovery(world, marker, 
     assert not any(path[0].endswith('_jobs') for path in world.rows)
 
 
-def test_retained_waiting_promotion_and_wal_wake_recheck_live_row(world):
+@pytest.mark.parametrize('repair', [False, True])
+def test_waiting_promotion_and_wal_wake_recheck_live_row(world, repair, monkeypatch):
     _, original = record_identity('synthetic', 'record')
     previous = ('batch_pipeline_dev_jobs', original)
     world.rows[previous] = {'state': 'leased', 'record_input_upload_revision': 7}
@@ -440,7 +441,10 @@ def test_retained_waiting_promotion_and_wal_wake_recheck_live_row(world):
     key = ('batch_pipeline_dev_jobs', segment)
     assert world.rows[key]['state'] == gate.WAITING_STATE
     world.rows[previous]['state'] = 'committed'
-    world.rows[PATH]['retained_without_transcription_at'] = None
+    if repair:
+        enable_repair_hold(monkeypatch)
+    else:
+        world.rows[PATH]['retained_without_transcription_at'] = None
     assert not gate.promote(world, 'batch_pipeline_dev', segment, NOW)
     assert world.rows[key]['state'] == gate.WAITING_STATE
     assert world.rows[key]['available_at'] > NOW
@@ -463,4 +467,46 @@ def test_retained_frame_registration_and_renewal_preserve_closed_audio(world):
     before = deepcopy(world.rows)
     record_audio.seal_record_audio('synthetic', 'record', firestore_client=world)
     assert world.rows == before
+    assert not any(path[0].endswith('_jobs') for path in world.rows)
+
+
+def enable_repair_hold(monkeypatch):
+    from tests.unit.test_record_repair_hold import configure
+
+    configure(monkeypatch, ['/'.join(PATH)])
+
+
+@pytest.mark.parametrize('lost', [False, True])
+def test_repair_hold_preserves_accepted_custody_without_reactivation(world, monkeypatch, lost):
+    world.rows[PATH].update(record_audio_closed=True, record_audio_partial={'generation': 3})
+    session = 'custody:late'
+    assert custody.begin('synthetic', 'record', session)
+    enable_repair_hold(monkeypatch)
+    if lost:
+        world.rows[PATH]['record_upload_sessions'].pop(session)
+        assert custody.recover_committed('synthetic', 'record', session)
+    else:
+        assert custody.finish('synthetic', 'record', session, accepted=True)
+    assert custody.finish('synthetic', 'record', session, accepted=True)
+    row = world.rows[PATH]
+    assert row['record_upload_revision'] == 8 and session not in row['record_upload_sessions']
+    assert row['record_audio_closed'] and row['record_audio_partial'] == {'generation': 3}
+    assert not any(path[0].endswith('_jobs') for path in world.rows)
+
+
+def test_repair_hold_preserves_frames_without_reopening_or_sealing(world, monkeypatch):
+    enable_repair_hold(monkeypatch)
+    world.rows[PATH].update(record_audio_closed=False, record_upload_sessions={}, record_seal_refused_at=1)
+    before = deepcopy(world.rows)
+    assert record_audio.seal_record_audio('synthetic', 'record') == 'repair_hold'
+    assert world.rows == before
+    world.rows[PATH].update(record_audio_closed=True, record_audio_partial={'generation': 3})
+    assert record_audio.set_record_upload_pending('synthetic', 'record', 'new', True, producer=POD)
+    assert record_audio.renew_record_token_lease(
+        'synthetic', 'record', session='new', source='frames', firestore_client=world
+    )
+    assert record_audio.mark_record_upload_failed('synthetic', 'record', firestore_client=world)
+    row = world.rows[PATH]
+    assert row['record_audio_closed'] and row['record_upload_failed']
+    assert row['record_audio_partial'] == {'generation': 3}
     assert not any(path[0].endswith('_jobs') for path in world.rows)
