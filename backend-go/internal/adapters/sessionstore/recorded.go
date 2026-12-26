@@ -387,7 +387,12 @@ func noteIncomplete(uncertain map[capture][]span, row docstore.ScanRow) {
 	// Unlike a live recording it will never acquire a recording seal.
 	binding := as[string](f["sync_batch_session_id"])
 	own := binding != "" && strings.HasSuffix(row.Path, "/conversations/"+binding)
-	if !merged && f["record_lane_owner"] == nil && f["record_sealed_at"] == nil && f["record_audio_closed"] == nil &&
+	// Offline sync and legacy final pass can permanently claim an existing
+	// card without starting a live upload or requesting a seal.
+	lane := f["record_lane_owner"]
+	offline := (lane == "batch_sync_v1" || lane == "legacy_final_pass_v1") && f["record_audio_closed"] == nil
+	noSeal := lane == nil || offline
+	if !merged && noSeal && f["record_sealed_at"] == nil && f["record_audio_closed"] == nil &&
 		!session.Truthy(f["record_upload_sessions"]) && !session.Truthy(f["record_upload_failed"]) && !session.Truthy(f["record_audio_partial"]) &&
 		status != "in_progress" && (own || f["recording"] != true) {
 		return
@@ -397,7 +402,7 @@ func noteIncomplete(uncertain map[capture][]span, row docstore.ScanRow) {
 	end, ok := epoch(f["finished_at"])
 	// A legacy recording without a lane has no seal coming. A live lane
 	// may still upload past finished_at until it closes or reports a gap.
-	ended := status == "completed" && (f["record_lane_owner"] == nil || f["record_upload_failed"] == true || session.Truthy(f["record_audio_partial"]))
+	ended := status == "completed" && (noSeal || f["record_upload_failed"] == true || session.Truthy(f["record_audio_partial"]))
 	if !ok || !(end > start) || (f["record_audio_closed"] != true && !ended) ||
 		(status != "" && status != "completed") || session.Truthy(f["record_upload_sessions"]) {
 		end = math.Inf(1)
@@ -413,22 +418,33 @@ func lastPossibleAudioEnd(f map[string]any, end float64) float64 {
 	for _, audio := range audioSpans(f) {
 		end = max(end, audio.end)
 	}
-	// Legacy files lack validated spans. Bound the last chunk by the
-	// whole file duration, only to defer a possible overlap.
 	for _, raw := range as[[]any](f["audio_files"]) {
 		file := as[map[string]any](raw)
-		if len(as[[]any](file["chunk_spans"])) != 0 {
-			continue
-		}
-		duration, _ := epoch(file["duration"])
-		if at, known := epoch(file["started_at"]); known {
-			end = max(end, at+duration)
-		}
-		for _, timestamp := range as[[]any](file["chunk_timestamps"]) {
-			if at, known := epoch(timestamp); known {
-				end = max(end, at+duration)
-			}
+		if len(as[[]any](file["chunk_spans"])) == 0 {
+			end = max(end, legacyAudioEnd(file))
 		}
 	}
 	return end
+}
+
+// audio_file_projection.py measures duration from the first chunk, already
+// including gaps. Only inconsistent metadata needs the conservative bound.
+func legacyAudioEnd(file map[string]any) float64 {
+	first, last := math.Inf(1), 0.0
+	if at, ok := epoch(file["started_at"]); ok {
+		first, last = at, at
+	}
+	for _, timestamp := range as[[]any](file["chunk_timestamps"]) {
+		if at, ok := epoch(timestamp); ok {
+			first, last = min(first, at), max(last, at)
+		}
+	}
+	if math.IsInf(first, 1) {
+		return 0
+	}
+	duration, _ := epoch(file["duration"])
+	if first+duration <= last {
+		return last + max(duration, 0)
+	}
+	return first + duration
 }
