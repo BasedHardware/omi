@@ -169,7 +169,7 @@ def test_listen_drains_without_waiting_for_integrations(client, monkeypatch):
     [
         ({'status': ''}, 'deferred'),
         ({'sync_processing_hold': {'held': True}}, 'deferred'),
-        ({'home_hidden': True}, 'dropped'),
+        ({'home_hidden': True}, 'withheld'),
         ({}, 'delivered'),
     ],
 )
@@ -233,7 +233,7 @@ def test_claimed_delivery_requires_an_acknowledgement(client, fake_firestore, mo
             assert wake.call_count == int(expected == 'deferred')
             assert finish.call_count == 1
             assert finish.call_args.kwargs['delivered'] is sent
-            for state in ('deferred', 'dropped'):
+            for state in ('deferred', 'dropped', 'withheld'):
                 assert finish.call_args.kwargs.get(state, False) is (expected == state)
 
     asyncio.run(run())
