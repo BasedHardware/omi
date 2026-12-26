@@ -130,6 +130,20 @@ def test_reject_stale_generation_and_owner(database):
         store.claim('other-owner', 'c1', item_id)
 
 
+@pytest.mark.parametrize(
+    'mark', [{'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}]
+)
+def test_retry_answers_a_hidden_recording_as_missing(database, http_client, monkeypatch, mark):
+    item_id = create_item(database)
+    database.rows[CONV_PATH] = {**ROW, **mark}
+    before = dict(database.rows)
+    paid = Mock()
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
+    assert http_client.post(f'/v1/attention-items/{item_id}/retry').status_code == 404
+    assert database.rows == before
+    paid.assert_not_called()
+
+
 def test_seen_dismiss_and_unknown(database, http_client, monkeypatch):
     item_id = create_item(database)
     path = ('users', UID, 'processing_attention_items', item_id)

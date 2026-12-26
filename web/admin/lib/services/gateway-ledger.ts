@@ -94,6 +94,7 @@ export const FEATURE_CLASS: Record<string, FeatureClass> = {
 
   // Extraction-shaped, shared across platforms.
   conv_action_items: "sharedExtraction",
+  spoken_task_dates: "sharedExtraction",
   conv_structure: "sharedExtraction",
   conv_app_result: "sharedExtraction",
   daily_summary: "sharedExtraction",
