@@ -416,3 +416,24 @@ def test_conversation_list_503_is_counted_once_with_bounded_reason(path, reason)
     before = failures._value.get(), total._value.get()
     assert TestClient(api).get(path).status_code == 503
     assert (failures._value.get(), total._value.get()) == (before[0] + 1, before[1] + 1)
+
+
+def test_unknown_list_reason_cannot_become_a_metric_label():
+    path = '/v1/mcp/conversations'
+    api = FastAPI()
+    api.add_middleware(ExternalListMetricsMiddleware)
+
+    @api.get(path)
+    def read(request: Request):
+        request.state.list_failure_reason = 'unexpected synthetic input'
+        raise HTTPException(503)
+
+    other = CONVERSATION_LIST_503.labels(route=path, reason='other')
+    before = other._value.get()
+    assert TestClient(api).get(path).status_code == 503
+    assert other._value.get() == before + 1
+    assert all(
+        sample.labels['reason'] in {'marker_read', 'budget', 'other'}
+        for series in CONVERSATION_LIST_503.collect()
+        for sample in series.samples
+    )

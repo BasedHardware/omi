@@ -109,6 +109,16 @@ def _outcome(status: int, truncated: bool) -> str:
     return 'success' if 200 <= status < 300 else 'other'
 
 
+def _record_list_failure(scope: Any, status: int) -> None:
+    route = scope['path']
+    if status == 503 and route in ('/v1/dev/user/conversations', '/v1/mcp/conversations'):
+        reason = scope.get('state', {}).get('list_failure_reason')
+        CONVERSATION_LIST_503.labels(
+            route=route,
+            reason='budget' if reason == 'budget' else 'marker_read' if reason == 'marker_read' else 'other',
+        ).inc()
+
+
 class ExternalListMetricsMiddleware:
     def __init__(self, app: Any):
         self.app = app
@@ -166,6 +176,4 @@ class ExternalListMetricsMiddleware:
             finish_trace()
             reset_request_read_trace(token)
             EXTERNAL_LIST_HTTP_TOTAL.labels(route=scope['path'], outcome=_outcome(status, truncated)).inc()
-            if status == 503 and scope['path'] in ('/v1/dev/user/conversations', '/v1/mcp/conversations'):
-                reason = scope.get('state', {}).get('list_failure_reason', 'other')
-                CONVERSATION_LIST_503.labels(route=scope['path'], reason=reason).inc()
+            _record_list_failure(scope, status)
