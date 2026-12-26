@@ -217,7 +217,9 @@ waits 60 to 70 seconds after a short batch or a failed request. Consider the ind
 
 **Index for the sessions that owe a save.** `session_audio_owed` lets the claims, the retry sweep and the count of owed
 sessions read only sessions that owe a save. `workerd` works the same with and without it, so it can come and go at any
-time without an install or a restart.
+time without an install or a restart. Its first key is the order in which claims take sessions, marks of `mark --first`
+included, so create it only once `workerd` runs a version with migration `024_audio_mark.sql`. Before that the command
+fails, because the columns are missing.
 
 No deploy creates it. Its statement is in
 [`audio_owed_index.sql`](../../../backend-go/internal/adapters/sessionstore/audio_owed_index.sql) and not in `migrations/`:
@@ -225,10 +227,11 @@ migrations run in one transaction, where `CONCURRENTLY` is refused and a plain `
 is done. A pending migration that is not additive also stops every `workerd` install. Creating it in production needs its
 own yes from the owner of the ledger and is recorded with its time. Merging the file is not that yes.
 
-It costs a little on every save: a change of `audio_retry_at` then writes to the indexes of the row, which most such
-changes skip without it. On made-up rows (400,000 sessions) the three changes of one save took 0.4 ms together instead
-of 0.2 ms, wrote a fifth to 2.5 times more write-ahead log, and left three dead rows instead of one. A claim read 1,200
-pages instead of 14,000.
+It costs a little on every save: a change of `audio_retry_at`, `audio_mark_at` or `audio_mark_tries` then writes to every
+index of the row, which most such changes skip without it. On made-up rows (400,000 sessions) the three changes of one save
+wrote 1.3 to 2.3 times as much write-ahead log (1,450 bytes instead of 630 long after a checkpoint) and left three dead
+rows instead of about one. A marked session has a fourth change: 1.7 to 2.5 times as much, and four dead rows. A claim of 64
+read about 1,850 pages in a large backlog instead of 27,500.
 
 Create it while the ledger's CPU is below 65%, with the login that owns the tables (the migrator's), from a checkout of
 `main`. Don't run a `workerd` install or migration meanwhile. One that changes `sessions` holds up reads and writes for up

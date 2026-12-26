@@ -19,7 +19,10 @@ const (
 	AudioRetry     = 15 * time.Minute
 	audioRetryPage = 500
 	// audioMarkTries is how many claims in a row may settle nothing before a marked session loses its place.
-	audioMarkTries = 8
+	audioMarkTries = "8"
+	// audioClaimOrder is the place of a session in the queue. It is also the first key of audio_owed_index.sql, so the
+	// number is written into the statement: with a parameter there a prepared statement could not use that index.
+	audioClaimOrder = `CASE WHEN audio_mark_tries>=` + audioMarkTries + ` THEN audio_retry_at ELSE COALESCE(audio_mark_at,audio_retry_at) END`
 
 	// transcribed is a chunk whose speech its session may publish. A blocked phone retry settled after its
 	// conversation stopped taking speech, so neither its words nor its audio belong there.
@@ -114,7 +117,7 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]Aud
 func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int) ([]AudioTarget, error) {
 	rows, err := s.pool.Query(ctx, `WITH due AS (
 			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND COALESCE(last_result_at,last_chunk_at)>=$4 AND deleted_at IS NULL
-			ORDER BY CASE WHEN audio_mark_tries>=$5 THEN audio_retry_at ELSE COALESCE(audio_mark_at,audio_retry_at) END
+			ORDER BY `+audioClaimOrder+`
 			LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
 		), claimed AS (
 			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval,audio_mark_at=s.audio_mark_at+interval '10 seconds',
@@ -122,7 +125,7 @@ func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int)
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published
 		)
-		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry, since, audioMarkTries)
+		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry, since)
 	if err != nil {
 		return nil, err
 	}
