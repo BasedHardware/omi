@@ -686,10 +686,18 @@ class TestEmptyEvidencePass:
         )
 
         tasks = BackgroundTasks()
-        response = screen_frames_mod.adjudicate_screen_frames(_request(candidates=[]), background_tasks=tasks, uid=UID)
+        request = _request(candidates=[])
+        response = screen_frames_mod.adjudicate_screen_frames(request, background_tasks=tasks, uid=UID)
         assert len(tasks.tasks) == 1
         assert tasks.tasks[0].func is screen_frames_mod.refresh_notes_after_evidence
         assert tasks.tasks[0].args == (UID, CONVERSATION_ID)
+        _fake_redis_db.reserve_screen_frame_adjudication_attempt.return_value = screen_frames_mod._request_fingerprint(
+            request
+        )
+        _fake_redis_db.get_screen_frame_adjudication_response.return_value = response.model_dump()
+        assert screen_frames_mod.adjudicate_screen_frames(request, background_tasks=tasks, uid=UID) == response
+        assert len(tasks.tasks) == 2
+        assert tasks.tasks[1].func is screen_frames_mod.refresh_notes_after_evidence
 
         assert response.outcome == "no_approved_frames"
         judge.assert_not_called()

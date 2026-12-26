@@ -276,6 +276,7 @@ from utils.llm.clients import generate_embedding
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
     future_result_within_request_deadline,
+    own_key_upload_active,
     require_request_budget,
 )
 from utils.webhooks import conversation_created_webhook
@@ -465,7 +466,11 @@ def _get_structured_steps(
         user_language = resolve_output_language(uid, language_code, getattr(conversation, 'transcript_segments', None))
         yield
         require_request_budget()
-        if not live_recap:
+        preferred = None
+        if own_key_upload_active() and not live_recap:
+            preferred = redis_db.get_user_preferred_app(uid)
+            summary_app_selected = bool(preferred)
+        elif not live_recap:
             summary_app_selected = selected_summary_app(uid, summary_app_selected, redis_db.get_user_preferred_app)
         minimum = (
             None
@@ -703,13 +708,14 @@ def _get_structured_steps(
             # Release-probe STT yield varies; every tier must retain it (run 35583992730).
             exempt=is_release_probe_uid(uid),
             trusted_wake_word=has_wake_word_marker,
-            model_discards=None if live_recap else model_discards,
+            model_discards=None if live_recap or own_key_upload_active() else model_discards,
             occasion_retains=occasion_reason,
             calendar_retains=lambda: calendar_overlap_retains_conversation(
                 uid, main_conv.started_at, main_conv.finished_at
             ),
             neighbor=lambda: adjacent_conversation(uid, main_conv, conversation_id),
             jev_discard_probability=jev_discard,
+            allow_jev_without_model=own_key_upload_active() and not live_recap,
             arm=arm,
             record_arm=relevance_experiment_active(),
         )
@@ -790,6 +796,12 @@ def _get_structured_steps(
         require_request_budget()
         yield
         require_request_budget()
+        selected = None
+        template_result: list[str] = []
+        if preferred and isinstance(main_conv, Conversation):
+            enabled = {app.id: app for app in get_available_apps(uid, enabled_only=True) if app.enabled}
+            selected = _preferred_summary_app(uid, preferred, enabled)
+
         with track_usage(uid, Features.CONVERSATION_STRUCTURE):
             notes_inputs = dict(
                 started_at=conv_started_at,
@@ -810,6 +822,8 @@ def _get_structured_steps(
                 **notes_agent_inputs(main_conv, desktop_capture),
                 **quality_levers.notes_inputs(main_conv),
             )
+            if selected:
+                notes_inputs.update(template_prompt=selected.memory_prompt, template_out=template_result)
             require_request_budget()
             with (
                 notes_input_revision(getattr(main_conv, 'sync_content_revision', None)),
@@ -823,8 +837,10 @@ def _get_structured_steps(
                 ),
             ):
                 structured = llm_input_dedupe.notes(
-                    uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
+                    uid, main_conv, prefix, get_conversation_notes, None if selected else llm_hashes, **notes_inputs
                 )
+        if selected and template_result and isinstance(main_conv, Conversation):
+            main_conv.apps_results = [AppResult(app_id=selected.id, content=template_result[0])]
         validate_structured_source_segment_ids(structured, transcript_segment_ids)
         return structured, False
     except (
@@ -959,6 +975,18 @@ def _get_conversation_obj(
         return main_conv
 
 
+def _preferred_summary_app(uid: str, preferred: str | None, enabled: dict[str, App]) -> App | None:
+    if not preferred:
+        return None
+    if preferred == DEFAULT_SUMMARY_APP_ID:
+        return default_summary_app()
+    # The preference setter also accepts available apps outside the enabled slice.
+    if preferred in enabled:
+        return enabled[preferred]
+    app = get_available_app_model_by_id(preferred, uid)
+    return app if app and app.works_with_memories() else None
+
+
 @spelling_context_run
 def trigger_conversation_apps(
     uid: str,
@@ -980,6 +1008,14 @@ def trigger_conversation_apps(
 
     ``first_party_only`` ("Summarize with Omi") skips preferred apps and suggestions.
     """
+    if own_key_upload_active():
+        # The preferred template, if any, ran in the notes slot before persistence.
+        for result in conversation.apps_results:
+            if result.content and result.app_id != DEFAULT_SUMMARY_APP_ID:
+                record_app_usage(
+                    uid, result.app_id, UsageHistoryType.memory_created_prompt, conversation_id=conversation.id
+                )
+        return True
     if is_server_minimum(conversation) and not (app_id or first_party_only):
         return True
     language_code = normalize_language(conversation.language) or normalize_language(language_code) or 'en'
@@ -1008,32 +1044,7 @@ def trigger_conversation_apps(
         logger.info('First-party summary requested; skipping preferred and suggested apps')
     else:
         # Summarization apps are opt-in: only a usable preferred app runs automatically.
-        preferred_app_id = redis_db.get_user_preferred_app(uid)
-        if preferred_app_id == DEFAULT_SUMMARY_APP_ID:
-            app_to_run = default_summary_app()
-        elif preferred_app_id and preferred_app_id in all_apps_dict:
-            app_to_run = cast(App, all_apps_dict.get(preferred_app_id))
-            logger.info(f"Using user's preferred app: {app_to_run.name} (id: {preferred_app_id})")
-        elif preferred_app_id:
-            # The set-preferred route admits any app `get_available_app_by_id`
-            # can see (routers/users.py); it never requires the enabled-installed
-            # slice this dict is built from. A default whose enablement never
-            # landed (e.g. the template create flow's enable call failed) was
-            # therefore accepted by the setter and silently ignored here (#10074).
-            # Resolve through the setter's own authority instead of re-deciding.
-            candidate = get_available_app_model_by_id(preferred_app_id, uid)
-            if candidate and candidate.works_with_memories():
-                app_to_run = candidate
-                logger.info(
-                    f"Using user's preferred app outside the installed slice: {candidate.name} (id: {preferred_app_id})"
-                )
-            else:
-                logger.warning(
-                    f"Preferred app {preferred_app_id} is set but unusable "
-                    f"(missing={candidate is None}); skipping automatic app selection {uid}"
-                )
-        if app_to_run is None:
-            logger.info('Summarization apps are opt-in only; skipping automatic app selection')
+        app_to_run = _preferred_summary_app(uid, redis_db.get_user_preferred_app(uid), all_apps_dict)
 
     completed_app_ids = {result.app_id for result in conversation.apps_results} if preserve_existing_results else set()
     filtered_apps: List[App] = [app_to_run] if app_to_run and app_to_run.id not in completed_app_ids else []
@@ -1084,6 +1095,7 @@ def trigger_conversation_apps(
                     roster=app_roster,
                     desktop_meeting_capture=app_desktop_capture,
                 )
+            require_request_budget()
             app_result = get_app_result(
                 transcript,
                 conversation.photos,
@@ -2425,9 +2437,10 @@ def _deliver_written_action_items(
 
     if not after_vectors:
         submit_with_context(postprocess_executor, _run_auto_sync)
-    upsert_action_item_vectors_batch(
-        uid, [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
-    )
+    if not own_key_upload_active():
+        upsert_action_item_vectors_batch(
+            uid, [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
+        )
     if after_vectors:
         submit_with_context(postprocess_executor, _run_auto_sync)
 
@@ -2537,7 +2550,12 @@ def _propose_action_items(uid: str, conversation: Conversation, people: Sequence
     conversation.structured.action_items = filter_extracted_items(uid, conversation.structured.action_items)
 
     try:
-        wake_word_gate = conversation_capture.prepare_wake_word_capture_gate(uid, conversation, people)
+        # As when adjudication is disabled, keep deterministic wake-word markers.
+        wake_word_gate = (
+            None
+            if own_key_upload_active()
+            else conversation_capture.prepare_wake_word_capture_gate(uid, conversation, people)
+        )
     except Exception:
         logger.exception(f"wake-word capture gate failed for conversation {conversation.id}")
         record_fallback(
@@ -3471,7 +3489,8 @@ def _process_conversation_steps(
     if recovery_minimum_fallback or historical or empty_structure_minimum_applied:
         payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
     lazy_effects = (
-        not discarded
+        not own_key_upload_active()
+        and not discarded
         and not is_server_minimum(conversation)
         and not getattr(conversation, '_pending_task_capture', None)
         and demand_processing.lazy_enrichment_enabled(uid)
@@ -3519,7 +3538,7 @@ def _process_conversation_steps(
         )
         return conversation
 
-    if quiet and not (historical or content_excluded):
+    if quiet and not (historical or content_excluded or own_key_upload_active()):
         with suppress(Exception):  # Search and chat find it, but the notes stand without it. The saver counts errors.
             save_structured_vector(uid, conversation)
     if quiet or historical or content_excluded:
@@ -3592,7 +3611,7 @@ def _process_conversation_steps(
                     user_folders = folders_db.initialize_system_folders(uid)
 
                 # Folder seeding stays (the developer API relies on it); only the LLM pick is switched.
-                if user_folders and conversation.structured and auto_folder_enabled():
+                if user_folders and conversation.structured and not own_key_upload_active() and auto_folder_enabled():
                     cat = conversation.structured.category.value if conversation.structured.category else 'other'
                     with track_usage(uid, Features.CONVERSATION_FOLDER):
                         folder_id, confidence, _reasoning = assign_conversation_to_folder(
@@ -3677,7 +3696,8 @@ def _process_conversation_steps(
                 'apps_results': [result.dict() for result in conversation.apps_results],
                 'suggested_summarization_apps': conversation.suggested_summarization_apps,
             }
-            conversations_db.update_conversation(uid, conversation.id, app_updates)
+            if not own_key_upload_active():
+                conversations_db.update_conversation(uid, conversation.id, app_updates)
             if explicit_reprocess:
                 if explicit_selection_failures:
                     # A typed provider failure can replay the request. Leave the
@@ -3693,6 +3713,7 @@ def _process_conversation_steps(
                 and not defer_derived_effects
                 and not is_reprocess
                 and not is_server_minimum(conversation)
+                and not own_key_upload_active()
             ):
                 submit_with_context(postprocess_executor, save_structured_vector, uid, conversation)
             effects_transcript = (
@@ -3718,7 +3739,7 @@ def _process_conversation_steps(
             owed = not lazy_effects and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
             if owed and defer_memory_extraction and memory_deferred_observer is not None:
                 memory_deferred_observer()  # the caller runs memory extraction as its own stage and owes it now
-            if owed and not defer_memory_extraction:
+            if owed and not defer_memory_extraction and not own_key_upload_active():
                 # Canonical source replacement is universal and intentionally
                 # fail-closed. Do not hide a retryable apply/store failure in an
                 # unobserved future while reporting finalization as successful.
@@ -3752,10 +3773,10 @@ def _process_conversation_steps(
                     _save_action_items(uid, conversation, people, trigger, finalization_job_id=finalization_fence[0])
             else:
                 submit_when_permanent(_save_action_items, uid, conversation, people, trigger)
-            if not (template_only or app_failed):
-                submit_when_permanent(update_goal_progress, uid, conversation, **live_kwargs)
-            # Daily backend-owned AI profile refresh: no-op unless stale, bounded per process.
-            ai_profile_refresh.schedule_refresh(uid, **effect_kwargs)
+            if not own_key_upload_active():
+                if not (template_only or app_failed):
+                    submit_when_permanent(update_goal_progress, uid, conversation, **live_kwargs)
+                ai_profile_refresh.schedule_refresh(uid, **effect_kwargs)
         yield
         # Recovery preserves admitted audio ids instead of rebuilding old chunks.
         capture_audio = not is_recovery_trigger(trigger) and not v3_policy.flag(conversation, 'v3_derived')

@@ -544,3 +544,36 @@ def test_flag_off_with_masked_writes_uses_existing_row_update(store, monkeypatch
     store.rows[PATH]['status'] = 'in_progress'
     assert persist({'status': 'processing', 'title': 'masked'})
     assert store.rows[PATH]['title'] == 'masked' and store.rows[PATH]['status'] == 'processing'
+
+
+@pytest.mark.parametrize('changed', ['none', 'job', 'session', 'text', 'admission', 'locked'])
+def test_upload_timeout_only_finishes_the_reserved_transcript(store, changed):
+    metadata = {'from_segments_client_session_id': 'session', 'from_segments_own_key_attempt': True}
+    segments = [{'text': 'other words' if changed == 'text' else 'original words', 'start': 0, 'end': 10}]
+    encoded = db._protect_json_value(segments, 'synthetic', 'standard')
+    row = store.rows[PATH]
+    row.update(
+        processing_admitted_at=NOW + timedelta(seconds=int(changed == 'admission')),
+        transcript_segments=encoded,
+        transcript_segments_compressed=True,
+        external_data=dict(metadata),
+        finalization_job_id='new' if changed == 'job' else None,
+        is_locked=changed == 'locked',
+    )
+    if changed == 'session':
+        row['external_data']['from_segments_client_session_id'] = 'other'
+    before = copy.deepcopy(store.rows)
+    assert lifecycle.settle_own_key_upload_failure(
+        'synthetic',
+        'capture',
+        TimeoutError(),
+        admitted_at=NOW,
+        expected_metadata=metadata,
+        words=('original', 'words'),
+    ) == (changed == 'none')
+    if changed == 'none':
+        assert store.rows[PATH]['status'] == 'completed'
+        assert store.rows[PATH]['transcript_segments'] == encoded
+        assert store.rows[PATH]['external_data']['from_segments_transcript_only']
+    else:
+        assert store.rows == before
