@@ -74,6 +74,15 @@ def words_landed_at(source):
     return max(landed, repaired) if landed and repaired else landed
 
 
+def announce_new_words(result):
+    """Words that join a conversation without a recording take its quiet mark off: the person has not heard of them.
+
+    ``result`` is the row about to be saved with the words. The v3 builder decides for its own rows.
+    """
+    if result.get(QUIET_FIELD) and not result.get('recording') and not result.get('v3_derived'):
+        result[QUIET_FIELD] = False
+
+
 def mark(row, recordings, now):
     """Mark a card this pass sends to its notes, or shows for the first time, when the server is over a day late."""
     if row.get('backfilled'):
