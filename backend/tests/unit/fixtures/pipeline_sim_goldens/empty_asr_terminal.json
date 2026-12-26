@@ -8,6 +8,7 @@
    "duration_seconds": 4.86,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "compute_decision": {
      "outcome": "unattempted"
     },
@@ -94,6 +95,7 @@
    "duration_seconds": 6.33,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "compute_decision": {
      "outcome": "unattempted"
     },
@@ -180,6 +182,7 @@
    "duration_seconds": 11.3,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "compute_decision": {
      "outcome": "unattempted"
     },
@@ -266,6 +269,7 @@
    "duration_seconds": 9.74,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "compute_decision": {
      "outcome": "unattempted"
     },
@@ -352,6 +356,7 @@
    "duration_seconds": 10.89,
    "final_job": {
     "attempt": 1,
+    "capture_clock_reset": false,
     "compute_decision": {
      "outcome": "unattempted"
     },

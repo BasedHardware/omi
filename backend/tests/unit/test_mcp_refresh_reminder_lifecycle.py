@@ -15,7 +15,17 @@ from testing.import_isolation import AutoMockModule, load_module_fresh, package_
 
 BACKEND = Path(__file__).resolve().parents[2]
 DUE = datetime(2030, 1, 1, 12, tzinfo=timezone.utc)
-PUBLIC_KEYS = {'id', 'description', 'completed', 'created_at', 'due_at', 'completed_at', 'conversation_id', 'source'}
+PUBLIC_KEYS = {
+    'id',
+    'description',
+    'completed',
+    'created_at',
+    'due_at',
+    'completed_at',
+    'conversation_id',
+    'source',
+    'owner',
+}
 
 
 @pytest.fixture
@@ -27,6 +37,7 @@ def world(monkeypatch):
     firebase.__path__ = []
     llm = AutoMockModule('utils.llm')
     llm.__path__ = []
+    fakes['database.conversation_markers'].deleted_ids = lambda _uid, _ids: set()
     fakes.update(
         {
             'firebase_admin': firebase,

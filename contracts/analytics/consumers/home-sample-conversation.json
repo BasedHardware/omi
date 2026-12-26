@@ -1,0 +1,18 @@
+{
+  "id": "home-sample-conversation",
+  "kind": "question",
+  "owner": "MUX / Nik",
+  "question": "Do new mobile owners who see Home's sample conversation open it, and how many dismiss it, per namespace and build? Shown fires at most once per account per app session while the sample is drawn; Opened is a tap on the row; Dismissed is the swipe that removes it for good on that device. The sample is drawn by the app only and is never a conversation: compare first real conversations with the server's own events, never with these.",
+  "query": "contracts/analytics/consumers/home-sample-conversation.sql",
+  "events": [
+    "homeSampleConversationShown",
+    "homeSampleConversationOpened",
+    "homeSampleConversationDismissed"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number"
+  ],
+  "zero_policy": "Zero is expected while the home-sample-conversation flag is off, before this build, and for accounts that already have a conversation."
+}

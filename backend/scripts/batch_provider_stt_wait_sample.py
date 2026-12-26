@@ -9,11 +9,16 @@ import argparse
 from datetime import datetime, timezone
 import json
 import math
+from pathlib import Path
 import sys
 from typing import Any
 
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from database.operator_firestore import operator_firestore_database
 
 DEFAULT_PAGE_SIZE = 100
 DEFAULT_MAX_PAGES = 20
@@ -154,7 +159,7 @@ def main() -> int:
         since, until = _utc_epoch(args.since), _utc_epoch(args.until)
         if until <= since:
             raise ValueError('--until must be later than --since')
-        client = firestore.Client(project=args.project)
+        client = firestore.Client(project=args.project, database=operator_firestore_database(args.project))
         result = sample(
             client,
             stage=args.stage,

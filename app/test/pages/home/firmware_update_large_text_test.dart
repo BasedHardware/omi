@@ -19,6 +19,9 @@ import '../../helpers/sfpro_font_fixtures.dart';
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   int get batteryLevel => 90;
 
   @override

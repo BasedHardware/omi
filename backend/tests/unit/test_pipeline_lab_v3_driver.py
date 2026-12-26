@@ -164,10 +164,13 @@ def test_pre_v3_row_keeps_capture_facts_only():
         audio_files=[{'id': 'a'}],
         recorded_start=T0.isoformat(),
         structured={'title': 'old'},
+        speaker_resolution={'status': 'resolved'},
     )
     out = pre_v3_row(row)
     assert out['status'] == 'in_progress' and out['structured'] == {} and out['discarded'] is False
     assert out['audio_files'] == [{'id': 'a'}] and out['recorded_start'] == T0.isoformat()
+    assert out['speaker_resolution'] == {'status': 'resolved'}
+    assert 'speaker_resolution' not in pre_v3_row(rec('bare', T0))
     for gone in ('recording', 'v3_pending', 'claims', 'v3_backfill_run', 'home_hidden', 'kind'):
         assert gone not in out
 

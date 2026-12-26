@@ -10,11 +10,16 @@ const h = vi.hoisted(() => ({
   onIdTokenChanged: vi.fn(),
   // Stands in for the Firebase Auth instance; `currentUser` is what the host
   // re-checks after awaiting getIdToken().
-  auth: { currentUser: null as FakeUser | null }
+  auth: { currentUser: null as FakeUser | null },
+  ready: true
 }))
 
 vi.mock('firebase/auth', () => ({ onIdTokenChanged: h.onIdTokenChanged }))
 vi.mock('./firebase', () => ({ auth: h.auth }))
+vi.mock('./authTeardown', () => ({
+  accountReady: () => h.ready,
+  whenAccountReady: () => (h.ready ? Promise.resolve() : new Promise<void>(() => {}))
+}))
 
 type FakeUser = { getIdToken: () => Promise<string> }
 type AuthCallback = (user: FakeUser | null) => void
@@ -75,6 +80,7 @@ async function freshHost(): Promise<typeof import('./aiProfileHost')> {
 beforeEach(() => {
   h.onIdTokenChanged.mockClear()
   h.auth.currentUser = null
+  h.ready = true
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -94,6 +100,20 @@ describe('startAiProfileHost (session relay)', () => {
     const session = aiProfileSetSession.mock.calls[0][0] as Record<string, unknown>
     expect(session).toHaveProperty('apiBase')
     expect(session).toHaveProperty('desktopApiBase')
+  })
+
+  it('hands out no token while local data still belongs to another account', async () => {
+    const { aiProfileSetSession, respondSessionToken, fireTokenRequest } = installWindowOmi()
+    const { startAiProfileHost } = await freshHost()
+    h.ready = false
+
+    startAiProfileHost()
+    signIn('tok-abc')
+    fireTokenRequest(7)
+    await flush()
+
+    expect(aiProfileSetSession).not.toHaveBeenCalled()
+    expect(respondSessionToken).toHaveBeenCalledExactlyOnceWith(7, null)
   })
 
   it('relays again with the refreshed token when Firebase rotates the id token', async () => {

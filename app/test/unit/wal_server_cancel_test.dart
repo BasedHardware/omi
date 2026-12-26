@@ -13,6 +13,7 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/server_cancel_pause.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -186,6 +187,65 @@ void main() {
     expect(store.rows.single.jobId, 'bp_job');
     expect(store.rows.single.fenced, isTrue);
     await sync.stop();
+  });
+
+  test('a late job answer cannot acknowledge a sibling re-uploaded after cancellation', () async {
+    final listener = _Listener();
+    final sibling = await uploaded('kept');
+    final deleted = await uploaded('removed', offset: 30);
+    late final LocalWalSyncImpl sync;
+    sync = LocalWalSyncImpl(
+      listener,
+      now: () => now,
+      persistWals: (_) async {},
+      serverCancelStore: _MemoryStore(),
+      serverCancel: (_) async => const SyncJobCancelResult(SyncJobCancelOutcome.cancelled),
+      uploadGate: SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => null,
+        uploader: (files,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async =>
+            UploadFilesResult.queued('bp_new'),
+      ),
+      jobStatusFetcher: (id) async {
+        if (id == 'bp_job') {
+          expect((await sync.deleteWal(deleted))?.outcome, SyncJobCancelOutcome.cancelled);
+          expect(sibling.status, WalStatus.miss);
+          await sync.syncWal(wal: sibling);
+          expect(sibling.jobId, 'bp_new');
+        }
+        return SyncJobFetch(
+            SyncJobFetchOutcome.ok,
+            SyncJobStatusResponse(
+                jobId: id,
+                status: 'completed',
+                result: SyncLocalFilesResponse(newConversationIds: [id], updatedConversationIds: [])));
+      },
+    );
+    addTearDown(sync.stop);
+    sync.testWals = [sibling, deleted];
+
+    final stale = await sync.reconcileUploadedWals();
+    expect(sibling.status, WalStatus.uploaded);
+    expect(sibling.jobId, 'bp_new');
+    expect(sibling.syncedAt, 0);
+    expect(sibling.needsAudioProofForCleanup, isTrue);
+    expect(listener.synced, isEmpty);
+    expect(stale.newConversationIds, isEmpty);
+    expect(await File('${dir.path}/kept.bin').readAsBytes(), [1, 2, 3, 4]);
+
+    now = now.add(const Duration(minutes: 5));
+    final current = await sync.reconcileUploadedWals();
+    expect(current.newConversationIds, ['bp_new']);
+    expect(sibling.status, WalStatus.synced);
+    expect(listener.synced, [sibling.id]);
   });
 
   test('an already transcribed recording clears the tombstone and its siblings are acknowledged by the poll', () async {
@@ -414,5 +474,40 @@ void main() {
     expect(await store.save([tombstone]), isTrue);
     final loaded = (await PreferencesWalServerCancelStore().load()).single;
     expect(loaded.toJson(), tombstone.toJson());
+  });
+
+  test('grouped uploaded deletion records all selected targets before cancel so fenced replies never requeue them',
+      () async {
+    final store = _MemoryStore();
+    final calls = <String>[];
+    final sync = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (_) async {},
+        serverCancelStore: store,
+        serverCancel: (jobId) async {
+          calls.add(jobId);
+          return const SyncJobCancelResult(SyncJobCancelOutcome.erasurePending);
+        });
+    final first = await uploaded('a');
+    final second = await uploaded('b', offset: 10);
+    final unselectedSibling = await uploaded('c', offset: 20);
+    sync.testWals = [first, second, unselectedSibling];
+
+    final result = await sync.deleteUploadedJobWals([first, second], 'bp_job');
+
+    expect(result?.outcome, SyncJobCancelOutcome.erasurePending);
+    expect(calls, ['bp_job']);
+    expect(sync.testWals, [unselectedSibling]);
+    expect(File('${dir.path}/a.bin').existsSync(), isFalse);
+    expect(File('${dir.path}/b.bin').existsSync(), isFalse);
+    expect(File('${dir.path}/c.bin').existsSync(), isTrue);
+    expect(first.status, WalStatus.uploaded);
+    expect(second.status, WalStatus.uploaded);
+    expect(unselectedSibling.status, WalStatus.miss);
+    expect(unselectedSibling.jobId, isNull);
+    expect(store.rows.single.jobId, 'bp_job');
+    expect(store.rows.single.fenced, isTrue);
+    expect(store.rows.single.targetWalIds, {first.id, second.id});
+    await sync.stop();
   });
 }

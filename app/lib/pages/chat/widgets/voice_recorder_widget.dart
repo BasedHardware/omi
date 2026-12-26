@@ -21,6 +21,9 @@ class VoiceRecorderWidget extends StatefulWidget {
 }
 
 class _VoiceRecorderWidgetState extends State<VoiceRecorderWidget> {
+  VoiceRecorderProvider? _provider;
+  Function(String transcript, bool autoSend)? _registered;
+
   @override
   void initState() {
     super.initState();
@@ -28,11 +31,21 @@ class _VoiceRecorderWidgetState extends State<VoiceRecorderWidget> {
       if (!mounted) return;
       final provider = context.read<VoiceRecorderProvider>();
       provider.setCallbacks(onTranscriptReady: widget.onTranscriptReady, onClose: widget.onClose);
+      _provider = provider;
+      _registered = widget.onTranscriptReady;
 
       if (provider.state == VoiceRecorderState.idle) {
         provider.startRecording();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    // A gone chat page must not receive a later transcript; a newer widget keeps its callbacks.
+    final registered = _registered;
+    if (registered != null) _provider?.clearCallbacksOwnedBy(registered);
+    super.dispose();
   }
 
   @override

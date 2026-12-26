@@ -87,6 +87,7 @@ struct ConversationDetailView: View {
   /// Optional capture-archive context. The archive owns the list/filter; this
   /// canonical detail owns the source-specific playback affordances so an Omi
   /// capture never gets a second full detail presentation.
+  var userOpen = false
   var initialCaptureMomentTimestamp: TimeInterval? = nil
   var onCaptureFocusResolved: ((Bool) -> Void)? = nil
   var onDiscussInChat: (() -> Void)? = nil
@@ -151,7 +152,8 @@ struct ConversationDetailView: View {
 
   // Full conversation loaded from API (with transcript segments)
   @State private var loadedConversation: ServerConversation?
-  @State private var isLoadingConversation = false
+  /// True from the start: until a load ends, an empty transcript means "not here yet".
+  @State private var isLoadingConversation = true
   @State private var detailOpenAdmission = ConversationDetailOpenAdmission()
   // True while a lazily-deferred conversation is being enriched (polled) on first open.
   @State private var isEnrichingDeferred = false
@@ -354,7 +356,7 @@ struct ConversationDetailView: View {
       retrySpeakerAssignment = nil
       speakerAssignmentTail = nil
       detailReadyConversationID = nil
-      isLoadingConversation = false
+      isLoadingConversation = true
       isEnrichingDeferred = false
       loadedConversation = nil
       if previous.conversationID != current.conversationID {
@@ -411,12 +413,15 @@ struct ConversationDetailView: View {
       // Cache rows may drop the deferred flag. Use the initial row for
       // loading presentation, then follow the server's actual admission.
       isEnrichingDeferred = requestedConversation.needsProcessingDetailRefresh
+      AppState.current?.processingWatcher.opened(requestedConversation)
       isLoadingConversation = !isEnrichingDeferred
       await ProcessingConversationWatcher.followDetail(
         fetch: { polling in
           guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return nil }
           let readOnly = polling || detailOpenAdmission.isReadOnly(for: requestedConversation.id)
-          let fetched = await appState.loadConversationDetail(requestedConversation, polling: readOnly) { cached in
+          let fetched = await appState.loadConversationDetail(
+            requestedConversation, polling: readOnly, userOpen: userOpen && !readOnly
+          ) { cached in
             guard isCurrentDetailRequest(requestGeneration) else { return }
             applyLoadedConversation(cached)
           }
@@ -772,10 +777,11 @@ struct ConversationDetailView: View {
     isUpdatingTitle = true
     defer { isUpdatingTitle = false }
 
-    await AppState.current?.updateConversationTitle(conversation.id, title: editedTitle)
-    guard isCurrentDetailRequest(requestGeneration) else { return }
-    loadedConversation?.structured.title = editedTitle
-    onTitleUpdated?(editedTitle)
+    let title = editedTitle
+    let saved = await AppState.current?.updateConversationTitle(conversation.id, title: title) ?? false
+    guard saved, isCurrentDetailRequest(requestGeneration) else { return }
+    loadedConversation?.structured.title = title
+    onTitleUpdated?(title)
   }
 
   private func deleteConversation() async {
@@ -840,6 +846,8 @@ struct ConversationDetailView: View {
     // renders a dedicated empty state for `.empty`, so there is no blank gap.
     overviewSection
 
+    ConversationTypedNotes(conversationID: displayConversation.id)
+
     ConversationPhotoGallery(
       conversationID: displayConversation.id,
       photos: displayConversation.photos
@@ -883,18 +891,20 @@ struct ConversationDetailView: View {
 
     // The $0-shadow exclusion that kept this section empty lives (and is tested) in
     // ConversationSummarySelection.suggestedApps.
-    ConversationSuggestedAppsSection(
-      apps: Array(
-        ConversationSummarySelection.suggestedApps(appProvider.apps, results: displayConversation.appsResults)
-          .prefix(4)),
-      isLoadingApps: appProvider.isLoading,
-      reprocessingAppID: isReprocessing ? selectedAppForReprocess?.id : nil,
-      onSelect: { app in
-        selectedAppForReprocess = app
-        Task { await reprocessWithApp(app) }
-      }
-    )
-    .padding(.top, OmiSpacing.xxl)
+    if displayConversation.canSummarizeWithApps {
+      ConversationSuggestedAppsSection(
+        apps: Array(
+          ConversationSummarySelection.suggestedApps(appProvider.apps, results: displayConversation.appsResults)
+            .prefix(4)),
+        isLoadingApps: appProvider.isLoading,
+        reprocessingAppID: isReprocessing ? selectedAppForReprocess?.id : nil,
+        onSelect: { app in
+          selectedAppForReprocess = app
+          Task { await reprocessWithApp(app) }
+        }
+      )
+      .padding(.top, OmiSpacing.xxl)
+    }
   }
 
   // MARK: - Capture Playback
@@ -1027,11 +1037,17 @@ struct ConversationDetailView: View {
         GlassEmptyState(
           systemImage: "lock", title: "Transcript locked",
           message: "This transcript is available again once your subscription is active.")
-      } else if displayConversation.transcriptSegments.isEmpty && !isLoadingConversation {
+      } else if displayConversation.transcriptPresenceState == .omittedFromResponse && !isLoadingConversation
+        && !isEnrichingDeferred
+      {
+        GlassEmptyState(
+          systemImage: "wifi.exclamationmark", title: "Couldn't load the transcript",
+          message: "Check your connection, then open this conversation again.")
+      } else if displayConversation.transcriptSegments.isEmpty && !isLoadingConversation && !isEnrichingDeferred {
         GlassEmptyState(
           systemImage: "text.quote", title: "No transcript",
           message: "Nothing was transcribed for this conversation.")
-      } else if isLoadingConversation {
+      } else if displayConversation.transcriptSegments.isEmpty {
         VStack(spacing: OmiSpacing.md) {
           ProgressView()
             .controlSize(.small)
@@ -1219,9 +1235,13 @@ struct ConversationDetailView: View {
         appState.conversations[listIndex], targets: targets, personId: optimisticID, isUser: isUser)
     }
     let previousAssignment = speakerAssignmentTail
+    // Leaving the page or naming a second speaker moves the generation. That ends this
+    // task's say over the screen, never the save: only an account change stops that.
+    let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    let ownerIsCurrent = { @MainActor in owner.map { RuntimeOwnerIdentity.isAuthorizationCurrent($0) } ?? false }
     let assignmentTask = Task { @MainActor in
       await previousAssignment?.value
-      guard generation == detailLoadGeneration, conversation.id == targetID else {
+      guard ownerIsCurrent() else {
         if let temporaryID { appState.people.removeAll { $0.id == temporaryID } }
         return
       }
@@ -1232,22 +1252,28 @@ struct ConversationDetailView: View {
       if let temporaryID {
         appState.people.removeAll { $0.id == temporaryID }
       }
-      guard generation == detailLoadGeneration, conversation.id == targetID else { return }
-      if let finalID, temporaryID != nil {
-        loadedConversation = AppState.assigningSpeaker(
-          displayConversation, targets: targets, personId: finalID, isUser: false)
+      guard ownerIsCurrent() else { return }
+      if let finalID, let temporaryID {
+        if displayConversation.id == targetID {
+          loadedConversation = AppState.replacingSpeaker(temporaryID, with: finalID, in: displayConversation)
+        }
         if let index = appState.conversations.firstIndex(where: { $0.id == targetID }) {
-          appState.conversations[index] = AppState.assigningSpeaker(
-            appState.conversations[index], targets: targets, personId: finalID, isUser: false)
+          appState.conversations[index] = AppState.replacingSpeaker(
+            temporaryID, with: finalID, in: appState.conversations[index])
         }
       }
       let success =
         newName == nil || finalID != nil
         ? await appState.assignSpeakerToSegments(
           conversationId: targetID, segmentIds: targets, personId: finalID, isUser: isUser,
-          isCurrent: { generation == detailLoadGeneration && conversation.id == targetID })
+          isCurrent: ownerIsCurrent)
         : false
-      guard generation == detailLoadGeneration, conversation.id == targetID else { return }
+      guard generation == detailLoadGeneration, conversation.id == targetID else {
+        if !success {
+          OmiToastCenter.shared.notice("Couldn't assign this speaker", systemImage: "exclamationmark.triangle")
+        }
+        return
+      }
       if !success {
         let assignedID = finalID ?? temporaryID ?? personId
         if let restored = SpeakerAssignmentSnapshot.rollback(
@@ -1307,14 +1333,17 @@ struct ConversationDetailView: View {
             .padding(.vertical, OmiSpacing.hairline)
             .glassChip()
         }
-        Button(action: { showAppSelector = true }) {
-          DetailQuietButtonLabel(
-            title: selection.kind == .app ? "Change app" : "Summarize with an app",
-            systemImage: "arrow.triangle.2.circlepath")
+        // Without a transcript the server refuses every summary request.
+        if displayConversation.canSummarizeWithApps {
+          Button(action: { showAppSelector = true }) {
+            DetailQuietButtonLabel(
+              title: selection.kind == .app ? "Change app" : "Summarize with an app",
+              systemImage: "arrow.triangle.2.circlepath")
+          }
+          .buttonStyle(.plain)
+          .disabled(isReprocessing)
+          .help("Choose the app that summarizes this conversation")
         }
-        .buttonStyle(.plain)
-        .disabled(isReprocessing)
-        .help("Choose the app that summarizes this conversation")
       }
 
       // No `colorScheme` override here. This section used to force `.dark` so the markdown would
@@ -1379,6 +1408,7 @@ struct ConversationDetailView: View {
       guard isCurrentDetailRequest(requestGeneration) else { return }
     }
 
+    AppState.current?.processingWatcher.reprocessStarted(conversation.id)
     do {
       // The route returns the updated conversation; adopting it repaints the
       // summary pane with the selected app as primary.
@@ -1390,7 +1420,11 @@ struct ConversationDetailView: View {
       loadedConversation = updated
       AppState.current?.replaceConversation(updated)
     } catch {
+      AppState.current?.processingWatcher.reprocessFailed(conversation.id, error: error)
       logError("Failed to reprocess conversation", error: error)
+      guard isCurrentDetailRequest(requestGeneration) else { return }
+      OmiToastCenter.shared.notice(
+        "Couldn't redo the summary. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
 

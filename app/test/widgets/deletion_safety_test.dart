@@ -235,4 +235,170 @@ void main() {
     expect(productBuilds, 0);
     expect(find.text('Restore my account'), findsOneWidget);
   });
+
+  // The gate asks `check` for the account's latest answer whenever its parent rebuilds, as the app does
+  // when sign-in finishes.
+  group('a newer account check', () {
+    late Future<ApiResult<AccountDeletionStatus>> latest;
+    late List<ApiProblemKind> errors;
+    late int restarts;
+    late int setups;
+    late int admissions;
+    setUp(() {
+      errors = [];
+      admissions = 0;
+      restarts = 0;
+      setups = 0;
+    });
+    const down = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.server));
+    const turnedAway = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.authTerminal));
+    const active = ApiSuccess(AccountDeletionStatus());
+    const deleting = ApiSuccess(AccountDeletionStatus(pendingDeletion: true));
+
+    Future<void> show(WidgetTester tester, Future<ApiResult<AccountDeletionStatus>> check) async {
+      latest = check;
+      await tester.pumpWidget(deletionTestHost(AccountDeletionGate(
+        check: ({bool refresh = false}) => latest,
+        productBuilder: (_) => _Product(onSetup: () => setups++),
+        onFinished: () {},
+        onRestored: () => restarts++,
+        onAdmitted: () => admissions++,
+        onErrorShown: errors.add,
+      )));
+      // The loading page never settles, so advance by hand.
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    }
+
+    Future<void> build(WidgetTester tester, ApiResult<AccountDeletionStatus> answer) =>
+        show(tester, Future.value(answer));
+
+    final errorPage = find.byKey(const Key('deletion_status_retry'));
+
+    testWidgets('that succeeds replaces a failed one, with no tap', (tester) async {
+      await build(tester, turnedAway);
+      expect(errorPage, findsOneWidget);
+      expect(find.text('Product'), findsNothing);
+      await build(tester, active);
+      expect(errorPage, findsNothing);
+      expect(find.text('Product'), findsOneWidget);
+      expect((restarts, setups, admissions), (0, 1, 1));
+      expect(errors, [ApiProblemKind.authTerminal]);
+    });
+
+    testWidgets('that says the account is being deleted wins over a failed one', (tester) async {
+      await build(tester, turnedAway);
+      await build(tester, deleting);
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect(find.text('Product'), findsNothing);
+      expect((restarts, admissions), (0, 0));
+    });
+
+    testWidgets('that fails too lets nobody in and keeps Try Again', (tester) async {
+      await build(tester, down);
+      await build(tester, down);
+      expect(errorPage, findsOneWidget);
+      expect(find.text('Product'), findsNothing);
+      expect((restarts, admissions), (0, 0));
+      expect(errors, [ApiProblemKind.server]);
+    });
+
+    testWidgets('never replaces an answer that the account is being deleted', (tester) async {
+      await build(tester, deleting);
+      await build(tester, active);
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect(find.text('Product'), findsNothing);
+      expect(errors, isEmpty);
+    });
+
+    testWidgets('that answers first opens the app once, whatever the slower check says', (tester) async {
+      final running = Completer<ApiResult<AccountDeletionStatus>>();
+      await show(tester, running.future);
+      final newer = Future.value(active);
+      await show(tester, newer);
+      await tester.tap(find.text('Product'));
+      await tester.pump();
+      expect(find.text('Opened'), findsOneWidget);
+      running.complete(turnedAway);
+      await show(tester, newer);
+      // Later rebuilds, as after any sign-in change, leave the opened screen alone.
+      await build(tester, active);
+      await build(tester, turnedAway);
+      expect(find.text('Opened'), findsOneWidget);
+      expect((restarts, setups, admissions), (0, 1, 1));
+      expect(errors, isEmpty);
+    });
+
+    testWidgets('that says "being deleted" closes the app an earlier check opened a moment before', (tester) async {
+      final running = Completer<ApiResult<AccountDeletionStatus>>();
+      await show(tester, running.future);
+      final newer = Completer<ApiResult<AccountDeletionStatus>>();
+      await show(tester, newer.future);
+      running.complete(active);
+      await show(tester, newer.future);
+      expect(find.text('Product'), findsOneWidget);
+      newer.complete(deleting);
+      await show(tester, newer.future);
+      expect(find.text('Product'), findsNothing);
+      expect(find.text('Restore my account'), findsOneWidget);
+    });
+
+    testWidgets('that says "being deleted" closes the app even when it starts after "active" arrived', (tester) async {
+      await build(tester, active);
+      expect(find.text('Product'), findsOneWidget);
+      await build(tester, deleting);
+      expect(find.text('Product'), findsNothing);
+      expect(find.text('Restore my account'), findsOneWidget);
+      // And nothing newer brings the app back without a restore.
+      await build(tester, active);
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect((restarts, setups, admissions), (0, 1, 1));
+    });
+
+    testWidgets('after Try Again, only the restart loads the account', (tester) async {
+      await build(tester, down);
+      latest = Future.value(active);
+      await tester.tap(find.descendant(of: errorPage, matching: find.byType(OmiButton)));
+      await build(tester, active);
+      expect((restarts, admissions), (1, 0));
+    });
+
+    testWidgets('that says "being deleted" does not wait, and an older "active" cannot undo it', (tester) async {
+      final running = Completer<ApiResult<AccountDeletionStatus>>();
+      await show(tester, running.future);
+      await build(tester, deleting);
+      expect(find.text('Restore my account'), findsOneWidget);
+      running.complete(active);
+      await build(tester, deleting);
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect(find.text('Product'), findsNothing);
+      expect((restarts, admissions), (0, 0));
+    });
+  });
+}
+
+/// Stands for the app behind the gate: counts its setup and has one screen to open.
+class _Product extends StatefulWidget {
+  const _Product({required this.onSetup});
+  final VoidCallback onSetup;
+
+  @override
+  State<_Product> createState() => _ProductState();
+}
+
+class _ProductState extends State<_Product> {
+  bool _opened = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onSetup();
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: () => setState(() => _opened = true),
+        child: Text(_opened ? 'Opened' : 'Product'),
+      );
 }

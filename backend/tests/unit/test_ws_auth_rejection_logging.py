@@ -45,6 +45,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import Depends, FastAPI, WebSocket
 from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
 from testing.import_isolation import stub_modules
@@ -273,6 +274,7 @@ class TestSeverityThroughListenDep(_SeverityAssertions):
     def setUp(self):
         self.app = FastAPI()
 
+        @self.app.websocket("/v4/listen")
         @self.app.websocket("/ws-listen")
         async def ws_listen(websocket: WebSocket, uid: str = Depends(get_current_user_uid_ws_listen)):
             await websocket.accept()
@@ -280,6 +282,28 @@ class TestSeverityThroughListenDep(_SeverityAssertions):
             await websocket.close()
 
         self.client = TestClient(self.app)
+
+    def test_edge_shadow_marks_only_token_rejection(self):
+        headers = {"Authorization": "Bearer token", "X-Omi-Edge-Auth-Shadow": "1"}
+        endpoints = sys.modules["utils.other.endpoints"]
+        with patch.object(endpoints, "verify_token", side_effect=InvalidIdTokenError(EXPIRED_MESSAGE)):
+            with self.assertRaises(WebSocketDenialResponse) as denied:
+                with self.client.websocket_connect("/v4/listen", headers=headers):
+                    self.fail("Expected a refused upgrade")
+            self.assertEqual(denied.exception.status_code, 403)
+            self.assertEqual(denied.exception.headers["X-Omi-Edge-Auth-Verdict"], "rejected")
+            with self.assertRaises(WebSocketDisconnect) as direct:
+                with self.client.websocket_connect("/v4/listen", headers={"Authorization": "Bearer token"}):
+                    self.fail("Expected a refused direct upgrade")
+            self.assertEqual(direct.exception.code, 4001)
+
+        with patch.object(
+            endpoints, "verify_token", side_effect=CertificateFetchError("Fetch failed", RuntimeError("unavailable"))
+        ):
+            with self.assertRaises(WebSocketDisconnect) as unavailable:
+                with self.client.websocket_connect("/v4/listen", headers=headers):
+                    self.fail("Expected a refused upgrade during certificate outage")
+            self.assertEqual(unavailable.exception.code, 4001)
 
     def test_expired_token_close_4001_and_warning(self):
         with patch.object(

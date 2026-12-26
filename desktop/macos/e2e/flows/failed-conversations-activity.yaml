@@ -53,7 +53,9 @@ steps:
       Delay reprocess, press Try Again twice and verify one request and a disabled
       Retrying action. Fail the response and verify the row remains with an error
       and an enabled Try Again. Retry successfully with the completed fixture;
-      verify it leaves Activity and returns as a normal Conversations row.
+      verify it leaves Activity and returns as a normal Conversations row. Answer
+      a retry with 409; verify the row leaves Activity and shows as processing in
+      Conversations, since the server is still working on it.
     expect:
       text_visible:
         - Conversations

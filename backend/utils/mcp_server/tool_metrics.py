@@ -35,6 +35,26 @@ def _registered(name: str, kind: type, labels: list, factory):
     return existing
 
 
+MCP_REQUEST_DURATION_SECONDS: Histogram = _registered(
+    'omi_mcp_request_duration_seconds',
+    Histogram,
+    ['method'],
+    lambda: Histogram(
+        'omi_mcp_request_duration_seconds',
+        'Hosted MCP POST wall time, by JSON-RPC method or batch',
+        ['method'],
+        buckets=DURATION_BUCKETS,
+    ),
+)
+
+
+def record_request_duration(method: str, duration_ms: float) -> None:
+    try:
+        MCP_REQUEST_DURATION_SECONDS.labels(method).observe(duration_ms / 1_000)
+    except Exception as exc:  # noqa: BLE001 - telemetry must never fail a request
+        logger.warning('mcp request metric failed error=%s', type(exc).__name__)
+
+
 MCP_TOOL_CALLS_TOTAL: Counter = _registered(
     'omi_mcp_tool_calls_total',
     Counter,
@@ -73,7 +93,7 @@ MCP_TOOL_TRUNCATED_TOTAL: Counter = _registered(
     ['tool'],
     lambda: Counter(
         'omi_mcp_tool_truncated_results',
-        'Successful hosted MCP tool results that reported truncated=true (more to page), by tool',
+        'Successful hosted MCP tool results that reported truncation, by tool',
         ['tool'],
     ),
 )
@@ -122,7 +142,7 @@ def record_tool_result(tool_name: Any, result: Mapping[str, Any], payload: Mappi
         text = content[0].get('text') if content and isinstance(content[0], Mapping) else None
         if isinstance(text, str):
             MCP_TOOL_RESPONSE_CHARS.labels(tool).observe(len(text))
-        if result.get('truncated') is True:
+        if result.get('truncated') is True or bool(result.get('truncated_by')):
             MCP_TOOL_TRUNCATED_TOTAL.labels(tool).inc()
         # A full bounded window with no continuation is the exact state that
         # used to advertise a dangling has_more: the client cannot page further

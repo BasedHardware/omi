@@ -11,10 +11,12 @@ from utils.conversations.v3.outline import device_sync_landing
 SOURCE_FENCE_FIELDS = (
     'recording',
     'deleted',
+    policy.OWNER_DELETED,
     'discarded',
     'deleted_spans',
     'sync_merged_into',
     'data_protection_level',
+    'processing_tier',
     'is_locked',
     'started_at',
     'claims',
@@ -43,6 +45,7 @@ def speech_moved(recording, current):
     return bool(
         fence is not None
         and current
+        and not recording.get('_v3_exact_capture_input')
         and not recording.get('_v3_derive')
         and not (recording.get('v3_manual_end') and not recording.get('transcript_segments'))
         and not recording.get('_v3_rederive_live')

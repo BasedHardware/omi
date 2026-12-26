@@ -38,7 +38,7 @@ region: us-central1
 # live_only.yaml instead; they belong in runtime_env.
 cloud_run:
   backend:
-    memory: 4Gi
+    memory: 3Gi
     env:
       # live-only, 2026-10-20 inventory
       AUDIO_MERGE_DISPATCH_MODE: cloud_tasks
@@ -49,9 +49,6 @@ cloud_run:
       HTTP_POST_TIMEOUT: '600'
       LANGCHAIN_TRACING_V2: 'false'
       LANGSMITH_TRACING: 'false'
-      MEMORY_MODE: 'false'
-      OMI_LANGSMITH_AGENTIC_PROMPT_NAME: agentic-chat-main
-      OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: '3600'
       TYPESENSE_HOST_PORT: '443'
   backend-sync:
     memory: 6Gi
@@ -69,7 +66,6 @@ cloud_run:
       HTTP_POST_TIMEOUT: '600'
       HTTP_SYNC_JOBS_RUN_TIMEOUT: '1500'
       LANGCHAIN_TRACING_V2: 'false'
-      MEMORY_MODE: 'off'
     # 2026-10-24 costcut (live 22:48Z): cap 80 -> 50; warm floor 1 -> 5 so the sync
     # pump keeps conversation-finalization headroom (min 5 x concurrency 20, the
     # shape deploy-backend-stack sizes its queue against).
@@ -105,13 +101,13 @@ cloud_run:
       LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED: 'true'
       LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED: 'true'
       MEETING_NOTES_EVIDENCE_WAIT_SECONDS: '25'
-      MEMORY_MODE: 'off'
       TYPESENSE_HOST_PORT: '443'
     # redis_guard.sh moves this between 8 and 40 from Redis memory. It is
     # deleted with the sequencer (C10); until then the config-train only
     # enforces the bounds.
     max_instances: {owner: redis_guard, floor: 8, ceiling: 40}
   backend-integration:
+    memory: 3Gi
     env:
       # SCA-4928: pin the admitted Integration 200/20/class16 cadence.
       BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: '200'
@@ -134,7 +130,6 @@ cloud_run:
       HTTP_DEFAULT_TIMEOUT: '600'
       HTTP_GET_TIMEOUT: '30'
       LANGCHAIN_TRACING_V2: 'false'
-      MEMORY_MODE: 'off'
       TYPESENSE_HOST_PORT: '443'
     # 2026-10-24: 3, matching the deploy flag (prod && 3); the old 1 fought every
     # train and idled the projection pump between config-train applies.
@@ -178,7 +173,7 @@ cloud_tasks:
   conversations-v3-memory:
     # The lowest priority: work nobody waits for. One conversation's memory extraction per task, and the
     # rewrite of an automatic conversation's summary (late speech joined a conversation that already
-    # shows one). Fewer slots than the summary queue; a 503 (the owner already extracts another
+    # shows one). Fewer slots than the summary queue; a 409 retry (the owner already extracts another
     # conversation, or the conversation is held) is retried by the queue.
     enabled: true
     max_concurrent_dispatches: 64
@@ -189,12 +184,13 @@ cloud_tasks:
     log_sampling_ratio: 0.1
   conversations-v3-user:
     # Builder wakes that carry a user's End: grouping and that conversation's summary in one task, kept
-    # off the queue automatic work waits in. The short first backoff matters: a 503 here means another
-    # pass holds the owner for a moment, and the user is waiting.
+    # off the queue automatic work waits in. The short first backoff matters: a 409 retry (locked/deferred)
+    # means another pass holds the owner for a moment while the user is waiting; 25 attempts with 2s->60s
+    # backoff gives a ~20 min retry budget so contended Ends survive an active background pass.
     enabled: true
     max_concurrent_dispatches: 32
     max_dispatches_per_second: 20
-    max_attempts: 10
+    max_attempts: 25
     min_backoff: 2s
     max_backoff: 60s
     log_sampling_ratio: 1.0

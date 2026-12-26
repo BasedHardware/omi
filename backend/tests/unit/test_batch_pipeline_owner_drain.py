@@ -1815,9 +1815,8 @@ async def test_live_target_hold_keeps_its_wake_without_a_recurring_sweep(monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['serving', 'pump'])
-async def test_live_target_hold_is_passive_while_a_recurring_sweep_runs(monkeypatch, drain_timers, mode):
-    monkeypatch.setattr(projection_drain, '_recurring_sweep', mode)
+async def test_live_target_hold_is_passive_while_a_recurring_sweep_runs(monkeypatch, drain_timers):
+    monkeypatch.setattr(projection_drain, '_recurring_sweep', 'serving')
     projector, drains = live_target_drain()
     drains.request([BURST])
     await settle(projector)
@@ -1830,7 +1829,7 @@ async def test_live_target_hold_is_passive_while_a_recurring_sweep_runs(monkeypa
 def test_serving_runtime_marks_its_recurring_sweep_only_while_running():
     projection_drain.set_recurring_sweep(None)
     assert not projection_drain.recurring_sweep_active()
-    projection_drain.set_recurring_sweep('pump')
+    projection_drain.set_recurring_sweep('serving')
     assert projection_drain.recurring_sweep_active()
     projection_drain.set_recurring_sweep(None)
     assert not projection_drain.recurring_sweep_active()
@@ -2049,3 +2048,49 @@ async def test_real_intake_with_fresh_merge_off_still_wakes_recent_record_follow
         projector.start_followups.assert_awaited_once_with(tuple(ids), discover=False)
     finally:
         drains.close()
+
+
+def test_on_time_gpu_siblings_commit_unit_zero_at_depth_cap(monkeypatch):
+    # LC-2: unit 0 of an on-time multi-unit recording ends an hour before the
+    # recording does. It must still be stamped fresh, or the depth-cap catch-up
+    # hold parks it behind a full projection backlog.
+    from utils.batch_pipeline.contracts import Priority, WorkResult
+    from utils.batch_pipeline.merge import OrderedMerge
+
+    monkeypatch.delenv('RECORD_FRESH_MERGE_ENABLED', raising=False)
+    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_UID_ALLOWLIST', BURST)
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    now = 100_000.0
+    log = ResultLog()
+    u0, u1 = chain(log, BURST, 'record', 2)
+    binding = replace(log.bindings[u0], record_origin=True, native_record=True, target_conversation_id='capture')
+    assert tuple(binding.segment_ids) == (u0, u1)
+    intake = MemoryStore()
+    intake.rows['conversations', f'{BURST}/capture'] = {
+        'status': 'completed',
+        'record_audio_closed': True,
+        'record_lane_owner': 'batch_sync_v1',
+        'record_upload_revision': 1,
+        'finished_at': datetime.fromtimestamp(now, timezone.utc),
+    }
+    units = [
+        replace(
+            item(sid, owner=BURST, capture=capture, duration=3600, priority=Priority.FRESH),
+            privacy_generation=0,
+        )
+        for sid, capture in ((u0, now - 7200), (u1, now - 3600))
+    ]
+    admit(intake, units, binding, now, namespace='test')
+    assert intake.rows['jobs', u0]['fresh_capture'] is True
+    assert intake.rows['jobs', u1]['fresh_capture'] is True
+
+    intake.rows['jobs', u0].update(
+        state='result_ready', ready_at=now, result=WorkResult(u0, f'gs://synthetic/{u0}').to_dict()
+    )
+    owner = intake.rows.setdefault(('owners', owner_key(BURST)), {})
+    owner['log_sequence'] = 16
+    owner.pop('projection_watermark', None)
+    entry = OrderedMerge(intake).commit_next(BURST, now)
+    assert entry is not None and entry['segment_id'] == u0
+    assert intake.rows['jobs', u0]['state'] == 'committed'

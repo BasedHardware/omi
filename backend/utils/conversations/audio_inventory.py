@@ -93,3 +93,33 @@ def unreconciled_extents(
             m += 1
             n += 1
     return disputed
+
+
+def strict_pair_refusal(expected, chunks):
+    """Return the first failed pair predicate after the strict count check."""
+    actual = []
+    for chunk in chunks:
+        ts = cast(float, finite_number(chunk['timestamp']))
+        span = chunk.get('span')
+        if span is None:
+            actual.append((ts, None))
+            continue
+        bounds = chunk_actual_bounds(chunk)
+        if bounds is None or bounds[1] is None:
+            return 'bounds_invalid'
+        actual.append((ts, bounds))
+    for (expected_ts, expected_bounds), (actual_ts, actual_bounds) in zip(sorted(expected), sorted(actual)):
+        if abs(expected_ts - actual_ts) > COVERAGE_TOLERANCE_SECONDS:
+            return 'timestamp_diff'
+        if (expected_bounds is None) != (actual_bounds is None):
+            return 'span_presence_mismatch'
+        if (
+            expected_bounds is not None
+            and actual_bounds is not None
+            and (
+                abs(expected_bounds[0] - actual_bounds[0]) > COVERAGE_TOLERANCE_SECONDS
+                or abs(expected_bounds[1] - actual_bounds[1]) > COVERAGE_TOLERANCE_SECONDS
+            )
+        ):
+            return 'endpoint_diff'
+    return None

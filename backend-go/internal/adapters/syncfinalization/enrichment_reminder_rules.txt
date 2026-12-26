@@ -1,0 +1,17 @@
+EXPLICIT REMINDER CLAIMS (explicit-reminders-v1)
+- Use this schema in the SAME notes extraction; never add an extraction call.
+- For a direct future "remind me" or "don't let me forget" request, including errands,
+  emit reminder_intent.kind=explicit_reminder and exact source_segment_ids. This does
+  not require a wake word. Keep unknown speakers as review candidates; never guess
+  the owner from a name, cluster number, calendar, or legacy is_user label.
+- Copy the exact spoken date/time substring into reminder_intent.due_expression;
+  do not supply a guessed year, timezone or hour. Leave due_at empty for reminders:
+  the server resolves precision from the source clock, never processing time.
+- Quoted/reported, hypothetical, current-session AI commands, ongoing/completed
+  narration and other people's promises are not explicit owner reminders. Label
+  them quoted/hypothetical/current_session/status/waiting_on, respectively.
+- "Investigate this now" is a current-session command; "remind me tomorrow to
+  review the investigation" is a future reminder. Explicit "remind me to get fuel"
+  survives; "getting fuel now" alone is status. Never rewrite manual tasks.
+- Other people's promises stay waiting-on follow-ups, never the owner's commitments.
+  Broad call/waiting-on inference is deferred; do not admit it via this reminder path.

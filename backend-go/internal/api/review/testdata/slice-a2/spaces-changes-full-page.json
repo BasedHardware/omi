@@ -1,0 +1,153 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "review",
+  "id": "spaces-changes-full-page",
+  "rules": [
+    "spaces.changes.physical_cursor"
+  ],
+  "given": {
+    "clock": "2026-12-11T08:00:00Z",
+    "id_seed": 32,
+    "firestore": {},
+    "redis": {},
+    "providers": [],
+    "postgres": {
+      "directory": {
+        "spaces": [
+          {
+            "space_id": "uid-test-review-a2",
+            "cell": "cell1"
+          }
+        ],
+        "memberships": [
+          {
+            "space_id": "uid-test-review-a2",
+            "uid": "uid-test-review-a2",
+            "role": "owner",
+            "state": "active"
+          }
+        ]
+      },
+      "cell": {
+        "space_heads": [
+          {
+            "space_id": "uid-test-review-a2",
+            "next_seq": 5,
+            "epoch": 2,
+            "tombstoned": false
+          }
+        ],
+        "change_log": [
+          {
+            "space_id": "uid-test-review-a2",
+            "seq": 1,
+            "entity": "memo",
+            "entity_id": "\u00e9",
+            "op": "upsert",
+            "rev": 1,
+            "actor_uid": "uid-test-review-a2",
+            "client_mutation_id": null,
+            "feed": true,
+            "ts": 1796972400
+          },
+          {
+            "space_id": "uid-test-review-a2",
+            "seq": 2,
+            "entity": "memo",
+            "entity_id": "deleted",
+            "op": "delete",
+            "rev": 2,
+            "actor_uid": "uid-test-review-a2",
+            "client_mutation_id": null,
+            "feed": true,
+            "ts": 1796972400
+          },
+          {
+            "space_id": "uid-test-review-a2",
+            "seq": 3,
+            "entity": "memo",
+            "entity_id": "\u00e9",
+            "op": "upsert",
+            "rev": 3,
+            "actor_uid": "uid-test-review-a2",
+            "client_mutation_id": null,
+            "feed": true,
+            "ts": 1796972400
+          },
+          {
+            "space_id": "uid-test-review-a2",
+            "seq": 4,
+            "entity": "memo",
+            "entity_id": "private",
+            "op": "upsert",
+            "rev": 4,
+            "actor_uid": "uid-test-review-a2",
+            "client_mutation_id": null,
+            "feed": false,
+            "ts": 1796972400
+          },
+          {
+            "space_id": "uid-test-review-a2",
+            "seq": 5,
+            "entity": "memo",
+            "entity_id": "last",
+            "op": "upsert",
+            "rev": 5,
+            "actor_uid": "uid-test-review-a2",
+            "client_mutation_id": null,
+            "feed": true,
+            "ts": 1796972400
+          }
+        ],
+        "cell_docs": [
+          {
+            "space_id": "uid-test-review-a2",
+            "entity": "memo",
+            "entity_id": "\u00e9",
+            "author_id": "uid-test-review-a2",
+            "rev": 3,
+            "updated_at": 1796972400,
+            "doc": {
+              "bytes": {
+                "$bytes": "/w=="
+              }
+            }
+          },
+          {
+            "space_id": "uid-test-review-a2",
+            "entity": "memo",
+            "entity_id": "last",
+            "author_id": "uid-test-review-a2",
+            "rev": 5,
+            "updated_at": 1796972400,
+            "doc": {
+              "bytes": {
+                "$bytes": "/w=="
+              }
+            }
+          }
+        ],
+        "sync_cursors": []
+      }
+    }
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/spaces/uid-test-review-a2/changes",
+    "query": [
+      [
+        "limit",
+        "3"
+      ]
+    ],
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review-a2"
+      ]
+    ],
+    "json": null
+  },
+  "normalize": [],
+  "then": null
+}

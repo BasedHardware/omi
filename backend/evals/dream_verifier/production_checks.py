@@ -74,7 +74,7 @@ def production_namespace() -> dict[str, Any]:
     definitions('utils/agent_capabilities/cleanup_edits.py', {'speech', 'require_duplicate_capture'}, namespace)
     definitions(
         'utils/llm/known_spellings.py',
-        {'trusted_people_spellings', '_trusted_people_spellings', '_name', '_SINGLE_TOKEN_NOISE', 'MAX_TERMS'},
+        {'trusted_people_spellings', '_trusted_people_spellings', '_name', 'SINGLE_TOKEN_NOISE', 'MAX_TERMS'},
         namespace,
     )
     definitions(

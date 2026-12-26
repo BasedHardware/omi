@@ -3,6 +3,7 @@
 import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
 import { Tag, HelpCircle, Play, Pencil, Check, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { anonymousSpeakerName } from '@/lib/speakerLabel';
 import type { TranscriptSegment } from '@/types/conversation';
 import type { Person } from '@/types/user';
 
@@ -68,7 +69,7 @@ function getSpeakerName(
   }
 
   // Default: untagged speaker
-  return { name: `Speaker ${(segment.speaker_id ?? 0) + 1}`, isTagged: false };
+  return { name: anonymousSpeakerName(segment), isTagged: false };
 }
 
 // Speaker avatar colors matching mobile app

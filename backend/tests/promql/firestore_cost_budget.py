@@ -41,7 +41,11 @@ def batch_case(name, reads, hours, expected, *, missing_output=False):
         counter('omi_firestore_billed_reads_by_caller_total{caller="database.users:get"}', 1e9),
     ]
     if not missing_output:
-        rows.append(counter("omi_batch_pipeline_completed_audio_seconds_total", hours * 60))
+        rows.append(
+            counter(
+                'omi_batch_pipeline_completed_audio_seconds_total{job="prod-omi-batch-pipeline-worker"}', hours * 60
+            )
+        )
     return {
         "name": name,
         "interval": "1m",
@@ -105,7 +109,10 @@ def recording_case(name, *, hours=50, reads=50_000, breakouts=False, reset=False
         # Two distinct original series exercise aggregation after increase().
         for outcome in ("speech", "confirmed_silence"):
             rows.append(
-                counter(f'omi_batch_pipeline_completed_audio_seconds_total{{{scope},outcome="{outcome}"}}', hours * 30)
+                counter(
+                    f'omi_batch_pipeline_completed_audio_seconds_total{{{scope},job="prod-omi-batch-pipeline-worker",outcome="{outcome}"}}',
+                    hours * 30,
+                )
             )
     if reads is not None:
         rows.extend(

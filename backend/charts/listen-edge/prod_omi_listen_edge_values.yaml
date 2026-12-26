@@ -4,7 +4,9 @@
 # this service: backend-listen's D2 mirror (EDGE_SHADOW_PERCENT) was removed
 # on 2026-12-01.
 
-replicaCount: 3
+# Retired (2026-12-14): no sender exists and prod-omi-listen-edge was never
+# installed, so any listen-workflow run given an edge digest creates no pods.
+replicaCount: 0
 
 image:
   repository: gcr.io/based-hardware/listen-edge

@@ -2,6 +2,7 @@ package finalizationdocs
 
 import (
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -87,5 +88,23 @@ func TestF22DeletedDonorCannotReplay(t *testing.T) {
 	}
 	if err := store.ClaimRefresh(t.Context(), g, claim, result); !errors.Is(err, finalization.ErrStale) {
 		t.Fatalf("a deleted donor started refresh: %v", err)
+	}
+}
+
+func TestAbsorbRefusesSeparateOriginal(t *testing.T) {
+	t.Parallel()
+	store, bench, g, claim := admitted(t)
+	beginClaim(t, store, g, claim)
+	seedAbsorbPair(t, store, bench, claim)
+	row := read(t, bench, conversationPath)
+	if !absorbPairRow(row) {
+		t.Fatal("fixture donor is not absorbable")
+	}
+	for _, mark := range []string{"record_wal_original_v1", "record_wal_device_original_v1"} {
+		held := maps.Clone(row)
+		held[mark] = int64(1)
+		if absorbPairRow(held) {
+			t.Errorf("absorbed a conversation marked %s", mark)
+		}
 	}
 }

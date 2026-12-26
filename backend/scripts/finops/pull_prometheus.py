@@ -39,11 +39,20 @@ DAILY = {
     "d_live_stt_audio_seconds": "sum by (provider) (increase(omi_live_stt_audio_seconds_total[1d]))",
     "d_parakeet_audio_duration_sum": "sum (increase(parakeet_audio_duration_seconds_sum[1d]))",
     "d_modulate_rest_audio_seconds": 'sum by (endpoint, outcome) (increase(omi_prerecorded_vendor_audio_seconds_total{provider="modulate",cluster!="__run__"}[1d]))',
+    # Local GKE Pinecone read units (disjoint from Cloud Run cluster="__run__" in GMP_DAILY).
+    # Bucket at T is usage day T-1.
+    "d_pinecone_read_units": 'sum(increase(omi_pinecone_read_units_total{cluster!="__run__"}[1d]))',
 }
 
 GMP_DAILY = {
     "d_gmp_modulate_rest_audio_seconds": 'sum by (namespace, endpoint, outcome) (increase(omi_prerecorded_vendor_audio_seconds_total{project_id="based-hardware",cluster="__run__",job="omi-cloud-run-application-metrics",provider="modulate"}[1d]))',
+    # Cloud Run Pinecone read units live in GMP only (backend/docs/runbooks/pinecone-query-metering.md).
+    # Pulled from the 1st of `end`'s month through `end` (<=31 daily points) so every open-month day
+    # retains measured RU pricing on daily runs without reverting to interim invoice carry.
+    "d_gmp_pinecone_read_units": 'sum(increase(omi_pinecone_read_units_total{project_id="based-hardware",cluster="__run__"}[1d]))',
 }
+
+PINECONE_OPEN_MONTH_SERIES = frozenset({"d_pinecone_read_units", "d_gmp_pinecone_read_units"})
 
 
 def datasource_url(root: str, uid: str) -> str:
@@ -90,6 +99,8 @@ def main() -> None:
     # evaluation points are one day AFTER each usage day: increase(...[1d]) at T covers day T-1
     t0 = dt.datetime.fromisoformat(a.start).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
     t1 = dt.datetime.fromisoformat(a.end).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
+    open_month_start = min(a.start, a.end[:7] + "-01")
+    t0_pinecone = dt.datetime.fromisoformat(open_month_start).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
     out = {
         "window": {"start": a.start, "end": a.end},
         "method": "query_range step=86400 with increase(...[1d]); bucket at T is usage day T-1",
@@ -98,13 +109,14 @@ def main() -> None:
     }
     for uid, queries in (("prometheus", DAILY), ("gmp-cloud-run", GMP_DAILY)):
         for name, q in queries.items():
+            q_start = t0_pinecone if name in PINECONE_OPEN_MONTH_SERIES else t0
             r = call(
                 datasource_url(root, uid),
                 tok,
                 "query_range",
                 [
                     ("query", q),
-                    ("start", str(int(t0.timestamp()))),
+                    ("start", str(int(q_start.timestamp()))),
                     ("end", str(int(t1.timestamp()))),
                     ("step", "86400"),
                 ],

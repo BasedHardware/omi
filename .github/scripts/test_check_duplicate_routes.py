@@ -19,8 +19,7 @@ def write(base: Path, rel: str, text: str):
 
 
 APP_MAIN = "from routers import conv, items\napp.include_router(conv.router)\napp.include_router(items.router)\n"
-# Note: the fixture route must NOT collide with the real KNOWN_DUPLICATES entry
-# ("/v1/conversations/{}/action-items") — path normalization would exempt it.
+# Fixture routes use /notes so they never match a KNOWN_DUPLICATES entry.
 ROUTER_A = (
     "from fastapi import APIRouter\nrouter = APIRouter(prefix='/v1/conversations')\n"
     "@router.delete('/{id}/notes')\ndef delete_note(id: str):\n    pass\n"
@@ -121,9 +120,24 @@ class DuplicateRouteCheckTest(unittest.TestCase):
         self.assertIn("GET /v1/x/thing", out)
 
     def test_known_duplicate_is_exempt(self):
-        # The real load-bearing duplicate: shipped Flutter clients depend on the
-        # first-mounted conversations handler, so an exact KNOWN_DUPLICATES match
-        # must pass (with an exemption note) instead of failing the check.
+        # An exact KNOWN_DUPLICATES match passes (with an exemption note)
+        # instead of failing the check.
+        known = {("main", "delete", "/v1/conversations/{}/action-items")}
+        with mock.patch.object(cdr, "KNOWN_DUPLICATES", known):
+            self._write_action_items_duplicate()
+            code, out = self._run_capture()
+        self.assertEqual(code, 0)
+        self.assertIn("known duplicates exempted", out)
+        self.assertIn("DELETE /v1/conversations/{}/action-items", out)
+
+    def test_removed_action_items_shadow_is_no_longer_exempt(self):
+        # The dead action_items DELETE was removed, and its exemption with it:
+        # re-introducing the shadowed handler must fail the check.
+        self._write_action_items_duplicate()
+        code, _ = self._run_capture()
+        self.assertEqual(code, 1)
+
+    def _write_action_items_duplicate(self):
         write(
             self.roots[0],
             "backend/routers/conv.py",
@@ -134,10 +148,6 @@ class DuplicateRouteCheckTest(unittest.TestCase):
             "backend/routers/items.py",
             ROUTER_B.replace("/{id}/notes", "/{conversation_id}/action-items"),
         )
-        code, out = self._run_capture()
-        self.assertEqual(code, 0)
-        self.assertIn("known duplicates exempted", out)
-        self.assertIn("DELETE /v1/conversations/{}/action-items", out)
 
     def test_param_name_normalization_detects_shadowing(self):
         # /{id}/x vs /{conversation_id}/x are the same FastAPI path pattern;

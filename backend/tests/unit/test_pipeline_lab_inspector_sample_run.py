@@ -7,7 +7,8 @@ import struct
 
 import pytest
 
-from testing.pipeline_lab.inspector import sample_run, views
+from testing.pipeline_lab import experiment
+from testing.pipeline_lab.inspector import experiments, sample_run, views
 from testing.pipeline_lab.inspector.reader import ID_PATTERN, Reader, content_key, seconds_between
 
 CONVERSATION_KEYS = {
@@ -171,6 +172,34 @@ def test_files_are_private_and_free_of_private_paths(sample):
         if path.suffix in ('.json', '.jsonl'):
             text = path.read_text()
             assert '/Users/' not in text and '/Volumes/' not in text
+
+
+def test_sample_experiment_is_what_experiment_run_writes(sample):
+    base, result = sample
+    store = base / 'store'
+    manifest = json.loads((store / 'experiments' / f'{sample_run.EXPERIMENT}.json').read_text())
+    assert manifest['status'] == 'ok' and manifest['days'] == [sample_run.DAY_ID]
+    assert manifest['arms'] == list(sample_run.EXPERIMENT_ARMS) == ['s1', 's2', 'bc']
+    assert set(manifest['runs']) == {f'{sample_run.DAY_ID}/{arm}' for arm in manifest['arms']}
+    for key, entry in manifest['runs'].items():
+        day, arm = key.split('/')
+        assert entry['run_id'] == f'{experiment.slug(day)}-{arm}' and entry['status'] == 'ok'
+        assert entry['attempts'] == [{'run_id': entry['run_id'], 'exit_code': 0, 'non_200_calls': 0}]
+        assert (store / 'runs' / entry['run_id'] / 'run.json').is_file()
+    assert set(result['experiment']['runs']) == {entry['run_id'] for entry in manifest['runs'].values()}
+    assert {r['run_id'] for r in result['runs']} == {sample_run.RUN_ID, sample_run.MAIN_RUN_ID}
+
+
+def test_sample_experiment_has_a_nonzero_noise_floor_and_a_delta_beyond_it(sample):
+    base, _ = sample
+    view = experiments.experiment_view(Reader(base / 'store', base / 'verdicts'), sample_run.EXPERIMENT, noise_arm='s2')
+    card = view['card']
+    assert view['error'] is None and set(card['totals']) == {'s1', 's2', 'bc'}
+    assert card['noise']['action_items_total'] == 1  # s2 drops one task
+    beyond = {key for key, d in card['deltas']['bc'].items() if d['beyond_noise']}
+    within = {key for key, d in card['deltas']['bc'].items() if d['beyond_noise'] is False}
+    assert 'live_cards' in beyond and 'action_items_total' in within
+    assert card['deltas']['s2']['action_items_total']['beyond_noise'] is None  # the noise arm is not judged
 
 
 def test_sample_verdicts_name_real_items(sample):

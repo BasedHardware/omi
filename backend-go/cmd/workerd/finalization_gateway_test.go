@@ -49,6 +49,9 @@ func TestWorkerdFinalizationGatewayIsOptIn(t *testing.T) {
 	if err != nil || cfg.gateway.ServiceToken != "preferred-token" {
 		t.Fatalf("opt-in did not prefer the canonical service token: %v", err)
 	}
+	if err = runtime.bindFinalizationGateway(cfg.gateway, clock.System{}); err != nil || runtime.family.Gateway == nil || workerdHandlers(runtime.family) != nil {
+		t.Fatalf("transport alone must leave the consumer unregistered: %v", err)
+	}
 	delete(env, "OMI_LLM_GATEWAY_URL")
 	if _, err := readConfig(envLookup(env), false); err == nil {
 		t.Fatal("opt-in accepted a missing gateway URL")

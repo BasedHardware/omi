@@ -4,7 +4,6 @@ import pytest
 
 from utils.memory.v3.account_generation_source import (
     V3AccountGenerationFailureReason,
-    V3TrustedAccountGenerationReadError,
     read_memory_v3_trusted_account_generation,
 )
 from tests.unit.fake_firestore import FakeFirestore as _FakeDb
@@ -83,6 +82,3 @@ def test_trusted_account_generation_fails_closed_for_missing_malformed_or_untrus
 
     assert result.account_generation is None
     assert result.read_error_reason == reason
-    with pytest.raises(V3TrustedAccountGenerationReadError) as exc:
-        result.require_account_generation()
-    assert exc.value.reason == reason

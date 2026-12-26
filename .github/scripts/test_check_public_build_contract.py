@@ -870,6 +870,16 @@ jobs:
         self.assertEqual(result, 0)
         self.assertIn("service_exists=false", output.read_text(encoding="utf-8"))
 
+    def test_image_revision_is_unconditional_but_carrier_requires_product_context(self) -> None:
+        deploy = (ROOT / ".github/actions/deploy-public-build/action.yml").read_text(encoding="utf-8")
+        build = deploy.split("id: image-build", 1)[1].split("build-args:", 1)[0]
+        labels = [line.strip() for line in build.split("labels: |", 1)[1].splitlines()]
+        self.assertIn("org.opencontainers.image.revision=${{ steps.candidate.outputs.sha }}", labels)
+        self.assertIn(
+            "${{ inputs.product_context != '' && format('me.omi.carrier-source={0}', github.sha) || '' }}",
+            labels,
+        )
+
     def test_shared_action_handles_first_creates_and_fails_closed_for_production(self) -> None:
         deploy = (ROOT / ".github/actions/deploy-public-build/action.yml").read_text(encoding="utf-8")
         promotion = (ROOT / ".github/actions/public-build-candidate-promotion/action.yml").read_text(encoding="utf-8")

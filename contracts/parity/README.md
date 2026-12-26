@@ -25,6 +25,7 @@ cross-platform decision instead of a single-platform drive-by.
 | `conversation_duration.json`       | The one duration a conversation reports: transcript span when segments exist, wall window only for transcript-free records   |
 | `capture_group_collapse.json`      | One list row per recorded event: which loaded member represents a capture group, and that a lone loaded member is never hidden |
 | `deterministic_title.json`         | The model-free title: first sentence of the joined transcript, 60 code points cut on a word boundary (the clients' last-resort title for an untitled legacy row) |
+| `ble_audio_framing.json`          | BLE audio wire framing per device family (CV1 codec 21 and DevKit codec 20 `[u16 index][u8 fragment][opus]`, Plaud 80-byte, Fieldy 40-byte) and the u32le WAL container with its 65536-byte frame cap. Suites: macOS `BleAudioProcessorTests.swift`, Flutter `app/test/parity/ble_audio_framing_test.dart`, backend `test_parity_contracts.py` |
 
 The [conversation summary contract](conversation-summary.md) and `conversation_summary.json`
 define one primary body across backend, Flutter, macOS, and web, including edited overviews,
@@ -92,6 +93,12 @@ in the same PR.
    segment and returns a negative wall duration unclamped. The losing platform is
    Flutter; converging it means changing `app/lib/backend/schema/conversation.dart`
    and adding the malformed vectors to the fixture in the same PR.
+
+7. BLE packet fragments and gaps. `ble_audio_framing.json` pins fragment-0 packets with
+   no index gap, the only form CV1 and DevKit firmware send at a normal MTU. macOS
+   (`BlePacketReassembler`) joins fragments 1..n and drops the pending packet on an index
+   gap; the Flutter `BleDeviceSource` takes each notification as one packet. A
+   fragmented or gapped vector belongs here once both sides agree on it.
 
 ## Adding or changing a case
 

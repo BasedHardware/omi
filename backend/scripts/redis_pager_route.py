@@ -5,10 +5,10 @@ from urllib.parse import unquote, urlsplit
 
 from paging.queue_routes import (
     QUEUE_CONTACT_UID,
-    QUEUE_OWNER_RECEIVER,
     QUEUE_PAGE_INSTANCES,
     QUEUE_PAGE_RECEIVER,
     QUEUE_PUBLISH_PATH,
+    QUEUE_SILENT_UIDS,
     QUEUE_TARGET,
 )
 
@@ -37,6 +37,9 @@ QUEUE_OWNER_UIDS = frozenset(
         'omi-flow-enrichment-parked',
         'omi-flow-allowance-refusals',
         'omi-flow-cap-snapshot-stale',
+        'omi-enrichment-recovery-failing',
+        'omi-summary-auto-retry-failing',
+        'omi-batch-delivered-share-stale',
     }
 )
 
@@ -45,6 +48,14 @@ REDIS_PAGER_TARGET = 'prod-serving-redis'
 REDIS_PAGER_RECEIVER = 'Omi - Redis phone wake'
 REDIS_CONTACT_UID = 'omi-redis-phone-wake'
 TELEGRAM_RECEIVER = 'Omi - Services Alerting (Telegram)'
+CENSUS_INFO_UID = 'omi-census-snapshot-blind'
+GOAL_PIPELINE_WARNING_UIDS = frozenset(
+    {
+        'omi-batch-delivered-share-stale',
+        'omi-enrichment-recovery-failing',
+        'omi-summary-auto-retry-failing',
+    }
+)
 PUBLISHER_PATH = '/v1/publish/grafana-redis'
 CONTACT_POINTS_PATH = '/api/v1/provisioning/contact-points'
 POLICIES_PATH = '/api/v1/provisioning/policies'
@@ -56,16 +67,51 @@ def rule_route_error(uid: str, rule: dict) -> str | None:
         return f'{uid}: invalid alert_identity or UID'
     pilot = uid == REDIS_PAGER_UID
     expected = REDIS_PAGER_RECEIVER if pilot else TELEGRAM_RECEIVER
+    settings = rule.get('notification_settings')
     if uid in QUEUE_PAGE_INSTANCES or uid in QUEUE_OWNER_UIDS:
-        critical = uid in QUEUE_PAGE_INSTANCES
-        expected = QUEUE_PAGE_RECEIVER if critical else QUEUE_OWNER_RECEIVER
+        critical = uid in QUEUE_PAGE_INSTANCES and uid not in QUEUE_SILENT_UIDS
+        agent_tier = uid in QUEUE_SILENT_UIDS or uid in QUEUE_OWNER_UIDS
+        expected = QUEUE_PAGE_RECEIVER if critical else TELEGRAM_RECEIVER
         if labels.get('owner') != 'goal-pipeline' or labels.get('component') != 'queue-flow':
             return f'{uid}: invalid queue owner or component'
         if critical and labels.get('paging_target') != QUEUE_TARGET:
             return f'{uid}: invalid queue paging_target'
-        if (rule.get('notification_settings') or {}).get('mute_time_intervals'):
+        if agent_tier:
+            if (
+                labels.get('tier') != 'agent'
+                or labels.get('audience') != 'agent'
+                or labels.get('severity') != 'warning'
+            ):
+                return f'{uid}: queue info alert must be an agent-tier warning'
+            if labels.get('paging_target') is not None:
+                return f'{uid}: queue info alert must not declare a paging_target'
+            if (rule.get('notification_settings') or {}).get('mute_time_intervals') != ['omi-tier-silent']:
+                return f'{uid}: queue info alert must use omi-tier-silent'
+        elif (rule.get('notification_settings') or {}).get('mute_time_intervals'):
             return f'{uid}: queue receiver is muted'
-    settings = rule.get('notification_settings')
+    if uid == CENSUS_INFO_UID:
+        if (
+            labels.get('tier') != 'agent'
+            or labels.get('audience') != 'agent'
+            or labels.get('severity') != 'warning'
+            or labels.get('owner') != 'goal-pipeline'
+        ):
+            return f'{uid}: census info alert must be an agent-tier warning owned by Pipeline'
+        if labels.get('paging_target') is not None:
+            return f'{uid}: census info alert must not declare a paging_target'
+        if not isinstance(settings, dict) or settings.get('mute_time_intervals') != ['omi-tier-silent']:
+            return f'{uid}: census info alert must use omi-tier-silent'
+    if uid in GOAL_PIPELINE_WARNING_UIDS:
+        if (
+            labels.get('owner') != 'goal-pipeline'
+            or labels.get('tier') != 'agent'
+            or labels.get('audience') != 'agent'
+            or labels.get('severity') != 'warning'
+            or labels.get('paging_target') is not None
+        ):
+            return f'{uid}: Goal Pipeline info alert must be an agent-tier warning'
+        if not isinstance(settings, dict) or settings.get('mute_time_intervals') != ['omi-tier-silent']:
+            return f'{uid}: Goal Pipeline info alert must use omi-tier-silent'
     if not isinstance(settings, dict) or settings.get('receiver') != expected:
         return f'{uid}: unexpected notification receiver (expected {expected})'
     if pilot and labels.get('paging_target') != REDIS_PAGER_TARGET:
@@ -163,20 +209,37 @@ def _receiver_scope_error(rules, root_policy, receiver, allowed_uids, label):
     return None
 
 
-def queue_contact_error(contacts, rules, root_policy, publisher_url):
-    # Release verifies the relay origin out of band and configures only its own
-    # timestamped HMAC. Grafana redacts that secret during contact readback.
-    issue = _contact_error(contacts, publisher_url, (), QUEUE_PAGE_RECEIVER, QUEUE_CONTACT_UID, QUEUE_PUBLISH_PATH)
-    if issue:
-        return issue
-    owner_points = [p for p in contacts if isinstance(p, dict) and p.get('name') == QUEUE_OWNER_RECEIVER]
-    if (
-        len(owner_points) != 1
-        or owner_points[0].get('type') != 'telegram'
-        or owner_points[0].get('disableResolveMessage') is True
-    ):
-        return 'Queue flow requires a dedicated Goal Pipeline Telegram contact with resolves enabled'
-    for receiver, uids in ((QUEUE_PAGE_RECEIVER, QUEUE_PAGE_INSTANCES), (QUEUE_OWNER_RECEIVER, QUEUE_OWNER_UIDS)):
-        if issue := _receiver_scope_error(rules, root_policy, receiver, uids, 'Queue flow'):
+def queue_contact_error(contacts, rules, root_policy, publisher_url, desired_rules):
+    desired_phone_uids = {
+        uid
+        for uid, rule in desired_rules.items()
+        if isinstance(rule.get('notification_settings'), dict)
+        and rule['notification_settings'].get('receiver') == QUEUE_PAGE_RECEIVER
+    }
+    if desired_phone_uids:
+        if not publisher_url:
+            return 'Queue phone wake requires a reviewed publisher URL'
+        # Release verifies the relay origin out of band and configures only its
+        # own timestamped HMAC. Grafana redacts that secret during readback.
+        issue = _contact_error(contacts, publisher_url, (), QUEUE_PAGE_RECEIVER, QUEUE_CONTACT_UID, QUEUE_PUBLISH_PATH)
+        if issue:
             return issue
+    # During a scoped cutover, live rules still have the old phone receiver
+    # until the desired export is written. Permit only those known queue rules
+    # whose committed destination has moved away from the phone receiver.
+    migrating_phone_uids = {
+        uid
+        for uid, live_rule in rules.items()
+        if uid in QUEUE_PAGE_INSTANCES
+        and uid in desired_rules
+        and isinstance(live_rule.get('notification_settings'), dict)
+        and live_rule['notification_settings'].get('receiver') == QUEUE_PAGE_RECEIVER
+        and (
+            not isinstance(desired_rules[uid].get('notification_settings'), dict)
+            or desired_rules[uid]['notification_settings'].get('receiver') != QUEUE_PAGE_RECEIVER
+        )
+    }
+    phone_uids = (desired_phone_uids & QUEUE_PAGE_INSTANCES.keys()) | migrating_phone_uids
+    if issue := _receiver_scope_error(rules, root_policy, QUEUE_PAGE_RECEIVER, phone_uids, 'Queue flow'):
+        return issue
     return None

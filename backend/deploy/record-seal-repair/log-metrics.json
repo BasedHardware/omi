@@ -15,7 +15,6 @@
         }
       ]
     },
-    "valueExtractor": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"count\\\": ([0-9]+)\")",
     "labelExtractors": {
       "disposition": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"disposition\\\": \\\"([a-z_]+)\\\"\")"
     }
@@ -72,7 +71,6 @@
         }
       ]
     },
-    "valueExtractor": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"count\\\": ([0-9]+)\")",
     "labelExtractors": {
       "proof_reason": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"proof_reason\\\": \\\"(tail_lagging|tail_lost_or_unproven|overlap_conflict|decode_or_checksum|budget_limit|finish_missing|registration_refused|other)\\\"\")"
     }
@@ -93,7 +91,6 @@
         }
       ]
     },
-    "valueExtractor": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"count\\\": ([0-9]+)\")",
     "labelExtractors": {
       "tail_gap_bucket": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"tail_gap_bucket\\\": \\\"(under_1s|1_to_5s|5_to_30s|30_to_120s|over_120s|negative_or_unknown)\\\"\")"
     }
@@ -114,7 +111,6 @@
         }
       ]
     },
-    "valueExtractor": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"count\\\": ([0-9]+)\")",
     "labelExtractors": {
       "reason": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"partial_reason\\\": \\\"(tail_lagging|budget_limit|tail_lost_or_unproven)\\\"\")"
     }
@@ -140,7 +136,6 @@
         }
       ]
     },
-    "valueExtractor": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"count\\\": ([0-9]+)\")",
     "labelExtractors": {
       "disposition": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"disposition\\\": \\\"([a-z_]+)\\\"\")",
       "blocker": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"blocker\\\": \\\"(partial_barrier|producer_pending_tokens|upload_failed|already_closed_job_pending|conversation_missing|seal_eligible)\\\"\")"
@@ -152,9 +147,16 @@
     "filter": "resource.type=\"k8s_container\" AND resource.labels.namespace_name=\"prod-omi-backend\" AND resource.labels.container_name=\"repair\" AND jsonPayload.logger=\"record-seal-repair\" AND jsonPayload.message:\"\\\"event\\\": \\\"record_seal_repair\\\"\" AND jsonPayload.message:\"\\\"outcome\\\": \\\"ok\\\"\"",
     "metricDescriptor": {
       "metricKind": "DELTA",
-      "valueType": "INT64",
+      "valueType": "DISTRIBUTION",
       "unit": "1"
     },
-    "valueExtractor": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"invalid_clock_rows\\\": ([0-9]+)\")"
+    "valueExtractor": "REGEXP_EXTRACT(jsonPayload.message, \"\\\"invalid_clock_rows\\\": ([0-9]+)\")",
+    "bucketOptions": {
+      "exponentialBuckets": {
+        "numFiniteBuckets": 32,
+        "growthFactor": 2,
+        "scale": 1
+      }
+    }
   }
 ]

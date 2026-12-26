@@ -27,6 +27,7 @@ from utils.notifications import (
 from utils.model_text import count_header, format_date, format_instant, truncation_note
 from utils.user_clock import clock_for_config
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
+from utils.retrieval.transcript_recall import register_sources
 from utils.retrieval.turn_refs import register_record_ref, resolve_edit_ref
 from utils.retrieval.tool_services.action_items import create_action_item
 from utils.task_intelligence.task_source_validation import TaskSourceValidationError
@@ -49,6 +50,15 @@ except ImportError:
 # character size and tell the model to summarize what it has and offer to narrow.
 MAX_ACTION_ITEMS_FOR_LLM = 200
 MAX_RESULT_CHARS = 60000
+
+
+def _read_back(uid: str, action_item_id: str) -> Optional[Dict[str, Any]]:
+    """The row after a write that already succeeded; a failed read must not turn that write into an error."""
+    try:
+        return action_items_db.get_action_item(uid, action_item_id)
+    except Exception as e:
+        logger.error('Action item saved but not read back: %s', type(e).__name__)
+        return None
 
 
 def _cap_action_items_for_llm(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], bool]:
@@ -374,6 +384,7 @@ def get_action_items_tool(
             results_truncated = True
             break
         register_record_ref(configurable, 'tasks', item.get('id'))
+        register_sources(configurable, item)
         shown += 1
         channel_items = configurable.get('channel_items')
         if item.get('id') and isinstance(channel_items, list):
@@ -524,9 +535,9 @@ def create_action_item_tool(
         logger.info(f"✅ create_action_item_tool - successfully created action item {action_item_id}")
 
         # Get the created item for confirmation
-        created_item = action_items_db.get_action_item(uid, action_item_id)
+        created_item = _read_back(uid, action_item_id)
         if not created_item:
-            return "Action item created, but couldn't retrieve details."
+            return "Action item created, but couldn't retrieve details. It is saved: do not create it again."
 
         # Build concise confirmation message
         task_desc = created_item.get('description', 'Task')
@@ -622,7 +633,7 @@ def update_action_item_tool(
     """
     logger.info(
         f"🔧 update_action_item_tool called - action_item_id: {action_item_id}, "
-        f"completed: {completed}, description: {description}, due_at: {due_at}"
+        f"completed: {completed}, has_description: {description is not None}, due_at: {due_at}"
     )
 
     # Get config from parameter or context variable (like other tools do)
@@ -726,7 +737,7 @@ def update_action_item_tool(
         logger.info(f"✅ update_action_item_tool - successfully updated action item {action_item_id}")
 
         # Get updated item for confirmation
-        updated_item = action_items_db.get_action_item(uid, action_item_id)
+        updated_item = _read_back(uid, action_item_id)
         if not updated_item:
             return f"Successfully updated action item '{action_item_id}', but couldn't retrieve details."
         result = f"Successfully updated action item: {updated_item.get('description', 'Unknown')}\n"

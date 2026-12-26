@@ -33,9 +33,11 @@ and restarts the process.
 SIGTERM stops new pulls; the bounded current chain drains with A's 20-second
 lease renewals. Lost leases cannot complete. CUDA synchronizes before any result
 returns to the pump. Fatal CUDA state exits for Kubernetes replacement. The
-chart grants 1500 seconds for shutdown; lease expiry remains the recovery path
-if a process is forcibly lost. `/ready` opens only after model startup and
-closes on stop. `/health` requires the event loop to keep ticking. Queue metrics
+runtime gives that chain 360 seconds (`DRAIN_DEADLINE_SECONDS`); after that it
+refunds the leases the pump still holds (no attempt charge, claimable at once)
+and exits without waiting for CUDA. The chart grants 480 seconds for shutdown;
+lease expiry remains the recovery path if a process is forcibly lost. `/ready`
+opens only after model startup and closes on stop. `/health` requires the event loop to keep ticking. Queue metrics
 are served at `/metrics`. C's legacy result projection and D's deletion outbox
 maintenance run separately on the backend, with durable restart sweeps; importing
 legacy provider clients into the GPU image is unnecessary.
@@ -133,6 +135,25 @@ double the one-process sizing (24Gi request / 26Gi limit, 6 / 8 CPU; the limit s
 MPS clients with `worker.mpsClientMemoryLimit` (for example `7G`): on the dev
 L4 they peaked at 24.0 GiB host on units up to 3600 s, including the bench's
 in-memory corpus copies, and 16.5 GB device with the cap (SCA-5987).
+
+### Live embedding client (SCA-5987)
+
+With `BATCH_PIPELINE_LIVE_EMBEDDING_PORT` set (chart `liveEmbedding.enabled`,
+primary and CPU-canary pods only), the supervisor also starts
+`diarizer.live_embedding_app`: the T4 diarizer's `/v2/embedding` route and
+WeSpeaker v2 revision, nothing else, as one more MPS client. It needs the MPS
+daemon (the supervisor refuses to start without one, and a one-process pod
+refuses the port) and `BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT` (e.g.
+`2560M`), applied as the client's `CUDA_MPS_PINNED_DEVICE_MEM_LIMIT` and as the
+torch allocator cap. It is a child like the pumps: its exit replaces the pod,
+and the pod's `/health`, `/ready` and `/metrics` (`omi_diarizer_request*`,
+`worker_process` = the process count) include it, so the pod enters the
+`<release>-live-embedding` Service only after the model loads. On SIGTERM it
+keeps serving for 10 s before its own graceful stop, while endpoint removal
+propagates. The dev L4 bench (Bench B, 2026-12-17) measured batch throughput
+-0.90% and embedding p95 125-128 ms at 6 req/s beside two stock pumps. The
+diarizer release's `liveEmbeddingL4.percent` moves callers. Rollback is that
+percent to 0, then `liveEmbedding.enabled: false`.
 
 ## Encrypted staging and results
 
@@ -462,7 +483,7 @@ Worker strict-silence disposition is separately dark behind
 Silero inspection after empty ASR, before quarantine; ONNX and the VAD asset
 are packaged in this image. Enable only with an approved worker image rollout
 and worker flag change; setting it back to false restores empty-ASR quarantine.
-See `docs/listen_pusher_pipeline.mdx` for payload and recovery semantics.
+See `docs/listen_pusher_pipeline/batch-pipeline.md` for payload and recovery semantics.
 
 
 ### Paid quarantine recovery request lifetime

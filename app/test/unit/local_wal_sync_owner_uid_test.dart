@@ -122,6 +122,16 @@ void main() {
     },
   );
 
+  test('a direct switch stamps resident ownerless rows with the retiring account', () async {
+    final sync = LocalWalSyncImpl(_FakeListener());
+    final unstamped = _wal(start: 1000);
+    sync.testWals = [unstamped];
+    SharedPreferencesUtil().uid = 'account-b';
+    sync.clearUserData(ownerUid: 'account-a');
+    expect(unstamped.ownerUid, 'account-a');
+    expect(await sync.getAllWals(), isEmpty);
+  });
+
   test('logout and account-switch churn never evicts pending WALs at the cap', () async {
     var persisted = <Wal>[];
 

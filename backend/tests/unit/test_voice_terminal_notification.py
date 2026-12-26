@@ -126,6 +126,13 @@ def test_terminal_notification_follows_send_and_uses_saved_identity(environment,
     with caplog.at_level(logging.INFO):
         payload = asyncio.run(_receive_answer(chat, close_at_done, spec=spec))
 
+    human_writes = [call for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'human']
+    assert len(human_writes) == 1 and human_writes[0].kwargs == {'voice_upload': True}
+    assert all(
+        not call.kwargs.get('voice_upload')
+        for call in chat_db.add_message.call_args_list
+        if call.args[1]['sender'] == 'ai'
+    )
     writes = [call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'ai']
     assert len(writes) == len(sent) == 1
     assert sent[0].data['id'] == payload['id'] == writes[0]['id']
@@ -191,8 +198,14 @@ def test_notification_failure_never_discards_the_terminal_answer(environment, mo
             sys.modules['utils.voice_answer_delivery'], 'asyncio', SimpleNamespace(timeout=capture_timeout)
         )
 
+    # The dispatch deadline is expired deterministically by reschedule(), so this
+    # outer bound only exists to fail a real hang. Keep it far above the 2.0s
+    # production deadline and CI scheduling jitter: a bound close to the work's
+    # cost lets the outer cancellation land inside the shielded dispatch, where a
+    # second cancel request makes asyncio.timeout re-raise CancelledError instead
+    # of TimeoutError and reports a false failure.
     async def bounded_answer():
-        return await asyncio.wait_for(_receive_answer(chat, True), timeout=1)
+        return await asyncio.wait_for(_receive_answer(chat, True), timeout=10)
 
     with caplog.at_level(logging.INFO):
         payload = asyncio.run(bounded_answer())

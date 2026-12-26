@@ -64,6 +64,7 @@ class PersonEmbeddingsCache(dict):
     def __init__(self, named_allowed: bool):
         super().__init__()
         self.named_allowed = named_allowed
+        self.complete = True
 
 
 def build_person_embeddings_cache(
@@ -80,12 +81,15 @@ def build_person_embeddings_cache(
     # An entitlement read failure must fail closed for non-owner candidates only:
     # sync still replaces the cache, and the owner's own voiceprint must survive
     # it or free-plan owner recognition goes dark for the batch.
+    complete = True
     try:
         named_allowed = named_speaker_prompts_allowed(uid)
     except Exception as error:
         logger.warning('sync speaker entitlement read failed type=%s', type(error).__name__)
         named_allowed = False
+        complete = False
     cache = PersonEmbeddingsCache(named_allowed)
+    cache.complete = complete
 
     try:
         owner = load_owner_embedding(uid, users=users_db)
@@ -97,6 +101,7 @@ def build_person_embeddings_cache(
             cache[USER_SELF_PERSON_ID] = {'embedding': owner, 'name': name}
     except Exception as error:
         logger.warning('sync owner profile read failed type=%s', type(error).__name__)
+        cache.complete = False
 
     if not cache.named_allowed:
         return cache
@@ -106,6 +111,7 @@ def build_person_embeddings_cache(
         enrollment_allowed = auto_enroll_db.context(uid) if any(p.get(POOL_FIELD) for p in people or []) else {}
     except Exception as error:
         logger.warning('sync person profile read failed type=%s', type(error).__name__)
+        cache.complete = False
         return cache
     for person in people or []:
         emb = (

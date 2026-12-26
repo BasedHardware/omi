@@ -102,6 +102,43 @@ def test_direct_admission_outage_does_not_ack_without_custody(direct, monkeypatc
     assert not direct.lane.gpu and not direct.callbacks and not direct.state.rows
 
 
+def test_direct_replay_honors_durable_retry_after_deadline(direct, monkeypatch):
+    import httpx
+
+    from utils.stt import diarization
+    from utils.conversations import final_pass_pyannote as final
+
+    monkeypatch.setenv('HOSTED_DIARIZATION_API_URL', 'https://synthetic.invalid')
+    monkeypatch.setattr(final, 'diarize', diarization.diarize)
+    calls = []
+
+    def full(*args, **kwargs):
+        calls.append(True)
+        return httpx.Response(
+            429,
+            headers={'Retry-After': '600'},
+            request=httpx.Request('POST', 'https://synthetic.invalid/v2/diarization'),
+        )
+
+    monkeypatch.setattr(diarization.httpx, 'post', full)
+    direct.run()
+    key, row = next(iter(direct.state.rows.items()))
+    assert len(calls) == 1
+    assert row['retry_after_until'] == direct.state.clock[0] + 600
+    assert row['due_at'] == row['retry_after_until']
+
+    token = row['token']
+    direct.run()
+    assert len(calls) == 1
+    assert direct.state.rows[key]['token'] == token
+    assert direct.state.rows[key]['attempts'] == 0
+
+    direct.state.clock[0] = row['retry_after_until'] + 1
+    direct.run()
+    assert len(calls) == 2
+    assert direct.state.rows[key]['attempts'] == 1
+
+
 def test_ambiguous_direct_settlement_is_repaired_without_full_enrichment(direct, monkeypatch):
     settle = direct.state.store.settle
 

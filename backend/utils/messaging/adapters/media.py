@@ -203,7 +203,7 @@ class ChatMediaStore:
     def ingest(self, uid, attachment, data):
         from database import chat
         from models.chat import FileChat
-        from utils.other.chat_file import FileChatTool
+        from utils.other.chat_file import FileChatTool, stored_file_row
         from utils.other import storage
 
         if len(data) > MAX_MEDIA_BYTES:
@@ -225,14 +225,15 @@ class ChatMediaStore:
             result = FileChatTool.upload(path, file_name=name)
             thumb = result.get('thumbnail')
             urls = storage.upload_multi_chat_files([thumb], uid) if thumb else {}
-            row = FileChat(
+            file = FileChat(
                 id=str(uuid4()),
                 name=name,
                 mime_type=result['mime_type'],
                 openai_file_id=result['file_id'],
                 created_at=datetime.now(timezone.utc),
                 thumbnail=urls.get(str(thumb), ''),
-            ).model_dump()
+            )
+            row = stored_file_row(file, result, uid)
             if thumb:
                 Path(thumb).unlink(missing_ok=True)
             # Store ownership metadata in the same user's file collection.

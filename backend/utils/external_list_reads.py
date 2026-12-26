@@ -18,6 +18,7 @@ from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
 from database import redis_db, action_item_versions
+from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 from utils import external_polling_cache as polling_cache
 from utils.encryption import derive_key
 from utils.executors import db_executor, submit_with_context
@@ -399,7 +400,7 @@ def cached_external_list(
             # read_page. Never reuse a response past those independent gates.
             return None
     budget = parameters.get('budget')
-    return cached_list_response(
+    cached = cached_list_response(
         request,
         response,
         uid=context.uid,
@@ -407,6 +408,15 @@ def cached_external_list(
         query=query,
         max_documents=budget.max_documents if budget is not None else None,
     )
+    if cached is not None and request.url.path in {'/v1/dev/user/memories', '/v1/mcp/memories'}:
+        # The released wire models omit evidence. Re-read the source if this owner
+        # has any markers or if absence cannot be confirmed.
+        try:
+            if bytes(cached.body) != b'[]' and has_markers(context.uid, budget=budget):
+                return None
+        except ConversationMarkersUnavailable:
+            return None
+    return cached
 
 
 def developer_conversation_offset_budget(

@@ -48,8 +48,10 @@ on the target database. Only three things are read from the source database, whi
 
 Run it with:
 
-- the backend runtime env: `JOBSTORE_PG_*`, `BUCKET_BATCH_PIPELINE`, `BUCKET_TEMPORAL_SYNC_LOCAL`, and
-  `FIRESTORE_READ_LEVERS` with `bpp_late_erasure_execute`;
+- the backend runtime env: `JOBSTORE_PG_*`, `BUCKET_BATCH_PIPELINE`, `BUCKET_TEMPORAL_SYNC_LOCAL` and
+  `FIRESTORE_MIGRATION_EPOCH`;
+- for `--apply`, `GCP_AGENT_TIER=prod-operator` and `--epoch` equal to `FIRESTORE_MIGRATION_EPOCH`. There is no
+  other stop switch: stop the process to stop the drive;
 - an identity that can write `omi-uc1` and read nam5 `(default)`. The nam5 fence denies writes only. If a read fence is
   ever added, add `--source-impersonate` with a service account that can still read nam5.
 
@@ -90,9 +92,17 @@ Stdout is one JSON line of counts, with no identifiers (progress goes to stderr)
 It skips `account_deleted` intents (the live sweep owns them) and dead letters with other causes, and counts them in
 `classes`.
 
-Exit codes of an `--apply` drive: `0` custody complete, `2` rerun (eligible rows left, a retryable error, a failed claim
-or the `bpp_late_erasure_execute` switch off), `3` the drive is done but unresolved rows remain. A row relabelled with
+Exit codes of an `--apply` drive: `0` custody complete, `2` rerun (eligible rows left, a retryable error or a failed claim), `3` the drive is done but unresolved rows remain. A row relabelled with
 another cause, such as `scope_history_ambiguous`, is not driven again, and it keeps the run at exit 3.
+
+**History-lost erasure (SCA-6348, David's ruling of 2026-12-12).** nam5 PITR was disabled on 2026-12-07, so 36
+`recording_policy` intents dead-lettered `receipt_history_unavailable`: their copied receipts could no longer be dated
+at the epoch. `HISTORY_LOST_ERASE` in the script pins those intents by `sha256(intent id)`; no other intent, cause or
+receipt retry is admitted. The claim pass relabels a pinned intent to `migration_epoch` (and clears `due_at` and
+`execute_at`), and the drive gives it a `HistoryLostOrigin`. When the epoch read is unavailable, a copied receipt that
+the source no longer has counts as created before the change, so it is erased. A receipt written on the target after
+the epoch keeps its own create time. The origin also erases a receipt with no proven recording lane instead of refusing
+it as `recording_lane_unproven`. Every other fence (account gate, legal holds, generation-pinned delete) still applies.
 
 **Deadline.** Scope history in the source lasts as long as its PITR window: 7 days on nam5. An intent whose scope
 document changed after its Commit can be certified only within that window. After it, the intent dead-letters

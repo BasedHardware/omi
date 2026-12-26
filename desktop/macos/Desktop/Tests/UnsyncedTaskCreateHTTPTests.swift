@@ -14,6 +14,7 @@ private struct UnsyncedCreateCapturedRequest {
   let path: String?
   let body: Data?
   let authorization: String?
+  let idempotencyKey: String?
 }
 
 private final class UnsyncedCreateRequestCapture: @unchecked Sendable {
@@ -30,7 +31,8 @@ private final class UnsyncedCreateRequestCapture: @unchecked Sendable {
           method: request.httpMethod,
           path: request.url?.path,
           body: body,
-          authorization: request.value(forHTTPHeaderField: "Authorization")))
+          authorization: request.value(forHTTPHeaderField: "Authorization"),
+          idempotencyKey: request.value(forHTTPHeaderField: "Idempotency-Key")))
     }
   }
 
@@ -190,9 +192,9 @@ final class UnsyncedTaskCreateHTTPTests: XCTestCase {
           XCTAssertEqual(created.taskStatus, "completed")
           return created
         },
-        markSynced: { id, backendID, capturedAuthorization in
+        markSynced: { id, created, capturedAuthorization in
           try capturedAuthorization.require()
-          marked.append((id, backendID))
+          marked.append((id, created.id))
         },
         flushDeletions: { flushes += 1 }))
 
@@ -200,6 +202,7 @@ final class UnsyncedTaskCreateHTTPTests: XCTestCase {
     XCTAssertEqual(request.method, "POST")
     XCTAssertEqual(request.path, "/v1/action-items")
     XCTAssertEqual(request.authorization, "Bearer isolated-task-create-test")
+    XCTAssertEqual(request.idempotencyKey, current.creationKey)
     let body = try requestBody(request)
     XCTAssertEqual(body["description"] as? String, current.description)
     XCTAssertEqual(body["completed"] as? Bool, true)
@@ -257,9 +260,9 @@ final class UnsyncedTaskCreateHTTPTests: XCTestCase {
         createRemote: { projection, capturedAuthorization in
           try await projection.create(using: client, authorizationSnapshot: capturedAuthorization)
         },
-        markSynced: { _, backendID, capturedAuthorization in
+        markSynced: { _, created, capturedAuthorization in
           try capturedAuthorization.require()
-          marked.append(backendID)
+          marked.append(created.id)
         },
         flushDeletions: {}))
 

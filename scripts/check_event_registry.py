@@ -152,8 +152,14 @@ def validate(doc, root=ROOT, prior=None):
                     raise ValueError('consumer metadata incomplete')
                 # Execute, not substring-match: positive signal and wrong cohort/build negatives.
                 with sqlite3.connect(':memory:') as db:
-                    db.execute('CREATE TABLE events(event TEXT, app_namespace TEXT, build_number TEXT)')
-                    db.executemany('INSERT INTO events VALUES (?, ?, ?)', [(event['wire_name'], 'mobile-test', '1'), (event['wire_name'], 'desktop-test', '1'), (event['wire_name'], 'mobile-test', '2'), ('unrelated', 'mobile-test', '1')])
+                    db.execute('CREATE TABLE events(event TEXT, app_namespace TEXT, build_number TEXT, receipt_scan_truncated TEXT, census_complete TEXT)')
+                    fixtures = [(event['wire_name'], 'mobile-test', '1', 'false', 'true'), (event['wire_name'], 'desktop-test', '1', 'false', 'true'), (event['wire_name'], 'mobile-test', '2', 'false', 'true'), ('unrelated', 'mobile-test', '1', 'false', 'true')]
+                    if consumer == 'orphan-audio-receiptless':
+                        fixtures.extend([
+                            (event['wire_name'], 'mobile-test', '1', 'true', 'true'),
+                            (event['wire_name'], 'mobile-test', '1', 'false', 'false'),
+                        ])
+                    db.executemany('INSERT INTO events VALUES (?, ?, ?, ?, ?)', fixtures)
                     rows = db.execute(query, {'app_namespace': 'mobile-test', 'build_number': '1'}).fetchall()
                     if rows != [(event['wire_name'], 1)]:
                         raise ValueError('query must select the event only in the specified namespace/build')
@@ -197,7 +203,7 @@ def property_errors(label, key, spec):
     kind = spec.get('type')
     if not isinstance(wire, str) or not wire or wire in PROVENANCE_WIRES:
         return [f'{prefix}: only boolean, int, and closed enum admitted; provenance keys stay SDK-owned']
-    if kind == 'int' and spec == {'type': 'int', 'wire_name': wire, 'optional': True}:
+    if kind in ('bool', 'int') and spec == {'type': kind, 'wire_name': wire, 'optional': True}:
         return []
     if kind in ('bool', 'int'):
         return [] if set(spec) == {'type', 'wire_name'} else [f'{prefix}: {kind} admits only type and wire_name']

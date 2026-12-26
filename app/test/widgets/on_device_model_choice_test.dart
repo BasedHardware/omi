@@ -51,7 +51,7 @@ void main() {
   }
 
   testWidgets('lists Auto and every model with languages and download size', (tester) async {
-    await pumpChooser(tester, device: const AsrDevice(arm64: true, ramMiB: 7600));
+    await pumpChooser(tester, device: const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 7600));
     expect(find.byKey(const Key('on_device_model_choice_auto')), findsOneWidget);
     for (final id in AsrModelId.values) {
       expect(find.byKey(Key('on_device_model_choice_${id.name}')), findsOneWidget);
@@ -63,7 +63,8 @@ void main() {
   });
 
   testWidgets('picking a model saves it and switches the choice', (tester) async {
-    final (controller, model) = await pumpChooser(tester, device: const AsrDevice(arm64: true, ramMiB: 7600));
+    final (controller, model) =
+        await pumpChooser(tester, device: const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 7600));
     await tester.tap(find.byKey(const Key('on_device_model_choice_whisperSmall')));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pumpAndSettle();
@@ -76,7 +77,7 @@ void main() {
   });
 
   testWidgets('a small-memory phone sees only the small models and says why', (tester) async {
-    await pumpChooser(tester, device: const AsrDevice(arm64: true, ramMiB: 3700), language: 'de');
+    await pumpChooser(tester, device: const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 3700), language: 'de');
     expect(find.byKey(const Key('on_device_model_choice_parakeetV3')), findsNothing);
     expect(find.byKey(const Key('on_device_model_choice_whisperSmall')), findsNothing);
     expect(find.byKey(const Key('on_device_model_choice_senseVoice')), findsOneWidget);

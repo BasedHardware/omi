@@ -1,12 +1,25 @@
 """Lifecycle-owned durable merge coordinator; reconciliation survives mode-off."""
 
 import asyncio
+from datetime import datetime, timedelta, timezone
+import logging
 from typing import Any
 
-from database import conversation_merge_jobs as store
+from database import conversation_merge_jobs as store, conversation_merge_policy, raw_live_routes
+from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
+from config.audio_outbox import HOLD_SECONDS
+from config.record_wal_storage import raw_live_regional_bucket
+
+logger = logging.getLogger(__name__)
+
+# This only limits queue retries. A late storage thread can outlive the wait budget.
+# Exhaustion releases the merge claim without copying or deleting the originals.
+LAST_WRITE_SECONDS = 60
+AUDIO_WAIT = timedelta(seconds=HOLD_SECONDS + LAST_WRITE_SECONDS)
+AUDIO_WAIT_STEP = timedelta(seconds=30)
 
 
 class MergeLeaseLost(RuntimeError):
@@ -20,6 +33,49 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
 def checkpoint(job_id: str, epoch: int, phase: str | None = None) -> None:
     if not store.renew(job_id, epoch, phase=phase):
         raise MergeLeaseLost('merge lease is no longer current')
+
+
+def enforces_audio(job: dict) -> bool:
+    """Keep the mode selected at admission through retries and sealed cleanup."""
+    return REVISIONS in job
+
+
+def regional_pack_paths(uid: str, cid: str, *, before_copy: bool) -> set[str]:
+    """Keep checking pending reservations across regional routing rollback."""
+    routes = raw_live_routes.committed_and_pending_routes(uid, cid, limit=10001, timeout=10)
+    if len(routes) > 10000:
+        raise RuntimeError('source audio inventory exceeds merge budget')
+    if (routes and not raw_live_regional_bucket()) or any(not row.get('receipt') for row in routes):
+        if before_copy:
+            raise conversation_merge_policy.UploadPending('regional audio upload pending')
+        raise RuntimeError('source audio changed during merge')
+    return {row['path'] for row in routes}
+
+
+def _report_wait(job: dict, outcome: str) -> None:
+    """One line for each merge that waited for audio, when it ends."""
+    if started := job.get('audio_wait_started_at'):
+        seconds = (datetime.now(timezone.utc) - started).total_seconds()
+        logger.warning('event=conversation_merge_audio_wait outcome=%s seconds=%.0f', outcome, seconds)
+
+
+def _wait_for_audio(job: dict) -> str:
+    """Run this merge again shortly, or stop it. Its sources and their audio are kept either way."""
+    from utils.cloud_tasks import enqueue_listen_finalization_job
+
+    waiting = store.wait_for_audio(job['job_id'], job['lease_epoch'], delay=AUDIO_WAIT_STEP, limit=AUDIO_WAIT)
+    if waiting is None:
+        _report_wait(job, 'stopped')
+        return 'recovery_pending'
+    try:
+        enqueue_listen_finalization_job(
+            job['job_id'], waiting['dispatch_generation'], schedule_at=int(waiting['run_at'].timestamp())
+        )
+    except Exception as error:
+        logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(error).__name__)
+        _report_wait(waiting, 'not_queued')
+        return 'recovery_pending'
+    return 'waiting_for_audio'
 
 
 async def run(job_id: str, generation: int | None = None) -> str:
@@ -56,17 +112,22 @@ async def run(job_id: str, generation: int | None = None) -> str:
                 merge_job_id=job_id,
                 merge_lease_epoch=epoch,
                 merge_target_id=job['merge_target_id'],
+                enforce_audio=enforces_audio(job),
             )
+        _report_wait(job, 'finished' if completed else 'merge_failed')
         if completed:
             return 'completed' if await run_blocking(db_executor, store.finish, job_id, epoch) else 'fenced'
         return 'recovery_pending'
+    except conversation_merge_policy.UploadPending:
+        return await run_blocking(db_executor, _wait_for_audio, job)
     finally:
         stop.set()
         await heartbeat
 
 
-def reconcile(job_id: str, *, firestore_client: Any = None) -> str:
-    job = store.begin_recovery(job_id, firestore_client=firestore_client)
+def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: Any = None) -> str:
+    """Recover an expired job, or one whose current worker passes its own ``owner_epoch`` to give up early."""
+    job = store.begin_recovery(job_id, owner_epoch=owner_epoch, firestore_client=firestore_client)
     if job is None:
         return 'fenced'
     if job.get('account_pending_deletion'):
@@ -96,9 +157,10 @@ def reconcile(job_id: str, *, firestore_client: Any = None) -> str:
     if (
         snapshot.exists
         and python_owns_finalization(snapshot.to_dict() or {})
-        and not cleanup_failed_merge_target(job['uid'], job['merge_target_id'])
+        and not cleanup_failed_merge_target(job['uid'], job['merge_target_id'], job['conversation_ids'])
     ):
         return 'cleanup_pending'
+    _delete_sources_with_their_card(job)
     return (
         'rolled_back'
         if store.finish_recovery(job_id, job['lease_epoch'], firestore_client=firestore_client)
@@ -106,24 +168,91 @@ def reconcile(job_id: str, *, firestore_client: Any = None) -> str:
     )
 
 
-def resume_source_cleanup(job: dict) -> bool:
-    """Replay only sealed source cleanup: no transcription or paid notes call."""
+def _owner_deleted(owner: str, target: str) -> bool:
+    """The owner deleted this merged card. Another merge can remove it too, but its mark names the card that took it in."""
+    from database import conversation_tombstones
+
+    return conversation_tombstones.is_deleted(owner, target) and not conversation_tombstones.marked_by_merge(
+        owner, target
+    )
+
+
+def _delete_sources_with_their_card(job: dict, *, sealed: bool = False) -> bool:
+    """If the owner deleted the merged card, its sources hold the same speech and go with it. False if they did not.
+
+    Before the seal the rollback removes the card without a mark, so a mark is always the owner's.
+    """
     from database import conversations
+
+    owner, target = job['uid'], job['merge_target_id']
+    if not _owner_deleted(owner, target):
+        return False
+    for cid in job['conversation_ids']:
+        if sealed:
+            checkpoint(job['job_id'], job['lease_epoch'])
+        # Raw: the erasure of a source that an earlier try deleted can already have taken its transcript.
+        source = conversations.get_conversation_raw_snapshot(owner, cid)
+        if source is None:
+            continue
+        bound = source.get('merge_job_id') == job['job_id']
+        if sealed and not (bound and source.get('transcript_corrections_moved_to') == target):
+            raise MergeLeaseLost('merge source binding changed; retain it')
+        redirected = source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source
+        if bound and not redirected:
+            _accept_owner_delete(owner, cid)
+    return True
+
+
+def _accept_owner_delete(owner: str, cid: str) -> None:
+    """The delete a user's request makes, also under a legal hold: hidden now, erased by the runner."""
+    from database import conversation_tombstones
+    from database.legal_holds import LegalHoldActive
+
+    try:
+        conversation_tombstones.accept_deletion(owner, cid)
+    except LegalHoldActive:
+        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True)
+
+
+def resume_source_cleanup(job: dict) -> bool:
+    """Replay only sealed source cleanup: no transcription or paid notes call.
+
+    If the owner deleted the merged card meanwhile, its sources go with it.
+    """
+    from database import conversations, conversations_v3
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
+    if _delete_sources_with_their_card(job, sealed=True):
+        return True
     survivor = conversations.get_conversation(owner, target)
     if not survivor or survivor.get('deleted'):
         raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
+    # Raw, here and below: an interrupted delete can already have taken a source's transcript.
+    rows = [
+        {**(conversations.get_conversation_raw_snapshot(owner, cid) or {}), 'id': cid}
+        for cid in job['conversation_ids']
+    ]
+    cards = [row for row in rows if row.get('v3_derived') and row.get('merge_job_id') == job['job_id']]
+    if cards:
+        # The lost worker may have stopped before this. A repeat changes nothing.
+        conversations_v3.transfer_claims(owner, cards, survivor, resumed=True)
     for cid in job['conversation_ids']:
         checkpoint(job['job_id'], job['lease_epoch'])
-        source = conversations.get_conversation(owner, cid)
+        source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')
-        merge_conversations.delete_merged_source(owner, cid, target)
+        if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:
+            # The prior delivery already replaced this Go-bound source with its redirect.
+            continue
+        if enforces_audio(job):
+            claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
+            merge_conversations.delete_merged_source(owner, cid, target, merge_claim=claim)
+        else:
+            merge_conversations.delete_merged_source(owner, cid, target)
     dispatch_merge_completed(owner, target, job['conversation_ids'])
     return True

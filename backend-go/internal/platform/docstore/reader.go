@@ -19,7 +19,7 @@ type ReaderOption struct{ count func(op string) }
 
 // WithReadCounter records each read attempt, including empty results and failures.
 // The callback may run concurrently and receives only the operation name:
-// lookup, scan_children, or read_deletion_marker.
+// lookup, scan_children, count, or read_deletion_marker.
 func WithReadCounter(count func(op string)) ReaderOption {
 	return ReaderOption{count: count}
 }
@@ -78,10 +78,14 @@ func (r *Reader) lookup(ctx context.Context, refs []Ref) ([]Snapshot, error) {
 	if err != nil {
 		return nil, classifyMarkerRead(err)
 	}
-	result := make([]Snapshot, len(refs))
-	if len(snapshots) != len(refs) {
+	return decodeSnapshots(snapshots, len(refs))
+}
+
+func decodeSnapshots(snapshots []*firestore.DocumentSnapshot, want int) ([]Snapshot, error) {
+	if len(snapshots) != want {
 		return nil, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
 	}
+	result := make([]Snapshot, want)
 	for i, snapshot := range snapshots {
 		if snapshot == nil {
 			return nil, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
@@ -104,44 +108,18 @@ func (r *Reader) ScanChildren(ctx context.Context, parent Ref, scan GroupScan) (
 	if !strings.HasPrefix(parent.path, "users/") {
 		return nil, ErrPath
 	}
-	doc := r.client.Doc(parent.path)
-	// Apply the same bounds as Store.scanProjected to this parent-scoped query.
-	if doc == nil || scan.Limit <= 0 || scan.Limit > 500 || len(scan.Fields) == 0 ||
-		scan.Collection == "" || strings.Contains(scan.Collection, "/") || scan.Collection == "." || scan.Collection == ".." {
-		return nil, ErrPath
+	query, err := childScanQuery(r.client, parent, scan)
+	if err != nil {
+		return nil, err
 	}
-	collection := doc.Collection(scan.Collection)
-	query := collection.Select(scan.Fields...)
-	for _, filter := range scan.Filters {
-		query = query.Where(filter.Field, filter.Operator, filter.Value)
-	}
-	for _, order := range scan.Orders {
-		direction := firestore.Asc
-		if order.Descending {
-			direction = firestore.Desc
-		}
-		query = query.OrderBy(order.Field, direction)
-	}
-	query = query.OrderBy(firestore.DocumentID, firestore.Asc)
-	if scan.AfterPath == "" && len(scan.After) != 0 {
-		return nil, ErrPath
-	}
-	if scan.AfterPath != "" {
-		cursor := r.client.Doc(scan.AfterPath)
-		if cursor == nil || cursor.Parent.Path != collection.Path || len(scan.After) != len(scan.Orders) {
-			return nil, ErrPath
-		}
-		values := append(append([]any(nil), scan.After...), cursor)
-		query = query.StartAfter(values...)
-	}
-	rows, err := query.Limit(scan.Limit).Documents(ctx).GetAll()
+	rows, err := query.Documents(ctx).GetAll()
 	if err != nil {
 		return nil, classify(err)
 	}
 	result := make([]ScanRow, 0, len(rows))
 	for _, row := range rows {
 		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
-		result = append(result, ScanRow{Path: path, Fields: row.Data()})
+		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
 	}
 	return result, nil
 }

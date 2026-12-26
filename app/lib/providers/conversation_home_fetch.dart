@@ -41,12 +41,15 @@ extension _ConversationHomeFetch on ConversationProvider {
   }
 
   Future<bool> _restoreCacheForFetch(int generation, int fetchRevision) async {
-    final ownerUid = SharedPreferencesUtil().uid;
-    final cached = await _conversationCacheLoader();
+    final prefs = SharedPreferencesUtil();
+    final ownerUid = prefs.uid;
+    final hasOwnedCache = prefs.hasCachedConversationsFor(ownerUid);
+    final cached = hasOwnedCache ? await _conversationCacheLoader() : <ServerConversation>[];
     if (generation != _sessionGeneration ||
         fetchRevision != _conversationFetchRevision ||
         !_isSignedIn() ||
-        SharedPreferencesUtil().uid != ownerUid) {
+        prefs.uid != ownerUid ||
+        (hasOwnedCache && !prefs.hasCachedConversationsFor(ownerUid))) {
       return false;
     }
     final activeProcessingIds = processingConversations
@@ -77,7 +80,6 @@ extension _ConversationHomeFetch on ConversationProvider {
           !showStarredOnly &&
           !showDiscardedConversations &&
           selectedStartDate == null &&
-          !showShortConversations &&
           !isSelectionModeActive
       ? acknowledgeLoadedHomeMembers(heldHomeEpisodes?.call() ?? const {}, conversations)
       : const {};
@@ -103,6 +105,38 @@ extension _ConversationHomeFetch on ConversationProvider {
     };
   }
 
+  void _forgetServerPosition() {
+    _conversationServerOffset = 0;
+    _conversationServerHasMore = false;
+    _conversationServerCursor = null;
+    _conversationServerMode = null;
+    _conversationServerLoadedIds.clear();
+    _conversationPagingKey = null;
+    _conversationPagedDeeper = false;
+    _conversationPagingRestarts++;
+  }
+
+  /// Whether a list read is in flight that Home has no place in the list without.
+  bool get _readingFirstPage => _isLoadingConversationList && _conversationPagingKey == null;
+
+  /// A confirmed delete or a merge makes the list answer in flight outdated, so it is dropped. A first
+  /// page dropped that way is read again like a failed one, or Home would have no older rows. A read
+  /// that starts later goes on: only one that carries the returned revision was dropped.
+  int _dropListRead() {
+    if (_readingFirstPage) {
+      conversationsLoadFailed = true;
+      _scheduleInitialFetchRetry();
+    }
+    return _conversationFetchRevision++;
+  }
+
+  /// The newest page, or a failed read when the server's time ran out before it got past any row.
+  /// Such an answer says nothing about the list, so it is handled as a 503: the rows on screen stay,
+  /// and so does the paging position under the same filters.
+  _HomePage _newestPage(_HomePage page) => page.truncated && page.storageCount == 0 && page.items.isEmpty
+      ? _packTypedConversationList(const ApiFailure(ApiProblem(ApiProblemKind.server)))
+      : page;
+
   /// [since] bounds the read to rows created at or after it (the recent-rows refresh); the
   /// default reads the newest page.
   Future<_HomePage> _getConversationsFromServer({DateTime? since}) async {
@@ -113,6 +147,7 @@ extension _ConversationHomeFetch on ConversationProvider {
       startDate = since ?? startDate;
       var storageCount = 0;
       final typed = await typedApi.list(
+        acceptHomeListTranscriptEvidence: true,
         heldHomeEpisodes: _homeEpisodeAcknowledgements,
         onStorageCount: (count) => storageCount = count,
         onPageHeaders: (headers) => page = headers,
@@ -123,7 +158,8 @@ extension _ConversationHomeFetch on ConversationProvider {
         folderId: selectedFolderId,
         starred: showStarredOnly ? true : null,
       );
-      return _packTypedConversationList(typed, storageCount: storageCount, page: page);
+      final read = _packTypedConversationList(typed, storageCount: storageCount, page: page);
+      return since == null ? _newestPage(read) : read;
     }
     final fetcher = _conversationListFetcher;
     if (fetcher != null) {
@@ -143,6 +179,7 @@ extension _ConversationHomeFetch on ConversationProvider {
 
     var storageCount = 0;
     final result = await getConversationsResult(
+      acceptHomeListTranscriptEvidence: true,
       heldHomeEpisodes: _homeEpisodeAcknowledgements,
       onStorageCount: (count) => storageCount = count,
       onPageHeaders: (headers) => page = headers,
@@ -174,6 +211,7 @@ extension _ConversationHomeFetch on ConversationProvider {
     var storageCount = 0;
     var page = const ConversationPageHeaders();
     final result = await api.list(
+      acceptHomeListTranscriptEvidence: true,
       heldHomeEpisodes: _homeEpisodeAcknowledgements,
       onStorageCount: (count) => storageCount = count,
       onPageHeaders: (headers) => page = headers,

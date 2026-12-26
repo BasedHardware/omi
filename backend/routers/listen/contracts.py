@@ -101,6 +101,10 @@ class ListenRequest:
     # it accepts a server session with no cloud streaming STT. Telemetry/capability
     # handshake only: the server never verifies the engine from here.
     local_preview: bool = False
+    listen_edge: bool = False
+    # The account check refused this owner, so no more sound may be taken from the phone. Narrower than
+    # owner_persistence_blocked, which is also set while the check itself is unavailable: that recording goes on.
+    owner_access_refused: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 @dataclass
@@ -142,6 +146,10 @@ class ListenSessionState:
     live_transcription_attempt: Any = None
     client_live_transcription_attempt: Any = None
     live_transcription_failed: bool = False
+    # Bounded path that set live_transcription_failed (listen_close.live_failure_source).
+    live_transcription_failure_source: Optional[str] = None
+    # (attempt, cause) when this teardown terminalized the attempt as failure; logged after the close.
+    live_teardown_failure: Any = None
     # Headline SLI latch: flipped once when the first nonempty transcript batch
     # was delivered to the client (runtime.complete_live_transcription). Read at
     # teardown by _record_session_transcript_outcome.
@@ -154,6 +162,8 @@ class ListenSessionState:
     remaining_seconds_cache: Optional[int] = None
     remaining_seconds_cache_ts: float = 0.0
     remaining_seconds_cache_initialized: bool = False
+    allowance_read_failures: int = 0
+    allowance_retry_at: float = 0.0
     fair_use_last_check_ts: float = 0.0
     fair_use_dg_budget_exhausted: bool = False
     fair_use_track_dg_usage: bool = False
@@ -170,6 +180,7 @@ class ListenSessionState:
     realtime_demand: RealtimeDemandTracker = field(default_factory=RealtimeDemandTracker)
     listen_policy: ListenSessionPolicy | None = None
     policy_source: str | None = None
+    idle_heartbeat_mode: str = 'other'
 
 
 @dataclass(frozen=True)

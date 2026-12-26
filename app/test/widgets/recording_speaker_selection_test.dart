@@ -80,7 +80,7 @@ void main() {
           RecordingLine('c1', line('a'), scope: 'scope', label: 'SPEAKER_1'),
           if (memberCount > 1) RecordingLine('c2', line('b'), scope: 'scope', label: 'SPEAKER_1'),
         ], episodeId: partial ? null : 'episode', coverage: partial ? 'partial' : 'complete'),
-        assignRecording: (id, selections, {required personId, required wholeRecording, episodeId}) =>
+        assignRecording: (id, selections, {required personId, required wholeRecording, episodeId, tappedLine}) =>
             assignRecordingSpeakers(id, selections,
                 personId: personId, wholeRecording: wholeRecording, episodeId: episodeId, send: (request) async {
           requests.add(request);

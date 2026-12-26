@@ -13,8 +13,8 @@ from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_client import _parse_batch_get  # pyright: ignore[reportPrivateUsage]
+from google.cloud.firestore_v1.field_path import FieldPath
 
-from config.firestore_read_levers import lever_enabled
 from database import legal_holds, rpc_deadline
 from database._client import get_data_plane_firestore_client
 from database.batch_account_authority_schema import (
@@ -43,7 +43,12 @@ from database.privacy_check_metrics import (
     POST_WINDOW_UNRESOLVED_PROOFS,
     observe_post_window_pending,
 )
-from utils.batch_pipeline.retention import BATCH_OBJECT_BUCKET_ENV, batch_object_address, delete_batch_object
+from utils.batch_pipeline.retention import (
+    BATCH_OBJECT_BUCKET_ENV,
+    batch_object_address,
+    delete_batch_object,
+    purge_go_staging_owner,
+)
 from utils.other.local_storage import create_storage_client
 
 logger = logging.getLogger(__name__)
@@ -74,6 +79,8 @@ DEFAULT_EXECUTE_STEPS = 20
 DEFAULT_EXECUTE_BUDGET_SECONDS = 25
 # Restricting reasons scans this many due rows to find the allowed ones.
 RESTRICTED_EXECUTE_SCAN = 500
+# Skipped rows keep their date, so a filtered scan pages past them, up to this many pages a tick.
+RESTRICTED_EXECUTE_PAGES = 4
 ACCOUNT_DELETED_SCAN = 500
 # Proof that history cannot settle parks the intent (no schedule, row kept)
 # instead of dead-lettering it; resolve_unresolved_proofs re-drives it.
@@ -123,6 +130,9 @@ class MigrationOrigin:
     times. A receipt absent from the source at the epoch was created after it,
     so its own create time is genuine.
     """
+
+    # An operator-approved origin (SCA-6348 ruling) may erase a receipt whose recording lane is unproven.
+    erase_unproven_lane = False
 
     def __init__(self, source: Any, commit_time: datetime, epoch: datetime | None = None):
         self.client = source
@@ -211,16 +221,20 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def due_jobs(*, now: datetime, limit: int, execution: bool = False, firestore_client: Any = None) -> list:
+def due_jobs(
+    *, now: datetime, limit: int, execution: bool = False, firestore_client: Any = None, after: Any = None
+) -> list:
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     field = 'execute_at' if execution else 'due_at'
-    return list(
+    query = (
         client.collection(COLLECTION)
         .where(filter=firestore.FieldFilter(field, '<=', now))
         .order_by(field)
-        .limit(limit)
-        .stream()
+        .order_by(FieldPath.document_id())
     )
+    if after is not None:
+        query = query.start_after(after)
+    return list(query.limit(limit).stream())
 
 
 def _matches(snapshot, data, uid, reason, source, changed_at, create_time=None):
@@ -621,8 +635,6 @@ def _run(client, event, now, origin=None):
     if origin is None and 'execute_at' not in data:
         _reschedule(event, {'due_at': firestore.DELETE_FIELD, 'execute_at': max(now, changed_at + DELAY)})
         return 'queued'
-    if not lever_enabled('bpp_late_erasure_execute'):
-        return 'paused'
     if changed_at + DELAY > now:
         if origin is None:
             _reschedule(event, {'execute_at': changed_at + DELAY})
@@ -667,7 +679,12 @@ def _run(client, event, now, origin=None):
                 changes = park({'execute_at': pending + PAGE_RETRY})
                 _advance(client, event.reference, authority, event, uid, reason, changes)
                 return 'waiting_for_upload'
-            if reason == 'recording_policy' and not source and receipt.get('record_lane_owner') != 'batch_live_v1':
+            if (
+                reason == 'recording_policy'
+                and not source
+                and receipt.get('record_lane_owner') != 'batch_live_v1'
+                and not (origin is not None and origin.erase_unproven_lane)
+            ):
                 error = PermanentSweepError('recording_lane_unproven')
                 return _receipt_failure(client, event, authority, uid, reason, now, snapshot, error, changed_at, origin)
             uri = None
@@ -722,6 +739,15 @@ def _run(client, event, now, origin=None):
         if page:
             changes = park({'after': page[-1].id, 'execute_at': now + PAGE_RETRY})
         else:
+            if reason == 'account_deleted':
+                # A worker that held a lease during the wipe could still write to its staging prefix.
+                # Artifacts are erased above, only through a receipt that names this owner.
+                staging = rpc_deadline.bind_storage_client(create_storage_client())
+                authority.remote(
+                    lambda: purge_go_staging_owner(uid, namespace, storage_client=staging),
+                    target=f'late-batch-storage:{namespace}',
+                )
+                POST_WINDOW_OPERATIONS.labels(reason, 'object_storage').inc()
             if data.get('needs_postgres') or reason == 'account_deleted':
                 rows = authority.remote(lambda: purge_owner(namespace, uid), target=f'late-batch:{namespace}')
                 POST_WINDOW_OPERATIONS.labels(reason, 'postgres').inc(rows)
@@ -807,7 +833,7 @@ def _step(client, event, now, counts) -> str:
         except Exception:
             pass  # Another runner may already have moved or completed the row.
         outcome = 'retry'
-    if outcome in ('retry', 'held', 'paused', 'early', 'waiting_for_upload', 'changed'):
+    if outcome in ('retry', 'held', 'early', 'waiting_for_upload', 'changed'):
         record_queue_rows('privacy_late_erasure', 'noop')
     counts[outcome] = counts.get(outcome, 0) + 1
     POST_WINDOW_OUTCOMES.labels('execution' if field == 'execute_at' else 'proof', outcome).inc()
@@ -820,6 +846,21 @@ def _execute_reasons() -> frozenset[str] | None:
         item.strip() for item in os.getenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', '').split(',') if item.strip()
     }
     return frozenset(configured & REASONS) if configured else None
+
+
+def _execution_candidates(client, now, cap, reasons):
+    """Due execution rows the reason restriction admits, oldest first."""
+    size = max(cap, RESTRICTED_EXECUTE_SCAN) if reasons is not None else cap
+    after = None
+    for _ in range(RESTRICTED_EXECUTE_PAGES if reasons is not None else 1):
+        page = due_jobs(now=now, limit=size, execution=True, firestore_client=client, after=after)
+        for event in page:
+            # Unrestricted, every row runs, so a malformed one still reaches its dead letter.
+            if reasons is None or (event.to_dict() or {}).get('reason') in reasons:
+                yield event
+        if len(page) < size:
+            return
+        after = page[-1]
 
 
 def _execute(client, event, stop_at, steps, counts) -> None:
@@ -918,18 +959,14 @@ def reconcile_batch_privacy_late_sweeps(
     # Execution erases. It runs first, on its own intent cap and time budget,
     # so a proof backlog cannot starve it and certified work finishes within
     # the hour; the legal-hold fence still gates every destructive unit.
-    if lever_enabled('bpp_late_erasure_execute'):
-        reasons = _execute_reasons()
-        stop_at = _clock() + execute_budget_seconds
-        taken = 0
-        scan = cap if reasons is None else max(cap, RESTRICTED_EXECUTE_SCAN)
-        for event in due_jobs(now=now, limit=scan, execution=True, firestore_client=client):
-            if taken >= cap or steps[0] <= 0 or _clock() >= stop_at:
-                break
-            if reasons is not None and (event.to_dict() or {}).get('reason') not in reasons:
-                continue
-            taken += 1
-            _execute(client, event, stop_at, steps, counts)
+    stop_at = _clock() + execute_budget_seconds
+    taken = 0
+    # Rows outside the reason restriction use no execution slot.
+    for event in _execution_candidates(client, now, cap, _execute_reasons()):
+        if taken >= cap or steps[0] <= 0 or _clock() >= stop_at:
+            break
+        taken += 1
+        _execute(client, event, stop_at, steps, counts)
     # Proof is a few reads and one guarded write and erases nothing, so it
     # drains in volume: arrivals outpace a destructive-sized cap (SCA-6348).
     stop_at = _clock() + budget_seconds

@@ -64,6 +64,20 @@ def frozen_offset(
     return anchor(client.transaction())
 
 
+def _anchor_probe(collection: Any) -> Any:
+    return (
+        collection.where(filter=FieldFilter('__name__', '>=', collection.document(ANCHOR_PREFIX)))
+        .where(filter=FieldFilter('__name__', '<', collection.document(_ANCHOR_PREFIX_END)))
+        .limit(1)
+    )
+
+
+def has_anchor(uid: str) -> bool:
+    """Whether this owner has any retained anchor, by the same probe ``retained_offsets`` runs first."""
+    collection = get_firestore_client().collection('users').document(uid).collection('sync_assignment')
+    return bool(_anchor_probe(collection).get())
+
+
 def retained_offsets(uid: str, scopes: list[str]) -> dict[str, float]:
     """Read immutable provenance before a source's filename can appear ordinary."""
     if not scopes:
@@ -77,12 +91,7 @@ def retained_offsets(uid: str, scopes: list[str]) -> dict[str, float]:
         # Firestore rejects a bare string (``__key__ filter value must be a Key``).
         # Non-transactional and strongly consistent like the BatchGet, so an
         # empty probe is the same answer the BatchGet would give at that instant.
-        probe = (
-            collection.where(filter=FieldFilter('__name__', '>=', collection.document(ANCHOR_PREFIX)))
-            .where(filter=FieldFilter('__name__', '<', collection.document(_ANCHOR_PREFIX_END)))
-            .limit(1)
-        )
-        if not probe.get():
+        if not _anchor_probe(collection).get():
             return {}
     refs = [collection.document(f'{ANCHOR_PREFIX}{scope}') for scope in set(scopes)]
     offsets = {}

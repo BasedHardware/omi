@@ -1,0 +1,32 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "speech-speakers",
+  "id": "sp-ignored-one",
+  "rules": [
+    "sp.ignored"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "id_seed": 7,
+    "firestore": {
+      "users/uid-test-speakers/conversations/visible": {"fields": {"created_at": {"timestampValue": "2026-01-02T01:00:00Z"}, "structured": {"mapValue": {"fields": {"title": {"stringValue": " Sample conversation "}}}}}},
+      "users/uid-test-speakers/speaker_tag_prompts/state": {"fields": {"ignored_voices": {"mapValue": {"fields": {"visible": {"mapValue": {"fields": {"conversation_id": {"stringValue": "visible"}, "speaker_id": {"integerValue": "1"}, "ignored_at": {"timestampValue": "2026-01-02T01:00:00Z"}}}}}}}}}
+    },
+    "redis": {},
+    "providers": [],
+    "faults": []
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/speaker-tag-prompts/ignored-voices",
+    "query": [],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-speakers"
+      ]
+    ]
+  },
+  "normalize": [],
+  "then": null
+}

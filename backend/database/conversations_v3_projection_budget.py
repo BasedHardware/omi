@@ -51,6 +51,7 @@ def partition_rows(
     removals,
     settle,
     replacing_claimants,
+    neighbours=None,
 ):
     if removals and fixed_writes + bool(rows) > max_writes:
         raise Conflict('backfill_partition_budget')
@@ -101,4 +102,10 @@ def partition_rows(
         raise Conflict('request_too_large')
     if replacing_claimants and len(batches) > 1:
         raise Conflict('backfill_partition_budget')
+    if neighbours is not None and neighbours.all:
+        if not neighbours.fit(max_writes - fixed_writes - writes, max_bytes - fixed - size) and not settle:
+            # The ordinary last row or its parts filled the batch. Publish that prefix with pending still set.
+            if not neighbours.fit(max_writes - fixed_writes, max_bytes - fixed):
+                raise Conflict('request_too_large')
+            batches.append([])
     return batches

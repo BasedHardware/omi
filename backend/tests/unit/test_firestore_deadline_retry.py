@@ -31,6 +31,7 @@ from google.cloud.firestore_v1.query import Query
 from google.cloud.firestore_v1.types import document as document_pb
 from google.cloud.firestore_v1.types import firestore as firestore_pb
 
+import database._client  # installs the query stream retry hook
 import database.action_items as action_items_db
 import database.users as users_db
 from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -127,6 +128,20 @@ def test_no_retry_policy_rejects_every_error():
         ValueError('v'),
     ):
         assert FIRESTORE_NO_RETRY._predicate(error) is False
+
+
+def test_explicit_none_preserves_original_stream_error_without_resuming():
+    client, api = _client()
+    api.query_responses = [_document_response(client, 'first', {'n': 1})]
+    api.query_error = DeadlineExceeded('stream deadline')
+
+    stream = _items_query(client).stream(timeout=10, retry=None)
+    assert next(stream).id == 'first'
+    with pytest.raises(DeadlineExceeded) as error:
+        next(stream)
+
+    assert error.value is api.query_error
+    assert len(api.run_query_calls) == 1
 
 
 @pytest.mark.parametrize('docs_before_deadline', [0, 2])

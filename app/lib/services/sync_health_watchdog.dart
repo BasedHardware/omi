@@ -6,6 +6,7 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -51,10 +52,10 @@ class SyncHealthWatchdog {
   /// Total silence across every activity signal before a stall is declared.
   /// Longer than an overnight charge gap (~8–12h); shorter than the reported
   /// multi-day silent losses.
-  static const Duration stallThreshold = Duration(hours: 24);
+  static Duration get stallThreshold => Duration(hours: RetentionKnob.syncStallHours.value);
 
   /// At most one reminder per day while a stall persists.
-  static const Duration alertCooldown = Duration(hours: 24);
+  static Duration get alertCooldown => Duration(hours: RetentionKnob.syncStallAlertCooldownHours.value);
 
   /// No shade notifications at night (22:00–08:00 local). A suppressed alert
   /// does not advance the cooldown stamp, so it fires once quiet hours end.
@@ -113,7 +114,7 @@ class SyncHealthWatchdog {
     })? onTriggerNotification,
   }) {
     final currentTime = now ?? _now();
-    final paired = SharedPreferencesUtil().btDevice;
+    final paired = SharedPreferencesUtil().accountSavedDevice;
 
     // Only pendant capture devices are under contract: their audio must keep
     // flowing while worn. Other device types (watch, glasses) sync on their
@@ -140,7 +141,7 @@ class SyncHealthWatchdog {
     }
 
     bool alertSent = false;
-    if (triggerNotification && SharedPreferencesUtil().syncAlertsEnabled && !_isQuietHours(currentTime)) {
+    if (triggerNotification && SharedPreferencesUtil().syncAlertsEnabled && !isQuietHours(currentTime)) {
       final lastAlertMillis = SharedPreferencesUtil().lastSyncAlertTimestamp;
       final sinceAlert = lastAlertMillis == 0
           ? const Duration(days: 999)
@@ -192,7 +193,8 @@ class SyncHealthWatchdog {
     return evaluation;
   }
 
-  bool _isQuietHours(DateTime at) => at.hour >= quietHoursStart || at.hour < quietHoursEnd;
+  /// Shared by every local reminder this app decides to post itself.
+  static bool isQuietHours(DateTime at) => at.hour >= quietHoursStart || at.hour < quietHoursEnd;
 
   DateTime _now() => _nowOverride?.call() ?? DateTime.now();
 

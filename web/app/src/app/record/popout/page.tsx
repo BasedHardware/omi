@@ -84,6 +84,7 @@ export default function RecordingPopoutPage() {
   const [, setAudioMode] = useState<AudioMode>('mic-only');
   const [selectedMode, setSelectedMode] = useState<AudioMode>('mic-only');
   const [showModeSelector, setShowModeSelector] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
   const [duration, setDuration] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
   const [channel, setChannel] = useState<BroadcastChannel | null>(null);
@@ -101,6 +102,7 @@ export default function RecordingPopoutPage() {
         case 'state-update':
           setState(message.state);
           setAudioMode(message.audioMode);
+          setIsReconnecting(message.isReconnecting ?? false);
           setDuration(message.duration);
           setMicLevel(message.micLevel);
           break;
@@ -211,7 +213,11 @@ export default function RecordingPopoutPage() {
         {/* Waveform + Timer - only show when active */}
         {isActive && (
           <div className="flex items-center gap-2">
-            <Waveform level={micLevel} isActive={isActive} isPaused={isPaused} />
+            {isReconnecting ? (
+              <span className="text-xs text-white/70">Reconnecting</span>
+            ) : (
+              <Waveform level={micLevel} isActive={isActive} isPaused={isPaused} />
+            )}
 
             <span className="text-sm font-mono tabular-nums min-w-[45px] text-white">
               {formatDuration(duration)}

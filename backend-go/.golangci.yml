@@ -83,6 +83,9 @@ linters:
       min-complexity: 20
     interfacebloat:
       max: 6
+    misspell:
+      # listend is the listen edge binary (cmd/listend), not a misspelling of "listened".
+      ignore-rules: [listend]
     revive:
       rules:
         - name: context-as-argument
@@ -166,7 +169,7 @@ linters:
       - path: internal/platform/clock/
         linters: [forbidigo]
       # Test-helper packages set up a test: they read its environment and own its deadline.
-      - path: (^|/)internal/(platform/pgtest|platform/docstore/docstoretest|queue/queuetest)/
+      - path: (^|/)internal/(platform/pgtest|platform/lostreply|platform/docstore/docstoretest|queue/queuetest)/
         linters: [forbidigo, contextcheck]
       # The conformance port keeps the correctness linters and drops the shape and
       # documentation ones: it is replaced by the real family, not grown. See README.md.

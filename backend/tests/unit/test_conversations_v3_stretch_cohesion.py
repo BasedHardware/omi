@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from config.conversations_v3 import stretch_cohesion_enabled
-from utils.conversations.v3 import outline, planner
+from utils.conversations.v3 import outline, planner, section_clip
 
 AT = datetime(2026, 11, 18, tzinfo=timezone.utc)
 
@@ -130,6 +130,10 @@ def test_short_media_and_recognized_background_keep_their_visibility_policy(monk
     existing = {row['id']: row for row in rows}
     replay = planner.preserve_finished_windows(windows, existing, {'r': recorded})
     rebuilt = planner.build('synthetic', replay[-1], {'r': recorded}, existing[replay[-1]['existing_id']])
+    # CONVERSATIONS_V3_SURGICAL_COHESION (default on): a shrunk card is judged on its own words.
+    assert rebuilt['id'] == rows[-1]['id'] and rebuilt['home_hidden_reason'] == 'below_word_minimum'
+    monkeypatch.setenv('CONVERSATIONS_V3_SURGICAL_COHESION', 'off')
+    rebuilt = planner.build('synthetic', replay[-1], {'r': recorded}, existing[replay[-1]['existing_id']])
     assert rebuilt['id'] == rows[-1]['id'] and not rebuilt['home_hidden']
 
     disabled = planner.preserve_finished_windows(planner.windows(groups, entries), existing, {'r': recorded})
@@ -202,4 +206,5 @@ def test_resume_merges_within_the_cap_partition_and_keeps_sections(monkeypatch):
     windows = planner.windows(outline.stretches([raw], AT + timedelta(minutes=10)), [topics], cohesion=True)
     # Topic 3 resumes Topic 2 inside the first cap partition; Topic 4 cannot resume across the cut.
     assert [[line['segment']['id'] for line in w['lines']] for w in windows] == [['0'], ['8', '9'], ['18']]
-    assert windows[1]['sections'] == [{'first_line': 3, 'title': 'Topic 3'}]
+    kept = section_clip.own(windows[1]['sections'], windows[1]['lines'])
+    assert [{key: s[key] for key in ('first_line', 'title')} for s in kept] == [{'first_line': 3, 'title': 'Topic 3'}]

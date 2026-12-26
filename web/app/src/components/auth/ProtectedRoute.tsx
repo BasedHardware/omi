@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { Fragment, useEffect } from 'react';
 import { useRouter } from '@tschk/moonshine-next/navigation';
 import Image from '@tschk/moonshine-next/image';
 import { useAuth } from './AuthProvider';
@@ -46,5 +46,6 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
     return null;
   }
 
-  return <>{children}</>;
+  // A direct account switch starts every screen over, as signing out does
+  return <Fragment key={user.uid}>{children}</Fragment>;
 }

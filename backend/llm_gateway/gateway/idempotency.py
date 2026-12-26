@@ -28,6 +28,7 @@ from utils.executors import (
     gateway_settlement_executor,
     run_blocking,
 )
+from utils.llm.idempotency_request import NOTES_DAILY_USAGE_GATEWAY, NOTES_DAILY_USAGE_HEADER
 
 HEADER = 'idempotency-key'
 ACK_HEADER = 'X-Omi-Idempotency-Key'
@@ -94,9 +95,9 @@ async def _storage(work: Awaitable[T]) -> T:
 
 
 def _claim(
-    operation: Operation, body: dict[str, Any], credentials: CredentialContext, v2: bool
+    operation: Operation, body: dict[str, Any], credentials: CredentialContext, v2: bool, project_daily_usage: bool
 ) -> tuple[Store, StoredResponse | None]:
-    store = NotesOperationStore(operation) if v2 else Store(operation)
+    store = NotesOperationStore(operation, project_daily_usage=project_daily_usage) if v2 else Store(operation)
     return store, store.claim_or_replay(Operation.canonical_request(body, credentials))
 
 
@@ -113,11 +114,14 @@ def reject_ordinary_post() -> JSONResponse:
 
 
 def _replay(key: str, response: StoredResponse) -> Response:
+    headers = {ACK_HEADER: key, 'Cache-Control': 'no-store'}
+    if response.gateway_daily_usage:
+        headers[NOTES_DAILY_USAGE_HEADER] = NOTES_DAILY_USAGE_GATEWAY
     return Response(
         response.body,
         status_code=response.status,
         media_type='application/json',
-        headers={ACK_HEADER: key, 'Cache-Control': 'no-store'},
+        headers=headers,
     )
 
 
@@ -156,8 +160,11 @@ async def complete(
             body = await _request_body(request)
             if v2 and body.get('model') != 'omi:auto:conv-structure':
                 raise IdempotencyError(400, 'idempotency_managed_notes_required')
+            project_daily_usage = v2 and request.headers.get(NOTES_DAILY_USAGE_HEADER) == NOTES_DAILY_USAGE_GATEWAY
             store, replay = await _storage(
-                run_blocking(gateway_idempotency_executor, _claim, operation, body, credentials, v2)
+                run_blocking(
+                    gateway_idempotency_executor, _claim, operation, body, credentials, v2, project_daily_usage
+                )
             )
             if replay is not None:
                 OUTCOMES.labels('post', 'replay').inc()
@@ -204,6 +211,8 @@ async def complete(
                 if v2:
                     V2_POST_OUTCOMES.labels(environment, 'committed').inc()
                 response.headers[ACK_HEADER] = key
+                if isinstance(store, NotesOperationStore) and store.gateway_daily_usage:
+                    response.headers[NOTES_DAILY_USAGE_HEADER] = NOTES_DAILY_USAGE_GATEWAY
             response.headers['Cache-Control'] = 'no-store'
             return response
         finally:

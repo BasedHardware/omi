@@ -44,11 +44,18 @@
         #gpio-cells = <2>;
         rising-edge;
         falling-edge;
+        high-level;
+        low-level;
     };
 
     sdcard_en_pin: sdcard-en {
         compatible = "omi,sim-gpio-pin";
         gpios = <&gpio1 10 GPIO_ACTIVE_HIGH>;
+    };
+
+    vin_detect_pin: vin_detect_pin {
+        compatible = "omi,sim-gpio-pin";
+        gpios = <&gpio1 6 GPIO_ACTIVE_HIGH>;
     };
 
     aliases {

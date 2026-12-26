@@ -10,3 +10,10 @@ abstract final class MobileBatchUploadHoldGate {
     await AnalyticsManager().reloadFeatureFlags();
   }
 }
+
+/// Battery owns the early release ramp. Missing answers retain normal hold caps.
+abstract final class MobileBatchSilenceReleaseGate {
+  static const enabledFlag = 'mobile-batch-silence-release';
+
+  static bool? enabled() => AnalyticsManager().resolvedCachedBoolean(enabledFlag);
+}

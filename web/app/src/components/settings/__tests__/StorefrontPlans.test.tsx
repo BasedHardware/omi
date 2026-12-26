@@ -304,11 +304,17 @@ describe('BudgetUpsellBanner', () => {
       'https://checkout.stripe.test/pro',
       '_blank',
     );
+    fireEvent.change(screen.getByRole('textbox', { name: /Promotion code/ }), {
+      target: { value: 'ANNUAL-GIFT' },
+    });
     // The yearly chip offers the annual Omi Pro price too.
     fireEvent.click(screen.getByRole('radio', { name: 'Yearly · 3 months free' }));
     fireEvent.click(within(card).getByRole('button', { name: 'Get Unlimited' }));
     await waitFor(() =>
-      expect(api.createCheckoutSession).toHaveBeenCalledWith('price_omi_pro_year'),
+      expect(api.createCheckoutSession).toHaveBeenCalledWith(
+        'price_omi_pro_year',
+        'ANNUAL-GIFT',
+      ),
     );
   });
 });

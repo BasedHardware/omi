@@ -164,6 +164,24 @@ def stage(build, out, ver, include_network, context, sim_report):
     (out / 'qa-provenance.json').write_text(json.dumps(provenance, indent=2) + '\n')
 
 
+def release_source(repo, sha):
+    """Git object IDs of everything in the repository that decides the released bytes."""
+    folder = json.loads(gh('api', f'repos/{repo}/contents/omi?ref={sha}'))
+    workflow = json.loads(gh('api', f'repos/{repo}/contents/{WORKFLOW}?ref={sha}'))
+    return [item['sha'] for item in folder if item['name'] == 'firmware' and item['type'] == 'dir'], workflow['sha']
+
+
+def validate_source(repo, tested, published):
+    """main may move past the tested commit, but its firmware tree and release workflow may not."""
+    if tested == published:
+        return
+    compared = json.loads(gh('api', f'repos/{repo}/compare/{tested}...{published}?per_page=1'))
+    require(compared['status'] == 'ahead', 'QA source SHA must be on the published ref')
+    source = release_source(repo, tested)
+    require(len(source[0]) == 1, 'QA firmware tree not found')
+    require(source == release_source(repo, published), 'Firmware changed since the QA source SHA; build and bench again')
+
+
 def validate_run(run, workflow_id, repo, sha, run_id, run_attempt):
     require(str(run['id']) == run_id, 'QA run ID mismatch')
     require(str(run['run_attempt']) == run_attempt, 'QA run attempt mismatch')
@@ -171,7 +189,7 @@ def validate_run(run, workflow_id, repo, sha, run_id, run_attempt):
     require(run['workflow_id'] == workflow_id and run['path'] == WORKFLOW, 'QA run must use this workflow')
     require(run['event'] == 'workflow_dispatch', 'QA run must be manually dispatched')
     require(run['status'] == 'completed' and run['conclusion'] == 'success', 'QA run must finish successfully')
-    require(run['head_sha'] == sha, 'QA source SHA must equal the published ref SHA')
+    validate_source(repo, run['head_sha'], sha)
 
 
 def validate_assets(out, run, ver, include_network, tested_signed_sha256):

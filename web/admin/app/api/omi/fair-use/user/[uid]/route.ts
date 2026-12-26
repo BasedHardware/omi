@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import { getDb } from "@/lib/firebase/admin";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
+import { auditUserDataRead } from "@/lib/audit-user-read";
+import { usageType, withoutClassifierText } from "@/lib/deleted-content";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +18,19 @@ export async function GET(
   if (!isSafeDocumentId(uid)) {
     return authResult.json({ error: "Invalid uid" }, { status: 400 });
   }
+
+  const auditFailure = await auditUserDataRead(request, authResult, {
+    route: "GET /api/omi/fair-use/user/[uid]",
+    targetUid: uid,
+    fieldsAccessed: [
+      "fair_use_state",
+      "fair_use_events",
+      "email",
+      "name",
+      "subscription.plan",
+    ],
+  });
+  if (auditFailure) return auditFailure;
 
   try {
     const db = getDb();
@@ -39,7 +54,7 @@ export async function GET(
       .get();
 
     const events = eventsSnapshot.docs.map((doc) => {
-      const data = doc.data();
+      const data = withoutClassifierText(doc.data());
       return {
         ...data,
         id: doc.id,
@@ -68,7 +83,8 @@ export async function GET(
             .toDate()
             .toISOString();
         } else {
-          serializedState[key] = value;
+          serializedState[key] =
+            key === "last_classifier_type" ? usageType(value) : value;
         }
       }
     }

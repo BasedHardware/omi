@@ -13,7 +13,9 @@ CHART = BACKEND / 'charts/batch-pipeline-worker'
 DEPLOY = BACKEND / 'deploy/record-seal-sweeper'
 
 
-def render(*args, namespace='prod-omi-backend'):
+def render(*args, namespace='prod-omi-backend', stage='prod'):
+    # One values file per stage, as the deploy workflow renders it; layering another
+    # stage over prod keeps prod-only settings such as firestoreDatabaseId.
     result = subprocess.run(
         [
             'helm',
@@ -23,7 +25,7 @@ def render(*args, namespace='prod-omi-backend'):
             '-n',
             namespace,
             '-f',
-            str(CHART / 'prod_omi_batch-pipeline-worker_values.yaml'),
+            str(CHART / f'{stage}_omi_batch-pipeline-worker_values.yaml'),
             '--set-string',
             'image.digest=sha256:' + 'a' * 64,
             *args,

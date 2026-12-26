@@ -7,17 +7,18 @@ import jwt
 from fastapi import HTTPException
 
 from database.conversations import get_conversation
+from utils.conversations.media_disclosure import audio_allowed
 from utils.apps import is_user_app_enabled, get_available_app_by_id
 from utils.other.endpoints import enforce_account_deletion_http_access
-from utils.plugin_transport import plugin_transport
+from utils.plugin_transport import BACKUP_AUDIO, plugin_transport
 from utils.sync.playback import get_audio_signed_urls
 
 
 def backup_audio_manifest(app_id: str, conversation_id: str, authorization: str, *, include_audio: bool = True) -> dict:
     try:
         transport = plugin_transport(app_id)
-        if transport is None:
-            raise ValueError('Unregistered plugin')
+        if transport is None or BACKUP_AUDIO not in transport.capabilities:
+            raise ValueError('Plugin is not authorized for audio')
         scheme, _, token = authorization.partition(' ')
         if scheme.lower() != 'bearer':
             raise ValueError('Missing bearer token')
@@ -35,7 +36,8 @@ def backup_audio_manifest(app_id: str, conversation_id: str, authorization: str,
         not conversation
         or conversation.get('discarded')
         or conversation.get('is_locked')
-        or conversation.get('deleted')
+        or conversation.get('recording')
+        or not audio_allowed(uid, conversation_id, conversation)
     ):
         raise HTTPException(status_code=404, detail='This conversation is not available for backup')
     if not include_audio:

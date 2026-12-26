@@ -2,7 +2,8 @@
   "name": "sync_second_file_five_minutes_later_unlisted",
   "description": "Same timeline as sync_second_file_five_minutes_later for an owner off CONVERSATIONS_V3_SETTLE_OLDER_OWNERS: nothing is held, F1 is published on arrival, and F2, landing on F1's recording 5 min 4 s later, becomes a conversation of its own, as on main.",
   "env": {
-    "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": ""
+    "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": "",
+    "CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT": "off"
   },
   "origins": [
     {

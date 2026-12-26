@@ -23,6 +23,7 @@ from testing.replay_harness.guard import (
 UID = 'synthetic-consenting-owner-28'
 CID = 'synthetic-conversation'
 SALT = b'a-per-corpus-synthetic-salt'
+FIRESTORE_ROOT = 'https://firestore.googleapis.com/v1/projects/based-hardware/databases/omi-uc1/documents'
 
 
 def digest(value):
@@ -161,7 +162,7 @@ def test_transport_refuses_storage_writes_before_network(method):
 def test_transport_refuses_firestore_mutations_before_network(operation):
     session = Session()
     with pytest.raises(capture.ReadOnlyViolation):
-        capture.ReadOnlyTransport(session).request('POST', capture.FIRESTORE_ROOT + ':' + operation, json={})
+        capture.ReadOnlyTransport(session).request('POST', FIRESTORE_ROOT + ':' + operation, json={})
     assert not session.calls
 
 
@@ -573,12 +574,12 @@ def test_cli_owner_success_and_failure_never_log_uid(tmp_path, monkeypatch, caps
 @pytest.mark.parametrize(
     ('method', 'url', 'allowed'),
     [
-        ('POST', capture.FIRESTORE_ROOT + ':runQuery', True),
-        ('POST', capture.FIRESTORE_ROOT + ':batchGet', True),
+        ('POST', FIRESTORE_ROOT + ':runQuery', True),
+        ('POST', FIRESTORE_ROOT + ':batchGet', True),
         ('GET', capture.STORAGE_ROOT + '/b/bucket/o', True),
-        ('GET', capture.FIRESTORE_ROOT + '/collection/doc', False),
-        ('POST', capture.FIRESTORE_ROOT + ':commit', False),
-        ('POST', capture.FIRESTORE_ROOT + ':batchWrite', False),
+        ('GET', FIRESTORE_ROOT + '/collection/doc', False),
+        ('POST', FIRESTORE_ROOT + ':commit', False),
+        ('POST', FIRESTORE_ROOT + ':batchWrite', False),
         ('POST', capture.STORAGE_ROOT + '/b/bucket/o', False),
         ('PUT', capture.STORAGE_ROOT + '/b/bucket/o/name', False),
         ('PATCH', capture.STORAGE_ROOT + '/b/bucket/o/name', False),

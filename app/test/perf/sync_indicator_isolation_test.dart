@@ -30,9 +30,14 @@ import 'package:omi/ui/components/omi_live_indicators.dart';
 class _Device extends ChangeNotifier implements DeviceProvider {
   final device = BtDevice(id: 'omi-perf', name: 'Omi', type: DeviceType.omi, rssi: -40);
   @override
+  bool get supportsInteractiveTutorial => true;
+
+  @override
   BtDevice? get connectedDevice => device;
   @override
   BtDevice? get pairedDevice => null; // No BLE feature discovery in a hermetic test.
+  @override
+  BtDevice? get accountPairedDevice => null;
   @override
   bool get isConnected => true;
   @override
@@ -60,6 +65,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   String get latestStableFirmwareVersion => '';
   @override
+  bool get offersStableFirmwareRollback => false;
+  @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -85,6 +92,8 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   String? get liveCaptureSource => streaming ? 'omi' : null;
   @override
   bool get isPaused => paused;
+  @override
+  bool get pausePending => false;
   @override
   bool get havingRecordingDevice => streaming;
   @override

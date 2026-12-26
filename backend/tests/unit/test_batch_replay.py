@@ -73,6 +73,7 @@ def test_capture_constructs_allowlist_and_hashes_related_identities():
 
 def test_rpc_masks_never_request_arrays_with_nested_text_or_paths():
     client = ReadOnlyFirestore.__new__(ReadOnlyFirestore)
+    client.root = 'https://firestore.googleapis.com/v1/projects/based-hardware/databases/omi-uc1/documents'
     calls = []
     client.post = lambda operation, body: calls.append((operation, body)) or []
     client.latest(RESULT_FIELDS, 2000)

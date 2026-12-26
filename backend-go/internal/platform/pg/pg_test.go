@@ -117,3 +117,32 @@ func TestCleanupOutlivesACancelledParentButIsBounded(t *testing.T) {
 		t.Fatalf("cleanup context must carry its own deadline, got %v (set=%v)", deadline, ok)
 	}
 }
+
+func TestApplyMigrationLocalTimeouts(t *testing.T) {
+	t.Parallel()
+	pool := onePool(t)
+	ctx := t.Context()
+	const settings = "SELECT current_setting('lock_timeout'), current_setting('statement_timeout')"
+	var before, after [2]string
+	if err := pool.QueryRow(ctx, settings).Scan(&before[0], &before[1]); err != nil {
+		t.Fatal(err)
+	}
+	err := pg.InTx(ctx, pool, func(tx pgx.Tx) error {
+		return pg.ApplyMigration(ctx, tx, `CREATE TEMP TABLE observed AS
+			SELECT current_setting('lock_timeout')::interval AS lock_wait,
+			       current_setting('statement_timeout')::interval AS statement_wait`)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bounded bool
+	if err := pool.QueryRow(ctx, "SELECT lock_wait = interval '5 seconds' AND statement_wait = interval '120 seconds' FROM observed").Scan(&bounded); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, settings).Scan(&after[0], &after[1]); err != nil {
+		t.Fatal(err)
+	}
+	if !bounded || after != before {
+		t.Fatalf("bounded=%v, settings before=%v after=%v", bounded, before, after)
+	}
+}

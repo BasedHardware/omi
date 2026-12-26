@@ -4,6 +4,8 @@ from collections.abc import Sequence
 import inspect
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 import tracemalloc
 import zlib
 
@@ -11,6 +13,8 @@ import httpx
 import fakeredis
 import pytest
 import yaml
+from google.auth.credentials import AnonymousCredentials
+from google.cloud.firestore import Client
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -18,6 +22,7 @@ from pydantic import ValidationError
 import database.conversations as conversations_db
 from models.conversation import SharedConversationChatRequest
 from routers import public_shared_conversation_chat as shared_chat_router
+import utils.conversations.shared_chat as shared_chat_module
 from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.config_loader import load_gateway_config
 from llm_gateway.gateway.credentials import build_omi_managed_credential_context
@@ -149,10 +154,42 @@ def test_shared_resolver_accepts_only_shared_or_public_visibility(visibility: st
         'conversation-1',
         owner_lookup=lambda _conversation_id: 'owner-1',
         conversation_lookup=lambda _uid, _conversation_id: conversation,
+        tombstone_lookup=lambda _uid, _conversation_id: False,
     )
 
     assert resolved.uid == 'owner-1'
     assert resolved.conversation is conversation
+
+
+def test_shared_resolver_refuses_a_deleted_conversation_that_is_still_shared():
+    checked = []
+
+    def lookup_tombstone(uid: str, conversation_id: str) -> bool:
+        checked.append((uid, conversation_id))
+        return True
+
+    with pytest.raises(SharedConversationUnavailable):
+        resolve_shared_public_conversation(
+            'conversation-1',
+            owner_lookup=lambda _conversation_id: 'owner-1',
+            conversation_lookup=lambda _uid, _conversation_id: {'visibility': 'shared', 'is_locked': False},
+            tombstone_lookup=lookup_tombstone,
+        )
+
+    assert checked == [('owner-1', 'conversation-1')]
+
+
+def test_shared_resolver_propagates_a_tombstone_read_failure():
+    def lookup_tombstone(_uid: str, _conversation_id: str) -> bool:
+        raise RuntimeError('firestore unavailable')
+
+    with pytest.raises(RuntimeError, match='firestore unavailable'):
+        resolve_shared_public_conversation(
+            'conversation-1',
+            owner_lookup=lambda _conversation_id: 'owner-1',
+            conversation_lookup=lambda _uid, _conversation_id: {'visibility': 'shared', 'is_locked': False},
+            tombstone_lookup=lookup_tombstone,
+        )
 
 
 def test_shared_resolver_default_never_uses_the_normal_unbounded_conversation_read(monkeypatch):
@@ -173,6 +210,7 @@ def test_shared_resolver_default_never_uses_the_normal_unbounded_conversation_re
         lambda _uid, _conversation_id: conversation,
         raising=False,
     )
+    monkeypatch.setattr('utils.conversations.shared_chat.conversation_tombstones.is_deleted', lambda _uid, _id: False)
 
     resolved = resolve_shared_public_conversation('conversation-1')
 
@@ -298,36 +336,46 @@ def test_public_transcript_decoder_bounds_then_decrypts_enhanced_storage(monkeyp
     assert segments == [{'text': 'bounded encrypted text', 'is_user': False}]
 
 
-class _PublicConversationSnapshot:
-    exists = True
+def _public_chat_store(data, marker=None):
+    client = Mock(wraps=Client(project='demo-public-chat', credentials=AnonymousCredentials()))
 
-    def __init__(self, data: dict[str, object]) -> None:
-        self._data = data
+    def get_batch(refs, *, field_paths):
+        conversation_ref, marker_ref = refs
+        assert marker_ref.path == 'account_deletions/owner-1'
+        assert conversation_ref.path == 'users/owner-1/conversations/conversation-1'
+        return [
+            SimpleNamespace(reference=marker_ref, exists=marker is not None, to_dict=lambda: marker),
+            SimpleNamespace(reference=conversation_ref, exists=True, to_dict=lambda: data),
+        ]
 
-    def to_dict(self):
-        return self._data
-
-
-class _PublicConversationFirestore:
-    def __init__(self, data: dict[str, object]) -> None:
-        self.snapshot = _PublicConversationSnapshot(data)
-        self.path: list[str] = []
-        self.field_paths: list[str] | None = None
-
-    def collection(self, name: str):
-        self.path.append(name)
-        return self
-
-    def document(self, name: str):
-        self.path.append(name)
-        return self
-
-    def get(self, *, field_paths: list[str]):
-        self.field_paths = field_paths
-        return self.snapshot
+    client.get_all.side_effect = get_batch
+    return client
 
 
-def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_safe_segments():
+@pytest.mark.parametrize('marker', [{}, {'wipe_status': 'pending_deletion'}, {'wipe_status': 'unknown'}])
+def test_public_chat_deletion_fence_precedes_transcript_decode(marker, monkeypatch):
+    store = _public_chat_store({'visibility': 'shared'}, marker=marker)
+    decode = Mock()
+    monkeypatch.setattr(conversations_db, '_decode_public_transcript_segments_bounded', decode)
+    assert (
+        conversations_db.get_public_shared_conversation_bounded('owner-1', 'conversation-1', firestore_client=store)
+        is None
+    )
+    store.get_all.assert_called_once()
+    decode.assert_not_called()
+
+
+def test_public_chat_missing_batch_result_fails_closed():
+    store = _public_chat_store({'visibility': 'shared'})
+    store.get_all.side_effect = lambda refs, **kwargs: [
+        SimpleNamespace(reference=refs[0], exists=True, to_dict=lambda: {'visibility': 'shared'})
+    ]
+    with pytest.raises(KeyError):
+        conversations_db.get_public_shared_conversation_bounded('owner-1', 'conversation-1', firestore_client=store)
+
+
+@pytest.mark.parametrize('marker', [None, {'wipe_status': 'cancelled'}, {'wipe_status': 'billing_failed'}])
+def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_safe_segments(marker):
     raw_segments = zlib.compress(
         json.dumps(
             [
@@ -340,14 +388,15 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
             ]
         ).encode('utf-8')
     )
-    firestore = _PublicConversationFirestore(
+    firestore = _public_chat_store(
         {
             'visibility': 'shared',
             'is_locked': False,
             'transcript_segments_compressed': True,
             'transcript_segments': raw_segments,
             'structured': {'overview': 'must not be loaded by the field mask'},
-        }
+        },
+        marker=marker,
     )
 
     conversation = conversations_db.get_public_shared_conversation_bounded(
@@ -356,14 +405,27 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
         firestore_client=firestore,
     )
 
-    assert firestore.path == ['users', 'owner-1', 'conversations', 'conversation-1']
-    assert firestore.field_paths == [
+    firestore.get_all.assert_called_once()
+    assert firestore.get_all.call_args.kwargs['field_paths'] == [
         'visibility',
+        'recording',
         'deleted',
         'is_locked',
+        'pre_pairing_quarantined',
+        'home_hidden_reason',
+        'capture_time_trust',
+        'v3_derived',
+        'manual_end',
+        'client_device_id',
+        'device_key',
+        'capture_device_key',
+        'started_at',
+        'finished_at',
+        'v3_recording_ids',
         'transcript_segments_compressed',
         'transcript_segments',
         'has_transcript_corrections',
+        'wipe_status',
     ]
     assert conversation == {
         'visibility': 'shared',
@@ -853,6 +915,45 @@ def test_route_maps_indistinguishable_visibility_and_backend_faults(monkeypatch,
     assert response.headers['Cache-Control'] == 'no-store'
     if expected_status == 404:
         assert response.json() == {'detail': 'Shared conversation not found'}
+
+
+@pytest.mark.parametrize(
+    ('tombstone', 'expected_status'),
+    [(True, 404), (RuntimeError('firestore unavailable'), 503)],
+)
+def test_route_refuses_a_tombstoned_conversation_through_the_real_resolver(monkeypatch, tombstone, expected_status):
+    gateway_calls = []
+
+    def is_deleted(_uid: str, _conversation_id: str) -> bool:
+        if isinstance(tombstone, Exception):
+            raise tombstone
+        return tombstone
+
+    async def invoke(messages):
+        gateway_calls.append(messages)
+        return 'An answer that must not be sent.'
+
+    monkeypatch.setenv('PUBLIC_SHARED_CONVERSATION_CHAT_MODE', 'gateway')
+    monkeypatch.setattr(shared_chat_router, 'check_public_shared_chat_rate_limits', lambda _subject: None)
+    monkeypatch.setattr(shared_chat_module.redis_db, 'get_conversation_uid', lambda _conversation_id: 'owner-1')
+    monkeypatch.setattr(
+        shared_chat_module.conversations_db,
+        'get_public_shared_conversation_bounded',
+        lambda _uid, _conversation_id: {'visibility': 'shared', 'is_locked': False, 'transcript_segments': []},
+    )
+    monkeypatch.setattr(shared_chat_module.conversation_tombstones, 'is_deleted', is_deleted)
+    monkeypatch.setattr(shared_chat_router, 'invoke_public_shared_conversation_chat_gateway', invoke)
+    app = FastAPI()
+    app.include_router(shared_chat_router.router)
+    app.dependency_overrides[shared_chat_router.require_trusted_frontend_subject] = lambda: 'a' * 64
+
+    response = TestClient(app).post('/v1/conversations/shared/chat', json=_valid_request())
+
+    assert response.status_code == expected_status
+    assert response.headers['Cache-Control'] == 'no-store'
+    if expected_status == 404:
+        assert response.json() == {'detail': 'Shared conversation not found'}
+    assert gateway_calls == []
 
 
 def test_route_builds_context_server_side_and_sends_no_tools_or_persistence(monkeypatch):

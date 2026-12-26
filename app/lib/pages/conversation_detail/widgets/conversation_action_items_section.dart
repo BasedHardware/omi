@@ -156,7 +156,7 @@ class ConversationActionItemTaskSession {
           await prefs.remove(evicted);
         }
       }
-      await prefs.setStringList(_storageIndexKey, updated.sublist(0, _storedConversationLimit));
+      await prefs.setStringList(_storageIndexKey, updated.take(_storedConversationLimit).toList());
     } catch (_) {}
   }
 
@@ -580,7 +580,7 @@ class _ActionItemRow extends StatelessWidget {
       spans.add(TextSpan(
         text: text.substring(match.start, match.end),
         style: style.copyWith(
-          backgroundColor: matchBase + i == currentMatchInRow ? OmiColors.warning : OmiColors.textTertiary,
+          backgroundColor: matchBase + i == currentMatchInRow ? OmiColors.highlight : OmiColors.surface3,
           color: OmiColors.textPrimary,
         ),
       ));

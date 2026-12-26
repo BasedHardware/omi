@@ -15,8 +15,7 @@ recordings. This module gives the default stack production's dispatch through
 the task queue it already runs for conversation finalization
 (``dev_harness.local_finalize``): both lanes are queued and delivered to the
 backend's own ``/v2/sync-jobs/run``, where production sends backfill to a separate
-service. The worker route keeps its token check, and the local queue lets this
-stack's worker run backfill deliveries (``local_task_queue._accept_backfill_deliveries``).
+service. The worker route keeps its token check.
 
 Only the dispatch wiring is production's. The default stack's other sync
 settings stay at their code defaults; the prod-parity profile takes all of them.

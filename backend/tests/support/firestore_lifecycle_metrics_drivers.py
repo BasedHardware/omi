@@ -15,6 +15,7 @@ def entries():
         DriverEntry(prefix + 'enrichment', neutrals={'now': now}),
         DriverEntry(prefix + 'blocked_byok', neutrals={'now': now}),
         DriverEntry(prefix + 'enrichment_summary_repair'),
+        DriverEntry(prefix + 'in_progress_capture_stock', neutrals={'now': now}),
         DriverEntry(
             'utils.lifecycle_pair_census.sample',
             neutrals={'now': now},
@@ -52,10 +53,27 @@ def entries():
                     'enrichment',
                     'blocked_byok',
                     'enrichment_summary_repair',
+                    'in_progress_capture_stock',
                 )
             ),
             reason='pure filter builder; terminal observations execute inside the named sampler drivers',
             expect_observed=False,
             body_digest='51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
+        ),
+        CoveredByEntry(
+            prefix + '_count',
+            covered_by=tuple(
+                prefix + name
+                for name in (
+                    'record_pending',
+                    'vendor_held',
+                    'provider_stage',
+                    'enrichment',
+                    'enrichment_summary_repair',
+                )
+            ),
+            reason='single-attempt aggregation wrapper; queries are built and observed inside the named samplers',
+            expect_observed=False,
+            body_digest='842149666a8cdcdf6ae04e8f3df54df19c94f7669a48f3662e5882c17ca13700',
         ),
     )

@@ -11,6 +11,22 @@ from . import batch
 from .run import _auth_headers, _fresh_pcm_filename, _seed_capture_conversation
 
 
+def _name_inside_one_hour(name, seconds=60):
+    """Return the recording name and start time, moved so the recording stays in one clock hour.
+
+    Capture packs and receipt queries are per clock hour, and this case is one
+    60-second recording read back with one hour key. A start in the last minute
+    of an hour split the first pack: on 2026-12-10 a start at 21:59:57Z produced
+    receipts of 48000, 240000, 240000 and 192000 samples instead of three of
+    240000. Such a run starts a minute earlier; an older start is always valid.
+    """
+    stem, stamp = name.rsplit('_', 1)
+    timestamp = int(stamp.split('.')[0])
+    if timestamp % 3600 > 3600 - seconds:
+        timestamp -= seconds
+    return f'{stem}_{timestamp}.bin', timestamp
+
+
 def run(stack):
     uid = stack.scenario_uid('shared-receipt')
     stack.seed_user(uid)
@@ -23,8 +39,7 @@ def run(stack):
     stack.set_words(uid, 'words', 0)
     cid, root = uuid.uuid4().hex, str(uuid.uuid4())
     _seed_capture_conversation(stack, uid, cid)
-    name = _fresh_pcm_filename()
-    timestamp = int(name.split('_')[-1].split('.')[0])
+    name, timestamp = _name_inside_one_hour(_fresh_pcm_filename())
     original = batch._framed(batch._speech_pcm(1) * 15)
     file = stack.state_dir / 'shared-receipt-fixture.bin'
     file.write_bytes(original)

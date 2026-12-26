@@ -48,6 +48,8 @@ INVALID_REQUEST_REJECTION_CODES = frozenset(
         'proactivity_streaming',
         'request_body_json',
         'request_body_object',
+        # Gateway-owned paid-attempt guard (conversation_cap.py), never a provider rejection.
+        'conversation_cap',
     }
 ) | {f'proactivity_admission.{reason}' for reason in PROACTIVITY_ADMISSION_REASONS}
 

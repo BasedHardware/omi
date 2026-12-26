@@ -73,7 +73,10 @@ func (s *Service) Admit(ctx context.Context, owner string, unit Unit) (queue.Job
 func (s *Service) Work(ctx context.Context, r *queue.Run) queue.Outcome {
 	defer r.Observe(StepSpeech)()
 	job := r.Job()
-	if _, ok := Stored(job.Checkpoint); ok {
+	if receipt, ok := Stored(job.Checkpoint); ok {
+		if receipt.Operation != queue.OperationID(job.Key, StepSpeech) {
+			return queue.Fail(CauseInputUnreadable)
+		}
 		s.Observer.Transcribed(true)
 		return queue.Done()
 	}
@@ -136,7 +139,10 @@ func (s *Service) Exhausted(ctx context.Context, r *queue.Reconcile) queue.Resol
 // Queue handlers that use the standard retry policy call Exhausted.
 func (s *Service) Reconcile(ctx context.Context, r *queue.Reconcile, onError func(error) queue.Resolution) queue.Resolution {
 	job := r.Job()
-	if _, ok := Stored(job.Checkpoint); ok {
+	if receipt, ok := Stored(job.Checkpoint); ok {
+		if receipt.Operation != queue.OperationID(job.Key, StepSpeech) {
+			return queue.Park()
+		}
 		s.Observer.Transcribed(true)
 		return queue.Resolved()
 	}

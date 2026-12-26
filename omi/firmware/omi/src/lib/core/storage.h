@@ -14,11 +14,6 @@
 int storage_init();
 
 /**
- * @brief Stops the current storage transfer
- */
-void storage_stop_transfer();
-
-/**
  * @brief Returns true when storage sync transfer is active.
  */
 bool storage_transfer_active(void);

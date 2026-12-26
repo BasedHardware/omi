@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import unittest
@@ -75,9 +76,12 @@ class Cluster:
         self.sibling_reads = 0
         self.primary_reads = 0
         self.primary_admission = {}
+        self.canaries = []
 
     def call(self, *args):
         self.commands.append(args)
+        if args == depth.PB_LIST:
+            return {"items": copy.deepcopy(self.canaries)}
         if args[:3] == ("get", "deployment", depth.TARGET):
             self.primary_reads += 1
             result = copy.deepcopy(self.primary)
@@ -129,6 +133,19 @@ def depth_binding(obj):
 
 
 class WorkerDepthOnlyTest(unittest.TestCase):
+    def test_active_phrase_boost_canary_refuses_before_any_dry_run(self):
+        # SCA-9157: Helm copies the primary's live depth onto <target>-pb; this writer never moves it.
+        cluster = Cluster()
+        canary = workload("Deployment", f"{depth.TARGET}-pb")
+        canary["spec"]["replicas"] = 1
+        cluster.canaries = [canary]
+        with self.assertRaisesRegex(ValueError, "active phrase-boost canary"):
+            cluster.execute(operation="apply")
+        self.assertEqual((cluster.previews, cluster.writes), ([], []))
+        canary["spec"]["replicas"] = 0
+        cluster.execute()  # a canary scaled to 0 never blocks
+        self.assertEqual(len(cluster.previews), 2)
+
     def test_plan_sends_two_server_dry_runs_and_never_writes(self):
         cluster = Cluster()
         cluster.execute()
@@ -326,7 +343,11 @@ class WorkflowValidationTest(unittest.TestCase):
             workflow["concurrency"]["group"],
         )
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "false")
-        first = workflow["jobs"]["deploy"]["steps"][0]
+        first = next(
+            step for step in workflow["jobs"]["deploy"]["steps"] if step.get("name") == "Validate Environment Input"
+        )
+        self.assertIn("validate_deploy_inputs.sh", first["run"])
+        script = "bash " + shlex.quote(str(TOOLS / "validate_deploy_inputs.sh"))
         fields = {
             "DEPTH_OPERATION": "plan",
             "TARGET_DEPTH": "4",
@@ -341,9 +362,11 @@ class WorkflowValidationTest(unittest.TestCase):
         }
 
         def invoke(environment="prod", **changes):
-            script = first["run"].replace("${{ github.event.inputs.environment }}", environment)
-            script = script.replace("${{ inputs.environment }}", environment)
-            return subprocess.run(["bash", "-e", "-c", script], env={**fields, **changes}, capture_output=True)
+            return subprocess.run(
+                ["bash", "-e", "-c", script],
+                env={**fields, "DEPLOY_ENVIRONMENT": environment, **changes},
+                capture_output=True,
+            )
 
         self.assertEqual(invoke().returncode, 0)
         self.assertEqual(invoke(DEPTH_OPERATION="apply").returncode, 0)

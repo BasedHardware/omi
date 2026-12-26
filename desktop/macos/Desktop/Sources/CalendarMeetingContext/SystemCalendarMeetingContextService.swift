@@ -92,6 +92,18 @@ struct DesktopMeetingPayload: Equatable, Sendable {
   }
 }
 
+/// An in-progress calendar event with a supported conferencing link. Local detector evidence only:
+/// it is never uploaded and never leaves the process.
+struct ActiveCalendarMeeting: Equatable, Sendable {
+  let calendarEventID: String
+  let title: String
+  let startTime: Date
+  let endTime: Date
+  /// `SystemCalendarMeetingContextService.conferencingIdentity` platform label ("Google Meet", "Zoom", ...).
+  let platform: String
+  let meetingLink: URL
+}
+
 protocol SystemCalendarEventProviding: Sendable {
   func authorizationState() async -> SystemCalendarAuthorizationState
   func requestAccess() async -> Bool
@@ -235,6 +247,8 @@ actor SystemCalendarMeetingContextService {
   static let searchTolerance: TimeInterval = 30 * 60
   static let maximumEventsPerSync = 20
   static let maximumTriggerEvents = 32
+  private static let activeEventCacheInterval: TimeInterval = 15
+  private static let activeEventLookahead: TimeInterval = 15
 
   private let provider: any SystemCalendarEventProviding
   private let uploader: any DesktopMeetingUploading
@@ -277,24 +291,44 @@ actor SystemCalendarMeetingContextService {
   /// Local continuity evidence only: never prompts or uploads. Short caching keeps the
   /// one-second audio probe from repeatedly querying EventKit; end times are checked every call.
   func activeEventIDs(now: Date = Date(), covering previousCaptureEnd: Date? = nil) async -> Set<String> {
+    Set(
+      await inProgressEvents(now: now).filter { event in
+        previousCaptureEnd.map { end in event.startTime <= end && event.endTime > end } ?? true
+      }.map(\.calendarEventID))
+  }
+
+  /// In-progress events that carry a supported conferencing link. Same local, never-prompting,
+  /// never-uploading read as `activeEventIDs`, sharing its short cache.
+  func activeMeetings(now: Date = Date()) async -> [ActiveCalendarMeeting] {
+    await inProgressEvents(now: now).compactMap { event in
+      guard let conference = Self.conferencingIdentity(in: event.urlCandidates) else { return nil }
+      return ActiveCalendarMeeting(
+        calendarEventID: event.calendarEventID, title: event.title, startTime: event.startTime,
+        endTime: event.endTime, platform: conference.platform, meetingLink: conference.url)
+    }
+  }
+
+  private func inProgressEvents(now: Date) async -> [SystemCalendarEventSnapshot] {
     guard await provider.authorizationState() == .allowed else {
       activeEventsCache = nil
       return []
     }
     let events: [SystemCalendarEventSnapshot]
-    if let cache = activeEventsCache, now >= cache.at, now.timeIntervalSince(cache.at) < 15 {
+    if let cache = activeEventsCache, now >= cache.at,
+      now.timeIntervalSince(cache.at) < Self.activeEventCacheInterval
+    {
       events = cache.events
     } else {
       events = await provider.events(
-        in: DateInterval(start: now.addingTimeInterval(-1), end: now.addingTimeInterval(1)))
+        in: DateInterval(
+          start: now.addingTimeInterval(-1),
+          end: now.addingTimeInterval(Self.activeEventLookahead)))
       activeEventsCache = (now, events)
     }
-    return Set(
-      events.filter { event in
-        !event.isAllDay && !event.isCanceled && !event.calendarEventID.isEmpty
-          && event.startTime <= now && event.endTime > now
-          && (previousCaptureEnd.map { end in event.startTime <= end && event.endTime > end } ?? true)
-      }.map(\.calendarEventID))
+    return events.filter { event in
+      !event.isAllDay && !event.isCanceled && !event.calendarEventID.isEmpty
+        && event.startTime <= now && event.endTime > now
+    }
   }
 
   /// A deliberate settings gesture may request Calendar access for the local meeting-brief pilot.
