@@ -34,6 +34,7 @@ from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
 from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
+    MultipartTranscriptUnreadable,
     TranscriptBlobAbsent,
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
@@ -349,7 +350,15 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
                 row = decode_row(uid, snapshot, data=dict(raw))
             else:
                 row = decode_row(uid, snapshot)
-        except (ValueError, TypeError, FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, Conflict):
+        except (
+            ValueError,
+            TypeError,
+            FileNotFoundError,
+            TranscriptBlobAbsent,
+            TranscriptShredded,
+            MultipartTranscriptUnreadable,
+            Conflict,
+        ):
             row = None
         if row is not None:
             row['_v3_fence'] = source_fence(raw)

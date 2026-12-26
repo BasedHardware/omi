@@ -11,6 +11,7 @@ from config.go_batch import go_refuses_id, workerd_url
 
 GO_SESSION_BINDING = 'sync_batch_session_id'
 MAX_MERGE_HOPS = 16
+MAX_REMOVED_PARTS = 5_000  # Far above the live and retired parts of one conversation.
 # Identity, policy and the merge job's own markers. Never words, titles or times.
 REDIRECT_FIELDS = (
     'uid',
@@ -132,6 +133,7 @@ def delete_document(
     ``erase_later`` is for a removal that no delete by the owner covers: a merged source, or the target of a merge
     that was rolled back. The same commit then owes the later erasures of its audio, once however often it repeats.
     """
+    from database import transcript_multipart
     from database._client import run_transactional
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
@@ -146,8 +148,13 @@ def delete_document(
             field_paths=None if merge_claim is not None else fields, transaction=transaction
         )
         row = snapshot.to_dict() or {}
+        parts = []
         if merge_claim is not None:
             merge_claim.check(client, transaction, uid, conversation_id, row)
+            # The parts are the row's own words. A refused claim must leave them, so they go in this commit.
+            parts = transcript_multipart.parts_for_removal(
+                transaction, conversation_ref.parent, [(conversation_id, row)], limit=MAX_REMOVED_PARTS
+            )
         survivor = None
         if merged_into and row.get(GO_SESSION_BINDING):
             user_ref = client.collection('users').document(uid)
@@ -160,6 +167,8 @@ def delete_document(
             # The same list as a delete of this row by its owner, which shares the obligation's id.
             covered = covered_by_delete(transaction, client, uid, conversation_id)
             schedule(transaction, client, uid, row.get('sync_merged_from') or [], conversation_id, covered)
+        for part in parts:
+            transaction.delete(part)
         if survivor is not None:
             # The shape of the redirects that automatic merges keep, so their readers follow it.
             redirect = {field: row[field] for field in REDIRECT_FIELDS if row.get(field) is not None}
