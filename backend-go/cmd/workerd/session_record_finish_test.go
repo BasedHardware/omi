@@ -88,7 +88,7 @@ func TestSealedRecordingPublishesFinish(t *testing.T) {
 			if row["has_content"] != (!tc.silent || tc.shown) || (row["record_transcription_empty"] != nil) != (tc.silent && !tc.shown) {
 				t.Fatalf("content %v, empty receipt %v", row["has_content"], row["record_transcription_empty"])
 			}
-			if words, _ := row["transcript_segments"].([]any); tc.shown && len(words) != 1 {
+			if words, ok := row["transcript_segments"].([]any); tc.shown && (!ok || len(words) != 1) {
 				t.Fatal("an empty answer erased words already shown")
 			}
 		})
