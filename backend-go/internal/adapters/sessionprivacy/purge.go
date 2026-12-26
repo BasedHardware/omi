@@ -191,7 +191,9 @@ func (s Store) purgeRefusedStaging(ctx context.Context, e Eraser) (bool, error) 
 		if err = work.remove(ctx, uid, key); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=NULL,staging_wait_reason=NULL,staging_wait_since=NULL,object_uri=NULL,object_generation=NULL
+		// Without its due time only audio_state still says that the owner had cloud sync off.
+		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=NULL,staging_wait_reason=NULL,staging_wait_since=NULL,object_uri=NULL,object_generation=NULL,
+			audio_state=CASE WHEN state='complete' AND audio_state IS DISTINCT FROM 'saved' THEN 'sync_off' ELSE audio_state END
 			WHERE uid=$1 AND chunk_key=$2`, uid, key)
 		return err
 	})
