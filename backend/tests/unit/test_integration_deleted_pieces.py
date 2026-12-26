@@ -566,8 +566,9 @@ def test_page_gives_the_same_cards_as_one_by_one_and_an_app_every_undeleted_card
     assert whole == {f'{shape}-card' for shape in UNCUT + ['neighbor_live'] * owner}
     assert sum(card is None for card in single) == (1 if owner else 3)
     if owner:
-        # A page keeps the stored row where a single read keeps its title and lines only.
-        text = [row if card == _owner_text(row) else card for row, card in zip(rows, single)]
+        # A page keeps the stored row where a single read keeps its title and lines only, or trims unclaimed lines.
+        uncut = lambda row, card: card == _owner_text(row) or row['id'] == 'piece_unclaimed-card'
+        text = [row if uncut(row, card) else card for row, card in zip(rows, single)]
         assert text != single
         single = text
     else:

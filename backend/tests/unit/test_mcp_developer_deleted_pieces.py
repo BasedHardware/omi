@@ -180,6 +180,8 @@ READS = {
     'dev_rename': _http('PATCH', f'{DEV}/{{cid}}', json=dict(discarded=False)),
 }
 SINGLE = ('tool_one', 'tool_outline', 'tool_words_one', 'mcp_one', 'dev_one', 'dev_one_card', 'dev_rename')
+# These rank titles and overviews, and a cut card has neither.
+BY_TITLE = ('tool_search', 'mcp_search', 'dev_search', 'dev_ask')
 WITH_LINES = ('tool_lines', 'tool_one', 'tool_ids', 'mcp_lines', 'mcp_one', 'dev_lines', 'dev_one', 'dev_rename')
 
 
@@ -248,10 +250,13 @@ def test_deleted_piece_leaves_an_untitled_card_with_the_other_words(store, read,
     assert result.status == 200
     for gone in ('withdrawn', 'straddling', 'health', 'latitude'):
         assert gone not in result.text
-    assert _title(result.cards['card']) == ''
+    if name in BY_TITLE:
+        assert 'newer' in result.cards and 'card' not in result.cards
+        return
+    assert _title(result.cards['card']) == '' and result.cards['card'].get('folder_id') in (None, 'work')
     if name in WITH_LINES:
         assert _lines(result.cards['card']) == ['retained']
-    if name in ('dev_ask', 'tool_words', 'tool_words_one', 'mcp_search'):
+    if name in ('tool_words', 'tool_words_one'):
         assert 'retained' in result.text
     if name in CARDS and not name.startswith('dev'):
         assert result.cards['card'].get('created_at', AT) and not result.cards['card'].get('participants')
@@ -284,7 +289,8 @@ def test_marker_of_a_neighbor_cuts_before_the_piece_is_written(store, read, name
     assert _title(read(name).cards['card']) == 'withdrawn'
     store.tombstones.add('neighbor')
     result = read(name)
-    assert _title(result.cards['card']) == '' and 'straddling' not in result.text
+    assert 'straddling' not in result.text and 'withdrawn' not in result.text
+    assert ('card' in result.cards) == (name not in BY_TITLE)
 
 
 @every
@@ -306,6 +312,18 @@ def test_tools_report_unread_state_with_the_retryable_code(store):
     with pytest.raises(ToolExecutionError) as error:
         handlers._visible_cards(UID, [dict(store._rows['card'], transcript_segments=SPEECH)])
     assert (stable_error_code(error.value), error.value.http_status) == ('unavailable', 503)
+
+
+@every
+@pytest.mark.parametrize('claims', [[(0, 1), (2, 10)], [(0.2, 10)], [(0, 2.9)]], ids=['gap', 'late', 'early end'])
+def test_an_account_without_a_deletion_reads_its_cards_as_stored(store, read, monkeypatch, name, claims):
+    row = _add(store, 'card', minutes=1, sources=['source'], starred=True, arrival_at=AT)
+    row.update(structured=dict(WHOLE), finished_at=_at(claims[-1][1]))
+    _source(store, 'source', [_claim('card', *claim) for claim in claims])
+    ours = read(name)
+    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
+    timeless = lambda text: re.sub(r'\d\d:\d\d\.\d{6}\+00:00', '', text)
+    assert timeless(read(name).text) == timeless(ours.text)
 
 
 @every
@@ -406,6 +424,50 @@ def test_line_that_runs_out_of_the_card_into_a_deleted_piece_counts(store, read,
     assert result.status == 200 and 'withdrawn' not in result.text
 
 
+@pytest.mark.parametrize('name', ['dev_one', 'dev_one_card', 'dev_starred', 'dev_lines'])
+def test_a_cut_card_keeps_its_folder(store, read, monkeypatch, name):
+    monkeypatch.setattr(
+        'utils.conversations.render.folders_db.get_folders', lambda uid: [SimpleNamespace(id='work', name='W')]
+    )
+    _cut(store, starred=True, folder_id='work')
+    assert read(name).cards['card']['folder_id'] == 'work'
+
+
+@pytest.mark.parametrize('first_cut', [False, True])
+def test_a_deletion_between_two_pages_of_lines_starts_over(store, monkeypatch, first_cut):
+    options, by_id = [], handlers.conversations_db.get_mcp_conversations_by_id
+    spied = lambda *args, **kwargs: options.append(kwargs) or by_id(*args, **kwargs)
+    monkeypatch.setattr(handlers.conversations_db, 'get_mcp_conversations_by_id', spied)
+    speech = [dict(id=str(i), start=i, end=i + 0.9, is_user=True, text=f'line{i}') for i in range(9)]
+    _add(store, 'card', sources=['source'], speech=speech)
+    _source(store, 'source', [_claim('first', 0, 1), _claim('second', 1, 3), _claim('card')])
+    if first_cut:
+        store.tombstones.add('first')
+    fields = dict(conversation_id='card', max_segments=2, format='segments')
+    page = mcp_sse.execute_tool(UID, 'get_conversation_by_id', fields)
+    seen = _lines(page['conversation'])
+    again = mcp_sse.execute_tool(UID, 'get_conversation_by_id', dict(fields, cursor=page['next_cursor']))
+    # The store compares the revision of the stored lines. It would refuse one that names a cut.
+    assert options[-1].get('expected_transcript_revision') == (None if first_cut else '')
+    first = 1 if first_cut else 0
+    assert seen + _lines(again['conversation']) == [f'line{i}' for i in range(first, first + 4)]
+    store.tombstones.add('second')
+    with pytest.raises(ToolExecutionError, match='Transcript changed'):
+        mcp_sse.execute_tool(UID, 'get_conversation_by_id', dict(fields, cursor=page['next_cursor']))
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_a_page_of_untrusted_times_reads_the_account_once(store, monkeypatch, deleted):
+    reads, get = [], store.get
+    monkeypatch.setattr(store, 'get', lambda *args, **kwargs: reads.append(1) or get(*args, **kwargs))
+    monkeypatch.setattr('database.sync_capture_clock.account_created_at', lambda uid: 1.0)
+    if deleted:
+        store.tombstones.add('past')
+    times = dict(started_at=AT, finished_at=_at(10), capture_time_trust='untrusted', v3_derived=True)
+    rows = [dict(times, id=f'c{i}') for i in range(20)]
+    assert len(media_disclosure.visible_cards(UID, rows, owner=True)) == 20 and len(reads) == 1
+
+
 @every
 def test_card_with_no_words_left_is_absent(store, read, name):
     """The list needs the lines of a card that a deletion touches to learn this."""
@@ -443,10 +505,10 @@ def test_owner_reads_what_the_conversation_page_shows(store, read, name, shape):
     result = read(name).cards.get('card')
     assert (result is None) == (card is None)
     if card is not None:
-        # The title comes with the list card, and no deletion touches this one.
-        as_stored = (name, shape) == ('mcp_lines', 'piece_unclaimed')
-        assert _title(result) == ('card' if as_stored else card['structured']['title'])
-        assert _lines(result) == [line['text'] for line in card['transcript_segments']]
+        # The page also trims lines that no claim covers. Nothing was deleted from this one, so it reads as stored.
+        shown = row | dict(transcript_segments=SPEECH) if shape == 'piece_unclaimed' else card
+        assert _title(result) == shown['structured']['title']
+        assert _lines(result) == [line['text'] for line in shown['transcript_segments']]
 
 
 @pytest.mark.parametrize('shape', SHAPES)
@@ -464,10 +526,16 @@ def test_list_title_follows_the_page_whenever_something_was_deleted(store, read,
 
 @every
 def test_locked_card_shows_no_words(store, read, name):
-    _cut(store, starred=True, is_locked=True, arrival_at=AT)['structured'] = dict(WHOLE, overview='o' * 200)
+    _cut(store, starred=True, is_locked=True, arrival_at=AT)['structured'] = dict(WHOLE)
+    _add(store, 'whole', sources=['whole-source'], starred=True, is_locked=True, arrival_at=AT)
+    # The plan locks the recording as well. Without a deletion the title stays.
+    _source(store, 'whole-source', [_claim('whole')], is_locked=True)
+    _source(store, 'card-source', [_claim('card', 1)], deleted_spans=[_claim('past', 0, 1)], is_locked=True)
     result = read(name)
-    assert 'straddling' not in result.text
+    assert not [word for word in ('straddling', 'retained', 'withdrawn', 'health') if word in result.text]
     assert name not in SINGLE or result.status in (402, 404, 'paid_plan_required')
+    if name in CARDS and name not in ('dev_cards', 'dev_search', 'mcp_offset'):
+        assert _title(result.cards['whole']) == 'whole' and _title(result.cards['card']) == ''
 
 
 def test_deletion_feed_carries_an_id_and_a_time_only(store):
@@ -523,12 +591,6 @@ def test_arrival_feed_resumes_after_a_cut_card_when_the_response_is_full(store, 
     assert [row['id'] for row in first['conversations']] == ['card']
     second = mcp_sse.execute_tool(UID, 'get_conversations', dict(query, cursor=first['next_cursor']))
     assert [row['id'] for row in second['conversations']] == ['second'] and not second['has_more']
-
-
-def test_cut_transcript_keeps_the_revision_its_cursor_needs(store):
-    row = dict(_cut(store), transcript_segments=SPEECH, _mcp_multipart_revision='r')
-    cards = handlers._visible_cards(UID, [row])
-    assert cards[0]['_mcp_multipart_revision'] == 'r' and len(cards[0]['transcript_segments']) == 1
 
 
 def test_word_search_moves_past_a_hidden_conversation(store):

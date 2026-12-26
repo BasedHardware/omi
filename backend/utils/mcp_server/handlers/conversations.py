@@ -6,6 +6,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from typing import Any, Callable, Dict, Iterator, List, Optional, cast
 
 from fastapi import HTTPException
@@ -74,6 +75,7 @@ _MCP_KEYWORD_BUDGET_SECONDS = 5.0
 
 # Reads one page may spend to replace cards it had to hide.
 MAX_PAGE_READS = 5
+_CUT_REVISION = 'cut:'
 
 
 def _utc_search_window(start_dt: Any, end_dt: Any) -> tuple:
@@ -107,9 +109,16 @@ def _visible_cards(uid: str, rows: List[Dict[str, Any]], *, listed: bool = False
         cards = media_disclosure.visible_cards(uid, rows, owner=True, load=load if listed else None)
     for card in cards:
         card.update(paging[card['id']])
+        if isinstance(card, media_disclosure.IntervalView) and card.get('transcript_segments'):
+            # A page of the lines that are left does not follow one of all lines.
+            card['_mcp_multipart_revision'] = _CUT_REVISION + _lines_digest(card['transcript_segments'])
         for key in (*MCP_DELETION_RULE_FIELD_PATHS, *(['transcript_segments'] if listed else [])):
             card.pop(key, None)
     return cards
+
+
+def _lines_digest(lines: List[Dict[str, Any]]) -> str:
+    return sha256(json.dumps(lines, sort_keys=True, default=str).encode()).hexdigest()[:32]
 
 
 def conversation_cards_page_core(
@@ -741,7 +750,10 @@ def get_conversation_by_id(
         uid,
         conversation_id,
         extra_field_paths=['structured.sections'] if view == 'outline' else None,
-        expected_transcript_revision=(revision or '') if has_cursor else None,
+        # The store knows no revision of a cut card. The comparison below does.
+        expected_transcript_revision=(
+            (revision or '') if has_cursor and not (revision or '').startswith(_CUT_REVISION) else None
+        ),
     )
     if conversation is None:
         raise ToolExecutionError(
@@ -1210,7 +1222,9 @@ def search_conversation_hits(
         return [
             c
             for c in rows
-            if conversation_matches_date_range(
+            # Both indexes rank titles and overviews, and a cut card has neither.
+            if not isinstance(c, media_disclosure.IntervalView)
+            and conversation_matches_date_range(
                 c, start_dt.timestamp() if start_dt else None, end_dt.timestamp() if end_dt else None
             )
         ]

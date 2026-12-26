@@ -374,9 +374,10 @@ def test_a_cut_card_has_the_latest_revision_behind_it(store, card):
     store.tombstones.add('next')
     store.written['next'] = _seconds(80)
     assert read(updated_at=_seconds(50))['updated_at'] == _seconds(80)
-    # The read of a page does not learn when a marker was written, so it says nothing about the revision.
-    page = media_disclosure.visible_cards(UID, [{**row, 'updated_at': _seconds(50)}], owner=True)
-    assert page[0]['transcript_segments'] == read()['transcript_segments'] and 'updated_at' not in page[0]
+    # The read of a page does not learn when a marker was written, only when the recording was.
+    page = media_disclosure.visible_cards(UID, [{**row, 'updated_at': _seconds(50), 'starred': True}], owner=True)
+    assert page[0]['transcript_segments'] == read()['transcript_segments']
+    assert page[0]['updated_at'] == _seconds(60) and page[0]['starred'] is True
 
 
 def test_a_cut_card_keeps_what_its_owner_set(card):
