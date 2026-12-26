@@ -44,7 +44,9 @@ def notes(monkeypatch):
     monkeypatch.setattr(summary.leases, 'acquire', acquire)
     monkeypatch.setattr(summary.leases, 'release', release)
     monkeypatch.setattr(
-        summary.writers, 'store_summary', lambda *args, summary_input: lane.stored.append((args[2], args[4]))
+        summary.writers,
+        'store_summary',
+        lambda uid, cid, token, revision, structured, covers: lane.stored.append((token, structured)),
     )
     monkeypatch.setattr(summary, 'write', write)
     yield lane

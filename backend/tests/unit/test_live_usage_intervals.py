@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from models.users import PlanType
-from routers.listen import runtime as listen_runtime
+from routers.listen import runtime as listen_runtime, usage_intervals
 from routers.listen.contracts import ListenLimits, ListenSessionState
-from utils import analytics
+from utils import analytics, stt_cap_dispatch as cap
 from utils.stt.streaming import STTService
 
 
@@ -46,8 +46,8 @@ def session(monkeypatch):
             await asyncio.sleep(0)
             return function(*args, **kwargs)
 
+    monkeypatch.setattr(usage_intervals, 'AFTER_CLOSE_RETRY_SECONDS', (0, 0, 60))
     monkeypatch.setattr(listen_runtime, 'record_usage', record_usage)
-    monkeypatch.setattr(listen_runtime, 'managed_chain_enabled', lambda _runtime: False)
     monkeypatch.setattr(listen_runtime.time, 'time', lambda: world.now)
     runtime = object.__new__(listen_runtime.ListenSessionRuntime)
     runtime.request = SimpleNamespace(uid='synthetic', source='omi')
@@ -98,9 +98,6 @@ async def test_a_late_write_keeps_its_own_hour_and_numbers(session):
 
 @pytest.mark.anyio
 async def test_the_last_minute_is_still_written_after_the_session_closed(session, monkeypatch):
-    from routers.listen import usage_intervals
-
-    monkeypatch.setattr(usage_intervals, 'AFTER_CLOSE_RETRY_SECONDS', (0, 0, 0))
     tasks = []
     monkeypatch.setattr(
         listen_runtime, 'start_background_task', lambda coro, *, name: tasks.append(asyncio.ensure_future(coro))
@@ -115,10 +112,7 @@ async def test_the_last_minute_is_still_written_after_the_session_closed(session
 
 @pytest.mark.anyio
 async def test_minutes_that_are_given_up_are_reported(session, monkeypatch):
-    from routers.listen import usage_intervals
-
     reported = Mock()
-    monkeypatch.setattr(usage_intervals, 'AFTER_CLOSE_RETRY_SECONDS', (0, 60))
     monkeypatch.setattr(usage_intervals, 'record_fallback', reported)
     session.faults = ['refused'] * 9
     await session.flush()
@@ -275,6 +269,72 @@ async def test_a_refreshed_balance_leaves_out_minutes_the_store_does_not_have_ye
     assert session.runtime.state.remaining_seconds_cache == 30
 
 
+def _capped(session, monkeypatch, stored):
+    runtime = session.runtime
+    _balance(session, monkeypatch, cached=stored, read=lambda _uid: SimpleNamespace(plan=PlanType.unlimited))
+    allowance = SimpleNamespace(remaining_seconds=stored, managed=True, reason='plan_within_allowance')
+    monkeypatch.setattr(cap, 'funded_allowance', lambda *a, **kw: allowance)
+    runtime.asend_event = AsyncMock()
+    admission = runtime.receiver.cap_admission = cap.LiveAdmission('synthetic')
+    admission.managed, admission.omi_selected, admission.remaining = True, True, stored
+    return admission, allowance
+
+
+@pytest.mark.anyio
+async def test_repeated_refresh_cannot_replenish_unpaid_audio(session, monkeypatch):
+    admission, _ = _capped(session, monkeypatch, 60)
+    raw = Mock()
+    session.faults = ['refused'] * 6
+    for _ in range(6):
+        for _ in range(60):
+            admission.send(raw, bytes(32000), 'parakeet', 16000)
+        await session.runtime._refresh_credits(transcription_seconds=await session.flush())
+    assert raw.send.call_count == 60
+    assert len(session.writes) == 6
+    assert admission.funded_paused and not session.runtime.user_has_credits
+
+
+@pytest.mark.anyio
+async def test_lost_reply_pauses_only_until_the_confirmed_retry(session, monkeypatch):
+    admission, stored = _capped(session, monkeypatch, 120)
+    session.runtime.client_device_context = SimpleNamespace(platform='macos')
+    _balance(session, monkeypatch, cached=120, read=lambda _uid: SimpleNamespace(plan=PlanType.plus))
+    monkeypatch.setattr(listen_runtime, 'send_credit_limit_notification', AsyncMock())
+    session.faults = ['reply lost']
+    seconds = await session.flush()
+    stored.remaining_seconds = 60  # The first write reached the store.
+    factory = AsyncMock(return_value=Mock())
+    socket = cap.CapSocket(admission, 'parakeet', 16000, factory)
+    await session.runtime._refresh_credits(transcription_seconds=seconds)
+    assert admission.funded_paused and socket.raw is None
+    session.runtime.asend_event.assert_not_awaited()
+    await session.runtime._settle_usage(final=False)
+    await session.runtime._refresh_credits()
+    assert admission.remaining == 60 and session.runtime.user_has_credits
+    assert socket.raw is factory.return_value
+    assert session.total('transcription_seconds') == 60
+
+
+@pytest.mark.anyio
+async def test_refresh_counts_flushed_and_later_packets_once(session, monkeypatch):
+    admission, stored = _capped(session, monkeypatch, 120)
+    raw = Mock()
+    admission.send(raw, bytes(60 * 32000), 'parakeet', 16000)
+    session.faults = ['refused']
+    seconds = await session.flush()
+    admission.send(raw, bytes(32000), 'parakeet', 16000)
+    await session.runtime._refresh_credits(transcription_seconds=seconds)
+    assert admission.remaining == 59
+    await admission.refresh(force=False)  # Reopening a provider also reads the balance.
+    assert admission.remaining == 59
+    stored.remaining_seconds = None
+    await admission.refresh()
+    assert admission.remaining is None
+    stored.managed, stored.reason = False, 'allowance_unavailable'
+    await session.runtime._refresh_credits()
+    assert admission.remaining is None and session.runtime.user_has_credits
+
+
 def test_a_late_interval_uses_the_write_once_path_in_its_own_hour(monkeypatch):
     once = Mock()
     monkeypatch.setattr(analytics.user_usage_db, 'update_hourly_usage_once', once)
@@ -289,8 +349,6 @@ def test_a_late_interval_uses_the_write_once_path_in_its_own_hour(monkeypatch):
 
 @pytest.mark.anyio
 async def test_running_out_wakes_the_mac_once_even_when_the_store_is_down(session, monkeypatch):
-    from utils import stt_cap_dispatch as cap
-
     runtime = session.runtime
     runtime.client_device_context = SimpleNamespace(platform='macos')
     admission = runtime.receiver.cap_admission = cap.LiveAdmission('synthetic', 'desktop')

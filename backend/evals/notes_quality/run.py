@@ -14,7 +14,7 @@ from pathlib import Path
 from statistics import mean, stdev
 from typing import Any
 
-from evals.notes_quality import answers, runtime
+from evals.notes_quality import answers, gateway, runtime
 from evals.notes_quality.dataset import Conversation, Dataset
 from evals.notes_quality.judge import Judge
 from evals.notes_quality.runtime import Saved
@@ -176,11 +176,16 @@ def built(dataset: Dataset, kind: str) -> tuple[dict[str, Texts], dict[str, Save
     return {key: a.texts() for key, a in made.items()}, {key: a.unsaved() for key, a in made.items()}
 
 
-def read_recording(path: Path) -> dict[str, Texts]:
+def read_recording(path: Path, *, model: str | None = None) -> dict[str, Texts]:
     if not path.exists():
         return {}
     rows = (json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line.strip())
-    return {row['id']: row['texts'] for row in rows}
+    known = {}
+    for row in rows:
+        if model is not None and row.get('model') != model:
+            raise gateway.ClientConfigError('Recording model does not match --model. Choose a new output file.')
+        known[row['id']] = row['texts']
+    return known
 
 
 def table(numbers: dict[str, Any]) -> str:

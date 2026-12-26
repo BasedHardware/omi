@@ -251,6 +251,7 @@ async def test_the_event_goes_out_once_when_live_minutes_run_out(monkeypatch, pl
 
     async def flush_usage(*, final):
         flushes.append(final)
+        admission.unflushed_seconds = 0.0  # The stub commits the preceding packets.
         return 0
 
     async def asend_event(event):

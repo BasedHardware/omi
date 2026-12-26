@@ -1024,8 +1024,10 @@ class ListenSessionRuntime:
                 raise RuntimeError(credit_admission.reason)
             remaining = credit_admission.remaining
         threshold = self._meter_threshold_seconds()
+        # A lost write reply can temporarily count the same seconds twice. The Mac stops on this event.
+        provisional = threshold == 0 and credit_admission is not None and self.live_usage.owed_seconds > 0
         if remaining is not None and remaining <= threshold and not self.state.freemium_threshold_sent:
-            if should_emit_plus_meter_warning(subscription):
+            if not provisional and should_emit_plus_meter_warning(subscription):
                 await self.asend_event(
                     FreemiumThresholdReachedEvent(
                         remaining_seconds=int(remaining), action=FREEMIUM_ACTION_SETUP_ON_DEVICE_STT
@@ -1148,6 +1150,10 @@ class ListenSessionRuntime:
                     else {}
                 ),
             )
+        if admission is not None:
+            # The closed interval now belongs to the retry queue. Later sends debit the next interval.
+            admission.unflushed_seconds = 0.0
+            admission.owed_seconds = self.live_usage.owed_seconds
         if not final:
             self.state.last_usage_record_timestamp = now
         if FAIR_USE_ENABLED and speech_ms:
@@ -1163,7 +1169,11 @@ class ListenSessionRuntime:
         return seconds, owes
 
     async def _settle_usage(self, *, final: bool) -> None:
-        if not await self.live_usage.settle(self._write_usage) and final:
+        settled = await self.live_usage.settle(self._write_usage)
+        admission = getattr(self.receiver, 'cap_admission', None)
+        if admission is not None:
+            admission.owed_seconds = self.live_usage.owed_seconds
+        if not settled and final:
             start_background_task(
                 self.live_usage.settle_after_close(self._write_usage), name='listen_usage_after_close'
             )

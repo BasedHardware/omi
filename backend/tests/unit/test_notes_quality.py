@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from evals.notes_quality import answers, dataset, gateway, judge, run
+from evals.notes_quality import answers, dataset, gateway, judge, record, run
 from evals.notes_quality.runtime import Saved, SavedMemory, SavedTask
 from evals.notes_quality.score import Score, score
 from llm_gateway.gateway.config_loader import load_gateway_config
@@ -156,6 +156,19 @@ class FakeGateway:
         self.server = HTTPServer(('127.0.0.1', 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f'http://127.0.0.1:{self.server.server_port}'
+
+
+def test_record_refuses_to_resume_another_model(data, tmp_path):
+    out = tmp_path / 'run.jsonl'
+    rows = [
+        {'id': c.id, 'model': 'other' if i == 1 else 'current', 'texts': {}}
+        for i, c in enumerate(data.conversations[:2])
+    ]
+    original = ''.join(json.dumps(row) + '\n' for row in rows)
+    out.write_text(original)
+    with pytest.raises(gateway.ClientConfigError, match='model'):
+        record.record(data.only([row['id'] for row in rows]), out, SimpleNamespace(model='current'), workers=1)
+    assert out.read_text() == original
 
 
 def test_record_keeps_answers_retries_resumes_and_scores_them(data, tmp_path):

@@ -94,7 +94,7 @@ def _record(work: tuple[Sequence[Conversation], dict[str, Texts]]) -> dict[str, 
 
 def record(dataset: Dataset, out: Path, live: Live, workers: int) -> dict[str, Any]:
     """Append every new conversation to ``out``. The cap is split between the workers, so it holds for the run."""
-    known = run.read_recording(out)
+    known = run.read_recording(out, model=live.model)
     work = [
         (account, {c.id: known[c.id] for c in account if c.id in known})
         for account in run.accounts(dataset)
