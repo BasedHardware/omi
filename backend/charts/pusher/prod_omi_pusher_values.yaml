@@ -378,8 +378,6 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: OMI_PLUGIN_TRANSPORT_JSON
-  - name: ACTION_ITEM_REFRESH_PRESERVE_ENABLED
-    value: "true"
   - name: BATCH_FINAL_PASS_ENABLED
     valueFrom:
       configMapKeyRef:

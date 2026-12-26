@@ -1,4 +1,4 @@
-"""Kill switches for refresh preservation, enrichment revision-race retry and the task export and creation age guards.
+"""Kill switches for enrichment revision-race retry and the task export and creation age guards.
 
 Replacing a conversation's action items always keeps matching task identity.
 A planner error falls back to fresh ids. The remaining switches are default-on:
@@ -21,14 +21,6 @@ def _default_on(name: str) -> bool:
     """Unset or blank is on; only an explicit on-token keeps it on when set."""
     raw = os.getenv(name, '').strip().lower()
     return rollout_default_on(name, not raw or raw in _ON_VALUES)
-
-
-ACTION_ITEM_REFRESH_PRESERVE_ENV = 'ACTION_ITEM_REFRESH_PRESERVE_ENABLED'
-
-
-def action_item_refresh_preserve_enabled() -> bool:
-    """Preserve tasks on automatic refresh only; unset/blank on, unknown off."""
-    return _default_on(ACTION_ITEM_REFRESH_PRESERVE_ENV)
 
 
 ENRICHMENT_REVISION_RACE_RETRY_ENV = 'ENRICHMENT_REVISION_RACE_RETRY_ENABLED'

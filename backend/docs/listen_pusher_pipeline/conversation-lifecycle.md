@@ -535,18 +535,15 @@ rows stay visible, as do rows with possible edits or without usable timestamps. 
 rows. Pending donor delivery markers retire on transfer, so survivor refresh cannot export or reschedule them; donor deletion receipts
 transfer too. Existing duplicate external objects are not deleted or reconciled. Transactions read current rows before writes, check the
 conversation sync revision and account generation, and never fall back to replace on error. Bounds are 200 task documents, 200 identity
-hashes and 400 alias slots; overflow fails closed for that conversation until explicitly resolved. Manual task creation is unaffected;
-rollback restores the destructive legacy behavior and must not be treated as a lossless capacity recovery.
+hashes and 400 alias slots; overflow fails closed for that conversation until explicitly resolved. Manual task creation is unaffected.
 
 New tasks persist atomically with the receipt, then receive vectors, then a durable one-time delivery claim. Exported, completed, deleted,
 Apple-linked or pending Apple tasks are not delivered; the worker rereads current rows first. Retries before a claim recover pending tasks;
 **a crash after a claim or ambiguous provider failure can leave an unexported task**. This is at-most-once submission, not provider
 exactly-once delivery.
 
-`ACTION_ITEM_REFRESH_PRESERVE_ENABLED` is default on (blank/unset/on/true/yes/1/enabled); false or any unknown value restores legacy
-replacement and donor cleanup for future work, without undoing prior transfers. Declare it on backend, backend-sync, backend-sync-backfill,
-backend-integration, pusher and backend-listen. The content-free `event=action_item_identity mode=preserve` log and
-`omi_action_item_refresh_total` count kept_existing, added_new, transferred_from_donor, skipped_duplicate and disabled.
+The content-free `event=action_item_identity mode=preserve` log and
+`omi_action_item_refresh_total` count kept_existing, added_new, transferred_from_donor and skipped_duplicate.
 
 Automatic export on first processing and on refresh skips conversations that ended more
 than 3 days ago, judged by the conversation's own clock (`recorded_end`, else

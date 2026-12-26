@@ -168,9 +168,6 @@ environment_shared:
           category: rollout
         SONIOX_WIRE_LEDGER:
           category: rollout
-        ACTION_ITEM_REFRESH_PRESERVE_ENABLED:
-          value: 'true'
-          category: rollout
         CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
           value: 'true'
           category: ops_kill
@@ -648,9 +645,6 @@ environment_shared:
           category: rollout
         SONIOX_WIRE_LEDGER:
           category: rollout
-        ACTION_ITEM_REFRESH_PRESERVE_ENABLED:
-          value: 'true'
-          category: rollout
         CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
           value: 'true'
           category: ops_kill
@@ -1124,9 +1118,6 @@ environment_shared:
           SONIOX_WIRE_LEDGER:
             value: 'false'
             category: rollout
-          ACTION_ITEM_REFRESH_PRESERVE_ENABLED:
-            value: 'true'
-            category: rollout
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1545,9 +1536,6 @@ environment_shared:
           SONIOX_WIRE_LEDGER:
             value: 'false'
             category: rollout
-          ACTION_ITEM_REFRESH_PRESERVE_ENABLED:
-            value: 'true'
-            category: rollout
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1924,9 +1912,6 @@ environment_shared:
           SONIOX_WIRE_LEDGER:
             value: 'false'
             category: rollout
-          ACTION_ITEM_REFRESH_PRESERVE_ENABLED:
-            value: 'true'
-            category: rollout
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
@@ -2282,9 +2267,6 @@ environment_shared:
             category: rollout
           SONIOX_WIRE_LEDGER:
             value: 'false'
-            category: rollout
-          ACTION_ITEM_REFRESH_PRESERVE_ENABLED:
-            value: 'true'
             category: rollout
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'

@@ -1,4 +1,4 @@
-"""Full legacy writer traces with refresh enabled/disabled versus the original call boundary."""
+"""Full legacy writer traces with refresh versus the original call boundary."""
 
 import pytest
 
@@ -9,23 +9,19 @@ from utils.conversations.processing_trigger import ProcessingTrigger as Trigger
 
 
 @pytest.mark.parametrize(
-    'trigger,flag,first',
+    'trigger,first',
     [
-        (Trigger.USER_REPROCESS, 'true', False),
-        (Trigger.SERVER_RECOVERY, 'true', False),
-        (Trigger.CAPTURE_END, 'true', False),
-        (Trigger.SMART_MERGE, 'false', False),
-        (Trigger.SYNC_UPDATE, 'false', False),
-        (Trigger.SMART_MERGE, 'misspelled', False),
-        (Trigger.SMART_MERGE, 'true', True),
-        (Trigger.SYNC_UPDATE, 'true', True),
+        (Trigger.USER_REPROCESS, False),
+        (Trigger.SERVER_RECOVERY, False),
+        (Trigger.CAPTURE_END, False),
+        (Trigger.SMART_MERGE, True),
+        (Trigger.SYNC_UPDATE, True),
     ],
 )
-def test_full_writer_effects_equal_legacy(monkeypatch, trigger, flag, first):
+def test_full_writer_effects_equal_legacy(monkeypatch, trigger, first):
     def trace(enabled):
         with monkeypatch.context() as patch:
             world = legacy.World(patch)
-            patch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', flag)
             patch.setattr(pc, 'preserve_refresh_tasks', preserve if enabled else lambda *a: False)
             if first:
                 # Real no-prior-row decision is separately exercised against the transactional store.

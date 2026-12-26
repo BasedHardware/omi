@@ -220,7 +220,6 @@ def test_refresh_still_arms_reminders_when_the_export_is_skipped(deliver, monkey
 
 
 def test_refresh_hands_delivery_the_conversations_own_end(monkeypatch):
-    monkeypatch.setattr(refresh, 'action_item_refresh_preserve_enabled', lambda: True)
     monkeypatch.setattr(refresh, 'filter_extracted_items', lambda uid, items: items)
     monkeypatch.setattr(refresh.refresh_db, 'reconcile', lambda *a, **k: {'counts': {}, 'pending': ['n1']})
     monkeypatch.setattr(refresh.refresh_db, 'pending_rows', lambda uid, cid, ids: [{'id': 'n1', 'description': 'x'}])

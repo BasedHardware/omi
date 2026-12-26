@@ -171,7 +171,6 @@ environments:
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'false'}
           SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {category: rollout, value: 'false'}
           SONIOX_WIRE_LEDGER: {category: rollout, value: 'false'}
-          ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
@@ -596,7 +595,6 @@ environments:
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'false'}
           SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {category: rollout, value: 'false'}
           SONIOX_WIRE_LEDGER: {category: rollout, value: 'false'}
-          ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1224,7 +1222,6 @@ environments:
             LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {value: 'false', category: rollout}
             SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {value: 'false', category: rollout}
             SONIOX_WIRE_LEDGER: {value: 'false', category: rollout}
-            ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1653,7 +1650,6 @@ environments:
             LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {value: 'false', category: rollout}
             SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {value: 'false', category: rollout}
             SONIOX_WIRE_LEDGER: {value: 'false', category: rollout}
-            ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2078,7 +2074,6 @@ environments:
             LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {value: 'false', category: rollout}
             SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {value: 'false', category: rollout}
             SONIOX_WIRE_LEDGER: {value: 'false', category: rollout}
-            ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2490,7 +2485,6 @@ environments:
             LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {value: 'false', category: rollout}
             SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {value: 'false', category: rollout}
             SONIOX_WIRE_LEDGER: {value: 'false', category: rollout}
-            ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
@@ -3191,7 +3185,6 @@ environments:
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'true'}
           SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {category: rollout, value: 'true'}
           SONIOX_WIRE_LEDGER: {category: rollout, value: 'true'}
-          ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
@@ -3774,7 +3767,6 @@ environments:
           LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {category: rollout, value: 'true'}
           SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {category: rollout, value: 'true'}
           SONIOX_WIRE_LEDGER: {category: rollout, value: 'true'}
-          ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
@@ -4522,7 +4514,6 @@ environments:
             LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {value: 'false', category: rollout}
             SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {value: 'false', category: rollout}
             SONIOX_WIRE_LEDGER: {value: 'false', category: rollout}
-            ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5293,7 +5284,6 @@ environments:
             LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {value: 'false', category: rollout}
             SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {value: 'false', category: rollout}
             SONIOX_WIRE_LEDGER: {value: 'false', category: rollout}
-            ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6058,7 +6048,6 @@ environments:
             LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {value: 'false', category: rollout}
             SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {value: 'false', category: rollout}
             SONIOX_WIRE_LEDGER: {value: 'false', category: rollout}
-            ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6778,7 +6767,6 @@ environments:
             LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS: {value: 'false', category: rollout}
             SONIOX_CAPTURE_AXIS_DIAGNOSTICS: {value: 'false', category: rollout}
             SONIOX_WIRE_LEDGER: {value: 'false', category: rollout}
-            ACTION_ITEM_REFRESH_PRESERVE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill

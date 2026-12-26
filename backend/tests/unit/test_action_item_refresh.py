@@ -11,7 +11,6 @@ import pytest
 import socket
 from google.api_core.exceptions import Aborted
 
-from config.action_item_identity import action_item_refresh_preserve_enabled
 from database import action_item_refresh as db
 from database.action_item_refresh_policy import RECEIPT, key
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
@@ -103,7 +102,6 @@ class Store(StrictFirestore):
 def world(monkeypatch):
     fake_redis = fakeredis.FakeRedis()
     monkeypatch.setattr(action_item_versions, '_redis', lambda: fake_redis)
-    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'true')
     monkeypatch.setattr(socket.socket, 'connect', lambda *a: pytest.fail('network forbidden'))
     monkeypatch.setattr(
         pc.action_items_db,
@@ -319,18 +317,6 @@ def test_real_cleanup_transfers_before_retraction_and_retry(world, monkeypatch):
 def test_other_triggers_never_touch_preservation_store(monkeypatch, trigger):
     monkeypatch.setattr(db, 'reconcile', lambda *a, **k: pytest.fail('new store reached'))
     assert flow.preserve(UID, SimpleNamespace(id='survivor'), [], trigger, lambda *a: None) is False
-
-
-@pytest.mark.parametrize(
-    'raw,enabled', [('', True), ('true', True), ('on', True), ('off', False), ('false', False), ('typo', False)]
-)
-def test_flag_parse_and_disabled_path(monkeypatch, raw, enabled):
-    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', raw)
-    assert action_item_refresh_preserve_enabled() is enabled
-    if not enabled:
-        monkeypatch.setattr(db, 'reconcile', lambda *a, **k: pytest.fail('disabled store reached'))
-        assert not flow.preserve(UID, SimpleNamespace(id='survivor'), [], Trigger.SMART_MERGE, lambda *a: None)
-        flow.transfer_donor(UID, 'donor', 'survivor')
 
 
 def test_first_processing_no_prior_rows_returns_legacy(world):

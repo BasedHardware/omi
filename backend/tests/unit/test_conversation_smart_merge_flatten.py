@@ -959,7 +959,6 @@ def test_flatten_cleanup_transfers_donor_and_ancestor_tasks(world, monkeypatch):
     from utils.conversations import process_conversation as pc
     from utils.conversations.processing_trigger import ProcessingTrigger
 
-    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'true')
     tasks = ('users', UID, 'action_items')
     donor_task = {
         'description': 'Call vendor',

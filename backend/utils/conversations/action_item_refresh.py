@@ -12,7 +12,6 @@ import asyncio
 import logging
 from typing import Any, Callable
 
-from config.action_item_identity import action_item_refresh_preserve_enabled
 from config.action_item_reminder_policy import action_item_reminder_lifecycle_allows_delivery
 from database import action_item_refresh as refresh_db
 from utils.conversations.action_item_extraction import filter_extracted_items
@@ -25,7 +24,7 @@ from utils.conversations.task_export_age import conversation_ended_at, skip_old_
 from utils.task_sync import auto_sync_action_items_batch
 
 logger = logging.getLogger(__name__)
-OUTCOMES = ('kept_existing', 'added_new', 'transferred_from_donor', 'skipped_duplicate', 'disabled', 'late_unmatched')
+OUTCOMES = ('kept_existing', 'added_new', 'transferred_from_donor', 'skipped_duplicate', 'late_unmatched')
 
 
 def _emit(counts: dict[str, int]) -> None:
@@ -33,7 +32,7 @@ def _emit(counts: dict[str, int]) -> None:
         OMI_ACTION_ITEM_REFRESH_TOTAL.labels(outcome=outcome).inc(counts.get(outcome, 0))
     logger.info(
         'event=action_item_identity mode=preserve kept_existing=%d added_new=%d '
-        'transferred_from_donor=%d skipped_duplicate=%d disabled=%d late_unmatched=%d',
+        'transferred_from_donor=%d skipped_duplicate=%d late_unmatched=%d',
         *(counts.get(outcome, 0) for outcome in OUTCOMES),
     )
 
@@ -53,9 +52,6 @@ def count_left_alone(uid: str, conversation: Any, items: list[dict]) -> None:
 
 def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vectors: Callable) -> bool:
     if trigger not in (ProcessingTrigger.SMART_MERGE, ProcessingTrigger.SYNC_UPDATE):
-        return False
-    if not action_item_refresh_preserve_enabled():
-        _emit({'disabled': 1})
         return False
     result = refresh_db.reconcile(
         uid,
@@ -108,9 +104,6 @@ def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) ->
 
 
 def transfer_donor(uid: str, donor_id: str, survivor_id: str) -> None:
-    if not action_item_refresh_preserve_enabled():
-        _emit({'disabled': 1})
-        return
     result = refresh_db.reconcile(uid, survivor_id, [], expected_revision=None, donor_id=donor_id)
     if result is not None:
         _emit(result['counts'])

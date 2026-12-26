@@ -293,7 +293,6 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "AUDIO_ARCHIVE_PERCENT": "0",
         "AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT": "0",
         "BUCKET_AUDIO_DERIVED": "",
-        "ACTION_ITEM_REFRESH_PRESERVE_ENABLED": "true",
         "BUCKET_SCREEN_FRAMES": "based-hardware-prod-screen-frames",
         "BUCKET_OBJECT_LAKE": "omi-dev-object-lake-uc1",
         "OBJECT_LAKE_KMS_KEY": "projects/based-hardware-dev/locations/us-central1/keyRings/object-lake/cryptoKeys/space-deks",
