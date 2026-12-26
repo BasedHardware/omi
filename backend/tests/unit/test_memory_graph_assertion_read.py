@@ -559,7 +559,9 @@ def test_chat_uses_current_label_even_when_it_matches_a_stored_alias(monkeypatch
     answer = kg_graph_traversal.format_traversal_result(result)
     assert "Previous title" not in answer
     assert "I live in Seattle." in answer
-    assert all(path.endswith("/memory_graph_assertions") for path, _ in db.limit_calls)
+    assert result.triples[0].target_id == "old"
+    original = kg_db.get_knowledge_graph(UID, db_client=db)
+    assert any(node["label"] == "Previous title" for node in original["nodes"])
     assert not kg_graph_traversal.traverse_knowledge_graph(UID, "Previous title", db_client=db).seed_node_ids
 
 
@@ -601,6 +603,42 @@ def test_chat_does_not_guess_a_renamed_person_from_a_stored_node(monkeypatch):
     assert not result.triples
     assert "Old name" not in kg_graph_traversal.format_traversal_result(result)
     assert not kg_graph_traversal.traverse_knowledge_graph(UID, "Old name", db_client=db).seed_node_ids
+
+
+def test_chat_keeps_a_named_person_from_a_current_relationship():
+    assertion = build_memory_graph_assertion(
+        uid=UID,
+        memory_id="mem-brother",
+        item_revision=1,
+        content_hash="hash-brother",
+        evidence_ids=["ev-brother"],
+        graph_plan=PromotionGraphPlan(
+            subject_entity_id="user",
+            predicate="brother",
+            arguments={"person": {"entity_id": "person:p1", "label": "Mike"}},
+        ),
+        commit_id="commit-brother",
+        commit_sequence=1,
+        created_at=NOW,
+    )
+    db = _chat_db(assertion, content="My brother is Mike.", user_asserted=True)
+    db.docs[f"users/{UID}/knowledge_nodes/person:p1"] = {"id": "person:p1", "label": "Past name"}
+    db.docs[f"users/{UID}/people/p1"] = {"name": "Mike", "aliases": ["Past name"]}
+
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "user", db_client=db)
+    assert [(t.target_id, t.target_label) for t in result.triples] == [("person:p1", "Mike")]
+    assert "Past name" not in kg_graph_traversal.format_traversal_result(result)
+    assert kg_graph_traversal.traverse_knowledge_graph(UID, "Mike", db_client=db).triples
+    assert not kg_graph_traversal.traverse_knowledge_graph(UID, "Past name", db_client=db).seed_node_ids
+
+
+def test_chat_does_not_use_unverified_legacy_names_or_scan_unrelated_items():
+    db = _FakeDb(_legacy_graph_docs())
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "Seattle", db_client=db)
+    assert not result.nodes
+    assert not result.triples
+    assert not db.get_all_batch_sizes
+    assert len(kg_db.get_knowledge_graph(UID, db_client=db)["edges"]) == 2
 
 
 def test_load_fenced_assertions_preserves_caller_order_and_skips_missing():

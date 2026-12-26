@@ -107,24 +107,26 @@ def _long_term_memory_ids(uid: str, memory_ids: Iterable[str], *, db_client: Any
     return {item.memory_id for item in items if _can_cite(item)}
 
 
-def _chat_graph(uid: str, *, db_client: Any) -> Tuple[Dict[str, Any], Set[str]]:
-    # An old node can win a label match through an alias even after its last
-    # citation is gone. Only current assertions may supply names or links to chat.
-    assertions = kg_db.get_active_memory_graph_assertions(uid, db_client=db_client)
-    items = _graph_memory_items(uid, (a.memory_id for a in assertions), db_client=db_client)
-    current = {item.memory_id: item for item in items if _can_cite(item)}
-    visible = [
-        a
-        for a in assertions
-        if (item := current.get(a.memory_id)) is not None
-        and kg_db.assertion_matches_active_item(uid, a, item.model_dump())
-    ]
-    graph = kg_db.merge_knowledge_graph_records({}, visible)
-    # A person reference alone does not establish their current name.
-    nodes = [n for n in graph["nodes"] if not n["id"].startswith("person:")][: kg_db.MAX_KNOWLEDGE_GRAPH_NODES]
-    ids = {n["id"] for n in nodes}
-    edges = [e for e in graph["edges"] if e["source_id"] in ids and e["target_id"] in ids]
-    return {"nodes": nodes, "edges": edges[: kg_db.MAX_KNOWLEDGE_GRAPH_EDGES]}, {a.memory_id for a in visible}
+def _chat_graph(uid: str, query: str, *, db_client: Any) -> Tuple[Dict[str, Any], Set[str]]:
+    labels: kg_db.AssertionLabels = {}
+    graph = kg_db.get_knowledge_graph(uid, db_client=db_client, assertion_labels=labels)
+    # A miss must not trigger an extra batch of memory reads.
+    term = (query or "").strip().lower()
+    if not term or not any(term in name.lower() for names in labels.values() for name in names.values()):
+        return {}, set()
+
+    edges = graph["edges"]
+    refs = (mid for edge in edges for mid in edge["memory_ids"])
+    items = [item for item in _graph_memory_items(uid, refs, db_client=db_client) if _can_cite(item)]
+    current = {(item.memory_id, item.graph_assertion_id, item.item_revision) for item in items if item.graph_ready}
+    # Assertions arrive in commit order. Keep the latest confirmed name even
+    # for a person, without reusing any display name or aliases from the map.
+    nodes: List[GraphNode] = []
+    for node in graph["nodes"]:
+        names = [name for key, name in labels.get(node["id"], {}).items() if key in current]
+        if names:
+            nodes.append({**node, "label": names[-1], "aliases": []})
+    return {"nodes": nodes, "edges": edges}, {item.memory_id for item in items}
 
 
 def _normalize_hops(requested: int) -> Tuple[int, bool]:
@@ -238,7 +240,7 @@ def traverse_knowledge_graph(
 
     allowed_memory_ids = None
     if graph is None:
-        graph, allowed_memory_ids = _chat_graph(uid, db_client=client)
+        graph, allowed_memory_ids = _chat_graph(uid, entity_query, db_client=client)
 
     raw_nodes = graph.get("nodes")
     raw_edges = graph.get("edges")
