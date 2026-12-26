@@ -1,0 +1,954 @@
+{
+  "segments": [
+    {
+      "text": "Olá 🎙",
+      "speaker_grouping_internal": "hidden",
+      "start": 0.5
+    },
+    {
+      "text": "二",
+      "words": [
+        {
+          "speaker": "a"
+        }
+      ],
+      "end": null
+    }
+  ],
+  "cases": [
+    {
+      "name": "success",
+      "kind": "realtime_transcript",
+      "statuses": [
+        200
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/success?flag=&uid=old&source=a+b",
+      "then": {
+        "calls": [
+          [
+            "/success?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ]
+        ],
+        "notifications": [
+          [
+            "pushd-wire",
+            "Webhook says",
+            "12345🎙"
+          ]
+        ],
+        "health": {
+          "failure_count": "0",
+          "last_failure_at": "",
+          "last_success_at": "now",
+          "last_status": "200",
+          "last_error": "",
+          "disabled": "0"
+        },
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "short",
+      "kind": "realtime_transcript",
+      "statuses": [
+        200
+      ],
+      "message": "12345",
+      "setting": "https://delivery.invalid/short?flag=&uid=old&source=a+b",
+      "then": {
+        "calls": [
+          [
+            "/short?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "0",
+          "last_failure_at": "",
+          "last_success_at": "now",
+          "last_status": "200",
+          "last_error": "",
+          "disabled": "0"
+        },
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "empty",
+      "kind": "realtime_transcript",
+      "statuses": [
+        204
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/empty?flag=&uid=old&source=a+b",
+      "then": {
+        "calls": [
+          [
+            "/empty?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "0",
+          "last_failure_at": "",
+          "last_success_at": "now",
+          "last_status": "200",
+          "last_error": "",
+          "disabled": "0"
+        },
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "retry",
+      "kind": "realtime_transcript",
+      "statuses": [
+        503,
+        200
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/retry?flag=&uid=old&source=a+b",
+      "then": {
+        "calls": [
+          [
+            "/retry?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ],
+          [
+            "/retry?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ]
+        ],
+        "notifications": [
+          [
+            "pushd-wire",
+            "Webhook says",
+            "12345🎙"
+          ]
+        ],
+        "health": {
+          "failure_count": "0",
+          "last_failure_at": "",
+          "last_success_at": "now",
+          "last_status": "200",
+          "last_error": "",
+          "disabled": "0"
+        },
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "limited",
+      "kind": "realtime_transcript",
+      "statuses": [
+        429,
+        200
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/limited?flag=&uid=old&source=a+b",
+      "then": {
+        "calls": [
+          [
+            "/limited?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ],
+          [
+            "/limited?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ]
+        ],
+        "notifications": [
+          [
+            "pushd-wire",
+            "Webhook says",
+            "12345🎙"
+          ]
+        ],
+        "health": {
+          "failure_count": "0",
+          "last_failure_at": "",
+          "last_success_at": "now",
+          "last_status": "200",
+          "last_error": "",
+          "disabled": "0"
+        },
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "rejected",
+      "kind": "realtime_transcript",
+      "statuses": [
+        400
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/rejected?flag=&uid=old&source=a+b",
+      "then": {
+        "calls": [
+          [
+            "/rejected?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "1",
+          "last_failure_at": "now",
+          "last_status": "400",
+          "last_error": "HTTP 400"
+        },
+        "enabled": true,
+        "letters": [
+          {
+            "webhook_name": "realtime_transcript_webhook",
+            "webhook_url": "https://delivery.invalid/rejected?flag=&source=a+b&uid=pushd-wire",
+            "status_code": 400,
+            "error": "HTTP 400",
+            "idempotency_key": 0,
+            "source_id": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "exhausted",
+      "kind": "realtime_transcript",
+      "statuses": [
+        500
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/exhausted?flag=&uid=old&source=a+b",
+      "then": {
+        "calls": [
+          [
+            "/exhausted?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ],
+          [
+            "/exhausted?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ],
+          [
+            "/exhausted?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "1",
+          "last_failure_at": "now",
+          "last_status": "500",
+          "last_error": "HTTP 500"
+        },
+        "enabled": true,
+        "letters": [
+          {
+            "webhook_name": "realtime_transcript_webhook",
+            "webhook_url": "https://delivery.invalid/exhausted?flag=&source=a+b&uid=pushd-wire",
+            "status_code": 500,
+            "error": "HTTP 500",
+            "idempotency_key": 0,
+            "source_id": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "disable",
+      "kind": "realtime_transcript",
+      "statuses": [
+        403
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/disable?flag=&uid=old&source=a+b",
+      "then": {
+        "calls": [
+          [
+            "/disable?flag=&source=a+b&uid=pushd-wire",
+            "application/json",
+            0,
+            {
+              "segments": [
+                {
+                  "text": "Olá 🎙",
+                  "start": 0.5
+                },
+                {
+                  "text": "二",
+                  "words": [
+                    {
+                      "speaker": "a"
+                    }
+                  ],
+                  "end": null
+                }
+              ],
+              "session_id": "pushd-wire"
+            }
+          ]
+        ],
+        "notifications": [
+          [
+            "pushd-wire",
+            "Developer Webhook Auto-Disabled",
+            "Your realtime_transcript webhook has been auto-disabled after 100 consecutive failures. Please fix your endpoint and re-enable it from developer settings."
+          ]
+        ],
+        "health": {
+          "failure_count": "100",
+          "last_failure_at": "now",
+          "last_status": "403",
+          "last_error": "HTTP 403",
+          "disabled": "1"
+        },
+        "enabled": false,
+        "letters": [
+          {
+            "webhook_name": "realtime_transcript_webhook",
+            "webhook_url": "https://delivery.invalid/disable?flag=&source=a+b&uid=pushd-wire",
+            "status_code": 403,
+            "error": "HTTP 403",
+            "idempotency_key": 0,
+            "source_id": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "off",
+      "kind": "realtime_transcript",
+      "statuses": [
+        200
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/off?flag=&uid=old&source=a+b",
+      "then": {
+        "calls": [],
+        "notifications": [],
+        "health": {},
+        "enabled": false,
+        "letters": []
+      }
+    },
+    {
+      "name": "unset",
+      "kind": "realtime_transcript",
+      "statuses": [
+        200
+      ],
+      "message": "12345🎙",
+      "setting": "",
+      "then": {
+        "calls": [],
+        "notifications": [],
+        "health": {},
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "success",
+      "kind": "audio_bytes",
+      "statuses": [
+        200
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/success?flag=&uid=old&source=a+b,3",
+      "then": {
+        "calls": [
+          [
+            "/success?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/success?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            1,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/success?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            2,
+            "e3cdd35e6f1d88a3e6725817bb8e2e842d63b12b8f50221058a04bd9c26dadcc"
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "0",
+          "last_failure_at": "",
+          "last_success_at": "now",
+          "last_status": "200",
+          "last_error": "",
+          "disabled": "0"
+        },
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "short",
+      "kind": "audio_bytes",
+      "statuses": [
+        200
+      ],
+      "message": "12345",
+      "setting": "https://delivery.invalid/short?flag=&uid=old&source=a+b,3",
+      "then": {
+        "calls": [
+          [
+            "/short?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/short?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            1,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/short?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            2,
+            "e3cdd35e6f1d88a3e6725817bb8e2e842d63b12b8f50221058a04bd9c26dadcc"
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "0",
+          "last_failure_at": "",
+          "last_success_at": "now",
+          "last_status": "200",
+          "last_error": "",
+          "disabled": "0"
+        },
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "empty",
+      "kind": "audio_bytes",
+      "statuses": [
+        204
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/empty?flag=&uid=old&source=a+b,3",
+      "then": {
+        "calls": [
+          [
+            "/empty?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/empty?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            1,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/empty?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            2,
+            "e3cdd35e6f1d88a3e6725817bb8e2e842d63b12b8f50221058a04bd9c26dadcc"
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "0",
+          "last_failure_at": "",
+          "last_success_at": "now",
+          "last_status": "200",
+          "last_error": "",
+          "disabled": "0"
+        },
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "retry",
+      "kind": "audio_bytes",
+      "statuses": [
+        503,
+        200
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/retry?flag=&uid=old&source=a+b,3",
+      "then": {
+        "calls": [
+          [
+            "/retry?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/retry?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/retry?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            1,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/retry?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            2,
+            "e3cdd35e6f1d88a3e6725817bb8e2e842d63b12b8f50221058a04bd9c26dadcc"
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "0",
+          "last_failure_at": "",
+          "last_success_at": "now",
+          "last_status": "200",
+          "last_error": "",
+          "disabled": "0"
+        },
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "limited",
+      "kind": "audio_bytes",
+      "statuses": [
+        429,
+        200
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/limited?flag=&uid=old&source=a+b,3",
+      "then": {
+        "calls": [
+          [
+            "/limited?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/limited?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/limited?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            1,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/limited?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            2,
+            "e3cdd35e6f1d88a3e6725817bb8e2e842d63b12b8f50221058a04bd9c26dadcc"
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "0",
+          "last_failure_at": "",
+          "last_success_at": "now",
+          "last_status": "200",
+          "last_error": "",
+          "disabled": "0"
+        },
+        "enabled": true,
+        "letters": []
+      }
+    },
+    {
+      "name": "rejected",
+      "kind": "audio_bytes",
+      "statuses": [
+        400
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/rejected?flag=&uid=old&source=a+b,3",
+      "then": {
+        "calls": [
+          [
+            "/rejected?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "1",
+          "last_failure_at": "now",
+          "last_status": "400",
+          "last_error": "HTTP 400"
+        },
+        "enabled": true,
+        "letters": [
+          {
+            "webhook_name": "send_audio_bytes_developer_webhook",
+            "webhook_url": "https://delivery.invalid/rejected?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "status_code": 400,
+            "error": "HTTP 400",
+            "idempotency_key": 0,
+            "source_id": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "exhausted",
+      "kind": "audio_bytes",
+      "statuses": [
+        500
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/exhausted?flag=&uid=old&source=a+b,3",
+      "then": {
+        "calls": [
+          [
+            "/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ]
+        ],
+        "notifications": [],
+        "health": {
+          "failure_count": "1",
+          "last_failure_at": "now",
+          "last_status": "500",
+          "last_error": "HTTP 500"
+        },
+        "enabled": true,
+        "letters": [
+          {
+            "webhook_name": "send_audio_bytes_developer_webhook",
+            "webhook_url": "https://delivery.invalid/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "status_code": 500,
+            "error": "HTTP 500",
+            "idempotency_key": 0,
+            "source_id": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "disable",
+      "kind": "audio_bytes",
+      "statuses": [
+        403
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/disable?flag=&uid=old&source=a+b,3",
+      "then": {
+        "calls": [
+          [
+            "/disable?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            0,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ]
+        ],
+        "notifications": [
+          [
+            "pushd-wire",
+            "Developer Webhook Auto-Disabled",
+            "Your audio_bytes webhook has been auto-disabled after 100 consecutive failures. Please fix your endpoint and re-enable it from developer settings."
+          ]
+        ],
+        "health": {
+          "failure_count": "100",
+          "last_failure_at": "now",
+          "last_status": "403",
+          "last_error": "HTTP 403",
+          "disabled": "1"
+        },
+        "enabled": false,
+        "letters": [
+          {
+            "webhook_name": "send_audio_bytes_developer_webhook",
+            "webhook_url": "https://delivery.invalid/disable?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "status_code": 403,
+            "error": "HTTP 403",
+            "idempotency_key": 0,
+            "source_id": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "off",
+      "kind": "audio_bytes",
+      "statuses": [
+        200
+      ],
+      "message": "12345🎙",
+      "setting": "https://delivery.invalid/off?flag=&uid=old&source=a+b,3",
+      "then": {
+        "calls": [],
+        "notifications": [],
+        "health": {},
+        "enabled": false,
+        "letters": []
+      }
+    },
+    {
+      "name": "unset",
+      "kind": "audio_bytes",
+      "statuses": [
+        200
+      ],
+      "message": "12345🎙",
+      "setting": "",
+      "then": {
+        "calls": [],
+        "notifications": [],
+        "health": {},
+        "enabled": true,
+        "letters": []
+      }
+    }
+  ]
+}

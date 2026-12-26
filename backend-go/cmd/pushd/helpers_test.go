@@ -66,6 +66,7 @@ func (r *recorder) Audio(ctx context.Context, _ string, item pushd.AudioItem) er
 	return nil
 }
 
+func (r *recorder) ProjectionApplied(context.Context, string, string) error { return nil }
 func (r *recorder) Learn(_ context.Context, _ string, _ int, item pushd.SpeakerItem) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -114,8 +115,12 @@ type harness struct {
 
 func startHarness(t *testing.T, cfg config, s sinks) *harness {
 	t.Helper()
+	return harnessWithMetrics(t, cfg, s, newMetrics())
+}
+
+func harnessWithMetrics(t *testing.T, cfg config, s sinks, m *metrics) *harness {
+	t.Helper()
 	lifetime, cancel := context.WithCancel(context.Background())
-	m := newMetrics()
 	srv := newServer(cfg, s, m, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	h := &harness{srv: srv, http: httptest.NewServer(srv.routes(lifetime)), cancel: cancel, m: m}
 	t.Cleanup(func() {

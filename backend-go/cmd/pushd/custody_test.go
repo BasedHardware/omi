@@ -115,7 +115,7 @@ func TestLiveCustodyFenceStopsADeletingOwnerBeforeStorage(t *testing.T) {
 	objects, requests := storageProbe(t)
 	writer := newCustodian(objects, adapterConfig{
 		privateBucket: "private", encryptionSecret: "0123456789abcdef0123456789abcdef",
-	}, owner)
+	}, owner, newMetrics())
 	pcm := make([]byte, 3200)
 	frame, err := pushd.NewCustodyFrame(0, 0, pcm, 1733800000, false)
 	if err != nil {

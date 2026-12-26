@@ -7,6 +7,9 @@ import (
 	"math"
 	"os"
 	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 func TestWindowBufferPythonBoundaries(t *testing.T) {
@@ -170,5 +173,29 @@ func TestWindowBufferBoundsTinyRuns(t *testing.T) {
 	tail := sealed.Window()
 	if err != nil || !ok || tail.FirstSequence != maxCustodyFrames || tail.Frames[0].ByteOffset != 0 {
 		t.Fatalf("tail after checkpoint cap = %+v, present=%t", tail, ok)
+	}
+}
+
+func TestFramedWindowAgeLimit(t *testing.T) {
+	t.Parallel()
+	clk := &clock.Fixed{T: time.Unix(1, 0)}
+	buffer := NewFramedWindowBuffer("root", clk)
+	start := clk.Now()
+	for i, age := range []time.Duration{0, 60*time.Second - time.Nanosecond, 60 * time.Second} {
+		clk.T = start.Add(age)
+		closed, err := buffer.Append(CustodyRun{Start: float64(i), PCM: []byte{1, 2}, Discontinuity: i > 0, GapBefore: i > 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 && len(closed) != 0 {
+			t.Fatal("early cut")
+		}
+		if i == 2 && (len(closed) != 1 || !closed[0].Window().Framed || len(closed[0].Window().Frames) != 2) {
+			t.Fatal("missed 60 second boundary")
+		}
+	}
+	next, ok, err := buffer.Cut()
+	if err != nil || !ok || !next.Window().Framed || !next.Window().Frames[0].GapBefore {
+		t.Fatal("lost first gap of next framed window")
 	}
 }

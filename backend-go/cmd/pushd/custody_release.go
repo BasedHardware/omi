@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"math/big"
 	"slices"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 )
 
 // The process-scope half of a custody session: after its socket ends, the drain registry
@@ -55,6 +58,10 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 	if c.now().Before(c.retryAt[cid]) {
 		return false
 	}
+	// Pathless closes also schedule a playback scan (finish_ready_records).
+	if !c.marked[cid] && !c.deleted[cid] {
+		c.owed[cid] = true
+	}
 	if c.owed[cid] {
 		c.markDebt(ctx)
 		if c.owed[cid] {
@@ -65,6 +72,10 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		c.retire(cid)
 		return true // The Mark was refused for a deleting owner: its executor owns the tokens.
 	}
+	return c.releaseProducer(ctx, cid)
+}
+
+func (c *custodySession) releaseProducer(ctx context.Context, cid string) bool {
 	if token, ok := c.minted[cid]; ok {
 		c.pendingClears[tokenRef{cid, token}] = struct{}{}
 	}
@@ -73,13 +84,17 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		if ref.cid != cid {
 			continue
 		}
-		call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
+		call, cancel, ok := c.admitClose(ctx)
+		if !ok {
+			return c.retryAdmission(cid)
+		}
 		err := c.tokens.Clear(call, c.uid, cid, ref.token)
 		cancel()
 		if c.stopRetained(cid, err) {
 			return true
 		}
 		if err != nil {
+			c.m.barrierFailures.WithLabelValues("finish").Inc()
 			c.m.custodyTokens.WithLabelValues("clear", "error").Inc()
 			return c.retry(cid)
 		}
@@ -94,17 +109,33 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 }
 
 func (c *custodySession) sealDrained(ctx context.Context, cid string) bool {
-	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
-	outcome, err := c.tokens.Seal(call, c.uid, cid)
+	call, cancel, ok := c.admitClose(ctx)
+	if !ok {
+		return c.retryAdmission(cid)
+	}
+	outcome, projection, err := c.tokens.Seal(call, c.uid, cid)
 	cancel()
 	if c.stopRetained(cid, err) {
 		return true
 	}
 	if err != nil {
+		c.m.barrierFailures.WithLabelValues("seal").Inc()
 		c.m.custodyTokens.WithLabelValues("seal", "error").Inc()
 		return c.retry(cid)
 	}
-	c.m.custodySeals.WithLabelValues(sealLabel(outcome)).Inc()
+	label := sealLabel(outcome)
+	c.m.custodySeals.WithLabelValues(label).Inc()
+	switch label {
+	case "repair_hold", "producer_pending", "upload_failed", "not_batch_owner", "deleted":
+		c.m.sealRefusals.WithLabelValues(label).Inc()
+	}
+	if outcome == sealDone && projection.SealedAt > 0 && c.speaker != nil {
+		if projection.Ready {
+			wakeLearning(ctx, c.speaker, c.uid, cid, c.log)
+		} else if c.drains != nil {
+			c.drains.awaitAudio(ctx, c.tokens, c.speaker, c.uid, cid, projection.SealedAt)
+		}
+	}
 	if outcome == sealProducerPending {
 		// Another producer still owes audio. A retained drain does not wait forever on it.
 		attempts := min(c.producerPending[cid]+1, producerPendingBudget)
@@ -165,28 +196,19 @@ func (c *custodySession) outstanding() []tokenRef {
 // socket. The caller guarantees every call of the socket has returned. Each token retries
 // with backoff until stamped or ctx ends; it reports whether every token was stamped.
 func (c *custodySession) abandon(ctx context.Context) bool {
+	return c.abandonMatching(ctx, nil)
+}
+
+func (c *custodySession) abandonMatching(ctx context.Context, match func(string) bool) bool {
 	for _, ref := range c.outstanding() {
+		if match != nil && !match(ref.cid) {
+			continue
+		}
 		if c.blocked[ref.cid] {
 			continue
 		}
-		for attempt := 1; ; attempt++ {
-			call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
-			_, err := c.tokens.Abandon(call, c.uid, ref.cid, ref.token)
-			cancel()
-			if c.stopRetained(ref.cid, err) {
-				break
-			}
-			if err == nil {
-				c.m.custodyTokens.WithLabelValues("abandon", "ok").Inc()
-				break
-			}
-			c.m.custodyTokens.WithLabelValues("abandon", "error").Inc()
-			ceiling := min(time.Duration(1<<min(attempt, maxCloseBackoffExponent))*time.Second, closeRetryMax)
-			select {
-			case <-ctx.Done():
-				return false
-			case <-time.After(jitter(ceiling)):
-			}
+		if !c.abandonToken(ctx, ref) {
+			return false
 		}
 		delete(c.pendingClears, ref)
 		if c.minted[ref.cid] == ref.token {
@@ -199,12 +221,15 @@ func (c *custodySession) abandon(ctx context.Context) bool {
 
 // jitter is random.uniform(ceiling / 2, ceiling), Python's close retry spacing.
 func jitter(ceiling time.Duration) time.Duration {
-	half := ceiling / 2
-	n, err := rand.Int(rand.Reader, big.NewInt(int64(half)+1))
+	return uniformDelay(ceiling/2, ceiling)
+}
+
+func uniformDelay(low, ceiling time.Duration) time.Duration {
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(ceiling-low)+1))
 	if err != nil {
 		return ceiling
 	}
-	return half + time.Duration(n.Int64())
+	return low + time.Duration(n.Int64())
 }
 
 // sealLabel bounds seal_record_audio's refusal reasons to a closed metric label set.
@@ -239,6 +264,7 @@ func (c *custodySession) fail(ctx context.Context, cid string) {
 	defer cancel()
 	if err := c.tokens.MarkFailed(call, c.uid, cid); err != nil {
 		c.stopRetained(cid, err)
+		c.m.barrierFailures.WithLabelValues("failure_marker").Inc()
 		c.m.custodyTokens.WithLabelValues("mark_failed", "error").Inc()
 		return
 	}
@@ -258,5 +284,48 @@ func (c *custodySession) requestClose(cid string) {
 	}
 	if len(c.closeRequests) < maxSocketRecordings {
 		c.closeRequests = append(c.closeRequests, cid)
+	}
+}
+
+// stopRetained retires only local obligations. The stored token belongs to
+// the retained capture and must not be cleared, failed or abandoned.
+func (c *custodySession) stopRetained(cid string, err error) bool {
+	if !errors.Is(err, pushdrecord.ErrRetained) {
+		return false
+	}
+	c.blocked[cid] = true
+	delete(c.owed, cid)
+	delete(c.minted, cid)
+	for ref := range c.pendingClears {
+		if ref.cid == cid {
+			delete(c.pendingClears, ref)
+		}
+	}
+	c.forgetLease(cid)
+	c.retire(cid)
+	return true
+}
+
+func (c *custodySession) abandonToken(ctx context.Context, ref tokenRef) bool {
+	for attempt := 1; ; attempt++ {
+		if call, cancel, ok := c.admitClose(ctx); ok {
+			_, err := c.tokens.Abandon(call, c.uid, ref.cid, ref.token)
+			cancel()
+			if c.stopRetained(ref.cid, err) {
+				return true
+			}
+			if err == nil {
+				c.m.custodyTokens.WithLabelValues("abandon", "ok").Inc()
+				return true
+			}
+			c.m.barrierFailures.WithLabelValues("abandon").Inc()
+			c.m.custodyTokens.WithLabelValues("abandon", "error").Inc()
+		}
+		ceiling := min(time.Duration(1<<min(attempt, maxCloseBackoffExponent))*time.Second, closeRetryMax)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(jitter(ceiling)):
+		}
 	}
 }

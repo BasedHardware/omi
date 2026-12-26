@@ -45,6 +45,10 @@ func openSpeakerLearning(ctx context.Context, cfg pushdlearn.Config, m *metrics)
 
 type shadowSpeakerLearning struct{ m *metrics }
 
+func (s shadowSpeakerLearning) ProjectionApplied(context.Context, string, string) error {
+	s.m.speakerLearningTasks.WithLabelValues("retry", "shadow").Inc()
+	return nil
+}
 func (s shadowSpeakerLearning) Learn(context.Context, string, int, pushd.SpeakerItem) error {
 	s.m.speakerLearningTasks.WithLabelValues("learn", "shadow").Inc()
 	return nil

@@ -14,6 +14,7 @@ import hashlib
 import json
 
 import utils.other.audio_outbox as audio_outbox
+from utils.other.audio_frame_table import monotonic_frame_start
 from utils.pusher_audio_window import append_window_run
 from utils.pusher_protocol import BUFFERED_AUDIO_MAX_BYTES, ByteBudget
 
@@ -63,14 +64,16 @@ def fixture(sample_rate, timeline_v2, events):
         if event["discontinuity"]:
             cut(index)
         cid = event["cid"]
+        previous_end = frames[-1]["start"] + frames[-1]["samples"] / sample_rate if frames else None
+        start = monotonic_frame_start(event["start"], previous_end)
         checkpoint, stored = append_window_run(
             durable=True,
             sequence=sequence,
             buffer=buffer,
             audio_data=bytes([event["value"], 0]) * event["samples"],
-            start=event["start"],
+            start=start,
             budget=budget,
-            gap_before=event["gap_before"],
+            gap_before=event["gap_before"] if previous_end is None else abs(start - previous_end) > .002,
         )
         assert stored
         frames.append(checkpoint)

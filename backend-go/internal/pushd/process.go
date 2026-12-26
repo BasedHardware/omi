@@ -35,6 +35,7 @@ type Process struct {
 	RequestID          string
 	Phase              ClosePhase
 	Watermark          int64
+	SourceTailDurable  bool
 }
 
 func parseProcess(body []byte) (Process, error) {
@@ -54,6 +55,17 @@ func parseProcess(body []byte) (Process, error) {
 	}
 	// The sender may hold credentials. Only their presence is relevant to pushd.
 	p.HasBYOK = !falsy(fields["byok_keys"])
+	if p.HasBYOK {
+		keys, err := object(fields["byok_keys"])
+		if err != nil {
+			return Process{}, protocolError("byok_keys must be an object")
+		}
+		for _, value := range keys {
+			if firstByte(value) != '"' {
+				return Process{}, protocolError("byok_keys must be an object")
+			}
+		}
+	}
 	route, _ := optionalString(fields["finalization_route"])
 	p.External = route == "external"
 	if err := parseFinalizationFields(&p, fields); err != nil {
@@ -119,6 +131,7 @@ func parseCloseControl(p Process, fields map[string]json.RawMessage) (Process, e
 		return Process{}, invalid
 	}
 	p.Watermark = watermark
+	p.SourceTailDurable = bytes.Equal(bytes.TrimSpace(fields["source_tail_durable"]), []byte("true"))
 	return p, nil
 }
 

@@ -1,7 +1,7 @@
 # pushd
 
 A Go server for the listen→pusher WebSocket, meant to replace Python `prod-omi-pusher`
-(`backend/pusher/main.py`, `backend/routers/pusher.py`). It speaks the full
+(`backend/pusher/main.py`, `backend/routers/pusher.py`). It serves the
 `/v1/trigger/listen` wire protocol. The session engine is
 [`internal/pushd`](../../internal/pushd/README.md).
 
@@ -28,10 +28,10 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | Shared secret | A configured `PUSHER_SHARED_SECRET` requires a matching `X-Pusher-Secret` header. With no secret, `PUSHER_SHARED_SECRET_REQUIRED` (`1`, `true`, `on`, `yes`) logs a startup error and refuses trigger streams with 403 before upgrade. Otherwise verification stays disabled with a startup warning. | `TestSharedSecretRequired`, `TestMirrorRefusesMissingRequiredSecret`, `TestSharedSecretUnsetAcceptsEveryCaller`, `TestSharedSecretMatchingHeaderUpgrades`, `TestSharedSecretMissingOrWrongHeaderIsRefused403BeforeUpgrade` |
 | Admission | A bad query gets 403 before the upgrade. A bad sample rate, custody version or timeline version gets 1008 after accept. v2 gets the `202` ack first. A draining pod acks, then closes 1001. Over `PUSHD_MAX_SESSIONS` closes 1013. A settings read failure closes 1011. | `TestListenRefusesBadQueryBeforeUpgradeAndClosesAfterAcceptLikePython`, `TestListenRefusesOverCapacityWith1013`, `TestSettingsFailureClosesWith1011` |
 | Dispatch | Transcripts flush every 1 s, in order, to realtime integrations and the transcript webhook concurrently. Optional audio wakes its consumer at once. Speaker samples age 120 s. After the peer closes, the queues keep draining. | `TestFramesReachEverySinkAndQueuesDrainAfterPeerClose` |
-| Replies | A close control answers `206 unsupported`. An external close notice sends no reply. A legacy finalization request answers `201`. | `TestDelayedPlatform104RepliesJobQueuedAndTouchesNothing` |
-| Failure closes | Malformed binary frames normally close 1003. Text messages and array or object close phases raise Python application errors and close 1011. A frame over `PUSHD_MAX_FRAME_BYTES` (default 16 MiB) closes 1009 with an empty reason. `PUSHD_RECEIVE_TIMEOUT` must be positive; no frame for that interval (default 300 s) closes 1011. | `TestInvalidFrameCloseCodesMatchPython`, `TestOversizedFrameClosesWith1009`, `TestSilentUpstreamClosesWith1011AfterReceiveTimeout` |
+| Replies | An unnegotiated close control answers `206 unsupported`. An external close notice sends no reply. A legacy finalization request answers `201`. | `TestDelayedPlatform104RepliesJobQueuedAndTouchesNothing` |
+| Failure closes | Malformed binary frames normally close 1003 after drain. Text messages and array or object close phases raise Python application errors and close 1011. A frame over `PUSHD_MAX_FRAME_BYTES` (default 16 MiB) closes 1009 with an empty reason. `PUSHD_RECEIVE_TIMEOUT` must be positive; no frame for that interval (default 300 s) closes 1011. | `TestInvalidFrameCloseCodesMatchPython`, `TestOversizedFrameClosesWith1009`, `TestSilentUpstreamClosesWith1011AfterReceiveTimeout` |
 | Backpressure | A stuck audio consumer evicts the oldest optional audio. Capture keeps reading, and the drain is bounded by `PUSHD_DRAIN_TIMEOUT` plus 5 s. | `TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded` |
-| Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers; `pushd drain` (the preStop hook) calls it. SIGTERM staggers 1012 restart closes over the last half of `PUSHD_SHUTDOWN_GRACE` (at most 5 s), then drains queues. Zero grace closes immediately. A listener failure runs the same drain and returns the listener error. | `TestShutdownClosesOpenSocketsWith1012`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains`, `TestListenerErrorStillDrainsOpenSocketsAndKeepsTheError` |
+| Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers; `pushd drain` (the preStop hook) calls it. The hook waits for Python’s 20 s deregistration, uniform 0–180 s restart flags (PUSHER_DRAIN_JITTER_SECONDS), and up to 25 s for acknowledgements. Each socket finishes its next frame before 1012. Without preStop, SIGTERM staggers 1012 restart closes over the last half of `PUSHD_SHUTDOWN_GRACE` (at most 5 s), then drains queues. Zero grace closes immediately. A listener failure runs the same drain and returns the listener error. | `TestPreStopUsesFullPythonWindow`, `TestPreStopClosesBetweenFrames`, `TestPreStopWaitsForJitterAndAcknowledgement`, `TestShutdownClosesOpenSocketsWith1012`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains`, `TestListenerErrorStillDrainsOpenSocketsAndKeepsTheError` |
 | Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. `PUSHD_MODE=serve` refuses to start when `PUSHD_MAX_SESSIONS` × per-socket worst case (20 MiB with live custody, plus 8 MiB with live audio apps or audio webhook) exceeds `PUSHD_POD_MEMORY_LIMIT_BYTES` (the container limit through the downward API; default 512 MiB) less 128 MiB. Shadow never applies it. | `TestHundredsOfSessionsFitTheMemoryBudget`, `TestServeMemoryBudgetRefusesSessionsThePodCannotHold`, `TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow` |
 | Config | Defaults to shadow mode with fixed settings. Bad values fail at startup. Live settings need Redis and a Firestore project, and refuse a production database outside `based-hardware`. | `TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase` |
 | Serve gate | `PUSHD_MODE=serve` needs live settings, live developer webhooks, live FCM, live app integrations, live speaker learning and live custody, and is refused while any port lacks a production adapter; the refusal names each. Live webhooks and live custody are refused in shadow mode; live custody needs its bucket and key. | `TestServeRequiresLiveAdaptersAndSufficientMemory`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase`, `TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey` |
@@ -41,13 +41,16 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | Shadow custody | Without `PUSHD_CUSTODY=live` the custody port is nil: a shadow pod never writes audio. | `TestShadowSinksNeverWriteCustody` |
 | Deleting owner | With live custody the settings read goes through the owner fence once per socket and takes its custody switches. An owner whose deletion marker forbids access is closed 1008 before any other read or dispatch; an unreadable marker is a settings failure (1011). | `TestFencedSettingsReadTheOwnerOnceAndTakeItsCustodySwitches`, `TestADeletingOwnerIsClosedWithPolicyBeforeAnyDispatch` |
 | Custody fence | The GCS writer is wired to the Firestore owner fence: a deleting owner never reaches storage. | `TestLiveCustodyFenceStopsADeletingOwnerBeforeStorage` |
-| Custody session (C3) | A private-cloud socket registers its producer token before buffering a byte of its conversation (row 1). It commits the open window on 103, on a 104 before any legacy reply, and at the tail. An unknown storage outcome is never rerun: the socket latches, holds the token and closes 1011 (row 5). An owner fence refusal closes 1011 and leaves tokens to the deletion executor. A tombstoned conversation drops its later windows. A lost begin or clear response keeps the exact candidate (row 11). With the lease serving, frames renew at most every half lease, and a failed renewal holds the window; with the lease off, nothing renews. `audio_custody=1` gets a `203` for each committed window, only after its commit; no `204` is ever sent (D2). Only sealed windows (`pushd.SealedWindow`) reach the writer: a window that fails its seal is refused and its recording marked failed. Each committed window's conversation owes one projection debt marker (`projectionDebt.Mark`). The marker must persist before `203`. Without ACKs, writes coalesce per flush. On failure the retained drain retries with backoff before clearing the producer or sealing. A late frame on a pre-policy record (Python's `admission_fallback`, unported) is refused fail-closed before any token or recovery write and counted in `omi_pushd_custody_recovery_refused_total` (D4). Runs on the C1 `WindowBuffer` and the C2 `pushdrecord` store (`record_binding.go`), which reads its lease, seal, ledger and stage settings from Python's environment names and its producer identity from `/proc`. | `TestCustodyRegistersTheTokenBeforeBufferingAndReleasesItAtClose`, `TestFailedBeginMarksTheRecordingFailedAndHoldsTheCandidate`, `TestUnknownCommitOutcomeIsNeverRerunHoldsTheTokenAndCloses1011`, `TestProcessCloseCommitsTheWindowBeforeTheLegacyReply`, `TestOwnerFenceLatchesTheSocketWithoutTouchingTokens`, `TestDeletedConversationDropsItsLaterWindows`, `TestLostTokenResponsesKeepTheExactCandidate`, `TestIdleSocketResumesAfterLeaseLapse`, `TestServingRenewalFailureHoldsTheWindow`, `TestAudioCustodyOptInReceivesEachReceipt`, `TestNoAudioCustodyAckWithoutTheOptIn`, `TestCommittedWindowsOweProjectionDebtUntilMarked`, `TestProjectionDebtPrecedesCustodyAck`, `TestProjectionDebtFailureWithholdsAckAndProducerRelease`, `TestAWindowThatFailsItsSealNeverReachesTheWriter`, `TestRecordStoreRefusesWithoutAProducerIdentity`, `TestEmulatorRecoveryRefusedFailsClosedBeforeAnyCustodyWrite` |
+| Custody session (C3) | A private-cloud socket registers its producer token before buffering a byte of its conversation (row 1). It commits the open window on 103, on a 104 before any legacy reply, and at the tail. An unknown storage outcome is never rerun: the socket latches, holds the token and closes 1011 (row 5). An owner fence refusal closes 1011 and leaves tokens to the deletion executor. A tombstoned conversation drops its later windows. A lost begin or clear response keeps the exact candidate (row 11). With the lease serving, frames renew at most every half lease, and a failed renewal holds the window; with the lease off, nothing renews. `audio_custody=1` gets a `203` for each committed window, only after its commit. Negotiated v3 sends `204` after any timeline ack. Only sealed windows (`pushd.SealedWindow`) reach the writer: a window that fails its seal is refused and its recording marked failed. Each committed window's conversation owes one projection debt marker (`projectionDebt.Mark`). The marker must persist before `203`. Without ACKs, writes coalesce per flush. On failure the retained drain retries with backoff before clearing the producer or sealing. A late frame on a pre-policy record (Python's `admission_fallback`, unported) is refused fail-closed before any token or recovery write and counted in `omi_pushd_custody_recovery_refused_total` (D4). Runs on the C1 `WindowBuffer` and the C2 `pushdrecord` store (`record_binding.go`), which reads its lease, seal, ledger and stage settings from Python's environment names and its producer identity from `/proc`. | `TestCustodyRegistersTheTokenBeforeBufferingAndReleasesItAtClose`, `TestFailedBeginMarksTheRecordingFailedAndHoldsTheCandidate`, `TestUnknownCommitOutcomeIsNeverRerunHoldsTheTokenAndCloses1011`, `TestProcessCloseCommitsTheWindowBeforeTheLegacyReply`, `TestOwnerFenceLatchesTheSocketWithoutTouchingTokens`, `TestDeletedConversationDropsItsLaterWindows`, `TestLostTokenResponsesKeepTheExactCandidate`, `TestIdleSocketResumesAfterLeaseLapse`, `TestServingRenewalFailureHoldsTheWindow`, `TestAudioCustodyOptInReceivesEachReceipt`, `TestNoAudioCustodyAckWithoutTheOptIn`, `TestCommittedWindowsOweProjectionDebtUntilMarked`, `TestProjectionDebtPrecedesCustodyAck`, `TestProjectionDebtFailureWithholdsAckAndProducerRelease`, `TestAWindowThatFailsItsSealNeverReachesTheWriter`, `TestRecordStoreRefusesWithoutAProducerIdentity`, `TestEmulatorRecoveryRefusedFailsClosedBeforeAnyCustodyWrite` |
 | Custody interruptions | Commit outcome unknown: committed once, never rerun, no `203`, token held, 1011. Peer gone after commit: one commit, the debt still marked, then the exact token cleared and sealed. SIGTERM mid-commit: 1012, nothing released while the call is outstanding, then marked, cleared and sealed within the drain grace, never abandoned. Reconnect mid-conversation: each socket its own token and custody root; each clears only its own token, and a seal that finds the other producer pending is retried (fakes, and the real token store on the emulator). | `TestInterruptionCommitOutcomeUnknown`, `TestInterruptionPeerGoneAfterCommit`, `TestInterruptionSIGTERMMidCommit`, `TestInterruptionReconnectMidConversation`, `TestEmulatorReconnectMidConversationReleasesEachExactToken` |
 | Custody drains | A closed socket's exact-token clears and seals run at process scope, up to 64 retained (`PUSHER_MAX_CLOSED_RECORD_DRAINS`), retried with Python's backoff; `producer_pending` retires after 6. Past the cap, the settled socket's tokens are abandoned instead. On SIGTERM, drains get `PUSHD_CUSTODY_DRAIN_GRACE` (30 s), then are cancelled, and only a socket whose calls have all returned is abandoned (4 at once, 256 queued, 60 s queue deadline); one still inside a call keeps its token held (row 9). | `TestShutdownAbandonsOnlyDrainsWhoseCallsReturned`, `TestShutdownWithUnknownStorageOutcome`, `TestDrainRegistryAbandonsWhatItCannotRetain` |
 | Custody harness | On the integrated C1 buffer, C2 store, owner fence and writer: heap per private-cloud socket with a 59 s 16 kHz window open while 64 drains are retained; 12 fence reads per committed window with regional routing off on the emulator (`omi_pushd_firestore_reads_total{op="custody_<kind>"}`, the owner's ceiling), with C2's token reads metered apart (`custody_token_<kind>`); release and settled abandon on real rows. | `TestPrivateCloudCustodyMemoryHarness`, `TestIntegratedCustodyReadsPerWindowAndRelease` |
-| Custody gates | `PUSHD_CUSTODY=live` refuses to start until `RECORD_PRODUCER_PROOF_COVERAGE=pusher,pushd`, so record seal repair lists pushd pods before a pushd producer token can exist (custody C0, SCA-8598 rev 5; the key is set only after C0 SERVING, its 24 h readback and the permanent floor). It also refuses Python custody flags pushd does not port: `AUDIO_CUSTODY_FRAMED_PERCENT>0`, `LIVE_PRIVACY_LEASE=serve`, `PUSHER_STORAGE_PCM_BUDGET_MB>0`, `PUSHER_RECORD_CLOSE_NOTIFY_ENABLED`. Regional raw-live requires both `PUSHD_REGIONAL_RAW_LIVE=on` (default off) and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true`, with a distinct `BUCKET_AUDIO_CANONICAL_REGIONAL`. | `TestRegionalRawLiveOptInLiftsOnlyItsOwnGate`, `TestLiveCustodyIsRefusedUntilProducerProofCoversPushd`, `TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort` |
+| Custody gates | `PUSHD_CUSTODY=live` refuses to start until `RECORD_PRODUCER_PROOF_COVERAGE=pusher,pushd`, so record seal repair lists pushd pods before a pushd producer token can exist (custody C0, SCA-8598 rev 5; the key is set only after C0 SERVING, its 24 h readback and the permanent floor). It refuses `LIVE_PRIVACY_LEASE=serve` and reads the existing Python framing, compression, record-close and PCM admission settings. Regional raw-live requires both `PUSHD_REGIONAL_RAW_LIVE=on` (default off) and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true`, with a distinct `BUCKET_AUDIO_CANONICAL_REGIONAL`. | `TestRegionalRawLiveOptInLiftsOnlyItsOwnGate`, `TestLiveCustodyIsRefusedUntilProducerProofCoversPushd`, `TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort` |
 
-Metrics are served at `/metrics`. Python's names are in parentheses:
+In serve mode, configure the scraper and process with Python’s `METRICS_SECRET` for
+`GET /metrics`. The shadow chart keeps its existing PodMonitoring contract.
+`TestPythonMetricsRoute` checks eleven FastAPI responses including status, media
+type and error JSON. The process series differ. Python’s names are in parentheses.
 `omi_pushd_active_ws_connections` (`pusher_active_ws_connections`),
 `omi_pushd_queue_drops_total` and `omi_pushd_queue_dropped_bytes_total` (same `queue`
 labels), `omi_pushd_sessions_total{outcome,reason}`, `omi_pushd_frames_total{opcode}`,
@@ -55,14 +58,13 @@ labels), `omi_pushd_sessions_total{outcome,reason}`, `omi_pushd_frames_total{opc
 `omi_pushd_finalization_requests_total{route,byok}`. Logs are JSON with closed causes. They never carry uids,
 conversation ids or remote text.
 
-Deliberate differences from Python: a protocol error closes the socket at once, where
-Python leaves it open until the 30 s drain ends. permessage-deflate is declined, and listen's `websockets` client falls back to
-uncompressed frames. A projection debt Mark has 30 s (`closeMetadataDeadline`), where Python
-gives each marker attempt 1.25 s (`MARKER_ATTEMPT_SECONDS`); this goes with the D1 work.
+The server declines permessage-deflate, and listen's `websockets` client falls back to
+uncompressed frames. Both fast-close paths bound each marker attempt at 1.25 s.
+`TestPythonMarkerAttempt` compares the deadline and the committed Firestore fields.
 
 ## Replay the HTTP routes
 
-From `backend-go/`, run `../backend/.venv/bin/python -B tools/replay/pusher.py`
+From `backend-go/`, run `PYTHONPATH=.:../backend ../backend/.venv/bin/python -B tools/replay/pusher.py`
 after backend setup and with the Go modules cached. Add `--python-only` to inspect
 the reference trace. Both runs include a deliberate retry-state mismatch to
 check that the comparison detects it.
@@ -72,6 +74,115 @@ repeated drains, and liveness. The runner compares HTTP status, JSON body and
 drain state after each request. It loads just the Python route definitions
 with an isolated readiness gate, and calls Go's router with `httptest`.
 This covers neither service startup and middleware nor WebSocket delivery.
+
+## Trigger replay and limits
+
+Run from `backend-go` with the backend Python 3.11 environment. The HTTP recorder
+uses the real Python handlers and an isolated readiness gate. The frame recorder
+uses the port_goldens network guard, FastAPI router, HTTP metrics middleware,
+Redis and Firestore emulator. Each frame is zlib-compressed then base64 encoded.
+The terminator in most sequences is an intentionally invalid binary frame, so both
+peers return an observable close. The strict secret setting is enabled. `TestPythonSocketSettings` compares 17 Redis and Firestore combinations including three pages of app IDs. The 119 socket sequences include 45 private captures. They compare destination bucket, upload order, decrypted digests, metadata, object names, sizes, generations, producer session counts, abandonment, debt, revision, admission and seal fields. The 257-segment case keeps the socket and developer webhook active. The backend-sync app route caps requests at 256 segments, so the app adapter refuses that delivery without splitting the event. The socket replay compares arguments at the dispatch boundary. Two adapter replays extend that check.
+
+* `TestPythonDeliveries` checks developer webhook requests, retry keys, chunk digests,
+  notification arguments, Redis health, disablement and dead letters. The recorder
+  resolves the synthetic targets to loopback. Retry delays are zero on both sides.
+* `TestPythonIntegrationHandoff` checks Go requests against Python backend-sync inputs
+  and replays the resulting HTTP receipts, including duplicates. The recorder substitutes
+  OIDC and the outbound notification transport, runs the direct pusher functions and
+  backend-sync routes, and compares HTTP deliveries, Redis health and pub/sub events,
+  notifications and decrypted chat fields. It also reads the sync request owner and effect
+  claims. Sync assigns deterministic message IDs and adds the conversation to
+  `memories_id` where direct Python leaves an empty list. Both links are recorded separately.
+  The difference is in Python’s `utils/app_integrations.py` and belongs to the sync owner.
+  The 20 cases include eight proactive responses. The recorder checks model prompts,
+  simultaneous ordinary and proactive notifications, empty and invalid payloads,
+  oversized prompts, short output, per-app throttling and the shared daily budget.
+  It substitutes the Firebase identity lookup and model output. App HTTP uses loopback.
+  Five messages in four cases have different conversation links. The other sixteen
+  cases match all shared effects. Thirteen duplicate requests add no effects.
+
+```sh
+PYTHONPATH=.:../backend ../backend/.venv/bin/python tools/replay/pusher.py --record
+scripts/with-redis.sh scripts/with-firestore.sh env PYTHONPATH=.:../backend ../backend/.venv/bin/python cmd/pushd/testdata/record.py
+export PYTHON311=$PWD/../backend/.venv/bin/python
+export OMI_DEVWEBHOOK_PYTHON_REDIS_PARITY=1 PUSHDRECORD_TEST_PYTHON=$PYTHON311 PUSHDPROJECTION_TEST_PYTHON=$PYTHON311
+scripts/with-postgres.sh scripts/with-redis.sh scripts/with-firestore.sh go test -count=1 -race ./cmd/pushd ./internal/pushd ./internal/adapters/pushd... ./internal/adapters/devwebhook
+```
+
+| Message or effect | Python | Go | Evidence and limits |
+| --- | --- | --- | --- |
+| Health, readiness, drain | `pusher/main.py`, `ws_drain.py` | Loopback preStop, 20 s deregistration, independent uniform offsets, next-frame close, 25 s ack budget | `TestPusherRouteReplay` compares 12 steps. `TestPreStopUsesFullPythonWindow` controls the clock. |
+| Trigger admission, 100 heartbeat | FastAPI binds uid, rate, client kind, timeline, custody and close versions | Query validation, secret check, sample-rate and version policy, heartbeat, 1012 restart | `TestPythonFrames` covers the strict mode, rejected upgrades, malformed bodies, binary and text closes and a drain flag. |
+| 101 PCM, 202 timeline | Timeline v2 trims overlaps, drops duplicates. Optional bytes go to audio apps then developer webhooks. | Same queues, raw bytes to backend-sync and webhook | Replay compares ordered batch digests, sample rates and ack JSON under v1 and v2. |
+| 102 transcript, 103 conversation | Realtime integrations and developer webhook run concurrently. The transcript memory id only routes that item. | Backend-sync owns app eligibility, webhook delivery, proactive processing and messages. Go owns developer delivery, breaker, health, dead letters and auto-disable. | Replay compares both sink streams and oldest eviction. `TestPythonTranscriptCadence` checks the next flush after a slow delivery. `TestPythonWrittenAudioSettingsReachSessionAndAutoDisable` exercises Redis readback. The separate backend-sync replay includes app calls, chats, Redis and publish outcomes. |
+| 104 finalization, 201 result | External route signals close. Legacy route claims a durable job or refuses missing coordinates. | Read-only status for delayed legacy requests. Python retains durable execution. | Replay covers missing coordinates, malformed key envelopes and 15 emulator jobs including external, missing, terminal, blocked, stale v1/v2, leased and owned elsewhere. Server update times must stay unchanged. |
+| 104 prepare, abort, commit, 204 capability, 206 result | Negotiated v3 tracks request id, byte watermark, producer and terminal choice. | Live custody uses Python’s existing opt-in cohort. The watermark includes duplicate bytes. A pending close gets a one-second scan while the socket stays open. Negotiated requests wait for a terminal choice until disconnect. A prepared disconnect holds the exact token for repair. | `TestPythonFrames` compares 204, 206, reply ordering, active tokens, abandonment, admission, seal and debt. Five cases inspect the producer and seal before disconnect. `TestCloseNotifyMatchesPython` checks cohort selection. |
+| 105 speaker | Age check, flush at disconnect, authorized learning | Delayed Cloud Task to backend-sync | Replay compares identifiers, task envelopes, Python authorization and ledger transitions, with extraction stubbed. Dispatch timing differs. |
+| Private audio, 203 receipt | Producer barrier, window commit, media and manifest, ACK, chunk projection, debt and close repair | Fenced token and storage adapters, durable marker before ACK, retained drain and seal | Window and receipt fixtures in internal/pushd, Firestore tests in pushdrecord and pushdprojection. Private socket replay pins the source root and GCS generations and compares full 203 receipts. Five cases also compare every Firestore route field and document ID for regional media, framed media, a zero percent cohort, standard protection and a failed upload. The Python recorder stubs derived chunk uploads and declines optional playback scheduling. It retains the SDK, PCM readback and Firestore transactions. |
+| Published audio | Successful refresh requests voice and identity retries | Seal observation or bounded readback requests a coalesced retry | `TestSealWakesLearningOnlyWithPublishedAudio` and `TestLearningSeesProjectionPublishedAfterSeal` replay Python’s saved audio list and wake decisions. The short test substitutes discovery. `TestPythonRepairsGoCapture` runs Python rebuild on the exact encrypted Go objects and sealed emulator rows. It compares the complete stored files for a gap, a regional capture and an empty capture with Python’s, then observes the two learning retries. |
+| FCM | Developer reply and auto-disable notifications, plaintext, collapse tags, per-device retries, cleanup | pushdfcm, owner-fenced cleanup. No invalidation analytics. | `TestPythonTokenCleanup` compares 15 documents at the grace boundary, then checks the deletion fence. pushdfcm compares 20 SDK batches and stored token outcomes, including 58 loopback sends. |
+
+### Metrics and rollout dependencies
+
+* The frame replay checks deltas of `omi_pusher_http_requests_total`,
+  `omi_pusher_trigger_auth_total`, `pusher_socket_frames_total`,
+  `pusher_socket_closed_total` and `pusher_queue_{drops,dropped_bytes}_total`.
+  It also checks `omi_journey_{accepted_total,terminal_total,failure_reason_total}`
+  for `pusher_session` and observation counts for `omi_journey_latency_seconds` and
+  `omi_pusher_http_response_seconds`. Operational routes do not count as upgrades.
+  Go also exposes
+  `omi_pusher_http_response_seconds`, `pusher_active_ws_connections`, `pusher_ready`,
+  `pusher_drain_in_progress`, `omi_pusher_projection_debt_total`,
+  `omi_pusher_record_seal_refused_total` and `omi_live_audio_unreceipted_sessions_total`.
+  The `pusher_receive_work_{duration_seconds,stalls_total,stalled_handlers}` series
+  cover record begin, custody commit and queue drain. `TestReceiveStallCountedOnce`
+  checks the 300 s crossing. Python also times projection enqueue, inline finish
+  and drain readback, upload and refresh.
+* Python-only paths still own `omi_pusher_audio_file_{projection,full_discovery}_total`,
+  `omi_pusher_close_refresh_retries_total`, `pusher_private_cloud_upload_drops_total`,
+  `pusher_silent_run_flushes_skipped_total`, `pusher_reconcile_lists_skipped_total`,
+  `omi_pusher_storage_pcm_errors_total`, `omi_audio_custody_backpressure_total`,
+  `omi_audio_timeline_chunks_written_total`, `omi_fallback_total` and
+  `omi_queue_rows_total{queue="record_projection_rebuild"}`.
+  Python's background tasks report `omi_executor_{task_active,task_queued,max_workers}`.
+  A successful media receipt says nothing about completed playback chunks.
+  Keep chunk and refresh alerts on the Python projection workers.
+* `TestPythonCloseAdmission` replays five snapshots of
+  `omi_pusher_record_close_{abandoned_total,abandoned_outstanding,outstanding_refusals_total,refusals_total}`.
+  The recorder shortens Python’s 30 s deadline to 250 ms for blocked executor calls.
+  Go uses virtual time and the original deadline. Both admit four active calls and
+  twelve outstanding with Python’s default sixteen workers. Go waits for a late
+  store call to return before retrying that socket or abandoning its producer.
+  `TestCloseCapacityLeavesProducerHeld` checks the token and seal on the emulator.
+* Both paths expose `omi_pusher_storage_pcm_{inflight_bytes,budget_limit_bytes,refusals_total}`,
+  `omi_pusher_record_barrier_failures_total` and
+  `omi_audio_custody_{commits_total,failures_total,would_drop_total,last_risk_timestamp_seconds}`.
+  The replay compares receipts, tail refusals and unreceipted sessions. Go updates failure
+  counters at the storage port and has no queued chunk projection stage.
+* The socket replay checks `omi_audio_timeline_replay_conflicts_total` against
+  regular and gapped windows. Both engines also expose `omi_audio_pcm_storage_total`,
+  `omi_audio_pcm_storage_{input_bytes,saved_bytes}_total` and
+  `omi_audio_pcm_storage_{seconds,stage_seconds,stage_timeout_overshoot_seconds}`.
+  `TestPythonPCMStorage` compares seven Python decisions and their output hashes.
+  The recorder uses a 5 s budget for bitexact FFmpeg comparisons and an expired
+  deadline for fallback. The 60 s boundary replay disables compression to separate
+  window cuts from codec timing. Production gives both children 400 ms together.
+  Provide FFmpeg in the runtime for equivalent compression. Missing binaries keep PCM.
+  The Listen connector owns `pusher_circuit_breaker_state`. Python retains
+  `listen_finalization_retries_total` and the capture and conversation finalization
+  journey terminal events. It also owns STT cohort refresh and Pinecone mutation shutdown.
+  The durable path skips the legacy batch digest ledger in `routers/pusher.py:1003`.
+  Both engines treat an overlap outside the open window as unverified in this mode.
+* Before any traffic, size the termination budget for up to 230 s in the hook
+  plus SIGTERM and worker cleanup. The current chart budgets only 5 s for the hook.
+  The load balancer must retain removed connections across that window.
+  Keep Python projection repair and backend-sync available. Neither a shutdown nor
+  an exhausted readback schedule guarantees a retry after a later repair. The three
+  waits are sequential (15, 60 and 180 seconds), with at most 128 concurrent observers.
+  No new index is needed
+  for seal readback. Each check reads the deletion marker, tombstone and recording,
+  up to nine additional reads without transaction retries.
 
 ## Production adapters
 
@@ -105,21 +216,28 @@ delivery adapters below.
    `trigger_realtime_audio_bytes` in a bounded background slot, so app lookup, delivery,
    breaker and health stay in Python.
 4. **Finalization** (opcode `104`): Python retains the live-capture job. pushd
-   counts external close notices. Unexpected legacy requests get Python's
-   `job_queued` response (or `durable_job_required` when coordinates are missing).
-   Custody owns applying the recording-close action once private-cloud sessions
-   are admitted. See the [rollout and rollback order](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-11-pushd-external-finalization.md).
+   counts external close notices and performs no job read for them. Delayed legacy
+   requests with coordinates read the deletion marker and job in one transaction
+   in live mode. Python also reads the job and normally the marker. Missing coordinates
+   get `durable_job_required`. Actionable jobs, read errors and shadow requests
+   retain the nonterminal `job_queued` fallback. Live job reads time out after 2 s.
+   Custody applies the recording-close action before any legacy reply. See the [rollout and rollback order](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-11-pushd-external-finalization.md).
 5. **Speaker learning** (`speakerLearner`): the dark port schedules unnamed tasks.
-   The C4 projection port must call `pushdlearn.Tasks.ProjectionApplied` after a successful
-   projection commit makes audio readable. Backend-sync owns the execution and the ledger
+   A successful seal calls `pushdlearn.Tasks.ProjectionApplied` when the transaction sees
+   published audio on an open recording. A debt marker alone never wakes learning.
+   `TestSealWakesLearningOnlyWithPublishedAudio` covers this distinction. Rebuilds that
+   first publish audio after seal are checked after successive waits of 15, 60 and 180 seconds.
+   These are Python’s close refresh retry delays. A pod tracks at most 128 observations,
+   cancels them on shutdown and releases the custody slot before waiting. A later or
+   missed publication needs a wake from the rebuild committer. Backend-sync owns the execution and the ledger
    claim. See the [speaker learning contract](../../../backend/docs/listen_pusher_pipeline/speakers.md#pushd-speaker-learning).
 6. **Private-cloud custody**: the window writer (`custodian`) is done:
    [`pushdcustody`](../../internal/adapters/pushdcustody/README.md) commits one immutable
    media object and one manifest per window, behind the
    [`pushdowner`](../../internal/adapters/pushdowner/README.md) fence (deletion marker,
    legal-hold gate, conversation tombstone), and its receipt encodes as a byte-identical
-   `203`. With live custody the owner fence adds 2 Firestore reads per socket (marker and
-   `users/{uid}`, which `pushdsettings` also reads) and 12 per window, measured on the
+   `203`. With live custody the owner fence uses 2 Firestore reads per socket (marker and
+   `users/{uid}`, including the protection level) and 12 per window, measured on the
    emulator: the marker, legal-hold gate and tombstone before and after each of the two
    objects. Regional routing adds four reads per reservation and four per regional
    publication attempt (the same authorities plus the route). The C2 token transactions add about 9 reads per conversation. The C3 custody
@@ -133,9 +251,16 @@ delivery adapters below.
    The existing `record_projection_rebuild` CronJob runs every minute, and playback can
    refresh the projection on demand. pushd runs no in-process playback coordinator and
    does no per-flush `chunks/` projection. `unported()` is now empty. The live adapter,
-   custody and memory checks still apply. Record-close v2
-   (`204`/`206`) and the PCM admission budget stay unported, and their Python flags refuse
-   live custody (`custody_gate.go`). A pod without every custody port (a shadow pod) never
+   custody and memory checks still apply. Record-close v3
+   (`204`/`206`) requires `PUSHER_RECORD_CLOSE_NOTIFY_ENABLED`, a matching
+   `_SERVE_PERCENT` or `_SERVE_UID_SHA256S` cohort (default 100 percent), and durable outbox.
+   `PUSHER_STORAGE_PCM_BUDGET_MB` enables process-wide storage admission at 27 MiB and above.
+   A quarter is reserved for socket tails. Live refusals hold intake and retry the original window
+   after 50 ms. A refused tail retains the producer and sends no receipt.
+   An unresolved storage write also requests a repair scan and closes 1011, even if
+   a malformed frame initiated the final flush.
+   `TestPythonPCMAdmission` checks the Python limits and usage transitions.
+   `TestLiveAdmissionRetriesOriginalWindow` checks resumption with the emulator. A pod without every custody port (a shadow pod) never
    builds a custody session; `get_user_private_cloud_sync_enabled` defaults to **true** for a
    user without the field, so most users have it on. Such sessions are counted in
    `omi_pushd_unported_sessions_total{capability="private_cloud_custody"}`.
@@ -195,8 +320,8 @@ Shadow mode sends no notifications.
   account's document with the same token; pushd never writes outside the owner.
 - **External effects**: one FCM `messages:send` per device token, with firebase_admin's
   message (notification, Android collapse key and tag, APNs collapse id, webpush headers and
-  icon). Retries at most 4 on 500/503 (or 413/429/503 with `Retry-After`) and 1 on a
-  transport failure. Moving a user from Python to pushd moves the notification; live FCM is
+  icon). Retries at most 4 on 500/503 (or 413/429/503 with `Retry-After`) and one each on
+  dial failure and disconnect before headers. Moving a user from Python to pushd moves the notification; live FCM is
   refused in shadow mode, so it is never doubled.
 - **Access**: FCM authenticates with the pod's application-default identity. The chart's
   only identity today is the read-only Firestore service account (`firestoreServiceAccount`),

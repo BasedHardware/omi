@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -12,6 +13,9 @@ import (
 const UploadName = "synchttp-upload"
 
 const probeMethod = "PUT"
+
+// ErrWALConflict preserves the unhandled Python receipt error on PUT.
+var ErrWALConflict = errors.New("sync: inconsistent WAL handoff")
 
 // UploadIntake owns custody from the original bytes through the committed
 // session manifest. The slices are borrowed only for the duration of Submit.
@@ -68,6 +72,8 @@ func UploadDeclaration(byokHeaders []string) apix.Unit {
 	probe.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	upload := routePolicy("POST", local)
 	upload.StreamUpload = true
+	upload.AuthActivity = apix.AuthWithActivityHooks
+	probe.AuthActivity = apix.AuthWithActivityHooks
 	upload.MaxBodyBytes = 1000*maxPart + (1 << 20)
 	upload.Headers = append(upload.Headers, "X-Omi-Phone-First")
 	upload.Headers = append(upload.Headers, byokHeaders...)
@@ -87,8 +93,8 @@ func (p Ports) uploadProbe(ctx context.Context, c apix.Call, in apix.Input, inta
 		return o, nil
 	}
 	if in.Header("X-Omi-Wal-Receipt") != "lookup" {
-		if q.Recovery != "" && q.Recovery != "prepare" {
-			return workerError(ErrUnavailable), nil
+		if q.Recovery != "prepare" {
+			q.Recovery = ""
 		}
 		// Even an empty coverage header takes precedence over a retry handle.
 		if len(in.HeaderValues("X-Omi-Wal-Coverage")) != 0 {
@@ -100,16 +106,19 @@ func (p Ports) uploadProbe(ctx context.Context, c apix.Call, in apix.Input, inta
 	if o := p.throttle(ctx, c, "Receipt lookup throttled", true); o.Status != 0 {
 		return o, nil
 	}
-	for i, f := range q.Files {
-		if strings.ContainsAny(f.Name, "/\n") || i > 0 && q.Files[i-1].Name == f.Name {
+	for _, f := range q.Files {
+		if strings.Contains(f.Name, "/") || f.Name == "." {
 			return detail(422, "Invalid receipt lookup"), nil
 		}
 	}
 	status, err := intake.LookupUpload(ctx, c, p.identity(c.Tenant(), q.Files))
+	if errors.Is(err, ErrWALConflict) || errors.Is(err, ErrInvalidStatus) {
+		return internalFailure()
+	}
 	if err != nil {
 		return workerError(err), nil
 	}
-	if !SessionHandle(status.JobID) || status.Reason == "batch_artifact_missing" ||
+	if !strings.HasPrefix(status.JobID, "bp_") || status.Reason == "batch_artifact_missing" ||
 		(status.State != "queued" && status.State != "processing" && status.State != "completed") {
 		return reply(204, nil), nil
 	}
@@ -187,21 +196,42 @@ func submitted(ctx context.Context, c apix.Call, b Batch, raw [][]byte, intake U
 	return start(s, false)
 }
 
-// The upload wave excludes all query and special-header shapes in the shell.
-// A multipart or policy exception is Python's to interpret. No discovery,
-// enrollment, recovery, or Record settlement runs on this path.
+// Keep the original multipart available until Submit starts custody. Only
+// the established session owner may accept a batch on this path.
 func (p Ports) ordinaryUpload(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake) output {
 	forward := output{ForwardUpload: true}
 	files, o := parts(in, false)
 	if o.Status != 0 || ctx.Err() != nil {
 		return forward
 	}
-	count := len(files)
-	files = canonical(files)
-	if len(files) != count {
+	platform := strings.ToLower(strings.TrimSpace(in.Header("X-App-Platform")))
+	if utf8.RuneCountInString(platform) > 64 {
+		platform = ""
+	}
+	if len(platform) > 64 {
 		return forward
 	}
-	b := Batch{Received: p.Clock.Now(), Device: device(in)}
+	b := Batch{ClientPlatform: platform, Received: p.Clock.Now(), Device: device(in), Conversation: query(in, "conversation_id")}
+	const location = "X-Omi-Conversation-Geolocation"
+	b.Headers = map[string][]string{location: in.HeaderValues(location)}
+	if o = offsets(in, &b); o.Status != 0 {
+		return forward
+	}
+	files = canonical(files)
+	if len(files) == 0 {
+		return reply(200, fields{"new_memories": []string{}, "updated_memories": []string{}})
+	}
+	if b.Conversation != "" {
+		var target fields
+		found, err := p.Store.Load(ctx, c, "conversations", b.Conversation, &target)
+		if err != nil || !found || target["record_lane_owner"] != nil || target["deleted"] == true {
+			return forward
+		}
+		memo, err := intake.RecordMemo(ctx, c, b.Conversation)
+		if err != nil || memo.Wait != "" {
+			return forward
+		}
+	}
 	if o = validate(files, &b, float64(b.Received.UnixMicro())/1e6, false); o.Status != 0 {
 		return forward
 	}

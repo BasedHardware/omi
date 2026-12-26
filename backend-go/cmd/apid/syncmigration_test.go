@@ -222,7 +222,7 @@ func TestSyncUploadCompatibility(t *testing.T) {
 	const receipt = "X-Omi-Wal-Receipt"
 	probe(http.MethodPut, path, "", 204)
 	probe(http.MethodPut, path, receipt, 204)
-	probe(http.MethodPut, path, "X-Omi-Wal-Coverage-Recovery", 503)
+	probe(http.MethodPut, path, "X-Omi-Wal-Coverage-Recovery", 204)
 	for _, key := range userstail.BYOKHeaders() {
 		probe(http.MethodPost, path, key, 503)
 	}

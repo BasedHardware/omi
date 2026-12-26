@@ -168,6 +168,8 @@ allowlist before any client opens.
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | support-cli | 2 | 0 | 0 | 0 | 0 |
+| synchttp-held-audio | 1 | 1 | 1 | 1 | 1 |
+| synchttp-held-commit | 1 | 0 | 0 | 0 | 0 |
 | synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
@@ -314,7 +316,7 @@ shutdown starts.
 
 ## synchttp-status-poll
 
-`GET /v2/sync-local-files/{job_id}` for Go Batch session handles only, in pure Go
+`GET /v2/sync-local-files/{job_id}` in pure Go
 ([synchttp.StatusPollUnit](../../internal/api/synchttp/statuspoll.go)). Design: omi-knowledge-base
 `projects/backend-target-architecture/sync-status-poll-go-2026-12-14.md` (revision 2, SCA-9171).
 The URL map sends it only `GET` on `^/v2/sync-local-files/bp_go_[a-f0-9]{64}$`; every other
@@ -325,7 +327,7 @@ writers. It answers as Python's `get_sync_job_status` → `read_go_sync_job_stat
 | Step | Store | Access | Answer |
 | --- | --- | --- | --- |
 | `surface_open` query validation | — | — | 422, FastAPI's body |
-| Id outside `bp_go_[a-f0-9]{64}` (a misroute) | — | none | 503 retrying, `Retry-After: 10`, never a durable 404 |
+| Other ids | Redis legacy jobs, Firestore Batch intake, ledger and archive | read | See [poll routing and limits](../../internal/api/synchttp/README.md#status-poll-routing) before changing the selector |
 | Poll counter `rl:[stage:]sync_job_poll:{uid}`, 40 per 20 s, shared with Python, fails open | Redis | `EVAL` (the only write) | 429 `Sync job polling too frequent; retry later`, `Retry-After: 20` |
 | Session status (workerd's session-status read) | Postgres `session_chunks`, `sessions`, `queue_tenants` under the shared tenant lock | read | 200 workerd's wire unchanged; 404 `Sync job not found` only when the session is absent or the tenant erased; 503 retrying on any other failure |
 
@@ -347,11 +349,9 @@ each recorded workerd reply (queued, processing, completed with and without
 and processing, `batch_unit_held`, empty lane) through the unit and compares status, body bytes and `Retry-After`,
 plus the 404, 503, 429 and 422 answers and the Redis key. Workerd emits no `frame_outcomes_v1`
 or `batch_artifact_missing` for a session, so those class-A rows have no
-session form. The class-B answers (malformed `bp_go_` with no row, over 128 characters, a seeded
-ledger row with a view, privacy-blocked, authority-blocked, cancelled, without a view, two rows,
-Python engine) are recorded as Python serves them today, for the cleanup PR; Python's own pins
-are `backend/tests/unit/test_sync_go_batch_status.py`. apid answers each of them, and `bp_…`,
-`bp_wh_…` and legacy ids, with the retrying 503 and no read (`TestStatusPollGuardReadsNothing`).
+session form. For the other handles, `TestStatusPollStores` compares the mounted reader
+with Python on the Firestore and Redis emulators. Keep the existing session-only selector
+until the pending write paths in the package README have parity.
 
 `omi_apid_sync_job_poll_requests_total` and `omi_apid_sync_job_poll_throttled_total` count
 what Python's `omi_sync_job_poll_requests_total` and `omi_sync_job_poll_throttled_total` count,
@@ -445,7 +445,7 @@ its audio. A parked `to_python` owner still drains one sealed page per retry.
 
 Add `POST /v1/sync-local-files` for the retired 410 and
 `PUT /v2/sync-local-files` for the metadata-only probe. A 204 asks the
-client to upload. Only an exact committed Go receipt can return a handle.
+client to upload. Lookup checks the Python Batch ledger before the Go receipt.
 Record waits, coverage recovery and legacy receipts still need their existing
 authority before traffic can move. No deployment or URL-map change is implied.
 

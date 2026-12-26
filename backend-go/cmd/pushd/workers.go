@@ -14,11 +14,11 @@ const (
 	audioWakeInterval       = time.Second
 )
 
-// transcripts flushes queued transcript items every second, in order. Each item goes to
+// transcripts waits a second after each batch, then drains in order. Each item goes to
 // every transcript sink concurrently; one sink's failure never blocks the others. After the
 // socket closes it keeps going until the queue is empty.
 func (c *connection) transcripts(ctx context.Context, stop <-chan struct{}) {
-	tick := time.NewTicker(transcriptFlushInterval)
+	tick := time.NewTimer(transcriptFlushInterval)
 	defer tick.Stop()
 	for {
 		stopped := wait(ctx, stop, tick.C, nil)
@@ -28,6 +28,7 @@ func (c *connection) transcripts(ctx context.Context, stop <-chan struct{}) {
 		if stopped || ctx.Err() != nil {
 			return
 		}
+		tick.Reset(transcriptFlushInterval)
 	}
 }
 

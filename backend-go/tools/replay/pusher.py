@@ -1,6 +1,6 @@
 """From backend-go with FastAPI, httpx and cached Go modules:
-    python tools/replay/pusher.py --python-only
-    python tools/replay/pusher.py
+    PYTHONPATH=.:../backend ../backend/.venv/bin/python tools/replay/pusher.py --python-only
+    PYTHONPATH=.:../backend ../backend/.venv/bin/python tools/replay/pusher.py
 """
 
 import argparse
@@ -16,10 +16,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 import httpx
 
-from verify import require
-
 GO = Path(__file__).resolve().parents[2]
 BACKEND = GO.parent / 'backend'
+
+
+def require(condition, detail):
+    if not condition:
+        raise SystemExit(str(detail))
 
 
 async def observe(steps):
@@ -36,7 +39,11 @@ async def observe(steps):
         if isinstance(node, ast.AsyncFunctionDef) and node.name in {'health_check', 'ready', 'drain'}
     ]
     require(len(tree.body) == 3, 'expected health_check, ready and drain in pusher/main.py')
-    namespace = dict(app=app, ReadinessGate=gate, Request=Request, Response=Response, JSONResponse=JSONResponse)
+    from utils.ws_drain import PUSHER_DRAIN
+
+    PUSHER_DRAIN.reset_for_test()
+    PUSHER_DRAIN._sleep = lambda _: asyncio.sleep(0)
+    namespace = dict(asyncio=asyncio, PUSHER_DRAIN=PUSHER_DRAIN, app=app, ReadinessGate=gate, Request=Request, Response=Response, JSONResponse=JSONResponse)
     exec(compile(tree, str(source), 'exec'), namespace)
     rows = []
     for name, method, path, peer in steps:
@@ -45,6 +52,50 @@ async def observe(steps):
             response = await client.request(method, path)
         rows.append(dict(name=name, status=response.status_code, body=response.text, draining=not gate.is_serving()))
     return rows
+
+
+async def scrapes():
+    from unittest.mock import patch
+    from routers import metrics
+
+    app = FastAPI()
+    app.include_router(metrics.router)
+    rows = []
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        headers = [None, '', 'Basic trace', 'Bearer', 'Bearer wrong', 'Bearer  trace', 'Bearer trace',
+                   'bEaReR trace', 'Bearer trace ', 'Bearer\ttrace']
+        for secret, token in [*(('trace', h) for h in headers), ('', 'Bearer trace')]:
+            with patch.dict(os.environ, METRICS_SECRET=secret):
+                response = await client.get('/metrics', headers={} if token is None else {'Authorization': token})
+            rows.append(dict(secret=secret, header=token, status=response.status_code,
+                             media=response.headers['content-type'],
+                             body=response.text if response.status_code != 200 else ''))
+    return rows
+
+
+async def schedule():
+    from utils.ws_drain import PUSHER_DRAIN
+
+    samples = [0.99, 0, 0.5]
+    draws = iter(samples)
+    elapsed = 0
+    times = []
+
+    async def advance(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+
+    async def close():
+        times.append(round(elapsed * 1000))
+
+    os.environ.pop(PUSHER_DRAIN.jitter_env, None)
+    PUSHER_DRAIN.reset_for_test()
+    PUSHER_DRAIN._sleep = advance
+    PUSHER_DRAIN._uniform = lambda low, high: low + (high - low) * next(draws)
+    for _ in samples:
+        PUSHER_DRAIN.register(close)
+    await PUSHER_DRAIN.begin()
+    return dict(samples=samples, milliseconds=times)
 
 
 def compare(reference, actual):
@@ -60,10 +111,17 @@ def compare(reference, actual):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--python-only', action='store_true')
+    parser.add_argument('--record', action='store_true')
     args = parser.parse_args()
     steps = json.loads((GO / 'cmd/pushd/testdata/routes.json').read_text())
     rows = asyncio.run(observe(steps))
     compare(rows, asyncio.run(observe(steps)))
+    if args.record:
+        from parity.port_goldens.snapshot import compact
+
+        (GO / 'cmd/pushd/testdata/scrapes.json').write_bytes(compact(asyncio.run(scrapes())) + b'\n')
+        (GO / 'cmd/pushd/testdata/drain.json').write_bytes(compact(asyncio.run(schedule())) + b'\n')
+        (GO / 'cmd/pushd/testdata/routes_python.json').write_bytes(compact(rows) + b'\n')
     mutant = [dict(row) for row in rows]
     retry = next(row for row in mutant if row['name'] == 'retry')
     retry['draining'] = not retry['draining']

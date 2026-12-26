@@ -33,6 +33,7 @@ type PortError string
 // Port failures have closed meanings and never expose upstream error strings.
 const (
 	ErrIncumbent      PortError = "incumbent upload"
+	ErrSyncDisabled   PortError = "account sync disabled"
 	ErrPrivacyBlocked PortError = "privacy blocked"
 	ErrDecodeFailed   PortError = "audio decode failed"
 	ErrUnavailable    PortError = "batch unavailable"
@@ -46,8 +47,12 @@ func (f PortError) Error() string { return string(f) }
 
 func workerError(err error) output {
 	switch {
-	case errors.Is(err, ErrPrivacyBlocked):
-		return coded(409, "sync_batch_privacy_blocked", "Capture is unavailable for server processing")
+	case errors.Is(err, ErrPrivacyBlocked), errors.Is(err, ErrSyncDisabled):
+		o := coded(409, "sync_batch_privacy_blocked", "Capture is unavailable for server processing")
+		if errors.Is(err, ErrSyncDisabled) {
+			o.Header = headers{"X-Omi-Sync-Disabled": "account"}
+		}
+		return o
 	case errors.Is(err, ErrWrongOwner):
 		return detail(403, "Not authorized to view this sync job")
 	case errors.Is(err, ErrDecodeFailed):

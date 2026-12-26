@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"mime"
 	"mime/multipart"
 	"regexp"
@@ -204,7 +203,7 @@ func offsets(in apix.Input, b *Batch) output {
 		}
 		raw := query(in, key)
 		v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-		if err != nil || math.IsInf(v, 0) || math.IsNaN(v) {
+		if err != nil {
 			m.problem([]any{"query", key}, "float_parsing", "Input should be a valid number, unable to parse string as a number", raw, nil)
 			continue
 		}

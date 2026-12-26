@@ -134,18 +134,13 @@ func TestStatusPollMatchesPython(t *testing.T) {
 	sameAnswer(t, "throttled", w, g.ClassA["throttled"])
 	w, _ = pollGolden(t, absent, false, "?surface_open=maybe")
 	sameAnswer(t, "surface_open_invalid", w, g.ClassA["surface_open_invalid"])
-	// Class B and C stay on Python (the URL map's regex). Python's recorded answers pin
-	// them for the cleanup; apid answers a misrouted one with the retrying 503 (synchttp
-	// TestStatusPollGuardReadsNothing).
+	// The older mock fixtures are supplemented by TestStatusPollStores.
 	if len(g.ClassB) != 12 || g.ClassB["b1_short_no_row"].Status != 404 || g.ClassB["b2_over_128"].Status != 404 {
 		t.Errorf("class B goldens %v", g.ClassB)
 	}
 }
 
-// One apid serving synchttp-status-poll alone on the emulator, Redis and Postgres. Only a cache miss
-// costs a Firestore read, the shell's deletion-marker get. The unit reads none,
-// including on a session miss, an erased tenant or a misrouted id. firestoreTap counts every
-// RPC apid sends the emulator.
+// The session path reads no Firestore beyond the cached deletion marker.
 func TestStatusPollHTTP(t *testing.T) {
 	bench := docstoretest.Open(t)
 	redis := redistest.Config(t, os.Getenv)
@@ -201,6 +196,7 @@ func TestStatusPollHTTP(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		u.SpeechSeconds = nil
 		raw, err := json.Marshal(uploadStatus(u))
 		if err != nil {
 			t.Fatal(err)
@@ -226,7 +222,6 @@ func TestStatusPollHTTP(t *testing.T) {
 			t.Errorf("%s: Firestore reads %v, want %v", name, reads, wantReads)
 		}
 	}
-	retrying := `{"detail":"Sync recovery finalization is retrying; local audio remains available."}`
 	notFound := `{"detail":"Sync job not found"}`
 
 	poll("pending session", handle, 200, string(workerd()), true) // cold: the cache has no entry
@@ -235,9 +230,6 @@ func TestStatusPollHTTP(t *testing.T) {
 	}
 	poll("settled session", handle, 200, string(workerd()), false) // a hit within the 30 s TTL
 	poll("absent session", "bp_go_"+strings.Repeat("e", 64), 404, notFound, false)
-	poll("misrouted wal handoff", "bp_wh_x", 503, retrying, false)
-	poll("misrouted malformed", "bp_go_"+strings.Repeat("E", 64), 503, retrying, false)
-
 	// Python's admit_sync_job_poll and apid charge one counter: rl:[stage:]sync_job_poll:{uid}.
 	counter := strings.Replace(loadGoldens(t).Key, goldenUID, uid, 1)
 	rc := redistest.Open(t, os.Getenv)
@@ -280,7 +272,7 @@ func TestStatusPollHTTP(t *testing.T) {
 	deletionmarkercachetest.Mark(t, rc, bench, uid, map[string]any{"wipe_status": "pending"})
 	poll("deletion pending", handle, 403, "", true) // the writer fence voided the entry
 	metrics := apidRequest(t, client, http.MethodGet, "http://"+ops.String()+"/metrics", "", 200)
-	// Misroutes and the deletion refusal never reach the counter.
+	// The deletion refusal never reaches the counter.
 	for _, line := range []string{"omi_apid_sync_job_poll_requests_total 7\n", "omi_apid_sync_job_poll_throttled_total 2\n", "omi_apid_sync_job_poll_limiter_fallback_total 0\n"} {
 		if !bytes.Contains(metrics, []byte(line)) {
 			t.Errorf("metrics lack %q", line)

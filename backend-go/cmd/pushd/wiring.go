@@ -45,7 +45,7 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 	if err != nil {
 		return sinks{}, closeAll, errors.Join(err, closeAll())
 	}
-	s.settings = timedSettings{inner: live, m: m}
+	s.settings = timedSettings{read: live.Settings, m: m}
 	if cfg.adapters.appIntegrations == adapterLive {
 		release, appsErr := openAppIntegrations(ctx, cfg.adapters, &s, m)
 		if appsErr != nil {
@@ -74,7 +74,8 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		}
 		closers = append(closers, release)
 		s.custody = custody
-		s.settings = fencedSettings{owner: owner, inner: s.settings}
+		s.jobs = owner
+		s.settings = fencedSettings{owner: owner, inner: timedSettings{read: live.DeliverySettings, m: m}}
 	}
 	if cfg.adapters.speakerLearning == adapterLive {
 		learning, err := openSpeakerLearning(ctx, cfg.adapters.speakerTasks, m)
@@ -123,13 +124,13 @@ func closeSinks(closers []func() error) error {
 
 // timedSettings records the outcome and latency of each settings read.
 type timedSettings struct {
-	inner settingsSource
-	m     *metrics
+	read func(context.Context, string) (pushd.Settings, error)
+	m    *metrics
 }
 
 func (t timedSettings) Settings(ctx context.Context, uid string) (pushd.Settings, error) {
 	start := time.Now()
-	settings, err := t.inner.Settings(ctx, uid)
+	settings, err := t.read(ctx, uid)
 	result := "ok"
 	if readErr, ok := errors.AsType[*pushdsettings.ReadError](err); ok {
 		result = string(readErr.Source) + "_error"

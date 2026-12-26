@@ -278,6 +278,8 @@
 {"method": "POST", "path": "/v1/staged-tasks/migrate-conversation-items", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/support/lookup", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/support/trace", "python": "served", "records": null}
+{"method": "GET", "path": "/v2/sync-local-files/held-audio/{segment_id}/audio", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
+{"method": "POST", "path": "/v2/sync-local-files/held-audio/commit", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
 {"method": "GET", "path": "/v2/sync-local-files/held-audio", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
 {"method": "POST", "path": "/v2/sync-local-files/receipts/wait", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v2/sync-local-files/{job_id}", "python": "served", "records": "get_current_user_uid"}

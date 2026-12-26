@@ -11,7 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// HeldPath is the manifest only. The audio and commit endpoints stay on Python.
+// HeldPath is the root of the held recording routes.
 const HeldPath = local + "/held-audio"
 
 // HeldJob is a metadata projection, with an empty entry for a filtered
@@ -26,9 +26,7 @@ type HeldPage func(context.Context, apix.Call, int, float64, string) ([]HeldJob,
 
 // HeldManifest supplies neither the WAV reader nor the transcript commit port.
 func HeldManifest(stage string, page HeldPage, failures func(int, int)) apix.Unit {
-	rate := apix.RateLimit{Name: "sync:held_local_replay", Subject: apix.SubjectUID, Max: 120, Window: time.Minute, Outage: apix.OutageRefuse}
-	policy := apix.FirstPartyReadPolicy(apix.DomainConversations, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, rate)
-	policy.BYOK = apix.BYOKRecovery
+	policy := heldPolicy()
 	policy.Headers = []string{"X-Omi-Held-Failures"}
 	route := apix.Route{Method: "GET", Pattern: HeldPath, Policy: policy}
 	if page != nil {
@@ -207,4 +205,11 @@ func heldResponse(rows []HeldJob, limit int) output {
 		}
 	}
 	return reply(200, fields{"units": units, "next_cursor": next})
+}
+
+func heldPolicy() apix.Policy {
+	rate := apix.RateLimit{Name: "sync:held_local_replay", Subject: apix.SubjectUID, Max: 120, Window: time.Minute, Outage: apix.OutageRefuse}
+	policy := apix.FirstPartyReadPolicy(apix.DomainConversations, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, rate)
+	policy.BYOK = apix.BYOKRecovery
+	return policy
 }

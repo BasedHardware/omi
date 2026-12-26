@@ -25,15 +25,13 @@ type SealedWindow struct {
 // guarantees them: sequences run on from FirstSequence without a hole, and each frame's
 // Bytes is twice its Samples.
 //
-//   - 1 to 4096 frames, each with a finite start and at least one sample;
+//   - 1 to 4096 frames, each with a finite start, framed capture requires nonempty runs;
 //   - frame i has sequence FirstSequence+i;
 //   - frame i starts at the byte where frame i-1 ended, the first at 0, and holds Bytes =
 //     2*Samples bytes whose SHA-256 is its digest;
 //   - the frames cover the PCM exactly.
 //
-// Not checked, as Python's unframed writer does not check them: the frames' wall-clock
-// positions (validate_frames' overlap and gap_before rules). The buffer's gap_before is the
-// session's timeline flag, which an arrival-clock window does not set for a wall-clock gap.
+// Framed and regional writers also validate wall-clock positions before upload.
 func Seal(w Window) (SealedWindow, error) {
 	if err := checkFrames(w); err != nil {
 		return SealedWindow{}, err
@@ -74,7 +72,7 @@ func checkFrames(w Window) error {
 			return fmt.Errorf("%w: frame %d sequence", ErrCustodyWindow, i)
 		case math.IsNaN(f.Start) || math.IsInf(f.Start, 0):
 			return fmt.Errorf("%w: frame %d start", ErrCustodyWindow, i)
-		case f.Samples <= 0 || f.Bytes != 2*f.Samples:
+		case f.Samples < 0 || (w.Framed && f.Samples == 0) || f.Bytes != 2*f.Samples:
 			return fmt.Errorf("%w: frame %d samples", ErrCustodyWindow, i)
 		case f.ByteOffset != offset:
 			return fmt.Errorf("%w: frame %d byte offset", ErrCustodyWindow, i)

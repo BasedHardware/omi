@@ -116,7 +116,7 @@ func TestAWindowThatFailsItsSealNeverReachesTheWriter(t *testing.T) {
 	f := newCustodyFixture()
 	m := newMetrics()
 	p := f.ports()
-	c := newCustodySession("u", false, p, p.windows(16000, "bad/root", false), m, f.session(m).log)
+	c := newCustodySession("u", false, p, p.windows(16000, "bad/root", false, false), m, f.session(m).log)
 	if err := c.switchConversation(t.Context(), pushd.ConversationSwitch{To: "a"}); err != nil {
 		t.Fatal(err)
 	}

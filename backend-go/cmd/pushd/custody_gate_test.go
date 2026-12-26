@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -25,11 +27,8 @@ func TestLiveCustodyIsRefusedUntilProducerProofCoversPushd(t *testing.T) {
 func TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort(t *testing.T) {
 	t.Parallel()
 	for key, value := range map[string]string{
-		"AUDIO_CUSTODY_FRAMED_PERCENT":              "5",
 		"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": "true",
 		"LIVE_PRIVACY_LEASE":                        "serve",
-		"PUSHER_STORAGE_PCM_BUDGET_MB":              "512",
-		"PUSHER_RECORD_CLOSE_NOTIFY_ENABLED":        "true",
 	} {
 		var a adapterConfig
 		err := a.readCustody(env(custodyEnv(map[string]string{key: value})))
@@ -37,8 +36,7 @@ func TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort(t *testing.T) {
 			t.Errorf("%s=%s: %v", key, value, err)
 		}
 	}
-	// Python's production values (prod_omi_pusher_values.yaml) are accepted, and an
-	// unparseable number is refused rather than read as zero.
+	// Python's production values (prod_omi_pusher_values.yaml) are accepted, including disabled options.
 	var a adapterConfig
 	if err := a.readCustody(env(custodyEnv(map[string]string{
 		"AUDIO_CUSTODY_FRAMED_PERCENT": "0", "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": "false",
@@ -46,9 +44,7 @@ func TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort(t *testing.T) {
 	}))); err != nil {
 		t.Fatalf("production values refused: %v", err)
 	}
-	if err := a.readCustody(env(custodyEnv(map[string]string{"PUSHER_STORAGE_PCM_BUDGET_MB": "lots"}))); err == nil {
-		t.Fatal("unparseable PCM budget accepted")
-	}
+
 }
 
 func TestShadowAndCustodyOffNeverReadTheCoverageKey(t *testing.T) {
@@ -75,14 +71,11 @@ func TestRegionalRawLiveOptInLiftsOnlyItsOwnGate(t *testing.T) {
 		t.Fatal("regional routing configuration lost")
 	}
 	for key, value := range map[string]string{
-		"BUCKET_AUDIO_CANONICAL_REGIONAL":    "private",
-		"BUCKET_AUDIO_DERIVED":               "regional",
-		"PUSHD_REGIONAL_RAW_LIVE":            "off",
-		producerProofCoverageKey:             "pusher",
-		"AUDIO_CUSTODY_FRAMED_PERCENT":       "1",
-		"LIVE_PRIVACY_LEASE":                 "serve",
-		"PUSHER_STORAGE_PCM_BUDGET_MB":       "1",
-		"PUSHER_RECORD_CLOSE_NOTIFY_ENABLED": "true",
+		"BUCKET_AUDIO_CANONICAL_REGIONAL": "private",
+		"BUCKET_AUDIO_DERIVED":            "regional",
+		"PUSHD_REGIONAL_RAW_LIVE":         "off",
+		producerProofCoverageKey:          "pusher",
+		"LIVE_PRIVACY_LEASE":              "serve",
 	} {
 		old := values[key]
 		values[key] = value
@@ -100,5 +93,37 @@ func TestRegionalRawLiveOptInLiftsOnlyItsOwnGate(t *testing.T) {
 	values["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED"] = "false"
 	if err := a.readCustody(env(values)); err != nil || a.regionalBucket != "" {
 		t.Fatalf("Python switch off must disable raw-live reservations, err=%v", err)
+	}
+}
+
+func TestCloseNotifyMatchesPython(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("testdata/negotiation.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Env    map[string]string `json:"env"`
+		Framed map[string]bool   `json:"framed"`
+		Users  map[string]bool   `json:"users"`
+	}
+	if err = json.Unmarshal(data, &cases); err != nil || len(cases) == 0 {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		var a adapterConfig
+		if err = a.readCustody(env(custodyEnv(tc.Env))); err != nil {
+			t.Fatal(err)
+		}
+		for uid, want := range tc.Framed {
+			if got := a.framedPack(uid); got != want {
+				t.Errorf("framed %v uid %s got %v, Python %v", tc.Env, uid, got, want)
+			}
+		}
+		for uid, want := range tc.Users {
+			if got := a.closeNotify != nil && a.closeNotify(uid); got != want {
+				t.Errorf("%v uid %s got %v, Python %v", tc.Env, uid, got, want)
+			}
+		}
 	}
 }

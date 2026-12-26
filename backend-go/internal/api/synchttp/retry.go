@@ -129,7 +129,7 @@ func (p Ports) retryProbe(ctx context.Context, c apix.Call, q Probe, source retr
 			return reply(204, nil), nil
 		}
 		o := pending(min(n, ttl))
-		o.Header = headers{"X-Omi-Wal-Coverage": "wait"}
+		o.Header = headers{"X-Omi-Wal-Coverage": "wait", "Retry-After": strconv.Itoa(min(n, ttl))}
 		return o, nil
 	}
 	if p.validHandle(c.Tenant(), q) {
@@ -137,7 +137,9 @@ func (p Ports) retryProbe(ctx context.Context, c apix.Call, q Probe, source retr
 		if err != nil || n <= 0 || !p.validHandle(c.Tenant(), q) {
 			return probeMiss(err)
 		}
-		return reply(503, fields{"code": "record_capture_pending", "detail": "Retain local audio until the registered record is complete", "retry_after_seconds": n}), nil
+		o := reply(503, fields{"code": "record_capture_pending", "detail": "Retain local audio until the registered record is complete", "retry_after_seconds": n})
+		o.Header = headers{"Retry-After": p.Clock.Now().UTC().Add(time.Duration(n) * time.Second).Format("Mon, 02 Jan 2006 15:04:05 GMT")}
+		return o, nil
 	}
 	return reply(204, nil), nil
 }
@@ -171,4 +173,13 @@ func (p Ports) prepare(ctx context.Context, c apix.Call, q Probe, source retrySo
 		o.Header = headers{"X-Omi-Wal-Coverage-Recovery": expiry + "." + sign(p.Secret, data)}
 	}
 	return o, nil
+}
+
+// WALBinding hashes the compact, ASCII JSON tuple stored by record_wal_handoff.identity.
+func WALBinding(fields []any) (string, error) {
+	data, err := proofJSON(fields)
+	if err != nil {
+		return "", err
+	}
+	return digest([]byte(data)), nil
 }

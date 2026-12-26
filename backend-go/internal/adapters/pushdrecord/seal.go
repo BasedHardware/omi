@@ -3,16 +3,71 @@ package pushdrecord
 import (
 	"context"
 	"math"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// Seal closes a drained batch record or returns the persisted refusal.
-func (s Store) Seal(ctx context.Context, uid, cid string) (SealOutcome, error) {
+// Projection identifies the first publication for a specific seal.
+type Projection struct {
+	Ready    bool
+	SealedAt float64
+}
+
+func eligible(fields row) bool {
+	return fields != nil && !truthy(fields["discarded"]) && fields["private_cloud_sync_enabled"] != false
+}
+
+func publishedAudio(fields row, uid, cid string) bool {
+	files, ok := fields["audio_files"].([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range files {
+		file, valid := item.(map[string]any)
+		if valid && file["uid"] == uid && file["conversation_id"] == cid && truthy(file["id"]) {
+			return true
+		}
+	}
+	return false
+}
+
+// WaitForProjection follows the close retry schedule in pusher_playback_coordinator.py.
+// A reopened recording, another seal or a deletion ends the observation.
+func (s Store) WaitForProjection(ctx context.Context, uid, cid string, sealedAt float64) (bool, error) {
+	for _, delay := range []time.Duration{15 * time.Second, time.Minute, 3 * time.Minute} {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-s.Clock.After(delay):
+		}
+		var ready, stop bool
+		call, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := s.transaction(call, uid, cid, func(_ *docstore.Tx, _ docstore.Ref, fields row, _ int64) error {
+			stop = !eligible(fields) || !truthy(fields[closedField]) || timestamp(fields["record_sealed_at"]) != sealedAt ||
+				truthy(fields[sessionsField]) || truthy(fields[partialField]) || truthy(fields["record_upload_failed"]) || !mayRegister(fields) || fields["record_lane_owner"] == nil
+			ready = !stop && publishedAudio(fields, uid, cid)
+			return nil
+		})
+		cancel()
+		if err != nil {
+			return false, err
+		}
+		if stop || ready {
+			return ready, nil
+		}
+	}
+	return false, nil
+}
+
+// Seal closes a drained batch record or returns the persisted refusal. The second
+// result reports a published projection observed on the transition to closed.
+func (s Store) Seal(ctx context.Context, uid, cid string) (SealOutcome, Projection, error) {
 	var outcome SealOutcome
 	var observation *Observation
+	var projection Projection
 	err := s.transaction(ctx, uid, cid, func(tx *docstore.Tx, ref docstore.Ref, fields row, version int64) error {
-		outcome, observation = Sealed, nil
+		outcome, observation, projection = Sealed, nil, Projection{}
 		now := epoch(s.Clock.Now())
 		switch {
 		case fields == nil:
@@ -31,15 +86,18 @@ func (s Store) Seal(ctx context.Context, uid, cid string) (SealOutcome, error) {
 		case truthy(fields[sessionsField]):
 			outcome = ProducerPending
 			if s.Config.RefusedStamp && fields["record_seal_refused_at"] == nil {
-				return tx.Update(ref, row{"record_seal_refused_at": now})
+				return updateRecording(tx, ref, uid, cid, row{"record_seal_refused_at": now})
 			}
 		case !truthy(fields[partialField]):
+			if eligible(fields) && !truthy(fields[closedField]) {
+				projection = Projection{Ready: publishedAudio(fields, uid, cid), SealedAt: now}
+			}
 			return s.commitSeal(tx, ref, uid, cid, fields, version, now, &observation)
 		}
 		return nil
 	})
 	if err != nil {
-		return Sealed, err
+		return Sealed, Projection{}, err
 	}
 	if observation != nil {
 		s.observeLedger(ctx, *observation)
@@ -47,7 +105,7 @@ func (s Store) Seal(ctx context.Context, uid, cid string) (SealOutcome, error) {
 			s.Config.ObserveSeal(ctx, *observation)
 		}
 	}
-	return outcome, nil
+	return outcome, projection, nil
 }
 
 func (s Store) commitSeal(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fields row, version int64, now float64, observation **Observation) error {
@@ -67,7 +125,7 @@ func (s Store) commitSeal(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fi
 			patch["record_admitted_at"] = now
 			*observation = &Observation{UID: uid, CID: cid, Outcome: Sealed, Revision: max(1, version), At: now}
 		}
-		if err := tx.Update(ref, patch); err != nil {
+		if err := updateRecording(tx, ref, uid, cid, patch); err != nil {
 			return err
 		}
 	}

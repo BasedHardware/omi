@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/webhookkeys"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
@@ -81,6 +80,18 @@ func New(redis *redisx.Client, docs Reader, counts Counter) (*Settings, error) {
 // (is_audio_bytes_app_enabled) and private cloud sync (get_user_private_cloud_sync_enabled).
 // Any failed read fails the whole call.
 func (s *Settings) Settings(ctx context.Context, uid string) (pushd.Settings, error) {
+	out, err := s.DeliverySettings(ctx, uid)
+	if err != nil {
+		return pushd.Settings{}, err
+	}
+	if out.PrivateCloudSync, err = s.privateCloudSync(ctx, uid); err != nil {
+		return pushd.Settings{}, err
+	}
+	return out, nil
+}
+
+// DeliverySettings skips the profile when live custody already read it behind the owner fence.
+func (s *Settings) DeliverySettings(ctx context.Context, uid string) (pushd.Settings, error) {
 	var out pushd.Settings
 	seconds, on, err := s.webhookSeconds(ctx, uid)
 	if err != nil {
@@ -90,9 +101,6 @@ func (s *Settings) Settings(ctx context.Context, uid string) (pushd.Settings, er
 		out.WebhookSeconds = &seconds
 	}
 	if out.AudioApps, err = s.audioApps(ctx, uid); err != nil {
-		return pushd.Settings{}, err
-	}
-	if out.PrivateCloudSync, err = s.privateCloudSync(ctx, uid); err != nil {
 		return pushd.Settings{}, err
 	}
 	return out, nil
@@ -106,6 +114,9 @@ func (s *Settings) webhookSeconds(ctx context.Context, uid string) (seconds int,
 	status, ok, err := s.redis.Get(ctx, webhookkeys.EnumStatusKey(uid, webhookkeys.AudioBytes))
 	if err != nil {
 		return 0, false, &ReadError{Source: SourceRedis, err: err}
+	}
+	if !utf8.ValidString(status) {
+		return 0, false, &ReadError{Source: SourceRedis, err: errors.New("status is not UTF-8")}
 	}
 	if !ok || status != "true" {
 		return 0, false, nil
@@ -166,8 +177,7 @@ func (s *Settings) audioApps(ctx context.Context, uid string) (bool, error) {
 }
 
 // privateCloudSync is get_user_private_cloud_sync_enabled: the users/{uid} field
-// private_cloud_sync_enabled, true when the document or the field is absent, otherwise the
-// field's Python truthiness.
+// private_cloud_sync_enabled, true when the document or the field is absent, otherwise only for a stored boolean true.
 func (s *Settings) privateCloudSync(ctx context.Context, uid string) (bool, error) {
 	ref, err := docstore.Doc("users", uid)
 	if err != nil {
@@ -181,5 +191,5 @@ func (s *Settings) privateCloudSync(ctx context.Context, uid string) (bool, erro
 	if !snapshots[0].Exists || !present {
 		return true, nil
 	}
-	return pyvalue.WithBytes(value), nil
+	return value == true, nil
 }

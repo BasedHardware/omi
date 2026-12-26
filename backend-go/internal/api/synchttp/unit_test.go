@@ -323,7 +323,7 @@ func TestAllowancePoll(t *testing.T) {
 		}
 		for _, lookup := range []bool{false, true} {
 			raw, err := json.Marshal(start(s, lookup).Body)
-			if err != nil || !bytes.Contains(raw, []byte(`"reason_code":"allowance_held"`)) {
+			if err != nil || bytes.Contains(raw, []byte(`"reason_code":"allowance_held"`)) == lookup {
 				t.Errorf("start (lookup=%v): %s, %v", lookup, raw, err)
 			}
 		}

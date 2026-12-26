@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 // memTokens is an in-memory Tokens.
@@ -91,10 +94,13 @@ func (f *fcm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n := f.attempts[env.Message.Token]
 	f.attempts[env.Message.Token] = n + 1
 	f.requests = append(f.requests, goldenRequest{Path: r.URL.Path, Format: r.Header.Get("X-GOOG-API-FORMAT-VERSION"),
-		ContentType: r.Header.Get("Content-Type"), Body: body})
+		ContentType: r.Header.Get("Content-Type"), Client: r.Header.Get("X-FIREBASE-CLIENT"), Body: body})
 	f.mu.Unlock()
 	script := f.scripts[strings.SplitN(env.Message.Token, "#", 2)[0]]
 	reply := script[min(n, len(script)-1)]
+	if reply.Status == 0 {
+		panic(http.ErrAbortHandler)
+	}
 	for k, v := range reply.Headers {
 		w.Header().Set(k, v)
 	}
@@ -142,11 +148,32 @@ func TestNotifyMatchesPythonSendNotification(t *testing.T) {
 		t.Run(b.UID, func(t *testing.T) {
 			t.Parallel()
 			server := &fcm{scripts: g.Scripts, attempts: map[string]int{}}
-			tokens := &memTokens{tokens: b.Tokens}
 			r := newRecord()
-			if err := newSender(t, server, tokens, r).Notify(t.Context(), b.UID, b.Title, b.Body); err != nil {
+			fs := seedDevices(t, b, r.now)
+			tokens := FirestoreTokens{Docs: fs.Store}
+			sender := newSender(t, server, tokens, r)
+			var refused atomic.Int32
+			if b.FailDials > 0 {
+				transport, ok := sender.client.Transport.(*http.Transport)
+				if !ok {
+					t.Fatalf("transport %T", sender.client.Transport)
+				}
+				transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+					if refused.Load() < b.FailDials {
+						refused.Add(1)
+						return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("connection refused")}
+					}
+					return new(net.Dialer).DialContext(ctx, network, address)
+				}
+			}
+			if err := sender.Notify(t.Context(), b.UID, b.Title, b.Body); err != nil {
 				t.Fatal(err)
 			}
+			if refused.Load() != b.Refused {
+				t.Errorf("refused %d dials, Python %d", refused.Load(), b.Refused)
+			}
+			server.mu.Lock()
+			defer server.mu.Unlock()
 			if !maps.Equal(server.attempts, b.Attempts) {
 				t.Errorf("attempts = %v, Python %v", server.attempts, b.Attempts)
 			}
@@ -154,7 +181,7 @@ func TestNotifyMatchesPythonSendNotification(t *testing.T) {
 			for _, code := range b.Codes {
 				codes[code]++
 			}
-			if len(b.Codes) == 0 {
+			if len(b.Codes) == 0 && len(b.Requests) > 0 {
 				// Python raised out of send_each and reported no codes; every device was still
 				// sent to and is counted, with ABORTED_PARSE for the response that aborted.
 				codes = maps.Clone(r.codes)
@@ -165,12 +192,13 @@ func TestNotifyMatchesPythonSendNotification(t *testing.T) {
 			if !maps.Equal(r.codes, codes) {
 				t.Errorf("device codes = %v, Python %v", r.codes, codes)
 			}
-			slices.Sort(tokens.removed)
-			if !slices.Equal(tokens.removed, b.Removed) && len(tokens.removed)+len(b.Removed) > 0 {
-				t.Errorf("removed = %v, Python %v", tokens.removed, b.Removed)
-			}
+			checkDevices(t, fs, b)
 			want := Undelivered
 			switch {
+			case b.Marker == "pending":
+				want = Suppressed
+			case len(b.Tokens) == 0 && b.Legacy == "":
+				want = NoTokens
 			case b.Success > 0:
 				want = Sent
 			case len(b.Codes) == 0:
@@ -197,6 +225,9 @@ func compareRequests(t *testing.T, got, want []goldenRequest) {
 			t.Fatalf("no request matches Python's %s", w.Body)
 		}
 		g := got[i]
+		if g.Client != w.Client {
+			t.Errorf("client %q, Python %q", g.Client, w.Client)
+		}
 		if g.Path != w.Path || g.Format != w.Format || g.ContentType != w.ContentType {
 			t.Errorf("request %s %s %s, Python %s %s %s", g.Path, g.Format, g.ContentType, w.Path, w.Format, w.ContentType)
 		}
@@ -345,5 +376,60 @@ func TestClassifyMirrorsFirebaseAdminsErrorParser(t *testing.T) {
 	}
 	if got := classify(http.StatusOK, nil); got.code != "UNKNOWN" {
 		t.Errorf("an empty 200 = %+v", got)
+	}
+}
+
+func seedDevices(t *testing.T, b goldenBatch, now time.Time) docstoretest.Bench {
+	t.Helper()
+	fs := docstoretest.Open(t)
+	parent := fs.Raw.Doc("users/" + b.UID)
+	if b.Marker != "" {
+		fs.Mark(t, b.UID, map[string]any{"wipe_status": b.Marker})
+	}
+	if b.Legacy != "" {
+		if _, err := parent.Set(t.Context(), map[string]any{"fcm_token": b.Legacy}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	devices := parent.Collection("fcm_tokens")
+	for i, token := range b.Tokens {
+		fields := map[string]any{"token": token}
+		switch {
+		case strings.HasSuffix(token, "#new"):
+			fields["created_at"] = now.Add(-599 * time.Second)
+		case strings.HasSuffix(token, "#boundary"):
+			fields["created_at"] = now.Add(-600 * time.Second)
+		}
+		if _, err := devices.Doc(fmt.Sprintf("%03d", i)).Set(t.Context(), fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return fs
+}
+
+func checkDevices(t *testing.T, fs docstoretest.Bench, b goldenBatch) {
+	t.Helper()
+	parent := fs.Raw.Doc("users/" + b.UID)
+	docs, err := parent.Collection("fcm_tokens").Documents(t.Context()).GetAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retained []string
+	for _, doc := range docs {
+		token, ok := doc.Data()["token"].(string)
+		if !ok {
+			t.Fatal("missing token field")
+		}
+		retained = append(retained, token)
+	}
+	want := slices.DeleteFunc(slices.Clone(b.Tokens), func(token string) bool { return slices.Contains(b.Removed, token) })
+	if !slices.Equal(retained, want) {
+		t.Errorf("stored devices %v, Python %v", retained, want)
+	}
+	if b.Legacy != "" {
+		profile, getErr := parent.Get(t.Context())
+		if getErr != nil || profile.Data()["fcm_token"] != b.Legacy {
+			t.Errorf("legacy token changed: %v", getErr)
+		}
 	}
 }

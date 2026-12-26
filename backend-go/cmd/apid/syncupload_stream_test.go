@@ -120,6 +120,11 @@ func incumbentReply(code int, body string) *http.Response {
 
 func (f *uploads) wave(t *testing.T, send uploadTransport) {
 	t.Helper()
+	f.waveHook(t, send, apitest.IgnoreActivity)
+}
+
+func (f *uploads) waveHook(t *testing.T, send uploadTransport, hook apix.ActivityHook) {
+	t.Helper()
 	f.b.mode = ModeRoutes
 	// Bound as the registry binds it, so a route field the binding drops is missing here too.
 	u, err := readUnit(synchttp.UploadDeclaration(userstail.BYOKHeaders()), func(b *batch) (apix.Unit, error) {
@@ -138,7 +143,7 @@ func (f *uploads) wave(t *testing.T, send uploadTransport) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.handler = apitest.Open(t, u, apitest.Deps{Gate: f.b, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity, UploadProxy: proxy}).Handler()
+	f.handler = apitest.Open(t, u, apitest.Deps{Gate: f.b, Limiter: apitest.Unlimited{}, ActivityHook: hook, UploadProxy: proxy}).Handler()
 }
 
 func TestUploadWaveRoutesBeforeMutation(t *testing.T) {
@@ -258,7 +263,9 @@ func TestUploadWaveColdGateBudget(t *testing.T) {
 		return incumbentReply(500, ""), nil
 	})
 	item := recordedUploads(t)[0]
-	for _, want := range []int{13, 7} {
+	// The cold upload reads the membership and its deletion fence. The
+	// receipt replay does not evaluate a new recording's v3 admission.
+	for _, want := range []int{15, 7} {
 		var code int
 		reads, _, writes := bill.measure(func() { code = f.post(t, item, "").Code })
 		t.Logf("cold gate HTTP %d: %d reads, %d writes", code, reads, writes)

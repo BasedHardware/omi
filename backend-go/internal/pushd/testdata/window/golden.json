@@ -247,7 +247,7 @@
               "bytes": 959800,
               "start": 3600.5,
               "samples": 479900,
-              "gap_before": false,
+              "gap_before": true,
               "sha256": "641e937c1a0f6d7d7404fe030cd6e9cf01d999da70ffa029cd0bf8273a6e32e0"
             }
           ]

@@ -1,6 +1,11 @@
 package pushdfcm
 
-import "encoding/hex"
+import (
+	"encoding/hex"
+	"encoding/json"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+)
 
 // The FCM v1 message utils/notifications.py builds for send_notification(uid, title, body):
 // a notification, no data, normal Android priority and one content tag that collapses
@@ -76,4 +81,36 @@ func newMessage(token, tag, title, body string) envelope {
 			Notification: webpushNotification{Title: title, Body: body, Icon: "/logo.png"},
 		},
 	}}
+}
+
+// result is one device send: firebase_admin's exception code, or "OK". abort marks a
+// response firebase_admin's error parser raises on, which fails the whole send_each; its
+// code is "ABORTED_PARSE" for the device metric.
+type result struct {
+	code  string
+	abort bool
+}
+
+// SendResponse.success requires a non-null name. A truthy non-object raises
+// in the SDK constructor and aborts send_each before token cleanup.
+func sendResponse(body []byte) result {
+	var value any
+	if json.Unmarshal(body, &value) != nil {
+		return result{code: "UNKNOWN"}
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		if v["name"] != nil {
+			return result{code: codeOK}
+		}
+	case []any:
+		if len(v) > 0 {
+			return result{code: codeAbortedParse, abort: true}
+		}
+	default:
+		if v != "" && pyvalue.FloatOrBool(v) {
+			return result{code: codeAbortedParse, abort: true}
+		}
+	}
+	return result{code: "UNKNOWN"}
 }

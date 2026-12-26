@@ -120,6 +120,8 @@ func registeredUnits() registry {
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
 		full((*batch).supportCLI),
+		reads((*batch).heldAudio),
+		full((*batch).heldCommit),
 		reads((*batch).heldManifest),
 		receiptsWait(),
 		statusPoll(),

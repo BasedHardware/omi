@@ -87,24 +87,19 @@ func (p *pollProbe) ports(lookup sessionLookup, limiter pollLimiter) Ports {
 
 const retrying = `{"detail":"Sync recovery finalization is retrying; local audio remains available."}`
 
-// Any id outside bp_go_[a-f0-9]{64} reached apid only by a misroute. It is retried (503,
-// Retry-After: 10) without a session read or a poll charge, never answered with the
-// durable 404. The deletion gate's marker read is the only read.
-func TestStatusPollGuardReadsNothing(t *testing.T) {
-	hex := strings.TrimPrefix(sessionID, "bp_go_")
-	for name, id := range map[string]string{
-		"bad id and query": "bp_go_bad?surface_open=invalid",
-		"b1 short":         "bp_go_" + hex[:63], "b1 long": sessionID + "0", "b1 upper": "bp_go_" + strings.ToUpper(hex),
-		"b1 non-hex": "bp_go_" + hex[:63] + "g", "b2 over 128": "bp_go_" + strings.Repeat("a", 123),
-		"c bp": "bp_" + hex, "c wal handoff": "bp_wh_x", "c legacy": "0b0c6c2e-4f39-4d55-9f43-7f3f6a3b2e10",
+func TestStatusPollValidation(t *testing.T) {
+	for _, tc := range []struct {
+		id                     string
+		status, polls, lookups int
+	}{
+		{"bp_go_bad?surface_open=invalid", 422, 0, 0},
+		{"bp_go_" + strings.Repeat("a", 123), 404, 1, 0},
+		{"bp_wh_x", 404, 1, 1}, {"legacy", 404, 1, 1}, {"bp_go_old", 404, 1, 1},
 	} {
 		p := &pollProbe{}
-		w := p.serve(t, p.ports(sessionLookup{status: Status{JobID: sessionID}, found: true}, pollLimiter{}), markerReads{}, poll[:len(poll)-len("{job_id}")]+id)
-		if w.Code != 503 || w.Body.String() != retrying || w.Header().Get("Retry-After") != "10" {
-			t.Errorf("%s: %d %s %v", name, w.Code, w.Body, w.Header())
-		}
-		if p.reads != 1 || p.lookups != 0 || p.polls != 0 || p.polled != 0 {
-			t.Errorf("%s: marker reads %d, lookups %d, polls %d, counted %d", name, p.reads, p.lookups, p.polls, p.polled)
+		w := p.serve(t, p.ports(sessionLookup{}, pollLimiter{}), markerReads{}, local+"/"+tc.id)
+		if w.Code != tc.status || p.reads != 1 || p.lookups != tc.lookups || p.polls != tc.polls || p.polled != tc.polls {
+			t.Errorf("%s: %d %s counts %+v", tc.id, w.Code, w.Body, p)
 		}
 	}
 }

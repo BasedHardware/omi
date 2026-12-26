@@ -133,6 +133,7 @@
 {"method":"GET","path":"/v2/messages/shared/fixture"}
 {"method":"GET","path":"/v2/sync-local-files/bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 {"method":"GET","path":"/v2/sync-local-files/held-audio"}
+{"method":"GET","path":"/v2/sync-local-files/held-audio/missing/audio"}
 {"method":"GET","path":"/v3/memories/review-queue/fixture"}
 {"method":"GET","path":"/v3/speech-profile"}
 {"method":"GET","path":"/v3/speech-profile/status"}

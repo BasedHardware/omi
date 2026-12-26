@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 )
 
-const maxTranscriptSegments = 256
 const maxTranscriptFrameBytes = 4 << 20
 
 // Opcode is the little-endian uint32 that starts every frame. The inbound set is closed.
@@ -101,7 +100,7 @@ func ParseFrame(data []byte) (Frame, error) {
 		return Frame{Op: op, Audio: Audio{Start: start, PCM: data[12:]}}, nil
 	case OpConversationID:
 		if !utf8.Valid(body) {
-			return Frame{}, protocolError("conversation id is not UTF-8")
+			return Frame{Op: op}, protocolError("conversation id is not UTF-8")
 		}
 		return Frame{Op: op, ConversationID: string(body)}, nil
 	case OpTranscript:
@@ -147,9 +146,6 @@ func parseTranscript(body []byte) (Transcript, error) {
 	var segments []json.RawMessage
 	if !isArray(fields["segments"]) || json.Unmarshal(fields["segments"], &segments) != nil {
 		return Transcript{}, protocolError("segments must be a list of objects")
-	}
-	if len(segments) > maxTranscriptSegments {
-		return Transcript{}, protocolError("too many transcript segments")
 	}
 	for _, segment := range segments {
 		if !isObject(segment) {

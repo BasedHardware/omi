@@ -26,14 +26,21 @@ import (
 // (pushdprojection).
 
 type emulatorCustody struct {
-	m     *metrics
-	raw   *docstore.Store
-	ports custodyPorts
-	log   *slog.Logger
+	project string
+	uploads func() []string
+	m       *metrics
+	raw     *docstore.Store
+	ports   custodyPorts
+	log     *slog.Logger
 }
 
 // openEmulatorCustody points fresh stores at the emulator, one project per test.
 func openEmulatorCustody(t *testing.T, leases pushdrecord.LeaseSettings) emulatorCustody {
+	t.Helper()
+	return emulatorWithStorage(t, leases, false, adapterConfig{})
+}
+
+func emulatorWithStorage(t *testing.T, leases pushdrecord.LeaseSettings, reject bool, storage adapterConfig) emulatorCustody {
 	t.Helper()
 	docstoretest.Open(t) // skips without the emulator, or fails where it is required
 	host := os.Getenv(docstoretest.HostEnv)
@@ -47,10 +54,10 @@ func openEmulatorCustody(t *testing.T, leases pushdrecord.LeaseSettings) emulato
 	fenceDocs := openHarnessStore(t, project, host, custodyAccounting(m))
 	tokenDocs := openHarnessStore(t, project, host, custodyTokenAccounting(m))
 	raw := openHarnessStore(t, project, host, docstore.Accounting{Enabled: func(context.Context) bool { return false }})
-	objects, _ := acceptingStorage(t)
-	writer := newCustodian(objects, adapterConfig{
-		privateBucket: "private", encryptionSecret: "0123456789abcdef0123456789abcdef",
-	}, pushdowner.Store{Docs: fenceDocs, Clock: clock.System{}})
+	objects, uploads := storageStub(t, reject, nil)
+	storage.privateBucket = "private"
+	storage.encryptionSecret = "0123456789abcdef0123456789abcdef"
+	writer := newCustodian(objects, storage, pushdowner.Store{Docs: fenceDocs, Clock: clock.System{}}, m)
 	config := pushdrecord.Config{Stage: "prod", RefusedStamp: true, NativeWake: true, RecoveryPolicy: refuseRecovery(m)}
 	tokens := recordStore{pushdrecord.Store{
 		Docs: tokenDocs, Clock: clock.System{}, Leases: leases, Config: config,
@@ -58,7 +65,7 @@ func openEmulatorCustody(t *testing.T, leases pushdrecord.LeaseSettings) emulato
 	}}
 	debt := pushdprojection.Debt{Docs: openHarnessStore(t, project, host, prefixedAccounting(m, "custody_debt_")), Clock: clock.System{}}
 	return emulatorCustody{
-		m: m, raw: raw, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		project: project, m: m, uploads: uploads, raw: raw, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ports: custodyPorts{writer: writer, windows: newC1Windows, tokens: tokens, debt: debt},
 	}
 }
@@ -74,7 +81,7 @@ func (e emulatorCustody) set(t *testing.T, ref docstore.Ref, fields map[string]a
 
 func (e emulatorCustody) socket(t *testing.T, cid string) *custodySession {
 	t.Helper()
-	c := newCustodySession("u", false, e.ports, newC1Windows(16000, newCustodyRoot(), false), e.m, e.log)
+	c := newCustodySession("u", false, e.ports, newC1Windows(16000, newCustodyRoot(), false, false), e.m, e.log)
 	if err := c.switchConversation(t.Context(), pushd.ConversationSwitch{To: cid}); err != nil {
 		t.Fatal(err)
 	}

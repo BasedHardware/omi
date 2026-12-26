@@ -59,7 +59,7 @@ type fakeWindows struct {
 }
 
 func newFakeWindows(j *journal) newWindowBuffer {
-	return func(sampleRate int, root string, _ bool) windowBuffer {
+	return func(sampleRate int, root string, _, _ bool) windowBuffer {
 		return &fakeWindows{j: j, sampleRate: sampleRate, root: root}
 	}
 }
@@ -191,10 +191,10 @@ func (f *fakeTokens) Clear(_ context.Context, _, cid, token string) error {
 	})
 }
 
-func (f *fakeTokens) Seal(_ context.Context, _, cid string) (sealOutcome, error) {
+func (f *fakeTokens) Seal(_ context.Context, _, cid string) (sealOutcome, pushdrecord.Projection, error) {
 	var outcome sealOutcome
 	err := f.call("seal", cid, "", func() { outcome = f.seal })
-	return outcome, err
+	return outcome, pushdrecord.Projection{}, err
 }
 
 func (f *fakeTokens) setSeal(o sealOutcome) {
@@ -337,7 +337,7 @@ func (f custodyFixture) ports() custodyPorts {
 // session builds a custody session directly, for tests of one socket's state machine.
 func (f custodyFixture) session(m *metrics) *custodySession {
 	p := f.ports()
-	return newCustodySession("u", false, p, p.windows(16000, "root", false), m, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return newCustodySession("u", false, p, p.windows(16000, "root", false, false), m, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 // privateCloudSinks are the harness sinks of an owner with private cloud sync and every
@@ -368,3 +368,9 @@ func (c *fakeClock) advance(d time.Duration) {
 	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
 }
+
+func (*fakeTokens) WaitForProjection(context.Context, string, string, float64) (bool, error) {
+	return false, nil
+}
+
+func (*fakeWindows) Conflicts(pushd.Audio, int) bool { return false }

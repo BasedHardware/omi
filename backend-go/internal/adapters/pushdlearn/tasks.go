@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -184,14 +185,19 @@ func (t *Tasks) send(ctx context.Context, p payload, due time.Time) error {
 	return errCreate
 }
 
+// The receiver applies this byte limit to document IDs, including retry subjects.
+func validSubject(id string) bool {
+	return strings.TrimSpace(id) != "" && id != "." && id != ".." && !strings.Contains(id, "/") && len(id) <= 1500
+}
+
 func (p payload) valid() bool {
-	if p.UID == "" || p.Conversation == "" {
+	if !validSubject(p.UID) || !validSubject(p.Conversation) {
 		return false
 	}
 	if p.Kind == "retry" {
 		return true
 	}
-	if p.Person == "" || p.SampleRate < 8000 || p.SampleRate > 48000 || len(p.Segments) == 0 || len(p.Segments) > 200 {
+	if !validSubject(p.Person) || p.SampleRate < 8000 || p.SampleRate > 48000 || len(p.Segments) == 0 || len(p.Segments) > 200 {
 		return false
 	}
 	for _, id := range p.Segments {

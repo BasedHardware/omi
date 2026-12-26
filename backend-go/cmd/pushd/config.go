@@ -29,6 +29,7 @@ type config struct {
 	drainTimeout time.Duration
 	// shutdownGrace is the total SIGTERM budget for natural exits and staggered 1012 closes.
 	shutdownGrace time.Duration
+	jitter        time.Duration
 	// custodyDrainGrace is how long SIGTERM lets closed private-cloud sockets clear and seal
 	// before their drains are cancelled and each settled one is abandoned.
 	custodyDrainGrace time.Duration
@@ -37,6 +38,7 @@ type config struct {
 	// adapters selects the production adapters.
 	adapters adapterConfig
 	// A configured secret always requires a matching X-Pusher-Secret header.
+	metricsSecret        string
 	sharedSecret         []byte
 	sharedSecretRequired bool
 }
@@ -48,7 +50,7 @@ const (
 
 func readConfig(lookup lookupEnv) (config, error) {
 	cfg := config{
-		addr: ":8080", mode: modeShadow, maxSessions: 1000, maxFrameBytes: 16 << 20,
+		jitter: drainJitter(lookup), addr: ":8080", mode: modeShadow, maxSessions: 1000, maxFrameBytes: 16 << 20,
 		receiveTimeout: 300 * time.Second, drainTimeout: 30 * time.Second, custodyDrainGrace: 30 * time.Second,
 	}
 	if v, ok := lookup("PUSHD_ADDR"); ok && v != "" {
@@ -57,6 +59,7 @@ func readConfig(lookup lookupEnv) (config, error) {
 	if v, ok := lookup("PUSHER_SHARED_SECRET"); ok && v != "" {
 		cfg.sharedSecret = []byte(v)
 	}
+	cfg.metricsSecret, _ = lookup("METRICS_SECRET")
 	required, _ := lookup("PUSHER_SHARED_SECRET_REQUIRED")
 	switch strings.ToLower(strings.TrimSpace(required)) {
 	case "1", "true", "on", "yes":

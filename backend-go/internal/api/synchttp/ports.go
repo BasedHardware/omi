@@ -60,6 +60,7 @@ type BlobStager interface {
 
 // Batch contains references only. JobID keys the content lease, not the public session handle.
 type Batch struct {
+	ClientPlatform                                                       string
 	Locked                                                               bool
 	Files                                                                []File
 	JobID, ContentID, Conversation, Session, Repair, EndID, Device, Lane string
@@ -71,21 +72,23 @@ type Batch struct {
 
 // Status describes a durable worker receipt.
 type Status struct {
-	SpeechSeconds *float64 `json:"speech_seconds,omitempty"`
-	JobID         string   `json:"job_id"`
-	State         string   `json:"status"`
-	Files         int      `json:"total_files"`
-	Segments      int      `json:"total_segments"`
-	Processed     int      `json:"processed_segments"`
-	Successful    int      `json:"successful_segments"`
-	Failed        int      `json:"failed_segments"`
-	Result        *Result  `json:"result,omitempty"`
-	Error         string   `json:"error,omitempty"`
-	Lane          string   `json:"lane"`
-	Reason        string   `json:"reason_code,omitempty"`
-	Retry         *int     `json:"retry_after,omitempty"`
-	Age           *int     `json:"recording_age_seconds,omitempty"`
-	Poll          *int     `json:"poll_after_ms,omitempty"`
+	ReceiptFiles            *any     `json:"-"`
+	EmptyReason, EmptyError bool     `json:"-"`
+	SpeechSeconds           *float64 `json:"speech_seconds,omitempty"`
+	JobID                   string   `json:"job_id"`
+	State                   string   `json:"status"`
+	Files                   int      `json:"total_files"`
+	Segments                int      `json:"total_segments"`
+	Processed               int      `json:"processed_segments"`
+	Successful              int      `json:"successful_segments"`
+	Failed                  int      `json:"failed_segments"`
+	Result                  *Result  `json:"result,omitempty"`
+	Error                   string   `json:"error,omitempty"`
+	Lane                    string   `json:"lane"`
+	Reason                  string   `json:"reason_code,omitempty"`
+	Retry                   *int     `json:"retry_after,omitempty"`
+	Age                     *int     `json:"recording_age_seconds,omitempty"`
+	Poll                    *int     `json:"poll_after_ms,omitempty"`
 }
 
 // AdmissionReceipt binds the durable worker acknowledgement to the original
@@ -171,15 +174,13 @@ type Auxiliary interface {
 
 // Ports holds dependencies and feature switches. Construction has no effects.
 type Ports struct {
-	// LegacyMissing proves absence from both live and retired Python status stores.
-	LegacyMissing func(context.Context, apix.Call, string) bool
-	OrdinaryOnly  bool
-	RecordLog     func(string)
-	Store         Metadata
-	Cache         Cache
-	Blobs         BlobStager
-	Processor     SyncProcessor
-	Receipts      ReceiptWaiter
+	OrdinaryOnly bool
+	RecordLog    func(string)
+	Store        Metadata
+	Cache        Cache
+	Blobs        BlobStager
+	Processor    SyncProcessor
+	Receipts     ReceiptWaiter
 	// Gate, when set, also requires ReceiptLongPoll for the account before receipts/wait
 	// answers; an account it is off for gets the unknown-route 404, as in Python.
 	Gate Experiments
@@ -189,7 +190,8 @@ type Ports struct {
 	Fallback func(reason string)
 	// Polled, when set, counts a status poll past validation and whether it was throttled
 	// (Python omi_sync_job_poll_requests_total and omi_sync_job_poll_throttled_total).
-	Polled func(throttled bool)
+	Polled           func(throttled bool)
+	StatusReadBudget time.Duration
 	// RetryMarked, when set, counts what the phone sees of an upload 503
 	// (Python omi_sync_upload_retry_mark_total).
 	RetryMarked                         func(method, outcome, client, reason string)

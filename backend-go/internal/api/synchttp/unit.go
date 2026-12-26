@@ -152,3 +152,7 @@ func (p Ports) serve(ctx context.Context, c apix.Call, in apix.Input, method, pa
 		return p.play(ctx, c, in, path)
 	}
 }
+
+func internalFailure() (output, error) {
+	return output{}, &apix.Error{Status: 500, Raw: []byte("Internal Server Error"), Header: headers{"Content-Type": "text/plain; charset=utf-8"}, Reason: "sync_response"}
+}

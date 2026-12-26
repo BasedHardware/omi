@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"os"
 	"strings"
 
@@ -48,15 +49,58 @@ func uploadScratch() (apix.UploadScratch, error) {
 // requests and batches outside Go's processing budget. Python enforces its
 // 200 MiB per-part contract without a Go whole-request rejection.
 func ordinaryCandidate(r *http.Request) bool {
-	if r.URL.RawQuery != "" || r.ContentLength <= 0 || r.ContentLength > 64<<20 ||
+	if r.ContentLength <= 0 || r.ContentLength > 64<<20 ||
 		len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Encoding") != "" {
 		return false
 	}
-	for key := range r.Header {
-		k := strings.ToLower(key)
-		if strings.HasPrefix(k, "x-byok-") || strings.HasPrefix(k, "x-omi-") {
+	return ordinaryQuery(r.URL.RawQuery) && ordinaryHeaders(r.Header)
+}
+
+func ordinaryQuery(raw string) bool {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return false
+	}
+	for key, values := range query {
+		if len(values) != 1 {
+			return false
+		}
+		switch key {
+		case "audio_start_seconds", "audio_end_seconds":
+		case "conversation_id":
+			id := values[0]
+			if id == "" || len(id) > 256 || strings.TrimSpace(id) != id || strings.ContainsAny(id, "/\x00\r\n") {
+				return false
+			}
+		default:
 			return false
 		}
 	}
 	return true
+}
+
+func ordinaryHeaders(headers http.Header) bool {
+	for key, values := range headers {
+		if !ordinaryHeader(strings.ToLower(key), values) {
+			return false
+		}
+	}
+	return true
+}
+
+func ordinaryHeader(k string, values []string) bool {
+	switch k {
+	case "x-omi-wal-coverage", "x-omi-upload-trace", "x-omi-upload-provenance", "x-omi-upload-measurement-seal-age-ms",
+		"x-omi-upload-hold", "x-omi-upload-hold-age-ms", "x-omi-upload-hold-duration-ms", "x-omi-upload-post-release-wait-ms", "x-omi-upload-wal-seal-age-ms":
+		return true
+	case "x-omi-upload-journal-recovery":
+		return len(values) == 1 && values[0] == "fresh"
+	case "x-omi-batch-silence-arm":
+		return len(values) == 1 && (values[0] == "control" || values[0] == "treatment")
+	case "x-omi-device-model", "x-omi-firmware-version", "x-omi-conversation-geolocation":
+		return len(values) == 1
+	case "x-omi-upload-recovered", "x-omi-phone-first":
+		return len(values) == 1 && values[0] == "0"
+	}
+	return !strings.HasPrefix(k, "x-byok-") && !strings.HasPrefix(k, "x-omi-")
 }
