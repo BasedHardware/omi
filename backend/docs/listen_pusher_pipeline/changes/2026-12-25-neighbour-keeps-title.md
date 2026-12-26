@@ -6,7 +6,7 @@ every living conversation whose time touches such a span, on every read, and not
 `backend/database/conversations_v3_beside_deletion.py` now looks once at each living conversation on the same
 recordings, and at those of the same time on another device, right after `record_deletion` has committed the cut:
 
-- **The deletion cuts into its time.** Lines that touch deleted time leave its stored transcript. Title, summary, app
+- **The deletion cuts into its time**, or into a line that runs past its end. Lines that touch deleted time leave its stored transcript. Title, summary, app
   results and other text made from them are removed, and title and summary are written again from the lines that
   remain. A media, background or very short conversation gets a title from its own first words.
 - **Its time is untouched.** It keeps both, unless they hold a word that the deleted conversation spoke and its own
@@ -20,7 +20,8 @@ owner gets the new title and summary, and can run the template again.
 
 **When.** The new notes start only after the deletion has erased the conversation. The end of the deletion wakes them;
 if it has no time or fails, the delayed purge of the same deletion does. A notes pass that began before the deletion
-stores nothing: `settle_processing` and `fail_processing` refuse it, and the next pass reads the remaining lines. What
+stores nothing: `settle_processing` and `fail_processing` refuse it, and the next pass reads the remaining lines. No
+remaining line touches deleted time, so the check of the builder (`media_disclosure.read_card`) lets that pass run. What
 the notes and the outline read about other conversations leaves out those with a deletion marker.
 
 **What a rewrite does not do.** It writes title and summary only: no webhook, no notification, no export, no new tasks

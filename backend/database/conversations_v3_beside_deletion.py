@@ -74,6 +74,8 @@ _KEPT_LISTS = ('action_items', 'events')
 # A delete request waits this long for the step: before the erasure, and after it. The work has a thread of its own and
 # goes on without the request, up to ``_WORK_SECONDS``. What is left then is on the marker, for the delayed purge.
 _SECONDS, _WAKE_SECONDS, _WORK_SECONDS = 2.0, 1.0, 25.0
+# How far the last line of a conversation is expected to run past its end. Its lines are read only when that matters.
+_LAST_LINE = timedelta(minutes=2)
 # From when on nobody else is at work on what the marker of a deletion still names.
 _LEFT_ALONE = timedelta(seconds=60)
 
@@ -177,9 +179,14 @@ def _written(row: Mapping[str, Any]) -> list[Any]:
     return _notes(row, without=[key for key, text in owned.items() if text])
 
 
-def _touching(row: Mapping[str, Any], cuts: list[_Cut]) -> list[_Cut]:
+def _touching(row: Mapping[str, Any], cuts: list[_Cut], beyond: timedelta = timedelta()) -> list[_Cut]:
+    """The cuts that reach the conversation, or a line of it that runs past its end."""
     start, end = row.get('started_at'), row.get('finished_at')
-    return [cut for cut in cuts if start and end and cut[1] < end and cut[2] > start]
+    if not start or not end:
+        return []
+    last = max((segment.get('end') or 0 for segment in row.get('transcript_segments') or []), default=0)
+    end = max(end, start + timedelta(seconds=last)) + beyond
+    return [cut for cut in cuts if cut[1] < end and cut[2] > start]
 
 
 def _notes_owed(row: Mapping[str, Any], segments: list[dict[str, Any]]) -> bool:
@@ -442,7 +449,7 @@ def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None
     found = []
     for snapshot in client.get_all([collection.document(cid) for cid in cuts], field_paths=_WINDOW_FIELDS):
         row, cid = snapshot.to_dict() or {}, snapshot.reference.id
-        touched = any(cut[0] == deleted_id for cut in _touching(row, cuts[cid]))
+        touched = any(cut[0] == deleted_id for cut in _touching(row, cuts[cid], _LAST_LINE))
         if not row.get('deleted') and (
             touched
             or not cuts[cid]

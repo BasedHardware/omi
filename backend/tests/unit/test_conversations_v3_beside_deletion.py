@@ -143,6 +143,16 @@ class Reads:
         return [SimpleNamespace(reference=r, exists=d is not None, to_dict=lambda d=d: d) for r, d in found]
 
 
+def reads_of(client):
+    """``Reads`` of what ``client`` holds now."""
+    rows = {
+        key[-1]: {k: v for k, v in row.items() if v is not firestore.DELETE_FIELD}
+        for key, row in client.rows.items()
+        if key[-2] == 'conversations'
+    }
+    return Reads(rows, {key[-1] for key in client.rows if key[-2] == 'deleted_conversations'})
+
+
 def path(collection, cid):
     return 'users', 'u', collection, cid
 
@@ -253,8 +263,12 @@ class World:
 
     def notes(self):
         """The notes pass: it reads the stored transcript of every conversation that owes notes."""
-        for card in self.cards.values():
+        reads = Reads({**self.recordings, **self.cards}, self.gone)
+        for cid, card in self.cards.items():
             if not card.get('v3_process_pending') or not policy.processing_due(card, datetime.now(timezone.utc)):
+                continue
+            if media_disclosure.read_card('u', cid, card, firestore_client=reads, owner=True).holds_deleted:
+                card['v3_process_pending'] = False  # what ``service._process`` does with deleted text
                 continue
             said = ' '.join(line['text'] for line in card['transcript_segments'])
             title = card['structured'].get('title') if card.get('title_locked') else f'Notes {said}'
@@ -505,9 +519,10 @@ def stored_notes(world, monkeypatch):
     """The real ``service._process``, with its real begin, store and settle steps; only the model is played."""
     results, meanwhile = [], []
 
-    def model(uid, language, conversation, *, persistence_observer, **_kwargs):
+    def model(uid, language, conversation, *, persistence_observer, before_persist, **_kwargs):
         while meanwhile:
             meanwhile.pop()()
+        before_persist(conversation)
         said = ' '.join(segment.text for segment in conversation.transcript_segments)
         structured = Structured(title=f'Notes {said}'[:60], overview=f'Notes {said}')
         stored = conversations_db.persist_processing_result_with_lifecycle(
@@ -533,6 +548,7 @@ def stored_notes(world, monkeypatch):
         meanwhile.extend(during)
         monkeypatch.setattr(conversations_db, 'db', client)
         monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
+        monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: reads_of(client))
         until = datetime.now(timezone.utc) + timedelta(minutes=5)
         client.rows['users', 'u', leases.LEASE_COLLECTION, 'summary-kept'] = {'token': 'token', 'until': until}
         service._process('u', row, 'token')
@@ -1335,6 +1351,22 @@ async def test_a_pass_whose_notes_a_deletion_took_away_leaves_new_ones_owed(worl
     world.reload(client)
     card = world.cards['kept']
     assert OWN in world.shown()[1] and not card['v3_process_pending'] and card['tile_state'] == 'done'
+
+
+async def test_a_line_that_runs_past_the_end_into_deleted_time_goes_too(world):
+    said = [(0, 50, OWN), (51, 62, f'and the {SECRET} too'), (60, 90, GONE)]
+    world.store(
+        [recording('live', *said)],
+        [
+            conversation('gone', 60, 90, [('live', *said[2])]),
+            conversation('kept', 0, 55, [('live', *line) for line in said[:2]], claims={'live': [(0, 55)]}),
+        ],
+    )
+    world.delete('gone')
+    assert [line['text'] for line in world.cards['kept']['transcript_segments']] == [OWN]
+    assert world.shown() == ('', '') and world.cards['kept']['v3_process_pending']
+    world.notes()
+    assert OWN in world.shown()[1] and not world.leaks()
 
 
 # ---- the summary of a template ------------------------------------------------------------------------------
