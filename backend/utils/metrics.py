@@ -221,6 +221,11 @@ OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL = Counter(
     'S1 metadata attempts on existing writes, by fixed ingest path and coverage status.',
     ['path', 'status'],
 )
+OMI_FROM_SEGMENTS_DELETED_PART_CHECKS_TOTAL = Counter(
+    'omi_from_segments_deleted_part_checks_total',
+    'Uploads of text checked for a deleted part of their recording before a conversation is created',
+    ['outcome'],
+)
 
 OMI_AUDIO_TIMELINE_SEGMENTS_TOTAL = Counter(
     'omi_audio_timeline_segments_total',

@@ -124,7 +124,7 @@ from utils.developer_item_reads import project_structured_defaults, read_convers
 from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
-from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
+from utils.conversations.deleted_upload import lost_a_part, remove_deleted_upload_or_retry
 from config.conversations_v3 import released_audio_purge_paused
 from config.home import home_transcription_presentation_gate_enabled
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
@@ -2314,6 +2314,11 @@ def _ingest_conversation_from_segments(
                 if resumable and existing_conversation.get('status') == ConversationStatus.processing:
                     return _FromSegmentsUpload(request, conversation_id)
                 return _replay_from_segments(uid, existing_conversation, request)
+        elif lost_a_part(uid, request.client_session_id):
+            # The server holds this recording and its owner deleted words from it. A new conversation
+            # would show them again. The answer names the recording itself: released clients then stop
+            # sending it and keep their own copy, while they would repeat a refused upload for ever.
+            return ConversationResponse(id=request.client_session_id, status='completed', discarded=False)
 
     resolved_client_device_id = client_device_id or request.client_device_id
     resolved_client_platform = client_platform or request.client_platform

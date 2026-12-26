@@ -3,11 +3,12 @@
 import asyncio
 import copy
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
 import database.conversations as conversations_db
@@ -211,6 +212,89 @@ def test_delete_while_processing_wins(store, client):
     assert response.status_code == retry.status_code == 200
     assert response.json()['status'] == retry.json()['status'] == 'deleted'
     assert store.rows == {}
+
+
+def _claim(conversation_id, start, end):
+    at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return {
+        'conversation_id': conversation_id,
+        'start': at + timedelta(seconds=start),
+        'end': at + timedelta(seconds=end),
+    }
+
+
+def _recording(**fields):
+    return {'recording': True, 'claims': [_claim('kept', 60, 120)], **fields}
+
+
+REMOVED = [_claim('removed', 0, 60)]
+
+
+def _checks(outcome):
+    return deleted_upload.OMI_FROM_SEGMENTS_DELETED_PART_CHECKS_TOTAL.labels(outcome=outcome)._value.get()
+
+
+@pytest.mark.parametrize(
+    ('rows', 'deleted'),
+    [
+        ({'session-1': _recording(deleted_spans=REMOVED)}, []),
+        ({'session-1': _recording(claims=[], deleted_spans=REMOVED, v3_audio_purge_pending=True)}, []),
+        ({'session-1': _recording(claims=[], v3_audio_erased=True)}, []),
+        ({'session-1': _recording(send_blocked_spans=REMOVED)}, []),
+        ({'session-1': _recording(claims=[*REMOVED, _claim('kept', 60, 120)])}, ['removed']),
+        ({'session-1': {'sync_merged_into': 'whole'}, 'whole': _recording(deleted_spans=REMOVED)}, []),
+        ({'session-1': {'sync_merged_into': 'whole'}}, ['whole']),
+    ],
+    ids=['part', 'every_part', 'erased', 'held', 'cut_not_written_yet', 'merged_then_part', 'merged_then_deleted'],
+)
+def test_text_of_a_recording_that_lost_a_part_is_never_stored_again(store, client, rows, deleted):
+    store.rows = copy.deepcopy(rows)
+    store.tombstones.update(deleted)
+    refused = _checks('refused')
+
+    answers = [client.post(PATH, json=_body()) for _ in range(2)]
+
+    # Not 'deleted', which makes a Mac erase its copy, and not an error, which it repeats for ever.
+    assert [answer.status_code for answer in answers] == [200, 200]
+    assert [(answer.json()['id'], answer.json()['status']) for answer in answers] == [('session-1', 'completed')] * 2
+    assert store.rows == rows
+    assert store.jobs == []
+    assert _checks('refused') == refused + 2
+
+
+@pytest.mark.parametrize(
+    'rows',
+    [
+        {'session-1': _recording()},
+        {'session-1': _recording(deleted_spans=[], send_blocked_spans=[])},
+        {'session-1': {'status': 'completed'}},
+        {'session-1': {'sync_merged_into': 'whole'}, 'whole': _recording()},
+        {'session-1': {'sync_merged_into': 'gone'}},
+    ],
+    ids=['recording', 'lifted', 'conversation', 'merged', 'merged_into_nothing'],
+)
+def test_text_of_a_recording_that_lost_nothing_is_stored(store, client, rows):
+    store.rows = copy.deepcopy(rows)
+
+    assert client.post(PATH, json=_body()).status_code == 503
+
+    assert len(store.jobs) == 1
+    assert set(store.rows) == {*rows, *store.jobs}
+
+
+def test_an_upload_waits_while_nobody_can_tell_whether_a_part_was_deleted(store, client, monkeypatch):
+    def unreadable(*_args, **_kwargs):
+        raise ServiceUnavailable('down')
+
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', unreadable)
+    before = _checks('unreadable')
+
+    response = client.post(PATH, json=_body())
+
+    assert response.status_code == 503
+    assert response.headers['Retry-After']
+    assert store.rows == {} and store.jobs == []
+    assert _checks('unreadable') == before + 1
 
 
 def test_unkeyed_upload_keeps_one_identity_across_retries(store, client):

@@ -50,6 +50,7 @@ def test_an_upload_of_words(monkeypatch, stored, session):
     monkeypatch.setattr(developer, 'resolve_geolocation', lambda value: value)
     monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lambda *_: False)
     monkeypatch.setattr(developer.conversations_db, 'get_conversation', lambda *_, **__: None)
+    monkeypatch.setattr(developer.conversations_db, 'get_conversation_raw_snapshot', lambda *_, **__: None)
     monkeypatch.setattr(
         developer.lifecycle_service,
         'create_processing_conversation',

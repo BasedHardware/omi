@@ -562,6 +562,10 @@ A delete during processing wins: the job finds the row gone, or the recording's
 session id tombstoned, and writes nothing. See the
 [change note](changes/2026-12-22-from-segments-durable-handoff.md).
 
+A recording that the server holds and from which its owner deleted something is
+not stored again. The answer is 200 `completed` with the id of the recording. See the
+[change note](changes/2026-12-26-from-segments-keeps-deleted-parts-deleted.md).
+
 ### Historical sync queue retirement
 
 Redis sync jobs retain their 24-hour TTL by default. Two write-time settings accept integer seconds from 3600 through 86400; unset, invalid,

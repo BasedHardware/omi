@@ -322,6 +322,9 @@ def _reachable_503_sites() -> dict[str, HTTPException]:
         'from_segments_dispatch_unavailable': gateway_error_contract.retryable_processing_response(
             'from_segments_dispatch_unavailable'
         ),
+        'from_segments_deleted_part_unreadable': gateway_error_contract.retryable_processing_response(
+            'from_segments_deleted_part_unreadable'
+        ),
         'from_segments_processing_in_flight': gateway_error_contract.retryable_processing_response(
             'from_segments_processing_in_flight'
         ),

@@ -298,6 +298,8 @@ def _add_developer_fakes(fakes: dict[str, ModuleType]) -> None:
     search = add('utils.conversations.search', AutoMockModule('utils.conversations.search'))
     search.ConversationSearchUnavailableError = type('ConversationSearchUnavailableError', (Exception,), {})
     add('utils.conversations.mcp_transcript_search', AutoMockModule('utils.conversations.mcp_transcript_search'))
+    deleted_upload = add('utils.conversations.deleted_upload', AutoMockModule('utils.conversations.deleted_upload'))
+    deleted_upload.lost_a_part = MagicMock(return_value=False)
     add('utils.conversations.meeting_receipt', AutoMockModule('utils.conversations.meeting_receipt'))
     add('utils.conversations.render', AutoMockModule('utils.conversations.render'))
     add('utils.conversations.location', AutoMockModule('utils.conversations.location'))
