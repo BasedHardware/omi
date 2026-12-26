@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-transient-notify-error-drops-pendant-gesture",
+  "family": "retry-classification",
+  "violated_contract": "A pendant button gesture the phone acts on must survive a transient Bluetooth transmit failure. On CV1, notify_tap() sent each single tap with one bt_gatt_notify() call and ignored its result, so while live audio filled the TX buffers a -ENOMEM, -EAGAIN, -ENOBUFS or -EBUSY dropped the tap and the phone never started its voice question. Double taps already retried the same errors through the button tap queue.",
+  "canonical_prevention": "Send every gesture the phone acts on through the button tap queue. The queued slot owns its gesture code and its connection reference; transient TX errors (-ENOMEM, -EAGAIN, -ENOBUFS, -EBUSY) retry a bounded number of times from the workqueue, never by blocking the button handler; any other error releases the slot at once; and taps leave in arrival order, not slot order. Test congestion, the retry limit, a dropped link, payload ownership, ordering, audio-frame waits and queue saturation against the production button.c with a scripted bt_gatt_notify().",
+  "canonical_prevention_artifact": [
+    "omi/firmware/tests/test_button_tap_retry.c"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "omi/firmware/omi/src/lib/core/button.c"
+  ],
+  "status": "open"
+}
