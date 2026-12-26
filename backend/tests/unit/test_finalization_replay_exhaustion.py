@@ -15,6 +15,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, St
 from utils.batch_pipeline import live
 from utils.conversations import lifecycle, typesense_index
 from utils.conversations.relevance_rules import RULES_VERSION
+from utils.conversations.v3 import policy
 
 NOW = datetime(2026, 10, 31, tzinfo=timezone.utc)
 JOB_PATH = (jobs.FINALIZATION_JOBS_COLLECTION, 'synthetic-job')
@@ -831,3 +832,34 @@ def test_stored_audio_handoff_kill_switch(stored_audio, monkeypatch):
     assert stored_audio.rows[JOB_PATH]['status'] == 'dead_letter'
     assert not _records(stored_audio)
     assert not stored_audio.rows[ROW_PATH]['discarded']
+
+
+@pytest.mark.parametrize('recording', [True, False])
+def test_stored_audio_handoff_settles_a_recording_as_finished(stored_audio, recording):
+    if recording:
+        stored_audio.rows[ROW_PATH]['recording'] = True
+    assert _fail(stored_audio)
+    assert len(_records(stored_audio)) == 1
+    row = stored_audio.rows[ROW_PATH]
+    assert row['status'] == 'completed'
+    assert policy.transcription_failed(row) is not recording
+    assert not (recording and row.get('summary_retryable'))
+    assert any('processing_attention_items' in path for path in stored_audio.rows) is not recording
+
+
+def test_refused_recording_still_reads_as_failed(stored_audio):
+    stored_audio.rows[ROW_PATH].update(recording=True)
+    stored_audio.rows[ROW_PATH[:2]]['private_cloud_sync_enabled'] = False
+    assert _fail(stored_audio)
+    assert policy.transcription_failed(stored_audio.rows[ROW_PATH])
+
+
+@pytest.mark.parametrize('landed', [False, True])
+def test_live_filler_waits_for_the_stored_audio(stored_audio, landed):
+    row = stored_audio.rows[ROW_PATH]
+    row['transcript_segments'] = [{'text': 'Yeah.', 'start': 1, 'end': 2, 'is_user': True, 'speaker': 'SPEAKER_00'}]
+    if landed:
+        row['record_projection_revision'] = 2
+    assert _fail(stored_audio)
+    assert stored_audio.rows[ROW_PATH]['discarded'] is landed
+    assert len(_records(stored_audio)) == (0 if landed else 1)

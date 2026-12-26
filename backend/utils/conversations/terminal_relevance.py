@@ -125,9 +125,11 @@ def terminal_decision(
         if rule_verdict == 'keep':
             verdict, tier, reason = 'keep', 'rule', rule
         elif (
-            rule == 'empty_transcript'
+            rule_verdict == 'discard'
             and server_batch.has_retained_audio(row)
             and not empty_transcription.terminal(row)
+            # Live filler is provisional too, until the batch transcript lands.
+            and (rule == 'empty_transcript' or not row.get('record_projection_revision'))
         ):
             # Stored audio is not evidence of silence until STT covered the whole recording.
             reason = 'awaiting_transcription'

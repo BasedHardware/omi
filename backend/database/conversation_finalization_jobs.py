@@ -2165,21 +2165,18 @@ def _dead_letter_finalization_job(
                 uid, conversation, conversation_ref, transaction, failure_code, time_zone_for_uid, calendar_probe
             )
             attention = processing_attention.read_for_creation(transaction, conversation_ref, conversation)
-        # Last read phase. Enlist the same deterministic job as Finish before
-        # writing either terminal. A transient failure leaves replay in charge.
+        refusals = failure_code, job.get('privacy_outcome'), job.get('last_failure_code')
+        # Last reads: enlist Finish's own job before either terminal. A transient failure leaves replay in charge.
         if (
             kill_switch('FINALIZATION_DEAD_LETTER_AUDIO_HANDOFF_ENABLED')
             and not job.get('requires_byok')
-            and failure_code != BATCH_PRIVACY_BLOCKED
-            and job.get('privacy_outcome') != BATCH_PRIVACY_BLOCKED
-            and job.get('last_failure_code') != BATCH_PRIVACY_BLOCKED
+            and BATCH_PRIVACY_BLOCKED not in (*refusals, conversation.get('finalization_failure_code'))
             and not (conversation_updates or {}).get('discarded')
             and server_batch.has_audio(conversation)
             and capture_allowed(conversation, conversation)
             and not is_relevance_discarded(conversation)
             and not empty_transcription.terminal(conversation)
             and not capture_end.units_landed(conversation)
-            and conversation.get('finalization_failure_code') != BATCH_PRIVACY_BLOCKED
             and RETAINED_AT not in conversation
             and not conversation.get(GO_SESSION_BINDING)
             and not conversation.get('sync_merged_into')
@@ -2187,10 +2184,17 @@ def _dead_letter_finalization_job(
         ):
             try:
                 register = sealed_native_registration(firestore_client, uid, conversation_id, closing_capture=False)
-                register(transaction, {**conversation, 'id': conversation_id})
+                registered = register(transaction, {**conversation, 'id': conversation_id})
+                if registered and conversation.get('recording') and conversation_updates is not None:
+                    # Settled as an ordinary Finish: a failed recording would close the cards its words belong to.
+                    conversation_updates = conversation_updates | {
+                        'finalization_status': 'completed',
+                        'summary_retryable': False,
+                    }
+                    attention = None
             except BatchPrivacyBlocked:
                 pass  # A refusal is terminal. Never retry a denied registration.
-        if attention is not None:
+        if attention is not None and conversation_updates is not None:
             processing_attention.create_in_transaction(
                 transaction,
                 uid,
