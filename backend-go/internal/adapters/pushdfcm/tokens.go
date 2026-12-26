@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -18,6 +19,9 @@ type FirestoreTokens struct {
 const (
 	tokensCollection = "fcm_tokens"
 	tokensPage       = 500
+	// freshTokenGrace is Python's FRESH_TOKEN_GRACE: FCM can answer "not registered" for a
+	// valid token during its first seconds.
+	freshTokenGrace = 10 * time.Minute
 )
 
 // owner is the docstore.Live of one notification: the caller's context bounds it.
@@ -59,11 +63,11 @@ func (f FirestoreTokens) Tokens(ctx context.Context, uid string) ([]string, erro
 	return tokens, err
 }
 
-// Remove is remove_bulk_tokens(tokens) limited to this owner: it deletes each of the
-// owner's token documents whose token is listed. Python's collection-group query also
-// deletes another account's document that holds the same token; this store never writes
-// outside the owner it is fenced on.
-func (f FirestoreTokens) Remove(ctx context.Context, uid string, invalid []string) error {
+// Remove is remove_bulk_tokens(refused) limited to this owner: it deletes each of the
+// owner's token documents whose token is listed, except a "not registered" one created
+// after freshSince. Python's collection-group query also deletes another account's document
+// that holds the same token; this store never writes outside the owner it is fenced on.
+func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[string]string, freshSince time.Time) error {
 	user, err := docstore.Doc("users", uid)
 	if err != nil {
 		return err
@@ -75,8 +79,7 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, invalid []strin
 		}
 		var doomed []docstore.Ref
 		for _, row := range rows {
-			value, ok := row.Fields["token"].(string)
-			if !ok || !slices.Contains(invalid, value) {
+			if !removable(row, refused, freshSince) {
 				continue
 			}
 			id := row.Path[strings.LastIndexByte(row.Path, '/')+1:]
@@ -95,13 +98,25 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, invalid []strin
 	})
 }
 
+// removable reports whether a token document holds a refused token that is not a fresh one
+// FCM does not know yet.
+func removable(row docstore.ScanRow, refused map[string]string, freshSince time.Time) bool {
+	token, ok := row.Fields["token"].(string)
+	code, listed := refused[token]
+	if !ok || !listed {
+		return false
+	}
+	created, isTime := row.Fields["created_at"].(time.Time)
+	return !notRegistered(code) || !isTime || !created.After(freshSince)
+}
+
 // scanTokens pages through the owner's token documents, at most maxTokens+1 of them.
 func scanTokens(tx *docstore.Tx, user docstore.Ref) ([]docstore.ScanRow, error) {
 	var rows []docstore.ScanRow
 	after := ""
 	for len(rows) <= maxTokens {
 		page, err := tx.ScanChildren(user, docstore.GroupScan{
-			Collection: tokensCollection, Fields: []string{"token"}, AfterPath: after, Limit: tokensPage,
+			Collection: tokensCollection, Fields: []string{"token", "created_at"}, AfterPath: after, Limit: tokensPage,
 		})
 		if err != nil {
 			return nil, err

@@ -89,6 +89,14 @@ INVENTORY: dict[str, Writer] = {
         'The operator commits words and visibility under the same epoch fence as claim and undo.',
         'backend/scripts/repair_live_archive.py::Recording.commit',
     ),
+    'backend/database/action_item_refresh.py::carry_touched': _writer(
+        NOT_LIVE,
+        "Moves tasks between two conversations. 'deleted' is written on task rows only. On a conversation row it touches the task receipt and nothing a socket reads.",
+    ),
+    'backend/database/action_item_refresh_policy.py::carry': _writer(
+        NOT_LIVE,
+        "A pure planner with no I/O. 'deleted' is a field of the task rows that it compares, never of a conversation row.",
+    ),
     'backend/database/action_item_refresh_policy.py::plan': _writer(
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
@@ -335,10 +343,6 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Sets deleted/discarded on created rows (:592) and tx.set restores full prior rows (:601). No status fence, so a row could be in_progress. One txn covers SEVERAL cids (ids)',
     ),
-    'backend/database/daily_summaries.py::set_daily_summary_generation_status': _writer(
-        NOT_LIVE,
-        '(1) writes users/{uid}/daily_summary_generation/{date} (daily_summaries.py:362)',
-    ),
     'backend/database/frame_requests.py::attach_frame_request_to_conversation': _writer(
         NOT_LIVE,
         "(2) conversation row gets only has_content/has_photos (frame_requests.py:343). 'discarded' at :336 is in the photo subdoc payload",
@@ -517,6 +521,14 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/sync_jobs.py::create_sync_job': _writer(
         NOT_LIVE,
         '(1) Redis job JSON (sync_jobs.py:253)',
+    ),
+    'backend/database/shopify_prepaid_grants.py::claim_grant': _writer(
+        NOT_LIVE,
+        '(1) writes the shopify_prepaid_grants doc and users/{uid}.subscription_promo',
+    ),
+    'backend/database/shopify_prepaid_grants.py::revoke_grant': _writer(
+        NOT_LIVE,
+        '(1) writes the shopify_prepaid_grants doc and users/{uid}.subscription_promo',
     ),
     'backend/database/users.py::ensure_backend_onboarding_admission': _writer(
         NOT_LIVE,

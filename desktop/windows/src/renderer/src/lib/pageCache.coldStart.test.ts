@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   conversationsCache,
   isCompletedUpload,
+  notifyConversationRowChange,
   hydrateConversationsFromDisk,
   invalidateConversationsCache,
   publishConversationsCache,
@@ -94,6 +95,14 @@ describe('cleanup upload confirmation', () => {
     invalidateConversationsCache()
     hydrateConversationsFromDisk()
     publishConversationsCache([row('cloud')])
+    expect(isCompletedUpload('local', 'cloud', 'hi')).toBe(false)
+  })
+
+  it('is withdrawn when the cloud conversation is deleted, not when it is renamed', () => {
+    publishConversationsCache([row('cloud')], [completed])
+    notifyConversationRowChange('cloud', { title: 'Renamed' })
+    expect(isCompletedUpload('local', 'cloud', 'hi')).toBe(true)
+    notifyConversationRowChange('cloud', null)
     expect(isCompletedUpload('local', 'cloud', 'hi')).toBe(false)
   })
 

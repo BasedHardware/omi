@@ -175,7 +175,6 @@ def get_focus_stats(uid: str, date: Optional[str] = None) -> Dict[str, Any]:
     # below were summed from the user's entire history -- up to the 5000-row
     # cap -- and then labelled with a single date.  Anyone opening focus
     # stats without picking a day saw months of focus reported as today's.
-    # get_daily_score resolves the same way: no date means today.
     day = date or datetime.now(timezone.utc).strftime('%Y-%m-%d')
     sessions = get_focus_sessions(uid, date=day, limit=5000, offset=0)
     focused_count = 0
