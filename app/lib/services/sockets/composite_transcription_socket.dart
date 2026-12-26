@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/custom_stt_log_service.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
@@ -219,6 +220,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
   void _enterDegraded(String reason) {
     if (_secondaryDegraded) return;
+    _resetAnswerWatch();
     _secondaryDegraded = true;
     _secondaryRetryAttempts = 0;
     _nextSecondaryRetryDelay = secondaryRetryInitialDelay;
@@ -231,6 +233,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
   }
 
   void _clearDegraded() {
+    _resetAnswerWatch();
     _degradedEpoch++;
     _secondaryRetryInFlight = false;
     _secondaryRetryTimer?.cancel();
@@ -400,6 +403,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
         _queueSuggestedTranscript(encoded);
       } else {
         secondarySocket.send(encoded);
+        _noteSuggestedTranscriptSent();
       }
     } catch (e) {
       CustomSttLogService.instance.error('Composite', 'Error forwarding transcript: $e');
@@ -439,12 +443,83 @@ class CompositeTranscriptionSocket implements IPureSocket {
         _onSocketError('Secondary', error, trace);
         return;
       }
+      _noteSuggestedTranscriptSent();
       _pendingSuggestedTranscripts.removeFirst();
       _pendingSuggestedTranscriptCharacters -= message.length;
     }
   }
 
+  /// Omi answers suggested transcripts with a segment list within seconds. Text left unanswered
+  /// means the Omi leg is stuck even though its socket looks open, so only that leg is restarted.
+  static const unansweredTranscriptTimeout = Duration(seconds: 30);
+  static const omiLegRestartSpacing = Duration(seconds: 60);
+
+  /// Omi may drop a segment without answering, so the newest send also gets time to be answered.
+  static const _newestSendGrace = Duration(seconds: 10);
+  DateTime? _unansweredSince;
+  DateTime? _newestUnansweredSend;
+  int _unansweredSends = 0;
+  DateTime? _lastOmiLegRestart;
+  Timer? _answerTimer;
+
+  void _noteSuggestedTranscriptSent() {
+    // Restart relies on the degraded retry, which only the keep-primary composite has.
+    if (!keepPrimaryWhenSecondaryFails) return;
+    final now = clock.now();
+    _unansweredSince ??= now;
+    _newestUnansweredSend = now;
+    _unansweredSends++;
+    _scheduleAnswerCheck();
+  }
+
+  /// One timer at the moment a restart would be due, not a poll, so a locked phone is not woken.
+  void _scheduleAnswerCheck() {
+    final since = _unansweredSince;
+    final newest = _newestUnansweredSend;
+    if (since == null || newest == null || _unansweredSends < 2) return;
+    final lastRestart = _lastOmiLegRestart;
+    final due = [
+      since.add(unansweredTranscriptTimeout),
+      newest.add(_newestSendGrace),
+      if (lastRestart != null) lastRestart.add(omiLegRestartSpacing),
+    ].reduce((a, b) => a.isAfter(b) ? a : b);
+    final delay = due.difference(clock.now());
+    _answerTimer?.cancel();
+    _answerTimer = Timer(delay.isNegative ? Duration.zero : delay, _restartUnansweredOmiLeg);
+  }
+
+  void _resetAnswerWatch() {
+    _unansweredSince = null;
+    _newestUnansweredSend = null;
+    _unansweredSends = 0;
+    _answerTimer?.cancel();
+    _answerTimer = null;
+  }
+
+  void _restartUnansweredOmiLeg() {
+    _answerTimer = null;
+    final since = _unansweredSince;
+    if (_status != PureSocketStatus.connected || _secondaryDegraded || since == null) {
+      _resetAnswerWatch();
+      return;
+    }
+    final now = clock.now();
+    final waited = now.difference(since);
+    _lastOmiLegRestart = now;
+    CustomSttLogService.instance.warning(
+      'Composite',
+      'Omi answered no transcript for ${waited.inSeconds}s - restarting the Omi socket, keeping custom STT live',
+    );
+    DebugLogManager.logWarning('composite_secondary_unanswered', {
+      'waited_seconds': waited.inSeconds,
+      'unanswered_sends': _unansweredSends,
+    });
+    _enterDegraded('unanswered');
+    unawaited(secondarySocket.disconnect());
+  }
+
   void _onSecondaryMessage(dynamic message) {
+    if (message is String && message.trimLeft().startsWith('[')) _resetAnswerWatch();
     onMessage(message);
   }
 
