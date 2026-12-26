@@ -335,11 +335,11 @@ def terminal_recording(row):
     return row.get('deleted') or row.get('discarded') or row.get('sync_merged_into') or row.get(policy.OWNER_DELETED)
 
 
-def _needs_marker_read(raw, snapshot):
+def _needs_marker_read(raw, ref):
     # The flag can replace even a null queue time byte for byte. Legacy sources can lack both queue fields.
     if 'v3_pending_since' in raw or raw.get(policy.OWNER_DELETED):
         return False
-    path = getattr(getattr(snapshot, 'reference', None), 'path', None)
+    path = getattr(ref, 'path', None)
     return (
         estimate_firestore_document_bytes(raw, path if isinstance(path, str) else None)
         > FIRESTORE_MAX_DOCUMENT_BYTES - 128
@@ -350,7 +350,7 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
     if not snapshot.exists:
         return None
     raw = snapshot.to_dict() or {}
-    if _needs_marker_read(raw, snapshot):
+    if _needs_marker_read(raw, getattr(snapshot, 'reference', None)):
         # No room to persist the flag. Consult the same durable marker before decoding, even on a linked load.
         owner = snapshot.reference.parent.parent
         if _blocks_source(owner.collection('deleted_conversations').document(snapshot.id).get(), raw):
@@ -2289,6 +2289,15 @@ def fixed_write_bytes(recordings, rows, encrypted_cache):
     return total
 
 
+def _parked(tx, ref, row):
+    if row.get(policy.OWNER_DELETED):
+        return True
+    if not _needs_marker_read(row, ref):
+        return False
+    marker = ref.parent.parent.collection('deleted_conversations').document(ref.id).get(transaction=tx)
+    return _blocks_source(marker, row)
+
+
 def mark_pending(uid, cid, *, manual_end=False, firestore_client=None, owed=None):
     """True when the recording owes a wake. ``owed`` (SCA-6050 C1): a dict filled with ``since``, the stored
     ``v3_pending_since`` if the recording was already pending before this mark (this transaction's read), else None."""
@@ -2305,7 +2314,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None, owed=None
         tries[0] += 1
         row = ref.get(transaction=tx).to_dict() or {}
         note_stored_conversation(tx, ref, row)
-        if not row.get('recording') or row.get('deleted'):
+        if not row.get('recording') or row.get('deleted') or _parked(tx, ref, row):
             changed[0] = 'skipped'
             return False, None
         since = row.get('v3_pending_since')  # the owed epoch (``owed``); each retried try answers from its own read
@@ -2366,6 +2375,7 @@ def promote_manual_end(uid, cid, *, firestore_client=None):
             or row.get('v3_manual_end')
             or row.get('deleted')
             or row.get('discarded')
+            or _parked(tx, ref, row)
         ):
             return False
         update: dict[str, Any] = {'v3_manual_end': True}
@@ -2426,7 +2436,7 @@ def _set_aside_deleted(client, uid, ids):
         if not _blocks_source(marker, row) or not snapshot.exists or row.get(policy.OWNER_DELETED):
             return False
         patch = _leave_queue(row)
-        if not _needs_marker_read(row, snapshot):
+        if not _needs_marker_read(row, recording.document(rid)):
             patch[policy.OWNER_DELETED] = True
         if not patch:
             return False

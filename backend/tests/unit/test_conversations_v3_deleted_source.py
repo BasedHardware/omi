@@ -308,6 +308,7 @@ def test_full_recording_stays_within_one_mib_on_both_passes(deleted, fields, mon
         assert row.pop('v3_pending_since') is store.firestore.DELETE_FIELD
     assert not row.get('v3_pending')
     assert estimate_firestore_document_bytes(row, path) <= FIRESTORE_MAX_DOCUMENT_BYTES
+    assert not store.mark_pending('synthetic', 'r', firestore_client=deleted)
     ref = store.user_conversations(deleted, 'synthetic').document('r')
     snapshot = ref.get()
     snapshot.reference = ref
