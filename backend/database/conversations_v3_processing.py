@@ -308,6 +308,8 @@ def store_summary(
                 overview=patch['structured'].get('overview') or '',
             )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
+        if current.get('user_title'):
+            patch['structured']['title'] = current['user_title']
         # The scoped reconcile may time out while its outline is still running.
         # A successful scoped reconcile can also have locked the card before notes are written.
         # Finish either explicit Open path here while retaining any other owed processing.

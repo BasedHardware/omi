@@ -19,8 +19,8 @@ recordings, and at those of the same time on another device, right after `record
 owner gets the new title and summary, and can run the template again.
 
 **When.** The new notes start only after the deletion has erased the conversation. The end of the deletion wakes them;
-if it has no time or fails, the delayed purge of the same deletion does. A notes pass that began before the deletion
-stores nothing: `settle_processing` and `fail_processing` refuse it, and the next pass reads the remaining lines. No
+if it has no time or fails, the delayed purge of the same deletion does. When deletion invalidates a neighbour’s notes,
+`settle_processing` and `fail_processing` refuse an older pass. The next pass reads the remaining lines. No
 remaining line touches deleted time, so the check of the builder (`media_disclosure.read_card`) lets that pass run. What
 the notes and the outline read about other conversations leaves out those with a deletion marker.
 
