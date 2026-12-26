@@ -25,7 +25,7 @@ in the pre-registration below.
 - Stop earlier only for harm (a broken paywall, crashes, failing purchases) or on the word of Nik or
   his experiments consultant.
 - Report the accounts in `soft_end` and `hard_end` separately. Never pool them into the start arms.
-- 600 per arm finds only a large paid difference, about 45% relative on a 12% base. A smaller gap
+- 600 per arm finds only a large paid difference, about 45% relative. A smaller gap
   reads as "not shown", not as "no effect".
 - Shipping a hard arm stays Nik's call.
 
@@ -41,10 +41,8 @@ in the pre-registration below.
 - Nik, Dec 21 2026: some readers get a paywall with no close, and the read is total conversion into
   a subscription; a paywall at the very end of onboarding may do better because the reader has
   already put in the work. One test over soft/hard and start/end.
-- Dec 12 to 18, 2026: 20.3% of first-time onboarding entrants started a trial or a paid
-  subscription within 3 days (486 of 2,389; iOS 21.7%, Android 17.7%). 91% of entrants saw the
-  sign-up paywall, and 74% of those who saw it also saw the 30-day downsell, so about three in
-  four close the first paywall.
+- Most first-time onboarding entrants see the sign-up paywall, and most of those close it. The rates
+  are private.
 - Test 3 (`onboarding-trial-paywall-after-connect`) moves the paywall to the Connect step on
   Android only. This test moves it past every step and covers iOS, where Superwall draws the
   paywall.
@@ -174,11 +172,9 @@ A hard arm is expected to finish onboarding less often: a reader who will not st
 pass. That cost is read on connected hours, paid invoices and revenue per exposed entrant, not on
 `Onboarding Completed` alone.
 
-**Sample size.** Dec 12 to 18, 2026, accounts that first opened the onboarding paywall per day:
-iOS 222, Android 102 (Dec 12 to 20). That is the eligible flow: 324 a day, 81 per arm (iOS 56,
-Android 25). Entrants at consent: iOS 237, Android 119.
+**Sample size.** The daily count of eligible accounts is private.
 - Main effects (two arms against two): 2,600 per side, 1,300 per arm, detects a 15% relative
-  change from 22% (3.3 points) at 80% power, two-sided 5%. About 16 days of enrolment.
+  change at 80% power, two-sided 5%. About 16 days of enrolment.
 - One arm against control, and the interaction: 2,600 per arm, about 32 days.
 - A 10% relative change needs 2,900 per arm for a main effect, about 36 days.
 Add 7 days for the primary metric and 21 for paid invoices. iOS showed no sign-up paywall on

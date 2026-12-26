@@ -134,7 +134,8 @@ MODES = ("train", "promote-beta", "ios-cycle")
 def rollout_settings() -> dict[str, str]:
     # Codemagic drops a variables map containing an empty value.
     return {key: os.environ[key] for key in (
-        "IOS_PHASED_JUMP_HOURS", "ANDROID_THIN_LIMIT_HOURS", "IOS_SUBMIT_IMMEDIATELY", "CRASHLYTICS_BQ_PROJECT"
+        "IOS_PHASED_JUMP_HOURS", "ANDROID_THIN_LIMIT_HOURS", "ANDROID_HOLD_DECISION", "IOS_SUBMIT_IMMEDIATELY",
+        "CRASHLYTICS_BQ_PROJECT", "IOS_SUBMIT_ALLOWED_BUILD", "ANDROID_SUBMIT_ALLOWED_BUILD",
     ) if os.environ.get(key)}
 
 
@@ -205,6 +206,10 @@ def build_payload(
     if capture_health_override.strip():
         # One-shot: lets this run's rollout hops past a health HOLD.
         variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"] = capture_health_override.strip()
+    if mode == "train" and platform != "ios":
+        for key in ("ANDROID_WEEKLY_EXCEPTION", "ANDROID_RELEASE_STARTED"):
+            if os.environ.get(key, "").strip():
+                variables[key] = os.environ[key].strip()
     return {
         "appId": app_id,
         "workflowId": WORKFLOW_ID,
