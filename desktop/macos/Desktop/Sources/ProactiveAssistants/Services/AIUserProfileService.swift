@@ -93,14 +93,15 @@ struct AIUserProfileClient: Sendable {
 ///
 /// The backend selects the sources, synthesizes the profile and owns its daily cadence.
 /// This actor keeps the last fetched profile in memory so the prompt builders that read
-/// it on every turn stay cheap, refreshes that cache when it ages out, and routes the
+/// it on every turn stay cheap, reads it again when it ages out, and routes the
 /// Settings and file-exploration mutations to the backend.
 actor AIUserProfileService {
   static let shared = AIUserProfileService()
 
-  /// A cached read older than this is revalidated in the background.
-  static let cacheTTL: TimeInterval = 60 * 60
-  /// After a failed read, consumers use the cache instead of retrying for this long.
+  /// A cached read older than this is confirmed by the backend before it is used again: a
+  /// conversation deleted on another device ends the profile there.
+  static let cacheTTL: TimeInterval = 5 * 60
+  /// After a failed read, consumers do not retry for this long.
   static let failureBackoff: TimeInterval = 60
   /// Backend limit on `profile_text`.
   static let maxProfileLength = 10_000
@@ -154,19 +155,25 @@ actor AIUserProfileService {
     lastFailureAt = nil
   }
 
+  /// A conversation was deleted on this Mac: the profile may hold its words, so the next read
+  /// asks the backend. An answer to a read that started earlier is not kept.
+  func conversationDeleted() {
+    writeRevision += 1
+    inFlight = nil
+    cached = nil
+    cachedAt = nil
+    lastFailureAt = nil
+  }
+
   // MARK: Reads
 
-  /// The profile for prompt consumers. Served from memory; only the first read for an
-  /// owner waits on the network, and a stale cache is revalidated in the background.
+  /// The profile for prompt consumers. Served from memory while it is fresh. After that it is
+  /// used only once the backend has confirmed it, so without an answer there is no profile.
   func getLatestProfile() async -> AIUserProfile? {
-    if let lastFailureAt, now().timeIntervalSince(lastFailureAt) < Self.failureBackoff {
-      return cached
-    }
-    guard let cachedAt else { return await fetchProfile() }
-    if now().timeIntervalSince(cachedAt) >= Self.cacheTTL {
-      _ = startFetch()
-    }
-    return cached
+    if let cachedAt, now().timeIntervalSince(cachedAt) < Self.cacheTTL { return cached }
+    if let lastFailureAt, now().timeIntervalSince(lastFailureAt) < Self.failureBackoff { return nil }
+    guard case .current(let profile) = await startFetch().value else { return nil }
+    return profile
   }
 
   /// Read the profile from the backend now (Settings open). Joins a read already in flight;
