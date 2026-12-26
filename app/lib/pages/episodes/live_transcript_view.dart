@@ -26,6 +26,7 @@ import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/capture/provider_line_store.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_coverage.dart';
@@ -124,6 +125,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     });
   }
 
+  static bool _isProvisional(TranscriptSegment segment) => ProviderLineStore.isProvisional(segment.id);
+
   TranscriptScrollState _scrollStateFor(String sessionId) => _transcriptScrollStateStore.forSession(sessionId);
 
   // Memoized timeline derivations (see _buildChronologicalTimeline): the membership snapshot,
@@ -155,10 +158,11 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
   ({List<Wal> wals, int inFlight}) _wals(CaptureProvider provider) => _walSnapshot ?? _readWals(provider);
 
   List<TranscriptSegment> _flatSegmentsFor(CaptureProvider provider) {
-    final key = (provider.segmentsPhotosVersion, provider.segments.length, identityHashCode(provider.segments));
+    final lines = provider.liveDisplaySegments;
+    final key = (provider.segmentsPhotosVersion, lines.length, identityHashCode(lines));
     if (_flatSegmentsKey != key || _flatSegments == null) {
       _flatSegmentsKey = key;
-      _flatSegments = List<TranscriptSegment>.of(provider.segments);
+      _flatSegments = List<TranscriptSegment>.of(lines);
     }
     return _flatSegments!;
   }
@@ -190,11 +194,12 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
             provider.activeCaptureSessionId ?? widget.topConversationId ?? 'pending-live-capture';
         final transcriptScrollState = _scrollStateFor(transcriptSessionId);
         final decorated = widget.episode != null;
+        final shownSegments = provider.liveDisplaySegments;
         // With final lines, the episode page says this in the transcript itself (the tail's catch-up).
         // Without any it sits under the view, and the legacy page's floating controls keep it on top.
         // Experimental design: the line is left out; the uploading pill stays hidden as with it.
         final behind =
-            !ExperimentalDesign.of(context) && _showsLivePreview(provider) && (!decorated || provider.segments.isEmpty)
+            !ExperimentalDesign.of(context) && _showsLivePreview(provider) && (!decorated || shownSegments.isEmpty)
                 ? ListenableBuilder(
                     listenable: provider.livePreview!,
                     builder: (context, _) => _quietBehindLine(provider) ?? const SizedBox.shrink(),
@@ -204,7 +209,7 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
         // (a notice) or another kind of list keeps the header where it is.
         final linesScroll = widget.headerScrolls &&
             _showsLivePreview(provider) &&
-            provider.segments.isEmpty &&
+            shownSegments.isEmpty &&
             provider.localSttFailure == null &&
             !showOnPhoneBanner(transcribingOnPhone: provider.transcribingOnPhone, usage: usage);
         final view = Column(
@@ -225,7 +230,7 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                   ? _previewBody(provider, transcriptSessionId, transcriptScrollState,
                       widget.topConversationId ?? provider.topConversationId,
                       headerInset: linesScroll)
-                  : provider.segments.isEmpty && provider.photos.isEmpty && widget.held != null
+                  : shownSegments.isEmpty && provider.photos.isEmpty && widget.held != null
                       ? getTranscriptWidget(
                           false,
                           widget.held!.segments,
@@ -237,7 +242,7 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                           jumpToLatestButtonBottom: MediaQuery.paddingOf(context).bottom + widget.jumpToLatestBottom,
                           contentVersion: identityHashCode(widget.held!.segments),
                         )
-                      : provider.segments.isEmpty && provider.photos.isEmpty
+                      : shownSegments.isEmpty && provider.photos.isEmpty
                           ? Center(
                               child: Padding(
                                 padding: const EdgeInsets.fromLTRB(OmiSpacing.xxl, 50, OmiSpacing.xxl, 0),
@@ -273,8 +278,10 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                                   scrollState: transcriptScrollState,
                                   jumpToLatestButtonBottom:
                                       MediaQuery.paddingOf(context).bottom + widget.jumpToLatestBottom,
-                                  contentVersion: provider.segmentsPhotosVersion,
+                                  contentVersion:
+                                      Object.hash(provider.segmentsPhotosVersion, identityHashCode(_flatSegments)),
                                   editSegment: (segmentId, speakerId) => _nameSpeaker(segmentId, speakerId, provider),
+                                  isProvisional: _isProvisional,
                                 ),
             ),
             if (behind != null && decorated) behind,
@@ -320,10 +327,11 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     // The copy, the speaker resolver and the episode decorations walk every line, and a capture
     // notifies several times a minute while live; recompute only when the transcript, the
     // people list or the episode itself changed (the version covers photos too).
+    final shownSegments = provider.liveDisplaySegments;
     final key = Object.hash(
       provider.segmentsPhotosVersion,
-      provider.segments.length,
-      identityHashCode(provider.segments),
+      shownSegments.length,
+      identityHashCode(shownSegments),
       identityHashCode(provider.photos),
       identityHashCode(people),
       identityHashCode(widget.episode),
@@ -334,9 +342,9 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       // A lazy row can be requested after a server deletion mutates the capture
       // list, while its old delegate still has the previous itemCount. Keep one
       // membership snapshot for that delegate, its names and decorations.
-      _timelineSegments = List<TranscriptSegment>.of(provider.segments);
+      _timelineSegments = List<TranscriptSegment>.of(shownSegments);
       _timelineNames =
-          SpeakerNames.forSegments(_timelineSegments!, people: people, l10n: context.l10n, deferShortVoices: true);
+          SpeakerNames.forSegments(provider.segments, people: people, l10n: context.l10n, deferShortVoices: true);
       _timelineDecorations = LiveTranscriptDecorations.of(widget.episode, conversationId, _timelineSegments!);
       _timelinePhotos = List<ConversationPhoto>.from(provider.photos)
         ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -382,12 +390,14 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       followLatest: true,
       scrollState: scrollState,
       jumpToLatestButtonBottom: MediaQuery.paddingOf(context).bottom + widget.jumpToLatestBottom,
-      contentVersion: provider.segmentsPhotosVersion ^ decorations.signature,
+      contentVersion: Object.hash(provider.segmentsPhotosVersion, decorations.signature, identityHashCode(segments)),
       layoutIdentity: widget.episode == null ? 'photo-timeline' : 'episode-timeline',
+      isProvisional: _isProvisional,
       leadingItems: leadingItems,
       leadingItemIds: photoGroups.map((group) => group.first.id).toList(),
       segmentBuilder: (context, segment, index) {
-        final line = _buildTranscriptTimelineItem(segment, provider, people, names);
+        final item = _buildTranscriptTimelineItem(segment, provider, people, names);
+        final line = _isProvisional(segment) ? TranscriptWidget.provisional(item) : item;
         final divider = decorations.dividerBefore[segment.id];
         final items = decorations.itemsAfter[segment.id] ?? const <EpisodeItem>[];
         final tail = index == segments.length - 1 && preview != null
@@ -566,7 +576,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       ConnectivityProvider.showNoInternetDialog(context);
       return;
     }
-    final anchor = provider.segments.firstWhere((line) => line.id == segmentId);
+    final anchor = provider.segments.where((line) => line.id == segmentId).firstOrNull;
+    if (anchor == null) return;
     // The line can be replaced or removed while the sheet is open, so what was tapped is read now.
     final lineOnly = anchor.isUnplacedSpeech;
     final suggestion = provider.suggestionsBySegmentId[segmentId] ?? SpeakerLabelSuggestionEvent.empty();

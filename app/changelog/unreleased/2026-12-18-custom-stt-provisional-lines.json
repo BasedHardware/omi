@@ -1,0 +1,3 @@
+{
+  "change": "With your own speech-to-text provider, the live transcript now shows each finished line right away, faded until Omi confirms it, instead of waiting a few seconds for Omi's copy."
+}
