@@ -158,7 +158,7 @@ abstract final class PaywallCheckout {
         lagRouteLabels[route] = payment.runtimeType.toString();
         completed = await Navigator.of(context).push(route);
       } else {
-        completed = await routeToPage(context, payment);
+        completed = await routeToPage(context, payment, fullWindow: true);
       }
       if (completed != true) {
         PlatformManager.instance.analytics.upgradeCancelled();

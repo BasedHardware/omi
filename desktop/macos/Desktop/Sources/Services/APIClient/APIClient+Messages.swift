@@ -173,10 +173,13 @@ extension APIClient {
   // MARK: - Sync local files (WAL upload)
 
   /// Upload-only POST to `/v2/sync-local-files`. Mirrors Flutter `uploadLocalFilesV2`.
+  /// With `expectedOwnerId` the files are sent with that account's session or not at all.
   func uploadLocalFilesV2(
     fileURLs: [URL],
-    conversationId: String? = nil
+    conversationId: String? = nil,
+    expectedOwnerId: String? = nil
   ) async throws -> UploadLocalFilesResult {
+    let authPolicy = try resolvedRequestAuthPolicy(expectedOwnerId: expectedOwnerId, authorizationSnapshot: nil)
     guard await AccountCutoverOfflineUploadAdmission.allowsUploadOffMainActor() else {
       throw APIError.accountCutoverOfflineQueueBlocked
     }
@@ -189,12 +192,13 @@ extension APIClient {
     guard let url = components.url else {
       throw APIError.syncUploadRejected(reason: "Invalid sync-local-files URL")
     }
-    let request = try await buildSyncLocalFilesMultipartRequest(url: url, fileURLs: fileURLs)
-    return try await performSyncLocalFilesUpload(request)
+    let request = try await buildSyncLocalFilesMultipartRequest(
+      url: url, fileURLs: fileURLs, expectedOwnerId: expectedOwnerId)
+    return try await performSyncLocalFilesUpload(request, authPolicy: authPolicy)
   }
 
   /// Single GET of a sync job's status — no polling loop.
-  func fetchSyncJobStatus(jobId: String) async -> SyncJobFetch {
+  func fetchSyncJobStatus(jobId: String, expectedOwnerId: String? = nil) async -> SyncJobFetch {
     let endpoint = "v2/sync-local-files/\(jobId)"
     guard let url = URL(string: baseURL + endpoint) else {
       return SyncJobFetch(outcome: .transient)
@@ -211,7 +215,11 @@ extension APIClient {
     // INV-AUTH-1 the background poll is session-preserving: it never invalidates
     // the Firebase session itself.
     do {
-      request.allHTTPHeaderFields = try await buildHeaders(requireAuth: true)
+      request.allHTTPHeaderFields = try await buildHeaders(requireAuth: true, expectedAuthOwnerId: expectedOwnerId)
+    } catch AuthError.userChangedDuringRequest {
+      // Another account is signed in. The job is still the first account's, so
+      // leave the entry as it is and ask again once that account is back.
+      return SyncJobFetch(outcome: .transient)
     } catch {
       return SyncJobFetch(outcome: .unauthorized)
     }
@@ -238,11 +246,13 @@ extension APIClient {
     }
   }
 
-  private func buildSyncLocalFilesMultipartRequest(url: URL, fileURLs: [URL]) async throws -> URLRequest {
+  private func buildSyncLocalFilesMultipartRequest(
+    url: URL, fileURLs: [URL], expectedOwnerId: String?
+  ) async throws -> URLRequest {
     let boundary = "Boundary-\(UUID().uuidString)"
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
-    var headers = try await buildHeaders(requireAuth: true)
+    var headers = try await buildHeaders(requireAuth: true, expectedAuthOwnerId: expectedOwnerId)
     headers.removeValue(forKey: "Content-Type")
     request.allHTTPHeaderFields = headers
     request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -268,10 +278,10 @@ extension APIClient {
     return request
   }
 
-  private func performSyncLocalFilesUpload(_ request: URLRequest, retriedAuth: Bool = false) async throws
-    -> UploadLocalFilesResult
-  {
-    let (data, http) = try await performAuthenticatedData(for: request, retriedAuth: retriedAuth)
+  private func performSyncLocalFilesUpload(
+    _ request: URLRequest, authPolicy: RequestAuthPolicy
+  ) async throws -> UploadLocalFilesResult {
+    let (data, http) = try await performAuthenticatedData(for: request, authPolicy: authPolicy)
 
     if http.statusCode == 200 {
       let completed = try decoder.decode(SyncLocalFilesResultResponse.self, from: data)

@@ -68,6 +68,7 @@ type coveredChunk struct {
 	// dated is false for a chunk whose capture time is a guess or whose device ID does not name one
 	// phone, which cannot show a repeat, for one that is no phone upload and for one an operator cleared.
 	dated bool
+	due   bool // A truncated lookup must not make a pending charge final.
 }
 
 func (c coveredChunk) seconds() float64 { return c.at.end - c.at.start }
@@ -79,7 +80,7 @@ func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
 // recordedSeconds looks up how many seconds of each chunk a release may return are
 // already in the owner's conversations: zero when too few to matter, absent when not
 // looked up. It runs before the release takes a lock.
-func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies map[stagedCopy]bool) (map[session.IdempotencyKey]float64, error) {
+func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies map[stagedCopy]bool, due ...dueFile) (map[session.IdempotencyKey]float64, error) {
 	rows, err := s.pool.Query(ctx, coveredSQL, a.Tenant())
 	if err != nil {
 		return nil, err
@@ -88,6 +89,15 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 	if err != nil {
 		return nil, err
 	}
+	// A repeat can free enough seconds for held audio. Include both sets
+	// in one read so the release need not wait another minute.
+	for _, d := range due {
+		chunks = append(chunks, d.coveredChunk)
+	}
+	return s.compareRecordings(ctx, a, chunks, copies)
+}
+
+func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks []coveredChunk, copies map[stagedCopy]bool) (map[session.IdempotencyKey]float64, error) {
 	// Recordings can be months apart, so read only around the chunks, oldest first.
 	var around []span
 	for _, c := range chunks {
@@ -95,7 +105,7 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 			around = append(around, span{c.at.start - longestRecording, c.at.end})
 		}
 	}
-	audio, through, err := s.Plans.recordedAudio(ctx, a, disjoint(around))
+	audio, through, err := s.readRecordings(ctx, a, around, copies == nil)
 	if err != nil {
 		return nil, err
 	}
@@ -107,11 +117,25 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 		case !c.dated:
 			out[c.key] = 0
 		// The oldest goes by what was read, or one crowded half day would block the rest.
-		case c.at.end <= through || !compared:
+		case c.at.end <= through || (!compared && !c.due):
 			out[c.key], compared = repeated(c.at, audio[c.by]), true
 		}
 	}
 	return out, nil
+}
+
+// Only automatic releases and usage share the limit. An explicit covered
+// release supplies its own checked copies, even when empty.
+func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []span, automatic bool) (map[capture][]span, float64, error) {
+	if len(around) == 0 {
+		return map[capture][]span{}, 0, nil
+	}
+	if automatic {
+		if err := s.takeRecordingRead(ctx, a.Tenant()); err != nil {
+			return nil, 0, err
+		}
+	}
+	return s.Plans.recordedAudio(ctx, a, disjoint(around))
 }
 
 // recordedAudio reads the audio in the owner's conversations over the windows, by

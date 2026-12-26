@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { it, expect } from 'vitest'
 import {
+  spokenWordCount,
   transcriptWordCount,
   isEmptyConversation,
   isMetaJunkMemory,
@@ -97,4 +100,44 @@ it('never selects cloud rows for cleanup, even with a blank transcript', () => {
     { id: 'lShort', source: 'local', kind: 'recording', text: 'You: quick note here' }
   ]
   expect(planRetention(convos, [])).toEqual({ localConvoIds: ['lShort'], memoryIds: [] })
+})
+
+// The same 300 invented texts, in 25 languages, that check the Python and Go counters.
+type LanguageText = {
+  id: string
+  lang: string
+  text: string
+  words: number
+  count: number
+  supported?: false
+}
+const languageTexts: LanguageText[] = JSON.parse(
+  readFileSync(
+    fileURLToPath(
+      new URL('../../../../../../backend/tests/fixtures/language_text_rules.json', import.meta.url)
+    ),
+    'utf8'
+  )
+).texts
+
+it('counts every language as the server does', () => {
+  const wrong = languageTexts.filter((row) => spokenWordCount(row.text) !== row.count)
+  expect(wrong.map((row) => row.id)).toEqual([])
+})
+
+it('never calls a sentence of five heard words empty', () => {
+  const lost = languageTexts.filter(
+    (row) => row.supported !== false && row.words >= 5 && isEmptyConversation(row.text)
+  )
+  expect(lost.map((row) => row.id)).toEqual([])
+})
+
+it('keeps the whitespace count for English', () => {
+  for (const row of languageTexts.filter((row) => row.lang === 'en'))
+    expect(spokenWordCount(row.text)).toBe(row.text.split(/\s+/).length)
+})
+
+it('the live split keeps the whitespace count in every language', () => {
+  for (const row of languageTexts)
+    expect(transcriptWordCount(row.text)).toBe(row.text.split(/\s+/).length)
 })

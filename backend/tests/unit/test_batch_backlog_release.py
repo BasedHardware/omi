@@ -15,6 +15,7 @@ from utils.batch_pipeline.scheduler import owner_key
 NOW = 1_000_000.0  # Capture 1000 is then older than the historical age.
 METER = 'BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED'
 RELEASE = 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'
+HELD_CLOCK = {'capture_time_trust': 'untrusted', 'fresh_capture': False}  # Releasable at any age.
 
 
 @pytest.fixture(autouse=True)
@@ -190,6 +191,7 @@ def test_gate_read_latency_counts_toward_expiry_on_every_attempt(reason, retry, 
     customer.add_user('synthetic')
     store = SimStore(customer)
     ready(store, 'a', capture=NOW - 109)  # Capture ended 99 s ago.
+    put(store, 'jobs', 'a', {**store.rows['jobs', 'a'], **HELD_CLOCK})
     opened(store, NOW - 179 if reason == 'stale' else NOW)
     if reason == 'reach':
         row = store.rows['backlog_release', 'gate']
@@ -274,14 +276,14 @@ def test_job_without_a_capture_time_gets_no_token(capture, reach):
     assert (
         gate.read(
             Mock(get=Mock(return_value=row)),
-            {'owner_id': 'synthetic', 'capture_at': NOW - 20, 'duration_seconds': 10},
+            {'owner_id': 'synthetic', 'capture_at': NOW - 20, 'duration_seconds': 10, **HELD_CLOCK},
             lambda: NOW,
             'test',
             store=MemoryStore(),
         )[1]
         is None
     )
-    job = {'owner_id': 'synthetic', 'duration_seconds': 10}
+    job = {'owner_id': 'synthetic', 'duration_seconds': 10, **HELD_CLOCK}
     if capture is not None:
         job['capture_at'] = capture
     assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore()) == (None, 'job')
@@ -291,6 +293,7 @@ def test_job_without_a_capture_time_gets_no_token(capture, reach):
 def test_override_and_reach(release, expected, monkeypatch):
     store = MemoryStore()
     ready(store, 'a', capture=NOW - 109)  # Capture ended 99 s ago: inside the reach.
+    store.rows['jobs', 'a'].update(HELD_CLOCK)
     opened(store)
     store.rows['backlog_release', 'gate']['reach_seconds'] = 100
     if release is not None:
@@ -301,7 +304,7 @@ def test_override_and_reach(release, expected, monkeypatch):
 @pytest.mark.parametrize('ended_ago,reason', [(100, None), (100.5, 'reach')])
 def test_reach_boundary_is_inclusive(ended_ago, reason):
     row = dict(state='open', rate_per_hour=2, reach_seconds=100, window=0, tokens_used=0, updated_at=NOW)
-    job = {'owner_id': 'synthetic', 'capture_at': NOW - ended_ago - 10, 'duration_seconds': 10}
+    job = {'owner_id': 'synthetic', 'capture_at': NOW - ended_ago - 10, 'duration_seconds': 10, **HELD_CLOCK}
     assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore())[1] == reason
 
 
@@ -402,7 +405,7 @@ def test_simulated_flood_preserves_fresh_priority_and_hourly_cap(metered, monkey
     store = SimStore(customer)
     for owner in owners:
         for n in range(8):
-            ready(store, f'{owner}-old-{n}', owner=owner, capture=n)
+            ready(store, f'{owner}-old-{n}', owner=owner, capture=1000 + n)
     for hour in range(2):
         now = NOW + 3600 * hour
         opened(store, now)
@@ -648,13 +651,10 @@ RECENT, OLD = NOW - 3600, 1100
         (dict(capture=OLD, trust='untrusted', enqueued=NOW - 10), True),
         (dict(capture=RECENT, trust='untrusted', enqueued=NOW - 10), True),
         (dict(capture=OLD, trust=None, enqueued=NOW - 10), True),
-        # A recent recording keeps its summary; so does a fresh one with no trusted clock.
-        (dict(capture=RECENT, trust=None, enqueued=NOW - 10), False),
+        # A fresh one with no trusted clock keeps its summary.
         (dict(capture=RECENT, trust='untrusted', enqueued=NOW - 10, fresh=True), False),
-        (dict(capture=OLD, trust='untrusted', enqueued=NOW - 10, fresh=None), False),
-        # A late upload queued while the backlog drains is a new recording.
-        (dict(capture=OLD, trust='untrusted', enqueued=NOW + 1), False),
-        (dict(capture=RECENT, trust=None, enqueued=NOW + 1), False),
+        # A late upload queued while the backlog drains is a new recording, unless the gate had to release it.
+        (dict(capture=OLD, trust='untrusted', enqueued=NOW + 1), None),
     ],
 )
 @pytest.mark.parametrize('metered', [True, False])
@@ -667,20 +667,87 @@ def test_only_pieces_the_closed_gate_held_are_marked(fields, marked, metered):
     opened(store)
     committed = [merge(store)['segment_id'], merge(store, NOW + 2)['segment_id']]
     assert sorted(committed) == ['behind', 'head']  # A fresh piece may pass the held head.
+    marked = metered if marked is None else marked
     assert store.rows['results', 'behind'].get('backlog_release', False) is marked
     assert store.rows['owners', owner_key('synthetic')]['backlog_release_started_at'] in (NOW, NOW + 2)
 
 
-def test_unstamped_untrusted_provider_row_spends_token_without_suppressing_summary():
+NOT_TRANSCRIPT_ONLY = [
+    dict(capture=RECENT, trust=None),
+    dict(capture=RECENT, trust=None, enqueued=NOW + 1),
+    dict(capture=OLD, trust='untrusted', fresh=None),
+]
+
+
+def recent_piece(store, fields, **extra):
+    ready(store, 'recent', fresh=fields.get('fresh', False), capture=fields['capture'])
+    enqueued = fields.get('enqueued', NOW - 10)
+    store.rows['jobs', 'recent'].update(enqueued_at=enqueued, capture_time_trust=fields['trust'], **extra)
+
+
+@pytest.mark.parametrize('fields', NOT_TRANSCRIPT_ONLY)
+def test_a_piece_that_would_get_a_summary_is_not_released(fields, monkeypatch):
     store = MemoryStore()
-    ready(store, 'old')
-    job = store.rows['jobs', 'old']
-    del job['fresh_capture']
-    job.update(capture_time_trust='untrusted', enqueued_at=NOW - 10)
+    recent_piece(store, fields)
     opened(store)
-    entry = merge(store)
-    assert entry['segment_id'] == 'old' and 'backlog_release' not in entry
-    assert tokens(store) == 1
+    refused = Mock()
+    monkeypatch.setattr(gate, 'REFUSED', refused)
+    before = deepcopy(store.rows)
+    assert merge(store) is None and store.rows == before
+    refused.labels.assert_called_with('recent')
+
+
+@pytest.mark.parametrize('fields', NOT_TRANSCRIPT_ONLY)
+def test_an_ordinary_piece_behind_a_released_head_keeps_its_summary(fields):
+    store = MemoryStore()
+    ready(store, 'head')
+    recent_piece(store, fields, stt_route=None)
+    opened(store)
+    assert [merge(store)['segment_id'], merge(store, NOW + 2)['segment_id']] == ['head', 'recent']
+    assert 'backlog_release' not in store.rows['results', 'recent']
+
+
+@pytest.mark.parametrize('trust', [None, 'trusted', 'untrusted'])
+@pytest.mark.parametrize('fresh', [None, False])
+@pytest.mark.parametrize('age', [0, 3600, 72 * 3600 - 1, 72 * 3600, 72 * 3600 + 1, 30 * 86400])
+@pytest.mark.parametrize('enqueued', [None, NOW - 10, NOW + 1])
+def test_nothing_unmarked_commits_through_the_gate(trust, fresh, age, enqueued, monkeypatch):
+    """The gate reads its clock after the commit's ``now``, so a piece can turn 72 h old between the two."""
+    capture = 1_000_000.0 - age
+    now = NOW + 0.0
+    store = MemoryStore()
+    ready(store, 'a', fresh=fresh, capture=capture)
+    store.rows['jobs', 'a'].update(capture_time_trust=trust, enqueued_at=enqueued)
+    if enqueued is None:
+        del store.rows['jobs', 'a']['enqueued_at']
+    opened(store)
+    clock = iter(range(0, 10_000, 1))
+    monkeypatch.setattr('utils.batch_pipeline.merge.time', Mock(monotonic=lambda: float(next(clock)), time=lambda: now))
+    entry = merge(store, now)
+    if entry is None:
+        assert tokens(store) == 0 and ('results', 'a') not in store.rows
+    else:
+        assert entry['backlog_release'] is True and tokens(store) == 1
+
+
+@pytest.mark.parametrize('fields', NOT_TRANSCRIPT_ONLY)
+def test_a_refused_head_does_not_block_a_newer_upload(fields):
+    store = MemoryStore()
+    recent_piece(store, fields)
+    opened(store)
+    assert merge(store) is None
+    ready(store, 'upload', fresh=True, capture=NOW - 60)
+    assert merge(store)['segment_id'] == 'upload'
+    assert merge(store) is None and store.rows['jobs', 'recent']['merge_pending'] and tokens(store) == 0
+
+
+def test_a_recent_piece_is_released_without_a_summary_once_the_age_rule_covers_it():
+    store = MemoryStore()
+    recent_piece(store, dict(capture=RECENT, trust=None))
+    later = RECENT + 72 * 3600 + 1
+    opened(store, later)
+    entry = merge(store, later)
+    assert entry['segment_id'] == 'recent' and entry['backlog_release'] is True
 
 
 @pytest.mark.parametrize('cause', ['outage', 'renewal'])

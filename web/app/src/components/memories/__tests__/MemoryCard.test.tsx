@@ -106,3 +106,37 @@ describe('MemoryCard delete', () => {
     await waitFor(() => expect(screen.getByTitle('Delete memory')).not.toBeDisabled());
   });
 });
+
+describe('MemoryCard for a memory only its owner can see', () => {
+  const ownerOnly = { ...memory, content: 'Allergic to penicillin', owner_only: true };
+  const handlers = () => ({
+    onEdit: vi.fn().mockResolvedValue(true),
+    onDelete: vi.fn().mockResolvedValue(true),
+    onToggleVisibility: vi.fn().mockResolvedValue(true),
+  });
+
+  it('says so and offers no way to make it public', () => {
+    const { rerender } = render(<MemoryCard memory={ownerOnly} {...handlers()} />);
+    expect(screen.getByText('Only you can see this')).toBeInTheDocument();
+    expect(screen.queryByTitle(/make public/)).not.toBeInTheDocument();
+
+    rerender(<MemoryCard memory={memory} {...handlers()} />);
+    expect(screen.queryByText('Only you can see this')).not.toBeInTheDocument();
+    expect(screen.getByTitle(/make public/)).toBeInTheDocument();
+  });
+
+  it('edits and deletes like any other memory, and keeps the mark while editing', async () => {
+    const actions = handlers();
+    render(<MemoryCard memory={ownerOnly} {...actions} />);
+    fireEvent.click(screen.getByTitle('Edit memory'));
+    expect(screen.getByText('Only you can see this')).toBeInTheDocument();
+    const field = screen.getByPlaceholderText('Enter memory content...');
+    fireEvent.change(field, { target: { value: 'Allergic to amoxicillin' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() =>
+      expect(actions.onEdit).toHaveBeenCalledWith('memory-1', 'Allergic to amoxicillin'),
+    );
+    fireEvent.click(await screen.findByTitle('Delete memory'));
+    expect(actions.onDelete).toHaveBeenCalledWith('memory-1');
+  });
+});
