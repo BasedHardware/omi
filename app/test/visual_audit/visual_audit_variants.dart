@@ -2,7 +2,7 @@
 // they would call broken: text or rows that do not fit, words cut by the box around them, text nearly
 // the colour of its background. A screen added to the registry is covered without touching this file.
 //
-// One *_test.dart file per variant, so they run side by side. To look at the pictures:
+// To look at the pictures from both batches of each variant:
 //   VISUAL_AUDIT_OUT=/tmp/audit flutter test test/visual_audit/
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -14,11 +14,15 @@ import '../../integration_test/visual_audit/harness.dart';
 import '../../integration_test/visual_audit/image_precache.dart';
 import '../../integration_test/visual_audit/layout_checks.dart';
 import '../../integration_test/visual_audit/registry.dart';
+import 'visual_audit_batches.dart';
 
 /// The smallest phone the app supports.
 const smallPhone = Size(320, 568);
 
-void drawEveryScreenAs(AuditVariant variant) {
+const largeText = AuditVariant('large-text', size: smallPhone, textScale: 3.1);
+const lightRtl = AuditVariant('light-rtl', size: smallPhone, light: true, rtl: true);
+
+void drawScreensAs(AuditVariant variant, AuditBatch batch) {
   final out = Platform.environment['VISUAL_AUDIT_OUT'];
 
   setUpAll(() async {
@@ -26,7 +30,7 @@ void drawEveryScreenAs(AuditVariant variant) {
     await loadAuditFonts();
   });
 
-  for (final scenario in auditSuite.scenarios) {
+  for (final scenario in batch.scenarios) {
     testWidgets(scenario.id, (tester) async {
       final result = await runAuditVariant(tester, auditSuite, scenario, variant, inspect: (step, surface) async {
         if (out != null) await precacheRenderImages(tester);
