@@ -548,17 +548,39 @@ Nobody transcribes such a hold later, so its words exist only if the live lane s
 `utils/batch_pipeline/held_live_gap.py` compares the file with the lane's `chunk_spans` and counts the answer in
 `omi_held_content_live_gap_files_total{outcome}` and `omi_held_content_live_gap_seconds_total{outcome,part}`:
 
-| `outcome` | Meaning |
-|---|---|
-| `missing` | closed for an hour, and the lane has under 20% of the file |
-| `partly` | the lane has 20% to under 80% |
-| `covered` | the lane has 80% or more |
-| `not_closed` | still recording, uploading or just finished |
-| `gone` | deleted or merged into another conversation |
-| `on_hold` | locked, deferred, retained, or the account is on legal hold |
-| `unproven` | partial or discarded recording, no stored spans, or a failed read |
+| `outcome` | Meaning | What happens |
+|---|---|---|
+| `missing` | closed for an hour, and the lane has under 20% of the file | admitted as its own recording, on Go and for owners on the v3 builder only |
+| `copy` | `missing`, but the owner has other audio of the same minutes that may be the same sound | passed over |
+| `partly` | the lane has 20% to under 80% | passed over |
+| `covered` | the lane, or another held file already taken in, has 80% or more | passed over |
+| `not_closed` | still recording, uploading or just finished | passed over |
+| `gone` | deleted, merged into another conversation, or a conversation cut from it was deleted | passed over |
+| `on_hold` | locked, deferred, retained, hidden as from before the first pairing, or the account is on legal hold | passed over |
+| `unproven` | partial or discarded recording, phone files accepted but not placed yet, no stored spans, or a failed read | passed over |
 
-The count changes nothing for the file: it is passed over either way. `part="lost"` is the seconds the lane lacks.
+An owner who is not on the v3 builder, is in its holdout, or for whom either cannot be read, keeps a `missing` file
+held: the older route would show each one as its own untitled row on Home. Intake is told that the upload needs the v3
+builder, so an owner who leaves it in between is refused too (`go_v3_closed`). `HELD_LIVE_GAP_ADMIT=off` passes every file over again. `part="lost"` is the seconds the lane lacks.
+
+An admitted file keeps its content id and its reservation, so a repeat finds the first receipt. Minutes the lane has,
+plus one second on each side, are cut out before the upload, so they are neither written nor charged twice. The file
+goes in under a device name made from its live conversation (`held-…`). Under the real one Go would add its words to
+the live lane's own recording, and without one to any open upload nearby that has none either.
+
+Right before the request to Go the same question is asked again, in one transaction that also notes the file's minutes
+on the live conversation (`held_minutes_taken`). If the answer changed while the audio was prepared, nothing is sent and
+the next visit judges the file afresh. The note is what keeps a second held copy of the same minutes out: the first
+hold's row is erased once Go has its words.
+
+A copy under another live conversation, or under none, leaves no note there. So the owner's other held files and
+recordings of the same minutes are read as well, both times. A shared time proves nothing by itself: the file only
+waits (`copy`), and it does not wait for audio that names another device or source. Two such copies wait for each
+other. Conversations of the v3 builder are not read, because they span the gaps in their recordings.
+
+To take this back, set the switch off and keep this code running until no hold has an open reservation. The lookup of
+the first receipt also runs while the switch is off. Without it, a file whose answer was lost would be given back
+although Go has it.
 
 Nothing erases a passed-over hold by age. It is judged again when the owner's next choice starts: a tap, an upgrade,
 or the month's roll of a release that is still running. A release that ended does not start again by itself.

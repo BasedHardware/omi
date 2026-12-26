@@ -106,6 +106,33 @@ _CUT_FIELDS = [
     'v3_audio_erased',
 ]
 
+# database/held_live_target.py FIELDS
+_HELD_LIVE_TARGET_FIELDS = [
+    'record_lane_owner',
+    'status',
+    'finished_at',
+    'deleted',
+    'discarded',
+    'sync_merged_into',
+    'is_locked',
+    'processing_deferred',
+    'sync_processing_hold',
+    'record_audio_closed',
+    'record_audio_partial',
+    'record_upload_failed',
+    'record_upload_sessions',
+    'record_upload_revision',
+    'audio_files',
+    'retained_without_transcription_at',
+    'deleted_spans',
+    'send_blocked_spans',
+    'v3_audio_purge_pending',
+    'v3_audio_erased',
+    'pre_pairing_quarantined',
+    'record_wal_handoff_present',
+    'held_minutes_taken',
+]
+
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
     'app-review config merge writes, projected client folder-membership BatchGet, '
@@ -323,6 +350,7 @@ class StrictFirestoreDocument:
                     'v3_claims_transferred_to',
                 ],
                 _CUT_FIELDS[1:],  # 'recording' is filtered out above
+                _HELD_LIVE_TARGET_FIELDS,
                 ['sync_batch_session_id'],
                 [
                     'discarded',

@@ -96,6 +96,8 @@ KILL_SWITCHES = {
     'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED': True,
     # SCA-3664: native Finish in a Parakeet language stays on GPU; only unsupported languages use Soniox.
     'BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED': True,
+    # A held file whose live recording lacks its minutes becomes its own recording (stt-cap-dispatch.md).
+    'HELD_LIVE_GAP_ADMIT': True,
 }
 DISABLE_ONLY_SWITCHES = frozenset(
     {
@@ -267,6 +269,7 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
         'BATCH_PROJECTION_OUTBOX',
         'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED',
         'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED',
+        'HELD_LIVE_GAP_ADMIT',
     }:
         enabled = value not in {'false', '0', 'off', 'no'}
     elif name == 'CONVERSATION_BATCH_PURGE_COALESCING_ENABLED':

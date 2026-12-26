@@ -21,6 +21,11 @@ from utils.observability.fallback import record_fallback
 logger = logging.getLogger(__name__)
 
 
+def v3_surely_not_held_out(uid: str) -> bool:
+    """For audio that can wait: unlike ``v3_intake_held_out``, unknown membership raises instead of admitting."""
+    return not default_on('CONVERSATIONS_V3_HOLDOUT') or not in_rollout_cohort(uid, V3_HOLDOUT_COHORT)
+
+
 def v3_intake_held_out(uid: str) -> bool:
     """Owner is in the ``conversations-v3-holdout`` cohort: their NEW captures keep legacy intake.
 

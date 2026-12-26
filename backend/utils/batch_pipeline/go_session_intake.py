@@ -450,6 +450,8 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, allowa
     backfill = journal.pop('backfill', None)
     if backfill and not backfill.enabled(uid):
         return None
+    if backfill and backfill.still_allowed and not backfill.still_allowed():
+        return None
     if 'claim_deadline' in journal:
         admit_by = min(admit_by, journal.pop('claim_deadline'))
     grant = allowance_claim() if callable(allowance_claim) else allowance_claim

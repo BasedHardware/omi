@@ -1,5 +1,6 @@
 """Server-owned backfill evidence. Never constructed from upload context."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
@@ -22,6 +23,8 @@ class Backfill:
     generation: int | None = None
     pinned_hold: bool = False
     accepted_at: float | None = None
+    # Asked in the thread that sends, right before the request. False: do not send, ask everything again later.
+    still_allowed: Callable[[], bool] | None = None
 
     def __post_init__(self):
         # Without a usable time in seconds the file is released all the same, and its card is an ordinary one.

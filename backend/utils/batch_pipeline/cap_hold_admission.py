@@ -14,7 +14,7 @@ processed path) is not eligible; it finishes on the legacy path during ``drainin
 This module imports nothing from ``utils.sync.legacy_segment_core`` (C11 keeps the neutral helpers elsewhere).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import logging
 from pathlib import Path
@@ -161,7 +161,7 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         capture_at = float(meta['timestamp'])
         decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
         period = funded_processing.period_id()
-        response = await intake.accept_upload(
+        upload: dict[str, Any] = dict(
             backfill=Backfill(
                 content_id, period, backlog_release.source.get() or '', accepted_at=row.get('created_at')
             ),
@@ -178,16 +178,49 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
             source=meta['source'],
             # The owner's processing choice funded this audio; it is not re-locked.
             should_lock=False,
-            conversation_id=meta.get('target_conversation_id'),
-            client_device_id=meta.get('client_device_id'),
             client_platform=meta.get('client_platform'),
-            intake_context={'origin': 'cap_hold', 'recording_session_id': meta.get('recording_session_id')},
-            decode=decoder,
             usage_period=period,
         )
+        context = {'origin': 'cap_hold', 'recording_session_id': meta.get('recording_session_id')}
+        target = meta.get('target_conversation_id')
+        response = await intake.accept_upload(
+            **upload,
+            conversation_id=target,
+            client_device_id=meta.get('client_device_id'),
+            intake_context=context,
+            decode=decoder,
+        )
         if _live_lane_owns(response):
-            start = capture_at - (meta.get('early_capture_offset') or 0.0)
-            await held_live_gap.look(uid, meta.get('target_conversation_id'), path, start)
+            file = held_live_gap.HeldFile(
+                uid,
+                target,
+                content_id,
+                path,
+                capture_at - (meta.get('early_capture_offset') or 0.0),
+                meta.get('channel'),
+                meta['source'],
+                meta.get('client_device_id'),
+                hold_id,
+            )
+            on_go = _branch(response) == 'go_record_target'
+
+            async def admit(decode, still_allowed):
+                # No target, and a device name of its own: Go then starts a new conversation. Intake refuses the file
+                # when the person deleted the live recording, and ``still_allowed`` asks once more right before it
+                # is sent.
+                answer = await intake.accept_upload(
+                    **{**upload, 'backfill': replace(upload['backfill'], still_allowed=still_allowed)},
+                    conversation_id=None,
+                    client_device_id=held_live_gap.device_name(target),
+                    intake_context={**context, 'capture_source_conversation_id': target},
+                    decode=decode,
+                    v3_required=True,
+                )
+                # The owner left the v3 builder since it was asked. Nothing was sent, so the file waits.
+                return None if _branch(answer) == 'go_v3_closed' else answer
+
+            taken = await held_live_gap.stand_alone(file, decoder, on_go, admit)
+            response = taken or response
     finally:
         await run_blocking(storage_executor, directory.cleanup)
     if decoder.all_covered and response is not None and response.status_code == 200:

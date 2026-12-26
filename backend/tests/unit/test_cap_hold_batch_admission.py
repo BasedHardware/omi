@@ -213,8 +213,11 @@ async def test_privacy_blocked_distinguishes_owner_wide_from_per_hold_branches(h
         ('intake_error', 'retry'),
     ],
 )
-async def test_an_unusable_target_passes_the_hold_over_and_refused_intake_waits(held, branch, expected):
+async def test_an_unusable_target_passes_the_hold_over_and_refused_intake_waits(held, monkeypatch, branch, expected):
+    from utils.batch_pipeline import go_backfill
     from utils.sync import capture_receipt_telemetry
+
+    monkeypatch.setattr(go_backfill, 'receipt', lambda uid, content_id: {'found': False})
 
     response = JSONResponse(status_code=503, content={'code': 'sync_batch_unavailable'})
     capture_receipt_telemetry.mark(response, reason='sync_batch_unavailable', branch=branch)
