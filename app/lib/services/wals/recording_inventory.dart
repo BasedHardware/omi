@@ -309,6 +309,7 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
     bool bounded = const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true),
     OrphanDryRunObservation? dryRunObservation,
     RecordingCensusCancellation? cancellation,
+    OrphanShortPass? shortPass,
     Future<FileStat> Function(File)? statForTesting}) async {
   // Cancellation applies to the paced worker, the only census that runs long
   // enough to outlive the foreground. The unbounded path is tests/diagnostics.
@@ -329,6 +330,7 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
       freeBytes: freeBytes,
       statForTesting: statForTesting,
       dryRunObservation: dryRunObservation,
+      shortPass: shortPass,
       pace: bounded ? _CensusPacer(cancelAddress: cancelAddress, holdAddress: holdAddress) : null);
   if (!bounded) return scan();
   // One private worker owns the directory stream, metadata and frame scratch.
@@ -342,6 +344,9 @@ class _CensusPacer {
         _hold = holdAddress == null ? null : Pointer<Int64>.fromAddress(holdAddress);
 
   final _active = Stopwatch()..start();
+
+  /// Time spent waiting for the user to leave the screen alone.
+  final _heldFor = Stopwatch();
   final Pointer<Int32>? _cancel;
   final Pointer<Int64>? _hold;
 
@@ -368,10 +373,12 @@ class _CensusPacer {
   void checkpoint() {
     throwIfCancelled();
     for (var wait = _held(); wait > Duration.zero; wait = _held()) {
+      _heldFor.start();
       sleep(wait);
       throwIfCancelled();
       _active.reset();
     }
+    _heldFor.stop();
     if (_active.elapsedMilliseconds < 8) return;
     sleep(_active.elapsed * 3);
     _active.reset();
@@ -404,6 +411,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     int? freeBytes,
     required _CensusPacer? pace,
     OrphanDryRunObservation? dryRunObservation,
+    OrphanShortPass? shortPass,
     Future<FileStat> Function(File)? statForTesting}) async {
   Future<T> compute<T>(T Function() work,
       {required int size, required int threshold, required String debugName}) async {
@@ -439,7 +447,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     for (var attempt = 0;; attempt++) {
       final stat = await directory.stat();
       if (stat.type != FileSystemEntityType.directory) throw const FileSystemException('Missing directory');
-      if (DateTime.now().difference(stat.modified) > tick) {
+      // A short pass checks each file it returns, not the directories.
+      if (shortPass != null || DateTime.now().difference(stat.modified) > tick) {
         sourceDirectories[directory.path] = stat;
         return;
       }
@@ -485,6 +494,13 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     }
 
     bool addToBatch(File file) {
+      if (shortPass != null && _kind(path.basename(file.path)) == null && path.dirname(file.path) == roots[i]) {
+        // Audio is opened later, and only the oldest lost files.
+        final key = path.normalize(file.path);
+        audio[key] = _Metadata(key, 0, 0, 0);
+        if (audio.length % 256 == 0) pace?.checkpoint();
+        return false;
+      }
       files.add(file);
       return pace != null && files.length == _statConcurrency;
     }
@@ -658,12 +674,13 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       }
     } on RecordingCensusCancelled {
       rethrow;
-    } catch (_) {
+    } catch (error) {
       if (meta.kind == 'live_receipt') {
         receiptReadError = true;
         receiptScanErrors++;
         result = _Decoded([], null);
       } else {
+        if (error is PathNotFoundException) changed++;
         result = _Decoded([], 'unreadable');
       }
     }
@@ -915,6 +932,15 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     final name = path.basename(m.filePath);
     return _audio(name) && !allReferences.contains(m.filePath) && !referencedNames.contains(name.toLowerCase());
   });
+  if (shortPass != null) {
+    final oldest = await _oldestOrphans(
+        complete && singleOwner ? unreferenced : const [], shortPass, roots.first, phoneSeconds, frameCache, pace,
+        statForTesting: statForTesting);
+    summary['orphan_classification'] = orphanClassificationSummary(oldest.files, phoneSeconds);
+    return RecordingOrphanCensus(
+        summary, oldest.files, sourceDirectories, metadata, currentOwner, const OrphanAudioFrameCache.empty(),
+        shortPass: oldest);
+  }
   final candidates = pace == null ? unreferenced.toList() : unreferenced;
   final classified = await compute(
     () => _classifyOrphans(

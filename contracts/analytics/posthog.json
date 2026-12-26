@@ -2886,7 +2886,7 @@
    "purpose": "debug"
   },
   "Orphan Audio Recovery": {
-   "est_events_per_day": 2050,
+   "est_events_per_day": 4100,
    "identified": true,
    "purpose": "debug"
   },

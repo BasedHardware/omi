@@ -60,6 +60,12 @@ bool _orphanCloudConfigKnown(Object? value) {
 const orphanRecoveryStreamingInterval = Duration(hours: 2);
 const _orphanRecoveryWakePrefKey = 'lastOrphanRecoveryWakeMs';
 
+/// How long a short pass may open files. Listing names and reading the index come on top.
+/// A pass that was cut short goes on [orphanShortPassRepeat] later, also beside a live recording.
+const orphanShortPassReading = Duration(seconds: 4);
+const orphanShortPassRepeat = Duration(minutes: 15);
+const _orphanStopPrefKey = 'orphanRecoveryStop';
+
 /// A census neither starts nor advances while the user touched the screen this recently.
 const orphanCensusTouchQuiet = Duration(seconds: 2);
 
@@ -78,6 +84,43 @@ bool orphanRecoveryDue({required DateTime now, DateTime? lastRun, DateTime? last
   final streaming = _liveCaptureStreaming(now, lastLiveFrame);
   if (lastRun == null) return !streaming;
   return now.difference(lastRun) >= (streaming ? orphanRecoveryStreamingInterval : const Duration(minutes: 15));
+}
+
+/// What the last 24 hours took from the daily limit, for this account and for the whole phone.
+class _OrphanBudget {
+  _OrphanBudget._(this.entries, this.key);
+  final Map<String, dynamic> entries;
+  final String key;
+  final own = <Map<String, int>>[];
+  var _spent = 0;
+
+  /// The clock went back. Rewriting such an entry with today's date would free the limit too early
+  /// once the clock is right again.
+  var aheadOfClock = false;
+  int get room => aheadOfClock ? 0 : max(0, orphanRecoveryDailyCap - _spent);
+
+  static String accountKey(String uid) => sha256.convert(utf8.encode(uid)).toString();
+
+  /// Null when the file is damaged.
+  static _OrphanBudget? read(List<int> raw, String uid, DateTime at) {
+    final now = at.millisecondsSinceEpoch ~/ 1000;
+    try {
+      final budget = _OrphanBudget._(Map<String, dynamic>.from(jsonDecode(utf8.decode(raw)) as Map), accountKey(uid));
+      for (final key in [_anyAccountBudgetKey, budget.key]) {
+        for (final entry in (budget.entries[key] ?? const []) as List) {
+          final at = entry['at'] as int, count = entry['count'] as int;
+          if (at < 0 || count <= 0 || count > orphanRecoveryDailyCap) throw const FormatException();
+          if (at > now) return budget..aheadOfClock = true;
+          if (now - at >= 86400) continue;
+          budget._spent += count;
+          if (key == budget.key) budget.own.add({'at': at, 'count': count});
+        }
+      }
+      return budget;
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 extension LocalOrphanRecovery on LocalWalSyncImpl {
@@ -165,7 +208,17 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         return;
       }
     }
+    if (_orphanRecoveryInFlight != null) return;
     if (!orphanRecoveryDueNow) {
+      final cutAt = _orphanShortPassCutAt;
+      if (cutAt != null && now.difference(cutAt) >= orphanShortPassRepeat) {
+        unawaited(() async {
+          await recoverOrphanAudio(short: true);
+          // The app was left: go on as soon as it is back.
+          if (_lastOrphanRecoveryCancelled) _orphanShortPassCutAt = cutAt;
+        }());
+        return;
+      }
       // Anchor the two-hour clock durably without a directory walk. Orphans are
       // old unreferenced files; live frames never depend on this census, and
       // persisting the anchor ensures restarts cannot starve adoption/reclaim.
@@ -176,12 +229,20 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     }
     final previousWake = _effectiveOrphanRecoveryWake();
     _recordOrphanRecoveryWake(now);
-    unawaited(recoverOrphanAudio().then((census) {
-      if (census == null && _lastOrphanRecoveryCancelled && _lastOrphanRecoveryWake == now) {
+    unawaited(() async {
+      // The full census rarely fits a short app session. Recordings come back first.
+      await recoverOrphanAudio(short: true);
+      final census = _lastOrphanRecoveryCancelled
+          ? null
+          : await recoverOrphanAudio(cap: max(0, orphanRecoveryPassCap - _lastOrphansReturned));
+      if (census == null && _lastOrphanRecoveryCancelled) {
         _restoreOrphanRecoveryWake(previousWake);
+      } else if (orphanRecoveryDueNow) {
+        // The search took longer than the pause between two. Do not start the next one right behind it.
+        _recordOrphanRecoveryWake(_now());
       }
-      return reclaimOrphanAudio(reuseCensus: census);
-    }));
+      await reclaimOrphanAudio(reuseCensus: census);
+    }());
   }
 
   /// Explicit recovery pass, separate from startup admission/native intake.
@@ -189,16 +250,19 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
   /// Register the pass so diagnostics can correlate capture lag with its I/O.
   /// The census is returned only after a completed pass, so the same wake's
   /// reclaim can skip a second walk when it has nothing old enough to delete.
-  Future<RecordingOrphanCensus?> recoverOrphanAudio() => _orphanRecoveryInFlight ??= () {
+  /// A [short] pass opens only the oldest lost files ([OrphanShortPass]) and proves nothing for reclaim.
+  /// Both passes of one wake share its [cap].
+  Future<RecordingOrphanCensus?> recoverOrphanAudio({bool short = false, int cap = orphanRecoveryPassCap}) =>
+      _orphanRecoveryInFlight ??= () {
         final work = lagWork.begin(LagWork.orphanCensus);
-        return _recoverOrphanAudioOnce().whenComplete(() {
+        return _recoverOrphanAudioOnce(short: short, cap: cap).whenComplete(() {
           lagWork.end(work);
           _orphanRecoveryInFlight = null;
         });
       }();
 
-  Future<RecordingOrphanCensus?> _recoverOrphanAudioOnce() async {
-    final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
+  Future<RecordingOrphanCensus?> _recoverOrphanAudioOnce({required bool short, required int cap}) async {
+    final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid, startedAt = _now();
     RecordingOrphanCensus? census;
     RecordingOrphanCensus? reusable;
     Directory? auditDirectory;
@@ -207,6 +271,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     var result = 'completed', published = false;
     // Rows this pass put on disk; null while a save's outcome is unknown.
     int? returned = 0;
+    var shortPassWant = 0;
     Future<void> Function(int rows)? settleBudget;
     _lastOrphanRecoveryCancelled = false;
     final cancellation = _beginOrphanCensus();
@@ -241,12 +306,29 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         if (result != 'completed') return null;
       }
       final legacyPreferences = RecordingInventoryPreferences.capture(prefs.getKeys(), prefs.get);
+      OrphanShortPass? shortPass;
+      if (short) {
+        final budget = _OrphanBudget.read(await budgetFile.readAsBytes(), uid, _now());
+        result = fence() ?? 'completed';
+        if (result != 'completed') return null;
+        if (budget == null) {
+          result = 'budget_unavailable';
+          await _countOrphanDayAsSpent(budgetFile);
+          return null;
+        }
+        // Nothing may return today: do not look at the disk.
+        shortPassWant = min(cap, min(budget.room, max(0, maxRetainedCaptureWalCount - _orphanPendingCount())));
+        if (shortPassWant == 0) return null;
+        shortPass =
+            OrphanShortPass(want: shortPassWant, readFor: orphanShortPassReading, from: _orphanStop(prefs, uid));
+      }
       if (_orphanCensusOverride != null) {
         census = await _orphanCensusOverride!();
       } else {
         bool? reclaimOff;
         int? freeBytes;
-        if (const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true) &&
+        if (!short &&
+            const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true) &&
             await OrphanDryRunReporter.shared.begin(documents, prefs, _now())) {
           auditDirectory = documents;
           auditPrefs = prefs;
@@ -264,6 +346,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
             memoryBuckets: recordingInventorySnapshot,
             dryRunObservation: reclaimOff == null ? null : (at: _now(), reclaimOff: reclaimOff),
             cancellation: cancellation,
+            shortPass: shortPass,
             freeBytes: freeBytes,
             phoneSeconds: _now().millisecondsSinceEpoch ~/ 1000,
             currentOwner: uid,
@@ -276,7 +359,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       }
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
-      _orphanFrameCache = census.frameCache;
+      if (!short) _orphanFrameCache = census.frameCache;
       if (!census.complete || census.owner != uid) {
         result = 'incomplete_census';
         return null;
@@ -296,53 +379,31 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         // Reserve before publishing any row. A crash/save failure spends the
         // reservation conservatively, so restart cannot reset the daily cap.
         // Every other pass is settled to the rows it returned.
-        final budgetKey = sha256.convert(utf8.encode(uid)).toString();
         final now = _now().millisecondsSinceEpoch ~/ 1000;
-        var spent = 0;
-        final reservations = <Map<String, int>>[];
         final budgetRaw = await budgetFile.readAsBytes();
         result = fence() ?? 'completed';
         if (result != 'completed') return;
-        Map<String, dynamic> budget;
-        try {
-          budget = Map<String, dynamic>.from(jsonDecode(utf8.decode(budgetRaw)) as Map);
-          for (final key in [_anyAccountBudgetKey, budgetKey]) {
-            for (final entry in (budget[key] ?? const []) as List) {
-              final at = entry['at'] as int, count = entry['count'] as int;
-              if (at < 0 || count <= 0 || count > orphanRecoveryDailyCap) throw const FormatException();
-              // The clock went back. Rewriting this entry with today's date would
-              // free the limit too early once the clock is right again.
-              if (at > now) {
-                result = 'budget_unavailable';
-                return;
-              }
-              if (now - at >= 86400) continue;
-              spent += count;
-              if (key == budgetKey) reservations.add({'at': at, 'count': count});
-            }
-          }
-        } catch (_) {
-          // Nobody can tell what today already spent. Count it as fully spent for
-          // every account, so recovery resumes in a day instead of never.
+        final budget = _OrphanBudget.read(budgetRaw, uid, _now());
+        if (budget == null) {
           result = 'budget_unavailable';
-          await _replaceOrphanBudget(budgetFile, {
-            _anyAccountBudgetKey: [
-              {'at': now, 'count': orphanRecoveryDailyCap}
-            ]
-          });
+          await _countOrphanDayAsSpent(budgetFile);
           return;
         }
-        final dailyRoom = max(0, orphanRecoveryDailyCap - spent);
+        if (budget.aheadOfClock) {
+          result = 'budget_unavailable';
+          return;
+        }
+        final dailyRoom = budget.room;
         final pressureRoom = max(0, maxRetainedCaptureWalCount - _orphanPendingCount());
-        final limit = min(orphanRecoveryPassCap, min(dailyRoom, pressureRoom));
+        final limit = min(cap, min(dailyRoom, pressureRoom));
         counts['dailyCap'] = max(0, candidates.length - dailyRoom);
         counts['pressureCap'] = max(0, min(candidates.length, dailyRoom) - pressureRoom);
-        counts['passCap'] = max(0, min(candidates.length, min(dailyRoom, pressureRoom)) - orphanRecoveryPassCap);
+        counts['passCap'] = max(0, min(candidates.length, min(dailyRoom, pressureRoom)) - cap);
         if (limit <= 0 || candidates.isEmpty) return;
         final reserved = min(limit, candidates.length);
         Future<void> spend(int rows) async {
-          budget[budgetKey] = [
-            ...reservations,
+          budget.entries[budget.key] = [
+            ...budget.own,
             if (rows > 0) {'at': now, 'count': rows}
           ];
           // Overwrite in place and pad to the old length. Truncating first could
@@ -351,7 +412,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
           try {
             final length = await file.length();
             await file.setPosition(0);
-            await file.writeString(jsonEncode(budget).padRight(length));
+            await file.writeString(jsonEncode(budget.entries).padRight(length));
             await file.flush();
           } finally {
             await file.close();
@@ -369,7 +430,9 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         result = fence() ?? (commitOff ? 'kill_switch' : 'completed');
         if (result != 'completed') return;
         if (!legacyPreferences.matches(RecordingInventoryPreferences.capture(prefs.getKeys(), prefs.get)) ||
-            !snapshot.sourcesUnchanged()) {
+            // A short pass outlives new audio and index saves. Its files are at least an hour old, and
+            // every row they can have got since is in memory, which is checked below.
+            (!short && !snapshot.sourcesUnchanged())) {
           result = 'sources_changed';
           return;
         }
@@ -478,12 +541,30 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     } finally {
       _endOrphanCensus(cancellation);
       if (published) result = 'completed';
+      _lastOrphansReturned = returned ?? cap;
       if (returned case final rows?) {
         try {
           await settleBudget?.call(rows);
         } catch (_) {/* The larger reservation stays and only slows recovery. */}
       }
-      _emitOrphanRecovery(census, counts, result);
+      if (short) {
+        _lastOrphanRecoveryCancelled = result == 'background';
+        final pass = census?.shortPass;
+        final cutShort = result == 'background' ||
+            result == 'sources_changed' ||
+            (result == 'incomplete_census' && census!.sourcesMoved) ||
+            (result == 'completed' && pass != null && !pass.ended && pass.files.length < shortPassWant);
+        _orphanShortPassCutAt = cutShort ? startedAt : null;
+        if (pass != null && census!.complete && fence() != 'generation_changed') {
+          try {
+            await _saveOrphanStop(uid, counts['adopted'] == pass.files.length ? pass.reached : pass.unusable);
+          } catch (_) {/* The next short pass reads the same files again. */}
+        }
+      } else if (result == 'completed' && _lastOrphansReturned < cap) {
+        _orphanShortPassCutAt = null; // This search saw every file.
+      }
+      // A short pass that had no room did nothing worth a report.
+      if (!short || census != null || result != 'completed') _emitOrphanRecovery(census, counts, result, short: short);
       // Publishing into Documents changes its directory stamp. Finish all
       // recovery decisions using the snapshot before writing the report.
       if (auditDirectory != null && auditPrefs != null) {
@@ -494,8 +575,43 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       }
     }
     // A failed or fenced pass must not let reclaim treat a partial walk as proof.
-    return result == 'completed' ? reusable : null;
+    return result == 'completed' && !short ? reusable : null;
   }
+
+  OrphanStop? _orphanStop(SharedPreferences prefs, String uid) {
+    try {
+      final saved = jsonDecode(prefs.getString(_orphanStopPrefKey)!) as Map;
+      if (saved['account'] != _OrphanBudget.accountKey(uid)) return null;
+      return OrphanStop(saved['at'] as int, saved['name'] as String, saved['passed'] as int, saved['ended_at'] as int?);
+    } catch (_) {
+      return null; // None yet, or not ours to read: start from the oldest file.
+    }
+  }
+
+  Future<void> _saveOrphanStop(String uid, OrphanStop? stop) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (stop == null) {
+      await prefs.remove(_orphanStopPrefKey);
+      return;
+    }
+    await prefs.setString(
+        _orphanStopPrefKey,
+        jsonEncode({
+          'account': _OrphanBudget.accountKey(uid),
+          'at': stop.at,
+          'name': stop.name,
+          'passed': stop.passed,
+          'ended_at': stop.endedAt,
+        }));
+  }
+
+  /// Nobody can tell what today already spent. Count it as fully spent for every
+  /// account, so recovery resumes in a day instead of never.
+  Future<void> _countOrphanDayAsSpent(File budgetFile) => _replaceOrphanBudget(budgetFile, {
+        _anyAccountBudgetKey: [
+          {'at': _now().millisecondsSinceEpoch ~/ 1000, 'count': orphanRecoveryDailyCap}
+        ]
+      });
 
   /// Whole old file or whole new one, even if the app is killed. This changes the
   /// Documents stamp, so a pass that is about to adopt must write in place instead.
@@ -542,14 +658,18 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       .where((w) => _orphanPressureStatuses.contains(w.status) && !w.onDeviceOnly && !w.holdForUser)
       .length;
 
-  void _emitOrphanRecovery(RecordingOrphanCensus? census, Map<String, int> skips, String result) {
+  void _emitOrphanRecovery(RecordingOrphanCensus? census, Map<String, int> skips, String result,
+      {required bool short}) {
     final summary = census?.summary['orphan_classification'] as Map?;
     int count(String group, String key, String unit) => (summary?[group]?[key]?[unit] as int?) ?? 0;
     final fields = <String, Object?>{
       'classification': summary,
       'counts': skips,
       'result': result,
-      'census_complete': census?.complete ?? false
+      'census_complete': census?.complete ?? false,
+      'short_pass': short,
+      // Also of a pass that was stopped before it had a result: it opened nothing.
+      if (short) ...{'opened': census?.shortPass?.opened ?? 0, 'ended': census?.shortPass?.ended ?? false},
     };
     try {
       if (_orphanTelemetryOverride != null) {
@@ -591,7 +711,9 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         result: OrphanAudioRecoveryResult.values
             .firstWhere((v) => v.wireName == result, orElse: () => OrphanAudioRecoveryResult.failed),
         censusComplete: census?.complete ?? false,
+        shortPassOpened: short ? census?.shortPass?.opened ?? 0 : null,
       ));
+      if (short) return;
       const TypedEvents().emit(OrphanAudioReceiptless(
         phase: OrphanAudioReceiptlessPhase.recovery,
         receiptlessManagedCount: count('classes', 'receiptless_managed', 'count'),

@@ -255,6 +255,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   DateTime? _lastOrphanRecoveryWake;
   bool _lastOrphanRecoveryCancelled = false;
 
+  /// When a short pass began that was cut short. It goes on 15 minutes later, without the full search.
+  DateTime? _orphanShortPassCutAt;
+  int _lastOrphansReturned = 0;
+
   /// When the last live audio frame was buffered; the orphan census backs off while audio streams.
   DateTime? _lastLiveFrameAt;
 
