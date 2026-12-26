@@ -3,7 +3,7 @@
 One document per app in ``app_subscription_stops``. It is written together with the change that takes
 the app away, so a Stripe outage can delay the stop but never lose it. ``next_try_at`` is set while work
 is left and removed when it is done; ``utils.app_subscription_stops`` carries the orders out. When the app
-comes back, the same document is opened again to take back the stops that have not taken effect yet.
+comes back, the same document is opened again to restore only its checkout link.
 
 Only a change made from now on writes an order: rejecting an app that is already rejected writes none.
 """
@@ -50,7 +50,6 @@ def _open(now: datetime, due: datetime) -> dict[str, Any]:
         'changes': {},
         'checked': [],
         'deferred': [],
-        'left_stopped': [],
     }
 
 
@@ -135,10 +134,6 @@ def look_again(app_id: str, *, firestore_client: Any = None) -> None:
             return
 
 
-def was_taken_away(app_id: str) -> bool:
-    return stop_ref(app_id).get().exists
-
-
 def due_orders(now: datetime, limit: int = 50, *, firestore_client: Any = None) -> list[dict[str, Any]]:
     client = firestore_client or get_firestore_client()
     query = (
@@ -180,7 +175,7 @@ def _write_if_same(order: Mapping[str, Any], fields: dict[str, Any], firestore_c
     if not snapshot.exists or current.get('requested_at') != order['requested_at']:
         return
     if current.get('look_again_at') != order.get('look_again_at'):
-        kept = {name: fields[name] for name in ('changes', 'unlabelled', 'left_stopped') if name in fields}
+        kept = {name: fields[name] for name in ('changes', 'unlabelled') if name in fields}
         fields = {**kept, 'next_try_at': datetime.now(timezone.utc)}
     try:
         ref.update(fields, option=client.write_option(last_update_time=snapshot.update_time))

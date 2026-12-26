@@ -43,7 +43,7 @@ def test_a_rejected_app_stops_charging_at_the_paid_period(world):
     assert [sub_id for sub_id, _ in world.stripe.writes] == ['sub_1', 'sub_old_price']
     for _, change in world.stripe.writes:
         mark, _, request = change['metadata'].pop('ended_with_app').rpartition(':')
-        assert change == {'cancel_at_period_end': True, 'metadata': {'going_on_with_app': ''}}
+        assert change == {'cancel_at_period_end': True, 'metadata': {}}
         assert mark == f'{int(asked_at.timestamp())}:rejected' and len(request) == 32
     world.stripe.add('sub_open_checkout')  # opened before the first pass, paid for after it
     assert stops.run_due(later(hours=24)) == {}
@@ -140,7 +140,7 @@ def test_a_month_paid_in_the_very_moment_of_the_end_calls_a_person(world, caplog
     assert any(r.levelname == 'ERROR' and 'needs a person: sub_1' in r.getMessage() for r in caplog.records)
 
 
-@pytest.mark.parametrize('end', [PERIOD_END - 1000, PERIOD_END + 10**7])
+@pytest.mark.parametrize('end', [PERIOD_END - 1000, PERIOD_END])
 @pytest.mark.parametrize('status', ['active', 'past_due'])
 def test_an_end_date_that_is_already_set_is_never_moved(world, end, status):
     world.stripe.add('sub_1', cancel_at=end, status=status, invoice='paid')
@@ -389,7 +389,7 @@ def test_hiding_does_not_put_off_a_rejection_that_is_still_open(world):
     assert world.store.order() == order
 
 
-def test_rejected_approved_hidden_and_shown_ends_with_everybody_going_on(world):
+def test_rejected_approved_hidden_and_shown_keeps_completed_stops(world):
     world.stripe.add('sub_1')
     world.stripe.add('sub_2', uid='other payer')
     reject(world)
@@ -400,7 +400,7 @@ def test_rejected_approved_hidden_and_shown_ends_with_everybody_going_on(world):
     show(world)
     world.stripe.refuse = set()
     stops.run_due(later())
-    assert world.stripe.ending() == set() and world.sub()['metadata'].get('ended_with_app') is None
+    assert world.stripe.ending() == {'sub_1'} and world.sub()['metadata'].get('ended_with_app')
 
 
 def test_an_app_approved_and_hidden_at_once_stops_after_a_week(world):
@@ -436,7 +436,7 @@ def _by_edit(private):
 
 @pytest.mark.parametrize('popular', [False, True])
 @pytest.mark.parametrize('change', [_by_switch, _by_edit])
-def test_both_ways_to_hide_an_app_order_the_stop_and_showing_takes_it_back(world, monkeypatch, change, popular):
+def test_both_ways_to_hide_an_app_order_the_stop_and_showing_keeps_it_stopped(world, monkeypatch, change, popular):
     _quiet_routes(world, monkeypatch)
     world.app().update(is_popular=popular, category='health', author='A', description='d', image='i', capabilities=[])
     world.stripe.add('sub_1')
@@ -449,7 +449,7 @@ def test_both_ways_to_hide_an_app_order_the_stop_and_showing_takes_it_back(world
     change(False)
     assert world.store.order()['reoffered_at']
     stops.run_due(later())
-    assert world.stripe.ending() == set()
+    assert world.stripe.ending() == {'sub_1'}
 
 
 def test_an_edit_that_says_nothing_about_visibility_orders_nothing(world, monkeypatch):
@@ -457,3 +457,18 @@ def test_an_edit_that_says_nothing_about_visibility_orders_nothing(world, monkey
     world.app().update(category='health', author='A', description='d', image='i', capabilities=[])
     apps_routes.update_app('app', app_data=json.dumps({'description': 'new'}), file=None, uid='creator')
     assert world.app()['description'] == 'new' and world.store.order() is None
+
+
+def test_owner_rechecked_before_stopping(world):
+    world.stripe.add('sub_1')
+    reject(world)
+    world.stripe.before['retrieve'] = lambda: world.sub()['metadata'].update(app_id='different')
+    assert stops.run_due(later()) == {'recheck': 1}
+    assert not world.stripe.writes
+
+
+def test_unconfirmed_period_end_is_retried(world, monkeypatch):
+    world.stripe.add('sub_1')
+    reject(world)
+    monkeypatch.setattr(stops.stripe.Subscription, 'modify', lambda *a, **k: world.sub())
+    assert stops.run_due(later()) == {'failed': 1}

@@ -43,7 +43,7 @@ def _edit(**fields):
     asyncio.run(apps_routes.update_persona('app', persona_data=json.dumps(fields), file=None, uid='creator'))
 
 
-def test_hiding_a_persona_orders_the_stop_and_showing_it_takes_the_stop_back(persona):
+def test_hiding_a_persona_orders_the_stop_and_showing_it_only_reopens_checkout(persona):
     _edit(private=False)  # it is public already
     _edit(description='new')
     assert persona.app()['description'] == 'new' and persona.store.order() is None
@@ -55,7 +55,7 @@ def test_hiding_a_persona_orders_the_stop_and_showing_it_takes_the_stop_back(per
     _edit(private=False)
     assert persona.app()['private'] is False
     stops.run_due(later())
-    assert persona.stripe.ending() == set() and persona.stripe.on() == {'link'}
+    assert persona.stripe.ending() == {'sub_1'} and persona.stripe.on() == {'link'}
 
 
 def test_an_admin_who_deletes_a_persona_orders_the_stop(persona):

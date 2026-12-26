@@ -2,7 +2,6 @@
 
 import copy
 import os
-import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -176,7 +175,6 @@ class FakeStripe:
     """Keeps state like Stripe does. ``before[name]`` runs once right before that call reads or writes."""
 
     def __init__(self):
-        self.updates = []
         self.subs, self.links, self.writes, self.before = {}, {}, [], {}
         self.down, self.refuse, self.unknown_product, self.search_blind = False, set(), False, False
 
@@ -263,32 +261,16 @@ class FakeStripe:
             raise missing()
         return self._seen(sub_id, expand)
 
-    def events(self, type, created, limit):
-        assert type == 'customer.subscription.updated'
-        self._call('events')
-        return self._page([event for event in self.updates if event['created'] == created])
-
     def modify(self, sub_id, expand=None, idempotency_key=None, **params):
         self._call('modify', sub_id)
         sub = self.subs[sub_id]
         if sub['status'] == 'canceled':
             raise stripe.InvalidRequestError('A canceled subscription can only update its metadata', 'id')
         self.writes.append((sub_id, copy.deepcopy(params)))
-        was_ending = sub['cancel_at_period_end']
         metadata = {**sub['metadata'], **params.pop('metadata', {})}
         sub.update(params, metadata={k: v for k, v in metadata.items() if v != ''})
         if 'cancel_at_period_end' in params:
             sub['cancel_at'] = sub['current_period_end'] if params['cancel_at_period_end'] else None
-        created = int(time.time()) + len(self.updates)
-        sub['canceled_at'] = created if sub['cancel_at'] else None
-        previous = {'cancel_at_period_end': was_ending} if was_ending != sub['cancel_at_period_end'] else {}
-        self.updates.append(
-            {
-                'created': created,
-                'request': {'idempotency_key': idempotency_key},
-                'data': {'object': copy.deepcopy(sub), 'previous_attributes': previous},
-            }
-        )
         return self._seen(sub_id, expand)
 
     def cancel(self, sub_id, expand=None, **params):
@@ -340,7 +322,6 @@ def world(monkeypatch):
         monkeypatch.setattr(stripe.Subscription, name, getattr(fake, name))
     for resource, listing in (
         (stripe.Invoice, fake.invoices),
-        (stripe.Event, fake.events),
         (stripe.Price, fake.prices),
         (stripe.PaymentLink, fake.list_links),
     ):
@@ -417,16 +398,3 @@ def client(world, monkeypatch):
     test_client = TestClient(app, raise_server_exceptions=False)
     test_client.limited = limited
     return test_client
-
-
-def _cancel(client):
-    answer = client.delete('/v1/apps/app/subscription')
-    assert answer.status_code == 200 and answer.json()['cancel_at_period_end'] is True
-
-
-def _open_app_page(client):
-    assert client.get('/v1/apps/app/subscription').status_code == 200
-
-
-def _open_list(client):
-    assert client.get('/v1/app-subscriptions').json()['subscriptions'][0]['ends'] is True
