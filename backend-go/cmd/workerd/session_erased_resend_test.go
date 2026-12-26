@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"testing"
 	"time"
@@ -110,6 +111,44 @@ func TestAudioErasedByCloudSyncOffIsTranscribedWhenSentAgain(t *testing.T) {
 				t.Fatalf("charged %v calls, %v seconds reserved", calls, reserved)
 			}
 		})
+	}
+}
+
+// An upload that partly repeats transcribed audio sends only its own piece, also when that piece was erased.
+func TestErasedPieceOfAPartlyRepeatedUploadStartsAgain(t *testing.T) {
+	f := newResendFixture(t)
+	key := func(clip session.Audio) session.IdempotencyKey {
+		return session.Key("owner", clip.CaptureStart, sha256.Sum256(clip.Bytes))
+	}
+	known, own := clipAt(5000), clipAt(handoverKeyStart)
+	send := func() session.UploadReceipt {
+		t.Helper()
+		now := time.Now().UTC()
+		intake := session.Intake{Queue: f.gpu.queue, Store: f.gpu.store, Objects: f.objects}
+		receipt, err := intake.AdmitUpload(t.Context(), "owner", []session.Audio{own}, session.UploadDetails{
+			Files: 1, Lane: "backfill", EngineEpoch: 1, ContentID: string(session.Key("owner", 0, sha256.Sum256([]byte("both")))),
+			Keys: []session.IdempotencyKey{key(known), key(own)}, Covered: []session.IdempotencyKey{key(known)},
+			Plan:      &session.PlanObservation{Plan: "basic", Now: now},
+			Allowance: &session.AllowanceClaim{Seconds: 600, Period: now.Format("2006-01")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return receipt
+	}
+	f.mustSend(600, known)
+	f.transcribe()
+	handle := send().Handle
+	f.notice(sessionprivacy.Notice{Refused: true, PurgeStaging: true})
+	f.cleanUp()
+	f.cloudSyncOn()
+	if status, again := f.status(handle); status.Status != "partial_failure" || !again {
+		t.Fatalf("erased: %+v again %t", status, again)
+	}
+	if receipt := send(); !receipt.Inserted || receipt.Handle != handle || f.transcribe() != 1 {
+		t.Fatalf("resend: %+v", receipt)
+	}
+	if status, again := f.status(handle); status.Failed != 0 || again {
+		t.Fatalf("transcribed: %+v again %t", status, again)
 	}
 }
 
