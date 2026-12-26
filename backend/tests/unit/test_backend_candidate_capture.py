@@ -737,6 +737,7 @@ def test_non_desktop_reprocess_replaces_the_conversations_previous_tasks(monkeyp
         lambda uid, conversation_id: deleted.append(conversation_id),
     )
     monkeypatch.setattr(process_conversation, 'delete_action_item_vectors_batch', lambda uid, ids: deleted.extend(ids))
+    monkeypatch.setattr(process_conversation, 'forget_replaced', lambda *a: None)
     monkeypatch.setattr(process_conversation, 'upsert_action_item_vectors_batch', lambda *a: None)
     monkeypatch.setattr(process_conversation, 'submit_with_context', lambda *a, **kw: None)
     monkeypatch.setattr(process_conversation, 'emit_product_event', lambda **event: None)
