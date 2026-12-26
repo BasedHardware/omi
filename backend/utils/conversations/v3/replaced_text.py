@@ -27,6 +27,7 @@ are never changed or removed. A line its owner corrected is compared by the word
 
 import logging
 import unicodedata
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
@@ -193,11 +194,16 @@ def _compare(card: Mapping[str, Any], replaced: dict[str, _Span], recordings: Ma
         places.setdefault(word.token, []).append(i)
     # What an owner deleted must not come back because a clock is a little off.
     far = sync_repeats.WINDOW.total_seconds() if card.get('deleted') else NEAR
-    first, last = min(word.at for word in words) - far, max(word.at for word in words) + far
-    said = [(line, *(at.timestamp() for at in span[:2]), _words(span)) for line, span in new]
+    # Only lines around the card's replaced ones count: a stopped builder's waiting recordings bring many others.
+    first = min(line[0] for line in lines.values()) - far - NEAR
+    last = max(line[1] for line in lines.values()) + far + NEAR
+    timed = ((line, span[0].timestamp(), span[1].timestamp(), span) for line, span in new)
+    said = [(line, a, b, _words(span)) for line, a, b, span in timed if a <= last and b >= first]
+    said.sort(key=lambda line: line[1])
+    longest = max((b - a for _, a, b, _ in said), default=0)
     hidden: set[Line] = set()
     for n, (line, _, _, own) in enumerate(said):
-        if line is None or not own or own[-1].at < first or own[0].at > last:
+        if line is None or not own:
             continue
         tokens = [word.token for word in own]
         long = sum(_token_weight(token) for token in tokens) >= _MIN_REPEAT_WEIGHT
@@ -208,7 +214,7 @@ def _compare(card: Mapping[str, Any], replaced: dict[str, _Span], recordings: Ma
                 [word.token for word in run] == tokens
                 and (long or (run[0].starts and run[-1].ends))
                 and max(abs(own[0].at - run[0].at), abs(own[-1].at - run[-1].at)) <= near
-                and not _said_by_others(n, run, lines, said, near)
+                and not _said_by_others(n, run, lines, said, longest, near)
             ):
                 hidden.add(line)
                 break
@@ -216,7 +222,7 @@ def _compare(card: Mapping[str, Any], replaced: dict[str, _Span], recordings: Ma
 
 
 def _said_by_others(
-    n: int, run: list[_Word], stored: Mapping[str, _Stored], said: Sequence[_Said], near: float
+    n: int, run: list[_Word], stored: Mapping[str, _Stored], said: Sequence[_Said], longest: float, near: float
 ) -> bool:
     """Whether the other new lines around one of the run's stored lines hold half of its words too, however they are cut.
 
@@ -225,12 +231,10 @@ def _said_by_others(
         begin, end, corrected = stored[sid]
         # Every time a saying of this stored line may have, as ``same_line`` and ``near`` allow it, and ``NEAR`` more: where
         # the two texts' clocks differ, the wrong one of two sayings is the nearer one.
-        others = [
-            word
-            for m, (_, first, last, own) in enumerate(said)
-            if m != n and first <= end + near + NEAR and last >= begin - near - NEAR
-            for word in own
-        ]
+        first, last = begin - near - NEAR, end + near + NEAR
+        low = bisect_left(said, first - longest, key=lambda line: line[1])
+        high = bisect_right(said, last, key=lambda line: line[1])
+        others = [word for m in range(low, high) if m != n and said[m][2] >= first for word in said[m][3]]
         heard = [word.token for word in sorted(others, key=lambda word: word.at)]
         # The same speech recognised again can also say what the owner corrected the line to.
         for tokens in ([word.token for word in run if word.line == sid], corrected):
