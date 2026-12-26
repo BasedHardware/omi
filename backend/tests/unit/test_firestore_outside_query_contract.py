@@ -104,6 +104,22 @@ def test_operational_profiles_are_explicit_and_exported(outside_results):
     )
 
 
+def test_export_deletion_pages_resume_by_document_name(outside_results):
+    shapes = outside_results['services.users.data_export_iterators.iter_user_subcollection'].shapes
+    markers = [shape for shape in shapes if shape.collection_group == 'deleted_conversations']
+    pages = {shape.parameter_combo['marker_after']: shape for shape in markers}
+    assert set(pages) == {None, '', 'last-marker'}
+    assert pages[None].limit is None
+    assert not pages[''].cursors
+    for page in (pages[''], pages['last-marker']):
+        assert page.limit == 200
+        assert page.projection == ('id',)
+        assert [field for field, _ in page.orders] == ['__name__']
+    ((kind, cursor),) = pages['last-marker'].cursors
+    assert kind == 'start_after'
+    assert cursor['__name__'].path == pages['last-marker'].collection_path + '/last-marker'
+
+
 def test_nested_export_records_the_child_query(outside_results):
     shapes = outside_results['services.users.data_export_iterators.iter_user_nested_subcollection'].shapes
     assert {shape.collection_group for shape in shapes} >= {

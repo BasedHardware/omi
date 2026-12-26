@@ -1,11 +1,42 @@
 from models.storefront import ChatAtCap
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional, List, Literal
+from typing import Any, Optional, List, Literal
 
 from pydantic import BaseModel, Field, model_serializer
 
 from config.plan_catalog import PlanType
+
+
+class UserDataExportResponse(BaseModel):
+    profile: dict[str, Any] = Field(default_factory=dict)
+    conversations: list[dict[str, Any]] = Field(default_factory=list)
+    conversation_photo_manifest: list[dict[str, Any]] = Field(default_factory=list)
+    frame_requests: list[dict[str, Any]] = Field(default_factory=list)
+    frame_vision_receipts: list[dict[str, Any]] = Field(default_factory=list)
+    conversation_keyframe_jobs: list[dict[str, Any]] = Field(default_factory=list)
+    memories: list[dict[str, Any]] = Field(default_factory=list)
+    memory_review_data: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    memory_ledger_data: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    jit_data: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    people: list[dict[str, Any]] = Field(default_factory=list)
+    action_items: list[dict[str, Any]] = Field(default_factory=list)
+    task_data: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    chat_messages: list[dict[str, Any]] = Field(default_factory=list)
+    export_complete: Optional[bool] = None
+    export_omissions: Optional[dict[str, int]] = None
+    export_issues: Optional[dict[str, int]] = None
+    export_error: Optional[str] = None
+    retry_after_seconds: Optional[int] = None
+
+
+USER_DATA_EXPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {'model': UserDataExportResponse},
+    503: {
+        'description': 'Conversation access could not be verified before the download started.',
+        'headers': {'Retry-After': {'description': 'Seconds to wait before retrying.', 'schema': {'type': 'integer'}}},
+    },
+}
 
 
 class WebhookType(str, Enum):

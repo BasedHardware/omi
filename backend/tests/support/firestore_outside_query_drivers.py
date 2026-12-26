@@ -233,11 +233,21 @@ _driver(
     profile='maintenance-frame-retention',
     serving=False,
 )
+
+
+def _export_deadline(_client):
+    from database import rpc_deadline
+
+    return rpc_deadline.rpc_deadline(rpc_deadline.now() + 5)
+
+
 _driver(
     'services.users.data_export_iterators.iter_user_subcollection',
     base={'uid': UID},
     domains={
+        'marker_after': [None],
         'collection_name': [
+            'deleted_conversations',
             'frame_requests',
             'frame_vision_receipts',
             'conversation_keyframe_jobs',
@@ -274,9 +284,15 @@ _driver(
             'memory_lineage',
             'memory_historical_overrides',
             'memory_evidence',
-        ]
+        ],
     },
+    patchers=(_export_deadline,),
     profile='export-portability',
+)
+DRIVERS['services.users.data_export_iterators.iter_user_subcollection'].profiles += (
+    CallerProfile(
+        'export-deletion-pages', {'collection_name': ['deleted_conversations'], 'marker_after': ['', 'last-marker']}
+    ),
 )
 for parent, child in [
     ('goals', 'events'),

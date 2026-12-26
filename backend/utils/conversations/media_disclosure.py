@@ -3,14 +3,20 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, TypeGuard
+from typing import Any, Literal, TypeGuard
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
-from database import conversation_tombstones
+from database import conversation_tombstones, rpc_deadline
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
-from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
+from database.conversation_disclosure import (
+    Disclosure,
+    disclose,
+    project_intervals,
+    recorded_no_speech,
+    transcript_fits_card,
+)
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
@@ -132,6 +138,9 @@ class CardUnreadable(RuntimeError):
     """What was deleted from a card could not be read now. Ask again, and do not use its text until then."""
 
 
+CardOmission = Literal['withheld', 'missing', 'claims', 'intervals', 'invalid']
+
+
 @dataclass(frozen=True)
 class CardRead:
     # What may be shown. None: nothing, and asking again does not change that.
@@ -143,6 +152,18 @@ class CardRead:
     holds_deleted: bool = False
     # A delete is still releasing its claims. Until then it also seems to reach lines that stay.
     releasing: bool = False
+    # Explanation only. A nonempty view may also have lost unverified lines.
+    # Never use it to decide visibility. Invalid input wins, then missing
+    # sources, then unverified claims. Only a proven exclusion can outrank unknown timing.
+    omission: CardOmission | None = None
+
+
+def _all_lines_deleted(row: dict[str, Any], deleted: list[_Window]) -> bool:
+    """Only count a known deletion when it explains every missing line, even without claim filtering."""
+    if not deleted or not row.get('transcript_segments'):
+        return False
+    result = project_intervals(row, [dict(start=a, end=b) for a, b in deleted])
+    return result.row is None and not result.incomplete
 
 
 def _windows(
@@ -312,12 +333,12 @@ def _project(
     withheld: bool,
     reach: list[_Window],
     elsewhere: list[dict[str, Any]],
-) -> dict[str, Any] | None:
+) -> Disclosure:
     if not allowed:
-        return None
+        return Disclosure(None)
     start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
     if start is None or end is None or start >= end:
-        return None
+        return Disclosure(None)
 
     def spans(windows: list[_Window]) -> list[dict[str, Any]]:
         return [dict(start=a, end=b) for a, b in windows]
@@ -335,7 +356,7 @@ def _project(
         else:
             intervals.append((left, right))
     if not intervals:
-        return None
+        return Disclosure(None)
     segments = row.get('transcript_segments')
     if (
         intervals[0][0] == start
@@ -351,13 +372,13 @@ def _project(
             and _claimed(segments, start, intervals)
         )
     ):
-        return row
+        return Disclosure(row)
     result = project_intervals(row, spans(cuts), claims=spans([w for w in intervals if w[0] < w[1]]))
     if not result.row:
-        return None
+        return Disclosure(None)
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
     view.update({k: row[k] for k in ('visibility', 'source', 'discarded', *STATE_FIELDS) if k in row})
-    return view
+    return Disclosure(view, result.incomplete)
 
 
 def _revision(doc: Any) -> datetime | None:
@@ -375,11 +396,20 @@ def _stamp(view: dict[str, Any], row: dict[str, Any], reads: list[datetime | Non
         view['updated_at'] = max([own, *(at for at in reads if at)])
 
 
+def _read_limits() -> dict[str, Any]:
+    left = rpc_deadline.remaining()
+    if left is None:
+        return {}
+    if left <= 0:
+        raise rpc_deadline.RpcDeadlineExceeded('Card read deadline expired')
+    return dict(retry=None, timeout=left)
+
+
 def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _Source]:
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
-    snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits)
+    snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **(limits or _read_limits()))
     rows: dict[str, dict[str, Any] | None] = {
         doc.reference.path: {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
         for doc in snapshots
@@ -420,8 +450,35 @@ def _only_locked(uid: str, source: dict[str, Any], marker: Any, client: Any) -> 
     )
 
 
+def _confirmed_exclusion(uid: str, rid: str, entry: _Source) -> bool:
+    """Explain an already withheld card even when an erased recording lost its timestamps."""
+    source, marker = entry
+    if source is None:
+        return marker is True
+    if (
+        source.get('owner_uid', uid) != uid
+        or source.get('id', rid) != rid
+        or source.get('recording') is not True
+        or source.get('sync_merged_into')
+        or source.get('v3_claims_transferred_to')
+        or isinstance(marker, str)
+    ):
+        return False
+    return (
+        marker is True
+        or source.get('deleted') is True
+        or source.get('v3_audio_erased') is True
+        or source.get('is_locked') is True
+        or pairing.is_pre_pairing_quarantined(source)
+    )
+
+
+class _WithheldMerge(ValueError):
+    """An unavailable target with proven lineage. Access stays denied."""
+
+
 def _resolve_source(
-    uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]
+    uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source], *, verified_targets: set[str] | None = None
 ) -> tuple[dict[str, Any] | None, bool, bool]:
     """Follow only same-owner merge donors with reciprocal live lineage.
 
@@ -442,9 +499,9 @@ def _resolve_source(
         blocked = marker or _withdrawn(uid, source, client)
         target = source.get('sync_merged_into')
         if target or seen:
-            if blocked:
-                raise ValueError
             if target:
+                if blocked:
+                    raise ValueError
                 if (
                     not _valid_id(target)
                     or not source.get('deleted')
@@ -456,12 +513,14 @@ def _resolve_source(
                 rid = target
                 continue
             lineage = source.get('sync_merged_from')
-            if (
-                source.get('deleted')
-                or not isinstance(lineage, list)
-                or not all(_valid_id(x) for x in lineage)
-                or not seen.issubset(lineage)
-            ):
+            if not isinstance(lineage, list) or not all(_valid_id(x) for x in lineage) or not seen.issubset(lineage):
+                raise ValueError
+            # Deduplicate export issues even for a withheld target. This never authorizes audio redirects.
+            if verified_targets is not None and source.get('recording') is True:
+                verified_targets.add(rid)
+            if blocked or source.get('deleted'):
+                if _confirmed_exclusion(uid, rid, sources[rid]):
+                    raise _WithheldMerge
                 raise ValueError
         if source.get('recording') is not True:
             raise ValueError
@@ -529,6 +588,7 @@ def read_card(
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
     page: _Page | None = None,
+    verified_targets: set[str] | None = None,
 ) -> CardRead:
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
@@ -539,13 +599,14 @@ def read_card(
     if ids is None or ids == []:
         return CardRead(row)
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
-        return CardRead(None, holds_deleted=True)
-    releasing = False
+        return CardRead(None, holds_deleted=True, omission='invalid')
+    releasing = all_excluded = False
     try:
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
         sources = page[0] if page else _load(client, user, ids)
+        all_excluded = page is None and all(_confirmed_exclusion(uid, rid, sources[rid]) for rid in ids)
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
         deleted: list[_Window] = []
@@ -556,12 +617,22 @@ def read_card(
         redirects: dict[str, str] = {}
         reads: list[datetime | None] = []
         withheld = uncertain = missing = withdrawn = False
+        unconfirmed_removal = False
         for rid in dict.fromkeys(ids):
-            source, blocked, gone = _resolve_source(uid, rid, client, user, sources)
+            try:
+                source, blocked, gone = _resolve_source(
+                    uid, rid, client, user, sources, verified_targets=verified_targets
+                )
+            except _WithheldMerge:
+                all_excluded = all(other == rid or _confirmed_exclusion(uid, other, sources[other]) for other in ids)
+                raise
             if source is None:
                 uncertain = missing = True
                 continue
             if blocked:
+                # Pending erasure protects the same words as deletion but cannot certify a complete file.
+                if gone and not _confirmed_exclusion(uid, rid, sources[rid]):
+                    unconfirmed_removal = True
                 # An unavailable source can only be isolated with authoritative bounds.
                 bounds = _interval(dict(start=source.get('started_at'), end=source.get('finished_at')))
                 (deleted if gone else unavailable).append(bounds)
@@ -572,15 +643,16 @@ def read_card(
                     _windows(source, cid, others, [], deleted, [])
                 else:
                     withdrawn = True
-            elif not _windows(source, cid, others, allowed, deleted, reach):
-                uncertain = True
-            elif _valid_id(target := source.get('id')) and target != rid:
-                redirects[rid] = target
+            else:
+                if not _windows(source, cid, others, allowed, deleted, reach):
+                    uncertain = True
+                elif _valid_id(target := source.get('id')) and target != rid:
+                    redirects[rid] = target
             reads.append(source['updated_at'])
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
-            found = [] if page else list(client.get_all(refs, field_paths=['id']))
+            found = [] if page else list(client.get_all(refs, field_paths=['id'], **_read_limits()))
             intents = page[1] if page else {doc.reference.path: doc.exists for doc in found}
             marked = [at for doc in found if doc.exists and (at := _revision(doc))]
             releasing = any(datetime.now(timezone.utc) - at < _RELEASE_TIME for at in marked)
@@ -602,20 +674,35 @@ def read_card(
                 return CardRead(row)
         cuts, _ = _reaching(row, [*deleted, *unavailable])
         _, holds_deleted = _reaching(row, deleted)
+        omission: CardOmission | None = None
         if uncertain:
             # A deletion elsewhere in the same recording says nothing about this card.
             view = _owner_text(row) if owner and not withheld and not cuts else None
         else:
-            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+            projection = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+            view = projection.row
+            if projection.incomplete:
+                omission = 'intervals'
         if cuts and view is not None and not page:  # a page does not read when each marker was written
             _stamp(view, row, reads)
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
-        return CardRead(view, bool(cuts), holds_deleted, releasing)
+        if view is None:
+            if missing:
+                omission = 'missing'
+            elif uncertain:
+                omission = 'claims'
+            elif all_excluded or (not unconfirmed_removal and not releasing and _all_lines_deleted(row, deleted)):
+                omission = 'withheld'
+            else:
+                omission = 'intervals'
+        return CardRead(view, bool(cuts), holds_deleted, releasing, omission)
     except (*READ_ERRORS, KeyError) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
-        return CardRead(None, holds_deleted=True, releasing=releasing)
+        return CardRead(
+            None, holds_deleted=True, releasing=releasing, omission='withheld' if all_excluded else 'invalid'
+        )
 
 
 def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[Any], None]:
