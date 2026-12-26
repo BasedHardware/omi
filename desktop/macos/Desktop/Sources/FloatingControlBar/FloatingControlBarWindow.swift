@@ -4638,6 +4638,9 @@ class FloatingControlBarManager {
       return
     case .contextReminder:
       break
+    case .openSignIn:
+      SignedOutRecordingNotice.openSignIn()
+      return
     case nil:
       // A card that never journals has no stored message for the fallthrough to
       // resolve. Every such kind owes its tap an explicit action case above (the

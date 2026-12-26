@@ -68,6 +68,7 @@ covers:
   - desktop/macos/Desktop/Sources/WAL/WALService.swift
   - desktop/macos/Desktop/Sources/WAL/WALSyncReconciler.swift
   - desktop/macos/Desktop/Sources/TranscriptionService.swift
+  - desktop/macos/Desktop/Sources/Auth/SignedOutRecordingNotice.swift
   - desktop/macos/Desktop/Sources/TranscriptionRetryService.swift
   - desktop/macos/Desktop/Sources/Rewind/Core/RewindDatabase.swift
   - desktop/macos/Desktop/Sources/ViewModelContainer.swift
