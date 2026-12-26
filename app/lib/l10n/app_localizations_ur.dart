@@ -13325,7 +13325,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'بولنے والوں کے نام، خودکار طور پر پتہ لگائے گئے';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited سوالات، ہر گفتگو میں';
+  String get paywallTrialSlideAskTitle => 'ہر ماہ 1,000 سوالات، ہر گفتگو میں';
 
   @override
   String get paywallTrialBubbleFollowUp => 'اس میٹنگ سے ایک فالو اپ ای میل کا مسودہ تیار کریں۔';
@@ -13370,7 +13370,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get paywallTrialProofLabel => 'لوگ کیا کہتے ہیں';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'ہر ماہ Omi سے 1,000 سوالات';
 
   @override
   String get paywallTrialBilledMonthly => 'ماہانہ بل کیا جائے گا';

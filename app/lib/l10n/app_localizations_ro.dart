@@ -13368,7 +13368,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Numele vorbitorilor, detectate automat';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Întrebări nelimitate, în fiecare conversație';
+  String get paywallTrialSlideAskTitle => '1.000 de întrebări pe lună, din toate conversațiile';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Redactează un e-mail de follow-up de la această întâlnire.';
@@ -13413,7 +13413,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get paywallTrialProofLabel => 'Ce spun oamenii';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 de întrebări către Omi pe lună';
 
   @override
   String get paywallTrialBilledMonthly => 'Facturat lunar';

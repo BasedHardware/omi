@@ -25,6 +25,8 @@ from models.daily_summary import DailySummaryResponse
 from utils.daily_summary_validation import DailySummaryUnavailable, validate_daily_summaries
 from utils.model_text import UNTRUSTED_LEGEND, DisplayClock, untrusted_block
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
+from utils.retrieval.transcript_recall import SOURCE_CONVERSATIONS, UNKNOWN_SOURCE
+from utils.retrieval.turn_refs import register_record_ref
 from utils.user_clock import clock_for_turn
 
 logger = logging.getLogger(__name__)
@@ -394,6 +396,12 @@ def get_daily_recaps_tool(
     except DailySummaryUnavailable:
         recaps = []
     by_day = _latest_per_day(recaps, first, last)
+    for day, recap in by_day.items():
+        register_record_ref(configurable, 'daily_summaries', day.isoformat())  # not-model-facing: record id
+        for ref in recap.conversation_refs or ():
+            register_record_ref(configurable, SOURCE_CONVERSATIONS, ref.id)
+        if not recap.conversation_refs:
+            register_record_ref(configurable, UNKNOWN_SOURCE, 'any')
 
     _RECAP_DAYS.inc(len(by_day))
     _MISSING_DAYS.inc(day_count - len(by_day))
