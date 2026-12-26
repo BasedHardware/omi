@@ -5833,6 +5833,10 @@ for _entry in (
         base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
     ),
     DriverEntry(
+        'utils.batch_pipeline.archive_followup.waiting_report',
+        base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
+    ),
+    DriverEntry(
         'utils.batch_pipeline.archive_followup.report',
         base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
     ),
