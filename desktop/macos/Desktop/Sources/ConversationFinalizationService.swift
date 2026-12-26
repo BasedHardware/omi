@@ -182,7 +182,8 @@ actor ConversationFinalizationService {
     let lhsTried = lhs.status == .failed
     let rhsTried = rhs.status == .failed
     guard lhsTried == rhsTried else { return !lhsTried }
-    return lhsTried ? lhs.updatedAt < rhs.updatedAt : lhs.createdAt < rhs.createdAt
+    let (lhsSince, rhsSince) = lhsTried ? (lhs.updatedAt, rhs.updatedAt) : (lhs.createdAt, rhs.createdAt)
+    return lhsSince == rhsSince ? (lhs.id ?? 0) < (rhs.id ?? 0) : lhsSince < rhsSince
   }
 
   /// Spend one of this hour's recovery uploads, or report that none is left.
