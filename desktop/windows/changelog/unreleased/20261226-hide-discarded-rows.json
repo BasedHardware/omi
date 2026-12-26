@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "The conversation list no longer shows an empty \"Untitled conversation\" for a conversation that has nothing left in it"
+  ]
+}

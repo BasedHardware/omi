@@ -91,6 +91,11 @@ export function hasActiveFilters(f: ConversationFilters): boolean {
   )
 }
 
+/** The rows with something to show. A discarded one only keeps the page length. */
+export function shownRows<Row extends { discarded?: boolean }>(rows: Row[]): Row[] {
+  return rows.filter((row) => !row.discarded)
+}
+
 // --- Merge eligibility ---
 
 /** The cloud-backed subset of a selection (the only rows mergeable by id). */

@@ -33,6 +33,7 @@ import {
   groupConversationsByDate,
   hasActiveFilters,
   mergeableRows,
+  shownRows,
   type ConversationFilters,
   type FilterKind,
   type FolderFilter,
@@ -211,7 +212,7 @@ export function Conversations(): React.JSX.Element {
         const list = Array.isArray(r.data) ? r.data : []
         cloudLite = list
         cloudIds = new Set(list.map((c) => c.id))
-        for (const c of list) {
+        for (const c of shownRows(list)) {
           const created = c.created_at ? new Date(c.created_at).getTime() : 0
           out.push({
             id: c.id,

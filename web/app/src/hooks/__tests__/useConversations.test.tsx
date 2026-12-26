@@ -249,6 +249,26 @@ describe('useConversations', () => {
     expect(ids(result.current.conversations)).toContain('c50');
   });
 
+  it.each([undefined, true])(
+    'shows a discarded row only when asked and counts it for paging (%s)',
+    async (includeDiscarded) => {
+      const rows = page(0, 50).map((c, n) => ({ ...c, discarded: n === 1 }));
+      vi.mocked(getConversations).mockResolvedValueOnce(rows as never);
+      const { result } = renderHook(() =>
+        useConversations({ limit: 50, includeDiscarded }),
+      );
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(ids(result.current.conversations).includes('c1')).toBe(
+        Boolean(includeDiscarded),
+      );
+      expect(result.current.hasMore).toBe(true);
+      await act(async () => {
+        await result.current.loadMore();
+      });
+      expect(vi.mocked(getConversations).mock.calls.at(-1)![0]?.offset).toBe(50);
+    },
+  );
+
   it.each([undefined, null, 'processing'])(
     'keeps legacy processing visible and polling for home_step=%s',
     async (home_step) => {
