@@ -4,10 +4,12 @@ import hashlib
 import json
 import struct
 import zlib
+from contextlib import nullcontext
 from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable, TooManyRequests
 
 from tests.unit.test_audio_durable_outbox import Blob, remote  # noqa: F401 (fixture)
 from tests.unit.test_merge_keeps_skipped_audio import (
@@ -25,6 +27,7 @@ from tests.unit.test_merge_keeps_skipped_audio import (
 from tests.unit.fixtures.listen_merge_routes import world as routes  # noqa: F401 (fixture)
 from tests.unit.test_audio_custody_frames import frame
 from database import raw_live_route_writes
+from database.legal_holds import DestructiveOperationInProgress
 from utils import encryption
 from utils.batch_pipeline import record_orphan_repair
 from utils.conversations import merge_carried_audio, merge_conversations as merge, merge_skipped_audio as skipped_audio
@@ -377,6 +380,94 @@ def test_a_copy_that_times_out_is_tried_again_later(world, monkeypatch, caplog):
     monkeypatch.setattr(world, 'copy_blob', copy)
     assert run_merge(world, caplog)[0] is True
     assert kept(world) == [noise[0]]
+
+
+@pytest.fixture
+def flaky(world, monkeypatch):
+    """Storage whose set-aside copies or listings can fail. Like the real library, a listing uses the given retry."""
+    monkeypatch.setattr(
+        merge_carried_audio, 'RETRY', merge_carried_audio.RETRY.with_delay(0.001, 0.002).with_timeout(0.1)
+    )
+    storage_copy, storage_list = world.copy_blob, world.list_blobs
+    world.copies, world.before_copy, world.after_copy = [], [], []
+
+    def copy_blob(source, bucket, name, *, retry, timeout=None, **kwargs):
+        if 'set-aside' not in name:
+            return storage_copy(source, bucket, name, retry=retry, **kwargs)
+        if world.before_copy:
+            raise world.before_copy[0] if world.keeps_failing else world.before_copy.pop()
+        storage_copy(source, bucket, name, retry=retry, **kwargs)
+        world.copies.append(name)
+        if world.after_copy:
+            raise world.after_copy.pop()
+
+    world.keeps_failing = False
+    monkeypatch.setattr(world, 'copy_blob', copy_blob, raising=False)
+    really_delete(world, monkeypatch)
+    raw(world, START, noise[0])
+    played(START, noise[1])
+    world.before = heard('a')
+    world.failed_lists = []
+
+    def list_blobs(prefix, *, retry=None, **kwargs):
+        def page():
+            if world.failed_lists and prefix.startswith(world.failed_lists[0]):
+                raise ServiceUnavailable(world.failed_lists.pop())
+            return storage_list(prefix, **kwargs)
+
+        return retry(page)() if retry else page()
+
+    monkeypatch.setattr(world, 'list_blobs', list_blobs, raising=False)
+    return world
+
+
+@pytest.mark.parametrize('error', [ServiceUnavailable('503'), TooManyRequests('429'), ConnectionError('reset')])
+def test_a_short_storage_failure_does_not_stop_the_merge(flaky, caplog, error):
+    flaky.before_copy.append(error)
+    assert run_merge(flaky, caplog) == (True, [])
+    assert not flaky.before_copy and len(flaky.copies) == 2 == len({*flaky.copies}), 'one pack and one manifest'
+    assert kept(flaky) == [noise[0]] and heard('merged') == flaky.before
+
+
+@pytest.mark.parametrize('listing', [f'audio-outbox/{UID}/a/set-aside/', f'audio-outbox/{UID}/a/0/'])
+def test_a_listing_that_fails_once_does_not_stop_the_merge(flaky, caplog, listing):
+    flaky.failed_lists.append(listing)
+    assert run_merge(flaky, caplog) == (True, [])
+    assert not flaky.failed_lists and kept(flaky) == [noise[0]]
+
+
+def test_a_copy_whose_reply_is_lost_counts_once(flaky, caplog):
+    flaky.after_copy.append(ServiceUnavailable('the reply was lost'))
+    assert run_merge(flaky, caplog) == (True, [])
+    assert not flaky.after_copy and len(flaky.copies) == 2
+    assert kept(flaky) == [noise[0]] and heard('merged') == flaky.before
+
+
+def test_storage_that_stays_away_stops_the_merge_with_every_original(flaky, caplog):
+    originals = {blob.name: blob.data for blob in flaky.list_blobs('')}
+    flaky.before_copy.append(ServiceUnavailable('503'))
+    flaky.keeps_failing = True
+    assert run_merge(flaky, caplog) == (False, [])
+    flaky.delete_source.assert_not_called()
+    left = {blob.name: blob.data for blob in flaky.list_blobs('')}
+    assert not flaky.copies and {name: left[name] for name in originals} == originals
+    assert heard('a') == flaky.before
+
+
+def test_an_account_deletion_that_starts_during_the_wait_refuses_the_copy(flaky, monkeypatch, caplog):
+    flaky.before_copy.append(ServiceUnavailable('503'))
+    checks = []
+
+    def gate(uid, bucket=None):
+        checks.append(not flaky.before_copy)
+        if checks[-1]:
+            raise DestructiveOperationInProgress('the account is being deleted')
+        return nullcontext()
+
+    monkeypatch.setattr(storage, 'owner_storage_write_gate', gate)
+    with pytest.raises(DestructiveOperationInProgress):
+        merge_carried_audio._copy(UID, flaky, next(iter(flaky.blobs)), 17, flaky, 'audio-outbox/set-aside/x')
+    assert checks == [False, True] and not flaky.copies
 
 
 @pytest.mark.parametrize(

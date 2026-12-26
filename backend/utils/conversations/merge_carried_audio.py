@@ -12,6 +12,7 @@ from concurrent.futures import wait
 from typing import Any
 
 from google.api_core.exceptions import PreconditionFailed
+from google.cloud.storage.retry import DEFAULT_RETRY
 
 from utils.conversations.merge_skipped_audio import MergeAudioOutcome, count_audio, stored_seconds
 from utils.executors import storage_executor
@@ -20,6 +21,8 @@ from utils.other.raw_live_source import receipt_bucket
 
 # The pool is shared, so one merge takes only a few of its workers.
 PARALLEL_COPIES = 8
+# A long recording needs hundreds of calls, and one that fails stops the merge. Every call here can be repeated.
+RETRY = DEFAULT_RETRY.with_timeout(30)
 # Under the recording's ``audio-outbox/``, where only deletion, an export and the next merge find it.
 SET_ASIDE = 'set-aside'
 
@@ -43,7 +46,7 @@ def _set_aside_before(uid: str, source_ids: list[str], private: Any) -> list[dic
     return [
         {'path': blob.name, 'generation': blob.generation}
         for source_id in source_ids
-        for blob in private.list_blobs(prefix=f'audio-outbox/{uid}/{source_id}/{SET_ASIDE}/', timeout=30, retry=None)
+        for blob in private.list_blobs(prefix=f'audio-outbox/{uid}/{source_id}/{SET_ASIDE}/', timeout=30, retry=RETRY)
     ]
 
 
@@ -65,7 +68,7 @@ def _carry(uid: str, target_id: str, stored: dict[str, Any], private: Any) -> No
     if prefix == 'raw-live':
         # The pack's manifest has its gaps and frame times. Its folder has the same name as the pack's.
         folder = f"audio-outbox/{uid}/{name.rsplit('/', 1)[0]}/"
-        for manifest in bucket.list_blobs(prefix=folder, timeout=30, retry=None):
+        for manifest in bucket.list_blobs(prefix=folder, timeout=30, retry=RETRY):
             held = manifest.name.split('/', 2)[2]
             if '/' not in manifest.name.removeprefix(folder):
                 _copy(uid, bucket, manifest.name, int(manifest.generation), private, f'{aside}/audio-outbox/{held}')
@@ -75,13 +78,24 @@ def _carry(uid: str, target_id: str, stored: dict[str, Any], private: Any) -> No
 def _copy(uid: str, bucket: Any, path: str, generation: int, target: Any, name: str) -> None:
     """A server-side copy of exactly the listed version. It never replaces what is already there."""
     blob = bucket.blob(path)
-    try:
+
+    def copy() -> None:
+        # Checked before every try: the account's deletion can start during the wait.
         with storage.owner_storage_write_gate(uid, target):
             bucket.copy_blob(
-                blob, target, name, if_generation_match=0, if_source_generation_match=generation, retry=None
+                blob,
+                target,
+                name,
+                if_generation_match=0,
+                if_source_generation_match=generation,
+                timeout=30,
+                retry=None,
             )
-    except PreconditionFailed:
-        blob.reload(if_generation_match=generation, timeout=10, retry=None)
-        there = target.get_blob(name, retry=None)
+
+    try:
+        RETRY(copy)()
+    except PreconditionFailed:  # Also after a copy whose reply was lost.
+        blob.reload(if_generation_match=generation, timeout=10, retry=RETRY)
+        there = target.get_blob(name, timeout=10, retry=RETRY)
         if there is None or (there.size, getattr(there, 'crc32c', None)) != (blob.size, getattr(blob, 'crc32c', None)):
             raise
