@@ -620,7 +620,15 @@ async def test_undo_refuses_after_the_owner_deleted_a_rebuilt_row(owner, strict,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('edit', [{'user_title': 'Renamed'}, {'starred': True}, {'has_photos': True}])
+@pytest.mark.parametrize(
+    'edit',
+    [
+        {'user_title': 'Renamed'},
+        {'starred': True},
+        {'has_photos': True},
+        {'action_item_refresh': {'removed': {'t': {'at': 1}}}},
+    ],
+)
 async def test_undo_refuses_after_the_owner_edited_a_rebuilt_or_created_row(owner, strict, ledger, edit):
     sources, rows = lunch(count=3)
     extra = source('r9', AT + timedelta(minutes=30), words=400)

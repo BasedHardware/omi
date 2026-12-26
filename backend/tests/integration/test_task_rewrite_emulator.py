@@ -34,6 +34,8 @@ from models.conversation import Conversation
 from utils.conversations import action_item_refresh as refresh_flow
 from utils.conversations import process_conversation as writer
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.v3 import size_check
+from utils.firestore_document_size import estimate_firestore_value_bytes
 
 NOW = datetime.now(timezone.utc)
 REPROCESS = ProcessingTrigger.USER_REPROCESS
@@ -503,6 +505,11 @@ def test_a_republished_card_keeps_deletions_and_edits(person):
     card = conversations_v3.decode_row(person.uid, person.ref.get())
     assert card is not None
     row = {**card, 'status': 'processing', 'kind': 'conversation', 'v3_recording_ids': []}
+    encoded, field, size = size_check.sizes(person.uid, row, card)
+    _, _, without = size_check.sizes(person.uid, row, {k: v for k, v in card.items() if k != '_v3_task_receipt_bytes'})
+    assert 'action_item_refresh' not in card and 'action_item_refresh' not in encoded
+    assert field >= estimate_firestore_value_bytes(receipt)
+    assert size - without == len('action_item_refresh') + 1 + estimate_firestore_value_bytes(receipt)
     conversations_v3.commit_projection(person.uid, token, {}, {'c': card}, [row], {}, firestore_client=person.client)
     assert person.ref.get().to_dict().get('action_item_refresh') == receipt
     person.notes('Call the plumber', 'Pay rent')
@@ -785,3 +792,52 @@ def test_contended_delete_stops_at_the_shared_retry_limit(person, monkeypatch):
         person.delete('Pay rent')
     assert commit.call_count == DEFAULT_MAX_ATTEMPTS
     assert person.said() == ['Pay rent']
+
+
+def test_automatic_merge_into_a_full_card_keeps_both_prior_receipts(person, monkeypatch):
+    person.notes('Pay rent', 'Buy paint')
+    person.tasks.document(person.task('Buy paint')).update(
+        {'provenance': [{'transcript_segment_ids': [uuid4().hex for _ in range(150)]}]}
+    )
+    person.delete('Buy paint')
+    donor = person.ref.get().to_dict()['action_item_refresh']
+    person.ref.update({'deleted': True, 'smart_merge': {'survivor_id': 'target'}})
+    target = person.user.collection('conversations').document('target')
+    prior = {'generation': 0, 'removed': {'older': {'at': 1, 'lines': []}}}
+    target.set({'id': target.id, 'action_item_refresh': prior, 'padding': b'x' * (1024 * 1024 - 4096)})
+    oversized = _translate_size_error(monkeypatch)
+    action_item_refresh.reconcile(person.uid, target.id, [], expected_revision=None, donor_id='c')
+    assert oversized and target.get().to_dict()['action_item_refresh'] == prior
+    assert person.ref.get().to_dict()['action_item_refresh'] == donor
+    assert person.rows()[person.task('Pay rent')]['conversation_id'] == target.id
+
+
+@pytest.mark.parametrize('trigger', REWRITES)
+def test_full_card_retries_without_replacing_removal_history(person, monkeypatch, trigger):
+    person.notes('Buy paint')
+    person.delete('Buy paint')
+    prior = person.ref.get().to_dict()['action_item_refresh']
+    write = person.save('Buy paint', 'Pay rent', trigger=trigger)
+    commit = Transaction._commit
+    rejected = []
+
+    def refuse_once(tx):
+        if not rejected:
+            rejected.append(True)
+            raise InvalidArgument('Document exceeds the maximum allowed size')
+        return commit(tx)
+
+    monkeypatch.setattr(Transaction, '_commit', refuse_once)
+    write()
+    stored = person.ref.get().to_dict()
+    assert rejected and stored['action_item_refresh'] == prior
+    assert not stored.get('task_capture_pending_job_id')
+    assert person.said() == ['Pay rent']
+
+
+def test_reword_only_invalidates_the_list_after_commit(person, monkeypatch):
+    person.notes(cited('Send Ann the report'))
+    seen = []
+    monkeypatch.setattr(action_item_refresh, 'bump_action_items_list_version', lambda uid: seen.append(person.said()))
+    person.notes(cited('Mail the report to Ann'))
+    assert seen == [['Mail the report to Ann']]

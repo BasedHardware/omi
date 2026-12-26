@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, TypeVar
 
 from google.api_core.exceptions import InvalidArgument
 from google.cloud import firestore
@@ -146,6 +146,26 @@ def are_new(uid: str, conversation_id: str, items: list[dict]) -> list[bool]:
     return [not key(item.get('description')) or n in new for n, item in enumerate(items)]
 
 
+T = TypeVar('T')
+
+
+def run_with_receipt(run: Callable[[Callable[..., T]], T], write: Callable[..., T]) -> T:
+    """Retry a rejected commit once without growing the receipt. Read the current history on both attempts."""
+    try:
+        return run(write)
+    except InvalidArgument as error:
+        if not is_document_size_limit_error(error):
+            raise
+        record_fallback(
+            component='conversation_notes',
+            from_mode='task_write_with_receipt',
+            to_mode='task_write_only',
+            reason='other',
+            outcome='degraded',
+        )
+        return run(lambda tx: write(tx, extend_receipt=False))
+
+
 def reconcile(
     uid: str,
     conversation_id: str,
@@ -167,7 +187,7 @@ def reconcile(
     user = client.collection('users').document(uid)
     conversation_ref = user.collection('conversations').document(conversation_id)
 
-    def write(space_tx):
+    def write(space_tx, *, extend_receipt=True):
         transaction = space_tx.transaction
         tasks = space_tx.action_items
         conversation = typed_doc(conversation_ref.get(transaction=transaction))
@@ -246,9 +266,12 @@ def reconcile(
             tasks.stage_write('update', task_id, patch)
         after = {**all_rows, **creates}
         after.update({task_id: {**after[task_id], **patch} for task_id, patch in updates.items() if task_id in after})
-        if donor_id is not None and donor_receipt and donor_receipt.get('removed'):
-            transaction.update(user.collection('conversations').document(donor_id), {RECEIPT: firestore.DELETE_FIELD})
-        transaction.update(conversation_ref, {RECEIPT: receipt})
+        if extend_receipt:
+            if donor_id is not None and donor_receipt and donor_receipt.get('removed'):
+                transaction.update(
+                    user.collection('conversations').document(donor_id), {RECEIPT: firestore.DELETE_FIELD}
+                )
+            transaction.update(conversation_ref, {RECEIPT: receipt})
         if (notes := _followed_notes(conversation, receipt['keys'], after)) is not None:
             transaction.update(
                 conversation_ref, {'structured.action_items': notes, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex}
@@ -260,7 +283,7 @@ def reconcile(
             'notes': notes,
         }
 
-    result = FirestoreSpaceStore(uid, firestore_client=client).run(write)
+    result = run_with_receipt(FirestoreSpaceStore(uid, firestore_client=client).run, write)
     if result is not None:
         bump_action_items_list_version(uid)
     return result
@@ -405,7 +428,14 @@ def _followed_notes(conversation: dict, ledger: dict[str, list[str]], rows: dict
 
 
 def stage_rewrite(
-    space_tx: Any, client: Any, uid: str, snapshot: Any, items: list[dict], patch: dict | None = None
+    space_tx: Any,
+    client: Any,
+    uid: str,
+    snapshot: Any,
+    items: list[dict],
+    patch: dict | None = None,
+    *,
+    extend_receipt: bool = True,
 ) -> Rewrite:
     """Stage the rewrite, its receipt and ``patch`` for the conversation in ``snapshot``.
 
@@ -457,6 +487,8 @@ def stage_rewrite(
                     changes.update(dict.fromkeys(('updated_at', 'notes_written_at'), datetime.now(timezone.utc)))
                     tasks.stage_write('update', task_id, changes)
                     rows[task_id].update(changes)
+            if not created and not removed and any(stay.values()):
+                space_tx.after_commit(lambda: bump_action_items_list_version(uid))
             tasks.delete_documents(removed)
             after = {**{i: row for i, row in rows.items() if i not in removed}, **created}
             if (notes := _followed_notes(conversation, ledger, after)) is not None:
@@ -468,7 +500,7 @@ def stage_rewrite(
                 kept=len(rows) - len(stay) - len(removed),
                 notes=notes,
             )
-        if receipt != prior and (receipt['keys'] or receipt.get('full')):
+        if extend_receipt and receipt != prior and (receipt['keys'] or receipt.get('full')):
             patch[RECEIPT] = receipt
     if patch:
         space_tx.transaction.update(snapshot.reference, patch)
@@ -480,13 +512,15 @@ def replace(uid: str, conversation_id: str, items: list[dict], *, firestore_clie
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
 
-    def write(space_tx):
+    def write(space_tx, *, extend_receipt=True):
         fields = [RECEIPT, 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept']
         snapshot = ref.get(field_paths=fields, transaction=space_tx.transaction)
-        return stage_rewrite(space_tx, client, uid, snapshot, items)
+        return stage_rewrite(space_tx, client, uid, snapshot, items, extend_receipt=extend_receipt)
 
     store = FirestoreSpaceStore(uid, firestore_client=client)
-    result = store.run_with_contention_retry(write, operation_name='action_item_batch_create')
+    result = run_with_receipt(
+        lambda body: store.run_with_contention_retry(body, operation_name='action_item_batch_create'), write
+    )
     notify(uid, [('action_items', task_id) for task_id in result.created])
     return result
 
@@ -593,19 +627,7 @@ def carry_touched(
         return moved, copies, rest, sum(old[task_id][0] is None for task_id in moved)
 
     store = FirestoreSpaceStore(uid, firestore_client=client)
-    try:
-        moved, copies, rest, unknown = store.run(write)
-    except InvalidArgument as error:
-        if not is_document_size_limit_error(error):
-            raise
-        record_fallback(
-            component='conversation_notes',
-            from_mode='task_merge_with_receipt',
-            to_mode='task_merge_only',
-            reason='other',
-            outcome='degraded',
-        )
-        moved, copies, rest, unknown = store.run(lambda tx: write(tx, extend_receipt=False))
+    moved, copies, rest, unknown = run_with_receipt(store.run, write)
     CARRIED.labels('kept_unknown').inc(unknown)
     CARRIED.labels('kept').inc(len(moved) - unknown)
     CARRIED.labels('copy_hidden').inc(len(copies))

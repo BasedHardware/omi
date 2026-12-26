@@ -49,6 +49,9 @@ def _measure(uid, row, prior, encoded):
         prior or {}, dict(encoded), now=datetime.now(timezone.utc), enabled=terminal_settled.serving(uid)
     )
     field, document = staged_sizes(staged, f"users/{uid}/conversations/{row['id']}")
+    if prior and (receipt_bytes := prior.get('_v3_task_receipt_bytes')):
+        field = max(field, receipt_bytes)
+        document += len('action_item_refresh') + 1 + receipt_bytes
     return encoded, field, document
 
 
