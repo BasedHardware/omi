@@ -23,7 +23,19 @@
 // (remote-side) transcript. The mic side is backend-owned (its own cloud
 // conversation, via either the continuous session or this meeting's mic lane), so
 // saving mic lines here too would duplicate it.
-import { startTranscription, type TranscriptionHandle } from '../lib/transcriptionClient'
+import {
+  LISTEN_CLOSED_ERROR,
+  LISTEN_TRANSPORT_ERROR,
+  startTranscription,
+  type TranscriptionHandle
+} from '../lib/transcriptionClient'
+import {
+  canResumeAfterOutage,
+  connectionWasStable,
+  isRateLimitedDropError,
+  MAX_RECONNECT_ATTEMPTS,
+  reconnectDelayJitteredMs
+} from './liveRescue'
 import {
   getLiveMicSessionHealth,
   holdLiveMicResume,
@@ -65,9 +77,52 @@ export async function startMeetingSession(args: {
   let systemHandle: TranscriptionHandle | null = null
   let idleRestarts = 0
   let releaseMicHold = (): void => {}
+  // Reconnect state per lane. `openedAt` stays undefined until the lane first connects.
+  type Drops = {
+    attempts: number
+    openedAt?: number | null
+    timer?: ReturnType<typeof setTimeout>
+  }
+  const drops: Record<ListenSource, Drops> = { mic: { attempts: 0 }, system: { attempts: 0 } }
+  let micHandle: TranscriptionHandle | null = null
+
+  // Reopens a lane whose socket dropped, after a pause and a limited number of times.
+  // False means the caller must report the error. Audio already sent is never resent.
+  const retryDrop = (source: ListenSource, e: Error): boolean => {
+    const lane = drops[source]
+    if (lane.openedAt === undefined) return false
+    const reopening = source === 'system' && systemHandle === null
+    const socketLost = e.name === LISTEN_CLOSED_ERROR || e.name === LISTEN_TRANSPORT_ERROR
+    if (!socketLost && !reopening) return false
+    if (IDLE_CLOSE.test(e.message) || !canResumeAfterOutage(e.message, e.name)) return false
+    // One drop can arrive twice: as a transport error, then as the close.
+    if (lane.timer) return true
+    if (connectionWasStable(lane.openedAt, Date.now())) lane.attempts = 0
+    lane.openedAt = null
+    if (lane.attempts >= MAX_RECONNECT_ATTEMPTS) return false
+    lane.attempts++
+    if (source === 'system' && systemHandle) {
+      startingHandles.delete(systemHandle)
+      systemHandle.stop()
+      systemHandle = null
+    }
+    lane.timer = setTimeout(
+      () => {
+        lane.timer = undefined
+        // The mic reopens its own session. A transcribe session ends with its socket, so
+        // the system lane starts a new one; a failed start reports through onError.
+        if (source === 'mic') micHandle?.reconnect()
+        else startLane('system', 'transcribe').catch(() => {})
+      },
+      reconnectDelayJitteredMs(lane.attempts, { rateLimited: isRateLimitedDropError(e.message) })
+    )
+    return true
+  }
 
   const stopStartingHandles = (): void => {
     stopped = true
+    clearTimeout(drops.mic.timer)
+    clearTimeout(drops.system.timer)
     releaseMicHold()
     for (const handle of startingHandles) {
       try {
@@ -92,10 +147,13 @@ export async function startMeetingSession(args: {
       source,
       {
         onLine: (line) => {
+          drops[source].attempts = 0
           if (!stopped && source === 'system') systemLines.push(line)
         },
         onInterim: () => {},
-        onBackend: () => {},
+        onBackend: () => {
+          drops[source].openedAt = Date.now()
+        },
         onError: (e) => {
           console.warn(`[meeting-session] ${source} lane error:`, e.message)
           if (stopped) return
@@ -119,6 +177,7 @@ export async function startMeetingSession(args: {
             startLane('system', 'transcribe').catch(() => {})
             return
           }
+          if (retryDrop(source, e)) return
           args.onError(`${source}: ${e.message}`)
         }
       },
@@ -134,6 +193,7 @@ export async function startMeetingSession(args: {
       }
       startingHandles.add(handle)
       if (source === 'system') systemHandle = handle
+      else micHandle = handle
       return handle
     })
 
@@ -176,7 +236,8 @@ export async function startMeetingSession(args: {
   args.signal?.removeEventListener('abort', stopStartingHandles)
   const offLiveMicHealth = delegatedMic
     ? onLiveMicSessionHealth((health) => {
-        if (!stopped && health !== 'ready') {
+        // 'connecting' is that session's own limited reconnect; it ends in ready or failed.
+        if (!stopped && health !== 'ready' && health !== 'connecting') {
           args.onError('microphone: continuous transcription stopped')
         }
       })
