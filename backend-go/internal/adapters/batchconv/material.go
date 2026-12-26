@@ -66,6 +66,20 @@ func CheckResult(c session.Chunk) error {
 	return err
 }
 
+// SegmentCount is the number of segments a chunk contributed when published.
+// Publication leaves out a chunk whose result cannot be read, so it has none.
+func SegmentCount(c session.Chunk) int {
+	var meta session.Metadata
+	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
+		return 0
+	}
+	span, err := chunkSpan(c, meta, "")
+	if err != nil {
+		return 0
+	}
+	return len(value[[]rules.AssignmentRow](span.Incoming, transcriptField))
+}
+
 func chunkSpan(c session.Chunk, meta session.Metadata, conversation string) (rules.SessionSpan, error) {
 	media, err := decodeSpeech(c, meta, conversation)
 	if err != nil {
@@ -75,7 +89,8 @@ func chunkSpan(c session.Chunk, meta session.Metadata, conversation string) (rul
 		Media: media, UUIDv5URL: urlUUID, AuthoritativeLabels: true, VendorTurns: true,
 		Binding: rules.ProjectionBinding{Source: meta.Source, ClientDeviceID: meta.ClientDeviceID, Language: meta.Language},
 	})
-	return rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Scope: "final:batch:" + string(c.Key), Incoming: incoming}, err
+	return rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Scope: "final:batch:" + string(c.Key), Incoming: incoming,
+		Rescued: meta.VendorResend == session.ResendRecovered}, err
 }
 
 func decodeSpeech(c session.Chunk, meta session.Metadata, conversation string) (rules.AssignmentMedia, error) {
@@ -129,6 +144,9 @@ func (s SessionWriter) sessionSpans(row session.Session, chunks []session.Chunk)
 		}
 		span, err := chunkSpan(c, meta, row.ConversationID)
 		if err != nil {
+			if meta.PhoneRetry {
+				return nil, err
+			}
 			unreadable = err
 			continue
 		}

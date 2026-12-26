@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "projection-assignment-held",
+  "tier": "S",
+  "scrub": "synthetic-structure-only",
+  "seed_blob_sha256": [
+    "abb6792c1e275f0f355155f5a8f363f6411bc13ea359073726290a70ae4aa010",
+    "3daf6318d3439bee04af478a2e047360c1234c8674317508fffd136d8708162f"
+  ],
+  "created": "2026-12-22T00:00:00Z",
+  "prod_evidence": {},
+  "notes": "A committed result has a word that ends before it starts. The projector holds the receipt and nothing automatic moves it.",
+  "stages": {
+    "projection": {
+      "expect_stop_stage": "projection",
+      "expect_reason": "^projection:assignment_held:"
+    }
+  }
+}

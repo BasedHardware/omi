@@ -106,6 +106,56 @@ func TestDeletingNoticeQueuesOwnerWithoutSessionRows(t *testing.T) {
 	}
 }
 
+// Python sends a notice for every conversation an owner deletes. Only one with audio here may take the
+// account's erase gate, and audio held for a live recording names it only as the target.
+func TestPurgeTakesTheEraseGateOnlyForAudioItHas(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO sessions(uid,session_id,target_conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','live',1,2);
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,ready_at)
+			VALUES ('owner','held','s',1,2,'pending','infinity')`); err != nil {
+		t.Fatal(err)
+	}
+	gates, removed := 0, []string{}
+	erase := noHold(func(_ context.Context, _, key string) error { removed = append(removed, key); return nil })
+	begin := erase.Begin
+	erase.Begin = func(ctx context.Context, uid string) (bool, func(context.Context) error, error) {
+		gates++
+		return begin(ctx, uid)
+	}
+	purge := func(uid, conversation string) {
+		t.Helper()
+		if err := s.EnqueueConversation(ctx, uid, conversation); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			worked, err := s.Purge(ctx, erase)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !worked {
+				break
+			}
+		}
+		if age, err := s.OldestPendingAge(ctx); age != 0 || err != nil {
+			t.Fatalf("%s is still owed: %v %v", conversation, age, err)
+		}
+	}
+	purge("owner", "unknown")
+	purge("stranger", "unknown")
+	if gates != 0 || len(removed) != 0 {
+		t.Fatalf("nothing to erase took %d gates and removed %v", gates, removed)
+	}
+	assertPurgeRows(t, s, 1)
+	purge("owner", "live")
+	if gates != 1 || !slices.Equal(removed, []string{"held"}) {
+		t.Fatalf("held audio of a live recording: %d gates, removed %v", gates, removed)
+	}
+	assertPurgeRows(t, s, 0)
+}
+
 func assertPurgeRows(t *testing.T, s Store, want int) {
 	t.Helper()
 	var sessions, chunks int
@@ -159,10 +209,10 @@ func TestPurgeReturnsReservedSecondsTheConversationDidNotUse(t *testing.T) {
  INSERT INTO queue_tenants(uid) VALUES ('owner');
  INSERT INTO owner_usage(uid) VALUES ('owner');
  INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES
- ('owner','monthly:2026-12','2026-12','processing',7510),('owner','speech:2026-12','2026-12','none',410);
+ ('owner','monthly:2026-12','2026-12','processing',7510),('owner','speech:2026-12','2026-12','none',50);
  INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','conv',0,20000);
  INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,speech_seconds,metadata) VALUES
- ('owner','spoken','s',0,3600,'complete',360,'{"free_period":"2026-12","free_reserved":3600}'),
+ ('owner','spoken','s',0,3600,'complete',360,'{"free_period":"2026-12","free_reserved":3600,"speech_due":true,"fresh":true}'),
  ('owner','waiting','s',4000,7600,'pending',0,'{"free_period":"2026-12","free_reserved":3600}'),
  ('owner','settled','s',8000,8100,'complete',50,'{"free_period":"2026-12","free_reserved":100,"free_settled":true}'),
  ('owner','odd','s',9000,9100,'pending',0,'{"free_period":"2026-12","free_reserved":"x"}'),
@@ -178,10 +228,14 @@ func TestPurgeReturnsReservedSecondsTheConversationDidNotUse(t *testing.T) {
 		}
 	}
 	assertPurgeRows(t, s, 0)
-	var reserved, speech float64
+	var reserved, speech, fresh, metered float64
 	if err := s.pool.QueryRow(ctx, `SELECT max(seconds) FILTER (WHERE request_key='monthly:2026-12'),
- max(seconds) FILTER (WHERE request_key='speech:2026-12') FROM session_audio_reservations`).Scan(&reserved, &speech); err != nil {
+ max(seconds) FILTER (WHERE request_key='speech:2026-12'), max(seconds) FILTER (WHERE request_key='fresh:2026-12'),
+ max(seconds) FILTER (WHERE request_key='metered:2026-12') FROM session_audio_reservations`).Scan(&reserved, &speech, &fresh, &metered); err != nil {
 		t.Fatal(err)
+	}
+	if fresh != 360 || metered != 360 {
+		t.Fatalf("fresh %v, metered %v", fresh, metered)
 	}
 	if reserved != 7510-3240-3600 || speech != 410 {
 		t.Fatalf("reserved %v, speech %v; want 670 and 410", reserved, speech)
@@ -299,5 +353,92 @@ func TestLargePurgeReadsTheHoldForEverySlice(t *testing.T) {
 	}
 	if reads != 3 || slices != 2 || released != 2 || reason != string(WaitHeld) {
 		t.Fatalf("reads=%d slices=%d released=%d reason=%s", reads, slices, released, reason)
+	}
+}
+
+func TestCloseWaitsForUnfinishedSpeechThenPurgesOnlyItsRange(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO queue_tenants(uid) VALUES ('owner'),('other');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+			VALUES ('owner','s','conv',1000,1300,1,1),('owner','next','keep',5000,5100,1,1),('other','s','conv',1000,1300,1,1);
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state)
+			VALUES ('owner','done','s',1000,1200,'complete'),('owner','late','s',1200,1300,'pending')`)
+	check := func(step string, want bool) {
+		t.Helper()
+		closed, err := s.CloseConversation(ctx, "owner", "conv")
+		var marked int
+		if countErr := s.pool.QueryRow(ctx, "SELECT count(*) FROM sessions WHERE closed_at IS NOT NULL").Scan(&marked); countErr != nil {
+			t.Fatal(countErr)
+		}
+		if err != nil || closed != want || (marked == 1) != want {
+			t.Fatalf("%s: closed=%t marked=%d %v, want %t", step, closed, marked, err, want)
+		}
+	}
+	check("waiting for compute", false)
+	exec("UPDATE session_chunks SET state='reserved',lease_until=clock_timestamp()+interval '1 minute' WHERE chunk_key='late'")
+	check("being transcribed", false)
+	exec("UPDATE session_chunks SET state='complete',lease_until=NULL WHERE chunk_key='late'; UPDATE sessions SET revision=2,dirty_since=clock_timestamp() WHERE uid='owner' AND session_id='s'")
+	check("words not published", false)
+	exec("UPDATE sessions SET dirty_since=clock_timestamp()-interval '8 days' WHERE uid='owner' AND session_id='s'")
+	check("nothing could publish the words for a week", true)
+	exec("UPDATE sessions SET flushed=2,dirty_since=NULL WHERE uid='owner' AND session_id='s'")
+	check("asked again", true)
+
+	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
+		t.Fatal(err)
+	}
+	remove := func(context.Context, string, string) error { return nil }
+	for range 2 {
+		if worked, err := s.Purge(ctx, noHold(remove)); !worked || err != nil {
+			t.Fatalf("purge: %t %v", worked, err)
+		}
+	}
+	var left int
+	if err := s.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM sessions WHERE uid='owner' AND session_id='s')+(SELECT count(*) FROM session_chunks)").Scan(&left); err != nil || left != 0 {
+		t.Fatalf("a finished deletion kept %d rows: %v", left, err)
+	}
+	for _, tc := range []struct {
+		start, end float64
+		refused    bool
+	}{{1300, 1400, false}, {900, 1000, false}, {1000, 1200, true}, {1250, 1350, true}} {
+		err := s.Admit(ctx, "owner", []Capture{{Start: tc.start, End: tc.end}}, 120, func() error { return nil })
+		if errors.Is(err, queue.ErrErased) != tc.refused || (err != nil && !tc.refused) {
+			t.Errorf("audio %v-%v: %v, want refused %t", tc.start, tc.end, err, tc.refused)
+		}
+	}
+}
+
+func TestOwnerPurgeErasesPendingSpeechAndReadClock(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid) VALUES ('owner');
+ INSERT INTO owner_usage(uid) VALUES ('owner');
+ INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES
+ ('owner','monthly:2026-12','2026-12','processing',30),('owner','claimat:recordings','','none',100);
+ INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES ('owner','s',0,40);
+ INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,speech_seconds,metadata)
+ VALUES ('owner','spoken','s',0,40,'complete',30,'{"free_period":"2026-12","free_reserved":40,"speech_due":true}');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Apply(ctx, Notice{UID: "owner", Revision: time.Unix(1234, 0), Deleting: true, Refused: true}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if worked, err := s.Purge(ctx, noHold(func(context.Context, string, string) error { return nil })); !worked || err != nil {
+			t.Fatalf("purge %v %v", worked, err)
+		}
+	}
+	assertPurgeRows(t, s, 0)
+	var n int
+	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM session_audio_reservations").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("remaining receipts %d %v", n, err)
 	}
 }

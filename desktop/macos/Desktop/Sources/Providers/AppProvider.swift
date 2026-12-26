@@ -514,7 +514,9 @@ class AppProvider: ObservableObject {
       log("Toggled app \(app.id) to enabled=\(!app.enabled)")
     } catch {
       logError("Failed to toggle app", error: error)
-      errorMessage = "Failed to \(app.enabled ? "disable" : "enable") app"
+      OmiToastCenter.shared.notice(
+        "Couldn't \(app.enabled ? "turn off" : "install") \(app.name). Try again.",
+        systemImage: "exclamationmark.triangle")
     }
   }
 

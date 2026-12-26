@@ -48,14 +48,16 @@ an approved installed/restoration state. Never wire-flash stock MCUboot.
    ```
 
    The run must belong to this repository and workflow, have completed
-   successfully as a manual build-only run, and have the exact SHA of the main
-   ref being published. Artifacts bind the run attempt, version, network opt-in
+   successfully as a manual build-only run, and come from a commit on main whose
+   `omi/firmware` tree and `firmware_release.yml` are identical at the main SHA
+   being published. Artifacts bind the run attempt, version, network opt-in
    and asset checksums. Missing/expired/old-format artifacts fail closed. A
    rerun cannot replace a tested attempt: promotion queries the exact attempt
    and downloads only its run-and-attempt-scoped artifact name. It never falls
    back to the old run-wide artifact name. Older artifacts need a new QA build
    and bench receipt. A mismatched bench signed-image hash fails closed.
-   Advancing main requires a new QA build at that SHA. No rebuild, signing,
+   Any later change to either one on main, docs included, requires a new QA build and
+   bench receipt; unrelated merges do not. The tag points at the tested SHA. No rebuild, signing,
    repackaging or renaming occurs on publish. Only the tested zip, qualified merged app-core HEX and separate CPUNET
    HEX are attached. The git refs API atomically creates the tag at the
    tested SHA and refuses existing tags. A release is created as a draft and its
@@ -187,11 +189,17 @@ promoting that QA run. Do not re-serve a lower-version zip. In particular older
 retained artifacts used a `0.0.0+0` signed header; their BLE version alone is not
 a sufficient rollback receipt. A revert candidate needs a reviewed source
 commit carrying the last good changes and the higher version; QA and publish
-must still share the exact main SHA. Set `emergency_revert=true` explicitly in
+must still share the same firmware tree and release workflow on main. Set `emergency_revert=true` explicitly in
 both dispatches and retain the 1%/David expansion plan or explicitly record the
 reason for overriding it. After a 3.0.9x revert, future releases also need a
 higher signed version (for example 3.1.0). These ten numbers are finite; never
 claim they provide automatic recovery or recover a device that cannot do OTA.
+
+**Sync the pendant before going back to firmware without `date_records_for_read`
+(#29322, `sd_card.c`).** Older firmware sends unsynced recordings from before a
+phone set the clock with the uptime flag. On an account that has never paired
+that pendant, new or not, the app can delete those unread. A fleet revert cannot
+rely on a sync first, so keep that function in the revert candidate.
 
 ## Packaging evidence and local verification
 

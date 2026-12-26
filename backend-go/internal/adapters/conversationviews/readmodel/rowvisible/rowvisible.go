@@ -80,7 +80,7 @@ func ScoutHidden(fields map[string]any, includeRecordings, hideHome bool) bool {
 // includeDiscarded nil is an omitted query parameter.
 func DetailVisible(r readmodel.Row, includeDiscarded *bool, now time.Time) (bool, error) {
 	explicit := includeDiscarded != nil && *includeDiscarded
-	if (bridgeHidden(r, pyTimestamp(now)) || completedRuleDiscard(r)) && !explicit {
+	if (bridgeHidden(r, pyTimestamp(now)) || (completedRuleDiscard(r) && !uploadedTranscript(r))) && !explicit {
 		return false, nil
 	}
 	return Visible(r, readmodel.Visibility{
@@ -91,6 +91,12 @@ func DetailVisible(r readmodel.Row, includeDiscarded *bool, now time.Time) (bool
 }
 
 // --- bridge_pending ---
+
+// uploadedTranscript is _uploaded_transcript: a 404 on such a row makes the phone upload it again.
+func uploadedTranscript(row map[string]any) bool {
+	external, ok := row["external_data"].(map[string]any)
+	return ok && truthy(external["from_segments_client_session_id"])
+}
 
 func bridgeHidden(row map[string]any, now float64) bool {
 	state, ok := row["sync_bridge_pending"].(map[string]any)

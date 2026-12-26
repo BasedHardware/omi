@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-muse-connected.png",
+      "platform": "mobile-ios",
+      "description": "Connected Muse sheet with Setup Instructions and Disconnect, no setup steps",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-instinct-connected-no-lead.png",
+      "platform": "mobile-ios",
+      "description": "Connected Instinct sheet on TestFlight with no Lead Agent toggle",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-muse-connected-light.png",
+      "platform": "mobile-ios",
+      "description": "Connected Muse sheet in light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-manual-voice-key-ready.png",
+      "platform": "mobile-ios",
+      "description": "Connect an Agent on TestFlight: a key made elsewhere, Grok bot hosted, shows Voice ready · Webhook under Other Agents",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

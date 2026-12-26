@@ -26,7 +26,7 @@ from typing import Any, AsyncIterator, Iterator, Sequence
 from evals.memory_accuracy.adapter import Invoker, production_people, transcript_segments
 from evals.memory_accuracy.contracts import Conversation, Day
 from utils.conversations import transcript_for_llm
-from utils.llm import conversation_processing, notes_packet
+from utils.llm import conversation_processing
 from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
 
 UID = 'memory-accuracy-eval'
@@ -69,7 +69,6 @@ _SEAMS: tuple[tuple[Any, str, Any], ...] = (
     (transcript_for_llm, 'get_user_name', _owner_name),
     (conversation_processing, 'isolated_notes_model', _passthrough),
     (conversation_processing, 'datetime', _ConversationClock),
-    (notes_packet, 'datetime', _ConversationClock),  # the v2 notes packet's current_local_iso
     (conversation_processing, 'get_llm', None),
 )
 _saved: list[tuple[Any, str, Any]] = []

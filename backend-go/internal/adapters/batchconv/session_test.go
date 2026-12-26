@@ -153,6 +153,11 @@ func TestUnreadableResultDoesNotHideTheRest(t *testing.T) {
 	if err != nil || len(spans) != 1 || spans[0].Scope != "final:batch:kept" || ops["flush/skipped_result"] != 1 {
 		t.Fatalf("one unreadable result: %+v %v %v", spans, ops, err)
 	}
+	bad.Metadata = []byte(`{"phone_retry":true}`)
+	if _, err = writer.sessionSpans(row, []session.Chunk{bad, sessionResult(row, 101, "kept")}); err == nil {
+		t.Fatal("unreadable phone retry would have been acknowledged with its sibling")
+	}
+	bad.Metadata = nil
 	// Publishing nothing would mark the words published, so the session waits.
 	if _, err = writer.sessionSpans(row, []session.Chunk{bad}); err == nil {
 		t.Fatal("a session with no readable result was published")

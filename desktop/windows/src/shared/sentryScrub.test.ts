@@ -18,17 +18,16 @@ describe('scrubEmails', () => {
 })
 
 describe('scrubEventPii', () => {
-  it('scrubs the message and exception values', () => {
+  it('omits exception values and duplicate text while retaining the type', () => {
     const event = {
       message: 'login failed for user@example.com',
       exception: {
-        values: [{ value: 'token for admin@corp.io rejected' }, { value: 'no pii here' }]
+        values: [{ type: 'Error', value: 'private phrase' }, { value: 'private reply' }]
       }
     }
     const out = scrubEventPii(event)
-    expect(out.message).toBe('login failed for [email]')
-    expect(out.exception.values[0].value).toBe('token for [email] rejected')
-    expect(out.exception.values[1].value).toBe('no pii here')
+    expect(out.message).toBeUndefined()
+    expect(out.exception.values).toEqual([{ type: 'Error' }, {}])
   })
 
   it('handles an event with no message or exception', () => {

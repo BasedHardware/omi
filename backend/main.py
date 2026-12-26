@@ -11,7 +11,7 @@ from utils.firebase_admin_runtime import (
     install_google_adc_guard,
 )
 from config.backend_sync_callers import validate_pushd_callers
-from config.backend_sync_workers import staging_telemetry_enabled, worker_budget, worker_directory
+from config.backend_sync_workers import staging_telemetry_enabled
 from config.chat_first_e2e_fixture import is_chat_first_e2e_harness_runtime
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
 from config.request_timeouts import sync_jobs_path_timeouts
@@ -31,7 +31,6 @@ configure_logging(os.getenv('K_SERVICE') or 'backend', default_format='text', ac
 logger = logging.getLogger(__name__)
 
 import firebase_admin
-from anyio.to_thread import current_default_thread_limiter
 from fastapi import FastAPI, Request
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
@@ -46,16 +45,21 @@ install_firebase_auth_mutation_guard()
 
 from utils.observability.sync_upload import SyncUploadMetricsMiddleware
 from utils.observability.external_lists import ExternalListMetricsMiddleware
+from utils.observability.held_replay import HeldReplayMetricsMiddleware
 from utils.observability import listen_rollout
+from utils.ws_drain import LISTEN_DRAIN, ListenDrainMiddleware
 
 # app_roles imports every router (the route table) in the original order.
 from app_roles import AppRole, mount_routers, role_from_env
 from database.batch_account_authority import ErasedAccountMutationRefused
+from database.account_deletion_policy import account_deletion_refusal
+from database.conversation_effect_fence import AccountUnavailable
 from routers import messaging  # also used directly for the adapter runtime below
 from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
 
 from utils import auto_monthly_runner, mcp_daily_rollup
+from utils.conversations import search_index_retry, typesense_index
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
@@ -65,7 +69,6 @@ from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_ser
 from utils.observability.sync_phases import shutdown_sync_metrics
 from utils.sync.cap_hold_lifecycle import flush_active
 from utils.executors import (
-    MonitoredThreadPoolExecutor,
     drain_background_tasks,
     log_executor_health,
     run_blocking,
@@ -92,8 +95,11 @@ from services.conversation_finalization import reconcile_stale_processing_conver
 from database.durable_queue_age import publish_all_queue_oldest_ready_ages
 from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
 from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
+from services.users import account_analytics_erasure
+from services.users.account_analytics_erasure import reconcile_account_analytics_erases
 from services.users.account_deletion import reconcile_pending_deletion_wipes
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
+from utils.other.storage import reconcile_audio_purges
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.local_storage import local_storage_root_from_env
 
@@ -128,6 +134,11 @@ register_account_gate_handlers(app)
 @app.exception_handler(ErasedAccountMutationRefused)
 async def erased_account_mutation_refused(_request: Request, _error: ErasedAccountMutationRefused) -> JSONResponse:
     return JSONResponse(status_code=410, content={'detail': 'Account has been erased.'})
+
+
+@app.exception_handler(AccountUnavailable)
+async def account_unavailable(_request: Request, error: AccountUnavailable) -> JSONResponse:
+    return JSONResponse(status_code=403, content={'detail': account_deletion_refusal(error.status)})
 
 
 _local_storage_root = local_storage_root_from_env()
@@ -182,6 +193,7 @@ methods_timeout = {
 
 # Keep the in-request Cloud Tasks pipeline cap below its 1800s lock TTL so no lock expires under live work.
 paths_timeout = {
+    "/v1/mcp/voice-inbox/wait": 60,  # Same 50s wake as /v1/mcp/chat/wait.
     "/v1/mcp/chat/wait": 60,  # Allow a 50s authenticated wake plus connection and authorization checks.
     "/v2/cap-hold-recovery/sweep": 1710,  # Await bounded redrive under Scheduler's 1740s deadline.
     "/v2/batch-pipeline/recover-quarantine": 1500,  # Await paid STT and durable settlement within the task request.
@@ -218,6 +230,7 @@ from database.firestore_tier_context import FirestoreTierMiddleware
 app.add_middleware(FirestoreTierMiddleware)
 app.add_middleware(SyncUploadMetricsMiddleware)
 app.add_middleware(ExternalListMetricsMiddleware)
+app.add_middleware(ListenDrainMiddleware)
 if listen_rollout.ENABLED:
     app.add_middleware(listen_rollout.ListenRolloutMiddleware)
 
@@ -229,6 +242,7 @@ if listen_rollout.ENABLED:
 from utils.other.response_gzip import GatedGZipMiddleware
 
 app.add_middleware(GatedGZipMiddleware)
+app.add_middleware(HeldReplayMetricsMiddleware)  # Count encoded body bytes outside gzip.
 
 app.add_middleware(DesktopProxyDeadlineMiddleware)
 
@@ -255,8 +269,9 @@ install_loop_lease_sigterm_handler()
 # Live STT: deaths after SIGTERM are our rolling restart, not provider evidence.
 from utils.stt.pod_drain import install_drain_signal_marker
 from utils.listen_finalization_local import drain_local_byok_finalizations
+from utils.other.live_audio_hold import drain_held_audio, drain_writer_settlements
 
-install_drain_signal_marker()
+install_drain_signal_marker(LISTEN_DRAIN)
 
 
 @app.on_event("startup")  # type: ignore[reportDeprecated]  # FastAPI on_event still functional; lifespan migration would change app wiring
@@ -266,18 +281,6 @@ async def startup_event():
     from database.pinecone_mutation_lifecycle import install_shutdown_drain
 
     validate_pushd_callers()
-    directory = worker_directory()
-    if directory:
-        if os.environ.get('BATCH_PIPELINE_SERVING_ENABLED', '').strip().lower() == 'true':
-            raise RuntimeError('The backend-sync two-worker profile requires the batch serving loops off')
-        # Starlette's sync work and asyncio.to_thread use independent pools.
-        limiter = current_default_thread_limiter()
-        limiter.total_tokens = worker_budget(int(limiter.total_tokens))
-        asyncio.get_running_loop().set_default_executor(
-            MonitoredThreadPoolExecutor(
-                name='event_loop_default', max_workers=min(32, (os.cpu_count() or 1) + 4), thread_name_prefix='asyncio'
-            )
-        )
     start_mutations()
     app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
     app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
@@ -288,13 +291,7 @@ async def startup_event():
 
         fast_finish.register_metrics()
     install_month_shadow()
-    if directory:
-        # Keep the optional worker runtime out of the default app's import closure.
-        from utils.sync.worker_metrics import start_worker_metrics
-
-        app.state.sync_worker_metrics = await start_worker_metrics(directory)
-    else:
-        start_metrics_sidecar_server()
+    start_metrics_sidecar_server()
     if listen_rollout.ENABLED:
         start_background_task(listen_rollout.refresh_forever(), name='listen_rollout_accounting')
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')
@@ -304,29 +301,18 @@ async def startup_event():
     start_background_task(refresh_held_content_cohort_forever(), name='held_content_cohort_refresh')
     batch_pressure.start_from_env()
     app.state.batch_pipeline_serving = start_serving_from_env()
-    if not directory:
-        start_soniox_usage_if_configured(start_background_task)
+    start_soniox_usage_if_configured(start_background_task)
     validate_account_deletion_dispatch_configuration()
     validate_pushd_app_integrations_config()
     validate_streaming_stt_env()
     start_background_task(log_executor_health(), name='executor_health')
-    if directory:
-        from utils.sync.worker_maintenance import run_instance_maintenance
-
-        def start_leader_duties() -> None:
-            start_soniox_usage_if_configured(start_background_task)
-            _start_maintenance()
-
-        start_background_task(run_instance_maintenance(directory, start_leader_duties), name='instance_maintenance')
-    else:
-        _start_maintenance()
+    _start_maintenance()
     start_background_task(proactive_message_dispatcher(), name='proactive_message_dispatcher')
 
 
 def _start_maintenance() -> None:
     if staging_telemetry_enabled():
-        # Trial telemetry (SCA-6161): one bounded staging-tree walk per instance, in the leader
-        # process only, so a two-worker instance and a replaced worker never double count.
+        # Trial telemetry (SCA-6161): one bounded staging-tree walk per instance.
         from utils.sync.staging_bytes import start_staging_sampler
 
         start_staging_sampler()
@@ -373,10 +359,16 @@ def _start_maintenance() -> None:
     # Only hosts that can reach workerd compete for this lease; elsewhere a won tick would do nothing.
     if go_paid_release.session_log_configured():
         start_background_task(_periodic_go_paid_release_reconcile(), name='periodic_go_paid_release_reconcile')
+    # Only the host that holds the PostHog erase key competes for this lease.
+    if account_analytics_erasure.analytics_erase_configured():
+        start_background_task(_periodic_account_analytics_erase(), name='periodic_account_analytics_erase')
     if is_conversation_batch_purge_dispatch_configured():
         start_background_task(
             _periodic_batch_privacy_dead_letter_stock(), name='periodic_batch_privacy_dead_letter_stock'
         )
+    # Only hosts that can reach the search index compete for the retry slot.
+    if typesense_index.typesense_configured():
+        start_background_task(search_index_retry.drain_forever(), name='conversation_search_index_retry')
     start_background_task(_periodic_durable_queue_age_publish(), name='periodic_durable_queue_age_publish')
 
 
@@ -431,6 +423,10 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
 def _reconcile_batch_erasure():
     from database.go_conversation_purge import reconcile
 
+    try:
+        reconcile_audio_purges()
+    except Exception as error:
+        logger.error("Audio gate recovery failed (%s)", type(error).__name__)
     result = reconcile_conversation_batch_purges()
     if is_conversation_batch_purge_dispatch_configured():
         reconcile_batch_privacy_late_sweeps()
@@ -459,6 +455,26 @@ async def _periodic_go_paid_release_reconcile(interval_seconds: int = go_paid_re
                 logger.info(f"Periodic Go paid release reconciliation: {result}")
         except Exception as e:
             logger.error(f"Periodic Go paid release reconciliation failed: {e}")
+
+
+async def _periodic_account_analytics_erase(
+    interval_seconds: int = account_analytics_erasure.RECONCILE_INTERVAL_SECONDS,
+):
+    """Erase finished account deletions from PostHog under their own lease; the wipe never waits for it."""
+    from utils.other.fsr_leader_lease import poll_delay
+
+    while True:
+        await asyncio.sleep(poll_delay(interval_seconds))
+        try:
+            await run_blocking(
+                db_executor,
+                _run_fsr_loop,
+                'reconcile_account_analytics_erases',
+                reconcile_account_analytics_erases,
+                interval_seconds,
+            )
+        except Exception as e:
+            logger.error(f"Periodic account analytics erase failed: {e}")
 
 
 def _drain_conversation_batch_purges():
@@ -680,6 +696,8 @@ async def shutdown_event():
     # Run before other bounded drains consume the platform shutdown grace.
     # Do not queue behind the same DB workers whose provider calls are draining.
     await drain_on_shutdown(drain_mutations)
+    # Before anything that closes the executors, Firestore or storage clients its last attempts need.
+    await drain_held_audio()
     await drain_local_byok_finalizations()
     if restore_signal := getattr(app.state, 'pinecone_restore_signal', None):
         restore_signal()
@@ -715,11 +733,8 @@ async def shutdown_event():
         withdraw_queue_oldest_ready_ages()
     await shutdown_managed_spend_ledger()
     await shutdown_sync_metrics()
+    await drain_writer_settlements()
     await close_all_clients()
-
-    if worker_metrics := getattr(app.state, 'sync_worker_metrics', None):
-        worker_metrics.close()
-        await worker_metrics.wait_closed()
     stop_metrics_sidecar_server()
 
 

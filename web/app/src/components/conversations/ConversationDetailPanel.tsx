@@ -17,6 +17,7 @@ import {
   ChevronUp,
   RefreshCw,
 } from 'lucide-react';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import { formatTime, formatDuration } from '@/lib/utils';
 import ReactMarkdown from 'react-markdown';
@@ -32,6 +33,7 @@ import { ConversationActionsMenu } from './ConversationActionsMenu';
 import { EditableTitle } from './EditableTitle';
 import { SpeakerTagSheet } from './SpeakerTagSheet';
 import { ManagePeopleModal } from './ManagePeopleModal';
+import { OriginalAudio } from './OriginalAudio';
 import { AudioPlayer, AudioPlayerRef } from './AudioPlayer';
 import { ConversationScreenFrameBanner } from './ConversationScreenFrameBanner';
 import { ConversationScreenFrameCarousel } from './ConversationScreenFrameCarousel';
@@ -51,6 +53,7 @@ import {
   updateSegmentText,
   reprocessConversation,
 } from '@/lib/api';
+import { cacheSession } from '@/lib/cache';
 import type { PlaybackFile } from '@/lib/conversationPlayback';
 import { PostHogManager } from '@/lib/analytics/posthog';
 import type {
@@ -61,8 +64,10 @@ import type {
   NoteInsight,
   StructuredActionItem,
 } from '@/types/conversation';
+import { mergeChanges, type ConversationChanges } from '@/lib/conversationChanges';
 import { isFirstPartyNoteSelection, meetingTypeLabel } from '@/lib/meetingNotes';
 import { conversationDisplayTitle } from '@/lib/conversationTitle';
+import { transcriptNotice } from '@/lib/conversationHome';
 import {
   selectConversationSummary,
   type SummarySection,
@@ -84,7 +89,11 @@ interface ConversationDetailPanelProps {
   loading: boolean;
   userName?: string;
   onBack?: () => void;
-  onConversationUpdate?: (conversation: Conversation) => void;
+  /** `changes` names what was edited. Without it the whole answer of a reprocess is new. */
+  onConversationUpdate?: (
+    conversation: Conversation,
+    changes?: ConversationChanges,
+  ) => void;
   onDelete?: () => void;
 }
 
@@ -551,7 +560,10 @@ export function ConversationDetailPanel({
 
   // Audio state
   const audioPlayerRef = useRef<AudioPlayerRef>(null);
+  const [originals, setOriginals] = useState<{ sourceKey: string; ids: string[] }>();
   const [audioAvailable, setAudioAvailable] = useState(false);
+  const [audioFailed, setAudioFailed] = useState(false);
+  const [audioAttempt, setAudioAttempt] = useState(0);
   const [playback, setPlayback] = useState<{ id: string; files: PlaybackFile[] }>();
 
   const [currentPlaybackTime, setCurrentPlaybackTime] = useState<number | undefined>(
@@ -577,13 +589,21 @@ export function ConversationDetailPanel({
   const fetchedAudioFiles = playback?.id === sourceKey ? playback.files : [];
 
   useEffect(() => {
+    setOriginals(undefined);
     setPlayback(undefined);
     setAudioAvailable(false);
+    setAudioFailed(false);
     setCurrentPlaybackTime(undefined);
     if (!sourceKey) return;
     const id = sourceKey;
     const abortController = new AbortController();
     const signal = abortController.signal;
+
+    const loadUrls = () =>
+      getConversationAudioUrls(conversationId, signal, (ids) => {
+        if (!signal.aborted)
+          setOriginals(ids.length ? { sourceKey: id, ids } : undefined);
+      });
 
     async function checkAudioAvailability() {
       // If audio_files array has data, audio is available
@@ -591,7 +611,7 @@ export function ConversationDetailPanel({
         setAudioAvailable(true);
 
         // Try to get URLs immediately (might already be cached)
-        const cachedUrls = await getConversationAudioUrls(conversationId, signal);
+        const cachedUrls = await loadUrls();
         if (signal.aborted) return;
 
         // Check if we got valid signed URLs
@@ -605,7 +625,7 @@ export function ConversationDetailPanel({
         if (signal.aborted) return;
 
         // Fetch signed URLs after precaching
-        const audioUrls = await getConversationAudioUrls(conversationId, signal);
+        const audioUrls = await loadUrls();
         if (signal.aborted) return;
 
         if (audioUrls?.length) {
@@ -623,7 +643,7 @@ export function ConversationDetailPanel({
           await new Promise((resolve) => setTimeout(resolve, 500));
         }
 
-        const audioUrls = await getConversationAudioUrls(conversationId, signal);
+        const audioUrls = await loadUrls();
         if (signal.aborted) return;
 
         if (audioUrls && audioUrls.length > 0) {
@@ -635,9 +655,14 @@ export function ConversationDetailPanel({
       setAudioAvailable(false);
     }
 
-    checkAudioAvailability();
+    checkAudioAvailability().catch((err) => {
+      if (signal.aborted) return;
+      console.error('Error fetching audio URLs:', err);
+      setAudioAvailable(false);
+      setAudioFailed(true);
+    });
     return () => abortController.abort();
-  }, [conversationId, sourceKey, hasAudioFiles]);
+  }, [conversationId, sourceKey, hasAudioFiles, audioAttempt]);
 
   const handleAudioTimeUpdate = useCallback((time: number | undefined) => {
     setCurrentPlaybackTime(time);
@@ -669,10 +694,8 @@ export function ConversationDetailPanel({
         return seg;
       });
 
-      onConversationUpdate({
-        ...conversation,
-        transcript_segments: updatedSegments,
-      });
+      const changes = { transcript_segments: updatedSegments };
+      onConversationUpdate({ ...conversation, ...changes }, changes);
     },
     [conversation, onConversationUpdate],
   );
@@ -683,12 +706,12 @@ export function ConversationDetailPanel({
     (segmentId: string, text: string) => {
       const latest = conversationRef.current;
       if (!latest || !onConversationUpdate) return;
-      onConversationUpdate({
-        ...latest,
+      const changes = {
         transcript_segments: (latest.transcript_segments ?? []).map((seg) =>
           seg.id === segmentId ? { ...seg, text } : seg,
         ),
-      });
+      };
+      onConversationUpdate({ ...latest, ...changes }, changes);
     },
     [onConversationUpdate],
   );
@@ -700,10 +723,11 @@ export function ConversationDetailPanel({
     if (processingRef.current) return;
     processingRef.current = true;
     const convId = convIdRef.current;
+    const isCurrentSession = cacheSession();
     try {
       while (saveQueueRef.current.length > 0) {
-        // Abandon the batch if the user navigated to another conversation.
-        if (convIdRef.current !== convId) {
+        // Abandon the batch if the user navigated to another conversation or signed out.
+        if (convIdRef.current !== convId || !isCurrentSession()) {
           saveQueueRef.current = [];
           break;
         }
@@ -803,13 +827,8 @@ export function ConversationDetailPanel({
   const handleTitleChange = useCallback(
     (newTitle: string) => {
       if (conversation && onConversationUpdate) {
-        onConversationUpdate({
-          ...conversation,
-          structured: {
-            ...conversation.structured,
-            title: newTitle,
-          },
-        });
+        const changes = { structured: { title: newTitle } };
+        onConversationUpdate(mergeChanges(conversation, changes), changes);
       }
     },
     [conversation, onConversationUpdate],
@@ -868,6 +887,8 @@ export function ConversationDetailPanel({
 
   // Filter to only enabled tabs
   const enabledTabs = tabs.filter((tab) => !tab.disabled);
+  const notice = transcriptNotice(conversation);
+  const emptyNotice = enabledTabs.length === 0 ? notice?.body : undefined;
 
   // Ensure active tab is valid
   if (!enabledTabs.find((t) => t.id === activeTab)) {
@@ -902,7 +923,11 @@ export function ConversationDetailPanel({
             {/* Editable Title */}
             <EditableTitle
               conversationId={conversationId}
-              title={structured.title || 'Untitled Conversation'}
+              title={
+                notice
+                  ? conversationDisplayTitle(conversation)
+                  : structured.title || 'Untitled Conversation'
+              }
               displayTitle={conversationDisplayTitle(conversation)}
               onTitleChange={handleTitleChange}
               className="mb-2 line-clamp-2 font-display text-xl font-semibold text-text-primary"
@@ -1006,7 +1031,24 @@ export function ConversationDetailPanel({
       )}
 
       {/* Tab content */}
-      <div className="flex-1 overflow-y-auto p-4 lg:p-6">
+      <div
+        className={cn(
+          'flex-1 overflow-y-auto p-4 lg:p-6',
+          emptyNotice && 'flex flex-col',
+        )}
+      >
+        {originals?.sourceKey === sourceKey && (
+          <OriginalAudio
+            key={conversationId}
+            conversationId={conversationId}
+            ids={originals.ids}
+          />
+        )}
+        {emptyNotice && (
+          <p className="flex flex-1 items-center justify-center text-center text-sm text-text-tertiary">
+            {emptyNotice}
+          </p>
+        )}
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
@@ -1066,6 +1108,12 @@ export function ConversationDetailPanel({
                     audioFiles={fetchedAudioFiles}
                     onTimeUpdate={handleAudioTimeUpdate}
                     className="sticky top-0 z-10"
+                  />
+                )}
+                {audioFailed && (
+                  <LoadError
+                    what="the recording"
+                    onRetry={() => setAudioAttempt((n) => n + 1)}
                   />
                 )}
                 {/* Loading state while fetching signed URLs */}

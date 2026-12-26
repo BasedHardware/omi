@@ -342,6 +342,7 @@ def test_seal_refusal_vocabulary_is_closed():
         'upload_failed',
         'not_batch_owner',
         'deleted',
+        'repair_hold',
     }
 
 

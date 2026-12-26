@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_ci_budget import inventory, refresh, totals, validate
+from check_ci_budget import PR_SLIM_RUNNER, SLIM_RUNNER, inventory, refresh, totals, trigger_widened, validate
 
 WORKFLOW = """name: Fixture
 on:
@@ -56,6 +56,17 @@ class BudgetTests(unittest.TestCase):
         self.assertIn("stale triggers", " ".join(validate(self.root, self.base)))
         refresh(self.root)
         self.assertIn("rationale change", " ".join(validate(self.root, self.base)))
+
+    def test_removing_only_optional_call_inputs_does_not_widen_triggers(self):
+        optional = {"type": "boolean", "default": "false"}
+        required = {"type": "string", "required": "true"}
+        before = {"workflow_call": {"inputs": {"flag": optional, "ref": required}}}
+        after = {"workflow_call": {"inputs": {"ref": required}}}
+        self.assertFalse(trigger_widened(before, after))
+        self.assertTrue(trigger_widened(after, before))
+        self.assertTrue(trigger_widened(before, {"workflow_call": {"inputs": {"flag": optional}}}))
+        self.assertTrue(trigger_widened(before, {"workflow_call": {"inputs": {"ref": optional}}}))
+        self.assertTrue(trigger_widened(before, {**after, "push": {}}))
 
     def test_dispatch_help_refresh_keeps_reviewed_job_budget(self):
         workflow = WORKFLOW.replace(
@@ -331,14 +342,16 @@ jobs:
         self.assertEqual(job["runner_counts"], {"linux": 8})
 
     def test_move_to_slim_runner_needs_rationale_but_no_budget_change(self):
-        slim = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
-        self.path.write_text(WORKFLOW.replace("ubuntu-latest", slim))
-        refresh(self.root)
-        self.assertEqual(validate(self.root, self.base), ["fixture.yml/test: structural or budget change needs rationale change"])
-        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
-        data["jobs"]["fixture.yml/test"]["rationale"] = "Moved to ubuntu-slim."
-        self.save(data)
-        self.assertEqual(validate(self.root, self.base), [])
+        for slim in (SLIM_RUNNER, PR_SLIM_RUNNER):
+            with self.subTest(slim=slim):
+                self.path.write_text(WORKFLOW.replace("ubuntu-latest", slim))
+                self.save(copy.deepcopy(self.base))
+                refresh(self.root)
+                self.assertEqual(validate(self.root, self.base), ["fixture.yml/test: structural or budget change needs rationale change"])
+                data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+                data["jobs"]["fixture.yml/test"]["rationale"] = "Moved to ubuntu-slim."
+                self.save(data)
+                self.assertEqual(validate(self.root, self.base), [])
 
     def test_runner_upgrade_needs_budget_and_rationale(self):
         self.path.write_text(WORKFLOW.replace("ubuntu-latest", "macos-latest"))
@@ -475,6 +488,44 @@ jobs:
         # Keep the exception narrow: an unrelated always-on broadening still
         # needs an explicit run or budget forecast.
         self.path.write_text(fail_fast_workflow.replace(fail_fast_if, "${{ always() }}"))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = "Unconditionally active gate"
+        self.save(data)
+        self.assertIn(
+            "expanded job needs explicit budget or expected-runs change",
+            " ".join(validate(self.root, self.base)),
+        )
+
+    def test_emulator_proofs_gate_cancellation_guard_preserves_existing_run_forecast(self):
+        old_if = "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"
+        cancel_guard_if = "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+        self.path = self.path.rename(self.path.with_name("backend-emulator-proofs.yml"))
+        job = "  test:\n    runs-on: ubuntu-latest\n"
+        old_workflow = MERGE_GROUP_WORKFLOW.replace(
+            job, f"  emulator-proofs-gate:\n    if: {old_if}\n    runs-on: ubuntu-latest\n"
+        )
+        self.path.write_text(old_workflow)
+        refresh(self.root)
+        base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        key = "backend-emulator-proofs.yml/emulator-proofs-gate"
+        base["jobs"][key]["rationale"] = "Required gate runs once for each existing workflow event"
+        self.save(base)
+        self.base = copy.deepcopy(base)
+
+        guarded_workflow = old_workflow.replace(f"if: {old_if}", f"if: {cancel_guard_if}")
+        self.path.write_text(guarded_workflow)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = (
+            "Superseded pull-request runs leave the gate skipped without adding workflow runs"
+        )
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+        # Keep the exception narrow: an unrelated always-on broadening still
+        # needs an explicit run or budget forecast.
+        self.path.write_text(guarded_workflow.replace(cancel_guard_if, "${{ always() }}"))
         refresh(self.root)
         data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
         data["jobs"][key]["rationale"] = "Unconditionally active gate"

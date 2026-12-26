@@ -202,7 +202,14 @@ def _observe_rollover(route: str, answer: Any, status: str, branch: str) -> str 
     if status == '409' and branch == 'session_mismatch':
         if not isinstance(outcome, str) or outcome not in _ROLLOVER_REFUSALS:
             outcome = UNKNOWN
-    elif status != '202' or outcome != 'replayed' or json.loads(answer.body).get('status') != 'completed':
+    elif (
+        status != '202'
+        or (
+            outcome != 'replayed'
+            and not (outcome == 'stored' and s1 and (not unsigned or route == '/v2/sync-local-files'))
+        )
+        or json.loads(answer.body).get('status') != 'completed'
+    ):
         return None
     if unsigned:
         outcome = f'unsigned_{outcome}'
@@ -270,11 +277,12 @@ _LOG_BRANCHES = (REASONS - BODY_CODES) | frozenset("""
     account_deleted account_missing data_protection_changed privacy_generation_changed conversation_redirect_cycle
     conversation_fence_budget conversation_deleted recording_privacy_changed conversation_redirect_missing
     result_lease_lost owner_cancelled privacy_epoch_frozen privacy_epoch_unavailable recording_policy_changed
-    shadow_artifact_owner shadow_artifact_state
+    shadow_artifact_owner shadow_artifact_state pending_open pending_closed go_v3_closed
     intake_error go_router_ineligible go_status_missing repaired_clock_batch_declined go_intake_ineligible go_byok
     go_missing_target backfill_capacity go_pin_changed python_intake_refused go_epoch_draining go_receipt_page
     go_handback_unavailable go_pin_unavailable go_record_target go_unsupported_target go_session_closed
-    go_cohort_closed go_content_missing go_submit_not_sent go_record_snapshot go_intake_paused
+    go_cohort_closed go_content_missing go_submit_not_sent go_record_snapshot go_intake_paused python_prior_content
+    go_receipt_unfinished
     """.split())
 
 
@@ -291,6 +299,31 @@ _S1_PROOF_REASONS = frozenset(
         'packet_mismatch',
         'timing_gap',
         'ambiguous_session',
+    }
+)
+
+
+ROLLOVER_PROBE = Counter(
+    'omi_record_wal_handoff_rollover_probe_total',
+    'Sampled session refusals by read-only exact proof outcome',
+    ['outcome'],
+)
+_PROBE_RESULTS = frozenset(
+    {
+        'exact_packets',
+        'exact_pcm',
+        'audio_bytes_differ',
+        'wal_audio_outside_record',
+        'record_unit_exhausted',
+        'wal_audio_past_record',
+        'unproven',
+        'excluded',
+        'unsupported',
+        'authority_refused',
+        'over_limit',
+        'busy',
+        'timeout',
+        'unknown',
     }
 )
 
@@ -316,6 +349,11 @@ def _record_refusal(
         'reason': bounded_reason(reason),
         'branch': branch if branch in _LOG_BRANCHES else UNKNOWN,
     }
+    if status == 409 and branch == 'session_mismatch':
+        probe = getattr(answer, 'rollover_probe', None)
+        if type(probe) is str and probe in _PROBE_RESULTS:
+            event['rollover_probe'] = probe
+            ROLLOVER_PROBE.labels(probe).inc()
     if rollover == 's1_not_attested':
         proof = getattr(answer, 's1_proof', None)
         if type(proof) is str and proof in _S1_PROOF_REASONS:

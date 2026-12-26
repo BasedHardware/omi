@@ -476,6 +476,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     instant_actors = normalized_actors(os.environ.get("MOBILE_INSTANT_BUILD_ACTORS"))
     direct_android = os.environ.get("ANDROID_INTERNAL_BUILD_DIRECT_GHA") == "true"
     github_token = os.environ.get("GITHUB_TOKEN", "")
+    android_paused = os.environ.get("ANDROID_INTERNAL_BUILD_PAUSED") == "true"
+    workflows = [w for w in MOBILE_WORKFLOWS if not (android_paused and w == ANDROID_WORKFLOW)]
+    if android_paused:
+        print("android-internal-auto paused by ANDROID_INTERNAL_BUILD_PAUSED")
 
     # Per workflow: iOS and Android drift apart whenever one is built on its own, and a shared
     # baseline would let the newer platform suppress the other's build.
@@ -485,7 +489,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.event == "schedule":
         if not token:
             raise DispatchError("CODEMAGIC_API_TOKEN is required to read the last built commit")
-        for workflow_id in MOBILE_WORKFLOWS:
+        for workflow_id in workflows:
             if direct_android and workflow_id == ANDROID_WORKFLOW:
                 if not github_token:
                     raise DispatchError("GITHUB_TOKEN is required to read the Android GitHub Actions baseline")
@@ -544,7 +548,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
 
     if args.event != "schedule":
-        targets = list(MOBILE_WORKFLOWS)
+        targets = workflows
     if any(not direct_android or target != ANDROID_WORKFLOW for target in targets) and not token:
         raise DispatchError("CODEMAGIC_API_TOKEN is required to dispatch")
     if direct_android and ANDROID_WORKFLOW in targets and (not github_token or args.branch != "main"):

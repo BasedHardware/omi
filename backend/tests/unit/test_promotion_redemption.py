@@ -731,3 +731,30 @@ def test_single_phase_active_schedule_accepts_instantiated_discount_on_readback(
     assert result['applies_at'] == 1_828_136_000
     assert env.schedule_modify.call_args.kwargs['phases'][0]['discounts'] == [{'coupon': 'coupon_full'}]
     assert env.promo_modify.call_args.kwargs['active'] is False
+
+
+@pytest.mark.parametrize(
+    'lifetime,age,used,allowed',
+    [
+        (30 * 86400, 4 * 86400, 0, True),
+        (30 * 86400, 30 * 86400 - 1, 0, True),
+        (30 * 86400, 30 * 86400, 0, False),
+        (30 * 86400, 4 * 86400, 1, False),
+        (72 * 3600, 4 * 86400, 0, False),
+    ],
+)
+def test_first_year_code_honors_issued_expiry_and_single_use(lifetime, age, used, allowed, monkeypatch):
+    issued = 1_800_000_000
+    monkeypatch.setattr(redemption, 'time', SimpleNamespace(time=lambda: issued + age))
+    promo = _promo(created=issued, expires_at=issued + lifetime, times_redeemed=used)
+    coupon = dict(COUPON, percent_off=None, currency='usd', amount_off=7091, duration='once')
+    with _Env(promos=[promo], coupon=coupon) as env:
+        if allowed:
+            result = redeem_promotion_code('uid_1', 'FIXTURE')
+            assert YEARLY['unit_amount'] - result['amount_off'] == 19900
+            env.claim.assert_called_once()
+        else:
+            with pytest.raises(RedemptionError):
+                redeem_promotion_code('uid_1', 'FIXTURE')
+            env.claim.assert_not_called()
+            env.sub_modify.assert_not_called()

@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from bisect import bisect_right
+from collections import Counter
 from datetime import datetime
 from itertools import chain
 from google.api_core.exceptions import NotFound, PreconditionFailed
@@ -20,6 +21,8 @@ from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other.raw_audio import WAL_FORMAT, decode_capture, decode_capture_frames
 from utils.other.audio_frame_table import (
     FRAME_SCHEMA,
+    FRAME_TABLE_REFUSALS,
+    broken_pack_refusal,
     committed_frames,
     entries,
     gapped_frames,
@@ -43,6 +46,9 @@ from utils.other.audio_raw_read_metrics import (
 )
 from config.refactor_modes import inventory_manifest_body_cache_enabled, raw_live_gapped_packs_enabled
 from config.record_drain import RAW_CAPTURE_NO_MANIFEST, UNCOVERED_RAW_INVALID
+
+# A ``skipped`` reason: readable raw audio left out only because other audio has the same time.
+COVERED_BY_TIME = 'covered_by_time'
 
 _index_lock = threading.Lock()
 _indexes: dict[tuple, tuple[float, list]] = {}
@@ -108,9 +114,11 @@ def list_packs(
     source_metadata=False,
     memo: ReadMemo | None = None,
     refusals: list | None = None,
+    skipped: list | None = None,
 ):
     """``refusals``: a pack ``strict`` would raise on is appended (span or None) and skipped instead,
-    so the caller can raise only when that pack is needed for uncovered coverage."""
+    so the caller can raise only when that pack is needed for uncovered coverage.
+    ``skipped``: every pack left out, whatever the reason, for a caller about to delete the originals."""
     key = (getattr(bucket, 'name', ''), uid, conversation_id)
     strict_cache = strict or refusals is not None
     with _index_lock:
@@ -144,11 +152,28 @@ def list_packs(
         if index >= max_count or (deadline is not None and time.monotonic() >= deadline):
             raise TimeoutError('raw capture index budget exhausted')
         metadata = blob.metadata or {}
+
+        def skip(reason, metadata=metadata, blob=blob, source_bucket=source_bucket):
+            exclude(reason)
+            if skipped is not None:
+                skipped.append(
+                    {
+                        'reason': reason,
+                        'start': metadata.get('capture_start'),
+                        'end': metadata.get('capture_end'),
+                        'sample_rate': metadata.get('sample_rate'),
+                        'pcm_sha256': metadata.get('pcm_sha256'),
+                        'path': blob.name,
+                        'generation': getattr(blob, 'generation', None),
+                        'bucket': source_bucket.name,
+                    }
+                )
+
         if metadata.get('clock_source') == 'arrival_estimate':
             # Legacy pusher clocks cannot position independent raw packs on a
             # capture timeline. Keep them recoverable by immutable receipt;
             # ordinary playback uses the legacy continuous PCM projection.
-            exclude('arrival_clock')
+            skip('arrival_clock')
             continue
         start = end = None
         try:
@@ -156,19 +181,19 @@ def list_packs(
             framed = metadata.get('frame_schema') == FRAME_SCHEMA
             gapped = not framed and int(metadata['gap_count']) != 0
             if gapped and not gapped_enabled:
-                exclude('disabled')
+                skip('disabled')
                 continue
             if not span_valid(start, end):
-                exclude('bounds')
+                skip('bounds')
                 continue
             if int(metadata['channels']) != 1:
-                exclude('channels')
+                skip('channels')
                 continue
             if metadata['codec'] not in {'opus', 'flac', 'pcm16', 'pcm8'}:
-                exclude('codec')
+                skip('codec')
                 continue
             if metadata.get('source_layout', 'mono') != 'mono':
-                exclude('layout')
+                skip('layout')
                 continue
             source = {
                 'timestamp': start,
@@ -180,6 +205,10 @@ def list_packs(
                 'generation': getattr(blob, 'generation', None),
                 'pcm_sha256': metadata.get('pcm_sha256'),
             }
+            if skipped is not None:
+                source['capture_codec'] = metadata['codec']
+                source['capture_session'] = metadata.get('capture_session_id') or blob.name
+                source['capture_rate'] = metadata.get('sample_rate')
             if source_metadata:
                 source.update(
                     metadata=dict(metadata),
@@ -217,11 +246,12 @@ def list_packs(
                     )
                 manifest = manifests.get(media_name(blob.name, uid))
                 if manifest is None:
-                    exclude('ambiguous_manifest' if media_name(blob.name, uid) in manifests else 'missing_manifest')
+                    code = 'ambiguous_manifest' if media_name(blob.name, uid) in manifests else 'missing_manifest'
+                    skip(code)
                     if strict:
                         raise ValueError(RAW_CAPTURE_NO_MANIFEST)
                     if refusals is not None:
-                        refusals.append(_refusal(start, end, RAW_CAPTURE_NO_MANIFEST))
+                        refusals.append(_refusal(start, end, RAW_CAPTURE_NO_MANIFEST, code))
                     continue
                 frames, rate = unframed_frames(
                     bucket,
@@ -253,15 +283,16 @@ def list_packs(
                     raise TimeoutError('raw capture index budget exhausted')
             else:
                 packs.append(source)
-        except (KeyError, ValueError, TypeError, NotFound):
-            exclude('invalid')
+        except (KeyError, ValueError, TypeError, NotFound) as error:
+            skip('invalid')
             if strict:
                 raise
             if refusals is not None:
-                refusals.append(_refusal(start, end, UNCOVERED_RAW_INVALID))
+                code = FRAME_TABLE_REFUSALS.get(str(error))
+                refusals.append(_refusal(start, end, UNCOVERED_RAW_INVALID, code, broken=broken_pack_refusal(error)))
             continue
     result = sorted(packs, key=lambda item: item['timestamp'])
-    if source_metadata:
+    if source_metadata or skipped is not None:
         return result
     with _index_lock:
         if len(_indexes) >= _MAX_INDEXES:
@@ -270,20 +301,93 @@ def list_packs(
     return result
 
 
-def _refusal(start, end, reason):
+def _refusal(start, end, reason, code=None, broken=None):
+    """``code``: why the pack's frames cannot be placed. None: anything else, which ``broken`` names."""
     # A pack without valid capture bounds was never a placeable source in any
     # listing mode, so it cannot leave a hole in the units: stay tolerant.
     if start is None or end is None or not span_valid(start, end):
         return None
     span = {'start': start, 'samples': round((end - start) * 16000), 'sample_rate': 16000}
-    return {'timestamp': start, 'raw_end': end, 'span': span, 'reason': reason}
+    return {'timestamp': start, 'raw_end': end, 'span': span, 'reason': reason, 'code': code, 'broken': broken}
 
 
-def raise_uncovered_refusals(refusals, chunks):
-    """Strict admission: a skipped pack refuses only when encoded chunks leave part of it uncovered."""
+def raise_uncovered_refusals(refusals, chunks, gaps=None):
+    """Strict admission: a skipped pack refuses only when encoded chunks leave part of it uncovered.
+
+    ``gaps``: receives those parts of a pack whose frames cannot be placed, instead of the refusal.
+    """
     for refusal in refusals:
-        if refusal is not None and uncovered_raw_packs([refusal], chunks):
-            raise ValueError(refusal['reason'])
+        uncovered = uncovered_raw_packs([refusal], chunks) if refusal is not None else []
+        if not uncovered:
+            continue
+        if gaps is None or refusal['code'] is None:
+            error = ValueError(refusal['reason'])
+            setattr(error, 'refusal_code', refusal['code'] or refusal['broken'])
+            raise error
+        gaps.extend(uncovered)
+
+
+def _separate_merge_captures(packs, chunks, skipped):
+    """Keep a capture together when a spanless projection splits it differently.
+
+    One chunk start can hide just one run of a gapped pack. Copying the rest independently
+    would duplicate them in the result. With a second, arrival-clock recording, even whole
+    packs can fall between chunk starts. Require proof for those in the same session too.
+    """
+    stamps = [chunk['timestamp'] for chunk in chunks if not chunk_span(chunk)]
+    if not stamps:
+        return packs
+    by_session = any(item['reason'] == 'arrival_clock' for item in skipped)
+    key = 'capture_session' if by_session else 'path'
+    affected = {pack[key] for pack in packs if any(pack['timestamp'] <= t < pack['raw_end'] for t in stamps)}
+    # Entries are in capture order. The final native offset includes every frame, even
+    # when measured chunks already cover some runs and the merge only checks the others.
+    frame_samples = {
+        pack['path']: pack['raw_capture_offset_samples'] + pack['raw_capture_samples']
+        for pack in packs
+        if 'raw_capture_samples' in pack
+    }
+    remaining = []
+    for pack in packs:
+        if pack[key] in affected:
+            skipped.append(
+                {
+                    'reason': 'unmeasured_chunk',
+                    'start': pack['timestamp'],
+                    'end': pack['raw_end'],
+                    'run': pack,
+                    'frame_samples': frame_samples.get(pack['path']),
+                }
+            )
+        else:
+            remaining.append(pack)
+    return remaining
+
+
+def _covered_by_time(packs, raw_chunks):
+    """One entry for each pack that isn't listed whole. Other audio has its time, which doesn't prove the same sound."""
+
+    def listed(items):
+        samples = Counter()
+        for item in items:
+            samples[item.get('bucket'), item['path']] += item['span']['samples']
+        return samples
+
+    stored, visible = listed(packs), listed(raw_chunks)
+    first = {}
+    for pack in packs:
+        first.setdefault((pack.get('bucket'), pack['path']), pack)
+    return [
+        {
+            'reason': COVERED_BY_TIME,
+            'start': pack['timestamp'],
+            'end': pack['raw_end'],
+            'seconds': (stored[key] - visible[key]) / 16000,
+            'run': pack,
+        }
+        for key, pack in first.items()
+        if visible[key] < stored[key]
+    ]
 
 
 def raw_chunks_for_listing(
@@ -303,6 +407,8 @@ def raw_chunks_for_listing(
     memo=None,
     on_archive_error=None,
     strict_raw=False,
+    skipped=None,
+    raw_gaps=None,
 ):
     """Playback may fall back; independent replay proof requires a fresh complete inventory."""
     if not enabled:
@@ -321,14 +427,19 @@ def raw_chunks_for_listing(
                 timeout=timeout or 10,
                 max_count=max_count or 10000,
                 **({'source_metadata': True} if source_metadata else {}),
+                **({'skipped': skipped} if skipped is not None else {}),
                 **strict,
             )
             if include_raw or require_archive
             else list_raw(bucket, uid, conversation_id, **({'memo': memo} if memo is not None else {}), **strict)
         )
+        if skipped is not None and not include_raw:
+            packs = _separate_merge_captures(packs, chunks, skipped)
         raw_chunks = packs if include_raw else uncovered_raw_packs(packs, chunks)
+        if skipped is not None and not include_raw:
+            skipped.extend(_covered_by_time(packs, raw_chunks))
         if refusals:
-            raise_uncovered_refusals(refusals, chunks)
+            raise_uncovered_refusals(refusals, chunks, raw_gaps)
         if max_count is not None and len(chunks) + len(raw_chunks) > max_count:
             raise TimeoutError('speaker audio listing budget exhausted')
         return raw_chunks

@@ -11,6 +11,7 @@ from database import conversation_finalization_jobs as jobs_db
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import conversation_quiet_checks as checks_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.go_conversation_purge import go_bound
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.cloud_tasks import (
     enqueue_listen_finalization_job,
@@ -53,13 +54,24 @@ def _dispatch(check: dict[str, Any]) -> None:
 
 
 def arm(
-    uid: str, conversation_id: str, timeout: float, *, requires_byok: bool = False, firestore_client: Any = None
+    uid: str,
+    conversation_id: str,
+    timeout: float,
+    *,
+    requires_byok: bool = False,
+    mobile_preview: bool = False,
+    firestore_client: Any = None,
 ) -> bool:
     """Return whether a durable quiet check now owns this conversation's finalization."""
     if not enabled():
         return False
     check = checks_db.arm_quiet_check(
-        uid, conversation_id, timeout, requires_byok=requires_byok, firestore_client=firestore_client
+        uid,
+        conversation_id,
+        timeout,
+        requires_byok=requires_byok,
+        mobile_preview=mobile_preview,
+        firestore_client=firestore_client,
     )
     if check is not None:
         _dispatch(check)
@@ -109,6 +121,10 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
         firestore_client=firestore_client,
         empty_storage_proof=lambda tx, uid, cid: _empty_storage_proof(tx, uid, cid, firestore_client=firestore_client),
     )
+    # An instance may handle its first review before the first counter scrape.
+    disposition = check.get('mobile_review')
+    if disposition in checks_db.MOBILE_REVIEW_DISPOSITIONS:
+        logger.warning('event=quiet_finalization outcome=operator_review reason=%s', disposition)
     if check['status'] not in {'ready', 'empty_ready', 'deferred'}:
         return check['status']
     if account_deletion_blocks_user_work(check['uid'], firestore_client=firestore_client):
@@ -176,9 +192,14 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
             return 'deferred'
         if deleted:
             checks_db.stop_quiet_check(job_id, check['dispatch_generation'], firestore_client=firestore_client)
-        elif quiet_empty_exit_enabled() and not closed_empty:
+        elif (
+            quiet_empty_exit_enabled()
+            and not closed_empty
+            and not go_bound(check['uid'], check['conversation_id'], firestore_client=firestore_client)
+        ):
             # A failed empty admission has no attempt budget. Keep custody and
             # hand it to repair rather than repeatedly dispatching a refusal.
+            # A row Go still transcribes keeps its check: words or silence end the wait.
             checks_db.stop_quiet_check(
                 job_id,
                 check['dispatch_generation'],

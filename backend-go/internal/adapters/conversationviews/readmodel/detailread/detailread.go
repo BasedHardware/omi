@@ -54,8 +54,12 @@ func notFound() error { return RefusalError{http.StatusNotFound, detailNotFound}
 // Python prepares a row before it looks at it, and a row whose preparation reads as None is
 // missing. blobAbsent reports that for a stored row (storedcodec's row_absent); Resolve asks it
 // of the requested row before the bridge, recording and lock checks, and of a bridge's survivor
-// after its hops, as Python prepares the survivor it hydrates.
-func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery, now time.Time, blobAbsent func(readmodel.Stored) bool) (readmodel.Stored, error) {
+// after its hops, as Python prepares the survivor it hydrates. allowed is the rest of
+// media_disclosure.is_visible over the served row (disclosure.Cards.Allowed), asked where Python
+// asks it: after the marker, before the recording and lock checks.
+func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery, now time.Time,
+	blobAbsent func(readmodel.Stored) bool, allowed func(map[string]any) (bool, error),
+) (readmodel.Stored, error) {
 	row, found, err := src.Get(q.ID)
 	if err != nil {
 		return readmodel.Stored{}, err
@@ -71,14 +75,32 @@ func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery, now ti
 		if row, found, err = follow(src, owner, q.ID, row); err != nil || !found || blobAbsent(row) {
 			return readmodel.Stored{}, orNotFound(err)
 		}
+	} else if found, err = unmarked(src, row); err != nil || !found {
+		return readmodel.Stored{}, orNotFound(err)
 	}
+	// Python answers 404 for a raw recording whether or not it may be shown, so that is not asked.
 	if truthy(row.Fields["recording"]) {
 		return readmodel.Stored{}, notFound()
+	}
+	if shown, err := allowed(row.Fields); err != nil || !shown {
+		return readmodel.Stored{}, orNotFound(err)
 	}
 	if truthy(row.Fields["is_locked"]) {
 		return readmodel.Stored{}, lockAnswer(src, row.Fields, now)
 	}
 	return withPhotos(src, row, bridged)
+}
+
+// unmarked is media_disclosure.is_visible's marker check: a deletion marker hides a row that
+// outlived it. Python looks up the stored id; Go looks up the document's too. The hops of a
+// bridge are checked in follow.
+func unmarked(src readmodel.Source, row readmodel.Stored) (bool, error) {
+	for _, id := range row.MarkerIDs() {
+		if gone, err := src.Tombstoned(id); err != nil || gone {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func orNotFound(err error) error {
@@ -102,8 +124,8 @@ func lockAnswer(src readmodel.Source, fields map[string]any, now time.Time) erro
 }
 
 // follow is resolve_snapshot: every hop must be the owner's, carry its own id, and have no
-// tombstone; the first row that is not deleted is the survivor. The first hop reuses the read
-// the caller already made, where Python reads it again.
+// tombstone; the first row that is not deleted is the survivor, and only its quarantine counts.
+// The first hop reuses the read the caller already made, where Python reads it again.
 func follow(src readmodel.Source, owner, id string, first readmodel.Stored) (readmodel.Stored, bool, error) {
 	seen := map[string]bool{}
 	row := first
@@ -113,12 +135,12 @@ func follow(src readmodel.Source, owner, id string, first readmodel.Stored) (rea
 		}
 		seen[id] = true
 		found, err := hopRow(src, id, hop, &row)
-		if err != nil || !found || readmodel.Quarantined(row.Fields) || !ownHop(row.Fields, owner, id) {
+		if err != nil || !found || !ownHop(row.Fields, owner, id) {
 			return readmodel.Stored{}, false, err
 		}
 		if !truthy(row.Fields["deleted"]) {
 			row.ID = id
-			return row, true, nil
+			return row, !readmodel.Quarantined(row.Fields), nil
 		}
 		if id = asString(row.Fields["sync_merged_into"]); id == "" {
 			return readmodel.Stored{}, false, nil
@@ -132,18 +154,18 @@ func redirectID(id string) bool {
 	return id != "" && !strings.Contains(id, "/") && len(id) <= maxRedirectIDSize
 }
 
-// hopRow checks the hop's tombstone, then reads it; hop 0 is the row already read.
+// hopRow reads the hop, then checks its tombstone, which Get reads with the row; hop 0 is the
+// row already read.
 func hopRow(src readmodel.Source, id string, hop int, row *readmodel.Stored) (bool, error) {
+	if hop > 0 {
+		next, found, err := src.Get(id)
+		if err != nil || !found {
+			return false, err
+		}
+		*row = next
+	}
 	gone, err := src.Tombstoned(id)
-	if err != nil || gone {
-		return false, err
-	}
-	if hop == 0 {
-		return true, nil
-	}
-	next, found, err := src.Get(id)
-	*row = next
-	return found, err
+	return !gone && err == nil, err
 }
 
 // ownHop is `row and row.get('owner_uid', uid) == uid and row.get('id', current_id) == current_id`.

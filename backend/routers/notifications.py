@@ -6,13 +6,14 @@ from fastapi.responses import JSONResponse
 from database.redis_db import get_enabled_apps
 from database.chat import add_integration_chat_message
 from utils.admin_key import has_valid_admin_key
+from utils.app_account_access import require_account_open_to_apps
 from utils.apps import (
     verify_api_key,
     get_available_app_by_id,
 )
 import database.notifications as notification_db
 from utils.integration_telemetry import emit_posthog_event
-from models.other import FcmTokenResponse, SaveFcmTokenRequest, SyncUserTimeZoneRequest
+from models.other import FcmTokenResponse, RemoveFcmTokenRequest, SaveFcmTokenRequest, SyncUserTimeZoneRequest
 from models.integrations import IntegrationNotificationResponse
 from utils.notifications import (
     send_notification,
@@ -59,6 +60,16 @@ def save_token(
         'Push Token Status',
         {'status': 'registered', 'platform': platform.lower() if platform else None},
     )
+    return FcmTokenResponse(status='Ok')
+
+
+@router.delete('/v1/users/fcm-token', response_model=FcmTokenResponse)
+def remove_token(
+    data: RemoveFcmTokenRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+) -> FcmTokenResponse:
+    """Stop push delivery to one device of the signed-in account."""
+    notification_db.remove_token(uid, data.fcm_token)
     return FcmTokenResponse(status='Ok')
 
 
@@ -129,6 +140,7 @@ def send_app_notification_to_user(
     user_enabled = set(get_enabled_apps(uid))
     if app.id not in user_enabled:
         raise HTTPException(status_code=403, detail='User does not have this app installed')
+    require_account_open_to_apps(uid, 'User does not have this app installed')
 
     message = cast(str, data['message'])
 

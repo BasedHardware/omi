@@ -345,6 +345,15 @@ class AuthService {
     return user != null && !user.isAnonymous;
   }
 
+  /// The account Firebase signs requests with. On a sign-in the saved uid follows a moment later.
+  String? get signingUid {
+    try {
+      return _tokenGateway.currentUser?.uid;
+    } on FirebaseException {
+      return null; // Firebase has not started.
+    }
+  }
+
   static const _pkceCodeVerifierLength = 64;
   static const _pkceCharset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
 
@@ -422,7 +431,7 @@ class AuthService {
 
     // Extract name from Apple credential (only available on first sign-in)
     if (appleCredential.givenName != null && appleCredential.givenName!.isNotEmpty) {
-      Logger.debug('Apple provided name: ${appleCredential.givenName} ${appleCredential.familyName ?? ""}');
+      Logger.debug('Apple provided a name');
       SharedPreferencesUtil().givenName = appleCredential.givenName!;
       if (appleCredential.familyName != null && appleCredential.familyName!.isNotEmpty) {
         SharedPreferencesUtil().familyName = appleCredential.familyName!;
@@ -463,11 +472,11 @@ class AuthService {
         await _clearGoogleSignInBestEffort();
       });
 
-  /// Credential collision and provider switching preserve their existing
-  /// non-Siri cache behavior, while fencing native Siri before Firebase exits.
+  /// Before a sign-in that may be cancelled: nothing saved names the previous account any more.
   Future<void> signOutForAccountSwitch() => runAccountMutation(() async {
         await _prepareSiriBestEffort();
         handleAuthUserChanged(null);
+        _clearCachedIdentityAndAuth();
         await _tokenGateway.signOut();
         await _clearGoogleSignInBestEffort();
       });
@@ -793,14 +802,18 @@ class AuthService {
     }
   }
 
-  Future<UserCredential?> authenticateWithProvider(String provider) async {
+  /// Null when the flow failed, or when [authorization] was cancelled before Firebase was asked to
+  /// sign in. Once it is dispatched it can no longer be cancelled.
+  Future<UserCredential?> authenticateWithProvider(String provider, {ProviderLinkAuthorization? authorization}) async {
     try {
       final oauthCredentials = await _requestOAuthCredentials(
         provider,
         useCustomToken: Env.useAuthCustomToken,
         selectAccount: provider == 'google',
+        authorization: authorization,
       );
       if (oauthCredentials == null) return null;
+      if (authorization != null && !authorization._dispatch()) return null;
       final credential = await _signInWithOAuthCredentials(oauthCredentials);
       await _updateUserPreferences(credential, provider);
       Logger.debug('Firebase authentication successful');
@@ -857,6 +870,10 @@ class AuthService {
       final pendingCallback = authorization?._untilCancelled(callback.future) ?? callback.future;
       final uri = await pendingCallback.timeout(const Duration(minutes: 5));
       if (uri == null || authorization?._isCancelled == true) return null;
+      // iOS leaves the in-app browser on top of the app after the callback.
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        unawaited(closeInAppWebView().catchError((Object e) => Logger.debug('Closing sign-in page failed: $e')));
+      }
       final code = uri.queryParameters['code'];
       if (code == null) throw StateError('No authorization code received');
       final exchange = _exchangeCodeForOAuthCredentials(
@@ -1076,9 +1093,6 @@ class AuthService {
       }
 
       Logger.debug('Updated user preferences:');
-      Logger.debug('Email: ${SharedPreferencesUtil().email}');
-      Logger.debug('Given Name: ${SharedPreferencesUtil().givenName}');
-      Logger.debug('Family Name: ${SharedPreferencesUtil().familyName}');
       Logger.debug('UID: ${SharedPreferencesUtil().uid}');
 
       // Restore onboarding state from server
@@ -1090,16 +1104,18 @@ class AuthService {
   }
 
   /// Restore onboarding state from server. Call this on app startup when using cached credentials.
-  Future<void> restoreOnboardingState() async {
+  /// `true` when the server answered.
+  Future<bool> restoreOnboardingState() async {
     return _restoreOnboardingState();
   }
 
-  Future<void> _restoreOnboardingState() async {
+  Future<bool> _restoreOnboardingState() async {
+    var answered = false;
     try {
       OnboardingSyncRuntime.wake();
       final prefs = SharedPreferencesUtil();
       final session = captureSessionSnapshot(expectedUid: prefs.uid);
-      if (session == null) return;
+      if (session == null) return false;
       final pendingSourceAtStart = OnboardingSyncRuntime.hasPendingAcquisitionSource;
       final localSourceAtStart = prefs.foundOmiSource;
       final pendingLanguage = prefs.pendingPrimaryLanguage;
@@ -1108,11 +1124,12 @@ class AuthService {
       if (pendingLanguage.isNotEmpty &&
           (!prefs.hasSetPrimaryLanguage || prefs.userPrimaryLanguage != pendingLanguage)) {
         await prefs.savePrimaryLanguage(pendingLanguage);
-        if (!isSessionSnapshotCurrent(session)) return;
+        if (!isSessionSnapshotCurrent(session)) return false;
       }
       final languageRevisionAtStart = prefs.primaryLanguageWriteRevision;
       final state = await getUserOnboardingState();
       if (state != null && isSessionSnapshotCurrent(session)) {
+        answered = true;
         if (state['completed'] == true) {
           SharedPreferencesUtil().onboardingCompleted = true;
         }
@@ -1130,7 +1147,7 @@ class AuthService {
             pendingLanguage.isEmpty &&
             prefs.pendingPrimaryLanguage.isEmpty &&
             prefs.primaryLanguageWriteRevision == languageRevisionAtStart;
-        if (!canRestoreLanguage()) return;
+        if (!canRestoreLanguage()) return answered;
         final serverLanguage = await getUserPrimaryLanguage();
         if (serverLanguage != null &&
             serverLanguage.isNotEmpty &&
@@ -1143,6 +1160,7 @@ class AuthService {
     } catch (e) {
       Logger.debug('restoreOnboardingState failed: $e');
     }
+    return answered;
   }
 
   Future<void> updateGivenName(String fullName) async {

@@ -2,6 +2,8 @@
 
 from uuid import NAMESPACE_URL, uuid5
 
+from database.conversation_disclosure import NO_SPEECH_TITLE
+from database.go_conversation_purge import stored_cloud_sync
 from utils.conversations.v3 import policy
 from utils.conversations.v3.live import FINISH_WINDOW_FIELD
 
@@ -47,7 +49,7 @@ def rows_for_sources(uid, recordings, existing, planned):
                 'status': 'completed',
                 'tile_state': 'done',
                 'data_protection_level': source.get('data_protection_level') or 'standard',
-                'private_cloud_sync_enabled': bool(source.get('private_cloud_sync_enabled')),
+                **stored_cloud_sync(source),
                 **(
                     {'capture_time_trust': 'untrusted', 'clock': 'imported'}
                     if source.get('capture_time_trust') == 'untrusted'
@@ -63,7 +65,7 @@ def rows_for_sources(uid, recordings, existing, planned):
                 'home_hidden': False,
                 'home_hidden_reason': 'manual_end',
                 'kind': 'conversation',
-                'structured': {'title': 'No speech detected'},
+                'structured': {'title': NO_SPEECH_TITLE},
                 'transcript_segments': [],
                 'recording_pieces': [],
                 'v3_recording_ids': [rid],

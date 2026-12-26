@@ -10,6 +10,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -481,6 +482,7 @@ def test_campaign_off_subscription_writer_round_trips_paid_since_at_user_level(m
 
     monkeypatch.setattr(users_db, 'transactional', lambda function: function)
     monkeypatch.setattr(users_db, 'run_transactional', lambda _client, function, **_kwargs: function(Transaction()))
+    monkeypatch.setattr(users_db.go_paid_release, 'owe', lambda *_args: None)
 
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
@@ -534,7 +536,7 @@ def test_campaign_off_subscription_writer_round_trips_paid_since_at_user_level(m
     ref.reads.clear()
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'false')
     users_db.update_user_subscription.__wrapped__('uid', {'plan': 'unlimited', 'status': 'active'})
-    assert ref.reads == []
+    assert ref.reads == [('subscription',)]  # the plan it replaces, and no first-week field
     assert ref.data['paid_since'] == paid_since
 
 
@@ -575,6 +577,7 @@ def test_subscription_writer_preserves_trial_origin_through_past_due(monkeypatch
 
     monkeypatch.setattr(users_db, 'transactional', lambda function: function)
     monkeypatch.setattr(users_db, 'run_transactional', lambda _client, function, **_kwargs: function(Transaction()))
+    monkeypatch.setattr(users_db.go_paid_release, 'owe', lambda *_args: None)
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
@@ -616,6 +619,10 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
             self.data = {'subscription': {'plan': 'basic', 'status': 'active'}}
             self.writes = []
 
+        def get(self, field_paths=None, transaction=None):
+            assert field_paths == ['subscription'] and transaction is not None
+            return SimpleNamespace(to_dict=lambda: dict(self.data))
+
         def update(self, patch):
             self.writes.append(dict(patch))
             self.data.update(patch)
@@ -631,6 +638,11 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
             assert name == 'users'
             return Collection()
 
+    owed = []
+    transaction = SimpleNamespace(update=lambda reference, patch: reference.update(patch))
+    monkeypatch.setattr(users_db, 'transactional', lambda function: function)
+    monkeypatch.setattr(users_db, 'run_transactional', lambda _client, function, **_kwargs: function(transaction))
+    monkeypatch.setattr(users_db.go_paid_release, 'owe', lambda _tx, _client, uid: owed.append(uid))
     monkeypatch.setattr(users_db, 'db', Client())
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'false')
@@ -649,9 +661,15 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
     users_db.update_user_subscription.__wrapped__('uid', incoming)
 
     assert ref.writes == [{'subscription': expected}]
+    assert owed == ['uid']
     assert ref.data == {'subscription': expected}
     assert 'paid_since' not in ref.data
     assert users_db.FIRST_WEEK_TRIALING_FIELD not in ref.data
+
+    monkeypatch.setattr(users_db, 'run_transactional', None)  # a Free save stays one plain update
+    users_db.update_user_subscription.__wrapped__('uid', {'plan': 'basic', 'status': 'active'})
+    assert ref.data == {'subscription': {'plan': 'basic', 'status': 'active'}}
+    assert owed == ['uid']
 
 
 def test_conversation_codec_uses_stored_creation_time_for_the_window(monkeypatch):

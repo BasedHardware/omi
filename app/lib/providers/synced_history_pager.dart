@@ -49,7 +49,7 @@ ColdHistorySummary summarizeColdHistory(List<Wal> rows) {
     syncedRows: synced.length,
     syncedGroups: groupOfflineRecordings(synced, nowSeconds: now).length,
     failedGroups: groupOfflineRecordings(newest.where(walListedFailed).toList(), nowSeconds: now).length,
-    amounts: StorageAmounts.of(rows, nowSeconds: now),
+    amounts: StorageAmounts.of(rows),
   );
 }
 

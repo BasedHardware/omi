@@ -3,6 +3,7 @@ package sessionstore
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"testing"
 	"time"
 
@@ -57,6 +58,26 @@ func TestPackedClaimAndOnePaidGrantAfterLostResponse(t *testing.T) {
 				t.Fatalf("settle %d: %t %v", i, changed, err)
 			}
 		}
+		if same, err := s.SettlementState(ctx, a, key, token, true); err != nil || !same {
+			t.Fatalf("saved transcript = %v, %v", same, err)
+		}
+		// Privacy can withhold text without clearing its revision or speech.
+		if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET result=NULL WHERE chunk_key=$1", key); err != nil {
+			return err
+		}
+		if same, err := s.SettlementState(ctx, a, key, token, false); !errors.Is(err, session.ErrLease) || same {
+			t.Errorf("withheld text acknowledged as silence = %v, %v", same, err)
+		}
+		// A session revision alone cannot prove a particular result was committed.
+		if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET result=$2,result_revision=NULL WHERE chunk_key=$1", key, result.Payload); err != nil {
+			return err
+		}
+		if same, err := s.SettlementState(ctx, a, key, token, true); !errors.Is(err, session.ErrLease) || same {
+			t.Fatalf("missing result revision = %v, %v", same, err)
+		}
+		if changed, err := s.Settle(ctx, a, key, token, result); !errors.Is(err, session.ErrLease) || changed {
+			t.Fatalf("unversioned duplicate = %v, %v", changed, err)
+		}
 		return nil
 	})
 	if setupErr != nil {
@@ -72,13 +93,48 @@ func TestPackedClaimAndOnePaidGrantAfterLostResponse(t *testing.T) {
 	}
 }
 
+func TestSilenceReplayCannotAcknowledgeATranscript(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		c := addComputeChunk(t, s, a, 100, session.GPU)
+		claims, err := s.Claim(ctx, session.GPU, 1, 10, time.Minute)
+		if err != nil || len(claims) != 1 {
+			t.Fatalf("claim = %d, %v", len(claims), err)
+		}
+		token := claims[0].Reservation()
+		if ok, err := s.Authorize(ctx, a, c.Key, token); err != nil || !ok {
+			t.Fatalf("authorize = %t, %v", ok, err)
+		}
+		if changed, err := s.Settle(ctx, a, c.Key, token, session.Result{Paid: true}); err != nil || !changed {
+			t.Fatalf("silence = %t, %v", changed, err)
+		}
+		if same, err := s.SettlementState(ctx, a, c.Key, token, false); err != nil || !same {
+			t.Fatalf("silence replay = %t, %v", same, err)
+		}
+		if same, err := s.SettlementState(ctx, a, c.Key, token, true); !errors.Is(err, session.ErrLease) || same {
+			t.Fatalf("transcript replay = %t, %v", same, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestExpireAuthorizedSettlesPaidFailureOnce(t *testing.T) {
 	s, q := testStore(t)
 	ctx := t.Context()
 	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 		a := sc.Admitting()
 		c := addComputeChunk(t, s, a, 100, session.GPU)
-		claims, claimErr := s.Claim(ctx, session.GPU, 1, 10, time.Minute)
+		// No second transcriber. Expiry of attempt five closes the grant.
+		s.SecondTranscriber = false
+		if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET attempts=4 WHERE chunk_key=$1", c.Key); err != nil {
+			return err
+		}
+		claims, claimErr := s.ClaimGPU(ctx, 1, 1, 10, time.Minute, 5)
 		if claimErr != nil || len(claims) != 1 {
 			t.Fatalf("claim = %+v, %v", claims, claimErr)
 		}
@@ -91,11 +147,16 @@ func TestExpireAuthorizedSettlesPaidFailureOnce(t *testing.T) {
 		}
 		for range 2 {
 			// The claim above was the last attempt.
-			if err := s.ExpireAuthorized(ctx, 1); err != nil {
+			if err := s.ExpireAuthorized(ctx, 5); err != nil {
 				return err
 			}
 		}
-		if changed, err := s.Settle(ctx, a, c.Key, token, session.Result{Paid: true}); err != nil || changed {
+		// Expiry can win either before the initial read or while fetching the result.
+		if replay, err := s.SettlementState(ctx, a, c.Key, token, true); !errors.Is(err, session.ErrLease) || replay {
+			t.Errorf("late replay = %t, %v", replay, err)
+		}
+		result := session.Result{Paid: true, SpeechSeconds: 1, Payload: []byte(`{"words":[]}`)}
+		if changed, err := s.Settle(ctx, a, c.Key, token, result); !errors.Is(err, session.ErrLease) || changed {
 			t.Fatalf("late settlement = %t, %v", changed, err)
 		}
 		row, err := s.Lookup(ctx, a, c.Key)

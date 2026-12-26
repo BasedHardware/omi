@@ -37,6 +37,10 @@ class Finding:
     message: str
 
 
+class RollbackStarting(Finding):
+    """A pinned worker has not finished starting yet."""
+
+
 class RollbackCountMismatch(Finding):
     """Separate deployment and pod reads may straddle an autoscaler update."""
 
@@ -82,8 +86,9 @@ def main() -> int:
 
     if include_gke:
         gke_services = cast(list[str], args.gke_services or list(DEFAULT_GKE_SERVICES))
-        attempts = 3 if args.worker_rollback_digest and not args.k8s_state else 1
-        for attempt in range(attempts):
+        retries = 2
+        startup_deadline = time.monotonic() + 300
+        while True:
             k8s_state = load_json(args.k8s_state) if args.k8s_state else fetch_k8s_state(namespace)
             section, gke_findings = render_gke_report(
                 k8s_state,
@@ -93,9 +98,15 @@ def main() -> int:
                 stale_rs_threshold_minutes=args.stale_rs_threshold_minutes,
                 worker_rollback_digest=args.worker_rollback_digest,
             )
-            if attempt + 1 == attempts or not any(isinstance(f, RollbackCountMismatch) for f in gke_findings):
+            if args.k8s_state or not args.worker_rollback_digest:
                 break
-            time.sleep(1)
+            if any(isinstance(f, RollbackStarting) for f in gke_findings) and time.monotonic() < startup_deadline:
+                time.sleep(5)
+            elif retries and any(isinstance(f, RollbackCountMismatch) for f in gke_findings):
+                retries -= 1
+                time.sleep(1)
+            else:
+                break
         sections.append(section)
         findings.extend(gke_findings)
 
@@ -281,6 +292,7 @@ def check_worker_rollback(deployment: dict[str, Any], pods: list[dict[str, Any]]
     labels = selector.get('matchLabels')
     if not labels or selector.get('matchExpressions'):
         return [Finding('FAIL', name, 'unsupported worker selector')]
+    starting: list[Finding] = []
     running = pending = 0
     for pod in pods:
         meta = pod['metadata']
@@ -293,9 +305,12 @@ def check_worker_rollback(deployment: dict[str, Any], pods: list[dict[str, Any]]
         if phase == 'Running':
             worker = next((c for c in status.get('containerStatuses', []) if c['name'] == 'worker'), {})
             image_id = (worker.get('imageID') or '').split('://')[-1].split('@')[-1]
-            if image_id != digest or worker.get('ready') is not True:
-                return [Finding('FAIL', pod_name(pod), 'worker not ready or rollback imageID missing or mismatched')]
-            running += 1
+            if image_id != digest:
+                return [Finding('FAIL', pod_name(pod), 'rollback imageID missing or mismatched')]
+            if worker.get('ready') is not True:
+                starting.append(RollbackStarting('FAIL', pod_name(pod), 'rollback worker not ready'))
+            else:
+                running += 1
         elif (
             phase == 'Pending'
             and not pod['spec'].get('nodeName')
@@ -309,9 +324,17 @@ def check_worker_rollback(deployment: dict[str, Any], pods: list[dict[str, Any]]
             )
         ):
             pending += 1
+        elif (
+            phase == 'Pending'
+            and pod['spec'].get('nodeName')
+            and any(c['name'] == 'worker' and c['image'] == image for c in pod['spec']['containers'])
+        ):
+            starting.append(RollbackStarting('FAIL', pod_name(pod), 'scheduled rollback pod still starting'))
         else:
             return [Finding('FAIL', pod_name(pod), 'unexpected worker pod state during rollback')]
 
+    if starting:
+        return starting
     desired = deployment['spec']['replicas']
     counts = deployment['status']
     if not (
@@ -695,10 +718,13 @@ def fetch_cloud_run_state(*, project: str, region: str, services: list[str]) -> 
 def kubectl_json(namespace: str, resource: str) -> dict[str, Any]:
     result = subprocess.run(
         ['kubectl', '-n', namespace, 'get', resource, '--request-timeout=30s', '-o', 'json'],
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
     )
+    if result.returncode:
+        print(result.stderr, end='', file=sys.stderr)
+        result.check_returncode()
     return json.loads(result.stdout)
 
 

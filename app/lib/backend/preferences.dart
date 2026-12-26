@@ -17,6 +17,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences_quarantine.dart';
+import 'package:omi/backend/recording_choices.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -29,8 +30,10 @@ import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
+import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
@@ -125,8 +128,10 @@ class SharedPreferencesUtil {
 
   SharedPreferencesUtil._internal();
 
-  String get deviceIdHash => getString('deviceIdHash');
-  set deviceIdHash(String value) => _preferences?.setString('deviceIdHash', value);
+  /// Written only by `PlatformManager.loadDeviceIdHash`; the native uploaders read this key too.
+  static const String deviceIdHashKey = 'deviceIdHash';
+  static const String deviceIdHashPinnedKey = 'deviceIdHashPinned';
+  String get deviceIdHash => getString(deviceIdHashKey);
 
   static const String appearanceModeKey = 'appearanceMode';
   static const String appearanceDefaultMigrationKey = 'appearanceDefaultMigration';
@@ -146,7 +151,9 @@ class SharedPreferencesUtil {
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
+    await AnalyticsChoice.load(_preferences!);
     await _migrateAppearanceDefault();
+    await _migratePendantReconnectNudgeCap(_preferences!);
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
     await _loadCapturePolicy();
     await _reconcileNativeCapturePolicy();
@@ -223,7 +230,7 @@ class SharedPreferencesUtil {
     final expected = <String, bool Function(Object)>{
       'authToken': (value) => value is String,
       _authTokenMigratedPrefsKey: (value) => value is bool,
-      'deviceIdHash': (value) => value is String,
+      deviceIdHashKey: (value) => value is String,
       appearanceModeKey: (value) => value is String,
       'onboardingCompleted': (value) => value is bool,
       'uid': (value) => value is String,
@@ -711,6 +718,9 @@ class SharedPreferencesUtil {
   /// Who connected a device here, kept through Sign Out, which clears the history itself. Digests only.
   static const pairedDeviceReceiptsKey = 'paired_device_receipts';
 
+  /// Pause and Resume requests a pendant has not answered. Names accounts only by digest.
+  static const pendantMuteRequestsKey = 'pendantMuteRequests';
+
   Iterable<String> _pairedHistory(String uid) =>
       _storedStrings('$_pairedHistoryPrefix$uid').map((e) => e.toUpperCase());
 
@@ -810,6 +820,7 @@ class SharedPreferencesUtil {
     if (id.isEmpty) return;
     bool matches(BtDevice device) => device.id.toUpperCase() == id.toUpperCase();
     // Read the list first: an install from before the list existed has only the active entry.
+    if (uid.isNotEmpty) unawaited(remove(_offlineKey(id)));
     final remaining = btDevices.where((device) => !matches(device)).toList();
     if (matches(btDevice)) {
       final removal = _preferences?.remove('btDevice');
@@ -890,10 +901,13 @@ class SharedPreferencesUtil {
     return wasOn;
   }
 
-  // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation
+  // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation,
+  // 3 = ask Omi / Lead Agent (disables single tap).
   int get doubleTapAction => getInt('doubleTapAction');
+  set doubleTapAction(int value) => unawaited(saveDoubleTapAction(value));
+  Future<bool> saveDoubleTapAction(int value) => saveInt('doubleTapAction', value);
 
-  set doubleTapAction(int value) => saveInt('doubleTapAction', value);
+  bool get doubleTapAsks => doubleTapAction == 3;
 
   // Keep backward compatibility
   bool get doubleTapPausesMuting => doubleTapAction == 1;
@@ -949,6 +963,57 @@ class SharedPreferencesUtil {
   int get lastSyncAlertTimestamp => getInt('lastSyncAlertTimestamp', defaultValue: 0);
 
   set lastSyncAlertTimestamp(int value) => saveInt('lastSyncAlertTimestamp', value);
+
+  // An open link has no offline interval. After a process death with a live
+  // link, start counting at the first observed absence, never at link start.
+  String _offlineKey(String id) => 'pendant_offline_since:${_pairedReceipt(id, uid)}';
+
+  int get pendantOfflineSince {
+    final saved = savedDeviceOwnership;
+    if (saved == null || saved.paired != true) return 0;
+    return getInt(_offlineKey(saved.id));
+  }
+
+  void recordPendantLink(BtDevice device, {DateTime? disconnectedAt}) {
+    if (uid.isEmpty || !PendantAbsence.isPendant(device)) return;
+    final key = _offlineKey(device.id);
+    if (disconnectedAt == null) {
+      if (getInt(key) != 0) unawaited(remove(key));
+    } else if (getInt(key) == 0) {
+      unawaited(saveInt(key, disconnectedAt.millisecondsSinceEpoch));
+    }
+  }
+
+  static const _pendantReconnectNudgeLastShownKey = 'pendant_reconnect_nudge_last_shown_at';
+
+  int get pendantReconnectNudgeLastShownAt => getInt(_pendantReconnectNudgeLastShownKey);
+
+  set pendantReconnectNudgeLastShownAt(int value) => unawaited(saveInt(_pendantReconnectNudgeLastShownKey, value));
+
+  static Future<void> _migratePendantReconnectNudgeCap(SharedPreferences prefs) async {
+    if (prefs.containsKey(_pendantReconnectNudgeLastShownKey)) return;
+    var latest = 0;
+    for (final key in prefs.getKeys().where((key) => key.startsWith('$_pendantReconnectNudgeLastShownKey:'))) {
+      final value = prefs.get(key);
+      if (value is int && value > latest) latest = value;
+    }
+    if (latest > 0) await prefs.setInt(_pendantReconnectNudgeLastShownKey, latest);
+  }
+
+  int get pendantReconnectNudgeLastEnrolledAt =>
+      uid.isEmpty ? 0 : getInt(_userScopedKey('pendant_reconnect_nudge_last_enrolled_at', uid));
+
+  set pendantReconnectNudgeLastEnrolledAt(int value) {
+    if (uid.isNotEmpty) unawaited(saveInt(_userScopedKey('pendant_reconnect_nudge_last_enrolled_at', uid), value));
+  }
+
+  // Shared with SCA-4815's drop-off question. Both surfaces check and claim
+  // this same local calendar day (yyyy-MM-dd) when showing, in one sync turn.
+  static const _pendantDropoffSurfaceLastDayKey = 'pendant_dropoff_surface_last_day';
+
+  String get pendantDropoffSurfaceLastDay => getString(_pendantDropoffSurfaceLastDayKey);
+
+  set pendantDropoffSurfaceLastDay(String value) => unawaited(saveString(_pendantDropoffSurfaceLastDayKey, value));
 
   // Per-provider config storage
   CustomSttConfig? getConfigForProvider(SttProvider provider) {
@@ -1132,10 +1197,6 @@ class SharedPreferencesUtil {
   String gptCompletionCache(String key) => getString('gptCompletionCache:$key');
 
   setGptCompletionCache(String key, String value) => saveString('gptCompletionCache:$key', value);
-
-  bool get optInAnalytics => getBool('optInAnalytics');
-
-  set optInAnalytics(bool value) => saveBool('optInAnalytics', value);
 
   bool get optInEmotionalFeedback => getBool('optInEmotionalFeedback');
 
@@ -1321,6 +1382,12 @@ class SharedPreferencesUtil {
   int get enabledAppsIntegrationsCount =>
       appsList.where((element) => element.enabled && element.worksExternally()).length;
 
+  // An opt-out made before the cloud warning, or on a phone-only row, must not hide it.
+  bool get showCloudConversationDeleteConfirmation =>
+      getBool('showCloudConversationDeleteConfirmation', defaultValue: true);
+
+  set showCloudConversationDeleteConfirmation(bool value) => saveBool('showCloudConversationDeleteConfirmation', value);
+
   bool get showConversationDeleteConfirmation {
     if (!getBool('conversationDeleteCascadeMigrated')) {
       saveBool('conversationDeleteCascadeMigrated', true);
@@ -1503,10 +1570,8 @@ class SharedPreferencesUtil {
           expectedOwnerUid == null && getBool('migratedMemories') && getStringList('cachedMemories').isNotEmpty;
       final key = legacy ? 'cachedMemories' : 'cachedConversations';
       final encoded = List<String>.of(getStringList(key));
-      var decoded = await offUiIsolate(() => decodeConversationCacheSnapshot(encoded),
-          size: encoded.fold<int>(0, (size, value) => size + value.length),
-          threshold: cachedConversationsBackgroundDecodeThreshold,
-          debugName: 'conversation_cache_decode');
+      var decoded =
+          await decodeConversationCacheOffUi(encoded, threshold: cachedConversationsBackgroundDecodeThreshold);
       if (!current()) return [];
       if (generation != _cachedConversationsGeneration) {
         if (legacy) return []; // Never retry an old migration over a newer cache writer.
@@ -1525,10 +1590,8 @@ class SharedPreferencesUtil {
         // The old getter reads the just-written modern wire form. Preserve
         // that normalization instead of returning pre-round-trip legacy rows.
         final normalized = List<String>.of(getStringList('cachedConversations'));
-        decoded = await offUiIsolate(() => decodeConversationCacheSnapshot(normalized),
-            size: normalized.fold<int>(0, (size, value) => size + value.length),
-            threshold: cachedConversationsBackgroundDecodeThreshold,
-            debugName: 'conversation_cache_decode');
+        decoded =
+            await decodeConversationCacheOffUi(normalized, threshold: cachedConversationsBackgroundDecodeThreshold);
         if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
         await saveBool('migratedMemories', true);
@@ -1546,6 +1609,16 @@ class SharedPreferencesUtil {
   @visibleForTesting
   static int cachedConversationsBackgroundEncodeThreshold = 20;
 
+  // Static, so the worker carries only its input: see [offUiIsolate].
+  static Future<Map<String, List<String>>> _evictFromCacheOffUi(Map<String, List<String>> snapshots, String id) =>
+      offUiIsolate(
+          () => {
+                for (final entry in snapshots.entries) entry.key: entry.value.where((row) => !_hasId(row, id)).toList(),
+              },
+          size: snapshots.values.expand((rows) => rows).fold<int>(0, (total, row) => total + row.length),
+          threshold: cachedConversationsBackgroundDecodeThreshold,
+          debugName: 'conversation_cache_evict');
+
   /// Same as the [cachedConversations] setter, but encodes a large list off the
   /// UI isolate. Rows are stored as Home draws them, without transcripts.
   Future<void> cacheConversations(List<ServerConversation> value) async {
@@ -1554,10 +1627,8 @@ class SharedPreferencesUtil {
     final ownerUid = uid;
     bool current() => session == _conversationCacheReadSession && uid == ownerUid;
     final snapshot = List<ServerConversation>.of(_excludeConfirmedConversationDeletes(value));
-    final encoded = await offUiIsolate(() => encodeConversationCacheSnapshot(snapshot),
-        size: snapshot.length,
-        threshold: cachedConversationsBackgroundEncodeThreshold,
-        debugName: 'conversation_cache_encode');
+    final encoded =
+        await encodeConversationCacheOffUi(snapshot, threshold: cachedConversationsBackgroundEncodeThreshold);
     if (generation != _cachedConversationsGeneration || !current()) return;
     // Remove the old account's stamp before replacing the shared rows. If the app stops after
     // this point, the rows are unowned and cannot be painted by either account.
@@ -1589,15 +1660,7 @@ class SharedPreferencesUtil {
           'cachedConversations': getStringList('cachedConversations'),
           if (getBool('migratedMemories')) 'cachedMemories': getStringList('cachedMemories'),
         };
-        final size = snapshots.values.expand((rows) => rows).fold<int>(0, (total, row) => total + row.length);
-        final retained = await offUiIsolate(
-          () => {
-            for (final entry in snapshots.entries) entry.key: entry.value.where((row) => !_hasId(row, id)).toList(),
-          },
-          size: size,
-          threshold: cachedConversationsBackgroundDecodeThreshold,
-          debugName: 'conversation_cache_evict',
-        );
+        final retained = await _evictFromCacheOffUi(snapshots, id);
         if (!current()) return false;
         if (generation != _cachedConversationsGeneration) continue;
         // SharedPreferences can reflect an earlier rejected write in memory.
@@ -1844,15 +1907,21 @@ class SharedPreferencesUtil {
   /// Clears persisted user identity and server-backed display caches while
   /// preserving device, onboarding, permissions, and offline recording state.
   void clearUserDisplayCache() {
-    _conversationCacheReadSession++;
     final ownerUid = uid;
-    if (ownerUid.isNotEmpty) _scopeLegacyUserData(ownerUid);
     authToken = '';
     tokenExpirationTime = 0;
     uid = '';
     email = '';
     givenName = '';
     familyName = '';
+    clearAccountDisplayData(ownerUid);
+  }
+
+  /// A direct account switch may already have installed the new credentials.
+  /// Drop the previous account's display data without touching those credentials.
+  void clearAccountDisplayData(String ownerUid) {
+    _scopeLegacyUserData(ownerUid);
+    _conversationCacheReadSession++;
     cachedConversations = <ServerConversation>[];
     cachedMessages = <ServerMessage>[];
     cachedPeople = <Person>[];
@@ -2053,18 +2122,20 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
-    // "Use a Different Account" resets even device settings. The pending owner
-    // belongs to the recording index and must survive until its stamp commits.
-    final keys = prefs.getKeys();
-    if (keep.isEmpty) {
-      if (!keys.any(isRecordingWaitsKey) && !prefs.containsKey(ownerStampPendingKey)) {
-        final cleared = prefs.clear();
-        _noteAccountBtDevice('uid');
-        return cleared;
-      }
-      keep = const {ownerStampPendingKey};
-    }
-    for (final key in keys.difference(keep)) {
+    // "Use a Different Account" resets even device settings. The pending owner belongs to the
+    // recording index and must survive until its stamp commits. The upload identity is the phone's,
+    // not the account's: recordings still waiting here are refused under any other.
+    // The reconnect display cap also belongs to this installation across accounts, and so does the
+    // analytics choice: "off" stays off, also for the next account, until someone turns it on.
+    final kept = {
+      ...keep,
+      ownerStampPendingKey,
+      deviceIdHashKey,
+      deviceIdHashPinnedKey,
+      _pendantReconnectNudgeLastShownKey,
+      AnalyticsChoice.key,
+    };
+    for (final key in prefs.getKeys().difference(kept).difference(await recordingChoicesToKeep())) {
       if (isRecordingWaitsKey(key)) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);

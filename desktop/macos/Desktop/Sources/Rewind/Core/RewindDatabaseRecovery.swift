@@ -308,4 +308,62 @@ extension RewindDatabase {
       return 0
     }
   }
+
+  /// Tables that can hold something the server does not have yet, parents first.
+  static let userRecordTables = [
+    "transcription_sessions", "transcription_segments", "live_notes", "memories", "action_items",
+  ]
+
+  /// Second half of the fallback: copy recordings, notes, memories and tasks, which may
+  /// never have reached the server, into the database at `recoveredPath`. That database is
+  /// migrated to the current schema first, so each row lands in the columns both sides have.
+  ///
+  /// A damaged page ends a scan, so each table is read from both ends and only the rows
+  /// between the first and last bad page are lost.
+  ///
+  /// - Returns: the number of rows copied.
+  static func salvageUserRecords(from corruptedPath: String, into recoveredPath: String, ownerID: String) -> Int {
+    var config = Configuration()
+    config.readonly = true
+    do {
+      let source = try DatabaseQueue(path: corruptedPath, configuration: config)
+      defer { try? source.close() }
+      let target = try DatabaseQueue(path: recoveredPath)
+      defer { try? target.close() }
+      try makeMigrator(contextBucketOwnerID: ownerID, legacyOwnerFallback: nil).migrate(target)
+      return try source.read { from in
+        try target.write { into in
+          try userRecordTables.reduce(0) { try $0 + copyReadableRows(of: $1, from: from, into: into) }
+        }
+      }
+    } catch {
+      log("RewindDatabase: Record recovery failed: \(error)")
+      return 0
+    }
+  }
+
+  private static func copyReadableRows(of table: String, from: Database, into: Database) throws -> Int {
+    guard let sourceColumns = try? from.columns(in: table).map(\.name), !sourceColumns.isEmpty else { return 0 }
+    let targetColumns = Set(try into.columns(in: table).map(\.name))
+    // Screenshots were copied under new ids, so an old id would point at the wrong picture.
+    let columns = sourceColumns.filter { targetColumns.contains($0) && $0 != "screenshotId" }
+    let list = columns.map(\.quotedDatabaseIdentifier).joined(separator: ", ")
+    let insert = try into.makeStatement(
+      sql: "INSERT OR IGNORE INTO \(table) (\(list)) VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")))")
+    var copied = 0
+    for order in ["ASC", "DESC"] {
+      do {
+        let rows = try Row.fetchCursor(from, sql: "SELECT \(list) FROM \(table) ORDER BY rowid \(order)")
+        while let row = try rows.next() {
+          // One row the schema refuses must not cost the others.
+          guard (try? insert.execute(arguments: StatementArguments(row.databaseValues))) != nil else { continue }
+          copied += into.changesCount
+        }
+        return copied
+      } catch {
+        log("RewindDatabase: \(table) is damaged, kept \(copied) rows so far: \(error)")
+      }
+    }
+    return copied
+  }
 }

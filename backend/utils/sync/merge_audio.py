@@ -12,9 +12,22 @@ import io
 import logging
 from typing import Any, Optional, Callable
 
+from prometheus_client import Counter
+
+from config.refactor_modes import partial_playback_conflict_skip_enabled
+
 logger = logging.getLogger(__name__)
 
 _PCM16_16K_BYTES_PER_SEC = 16000 * 2
+
+PARTIAL_CHUNK_CONFLICTS = Counter(
+    'omi_batch_pipeline_playback_chunk_conflicts_total',
+    'Partial playback chunks around a conflict: conflict kept the stored bytes, stored_after was still written, '
+    'skipped was given up because of it',
+    ['outcome'],
+)
+for _outcome in ('conflict', 'stored_after', 'skipped'):
+    PARTIAL_CHUNK_CONFLICTS.labels(_outcome).inc(0)
 
 
 def retry_owed(retry_on: Optional[Callable[[BaseException], bool]], error: BaseException) -> bool:
@@ -85,25 +98,39 @@ def store_partial_merge_survivor_audio(
     if not survivors or not audio_bytes:
         return
     try:
-        from utils.other.storage import upload_audio_chunk
+        from utils.other.storage import StoredChunkConflict, upload_audio_chunk
 
         pcm = _wav_bytes_to_pcm16_16k(audio_bytes)
         if not pcm:
             return
-        for segment in survivors:
+        conflicts = 0
+        for index, segment in enumerate(survivors):
             slice_pcm = pcm16_16k_slice(pcm, float(segment['start']), float(segment['end']))
             if not slice_pcm:
                 continue
             chunk_ts = float(segment.get('timestamp', float(file_timestamp) + float(segment['start'])))
-            upload_audio_chunk(
-                slice_pcm,
-                uid,
-                conversation_id,
-                chunk_ts,
-                data_protection_level,
-                playback_start=chunk_ts - playback_clock_offset,
-                **_strict(retry_on),
-            )
+            try:
+                upload_audio_chunk(
+                    slice_pcm,
+                    uid,
+                    conversation_id,
+                    chunk_ts,
+                    data_protection_level,
+                    playback_start=chunk_ts - playback_clock_offset,
+                    **_strict(retry_on),
+                )
+            except StoredChunkConflict:
+                # The stored bytes stay. This says nothing about the recording's other chunks.
+                PARTIAL_CHUNK_CONFLICTS.labels('conflict').inc()
+                if not partial_playback_conflict_skip_enabled():
+                    PARTIAL_CHUNK_CONFLICTS.labels('skipped').inc(len(survivors) - index - 1)
+                    raise
+                conflicts += 1
+                continue
+            if conflicts:
+                PARTIAL_CHUNK_CONFLICTS.labels('stored_after').inc()
+        if conflicts:
+            logger.warning('event=partial_playback_conflict chunks=%d of=%d', conflicts, len(survivors))
         del pcm
     except Exception as e:
         if retry_on is not None and retry_owed(retry_on, e):

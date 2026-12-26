@@ -122,6 +122,9 @@ def test_databases_cannot_share_totals(monkeypatch):
 @pytest.mark.parametrize('used', [9, 1_000_000])
 def test_free_and_paid_allowance_remain_identical_through_real_resolver(monkeypatch, plan, used):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
 
     class Clock(datetime):
         @classmethod
@@ -145,7 +148,7 @@ def test_free_and_paid_allowance_remain_identical_through_real_resolver(monkeypa
     monkeypatch.setattr(subscription, 'datetime', Clock)
     monkeypatch.setenv('SUBSCRIPTION_LAUNCH_DATE', '2026-10-01')
     monkeypatch.setattr(subscription, 'is_marketplace_reviewer', lambda uid: False)
-    monkeypatch.setattr(subscription.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None))
+    monkeypatch.setattr(subscription.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(subscription.credits, 'read_credit', lambda *a, **k: None)
     member = Subscription(plan=plan, status=SubscriptionStatus.active)
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')

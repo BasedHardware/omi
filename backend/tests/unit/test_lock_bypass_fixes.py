@@ -15,10 +15,16 @@ from zoneinfo import ZoneInfo
 
 
 @pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window and its backfill walk (the RECAP_WINDOW_MODE
-    # kill switch); test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+def _stubbed_recap_inputs(monkeypatch):
+    # Input selection is covered by test_recap_window; these cases stub the conversation read.
+    from utils.other import notifications as notif
+    from utils.other import recap_window
+
+    def inputs(uid, date_str, start, now):
+        read = notif.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    monkeypatch.setattr(recap_window, 'uncovered_inputs', inputs)
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -326,11 +332,7 @@ def _force_legacy_memory_paths(module):
     module.pin_memory_system = MagicMock(return_value=MemorySystem.LEGACY)
     if hasattr(module, 'read_default_read_rollout'):
         module.read_default_read_rollout = MagicMock(return_value=legacy)
-    for attr in (
-        'list_default_chat_memories_decision_text',
-        'list_default_mcp_memories',
-        'search_default_mcp_memories_vector',
-    ):
+    for attr in ('list_default_chat_memories_decision_text',):
         if hasattr(module, attr):
             setattr(module, attr, MagicMock(return_value=legacy))
     if hasattr(module, 'guard_legacy_memory_write'):
@@ -345,6 +347,12 @@ def _force_legacy_memory_paths(module):
 
 class TestSyncAudioLockEnforcement:
     """H2-H4: Audio sync endpoints must return 402 for locked conversations."""
+
+    @pytest.fixture(autouse=True)
+    def no_deletion_marker(self, monkeypatch):
+        from database import conversation_tombstones
+
+        monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
 
     def test_precache_rejects_locked(self):
         """H4: precache_conversation_audio_endpoint must raise 402 for locked."""
@@ -416,7 +424,7 @@ class TestFolderConversationRedaction:
         import database.conversations as conversations_db
 
         # These fixtures are already hydrated. Keep the real endpoint projection and redaction.
-        monkeypatch.setattr(conversations_db, 'prepare_conversation_for_read', lambda row, uid, **kwargs: row)
+        monkeypatch.setattr(conversations_db, 'prepare_listed_conversation', lambda row, uid, **kwargs: row)
 
     def test_folder_endpoint_redacts_locked(self):
         """get_folder_conversations must redact locked fields."""
@@ -869,6 +877,12 @@ class TestWebhookLockEnforcement:
 class TestActionItemsLockEnforcement:
     """M4: Per-conversation action items endpoint must return 402 for locked."""
 
+    @pytest.fixture(autouse=True)
+    def _unmarked_conversation(self, monkeypatch):
+        from routers import action_items
+
+        monkeypatch.setattr(action_items, 'removed_action_item_sources', lambda uid, ids: set())
+
     def test_conversation_action_items_rejects_locked(self):
         """get_conversation_action_items must raise 402 for locked conversations."""
         import database.conversations as conversations_db
@@ -935,6 +949,8 @@ class TestMcpSseLockRedaction:
             result = mcp_sse.execute_tool('test-uid', 'get_conversations', {})
         convs = result['conversations']
 
+        budget = fetch.call_args.kwargs['budget']
+        assert isinstance(budget, _conv_handler.ListReadBudget)
         fetch.assert_called_once_with(
             'test-uid',
             20,
@@ -944,6 +960,7 @@ class TestMcpSseLockRedaction:
             categories=[],
             extra_field_paths=None,
             hide_home=True,
+            budget=budget,
         )
         assert 'action_items' not in convs[0]['structured']
         assert 'events' not in convs[0]['structured']
@@ -954,7 +971,6 @@ class TestMcpSseLockRedaction:
     def test_mcp_sse_search_memories_filters_locked_and_backfills_limit(self):
         """MCP SSE search delegates filtering and limiting to universal authority."""
 
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool
         from utils.mcp_server.handlers import memories as sse_memories
 
@@ -1062,6 +1078,8 @@ class TestUsersLockEnforcement:
         )
         monkeypatch.setattr(data_export.conversations_db, 'iter_all_conversation_photos', lambda uid: iter(()))
         monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', lambda uid: iter(()))
+        monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+        monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
 
         memory_service = MagicMock()
         exported_memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-1"}))
@@ -1156,7 +1174,7 @@ class TestScheduledDailySummaryLockFilter:
         # The account-deletion fences read Firestore; this test owns only the lock filter.
         with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True), patch(
             'utils.other.notifications.account_deletion_blocks_user_work', return_value=False
-        ), patch('utils.other.daily_recap.account_deletion_blocks_user_work', return_value=False):
+        ):
             with patch(
                 'utils.other.notifications.generate_comprehensive_daily_summary',
                 return_value={'headline': 'Test', 'day_emoji': '📅', 'overview': 'ok'},
@@ -1165,16 +1183,12 @@ class TestScheduledDailySummaryLockFilter:
                 daily_summaries_db.get_daily_summary_by_date = MagicMock(return_value=None)
                 daily_summaries_db.mark_daily_summary_delivery_completed = MagicMock()
                 with patch('utils.other.notifications.send_notification_result', return_value=1):
-                    import utils.other.notifications as notifications_module
                     from utils.other.notifications import _send_summary_notification
 
                     _send_summary_notification(('test-uid', 'token', 'UTC'))
 
         # generate_comprehensive_daily_summary must be called only with unlocked conversations.
-        # The tick now also backfills behind the current day, so the exact expected count is the
-        # current day plus the backfill cap — pinned, not `>= 1`, because a loose bound here would
-        # hide the one regression that matters: backfill spending unbounded LLM calls.
-        assert mock_gen.call_count == 1 + notifications_module._DAILY_SUMMARY_BACKFILL_GENERATE_CAP
+        assert mock_gen.call_count == 1
         for call in mock_gen.call_args_list:
             conversations_passed = call[0][1]
             assert len(conversations_passed) == 1
@@ -1292,6 +1306,8 @@ class TestNotificationLlmLockFilter:
 class TestIntegrationSearchLockRedaction:
     """Integration search/list endpoints must redact title/overview for locked conversations."""
 
+    @patch('utils.conversations.media_disclosure.get_firestore_client', new=MagicMock())
+    @patch('utils.conversations.media_disclosure.deleted_ids', new=lambda *a, **kw: set())
     def test_integration_search_redacts_locked_title_overview(self):
         """Integration search re-fetches full convos — must also blank title/overview."""
         import database.conversations as conversations_db
@@ -1456,7 +1472,6 @@ class TestPersonaGenerationLockFilter:
         utils.apps is fully stubbed due to deep import chains, so we reload it
         inside the test to get the real function with all deps pre-stubbed.
         """
-        import importlib
 
         # Temporarily remove the stub so we can load the real module
         old_mod = sys.modules.pop('utils.apps', None)
@@ -1512,6 +1527,8 @@ class TestPersonaGenerationLockFilter:
 class TestIntegrationListLockRedaction:
     """get_conversations_via_integration must redact locked conversation content."""
 
+    @patch('utils.conversations.media_disclosure.get_firestore_client', new=MagicMock())
+    @patch('utils.conversations.media_disclosure.deleted_ids', new=lambda *a, **kw: set())
     def test_integration_list_redacts_locked_title_overview(self):
         """Integration list must blank title/overview/action_items/events/transcript for locked."""
         import copy
@@ -1747,7 +1764,6 @@ class TestMcpSseMemoryLockEnforcement:
     """Gaps 8-9: MCP SSE delete/edit must reject locked memories."""
 
     def test_mcp_sse_delete_memory_rejects_locked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool, ToolExecutionError
         from utils.mcp_server.handlers import memories as sse_memories
         from fastapi import HTTPException
@@ -1763,7 +1779,6 @@ class TestMcpSseMemoryLockEnforcement:
         assert 'paid plan' in exc_info.value.message.lower()
 
     def test_mcp_sse_delete_memory_allows_unlocked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool
         from utils.mcp_server.handlers import memories as sse_memories
 
@@ -1776,7 +1791,6 @@ class TestMcpSseMemoryLockEnforcement:
         memory_service.return_value.delete_external_memory.assert_called_once()
 
     def test_mcp_sse_delete_memory_404_missing(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool, ToolExecutionError
         from utils.mcp_server.handlers import memories as sse_memories
         from fastapi import HTTPException
@@ -1793,7 +1807,6 @@ class TestMcpSseMemoryLockEnforcement:
         assert exc_info.value.code == -32001
 
     def test_mcp_sse_edit_memory_rejects_locked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool, ToolExecutionError
         from utils.mcp_server.handlers import memories as sse_memories
         from fastapi import HTTPException
@@ -1813,7 +1826,6 @@ class TestMcpSseMemoryLockEnforcement:
         assert exc_info.value.code == -32002
 
     def test_mcp_sse_edit_memory_allows_unlocked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool
         from utils.mcp_server.handlers import memories as sse_memories
 

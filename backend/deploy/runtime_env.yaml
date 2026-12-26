@@ -63,6 +63,10 @@ environments:
           STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+          SYNC_BACKFILL_MAX_AGE_SECONDS:
+            provisional: true
+            value: '2592000'
+            category: rollout
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           SYNC_RECORD_COVERAGE_WAIT_MEMO:
             value: 'true'
@@ -93,7 +97,7 @@ environments:
             value: 'true'
             category: ops_kill
           BATCH_GO_USAGE_PUBLISH_ENABLED:
-            value: 'false'
+            value: 'true'
             category: ops_kill
           BATCH_PARKED_JOB_SWEEPER_ENABLED:
             value: 'true'
@@ -181,9 +185,6 @@ environments:
           SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED:
             value: 'off'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           TRANSLATION_DEMAND_GATE_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_ONOPEN_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_CACHE_TTL: {value: '86400', category: rollout}
@@ -268,9 +269,6 @@ environments:
             value: '1'
           PARAKEET_WINDOW_MAX_SESSIONS: {category: rollout, value: '1'}
           PARAKEET_WINDOW_POST_TIMEOUT_SECONDS: {value: '8', category: rollout}
-          PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS:
-            value: '1.2'
-            category: reliability
           PARAKEET_WINDOW_PACE_SECONDS: {value: '6', category: rollout}
           PARAKEET_WINDOW_MAX_CONTEXT_SECONDS: {value: '24', category: rollout}
           PARAKEET_BATCH_PRESSURE_POOL_HOST:
@@ -376,9 +374,6 @@ environments:
             config_map:
               name: dev-omi-backend-config
               key: MCP_RESOURCE_URL
-          REFERRAL_PUBLIC_BASE_URL:
-            category: service_discovery
-            value: https://api.omiapi.com
           DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
           DREAM_AGENT_UID_ALLOWLIST: {category: rollout, value: ''}
           DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
@@ -473,9 +468,6 @@ environments:
             category: config
           BATCH_PIPELINE_UID_ALLOWLIST:
             value: ''
-          HOSTED_TRANSLATION_API_URL:
-            category: service_discovery
-            value: http://nllb.omiapi.com
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
@@ -606,9 +598,6 @@ environments:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           CLIENT_SUMMARIES_AT_CAP_ENABLED: {value: 'true', category: rollout}
           LLM_GATEWAY_ACCOUNTING_ENABLED: {value: 'true', category: rollout}
           MEMORY_ENABLED:
@@ -711,10 +700,6 @@ environments:
             secret:
               name: dev-omi-backend-secrets
               key: OPENAI_API_KEY
-          FAL_KEY:
-            secret:
-              name: dev-omi-backend-secrets
-              key: FAL_KEY
           PINECONE_API_KEY:
             secret:
               name: dev-omi-backend-secrets
@@ -774,10 +759,6 @@ environments:
             secret:
               name: dev-omi-backend-secrets
               key: ENCRYPTION_SECRET
-          DD_API_KEY:
-            secret:
-              name: dev-omi-backend-secrets
-              key: DD_API_KEY
           LANGCHAIN_API_KEY:
             secret:
               name: dev-omi-backend-secrets
@@ -1016,6 +997,7 @@ environments:
           - BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH
           - BASIC_TIER_MEMORIES_CREATED_LIMIT_PER_MONTH
           - REPEAT_WORK_REVISION_ENABLED
+          - FIREBASE_SIGNER_SERVICE_ACCOUNT
           capabilities:
           - conversation.finalize.persisted
           - memory.canonical.mutate
@@ -1081,6 +1063,10 @@ environments:
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+            SYNC_BACKFILL_MAX_AGE_SECONDS:
+              provisional: true
+              value: '2592000'
+              category: rollout
             LADDER_V1_PLUS_MONTH_PRICE_ID:
               env_var: LADDER_V1_PLUS_MONTH_PRICE_ID
               provisional: true
@@ -1123,7 +1109,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -1236,9 +1222,6 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1338,9 +1321,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: dev-v1
-              category: memory_rollout
             DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
             DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
             PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
@@ -1432,11 +1412,12 @@ environments:
             HOME_PROCESSING_MAX_AGE_SECONDS:
               value: '21600'
               category: config
+            BUCKET_PRIVATE_CLOUD_SYNC:
+              value: omi-private-cloud-sync
+              category: storage_retention
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
-            FIREBASE_SIGNER_SERVICE_ACCOUNT:
-              value: dev-auth-token-signer@based-hardware.iam.gserviceaccount.com
             GOOGLE_CLOUD_PROJECT:
               value: based-hardware
             OMI_PARITY_PACK_CAPTURE:
@@ -1552,7 +1533,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -1670,9 +1651,6 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1822,6 +1800,9 @@ environments:
             OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
+            STT_GPU_FLEET_OFF:
+              value: 'true'
+              category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -1871,6 +1852,9 @@ environments:
             HOME_PROCESSING_MAX_AGE_SECONDS:
               value: '21600'
               category: config
+            BUCKET_PRIVATE_CLOUD_SYNC:
+              value: omi-private-cloud-sync
+              category: storage_retention
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
@@ -1906,6 +1890,8 @@ environments:
           - DEEPGRAM_SELF_HOSTED_URL
           - DEEPGRAM_API_KEY
           - HOSTED_PUSHER_API_URL
+          - HOSTED_VAD_API_URL
+          - HOSTED_SPEECH_PROFILE_API_URL
           - BASIC_TIER_MINUTES_LIMIT_PER_MONTH
           - BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH
           - BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH
@@ -1986,7 +1972,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -2098,9 +2084,6 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2224,6 +2207,9 @@ environments:
             OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
+            STT_GPU_FLEET_OFF:
+              value: 'true'
+              category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -2273,6 +2259,9 @@ environments:
             HOME_PROCESSING_MAX_AGE_SECONDS:
               value: '21600'
               category: config
+            BUCKET_PRIVATE_CLOUD_SYNC:
+              value: omi-private-cloud-sync
+              category: storage_retention
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
@@ -2311,6 +2300,8 @@ environments:
           - DEEPGRAM_SELF_HOSTED_URL
           - DEEPGRAM_API_KEY
           - HOSTED_PUSHER_API_URL
+          - HOSTED_VAD_API_URL
+          - HOSTED_SPEECH_PROFILE_API_URL
           - BASIC_TIER_MINUTES_LIMIT_PER_MONTH
           - BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH
           - BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH
@@ -2377,6 +2368,10 @@ environments:
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+            SYNC_BACKFILL_MAX_AGE_SECONDS:
+              provisional: true
+              value: '2592000'
+              category: rollout
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
@@ -2398,7 +2393,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -2513,9 +2508,6 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2575,9 +2567,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: dev-v1
-              category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
               value: https://app.posthog.com
@@ -2616,6 +2605,9 @@ environments:
             OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
+            STT_GPU_FLEET_OFF:
+              value: 'true'
+              category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -2674,6 +2666,9 @@ environments:
             BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
               value: https://backend-integration-dt5lrfkkoa-uc.a.run.app
               category: service_auth
+            BUCKET_PRIVATE_CLOUD_SYNC:
+              value: omi-private-cloud-sync
+              category: storage_retention
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
@@ -2711,6 +2706,8 @@ environments:
           - DEEPGRAM_SELF_HOSTED_URL
           - DEEPGRAM_API_KEY
           - HOSTED_PUSHER_API_URL
+          - HOSTED_VAD_API_URL
+          - HOSTED_SPEECH_PROFILE_API_URL
           - BASIC_TIER_MINUTES_LIMIT_PER_MONTH
           - BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH
           - BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH
@@ -2720,6 +2717,19 @@ environments:
           - REPEAT_WORK_REVISION_ENABLED
       jobs:
         notifications-job:
+          forbidden_env:
+          - HOSTED_PUSHER_API_URL
+          - HOSTED_VAD_API_URL
+          - HOSTED_SPEECH_PROFILE_API_URL
+          - ADMIN_KEY
+          - DEEPGRAM_API_KEY
+          - FAL_KEY
+          - GITHUB_TOKEN
+          - GROQ_API_KEY
+          - SONIOX_API_KEY
+          - STRIPE_API_KEY
+          - STRIPE_WEBHOOK_SECRET
+          - WORKFLOW_API_KEY
           flags:
             --task-timeout: 3600s
             --memory: 2Gi
@@ -2779,8 +2789,6 @@ environments:
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
@@ -2789,6 +2797,9 @@ environments:
             OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
+            STT_GPU_FLEET_OFF:
+              value: 'true'
+              category: ops_kill
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
@@ -2797,8 +2808,6 @@ environments:
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
-          forbidden_env:
-          - HOSTED_PUSHER_API_URL
         x-connector-sync-job:
           flags:
             --task-timeout: 3600s
@@ -3103,10 +3112,14 @@ environments:
             value: af,ar,az,be,bn,bs,ca,cy,eu,fa,gl,gu,he,hi,id,kk,kn,ko,mk,ml,mr,ms,no,pa,sq,sr,sw,ta,te,th,tl,tr,ur,vi,zh
             category: ops_kill
           STALE_IN_PROGRESS_RECOVERY_ENABLED: {value: 'true', category: rollout}
-          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+          SYNC_BACKFILL_MAX_AGE_SECONDS:
+            provisional: true
+            value: '5184000'
+            category: rollout
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           SYNC_RECORD_COVERAGE_WAIT_MEMO:
             value: 'true'
@@ -3137,7 +3150,7 @@ environments:
             value: 'true'
             category: ops_kill
           BATCH_GO_USAGE_PUBLISH_ENABLED:
-            value: 'false'
+            value: 'true'
             category: ops_kill
           BATCH_PARKED_JOB_SWEEPER_ENABLED:
             value: 'true'
@@ -3225,9 +3238,6 @@ environments:
           SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED:
             value: 'off'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           TRANSLATION_DEMAND_GATE_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_ONOPEN_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_CACHE_TTL: {value: '86400', category: rollout}
@@ -3312,9 +3322,6 @@ environments:
             value: '100'
           PARAKEET_WINDOW_MAX_SESSIONS: {category: rollout, value: '16'}
           PARAKEET_WINDOW_POST_TIMEOUT_SECONDS: {value: '8', category: rollout}
-          PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS:
-            value: '1.2'
-            category: reliability
           PARAKEET_WINDOW_PACE_SECONDS: {value: '6', category: rollout}
           PARAKEET_WINDOW_MAX_CONTEXT_SECONDS: {value: '24', category: rollout}
           PARAKEET_BATCH_PRESSURE_POOL_HOST:
@@ -3420,9 +3427,6 @@ environments:
             config_map:
               name: prod-omi-backend-config
               key: MCP_RESOURCE_URL
-          REFERRAL_PUBLIC_BASE_URL:
-            category: service_discovery
-            value: https://omi.me
           DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
           DREAM_AGENT_UID_ALLOWLIST: {category: rollout, value: vi7SA9ckQCe4ccobWNxlbdcNdC23}
           DREAM_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
@@ -3461,6 +3465,11 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          LIVE_AUDIO_HOLD_ENABLED:
+            config_map:
+              name: prod-omi-backend-config
+              key: LIVE_AUDIO_HOLD_ENABLED
+            category: ops_kill
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
           FIRESTORE_DATABASE_ID:
@@ -3518,6 +3527,9 @@ environments:
             category: ops_kill
           QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
           LISTEN_BATCH_RECONNECT_ENABLED: {value: 'true', category: rollout}
+          LISTEN_IDLE_HEARTBEAT_ENABLED:
+            value: 'false'
+            category: ops_kill
           HOME_TRANSCRIPTION_PRESENTATION_GATE:
             value: 'true'
             category: ops_kill
@@ -3572,7 +3584,7 @@ environments:
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           SONIOX_IDLE_CLOSE_SECONDS: {value: '20', category: rollout}
@@ -3598,8 +3610,6 @@ environments:
             value: https://us.posthog.com
             category: telemetry
           MENTOR_PIPELINE: {value: cohort, category: rollout}
-          SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
-          SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
           PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS:
             value: '12'
@@ -3755,7 +3765,7 @@ environments:
             category: ops_kill
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
-          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
           FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED: {value: 'false', category: rollout}
@@ -3799,9 +3809,6 @@ environments:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           CLIENT_SUMMARIES_AT_CAP_ENABLED: {value: 'true', category: rollout}
           LLM_GATEWAY_ACCOUNTING_ENABLED: {value: 'true', category: rollout}
           MEMORY_ENABLED:
@@ -3915,7 +3922,7 @@ environments:
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           HOSTED_DIARIZATION_API_URL:
@@ -3964,9 +3971,6 @@ environments:
             value: https://us.posthog.com
             category: telemetry
           MENTOR_PIPELINE: {value: cohort, category: rollout}
-          SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
-          SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
-          SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST: {value: '', category: rollout}
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
@@ -4067,6 +4071,9 @@ environments:
             source: environment
           X_OAUTH_REDIRECT_URI:
             source: environment
+          LIVE_AUDIO_HOLD_ENABLED:
+            source: literal
+            value: 'true'
           BATCH_FINAL_PASS_ENABLED:
             source: literal
             value: 'false'
@@ -4108,7 +4115,7 @@ environments:
           category: ops_kill
         STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
-        CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}
         STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
         LADDER_V1_PLUS_MONTH_PRICE_ID:
           env_var: LADDER_V1_PLUS_MONTH_PRICE_ID
@@ -4235,6 +4242,11 @@ environments:
       services:
         backend:
           forbidden_env:
+          - LANGSMITH_API_KEY
+          - LANGSMITH_ENDPOINT
+          - LANGSMITH_PROJECT
+          - OMI_LANGSMITH_AGENTIC_PROMPT_NAME
+          - OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS
           - OMI_HOME_VISIBILITY_INDEX_OWNERS
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -4276,6 +4288,18 @@ environments:
               version: latest
             SCREEN_FRAME_SIGNING_SECRET:
               secret: SCREEN_FRAME_SIGNING_SECRET
+              version: latest
+            GOOGLE_TASKS_CLIENT_ID:
+              secret: GOOGLE_TASKS_CLIENT_ID
+              version: latest
+            GOOGLE_TASKS_CLIENT_SECRET:
+              secret: GOOGLE_TASKS_CLIENT_SECRET
+              version: latest
+            ASANA_CLIENT_ID:
+              secret: ASANA_CLIENT_ID
+              version: latest
+            ASANA_CLIENT_SECRET:
+              secret: ASANA_CLIENT_SECRET
               version: latest
             SUPERWALL_CUSTOM_STORE_API_KEY:
               secret: SUPERWALL_CUSTOM_STORE_API_KEY
@@ -4379,10 +4403,14 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
-            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+            SYNC_BACKFILL_MAX_AGE_SECONDS:
+              provisional: true
+              value: '5184000'
+              category: rollout
             LADDER_V1_PLUS_MONTH_PRICE_ID:
               env_var: LADDER_V1_PLUS_MONTH_PRICE_ID
               provisional: true
@@ -4425,7 +4453,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -4538,9 +4566,6 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4640,9 +4665,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: prod-v1
-              category: memory_rollout
             DREAM_AGENT_ELIGIBILITY: {value: paid, category: rollout}
             DREAM_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
             PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
@@ -4680,6 +4702,12 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
+            OMI_LEXICAL_RECALL_ENABLED:
+              value: 'false'
+              category: ops_kill
+            OMI_DESKTOP_SPARKLE_BRIDGE_BUILD: {value: '12594', category: rollout}
+            OMI_DESKTOP_SPARKLE_BRIDGE_TAG: {value: v0.12.594+12594-macos, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
             OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
@@ -4733,11 +4761,7 @@ environments:
             MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
             FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
-            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: shadow, category: rollout}
-            FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
-            OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
-            OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: agentic-chat-main, category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
             LANGSMITH_TRACING: {value: 'false', category: rollout}
             LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
@@ -4747,6 +4771,7 @@ environments:
             HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
+            OMI_HOME_VISIBILITY_INDEX_PERCENT: {value: '1', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
             OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
@@ -4805,7 +4830,7 @@ environments:
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
               category: ops_kill
-            STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '5', category: rollout}
+            STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
@@ -4915,7 +4940,7 @@ environments:
             MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '1683', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -4960,8 +4985,6 @@ environments:
               value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
               category: telemetry
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             FIREBASE_SIGNER_SERVICE_ACCOUNT:
               value: backend-runtime@based-hardware.iam.gserviceaccount.com
@@ -5026,7 +5049,7 @@ environments:
             NEW_OWNER_OFFER_COUPON_ID:
               value: omi-new-owner-first-year-199
             PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
-            SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
+            SHOPIFY_PREPAID_GRANT_MODE: {value: pilot, category: rollout}
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             MCP_OAUTH_CLAUDE_CLIENT_ID:
               env_var: MCP_OAUTH_CLAUDE_CLIENT_ID
@@ -5089,6 +5112,24 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
+            GOOGLE_TASKS_CLIENT_ID:
+              secret: GOOGLE_TASKS_CLIENT_ID
+              version: latest
+            GOOGLE_TASKS_CLIENT_SECRET:
+              secret: GOOGLE_TASKS_CLIENT_SECRET
+              version: latest
+            ASANA_CLIENT_ID:
+              secret: ASANA_CLIENT_ID
+              version: latest
+            ASANA_CLIENT_SECRET:
+              secret: ASANA_CLIENT_SECRET
+              version: latest
+            POSTHOG_PERSON_ERASE_API_KEY:
+              secret: POSTHOG_PERSON_ERASE_API_KEY
+              version: '1'
+            RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
+              secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+              version: '2'
             RECORD_WAL_ROLLOVER_S1_OWNER_KEY:
               secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
               version: '2'
@@ -5152,7 +5193,7 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
-            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -5178,7 +5219,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -5296,9 +5337,6 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5445,6 +5483,10 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
+            OMI_LEXICAL_RECALL_ENABLED:
+              value: 'false'
+              category: ops_kill
             CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
             OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
@@ -5509,6 +5551,9 @@ environments:
               value: 'on'
               category: config
             CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
+            CONVERSATIONS_V3_MULTIPART_RECLAIM:
+              value: 'on'
+              category: config
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED:
               value: 'true'
@@ -5600,7 +5645,7 @@ environments:
             BATCH_VENDOR_VAD_SLICING_ENABLED:
               value: '0'
               category: ops_kill
-            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"ja-modulate-1218","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
+            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"he-soniox-1225","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"he","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"synthetic_he_1225"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
@@ -5684,7 +5729,7 @@ environments:
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             HOSTED_DIARIZATION_API_URL:
@@ -5708,10 +5753,10 @@ environments:
             DREAM_AGENT_MANUAL_RUNS_PER_DAY: {value: '3', category: rollout}
             DREAM_AGENT_DAILY_USD: {value: '20', category: rollout}
             DREAM_AGENT_TOKENS_PER_MINUTE: {value: '2000000', category: rollout}
+            DREAM_EVIDENCE_REUSE_MODE: {value: shadow, category: rollout}
+            DREAM_EVIDENCE_REUSE_PERCENT: {value: '100', category: rollout}
             DREAM_AGENT_CANARY_UID: {value: dream-canary-prod-01, category: rollout}
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
             LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED: {value: 'true', category: rollout}
             LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED: {value: 'true', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
@@ -5854,6 +5899,18 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            GOOGLE_TASKS_CLIENT_ID:
+              secret: GOOGLE_TASKS_CLIENT_ID
+              version: latest
+            GOOGLE_TASKS_CLIENT_SECRET:
+              secret: GOOGLE_TASKS_CLIENT_SECRET
+              version: latest
+            ASANA_CLIENT_ID:
+              secret: ASANA_CLIENT_ID
+              version: latest
+            ASANA_CLIENT_SECRET:
+              secret: ASANA_CLIENT_SECRET
+              version: latest
             GO_BATCH_SESSION_EDGE_KEY:
               secret: go-batch-session-edge-key
               version: '1'
@@ -5911,7 +5968,7 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
-            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -5937,7 +5994,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -6049,9 +6106,6 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6172,6 +6226,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
             OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
@@ -6336,7 +6391,7 @@ environments:
             BATCH_VENDOR_VAD_SLICING_ENABLED:
               value: '0'
               category: ops_kill
-            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"ja-modulate-1218","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
+            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"he-soniox-1225","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"he","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"synthetic_he_1225"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
@@ -6414,8 +6469,6 @@ environments:
               category: reliability
             DREAM_AGENT_PASSES_PER_DAY: {value: '48', category: rollout}
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             LISTEN_FINALIZATION_DISPATCH_MODE:
@@ -6559,6 +6612,18 @@ environments:
             MEMORY_V3_CURSOR_SECRET:
               secret: MEMORY_V3_CURSOR_SECRET
               version: latest
+            GOOGLE_TASKS_CLIENT_ID:
+              secret: GOOGLE_TASKS_CLIENT_ID
+              version: latest
+            GOOGLE_TASKS_CLIENT_SECRET:
+              secret: GOOGLE_TASKS_CLIENT_SECRET
+              version: latest
+            ASANA_CLIENT_ID:
+              secret: ASANA_CLIENT_ID
+              version: latest
+            ASANA_CLIENT_SECRET:
+              secret: ASANA_CLIENT_SECRET
+              version: latest
             SUPERWALL_CUSTOM_STORE_API_KEY:
               secret: SUPERWALL_CUSTOM_STORE_API_KEY
               version: '1'
@@ -6622,10 +6687,14 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
-            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+            SYNC_BACKFILL_MAX_AGE_SECONDS:
+              provisional: true
+              value: '5184000'
+              category: rollout
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
@@ -6647,7 +6716,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_GO_USAGE_PUBLISH_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -6762,9 +6831,6 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6824,9 +6890,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: prod-v1
-              category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
               value: https://us.posthog.com
@@ -6862,6 +6925,10 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
+            OMI_LEXICAL_RECALL_ENABLED:
+              value: 'false'
+              category: ops_kill
             CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
             OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
@@ -7043,13 +7110,13 @@ environments:
               value: closed
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
-              value: '25000'
+              value: '100'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
               value: '0'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_MODE:
-              value: all
+              value: allowlist_only
               category: config
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
@@ -7057,7 +7124,7 @@ environments:
             BATCH_VENDOR_VAD_SLICING_ENABLED:
               value: '0'
               category: ops_kill
-            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"ja-modulate-1218","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
+            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"he-soniox-1225","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"he","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"synthetic_he_1225"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
@@ -7166,9 +7233,12 @@ environments:
             BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED:
               value: 'true'
               category: ops_kill
+            BUCKET_PRIVATE_CLOUD_SYNC:
+              value: omi-private-cloud-sync
+              category: storage_retention
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
+            AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
             PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
@@ -7180,8 +7250,6 @@ environments:
               value: '64'
               category: reliability
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             ACCOUNT_DELETION_DISPATCH_MODE:
@@ -7229,7 +7297,7 @@ environments:
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
             BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
-            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '200', category: rollout}
+            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '150', category: rollout}
             BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED: {value: 'true', category: rollout}
             CONVERSATIONS_V3:
               value: 'on'
@@ -7264,6 +7332,17 @@ environments:
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       jobs:
         notifications-job:
+          forbidden_env:
+          - HOSTED_PUSHER_API_URL
+          - ADMIN_KEY
+          - DEEPGRAM_API_KEY
+          - FAL_KEY
+          - GITHUB_TOKEN
+          - GROQ_API_KEY
+          - SONIOX_API_KEY
+          - STRIPE_API_KEY
+          - STRIPE_WEBHOOK_SECRET
+          - WORKFLOW_API_KEY
           flags:
             --task-timeout: 3600s
             --memory: 2Gi
@@ -7332,8 +7411,6 @@ environments:
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
-            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}

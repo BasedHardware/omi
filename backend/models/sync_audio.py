@@ -35,5 +35,6 @@ class ConversationAudioUrlInfo(BaseModel):
 
 class AudioUrlsResponse(BaseModel):
     audio_files: List[AudioFileUrlInfo]
+    original_file_ids: List[str] = []
     conversation_audio: Optional[ConversationAudioUrlInfo] = None
     poll_after_ms: Optional[int] = None

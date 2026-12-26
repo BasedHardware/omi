@@ -103,7 +103,10 @@ class GoalsProvider extends ChangeNotifier {
   }
 
   void _notifyAfterFrame() {
-    SchedulerBinding.instance.addPostFrameCallback((_) => notifyListeners());
+    final generation = _sessionGeneration;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (generation == _sessionGeneration) notifyListeners();
+    });
   }
 
   Future<void> _loadFromLocalStorage(int generation) async {
@@ -137,7 +140,7 @@ class GoalsProvider extends ChangeNotifier {
         // A goal waiting on its Undo toast stays hidden until the delete commits or is undone.
         _goals = goals.where((g) => !_stagedDeletes.containsKey(g.id)).toList();
         await _saveToLocalStorage();
-        _notifyAfterFrame();
+        if (generation == _sessionGeneration) _notifyAfterFrame();
       }
     } catch (_) {
       if (generation == _sessionGeneration) _loadFailed = true;
@@ -159,14 +162,11 @@ class GoalsProvider extends ChangeNotifier {
     return ownerUid.isEmpty ? null : '$_legacyGoalsStorageKey:$ownerUid';
   }
 
-  void clearUserData() {
+  @override
+  void dispose() {
     _sessionGeneration++;
-    _goals = [];
-    _isLoading = false;
-    _loadFailed = false;
-    _lastGoalDeletion = null;
     _stagedDeletes.clear();
-    notifyListeners();
+    super.dispose();
   }
 
   /// Create a new goal
@@ -194,7 +194,7 @@ class GoalsProvider extends ChangeNotifier {
     if (goal != null) {
       _goals.add(goal);
       await _saveToLocalStorage();
-      notifyListeners();
+      if (generation == _sessionGeneration) notifyListeners();
     }
 
     return goal;
@@ -227,7 +227,7 @@ class GoalsProvider extends ChangeNotifier {
       if (index != -1) {
         _goals[index] = updatedGoal;
         await _saveToLocalStorage();
-        notifyListeners();
+        if (generation == _sessionGeneration) notifyListeners();
       }
     }
 
@@ -245,7 +245,7 @@ class GoalsProvider extends ChangeNotifier {
       if (index != -1) {
         _goals[index] = updatedGoal;
         await _saveToLocalStorage();
-        notifyListeners();
+        if (generation == _sessionGeneration) notifyListeners();
       }
     }
 
@@ -261,6 +261,7 @@ class GoalsProvider extends ChangeNotifier {
     final index = _goals.indexWhere((g) => g.id == goalId);
     final removed = index == -1 ? null : _goals.removeAt(index);
     await _saveToLocalStorage();
+    if (generation != _sessionGeneration) return false;
     notifyListeners();
 
     // Then delete from server
@@ -273,7 +274,7 @@ class GoalsProvider extends ChangeNotifier {
     if (!success && removed != null && generation == _sessionGeneration && !_goals.any((g) => g.id == goalId)) {
       _goals.insert(index.clamp(0, _goals.length), removed);
       await _saveToLocalStorage();
-      notifyListeners();
+      if (generation == _sessionGeneration) notifyListeners();
     }
     return success;
   }

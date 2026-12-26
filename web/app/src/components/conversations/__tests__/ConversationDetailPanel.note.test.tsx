@@ -15,6 +15,7 @@ vi.mock('@/lib/utils', () => ({
 }));
 
 vi.mock('@/lib/api', () => ({
+  fetchAudioBlob: vi.fn(),
   precacheConversationAudio: vi.fn(),
   getConversationAudioUrls: vi.fn(async () => []),
   updateSegmentText: vi.fn(),
@@ -105,7 +106,7 @@ vi.mock('react-markdown', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
-import { getConversationAudioUrls } from '@/lib/api';
+import { fetchAudioBlob, getConversationAudioUrls } from '@/lib/api';
 import { ConversationDetailPanel } from '../ConversationDetailPanel';
 import { NoteParticipants } from '../NoteParticipants';
 import { ActionItemsTab, NextStepsList } from '../NoteActionItems';
@@ -255,6 +256,70 @@ describe('ConversationDetailPanel structured note', () => {
     rerender(panel('second'));
     expect(screen.queryByTestId('player')).toBeNull();
     expect(getConversationAudioUrls).toHaveBeenCalledTimes(1);
+  });
+
+  it('says that a recording could not be read instead of showing none', async () => {
+    const list = vi.mocked(getConversationAudioUrls);
+    list.mockRejectedValueOnce(new Error('offline'));
+    renderPanel(
+      baseConversation({
+        audio_files: [{ id: 'part', duration: 60 }],
+      } as unknown as Partial<Conversation>),
+    );
+    fireEvent.click(screen.getByText('Transcript'));
+    await screen.findByText('Couldn’t load the recording');
+    list.mockResolvedValueOnce([
+      { id: 'part', status: 'cached', signed_url: 'https://example.test/part' },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByTestId('player')).toHaveTextContent('cached');
+    expect(screen.queryByText(/couldn’t load/i)).toBeNull();
+  });
+
+  it('revokes the phone file on lock and needs a fresh response on unlock', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const list = vi.mocked(getConversationAudioUrls);
+    const ready = [
+      { id: 'conversation', status: 'cached', signed_url: 'https://example.test/live' },
+    ];
+    list.mockImplementationOnce(async (_, __, report) => {
+      report?.(['held']);
+      return ready;
+    });
+    vi.mocked(fetchAudioBlob).mockResolvedValueOnce('blob:test');
+    const first = baseConversation();
+    const { rerender } = renderPanel(first);
+    const panel = (locked: boolean) => (
+      <ConversationDetailPanel
+        conversationId={first.id}
+        conversation={{ ...first, is_locked: locked }}
+        loading={false}
+        onBack={vi.fn()}
+        onConversationUpdate={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    );
+    expect(fetchAudioBlob).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText('Open phone recording'));
+    expect((await screen.findByLabelText('Phone recording')).getAttribute('src')).toBe(
+      'blob:test',
+    );
+    fireEvent.click(screen.getByText('Transcript'));
+    expect(await screen.findByTestId('player')).toHaveTextContent('cached');
+    rerender(panel(true));
+    expect(screen.queryByLabelText('Phone recording')).toBeNull();
+    expect(screen.queryByTestId('player')).toBeNull();
+    expect(revoke).toHaveBeenCalledWith('blob:test');
+    expect(list).toHaveBeenCalledTimes(1);
+
+    list.mockResolvedValueOnce(ready);
+    rerender(panel(false));
+    expect(screen.queryByLabelText('Phone recording')).toBeNull();
+    expect(await screen.findByTestId('player')).toHaveTextContent('cached');
+    expect(screen.queryByText('Open phone recording')).toBeNull();
+    expect(fetchAudioBlob).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
+    revoke.mockRestore();
   });
 
   it('renders main headings, side notes last, participants and insights', async () => {

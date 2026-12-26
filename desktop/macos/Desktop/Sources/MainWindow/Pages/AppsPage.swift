@@ -1133,6 +1133,7 @@ final class ImportConnectorStatusStore: ObservableObject {
     availabilityText: String? = nil,
     syncedAt: Date = Date()
   ) {
+    guard RecordingOwnerScope.isAuthorized else { return }
     var metrics = metricsByID[connectorID] ?? ConnectorMetrics()
     if let sourceCount {
       metrics.sourceCount = max(sourceCount, 0)
@@ -2611,6 +2612,14 @@ struct AppDetailSheet: View {
     appProvider.apps.first(where: { $0.id == app.id })?.enabled ?? app.enabled
   }
 
+  /// `app` is the copy the sheet opened with. `toggleApp` flips the value it is given, so it needs
+  /// the live state, or Disable right after Install would install again.
+  private var liveApp: OmiApp {
+    var live = app
+    live.enabled = isEnabled
+    return live
+  }
+
   /// The primary action the detail-sheet button offers, derived once from the
   /// app's enabled + external-integration state. Single source of truth so the
   /// button's label and its action can never diverge: previously an enabled
@@ -2727,7 +2736,7 @@ struct AppDetailSheet: View {
                       if app.worksExternally {
                         await handleInstall()
                       } else {
-                        await appProvider.toggleApp(app)
+                        await appProvider.toggleApp(liveApp)
                       }
                     case .chat:
                       if appDetails == nil {
@@ -2759,7 +2768,7 @@ struct AppDetailSheet: View {
               if isEnabled && !appProvider.isAppLoading(app.id) && !isSettingUp {
                 // Disabling is reversible, so it is not drawn as a delete (a red trash can).
                 Button("Disable") {
-                  Task { await appProvider.toggleApp(app) }
+                  Task { await appProvider.toggleApp(liveApp) }
                 }
                 .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
                 .help("Disable this app. You can enable it again any time.")
@@ -2995,7 +3004,7 @@ struct AppDetailSheet: View {
     let alreadyDone = await APIClient.shared.isAppSetupCompleted(url: completionUrl, uid: uid)
     if alreadyDone {
       isSetupCompleted = true
-      await appProvider.enableApp(app)
+      await appProvider.enableApp(liveApp)
       return
     }
 
@@ -3022,7 +3031,7 @@ struct AppDetailSheet: View {
 
   private func handleInstall() async {
     // Step 1: Try to enable. Backend returns 400 if setup is not yet complete.
-    await appProvider.enableApp(app)
+    await appProvider.enableApp(liveApp)
 
     // Step 2: If enable succeeded (no setup required), we're done.
     if isEnabled { return }
@@ -3080,7 +3089,7 @@ struct AppDetailSheet: View {
             isSettingUp = false
           }
           // Enable the app now that setup is done
-          if !isEnabled { await appProvider.enableApp(app) }
+          if !isEnabled { await appProvider.enableApp(liveApp) }
           break
         }
       }

@@ -24,7 +24,14 @@ sorted pairs of filename and original bytes, each prefixed by a uvarint length.
 Reopen the exact generation and compare before admission. Decode a first WAL
 before claiming an owner so a torn file cannot change engines. The SQL transaction
 checks capture spans, usage, the engine seal and the admission deadline.
-Replays read committed worker status. A failed upload can remove only its own
+Replays read committed worker status. When one part of an upload was purged, the
+others keep its receipt: a replay answers for them, and 409 comes only when no part
+is left. The time of a file can lie in the purged part, so a refusal by the capture
+fence is followed by one more pass that may answer or repair a committed upload and
+admits nothing. When Go cannot answer for the account in that pass, the refusal stands
+and the upload is not handed to Python, which does not check purged times. The pass
+reads the delete marks of the parts that are left; an unreadable mark answers 503.
+A failed upload can remove only its own
 new, unreferenced generations under the exclusive privacy lock. A lost response,
 cancellation or unavailable database leaves unconfirmed generations to the
 bucket's seven-day lifecycle. Account and conversation purge include originals.
@@ -39,6 +46,8 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
   and Postgres. Regenerate the synthetic recording from backend with the
   offline Python environment and libopus using
   `PYTHONPATH=. PROVIDER_MODE=offline OMI_ENV_STAGE=offline .venv/bin/python ../backend-go/internal/adapters/syncintake/testdata/record.py`.
+* cmd/apid TestPartlyPurgedUploadKeepsItsReceipt and its neighbours run the real purge
+  of one part and of both, and repair a failed chunk that is left.
 * sessionprivacy TestOriginalRollbackAndPurge checks shared generations,
   ambiguous commits and conversation deletion.
 
@@ -107,8 +116,10 @@ Regenerate the synthetic captures from backend/ with
 ## Registered Record uploads
 
 A named POST looks up its existing dispatcher before ordinary session
-enrollment. A conversation memo is advisory and can repeat only the two
-conversation-wide waits when handoff is disabled and no handoff is present.
+enrollment. Only a pending reservation can repeat a conversation wait when
+handoff is disabled and no handoff is present. Missing jobs return a 503
+without caching it. A retry checks the current jobs even when a previous
+server cached a missing job for another file in the same conversation.
 Coverage memos bind every job field, filename and byte. A hit never renews
 its TTL. Record waits pace just one upload through the response body. A
 Retry-After header would pause unrelated uploads on shipped clients.
@@ -132,3 +143,34 @@ fill, source-position or packet proof, retained formats requiring an
 unsupported decoder, and legacy ownership changes. No routing is enabled
 here. Record artifact reads require BUCKET_BATCH_PIPELINE and a matching
 encrypted, generation-pinned reference.
+
+## Phone retry after a missing GPU upload
+
+Deploy the worker, status readers and apid before enabling retries. Require
+the second transcriber on every worker and apid. The independent document
+`rollout_cohorts/phone-upload-retry` defaults closed. Require schema_version
+1, environment prod, open true, percent 0 for QA, qa_owner_sha256 set to one
+QA UID digest and chunks_per_minute between 1 and 128 per apid process.
+Before open is set to true, the database login of apid needs UPDATE on
+these `session_chunks` columns: `route`, `object_uri`, `object_generation`,
+`attempts`, `authorized_at`, `staging_purge_at` and
+`staging_purge_if_refused_at`. `deploy/apid/sql/apid-upload-grants.sql` does
+not grant them. Without them the database refuses every repair.
+Account for all replicas before increasing the stable owner percentage.
+Set open false to stop repairs. Keep readers upgraded while accepted work
+drains. Leave the global ramp and intake control unchanged.
+
+Before opening it, cut a retry by its receipt here too. backend-sync can commit
+a receipt whose pieces are not the decoded files (SCA-10803: repeated audio is
+covered, the rest is sent as slices). This path decodes each file whole, so its
+handle would not match and every retry would be refused. `Store.RepeatReceipt`
+returns the pieces to cut by.
+
+Only the original owner and exact committed upload can repair a missing
+unsettled GPU chunk. Skip live or ambiguous device matches, refunded usage,
+changed privacy or epoch, and any previous handover. A fresh generation must
+read back byte for byte. Keep the same receipt and send only failed chunks
+through the existing second transcriber. A queued response keeps the phone
+copy. An empty retry result cannot report completion. Check
+`TestIncidentReplay` and `TestMissingRetry*` with the local emulators.
+Verify a full and partial failure on a QA phone before a wider rollout.

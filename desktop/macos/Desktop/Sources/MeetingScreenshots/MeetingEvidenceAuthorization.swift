@@ -19,8 +19,11 @@ struct MeetingEvidenceAuthorization: Sendable {
   var isCurrent: Bool { current() }
 
   /// The signed-in owner now, or nil when there is none (signed out, or mid account switch).
+  /// A pass that belongs to a recording is bound to the session that recording is finished under.
   static func captureCurrentOwner() -> MeetingEvidenceAuthorization? {
-    guard let snapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return nil }
+    guard let snapshot = RecordingOwnerScope.authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot(),
+      RuntimeOwnerIdentity.isAuthorizationCurrent(snapshot)
+    else { return nil }
     return MeetingEvidenceAuthorization(
       snapshot: snapshot, current: { RuntimeOwnerIdentity.isAuthorizationCurrent(snapshot) })
   }

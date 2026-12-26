@@ -184,14 +184,14 @@ def test_silent_notification_offloads_invalid_token_removal_and_preserves_fail_s
             entered = asyncio.Event()
             release = threading.Event()
             loop = asyncio.get_running_loop()
-            removed: list[list[str]] = []
+            removed: list[dict[str, str]] = []
 
             messaging.send_each = lambda _messages: SimpleNamespace(
                 responses=[SimpleNamespace(success=False, exception=_MessagingError('UNREGISTERED'))]
             )
 
-            def blocking_remove(tokens: list[str]) -> None:
-                removed.append(tokens)
+            def blocking_remove(refused: dict[str, str]) -> None:
+                removed.append(refused)
                 loop.call_soon_threadsafe(entered.set)
                 assert release.wait(timeout=2)
 
@@ -202,7 +202,7 @@ def test_silent_notification_offloads_invalid_token_removal_and_preserves_fail_s
                 entered,
                 release,
             )
-            assert removed == [['device-token']]
+            assert removed == [{'device-token': 'UNREGISTERED'}]
 
         asyncio.run(exercise())
         assert cache_writes['silent'] == ['user-3']

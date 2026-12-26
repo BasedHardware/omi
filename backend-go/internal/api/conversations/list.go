@@ -88,6 +88,7 @@ const (
 	homeModeHeader       = "X-Omi-Home-Page-Mode"
 	listTranscriptHeader = "X-Omi-Home-List-Transcript"
 	platformHeader       = "X-App-Platform"
+	versionHeader        = "X-App-Version"
 )
 
 // Reasons the list decode leaves a request on Python.

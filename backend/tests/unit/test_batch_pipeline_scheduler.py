@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 from threading import Event, RLock, Thread, current_thread
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
@@ -104,6 +105,13 @@ class MemoryTransaction:
         return deepcopy(jobs[0]) if len(jobs) == 1 else None
 
 
+def with_read_only(store):
+    """The production store's read-only read, for tests that count transactions. Some callers choose by its presence."""
+    store.namespace = f'memory-{uuid4()}'  # Its own: some reads are cached per namespace for the process.
+    store.run_read_only = lambda body, *, deadline=None: body(MemoryTransaction(deepcopy(store.rows)))
+    return store
+
+
 class MemoryStore:
     def __init__(self):
         self.rows = {}
@@ -131,6 +139,14 @@ class MemoryStore:
         return [
             key for (table, key), v in self.rows.items() if table == 'jobs' and v['state'] == state and v[field] <= now
         ][:limit]
+
+    def due_records(self, now, limit=100, *, above=None):
+        rows = sorted(
+            (v.get('available_at', 0), key)
+            for (table, key), v in self.rows.items()
+            if table == 'jobs' and v['state'] == 'record_pending'
+        )
+        return [(key, at) for at, key in rows if at <= now and (above is None or at > above)][:limit]
 
     def protected_retries(self, now, limit, *, after=None):
         return protected_page(self.rows, 'retry', now, min(100, limit), after=after)

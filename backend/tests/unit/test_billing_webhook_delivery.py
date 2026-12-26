@@ -457,6 +457,21 @@ def test_payment_recovery_push_defaults_on_and_is_scheduled_after_persistence(re
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('schedule, pushes', [('sched-fixture', 1), (None, 0)])
+def test_declined_scheduled_switch_sends_the_renewal_push(recovery_lane, schedule, pushes):
+    recovery_lane.invoice['billing_reason'] = 'subscription_update'
+    event = _recovery_event()
+    event['data']['object']['schedule'] = schedule
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(event, tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert [push['title'] for push in recovery_lane.notifications] == ['Payment declined'] * pushes
+
+
 def test_payment_recovery_push_off_preserves_persistence_without_invoice_retrieval(recovery_lane, monkeypatch):
     monkeypatch.setenv('PAYMENT_RECOVERY_NOTIFICATION_ENABLED', 'off')
 

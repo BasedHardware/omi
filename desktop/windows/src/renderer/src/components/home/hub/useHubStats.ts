@@ -21,12 +21,10 @@ import { getCachedHubStats, overlay, persistHubStats } from './hubStatsCache'
 // (stale-while-revalidate). The cache is uid-stamped, so a different account on
 // the same machine never inherits the previous user's numbers.
 
-// The Conversations page fetches exactly ONE cloud page (limit 100, no paging) and
-// merges local + pending rows on top, so its cloud slice is a page, not a total — a
-// user with 500 conversations has 100 cloud rows in that cache. Rendering it as
-// "100" would be a page length wearing a total's clothes. So when the cloud page
-// comes back FULL we only know the true count is AT LEAST this many, and the ribbon
-// says so ("100+"); a short page IS the whole set and is rendered exactly.
+// The Conversations page loads cloud pages as the person scrolls and merges local +
+// pending rows on top, so its cloud slice is usually not a total. While it says there is
+// more, or a snapshot of unknown completeness fills a page, we only know the true count
+// is AT LEAST this many, and the ribbon says so ("100+").
 const CLOUD_PAGE_SIZE = 100
 
 // Frames are stored up to ~once a second during active capture. Re-running the
@@ -150,7 +148,10 @@ export function useHubStats(): HubStatCounts {
   // before caching existed.
   const live: HubStatCounts = {
     conversations: rows ? rows.length : null,
-    conversationsAtLeast: cloudRows >= CLOUD_PAGE_SIZE,
+    conversationsAtLeast:
+      conversationsCache.next === undefined
+        ? cloudRows >= CLOUD_PAGE_SIZE
+        : conversationsCache.next !== null,
     tasks,
     // A FAILED fetch leaves useMemories with an empty list and loading:false (its
     // `finally` marks the cache loaded either way), so keying only on `loading`

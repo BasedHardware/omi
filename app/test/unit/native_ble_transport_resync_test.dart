@@ -410,6 +410,47 @@ void main() {
     });
   });
 
+  for (final nextReady in [false, true]) {
+    test(
+        'late control reply cannot start audio ${nextReady ? "before the next link is ready for audio" : "while disconnected"}',
+        () {
+      fakeAsync((async) {
+        transport.dispose();
+        final old = Completer<void>();
+        final current = Completer<void>();
+        final host = _FakeBleHostApi()..subscriptionResult = old;
+        transport = NativeBleTransport(uuid, hostApi: host);
+        final bridge = BleBridge.instance;
+        final table = [
+          ...services,
+          BleService(uuid: buttonServiceUuid, characteristicUuids: [buttonTriggerCharacteristicUuid]),
+        ];
+        final packets = <int>[];
+        transport.getCharacteristicStream(buttonServiceUuid, buttonTriggerCharacteristicUuid).listen((_) {});
+        transport.getCharacteristicStream(serviceUuid, charUuid).listen((packet) => packets.add(packet.first));
+        bridge.onDeviceReady(uuid, table);
+        async.flushMicrotasks();
+        const control = '$buttonServiceUuid:$buttonTriggerCharacteristicUuid';
+        expect(host.subscribed, [control]);
+
+        bridge.onPeripheralDisconnected(uuid, 'capture_recovery');
+        host.subscriptionResult = current;
+        if (nextReady) bridge.onDeviceReady(uuid, table);
+        old.complete();
+        async.flushMicrotasks();
+        expect(host.subscribed, [control, if (nextReady) control]);
+
+        if (!nextReady) bridge.onDeviceReady(uuid, table);
+        current.complete();
+        async.flushMicrotasks();
+        expect(host.subscribed, [control, control, '$serviceUuid:$charUuid']);
+        bridge.onCharacteristicValueUpdated(uuid, serviceUuid, charUuid, Uint8List.fromList([42, 0, 0]));
+        async.flushMicrotasks();
+        expect(packets, [42]);
+      });
+    });
+  }
+
   test('a repeated device-ready for a live link keeps existing subscribers streaming', () async {
     BleBridge.instance.onDeviceReady(uuid, services);
     transport.getCharacteristicStream(serviceUuid, charUuid).listen((_) {});

@@ -14,14 +14,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const sessionAllowanceHeader = "X-Omi-Allowance"
+const (
+	sessionAllowanceHeader = "X-Omi-Allowance"
+	sessionCoverDuePath    = "/internal/batch/session-cover-due"
+	maxCoverDue            = 200
+	coverDueTimeout        = 25 * time.Second
+)
 
-// allowanceClaim reads "<seconds|funded>:<period>.<signature>", signed over the
+// allowanceClaim reads "<seconds|funded|recording>:<period>.<signature>", signed over the
 // request and the owner proof's subject, so it cannot be moved to another owner,
 // route or proof window. Anything else is no claim.
 func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.AllowanceClaim {
@@ -32,7 +38,9 @@ func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.Al
 		return nil
 	}
 	out := &session.AllowanceClaim{Period: period}
-	if amount == "funded" {
+	// "recording" lets one recording through and says nothing about the owner's uploads. An older
+	// workerd doesn't know the word and reads the plan, where "funded" would release all held audio.
+	if amount == "funded" || amount == "recording" {
 		out.Funded = true
 	} else if n, err := strconv.ParseInt(amount, 10, 64); err != nil || n < 0 {
 		return nil
@@ -60,11 +68,13 @@ func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "periods": periods, "fresh": fresh, "metered": metered})
 }
 
-// paidRelease unparks the proved owner's held chunks once Python has saved a
-// paid plan. workerd reads the plan itself; the key makes a retry return the
-// first call's state without releasing anything again. A dry run answers the
-// same and writes nothing, so an operator can see what a release would do.
-func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid string) {
+// paidRelease returns the proved owner's held audio to work once Python has saved
+// what covers it. The signed allowance decision says how much; without one workerd
+// reads the plan itself. The key makes a retry return the first call's state
+// without releasing anything again. A dry run answers the same and writes nothing,
+// so an operator can see what a release would do.
+func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
+	uid := proof.uid
 	var request struct {
 		Key    string `json:"key"`
 		DryRun bool   `json:"dry_run"`
@@ -78,7 +88,7 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid str
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	release, err := s.store.ReleasePaid(ctx, uid, request.Key, request.DryRun)
+	release, err := s.store.ReleasePaid(ctx, uid, request.Key, proof.allowance, request.DryRun)
 	switch {
 	// An owner being deleted never gets a release; a retry would only wait out the park window.
 	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrOwnerDeleting):
@@ -91,9 +101,36 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid str
 			s.observeRelease(release.State)
 		}
 		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
-			"chunks", release.Chunks, "seconds", release.Seconds, "dry_run", request.DryRun)
+			"chunks", release.Chunks, "seconds", release.Seconds, "reopened", release.Reopened, "over_limit", release.OverLimit,
+			"gone", release.Gone, "already_recorded", release.Recorded, "already_recorded_seconds", release.RecordedSeconds,
+			"left_seconds", release.LeftSeconds, "dry_run", request.DryRun)
 		writeBatchCompute(w, http.StatusOK, map[string]any{
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
+			"reopened": release.Reopened, "over_limit": release.OverLimit, "already_recorded": release.Recorded,
 		})
 	}
+}
+
+type sessionCoverDueWire struct {
+	batchWireVersion
+	After string `json:"after"`
+	Limit int    `json:"limit"`
+}
+
+// registerSessionCoverDue looks at the next owners by ID and lists those whose
+// allowance the backend must resolve again before their held audio is lost. The
+// list spans owners, so it takes the backend's own identity and no owner proof.
+func registerSessionCoverDue(mux *http.ServeMux, auth batchComputeEndpoint, store *sessionstore.Store) {
+	mux.HandleFunc("POST "+sessionCoverDuePath, auth.authenticateWithin(coverDueTimeout, batchRequest(func(w http.ResponseWriter, r *http.Request, body *sessionCoverDueWire) {
+		if body.Limit < 1 || body.Limit > maxCoverDue {
+			batchComputeError(w, http.StatusBadRequest)
+			return
+		}
+		owners, next, err := store.CoverDue(r.Context(), body.After, body.Limit)
+		if err != nil {
+			batchComputeError(w, http.StatusServiceUnavailable)
+			return
+		}
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "owners": owners, "next": next})
+	})))
 }

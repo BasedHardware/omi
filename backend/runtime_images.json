@@ -6,7 +6,6 @@
     "messaging-maintenance": "backend",
     "diarizer": "diarizer",
     "batch-pipeline-worker": "batch-pipeline-worker",
-    "nllb-translation": "nllb-translation",
     "pusher": "pusher",
     "parakeet": "parakeet",
     "vad": "models"
@@ -42,8 +41,7 @@
     "gpu-live": {
       "images": {
         "parakeet": "backend/parakeet/Dockerfile",
-        "models": "backend/modal/requirements.txt",
-        "nllb-translation": "backend/nllb_translation/requirements.txt"
+        "models": "backend/modal/requirements.txt"
       }
     }
   },
@@ -188,6 +186,7 @@
         "backend/testing/parity_pack_v0",
         "backend/utils/__init__.py",
         "backend/utils/account_cutover",
+        "backend/utils/action_item_visibility.py",
         "backend/utils/admin_key.py",
         "backend/utils/agent_capabilities",
         "backend/utils/ai_profile_refresh.py",
@@ -209,6 +208,7 @@
         "backend/utils/capture_day_mark.py",
         "backend/utils/capture_evidence.py",
         "backend/utils/chat_followup.py",
+        "backend/utils/checkout_guard.py",
         "backend/utils/client_device.py",
         "backend/utils/cloud_admission.py",
         "backend/utils/cloud_tasks.py",
@@ -270,6 +270,7 @@
         "backend/utils/metric_collectors.py",
         "backend/utils/metrics.py",
         "backend/utils/metrics_smart_merge.py",
+        "backend/utils/memory_search_coverage.py",
         "backend/utils/model_text.py",
         "backend/utils/notification_dispatch.py",
         "backend/utils/notification_text.py",
@@ -430,6 +431,7 @@
         "backend/testing/parity_pack_v0",
         "backend/utils/__init__.py",
         "backend/utils/account_cutover",
+        "backend/utils/action_item_visibility.py",
         "backend/utils/admin_key.py",
         "backend/utils/agent_capabilities",
         "backend/utils/ai_profile_refresh.py",
@@ -451,6 +453,7 @@
         "backend/utils/capture_day_mark.py",
         "backend/utils/capture_evidence.py",
         "backend/utils/chat_followup.py",
+        "backend/utils/checkout_guard.py",
         "backend/utils/client_device.py",
         "backend/utils/cloud_admission.py",
         "backend/utils/cloud_tasks.py",
@@ -513,6 +516,7 @@
         "backend/utils/metric_collectors.py",
         "backend/utils/metrics.py",
         "backend/utils/metrics_smart_merge.py",
+        "backend/utils/memory_search_coverage.py",
         "backend/utils/model_text.py",
         "backend/utils/notification_dispatch.py",
         "backend/utils/notification_text.py",
@@ -629,6 +633,7 @@
         "backend/testing/parity_pack_v0",
         "backend/utils/__init__.py",
         "backend/utils/account_cutover",
+        "backend/utils/action_item_visibility.py",
         "backend/utils/admin_key.py",
         "backend/utils/agent_capabilities",
         "backend/utils/ai_profile_refresh.py",
@@ -650,6 +655,7 @@
         "backend/utils/capture_day_mark.py",
         "backend/utils/capture_evidence.py",
         "backend/utils/chat_followup.py",
+        "backend/utils/checkout_guard.py",
         "backend/utils/client_device.py",
         "backend/utils/cloud_admission.py",
         "backend/utils/cloud_tasks.py",
@@ -711,6 +717,7 @@
         "backend/utils/metric_collectors.py",
         "backend/utils/metrics.py",
         "backend/utils/metrics_smart_merge.py",
+        "backend/utils/memory_search_coverage.py",
         "backend/utils/model_text.py",
         "backend/utils/notification_dispatch.py",
         "backend/utils/notification_text.py",
@@ -824,12 +831,14 @@
         "backend/routers/listen/parity_pack_export.py",
         "backend/routers/listen/parity_telemetry.py",
         "backend/scripts/__init__.py",
+        "backend/scripts/go_session_audio_worker.py",
         "backend/scripts/record_projection_rebuild_job.py",
         "backend/scripts/record_seal_repair_job.py",
         "backend/scripts/record_seal_sweep.py",
         "backend/testing/parity_pack_v0",
         "backend/utils/__init__.py",
         "backend/utils/account_cutover",
+        "backend/utils/action_item_visibility.py",
         "backend/utils/admin_key.py",
         "backend/utils/agent_capabilities",
         "backend/utils/ai_profile_refresh.py",
@@ -851,6 +860,7 @@
         "backend/utils/capture_day_mark.py",
         "backend/utils/capture_evidence.py",
         "backend/utils/chat_followup.py",
+        "backend/utils/checkout_guard.py",
         "backend/utils/client_device.py",
         "backend/utils/cloud_admission.py",
         "backend/utils/cloud_tasks.py",
@@ -912,6 +922,7 @@
         "backend/utils/metric_collectors.py",
         "backend/utils/metrics.py",
         "backend/utils/metrics_smart_merge.py",
+        "backend/utils/memory_search_coverage.py",
         "backend/utils/model_text.py",
         "backend/utils/notification_dispatch.py",
         "backend/utils/notification_text.py",
@@ -1049,21 +1060,6 @@
         "backend/utils/__init__.py",
         "backend/utils/logging_config.py"
       ]
-    },
-    "nllb-translation": {
-      "platform": "gke",
-      "role": "gpu-live",
-      "image": "nllb-translation",
-      "current_image": "nllb-translation",
-      "current_deploy": [
-        ".github/workflows/gcp_nllb_translation.yml"
-      ],
-      "installed": false,
-      "deploy_policy": "nllb-translation",
-      "source_paths": [
-        "backend/nllb_translation",
-        "backend/omi_logging.py"
-      ]
     }
   },
   "non_runtime_files": [
@@ -1099,6 +1095,7 @@
         "backend/testing/parity_pack_v0",
         "backend/utils/__init__.py",
         "backend/utils/account_cutover",
+        "backend/utils/action_item_visibility.py",
         "backend/utils/admin_key.py",
         "backend/utils/agent_capabilities",
         "backend/utils/ai_profile_refresh.py",
@@ -1120,6 +1117,7 @@
         "backend/utils/capture_day_mark.py",
         "backend/utils/capture_evidence.py",
         "backend/utils/chat_followup.py",
+        "backend/utils/checkout_guard.py",
         "backend/utils/client_device.py",
         "backend/utils/cloud_admission.py",
         "backend/utils/cloud_tasks.py",
@@ -1181,6 +1179,7 @@
         "backend/utils/metric_collectors.py",
         "backend/utils/metrics.py",
         "backend/utils/metrics_smart_merge.py",
+        "backend/utils/memory_search_coverage.py",
         "backend/utils/model_text.py",
         "backend/utils/notification_dispatch.py",
         "backend/utils/notification_text.py",
@@ -1654,6 +1653,8 @@
         "google.cloud.firestore_v1.services.firestore",
         "google.cloud.firestore_v1.services.firestore.FirestoreAsyncClient",
         "google.cloud.firestore_v1.services.firestore.FirestoreClient",
+        "google.cloud.firestore_v1.services.firestore.transports.grpc",
+        "google.cloud.firestore_v1.services.firestore.transports.grpc.FirestoreGrpcTransport",
         "google.cloud.firestore_v1.transaction",
         "google.cloud.firestore_v1.transaction.Transaction",
         "google.cloud.firestore_v1.transaction._Transactional",
@@ -1688,6 +1689,7 @@
         "google.rpc",
         "google.rpc.status_pb2",
         "google_crc32c",
+        "grpc",
         "httpx",
         "jsonschema",
         "jsonschema.ValidationError",
@@ -1826,7 +1828,8 @@
         "typing_extensions",
         "typing_extensions.TypeAliasType",
         "ulid",
-        "ulid.ULID"
+        "ulid.ULID",
+        "yaml"
       ],
       "dependency_probe_exclusions": {
         "omi_plugin_sdk": "models.structured imports the SDK only when a full checkout is present; job images use its built-in fallback."
@@ -1950,7 +1953,8 @@
         "diarizer.staging_privacy_probe",
         "scripts.record_seal_sweep",
         "scripts.record_seal_repair_job",
-        "scripts.record_seal_worker"
+        "scripts.record_seal_worker",
+        "scripts.go_session_audio_worker"
       ],
       "image_import_smoke": false,
       "smoke_entrypoints": [
@@ -1959,7 +1963,8 @@
         "diarizer.staging_privacy_probe",
         "scripts.record_seal_sweep",
         "scripts.record_seal_repair_job",
-        "scripts.record_seal_worker"
+        "scripts.record_seal_worker",
+        "scripts.go_session_audio_worker"
       ],
       "dependency_probe_smoke": true,
       "dependency_probe_exclusions": {
@@ -1985,26 +1990,6 @@
         "utils.logging_config": "The parakeet checkout shim omi_logging_config.py re-exports this module. The image overwrites that shim with logging_config.py because the NeMo image already binds the name utils, and the -I probe cannot see /app.",
         "utils.speakers.policy": "The parakeet checkout shim omi_speaker_policy.py re-exports this module. The image overwrites that shim with utils/speakers/policy.py (Dockerfile COPY) because the NeMo image already binds the name utils, and the -I probe cannot see /app."
       },
-      "pull_request_smoke": false
-    },
-    {
-      "name": "nllb-translation",
-      "dockerfile": "backend/nllb_translation/Dockerfile",
-      "deployment_workflows": [
-        ".github/workflows/gcp_nllb_translation.yml"
-      ],
-      "build_context": ".",
-      "source_root": "backend/nllb_translation",
-      "dependency_probe_exclusions": {
-        "omi_logging": "Standalone first-party module copied into /app; the isolated dependency probe cannot see /app."
-      },
-      "workdir": "/app",
-      "entrypoints": [
-        "main"
-      ],
-      "image_import_smoke": true,
-      "smoke_python": "python3",
-      "dependency_probe_smoke": true,
       "pull_request_smoke": false
     },
     {

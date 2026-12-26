@@ -305,7 +305,6 @@ async def test_shutdown_drains_and_closes_the_pool_but_allows_a_later_lifespan(m
     assert ledger._ledger_executor is None
 
 
-@pytest.mark.slow
 @pytest.mark.asyncio
 async def test_the_pending_cap_counts_writes_until_firestore_actually_returns(monkeypatch) -> None:
     import threading
@@ -327,6 +326,8 @@ async def test_the_pending_cap_counts_writes_until_firestore_actually_returns(mo
         assert ledger.schedule_managed_attempt(_attempt(request_id='c')) is False  # cap holds
     finally:
         release.set()
+        # The short timeout above shows it does not free a slot; the drain must outlast a loaded runner.
+        monkeypatch.setenv(ledger.ACCOUNTING_WRITE_TIMEOUT_SECONDS_ENV_VAR, '5')
         await ledger.drain_pending_writes()
     assert not ledger._pending_writes
 
@@ -621,6 +622,7 @@ async def _run_relay(
     monkeypatch.setattr(omni_relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _surface: None)
     monkeypatch.setattr(omni_relay, 'run_blocking', _passthrough)
     monkeypatch.setattr(omni_relay, 'get_current_user_uid_ws_listen', AsyncMock(return_value=UID))
+    monkeypatch.setattr(omni_relay, 'enforce_account_deletion_ws_access', lambda _uid: None)
     monkeypatch.setattr(omni_relay, 'get_byok_keys', lambda: dict(validated))
     monkeypatch.setattr(
         omni_relay.users_db, 'is_byok_active', lambda _uid: byok if byok_enrolled is None else byok_enrolled
@@ -1025,7 +1027,6 @@ async def test_relay_frames_without_a_turn_write_nothing(monkeypatch, ledger_cli
 # --- deploy contract ------------------------------------------------------------------
 
 
-@pytest.mark.slow
 def test_the_accounting_switch_reaches_every_serving_identity_of_both_surfaces() -> None:
     """The manifest declares the flag; these are the files that actually put it on the pod/revision."""
     backend = Path(__file__).resolve().parents[2]

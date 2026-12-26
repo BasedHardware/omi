@@ -523,7 +523,7 @@ class _CountQuery:
                 'count': len(docs),
             }
         )
-        return SimpleNamespace(get=lambda: [[SimpleNamespace(value=len(docs))]])
+        return SimpleNamespace(get=lambda **kwargs: [[SimpleNamespace(value=len(docs))]])
 
 
 class _CountFirestore:
@@ -660,13 +660,23 @@ def _visible_list_ids(monkeypatch, docs, *, include_discarded):
 
 
 @pytest.mark.parametrize(
+    'aggregate,indexed',
+    [(None, True), ('on', True), ('invalid', True), ('off', False), (' FALSE ', False), ('0', False), ('no', False)],
+)
+@pytest.mark.parametrize(
     'visible,donors,deleted,duplicates',
     # Use one-tenth scale for the fast unit suite. Snapshot counts are exact.
     [(400, 600, 4, 50), (800, 2000, 96, 400)],
 )
-def test_donor_heavy_count_excludes_redirects_before_streaming(monkeypatch, visible, donors, deleted, duplicates):
+def test_donor_heavy_count_excludes_redirects_before_streaming(
+    monkeypatch, visible, donors, deleted, duplicates, aggregate, indexed
+):
     from utils.sync import bridge_pending
 
+    if aggregate is None:
+        monkeypatch.delenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', aggregate)
     now = 1_800_000_000
     monkeypatch.setattr(bridge_pending, 'current_time', lambda: now)
     hold = {'sync_bridge_pending': {'expires_at': now + 100}}
@@ -693,20 +703,29 @@ def test_donor_heavy_count_excludes_redirects_before_streaming(monkeypatch, visi
             yield snapshot
 
     monkeypatch.setattr(_CountQuery, 'stream', track_stream)
-    count, _ = _real_count(monkeypatch, docs=docs, statuses=_INCIDENT_STATUSES)
+    count, record = _real_count(monkeypatch, docs=docs, statuses=_INCIDENT_STATUSES)
 
     assert count == len(listed) == visible - 1
-    assert streamed == {
-        'deleted': deleted + 1,
-        'dream_duplicate_of': duplicates,
-        'sync_bridge_pending.expires_at': 4,  # One probe and three projected rows.
-    }
+    if indexed:
+        assert len(record) == 16
+        assert streamed == {'sync_bridge_pending.expires_at': 3}
+    else:
+        assert len(record) == 1  # Base only.
+        assert streamed == {
+            'deleted': deleted + 1,
+            'dream_duplicate_of': duplicates,
+            'sync_bridge_pending.expires_at': 4,  # One probe and three projected rows.
+        }
 
 
+@pytest.mark.parametrize('aggregate', ['off', 'on'])
 @pytest.mark.parametrize('include_discarded,expected', [(False, 3), (True, 10)])
-def test_count_matches_list_for_legacy_discarded_and_overlapping_hidden_rows(monkeypatch, include_discarded, expected):
+def test_count_matches_list_for_legacy_discarded_and_overlapping_hidden_rows(
+    monkeypatch, aggregate, include_discarded, expected
+):
     from utils.sync import bridge_pending
 
+    monkeypatch.setenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', aggregate)
     now = 1_800_000_000
     monkeypatch.setattr(bridge_pending, 'current_time', lambda: now)
     hold = {'sync_bridge_pending': {'expires_at': now + 100}}
@@ -1138,3 +1157,75 @@ def test_filtered_scan_uses_one_deadline_for_all_streams(monkeypatch, rpc_timeou
     assert timeouts == [24, 14, 4]
     assert elapsed == 24
     assert error.value.status_code == 503
+
+
+def test_home_count_aggregates_every_static_overlap_in_constant_queries(monkeypatch):
+    monkeypatch.setenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', 'true')
+    common = {'created_at': _T1, 'status': 'completed', 'discarded': False}
+    layers = [
+        {'deleted': True},
+        {'recording': True},
+        {'pre_pairing_quarantined': True},
+        {'dream_duplicate_of': 'other'},
+    ]
+    docs = [{**common, 'id': 'visible'}]
+    for i in range(15000):
+        row = {**common, 'id': str(i)}
+        for bit, layer in enumerate(layers):
+            if (1 + i % 15) & (1 << bit):
+                row.update(layer)
+        docs.append(row)
+    docs.extend(
+        [
+            {**common, 'id': 'legacy', 'status': 'processing'},
+            {**common, 'id': 'donor', 'deleted': True, 'discarded': True},
+            {**common, 'id': 'other', 'status': 'in_progress', 'deleted': True},
+        ]
+    )
+    original = _CountQuery.stream
+
+    def stream(self, **kwargs):
+        assert self._filters[0].field_path == 'sync_bridge_pending.expires_at'
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(_CountQuery, 'stream', stream)
+    result, record = _real_count(monkeypatch, docs=docs, statuses=_INCIDENT_STATUSES)
+    assert result == 2
+    assert len(record) == 16  # Base and the 15 non-empty subsets of four layers.
+    assert all(('discarded', '==', False) in call['filters'] for call in record)
+
+
+def test_home_aggregate_deadline_is_shared_across_intersections(monkeypatch):
+    from database import conversation_visibility_counts as visibility
+    from fastapi import HTTPException
+
+    monkeypatch.setenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', '1')
+    elapsed = 0
+
+    def count(self):
+        def get(*, timeout, retry):
+            nonlocal elapsed
+            assert timeout == 24 - elapsed
+            elapsed += 2
+            return [[SimpleNamespace(value=0)]]
+
+        return SimpleNamespace(get=get)
+
+    monkeypatch.setattr(visibility, 'monotonic', lambda: elapsed)
+    monkeypatch.setattr(_CountQuery, 'count', count)
+    with pytest.raises(HTTPException) as error:
+        visibility.count_hidden(_CountQuery([], []), include_discarded=False, statuses=_INCIDENT_STATUSES)
+    assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize('size,expected_calls', [(10, 16), (11, 1), (20, 1)])
+def test_home_count_uses_bounded_scans_above_ten_statuses(monkeypatch, size, expected_calls):
+    monkeypatch.delenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', raising=False)
+    statuses = ['completed'] + [f'status-{i}' for i in range(size - 1)]
+    docs = [
+        {'id': 'hidden', 'discarded': False, 'deleted': True, 'status': 'completed'},
+        {'id': 'visible', 'discarded': False, 'status': 'completed'},
+    ]
+    count, record = _real_count(monkeypatch, docs=docs, statuses=statuses)
+    assert count == 1
+    assert len(record) == expected_calls

@@ -56,8 +56,17 @@ func authorizeBatchCompute(validate func(context.Context, string, string) (*idto
 	}
 }
 
+type intakeRoutes interface {
+	HandleFunc(string, func(http.ResponseWriter, *http.Request))
+}
+
 func (e batchComputeEndpoint) routes() *http.ServeMux {
 	mux := http.NewServeMux()
+	e.mount(mux)
+	return mux
+}
+
+func (e batchComputeEndpoint) mount(mux intakeRoutes) {
 	add := func(action string, handle http.HandlerFunc) {
 		mux.HandleFunc("POST "+batchComputePath+action, e.authenticate(handle))
 	}
@@ -69,12 +78,15 @@ func (e batchComputeEndpoint) routes() *http.ServeMux {
 	add("fail", batchRequest(e.fail))
 	add("defer", batchRequest(e.deferWork))
 	add("release", batchRequest(e.release))
-	return mux
 }
 
 func (e batchComputeEndpoint) authenticate(handle http.HandlerFunc) http.HandlerFunc {
+	return e.authenticateWithin(batchComputeTimeout, handle)
+}
+
+func (e batchComputeEndpoint) authenticateWithin(limit time.Duration, handle http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), batchComputeTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), limit)
 		defer cancel()
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		status := http.StatusUnauthorized

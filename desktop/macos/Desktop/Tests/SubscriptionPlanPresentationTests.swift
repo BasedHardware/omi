@@ -45,6 +45,14 @@ final class SubscriptionPlanPresentationTests: XCTestCase {
     XCTAssertEqual(SubscriptionPlanPresentation.resubscribeFirst, "Resubscribe first to change plans.")
   }
 
+  func testRenewalConfirmationIsDroppedOnceThePlanNoLongerRenews() {
+    let line = "Your Plus plan will renew on Nov 3, 2026."
+    XCTAssertEqual(
+      SubscriptionPlanPresentation.confirmation(line, cancelAtPeriodEnd: false, hasPaidPlan: true), line)
+    XCTAssertNil(SubscriptionPlanPresentation.confirmation(line, cancelAtPeriodEnd: true, hasPaidPlan: true))
+    XCTAssertNil(SubscriptionPlanPresentation.confirmation(line, cancelAtPeriodEnd: false, hasPaidPlan: false))
+  }
+
   func testUnknownPlanUsesNeutralCopyAndNoPaidCapability() {
     let plan = SubscriptionPlanType(rawValue: "future_plan_123")
 

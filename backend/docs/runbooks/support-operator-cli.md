@@ -54,7 +54,7 @@ flight falls through to the normal delete.
 | Command | Effect |
 | --- | --- |
 | `hold status <uid>` | Hold document, deletion gate, account-deletion state, hold events, deletes made while held |
-| `hold place <uid> [--review-by YYYY-MM-DD] --apply` | Places (or refreshes the audit fields of) a hold; default review in 180 days, at most 730; verifies the fence afterwards; sets a GCS temporary hold across the account's `syncing-local` and batch staging objects via paginated scans (idempotent, rerun to cover new objects; see [support-api-cloud-run.md](support-api-cloud-run.md#legal-holds-and-the-staging-bucket)) |
+| `hold place <uid> [--review-by YYYY-MM-DD] --apply` | Places (or refreshes the audit fields of) a hold; default review in 180 days, at most 730; verifies the fence afterwards; sets a GCS temporary hold across the account's `syncing-local` and batch staging objects via paginated scans, including hidden versions that its age rule will erase (idempotent, rerun to cover new objects; see [support-api-cloud-run.md](support-api-cloud-run.md#legal-holds-and-the-staging-bucket)) |
 | `hold release <uid> --apply` | Releases; verifies deletion is permitted again; clears only the staging and `syncing-local` holds `place` set; reports follow-up |
 | `hold list [--all]` | Active holds, with `review_overdue` and `missing_audit` flags |
 
@@ -82,6 +82,9 @@ flags them as `missing_audit`, and `hold place` on them backfills the fields.
 - A held cascade delete does not cancel the conversation's action-item
   reminders until its erasure runs after release; the conversation itself is
   hidden at once.
+- Chat attachments a user cleared while held (the `users/{uid}/files` rows with
+  their text, and the provider copies) are kept. Their erasure is still owed
+  after release; they go with the account.
 
 ### Kill switch
 
@@ -99,6 +102,22 @@ cascade delete is answered `409 account_gate_busy`.
   sealed copy (a GCS object `temporaryHold`) or a DSAR export.
 - Logs, third-party processors (STT, LLM, vector stores) and data the user
   holds on their own devices.
+
+## Deletion requests
+
+A mark for an account whose owner asked for deletion while that deletion has not started yet. Set it only
+after the owner confirmed from the account's own email address that the whole account goes. A request to
+erase only some data gets no mark: that person keeps using the account. `--ticket` must be the case number.
+
+| Command | Effect |
+| --- | --- |
+| `deletion-request set <uid> --whole-account --apply` | Sets the mark; refused without `--whole-account` and if the deletion already started. A second set keeps the first date and case number |
+| `deletion-request clear <uid> --apply` | Takes it off when the owner changes their mind; the next mass send includes them again |
+
+The mark only leaves the account out of mass and marketing pushes and emails (`utils/mass_sends.py`): wear
+reminders and lessons, silent-device pushes, the new-owner price reminder and the day-3 email. It erases
+nothing, blocks no access and changes no legal hold or subscription. Service messages still go out. The output
+names no account, no API returns the mark, and the account wipe erases it.
 
 ## Retention check and DSAR export
 

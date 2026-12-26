@@ -26,17 +26,3 @@ def memory_list_response(
     headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     return JSONResponse(content=jsonable_encoder(memory_api_payloads(values, exposure)), headers=dict(headers or {}))
-
-
-def memory_batch_response(
-    values: Iterable[BaseModel | dict[str, Any]],
-    exposure: MemoryApiExposure,
-    *,
-    created_count: int,
-    headers: Mapping[str, str] | None = None,
-) -> JSONResponse:
-    content = {
-        'memories': memory_api_payloads(values, exposure),
-        'created_count': created_count,
-    }
-    return JSONResponse(content=jsonable_encoder(content), headers=dict(headers or {}))

@@ -168,7 +168,6 @@ _SCAN_FILES: tuple[str, ...] = (
     'utils/retrieval/graph.py',
     'utils/retrieval/safety.py',
     'utils/retrieval/tool_result_boundaries.py',
-    'utils/retrieval/web_search_gate.py',
     'utils/retrieval/keyframe_policy.py',
     'utils/retrieval/frame_request_storage.py',
     'utils/retrieval/frame_request_policy.py',
@@ -211,7 +210,9 @@ _ALLOWED_SCOPES: FrozenSet[tuple[str, str]] = frozenset(
         ('routers/developer_segments_models.py', 'CreateConversationFromTranscriptRequest'),
         ('routers/developer.py', '_accepted_client_projection'),
         ('routers/developer.py', '_ingest_conversation_from_segments'),
-        ('routers/developer.py', '_process_validated_from_segments'),
+        # The validated upload carries the projection to the store or to the inline run.
+        ('routers/developer.py', '_FromSegmentsUpload'),
+        ('routers/developer.py', '_process_from_segments_inline'),
         # Admission clears the display projection when the underlying transcript is filtered.
         ('routers/developer_segments.py', 'admit_segments'),
         ('utils/conversations/process_conversation.py', '<module>'),
@@ -284,8 +285,9 @@ PINNED_REFERENCES: FrozenSet[Reference] = frozenset(
         Reference('routers/developer.py', '_bind_projection_to_segments', 'ClientProcessing'),
         Reference('routers/developer.py', '_bind_late_client_projection', 'client_processing'),
         Reference('routers/developer.py', '_ingest_conversation_from_segments', 'client_projection'),
-        Reference('routers/developer.py', '_process_validated_from_segments', 'ClientProcessing'),
-        Reference('routers/developer.py', '_process_validated_from_segments', 'client_projection'),
+        Reference('routers/developer.py', '_FromSegmentsUpload', 'ClientProcessing'),
+        Reference('routers/developer.py', '_FromSegmentsUpload', 'client_projection'),
+        Reference('routers/developer.py', '_process_from_segments_inline', 'client_projection'),
         Reference('routers/developer_segments.py', 'admit_segments', 'client_processing'),
         Reference('routers/conversations.py', '<module>', 'ClientProcessing'),
         Reference('models/conversation.py', 'ProcessConversationRequest', 'client_processing'),
@@ -503,7 +505,7 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # field allowlist and feeds a hash, never a client or intelligence view.
         DumpSite('routers/developer.py', '_derived_client_session_id', 'model_dump'),
         DumpSite('routers/developer.py', '_ingest_conversation_from_segments', 'model_dump'),
-        DumpSite('routers/developer.py', '_process_validated_from_segments', 'model_dump'),
+        DumpSite('routers/developer.py', '_process_from_segments_inline', 'model_dump'),
         # Blank-session retry identity hashes only fixed recording facts;
         # client_processing and other display projections are excluded. This
         # serialization derives the digest only; it is not persisted or sent
@@ -546,6 +548,9 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # Authenticated app-only list response after list redaction. The
         # negotiated serializer feeds the HTTP response, never an intelligence sink.
         DumpSite('routers/conversations.py', 'get_conversations', 'model_dump'),
+        # Authenticated SSE completion payload for /reprocess/stream, carrying the same
+        # conversation shape as the JSON reprocess response.
+        DumpSite('routers/conversations.py', 'generate', 'model_dump'),
         DumpSite('routers/conversations.py', 'process_in_progress_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'finalize_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'link_calendar_event', 'model_dump'),
@@ -559,7 +564,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # protected persistence/remapping, never a Conversation or LLM payload.
         # TranscriptSegment cannot carry the client_processing projection.
         DumpSite('database/conversations.py', 'commit', 'model_dump'),
-        DumpSite('database/conversations.py', 'store_model_segments_result', 'model_dump'),
         DumpSite('database/conversations.py', '_store', 'model_dump'),
         # _get_goal_context / suggest_goal dump MemoryDB records (not
         # Conversation) after switching the legacy memories read to the
@@ -586,12 +590,10 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('database/task_recommendations.py', 'create_outcome', 'model_dump'),
         DumpSite('database/task_recommendations.py', 'replace_context_snapshot', 'model_dump'),
         DumpSite('database/task_recommendations.py', 'replace_open_loop_snapshot', 'model_dump'),
-        DumpSite('utils/apps.py', 'update_persona_prompt', 'dict'),
-        # generate_persona_prompt / generate_persona_desc dump MemoryDB records
-        # (not Conversation) after switching the legacy memories read to the
-        # canonical MemoryService.read(), mirroring update_persona_prompt above.
+        # _persona_sources / generate_persona_desc dump MemoryDB records
+        # (not Conversation) from the canonical MemoryService.read().
         # MemoryDB has no client_processing field.
-        DumpSite('utils/apps.py', 'generate_persona_prompt', 'dict'),
+        DumpSite('utils/apps.py', '_persona_sources', 'dict'),
         DumpSite('utils/apps.py', 'generate_persona_desc', 'dict'),
         DumpSite('utils/task_intelligence/backend_capture.py', 'policy_signals', 'model_dump'),
         DumpSite('utils/task_intelligence/conversation_capture.py', 'canonical_fields', 'model_dump'),
@@ -775,6 +777,9 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         # Server-owned app projection from current batch-job evidence, never
         # stored or accepted from clients. Not a client-processing field.
         'transcription_admission',
+        # Read answer of the free-history rule (utils/conversations/history_gate.py): why the
+        # row is locked. Never stored or client-authored; clients word the lock with it.
+        'lock_reason',
         # Recordings and conversations (v3): written only by the server-side builder,
         # planner and processing settle (utils/conversations/v3/), never client-authored.
         # NOT projection-family: clients need them (Home visibility and tile state).
@@ -801,6 +806,7 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'v3_manual_cut_at',
         'v3_pending',
         'v3_process_pending',
+        'v3_quiet_repair',
         'v3_recording_ids',
         'v3_rewrites',
         # Server-computed v3 planner metadata. NOT projection-family.

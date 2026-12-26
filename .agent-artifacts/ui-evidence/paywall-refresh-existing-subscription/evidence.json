@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-unpaid-invoice.png",
+      "platform": "mobile-android",
+      "description": "Plans & Billing directs a Basic account with a declined first charge to its existing invoice. Physical Samsung SM-A155M with a local test subscription response.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

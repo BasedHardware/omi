@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import 'package:omi/ui/navigation/omi_panes.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 /// Builds the light and dark Material 2 themes from the same semantic palette.
-ThemeData buildOmiTheme({Brightness brightness = Brightness.dark}) {
-  final palette = OmiColors.forBrightness(brightness);
+/// [fresh] takes the light one from the omi.me look.
+ThemeData buildOmiTheme({Brightness brightness = Brightness.dark, bool fresh = false}) {
+  final palette = OmiColors.forBrightness(brightness, fresh: fresh);
   final dark = brightness == Brightness.dark;
   final scheme = ColorScheme(
     brightness: brightness,
@@ -20,7 +22,11 @@ ThemeData buildOmiTheme({Brightness brightness = Brightness.dark}) {
     surface: palette.surface0,
     onSurface: palette.textPrimary,
   );
-  final overlay = dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
+  final overlay = dark
+      ? SystemUiOverlayStyle.light
+      : fresh
+          ? OmiFresh.systemBars
+          : SystemUiOverlayStyle.dark;
 
   return ThemeData(
     useMaterial3: false,
@@ -65,6 +71,8 @@ ThemeData buildOmiTheme({Brightness brightness = Brightness.dark}) {
       modalBackgroundColor: palette.surface1,
       dragHandleColor: palette.border,
       dragHandleSize: const Size(36, 4),
+      // As wide as a phone's screen, and a readable column on a larger one.
+      constraints: const BoxConstraints.tightFor(width: OmiPaneGeometry.readableWidth),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((states) {

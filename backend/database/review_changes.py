@@ -409,6 +409,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                     .to_dict()
                 )
                 from database.conversations import decode_transcript_segments_verified
+                from utils.agent_capabilities.transcripts import line_index, line_places
 
                 def decode(state):
                     return decode_transcript_segments_verified(
@@ -423,8 +424,9 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                     if index >= min(len(before_segments), len(after_segments))
                     or before_segments[index].get('text') != after_segments[index].get('text')
                 }
+                places = line_places(after_segments if expected == 'after' else before_segments)
                 if any(
-                    not row['undone'] and row['segment_index'] in touched
+                    not row['undone'] and line_index(places, row) in touched
                     for row in store.require_doc(uid, overlay)['source']
                 ):
                     raise store.ReviewConflict('Transcript has a dependent newer correction')

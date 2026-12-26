@@ -21,7 +21,7 @@ func TestSparseGroupingEvidence(t *testing.T) {
 			}
 			segments[i] = row
 		}
-		if err := prepareSegments(codec, "owner", segments, time.Time{}, false); err != nil {
+		if err := prepareSegments(codec, "owner", segments, time.Time{}, false, true); err != nil {
 			t.Fatal(err)
 		}
 		for i, item := range segments {
@@ -56,7 +56,7 @@ func TestGroupingPlaintextBudget(t *testing.T) {
 	if plain <= 64<<10 || plain >= 96<<10 || sealed == 0 || sealed > 96<<10 {
 		t.Fatalf("invalid fixture: plain=%d sealed=%d", plain, sealed)
 	}
-	if err := prepareSegments(codec, "owner", segments, time.Time{}, false); err != nil {
+	if err := prepareSegments(codec, "owner", segments, time.Time{}, false, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range segments {

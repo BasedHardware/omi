@@ -54,6 +54,7 @@ class TestSetUserSpeakerEmbedding:
         call_args = mock_user_ref.update.call_args[0][0]
         assert call_args['speaker_embedding'] == [0.1, 0.2, 0.3, 0.4, 0.5]
         assert 'speaker_embedding_updated_at' in call_args
+        assert call_args['speaker_embedding_model_version'] == 'wespeaker-voxceleb-resnet34-LM:v2'
 
     def test_stores_large_embedding(self):
         """Should handle 512-dim embeddings (production size)."""
@@ -326,7 +327,7 @@ def live_owner_profile(monkeypatch):
     monkeypatch.setattr(speakers_module, 'named_speaker_prompts_allowed', lambda uid: True)
     monkeypatch.setattr(runtime_module.user_db, 'get_user_speaker_embedding', world.embedding)
     monkeypatch.setattr(runtime_module, 'get_user_has_speech_profile', world.blob)
-    monkeypatch.setattr(speakers_module, 'get_profile_audio_if_exists', world.audio)
+    monkeypatch.setattr(speakers_module, 'get_profile_audio_bytes', world.audio)
     monkeypatch.setattr(speakers_module, 'extract_embedding_from_bytes', world.extract)
     monkeypatch.setattr(recovery_db, 'get_user_speaker_embedding_recovery_state', lambda uid: (None, None))
     monkeypatch.setattr(recovery_db, 'recover_user_speaker_embedding', world.store)
@@ -423,15 +424,13 @@ class TestTranscribeFirestoreLoading:
         world.audio.assert_not_called()
         world.extract.assert_not_called()
 
-    def test_legacy_blob_extracts_and_persists_embedding(self, live_owner_profile, tmp_path):
+    def test_legacy_blob_extracts_and_persists_embedding(self, live_owner_profile):
         from utils.transcribe_decisions import USER_SELF_PERSON_ID
 
         world = live_owner_profile
         world.embedding.return_value = None
         world.blob.return_value = True
-        audio_path = tmp_path / 'profile.wav'
-        audio_path.write_bytes(b'synthetic-profile-audio')
-        world.audio.return_value = str(audio_path)
+        world.audio.return_value = b'synthetic-profile-audio'
         runtime = asyncio.run(world.start())
 
         assert _owner_segment_can_queue(runtime)

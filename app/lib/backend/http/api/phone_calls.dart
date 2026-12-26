@@ -19,7 +19,7 @@ Future<Map<String, dynamic>?> verifyPhoneNumber(String phoneNumber) async {
     body: jsonEncode({'phone_number': phoneNumber}),
   );
   if (response == null) return null;
-  Logger.debug('verifyPhoneNumber: ${response.body}');
+  Logger.debug('verifyPhoneNumber: ${response.statusCode}');
   if (response.statusCode == 200) {
     // A malformed 200 is a failed request, not an uncaught throw that strands the caller's loading state.
     try {
@@ -47,7 +47,7 @@ Future<Map<String, dynamic>?> checkPhoneVerification(String phoneNumber) async {
     body: jsonEncode({'phone_number': phoneNumber}),
   );
   if (response == null) return null;
-  Logger.debug('checkPhoneVerification: ${response.body}');
+  Logger.debug('checkPhoneVerification: ${response.statusCode}');
   if (response.statusCode == 200) {
     try {
       final generated = wire.GeneratedCheckVerificationResponse.fromJson(

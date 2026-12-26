@@ -58,6 +58,31 @@ enum OnboardingOpenerComposer {
     return trimmedName.isEmpty ? tod : "\(tod), \(trimmedName)"
   }
 
+  /// Today's timed meetings that are not over, soonest first. "Today" is decided from the
+  /// instant: the date printed in an event's timestamp belongs to that timestamp's own offset.
+  static func remainingMeetingsToday(
+    in events: [CalendarEvent],
+    now: Date,
+    calendar: Calendar = .autoupdatingCurrent,
+    locale: Locale = .autoupdatingCurrent
+  ) -> [OnboardingMeetingBrief] {
+    let cutoff = now.addingTimeInterval(-30 * 60)  // include a meeting that just started
+    return
+      events
+      .compactMap { event -> (start: Date, title: String)? in
+        let title = event.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = event.startDate, start >= cutoff, calendar.isDate(start, inSameDayAs: now),
+          !title.isEmpty
+        else { return nil }
+        return (start, title)
+      }
+      .sorted { $0.start < $1.start }
+      .map {
+        OnboardingMeetingBrief(
+          title: $0.title, time: OmiDateFormat.time($0.start, calendar: calendar, locale: locale))
+      }
+  }
+
   static func subline(mode: ListeningMode, meetings: [OnboardingMeetingBrief]) -> String {
     let listen = mode == .always ? "I'll be listening." : "I'll listen during your meetings."
 

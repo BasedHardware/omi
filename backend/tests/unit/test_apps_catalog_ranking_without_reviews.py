@@ -55,6 +55,7 @@ def _unreachable_db():
 
 def _patch_public_set(monkeypatch, records, installs, *, reviews=None, from_cache=False):
     """Serve `records` from Redis or from Firestore, never both, so each branch is proven alone."""
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [dict(r) for r in records if r.get('id') in ids])
     monkeypatch.setattr(apps_utils, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_db, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_db, 'set_public_approved_apps_cache', lambda *a, **kw: None)
