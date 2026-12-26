@@ -21,6 +21,7 @@ from utils.observability.reasons import TemporaryFileReason
 from utils.observability.sync_phases import sync_phase
 import base64
 import datetime
+import google_crc32c
 from utils.other.record_wal_readback import verified_original
 import hashlib
 import io
@@ -62,7 +63,6 @@ from utils.executors import postprocess_executor, storage_executor
 from utils.other.account_purge_pool import account_purge_pool
 from utils.other import audio_opus
 from utils.other.audio_opus import decode_opus_to_pcm, encode_pcm_to_opus
-import google_crc32c
 from google.api_core.exceptions import PreconditionFailed
 from google.cloud.exceptions import NotFound, NotFound as BlobNotFound
 

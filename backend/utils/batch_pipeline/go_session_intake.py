@@ -548,10 +548,10 @@ async def admit_session_upload(
     content_id=None,
     backfill=None,
     wal_target=None,
+    v3_required=False,
     byok=False,
     client_platform=None,
     allowance_claim=None,
-    v3_required=False,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
