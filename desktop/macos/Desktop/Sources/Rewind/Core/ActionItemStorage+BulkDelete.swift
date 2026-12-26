@@ -18,7 +18,8 @@ extension ActionItemStorage {
       try await db.write { database in
         try authorization.require()
         for surfacedID in backendIds {
-          if let record = try Self.fetchRecord(database, surfacedId: surfacedID) {
+          if var record = try Self.fetchRecord(database, surfacedId: surfacedID) {
+            try Self.settleFinishOfDeleted(&record, in: database)
             try record.delete(database)
           }
         }

@@ -28,6 +28,8 @@ from utils.conversations import home_step, transcribing_hold
 from utils.developer_item_reads import read_conversation_item
 from utils.other.list_budget import ListReadBudget
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 NOW = datetime.now(timezone.utc)
 
 
@@ -187,8 +189,7 @@ def test_conditional_list_fetch_keeps_transcribing_presentation(api):
 
 
 @pytest.mark.parametrize('include_transcript', [False, True])
-def test_developer_detail_projects_before_transcript_omission(include_transcript, monkeypatch):
-    monkeypatch.setattr('utils.developer_item_reads.deleted_ids', lambda uid, ids: set())
+def test_developer_detail_projects_before_transcript_omission(include_transcript):
     row = capture()
     wire = read_conversation_item(
         'capture',

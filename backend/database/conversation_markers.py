@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 
-from google.api_core.exceptions import DeadlineExceeded
+from google.api_core.exceptions import Aborted, DeadlineExceeded, GoogleAPICallError, InvalidArgument, RetryError
 from google.cloud.firestore_v1 import FieldFilter
 
 from utils.observability.fallback import record_fallback
@@ -43,6 +43,27 @@ class PartialMarkerCheck(ConversationMarkersUnavailable):
         super().__init__('Conversation visibility unavailable')
         self.checked = checked
         self.deleted = deleted
+
+
+def marker_ids(conversation_id: str, stored_id: object = None) -> list[str]:
+    """The ids a deletion marker can have: the document id, and the stored id if it can name a document."""
+    if isinstance(stored_id, str) and stored_id and stored_id != conversation_id and '/' not in stored_id:
+        return [conversation_id, stored_id]
+    return [conversation_id]
+
+
+def deleted_in(transaction, user_ref, conversation_id: str, stored_id: object = None) -> bool:
+    """Whether a marker exists, under the document id or the stored id, in a transaction before it writes."""
+    markers = user_ref.collection('deleted_conversations')
+    try:
+        return any(
+            markers.document(marker_id).get(transaction=transaction).exists
+            for marker_id in marker_ids(conversation_id, stored_id)
+        )
+    except (Aborted, InvalidArgument):
+        raise  # A contended or expired transaction is run again by its caller.
+    except (GoogleAPICallError, RetryError) as exc:
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 
 
 def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.0) -> bool:

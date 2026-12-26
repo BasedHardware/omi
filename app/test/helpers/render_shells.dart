@@ -74,18 +74,20 @@ Future<void> settleRenderFrames(
 }
 
 /// Asserts no uncaught Flutter errors and, when an output directory is set (via [outputDir] or
-/// `--dart-define=OMI_RENDER_OUTPUT=<dir>`), writes `<name>.png` at [pixelRatio]×.
+/// `--dart-define=OMI_RENDER_OUTPUT=<dir>`), writes `<name>.png` at [pixelRatio]×. Pass [precache] false
+/// for a page with a network image, which never loads in a test.
 Future<void> captureRenderFrame(
   WidgetTester tester,
   String name, {
   String? outputDir,
   double pixelRatio = 3,
   Key boundaryKey = _defaultRenderBoundaryKey,
+  bool precache = true,
 }) async {
   expect(tester.takeException(), isNull, reason: '$name rendered with an exception');
   final dir = (outputDir != null && outputDir.isNotEmpty) ? outputDir : omiRenderOutput;
   if (dir.isEmpty) return;
-  await precacheRenderImages(tester);
+  if (precache) await precacheRenderImages(tester);
   await tester.runAsync(() async {
     final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(boundaryKey));
     final image = await boundary.toImage(pixelRatio: pixelRatio);

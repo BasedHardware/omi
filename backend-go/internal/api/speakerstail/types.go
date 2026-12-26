@@ -210,22 +210,3 @@ type Count struct {
 	AppliedCount   int     `json:"applied_count"`
 	Error          *string `json:"error"`
 }
-
-// Source is the source wire model.
-type Source struct {
-	Device string `json:"device"`
-	Epoch  string `json:"epoch"`
-}
-
-// Capability is the capability wire model.
-type Capability struct {
-	Owner      string `json:"owner"`
-	Version    int    `json:"version"`
-	Generation int64  `json:"generation"`
-	CloudAudio bool   `json:"cloud_audio"`
-	Release    bool   `json:"release"`
-	Enabled    bool   `json:"enabled"`
-	Replay     bool   `json:"replay"`
-	Device     string `json:"device,omitempty"`
-	Epoch      string `json:"epoch,omitempty"`
-}

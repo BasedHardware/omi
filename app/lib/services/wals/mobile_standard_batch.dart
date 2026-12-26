@@ -15,7 +15,7 @@ import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
 /// Journals pendant or phone mic audio on a local-preview socket. A missing
-/// grant, model, or disk admission leaves audio on the ordinary capture path.
+/// grant or disk admission leaves audio on the ordinary capture path.
 class MobileStandardBatch {
   MobileStandardBatch({
     required this.buffer,
@@ -70,7 +70,7 @@ class MobileStandardBatch {
 
   bool _bufferReady = false;
 
-  /// Authorized, but the journal is still loading its model/disk check. Frames
+  /// Authorized, but the journal is still completing the disk check. Frames
   /// arriving now are refused (today's WAL path) only until it is ready.
   bool get warmingUp => !_closed && _serverAllowed && !_ready && _initializing;
 
@@ -148,22 +148,44 @@ class MobileStandardBatch {
       _bufferReady = true;
       final bytes = await freeDiskBytes();
       if (bytes == null || bytes < 512 * 1024 * 1024 || _closed) return;
-      await _inference;
-      await _vad?.close();
-      _vad = null;
-      final model = await loadVad();
-      if (_closed) {
-        await model.close();
-        return;
-      }
-      _vad = model;
+      if (_vad != null) _disableVad();
       _ready = true;
       _lastSpaceCheck = now();
+      unawaited(_loadVadAsync());
     } catch (_) {
       // Initialization failure retains today's live/WAL path.
       _ready = false;
     } finally {
       _initializing = false;
+    }
+  }
+
+  Future<void> _loadVadAsync() async {
+    final generation = ++_generation;
+    try {
+      final model = await loadVad();
+      if (_closed || generation != _generation || !_ready) {
+        await model.close();
+        return;
+      }
+      _vad = model;
+    } catch (_) {
+      if (!_closed && generation == _generation) _disableVad();
+    }
+  }
+
+  int _generation = 0;
+
+  void _disableVad() {
+    final vad = _vad;
+    _vad = null;
+    _lastSpeech = null;
+    final recording = _speechRecording;
+    if (recording != null) onSilenceChanged?.call(recording, null);
+    _speechRecording = null;
+    buffer.seal();
+    if (vad != null) {
+      _inference = _inference.then((_) => vad.close()).catchError((Object _) {});
     }
   }
 
@@ -225,14 +247,17 @@ class MobileStandardBatch {
     // Bound the inference queue. Overload is treated as speech/unknown; its
     // original frames are already safe, and max chunk latency stays at the
     // buffer's file cap (60s by default).
+    final vad = _vad;
+    if (vad == null) return true;
     if (_queued < 32) {
       _queued++;
-      final vad = _vad!;
       final samples = codec.getFrameSize();
       _inference = _inference.then((_) async {
         inferenceTime.start();
         try {
+          if (_vad != vad) return;
           final probability = await vad.probability(payload);
+          if (_vad != vad) return;
           vadAudioSamples += samples;
           if (probability >= 0.35) {
             if (recordingSessionId != null && (_lastSpeech == null || _speechRecording != recordingSessionId)) {
@@ -244,20 +269,14 @@ class MobileStandardBatch {
           }
           _closeSilenceEdge(clock, recordingSessionId);
         } catch (_) {
-          _ready = false;
-          buffer.seal();
-          // An unscored packet is not speech, and two seconds since the last
-          // speech still close the edge, as the next scored packet would have.
-          _closeSilenceEdge(clock, recordingSessionId);
+          if (_vad == vad) _disableVad();
         } finally {
           inferenceTime.stop();
           _queued--;
         }
       });
     } else {
-      // A VAD unable to keep pace returns subsequent packets to live capture.
-      _ready = false;
-      buffer.seal();
+      _disableVad();
     }
     return true;
   }

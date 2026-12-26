@@ -3,6 +3,7 @@
 /// unlabelled path shows up in the data instead of going missing.
 enum CaptureMuteSource {
   liveBar('live_bar'),
+  homeRow('home_row'),
   livePage('live_page'),
   deviceSettings('device_settings'),
   quickAction('quick_action'),

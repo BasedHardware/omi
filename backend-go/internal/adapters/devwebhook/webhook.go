@@ -153,13 +153,9 @@ func (w *Webhooks) Transcript(ctx context.Context, uid, _ string, item pushd.Tra
 		w.obs.Delivery(RealtimeTranscript, cmpOutcome(outcome, Failed))
 		return err
 	}
-	body, err := transcriptBody(item.Segments, uid, false)
+	body, err := transcriptBody(item.Segments, uid)
 	if err != nil {
 		w.obs.Delivery(RealtimeTranscript, InvalidInput)
-		return err
-	}
-	dlq, err := transcriptBody(item.Segments, uid, true)
-	if err != nil {
 		return err
 	}
 	target = withQuery(target, safehttp.QueryParam{Name: "uid", Value: uid})
@@ -168,7 +164,7 @@ func (w *Webhooks) Transcript(ctx context.Context, uid, _ string, item pushd.Tra
 		return nil
 	}
 	resp, err := w.post(ctx, delivery{hook: RealtimeTranscript, uid: uid, target: target, body: body,
-		contentType: "application/json", dlqPayload: dlq, readMessage: true})
+		contentType: "application/json", readMessage: true})
 	return w.settle(ctx, RealtimeTranscript, uid, target, resp, err)
 }
 

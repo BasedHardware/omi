@@ -25,6 +25,8 @@ class LiveAudioWindow:
     reason: str = 'other'
     stored: bool = False
     deleted: bool = False
+    # Diagnostic only. A later failed link must never change receipt accounting.
+    stage: str = 'storage'
 
     @property
     def missing(self) -> bool:

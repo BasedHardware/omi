@@ -3,6 +3,7 @@ package pushdrecord
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"strings"
@@ -207,6 +208,23 @@ func TestRenewPreservesClocksAndRearmsCompletedInput(t *testing.T) {
 	begin(t, store, "late", true)
 	if read(t, bench, conversation)[revisionField] != int64(3) {
 		t.Fatal("replayed late begin advanced revision")
+	}
+}
+
+func TestAPageInWorkGoesOnAndTheAudioIsListedAgainAfterIt(t *testing.T) {
+	rearmed := row{"next_inventory_at": 10000.0, "inventory_changed_at": 10000.0, "complete": true, "fingerprint": "", "offset": int64(3)}
+	for name, run := range map[string]row{
+		"complete":     {"complete": true, "fingerprint": "f", "offset": int64(3), "retired_at": 1.0},
+		"no such mark": {"fingerprint": "f", "offset": int64(3)},
+	} {
+		if err := restartInventory(map[string]any(run), 10000); err != nil || !maps.Equal(run, rearmed) {
+			t.Errorf("%s: %v, %v", name, run, err)
+		}
+	}
+	run := map[string]any{"complete": false, "fingerprint": "f", "offset": int64(3), "next_inventory_at": 9000.0, "retired_at": 1.0}
+	want := map[string]any{"complete": false, "fingerprint": "f", "offset": int64(3), "next_inventory_at": 9000.0, "rescan_pending": true}
+	if err := restartInventory(run, 10000); err != nil || !maps.Equal(run, want) {
+		t.Errorf("in work: %v, %v", run, err)
 	}
 }
 

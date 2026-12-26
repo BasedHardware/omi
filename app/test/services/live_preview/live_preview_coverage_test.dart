@@ -105,6 +105,17 @@ void main() {
     expect(LivePreviewCoverage.uncovered([words], [finalAt(0, 6)], origin), isEmpty);
   });
 
+  test('words that carry their own spaces are not spaced twice, and the line starts at its first kept word', () {
+    final words =
+        LivePreviewLine(id: 'a', text: 'Where are we going', isFinal: false, startedAt: at(0), endedAt: at(8), spans: [
+      for (final (index, word) in ['Where', ' are', ' we', ' going'].indexed)
+        LivePreviewSpan(text: word, startedAt: at(index * 2), endedAt: at(index * 2 + 2)),
+    ]);
+    expect(LivePreviewCoverage.uncovered([words], [], origin).single.text, 'Where are we going');
+    final kept = LivePreviewCoverage.uncovered([words], [finalAt(0, 4)], origin).single;
+    expect((kept.text, kept.startedAt, kept.endedAt), ('we going', at(4), at(8)));
+  });
+
   test('unknown timing and missing origin preserve preview instead of guessing', () {
     final unknown = LivePreviewLine(id: 'a', text: 'same words', isFinal: false, firstSeenAt: at(0));
     expect(LivePreviewCoverage.uncovered([unknown], [finalAt(0, 19)], origin), [unknown]);

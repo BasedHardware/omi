@@ -9,7 +9,7 @@ from copy import deepcopy
 from unittest.mock import MagicMock
 
 import pytest
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import AlreadyExists, ServiceUnavailable
 
 from database import (
     batch_pipeline_purge,
@@ -27,6 +27,11 @@ from utils import x_connector
 
 class _Transaction(strict.StrictFirestoreTransaction):
     """The strict read-before-write order, with a flat merge on any path."""
+
+    def create(self, ref, data):
+        if ref.path in self._database.rows:
+            raise AlreadyExists('document already exists')
+        super().create(ref, data)
 
     def set(self, ref, data, *, merge=False):
         self._assert_reference_belongs(ref)

@@ -139,13 +139,27 @@ def test_overdue_scan_counts_every_unfinished_deletion_past_the_limit_from_its_f
                     'wipe_intent_at': NOW - timedelta(days=7),
                     'wipe_completed_at': NOW - timedelta(days=2),
                 },
+                # The T+7 check hands a wipe back a week or more after it finished: both limits run from that check.
+                're-wiped-after-a-week': {
+                    'wipe_status': 'running',
+                    'wipe_intent_at': NOW - timedelta(days=60),
+                    'wipe_completed_at': NOW - timedelta(days=9),
+                    'post_delete_t7_check': {'checked_at': NOW - timedelta(days=2)},
+                },
+                're-wiped-and-stuck': {
+                    'wipe_status': 'failed',
+                    'wipe_failed_at': NOW - timedelta(hours=1),
+                    'wipe_intent_at': NOW - timedelta(days=60),
+                    'wipe_completed_at': NOW - timedelta(days=11),
+                    'post_delete_t7_check': {'checked_at': NOW - timedelta(days=4)},
+                },
                 'naive-date': {'wipe_status': 'pending', 'wipe_intent_at': datetime(2025, 1, 1)},
                 'finished': {'wipe_status': 'completed', 'wipe_intent_at': NOW - timedelta(days=90)},
             }
         ),
     )
 
-    assert (found.active, found.blocked, found.billing_failed, found.undated) == (5, 2, 2, 1)
+    assert (found.active, found.blocked, found.billing_failed, found.undated) == (6, 2, 2, 1)
     assert found.oldest_age_days == {'active': 31, 'blocked': 25, 'billing_failed': 28}
 
 
@@ -900,11 +914,21 @@ def test_t7_leftovers_hand_the_wipe_back_unless_the_sign_in_exists_again(monkeyp
 def test_a_wipe_is_handed_back_once_so_a_stuck_leftover_stays_residual(monkeypatch):
     writes = []
     monkeypatch.setattr(transitions, 'write_account_authority', lambda _txn, _ref, patch, **_kw: writes.append(patch))
-    row = {'wipe_status': 'completed'}
+    row = {
+        'wipe_status': 'completed',
+        'wipe_intent_at': NOW - timedelta(days=60),
+        'wipe_completed_at': NOW - timedelta(days=8),
+    }
     doc_ref = SimpleNamespace(get=lambda **_kw: SimpleNamespace(exists=True, to_dict=lambda: dict(row)))
-    reopen = lambda: transitions._reopen_wipe_txn.to_wrap(None, doc_ref, {'residual': True}, operation_id='op')
+    check = {'residual': True, 'checked_at': NOW}
+    reopen = lambda: transitions._reopen_wipe_txn.to_wrap(None, doc_ref, check, operation_id='op')
 
     assert reopen() is True
-    row.update(writes[-1], wipe_status='completed')  # the second wipe finished; the leftover is still there
+    row.update(writes[-1])
+    active = lambda after: recheck_db.scan_overdue_deletions(
+        now=NOW + after, firestore_client=_Markers({UID: row})
+    ).active
+    assert (active(timedelta(hours=71)), active(timedelta(hours=73))) == (0, 1)
+    row.update(wipe_status='completed')  # the second wipe finished; the leftover is still there
     assert reopen() is False
     assert len(writes) == 1

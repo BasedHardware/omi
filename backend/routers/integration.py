@@ -6,7 +6,6 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-import database.apps as apps_db
 import database.conversations as conversations_db
 import utils.apps as apps_utils
 from utils.app_account_access import require_account_open_to_apps
@@ -37,7 +36,7 @@ from utils.notification_dispatch import (
 )
 from utils.conversations.location import get_google_maps_location
 from utils.conversations.render import redact_conversation_for_integration
-from utils.conversations import media_disclosure, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.memories import process_external_integration_memory
 from utils.conversations.process_conversation import process_conversation
 from utils.conversations.search import search_conversations
@@ -115,7 +114,7 @@ async def create_conversation_via_integration(
     await run_blocking(critical_executor, check_rate_limit_inline, f"{app_id}:{uid}", "integration:conversations")
 
     # Verify if the app exists
-    app = await run_blocking(db_executor, apps_db.get_app_by_id_db, app_id)
+    app = await run_blocking(db_executor, apps_utils.get_available_app_by_id, app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -192,7 +191,7 @@ def create_memories_via_integration(
     check_rate_limit_inline(f"{app_id}:{uid}", "integration:memories")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -254,7 +253,7 @@ def get_memories_via_integration(
         raise HTTPException(status_code=403, detail="Invalid integrationAPI key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -331,7 +330,7 @@ def get_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -399,9 +398,10 @@ def get_conversations_via_integration(
 
     # Convert database conversations
     conversation_items: List[integration_models.ConversationItem] = []
+    history = history_gate.HistoryGate(uid)
     for conv in [*found.values()][:limit]:
         try:
-            conv = transcribing_hold.project(conv)
+            conv = history.row(transcribing_hold.project(conv))
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)
 
@@ -456,7 +456,7 @@ def search_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -504,6 +504,9 @@ def search_conversations_via_integration(
                 detail="Invalid end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
             )
 
+    history = history_gate.HistoryGate(uid)
+    start_timestamp = history.floor_timestamp(start_timestamp)
+
     # Search conversations
     search_results = search_conversations(
         query=search_request.query,
@@ -534,6 +537,8 @@ def search_conversations_via_integration(
     # Convert database conversations to integration model
     conversation_items: List[integration_models.ConversationItem] = []
     for conv in full_conversations:
+        if history.hides(conv):
+            continue
         try:
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)
@@ -662,7 +667,7 @@ def get_tasks_via_integration(
     if not verify_api_key(app_id, api_key):
         raise HTTPException(status_code=403, detail="Invalid API key")
 
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 

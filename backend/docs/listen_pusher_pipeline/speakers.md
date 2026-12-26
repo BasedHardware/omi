@@ -467,7 +467,8 @@ sets it. Later repairs cannot certify unseen generations. Excluded members or fa
 make coverage partial; mobile then names only the available conversations. Budgets of 64
 members, 10,000 lines and 30 scopes bound each request: a recording over them offers only the
 open conversation (partial); an over-budget selection or open conversation fails with 413 before
-writes. Transactions recheck visibility.
+writes. Transactions recheck visibility. Deletion records are read for the open conversation and every member
+([details](changes/2026-12-25-speaker-view-conversation-check.md)).
 Each member commits its own receipt after whole-request prevalidation and a transactional
 voice fence. The response reports successes and failures per member, so mobile rolls back
 only failed members after a late conflict. Identical recording retries are read-only and
