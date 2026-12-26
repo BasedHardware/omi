@@ -227,16 +227,18 @@ def _clear(ctx: "AppContext", *, confirmed: bool) -> None:
 
 def _show_tasks(ctx: "AppContext") -> None:
     with ctx.make_client() as client:
-        payload = client.get("/v1/action-items", params={"completed": False, "limit": 20})
+        payload, unfinished = client.list_rows("/v1/action-items", {"completed": False, "limit": 20})
     if not isinstance(payload, Mapping) or not isinstance(payload.get("action_items"), list):
         raise CliError(message="Invalid task list")
     items = payload["action_items"]
-    if not items:
+    if not items and unfinished is None:
         typer.echo("No open tasks.")
         return
     for item in items:
         if isinstance(item, Mapping):
             typer.echo(f"{item.get('id', '?')}  {item.get('description', '')}")
+    if unfinished:
+        raise unfinished
     if payload.get("has_more"):
         typer.echo("Showing the first 20 open tasks.")
 

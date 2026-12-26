@@ -310,12 +310,12 @@ class CaptureController extends ChangeNotifier
           microphone: _capture.readModel.phoneOwnsCapture);
   LivePreviewController? get livePreview => _localPreview.preview;
   bool get localPreviewAdmitted => _localPreview.admitted;
+  bool get liveWordsFallbackActive => _localPreview.fallbackActive;
 
   // Refusal revokes the socket grant, but setup remains available for this capture.
   bool get livePreviewNeedsSetup =>
       liveCaptureSource != null &&
-      (_localPreview.engineUnavailableForCapture ||
-          (localPreviewAdmitted && livePreview?.phase == LivePreviewPhase.unavailable));
+      (_localPreview.engineUnavailableForCapture || (localPreviewAdmitted && livePreview?.engineUnavailable == true));
 
   // Reliability experiment vendor_recognizer_on_opened_app (lib/services/live_preview/live_words_coordinator.dart).
   // Routing keeps reading [localPreviewAdmitted]; only what the screens show reads [liveWordsShown].
@@ -2773,9 +2773,8 @@ class CaptureController extends ChangeNotifier
     _mobileStandardBatch?.authorize(false);
   }
 
-  void _checkLocalPreviewEngine() => _localPreview.refuseUnavailableEngine(
-      sendControl: (reason) =>
-          _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
+  void _checkLocalPreviewEngine() => _localPreview.handleUnavailableEngine(
+      sendControl: (payload) => _socket?.sendText(jsonEncode(payload)),
       send: _sendPendantToSocket,
       revokeJournal: () => _mobileStandardBatch?.authorize(false));
 
@@ -4291,10 +4290,10 @@ class CaptureController extends ChangeNotifier
 
     if (event is MessageServiceStatusEvent) {
       if (event.status == 'ready' || event.status == 'mobile_batch_admission') {
-        // Local preview counts only on a socket that asked for it and with a
-        // preview model installed; absent/false is today's cloud transcript.
         final localPreview = _localPreview.verdict(
           granted: event.localPreview,
+          ready: event.status == 'ready',
+          liveWordsFallback: event.liveWordsFallback && !_capture.readModel.phoneOwnsCapture,
           socketDeclared: _socket?.localPreview == true,
           // A refusal streams the held frames, in order, before any new one.
           send: _sendPendantToSocket,

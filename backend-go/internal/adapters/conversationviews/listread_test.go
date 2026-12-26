@@ -85,11 +85,19 @@ func (f listFixture) capture(id string, created time.Time, fields map[string]any
 
 func (f listFixture) poll(query string) *httptest.ResponseRecorder {
 	f.t.Helper()
+	return f.pollFrom("", query)
+}
+
+func (f listFixture) pollFrom(platform, query string) *httptest.ResponseRecorder {
+	f.t.Helper()
 	if query == "" {
 		query = "statuses=in_progress&limit=1&offset=0"
 	}
 	req := httptest.NewRequestWithContext(f.t.Context(), http.MethodGet, "/v1/conversations?"+query, nil)
 	req.Header.Set("Authorization", apitest.Bearer(ownerID))
+	if platform != "" {
+		req.Header.Set("X-App-Platform", platform)
+	}
 	res := httptest.NewRecorder()
 	f.kit.Handler().ServeHTTP(res, req)
 	return res
@@ -264,7 +272,7 @@ func TestListPagefillErrors(t *testing.T) {
 	}
 	// The first charge overspends before any row is consumed, so pagefill (as Python's
 	// _PageFill.run) reports no more rows; the page is still marked truncated.
-	res := f.poll("")
+	res := f.pollFrom("ios", "")
 	if res.Code != http.StatusOK || res.Body.String() != "[]" || res.Header().Get("X-Omi-List-Truncated") != "true" ||
 		f.truncated("documents") != 1 {
 		t.Fatalf("budget cut: %d %s %v, counted %v", res.Code, res.Body, res.Header(), f.truncated("documents"))
@@ -280,7 +288,7 @@ func TestListLoaderBudget(t *testing.T) {
 	f.capture("row", listNow.Add(-time.Hour), map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{
 		"format": multipartFormat, "conversation_id": "row", "parts": []any{key}, "tail": multipartBlob(t, "tail"),
 	}})
-	res := f.poll("")
+	res := f.pollFrom("ios", "")
 	if res.Code != http.StatusOK || res.Body.String() != "[]" || res.Header().Get("X-Omi-List-Truncated") != "true" {
 		t.Fatalf("loader cut: %d %s %v", res.Code, res.Body, res.Header())
 	}
@@ -294,7 +302,7 @@ func TestListLoaderBudget(t *testing.T) {
 	h.capture("row", listNow.Add(-time.Hour), map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{
 		"format": multipartFormat, "conversation_id": "row", "parts": keys, "tail": multipartBlob(t, "tail"),
 	}})
-	if res := h.poll(""); res.Code != http.StatusOK || res.Body.String() != "[]" || h.truncated("loader") != 1 {
+	if res := h.pollFrom("ios", ""); res.Code != http.StatusOK || res.Body.String() != "[]" || h.truncated("loader") != 1 {
 		t.Errorf("two parts, one document left: %d %s, counted %v", res.Code, res.Body, h.truncated("loader"))
 	}
 	// With room for the part, the same row is served whole.
@@ -329,13 +337,19 @@ func TestListReadDeadlineContext(t *testing.T) {
 	t.Parallel()
 	f := newListFixture(t, clock.System{}, func(c *ListConfig) { c.ReadBudget = time.Nanosecond })
 	f.capture("row", listNow, nil)
-	res := f.poll("")
+	res := f.pollFrom("Android", "")
 	if res.Code != http.StatusOK || res.Body.String() != "[]" || res.Header().Get("X-Omi-List-Truncated") != "true" ||
 		res.Header().Get("X-Omi-Has-More") != "true" || res.Header().Get("X-Omi-Conversation-Page-Size") != "0" {
 		t.Fatalf("deadline: %d %s %v", res.Code, res.Body, res.Header())
 	}
 	if f.truncated("deadline") != 1 {
 		t.Errorf("deadline cut not counted")
+	}
+	// Other clients do not read the truncation header; to them this page would be "no conversations".
+	for _, platform := range []string{"", "macos", "windows", "web"} {
+		if res := f.pollFrom(platform, ""); res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") != "10" {
+			t.Errorf("deadline from %q: %d %v %s", platform, res.Code, res.Header(), res.Body)
+		}
 	}
 }
 

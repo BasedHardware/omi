@@ -92,6 +92,7 @@ class MessageServiceStatusEvent extends MessageEvent {
   /// Mobile local-preview lane: the phone renders its own on-device preview and
   /// journals all pendant audio for batch. Only meaningful together with
   /// [mobileStandardBatch]; absent on old servers means today's live transcript.
+  final bool liveWordsFallback;
   final bool localPreview;
 
   /// Seconds without speech after which this phone may declare a silence end
@@ -106,6 +107,7 @@ class MessageServiceStatusEvent extends MessageEvent {
     this.retryable,
     this.reason,
     this.mobileStandardBatch = false,
+    this.liveWordsFallback = false,
     this.localPreview = false,
     this.endSilenceSeconds,
   }) : super(eventType: 'service_status');
@@ -119,6 +121,7 @@ class MessageServiceStatusEvent extends MessageEvent {
       retryable: json['retryable'] as bool?,
       reason: json['reason'] as String?,
       mobileStandardBatch: json['mobile_standard_batch'] == true,
+      liveWordsFallback: json['live_words_fallback'] == true,
       localPreview: json['mobile_standard_batch'] == true && json['local_preview'] == true,
       endSilenceSeconds: json['end_silence_seconds'] is int ? json['end_silence_seconds'] as int : null,
     );
