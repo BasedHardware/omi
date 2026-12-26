@@ -2,7 +2,6 @@
 
 import re
 import unicodedata
-from collections.abc import Collection
 
 
 def normalized_name(value: object) -> str:
@@ -45,19 +44,6 @@ def clearly_other_owner(owner_name: object, profile_name: str | None) -> bool:
     # losing the owner's commitment; only a different given name is a rejection.
     owner_given, profile_given = _given_name(name), _given_name(profile)
     return bool(owner_given and profile_given and owner_given != profile_given)
-
-
-def is_owner_voice_label(owner_name: object, voice_labels: Collection[str], *, person_known: bool) -> bool:
-    """Whether ``owner_name`` is a transcript label that stands for the account owner, given every voice label shown.
-
-    "You" counts only when a voice carries it. An anonymous label ("Speaker A") counts only for the single voice in
-    the transcript, and not when any segment is already bound to another person.
-    """
-    name = normalized_name(owner_name)
-    labels = {normalized_name(label) for label in voice_labels}
-    if name == 'you':
-        return name in labels
-    return bool(re.fullmatch(r'speaker [a-z]+', name)) and labels == {name} and not person_known
 
 
 _STATUS = re.compile(

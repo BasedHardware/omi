@@ -1,4 +1,4 @@
-"""Short cards show voices as "You" or "Speaker A"; the ownership filter must not read those labels as other people.
+"""Short cards label the owner's lines "You"; the ownership filter must not read that label as another person.
 
 Invented talks run through the real short-task step and the real task writer projection; only the model reply is fixed.
 """
@@ -9,14 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from config.action_item_extraction_policy import clearly_other_owner, is_owner_voice_label
+from config.action_item_extraction_policy import clearly_other_owner
 from models.conversation import Conversation
 from utils.conversations import action_item_extraction as extraction
 from utils.conversations.v3 import models as v3_models
 
 START = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
-OWNER, FIRST, SECOND, OMI = {'speaker_id': 0, 'is_user': True}, {'speaker_id': 1}, {'speaker_id': 2}, {'speaker_id': 99}
-MORGAN = {**FIRST, 'person_id': 'person-morgan'}
+OWNER, FIRST, SECOND = {'speaker_id': 0, 'is_user': True}, {'speaker_id': 1}, {'speaker_id': 2}
+FIRST_TAGGED_OWNER = {**FIRST, 'is_user': True}
 
 FLYER_TALK = ['Can you design the flyer by Friday?', "Sure, I'll do the flyer.", "Then I'll book the hall."]
 GARAGE_NOTE = ['The van is making that grinding noise again.', "I'll call the garage tomorrow."]
@@ -24,7 +24,7 @@ GARAGE_NOTE = ['The van is making that grinding noise again.', "I'll call the ga
 
 @pytest.fixture
 def written_tasks(monkeypatch):
-    """The task descriptions a short card writes, given its voices and the model's reply."""
+    """The tasks (description, owner) a short card writes, given its voices and the model's reply."""
 
     def run(turns, reply):
         seen = {}
@@ -54,8 +54,10 @@ def written_tasks(monkeypatch):
             structured={},
         )
         conversation.structured = v3_models.short_tasks('synthetic-owner', conversation)
-        rows = extraction.action_items_for_write('synthetic-owner', conversation, START, lambda *_: {})
-        return [row['description'] for row in rows], seen['transcript']
+        rows = extraction.action_items_for_write(
+            'synthetic-owner', conversation, START, lambda item, _: {'owner': item.capture_owner}
+        )
+        return [(row['description'], row['owner']) for row in rows], seen['transcript']
 
     return run
 
@@ -69,76 +71,37 @@ def test_the_owners_own_voice_label_keeps_the_task_and_the_other_voice_does_not(
         ],
     )
     assert "You: Sure, I'll do the flyer." in transcript and "Speaker A: Then I'll book the hall." in transcript
-    assert tasks == ['Design the flyer']
+    assert tasks == [('Design the flyer', 'user')]
 
 
-@pytest.mark.parametrize('voices', [[FIRST, FIRST], [FIRST, FIRST, OMI]])
-def test_the_only_voice_keeps_its_task(written_tasks, voices):
+@pytest.mark.parametrize('voices', [[FIRST_TAGGED_OWNER, FIRST], [FIRST, FIRST_TAGGED_OWNER]])
+@pytest.mark.parametrize('owner_name, expected', [('You', [('Call the garage', 'user')]), ('Speaker A', [])])
+def test_one_voice_with_owner_and_unlabelled_lines(written_tasks, voices, owner_name, expected):
+    # The owner can tag a single line, so the same voice shows both labels, in either order.
     tasks, transcript = written_tasks(
-        zip(voices, [*GARAGE_NOTE, 'Noted.']), [{'description': 'Call the garage', 'owner_name': 'Speaker A'}]
+        zip(voices, GARAGE_NOTE), [{'description': 'Call the garage', 'owner_name': owner_name}]
     )
-    assert "Speaker A: I'll call the garage tomorrow." in transcript
-    assert tasks == ['Call the garage']
+    assert 'You: ' in transcript and 'Speaker A: ' in transcript
+    assert tasks == expected
 
 
-def test_with_several_unknown_voices_no_label_is_taken_as_the_owner(written_tasks):
+def test_a_label_the_model_put_in_capture_owner_is_stored_as_the_owner(written_tasks):
     tasks, _ = written_tasks(
-        zip([FIRST, SECOND, FIRST], FLYER_TALK),
-        [
-            {'description': 'Design the flyer', 'owner_name': 'Speaker B'},
-            {'description': 'Book the hall', 'owner_name': 'Speaker A'},
-        ],
+        zip([OWNER, FIRST], GARAGE_NOTE), [{'description': 'Call the garage', 'capture_owner': 'You'}]
     )
-    assert tasks == []
+    assert tasks == [('Call the garage', 'user')]
 
 
-def test_you_is_not_taken_as_the_owner_when_no_voice_carries_that_label(written_tasks):
+@pytest.mark.parametrize('voices', [[FIRST, SECOND, FIRST], [FIRST, FIRST, FIRST]])
+@pytest.mark.parametrize('owner_name', ['You', 'Speaker A', 'Morgan Vale'])
+def test_without_an_owner_line_no_label_or_name_is_taken_as_the_owner(written_tasks, voices, owner_name):
     tasks, transcript = written_tasks(
-        zip([FIRST, SECOND, FIRST], FLYER_TALK), [{'description': 'Design the flyer', 'owner_name': 'You'}]
+        zip(voices, FLYER_TALK), [{'description': 'Design the flyer', 'owner_name': owner_name}]
     )
     assert 'You:' not in transcript
     assert tasks == []
 
 
-@pytest.mark.parametrize('voices', [[MORGAN, MORGAN], [MORGAN, FIRST]])
-def test_the_only_voice_is_not_the_owner_when_it_is_a_known_person(written_tasks, voices):
-    # Batch naming from speech ("I'm Morgan") binds the person without marking the voice not_user.
-    tasks, transcript = written_tasks(
-        zip(voices, GARAGE_NOTE), [{'description': 'Call the garage', 'owner_name': 'Speaker A'}]
-    )
-    assert "Speaker A: I'll call the garage tomorrow." in transcript
-    assert tasks == []
-
-
-def test_a_named_other_person_is_still_dropped_when_only_one_voice_speaks(written_tasks):
-    tasks, _ = written_tasks(
-        zip([FIRST, FIRST], GARAGE_NOTE), [{'description': 'Call the garage', 'owner_name': 'Morgan Vale'}]
-    )
-    assert tasks == []
-
-
-@pytest.mark.parametrize(
-    'owner_name, labels, person_known, expected',
-    [
-        ('You', {'You', 'Speaker A'}, True, True),
-        ('You', {'Speaker A', 'Speaker B'}, False, False),
-        ('You', {'Speaker A'}, False, False),
-        ('Speaker A', {'Speaker A'}, False, True),
-        ('speaker a', {'Speaker A'}, False, True),
-        ('Speaker A', {'Speaker A'}, True, False),
-        ('Speaker B', {'Speaker A'}, False, False),
-        ('Speaker A', {'Speaker A', 'Speaker B'}, False, False),
-        ('Speaker A', {'Speaker A', 'You'}, False, False),
-        ('Speaker A', {'Speaker A', 'Morgan Vale'}, False, False),
-        ('Morgan Vale', {'Morgan Vale'}, False, False),
-        ('Unknown speaker', {'Unknown speaker'}, False, False),
-        (None, {'Speaker A'}, False, False),
-    ],
-)
-def test_when_a_voice_label_stands_for_the_owner(owner_name, labels, person_known, expected):
-    assert is_owner_voice_label(owner_name, labels, person_known=person_known) is expected
-
-
 @pytest.mark.parametrize('label', ['You', 'Speaker A'])
-def test_the_filter_itself_never_accepts_a_voice_label(label):
+def test_the_shared_filter_itself_never_accepts_a_voice_label(label):
     assert clearly_other_owner(label, 'Dana Whitfield')
