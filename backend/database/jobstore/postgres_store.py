@@ -319,6 +319,21 @@ class PostgresStore:
             ).fetchall()
         return [row[0] for row in rows]
 
+    def unsettled_pieces(self, owner_key: str, limit: int) -> list[str]:
+        size = max(1, min(limit, 500))
+        with self._read_conn() as conn:
+            published = conn.execute(
+                "SELECT key FROM results WHERE namespace=%s AND doc->>'owner_key'=%s AND projection_state = ANY(%s) "
+                'ORDER BY key COLLATE "C" LIMIT %s',
+                (self.namespace, owner_key, list(PROJECTION_OBLIGATION_STATES), size),
+            ).fetchall()
+            held = conn.execute(
+                "SELECT key FROM jobs WHERE namespace=%s AND state='quarantined' AND owner_key=%s "
+                'ORDER BY capture_at, key COLLATE "C" LIMIT %s',
+                (self.namespace, owner_key, size),
+            ).fetchall()
+        return [row[0] for row in (*published, *held)]
+
     def __init__(
         self,
         namespace: str,

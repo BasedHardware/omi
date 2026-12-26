@@ -146,6 +146,7 @@ class Store(Protocol):
     def held_merge_owners(self, limit: int, *, after: str | None = None) -> list[tuple[str, str | None]]: ...
     def allowance_owners(self, now: float, limit: int) -> list[str]: ...
     def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]: ...
+    def unsettled_pieces(self, owner_key: str, limit: int) -> list[str]: ...
 
 
 def contention_tables(view: 'FirestoreTransaction') -> tuple[str, str]:
@@ -485,6 +486,25 @@ class FirestoreStore:
         if after is not None:
             query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
         return [doc.id for doc in query.limit(max(1, min(limit, 100))).stream()]
+
+    def unsettled_pieces(self, owner_key: str, limit: int) -> list[str]:
+        """The owner's pieces outside the merge queue that a charge may still come for, at most ``limit`` of a kind:
+        published ones whose upload is not settled, and quarantined ones. A long read: not for a transaction."""
+        published = (
+            self.client.collection(f'{self.namespace}_results')
+            .where('owner_key', '==', owner_key)
+            .where('projection_state', 'in', list(PROJECTION_OBLIGATION_STATES))
+            .order_by('__name__')
+        )
+        held = (
+            self.client.collection(f'{self.namespace}_jobs')
+            .where('state', '==', 'quarantined')
+            .where('owner_key', '==', owner_key)
+            .order_by('capture_at')
+            .order_by('segment_id')
+        )
+        size = max(1, min(limit, 500))
+        return [doc.id for query in (published, held) for doc in query.select([]).limit(size).stream(timeout=60)]
 
     def __init__(self, namespace: str, *, firestore_client: Any = None):
         # Require a stage-qualified name; never infer dev from the customer project.

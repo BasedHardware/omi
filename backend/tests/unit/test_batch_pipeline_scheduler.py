@@ -10,7 +10,7 @@ import pytest
 from config.batch_pipeline import admit_or_legacy, enabled_for, priority_for, scheduler_control_key
 from database.batch_pipeline_shadow import pool_busy
 from tests.unit.fixtures.batch_shadow_metadata_query import metadata_client
-from testing.pipeline_sim.store import protected_page
+from testing.pipeline_sim.store import protected_page, unsettled_pieces
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
@@ -162,6 +162,9 @@ class MemoryStore:
             and (after is None or (v['capture_at'], key) > tuple(after))
         )
         return [key for _, key in rows[:limit]]
+
+    def unsettled_pieces(self, owner_key, limit):
+        return unsettled_pieces(self.rows, owner_key, limit)
 
     def oldest(self, priority, *, ready_only):
         from database.batch_pipeline_store import is_allowance_policy_hold

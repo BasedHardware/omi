@@ -159,6 +159,12 @@ def release_projected(uid: str, hold_id: str, batch_job_id: str) -> None:
     _settle(uid, {hold_id: (batch_job_id, 'projected')}, {}, time.time(), get_firestore_client())
 
 
+def open_in_go(uid: str, *, firestore_client: Any = None) -> bool:
+    """Whether Go has a hold that is not debited yet. Only ``settle_go`` debits it, so no other count shows it."""
+    entries = _entries(_ref(uid, firestore_client or get_firestore_client()).get().to_dict())
+    return any(str(entry.get('batch_job_id') or '').startswith('bp_go_') for entry in entries.values())
+
+
 def open_units(
     uid: str,
     period: str,

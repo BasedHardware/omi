@@ -135,6 +135,26 @@ def _record_fair_use(uid: str, cursor_ref, cursor: dict) -> None:
     cursor_ref.set({'pending': firestore.DELETE_FIELD}, merge=True)
 
 
+class UsageUnknown(Exception):
+    """Go did not say what it still has to charge: an older workerd, or an owner it erased."""
+
+
+def uncounted(uid: str, *, client=None) -> dict[str, float]:
+    """The most every month can still get from Go: what it has not settled, and what is settled and not debited.
+
+    In the order the seconds move, so that whatever moves in between is counted twice, never not at all.
+    """
+    months, reply = go_session.waiting(uid), go_session.usage(uid)
+    if months is None or reply is None:
+        raise UsageUnknown
+    months = dict(months)
+    cursors = (client or get_data_plane_firestore_client()).collection('users').document(uid).collection(USAGE_CURSOR)
+    for period, settled in reply['periods'].items():
+        debited = _count(cursors.document(period).get().to_dict() or {}, 'seconds')
+        months[period] = months.get(period, 0.0) + max(0.0, settled - debited)
+    return months
+
+
 def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=None) -> int:
     """Debit what Go settled since the last publish. Returns the whole seconds debited."""
     fetch = usage or go_session.usage

@@ -13,8 +13,10 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import backlog_release as gate
 from utils.batch_pipeline import free_ready
+from utils.batch_pipeline import free_ready_unpaid as unpaid
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import owner_key
+from utils.sync import cap_hold_reservations
 
 OWNER = 'synthetic'
 MINUTE = 60.0
@@ -53,17 +55,20 @@ class World:
         )
         monkeypatch.setattr(gate, 'get_data_plane_firestore_client', lambda: client)
         monkeypatch.setattr(free_ready, 'get_data_plane_firestore_client', lambda: client)
+        monkeypatch.setattr(unpaid, 'get_data_plane_firestore_client', lambda: client)
         monkeypatch.setattr(free_ready, 'read_month', self._month)
         monkeypatch.setattr(free_ready, 'monotonic', lambda: self.clock)
         retry = TTLCache(10_000, free_ready.RETRY_SECONDS, timer=lambda: self.clock)
         monkeypatch.setattr(free_ready, '_retry', retry)
         monkeypatch.setattr(
-            free_ready,
+            unpaid,
             'sync_content_document',
             lambda _, uid, content: Mock(
                 get=lambda: Mock(to_dict=lambda: self.ledgers.get(content, {'status': 'partial'})),
             ),
         )
+        self.over_cap_in_go = False
+        monkeypatch.setattr(cap_hold_reservations, 'open_in_go', lambda _: self.over_cap_in_go)
         self.refused = Mock()
         monkeypatch.setattr(gate, 'REFUSED', self.refused)
 
@@ -127,13 +132,22 @@ class World:
         free_ready._retry.clear()
         self.open()
         names = []
-        while entry := OrderedMerge(self.store, catch_up_depth=0).commit_next(OWNER, self.now):
+        while entry := self.attempt():
             names.append(entry['segment_id'])
         return names
 
+    def attempt(self):
+        """One attempt; a second one when the first only asked what the owner still has to pay."""
+        unpaid._asked.clear()
+        refused = self.refused.labels.call_count
+        entry = OrderedMerge(self.store, catch_up_depth=0).commit_next(OWNER, self.now)
+        if entry is None and self.refused.labels.call_count > refused and self.refusal() == free_ready.UNREAD:
+            entry = OrderedMerge(self.store, catch_up_depth=0).commit_next(OWNER, self.now)
+        return entry
+
     def visit(self):
         """One visit of the pump, which comes back every 20 seconds."""
-        entry = OrderedMerge(self.store, catch_up_depth=0).commit_next(OWNER, self.now)
+        entry = self.attempt()
         self.clock += 20
         return entry and entry['segment_id']
 
@@ -153,7 +167,7 @@ class World:
 
     def charge(self, upload, used, *, status='partial'):
         """Every published piece of the upload is on a card and charged, and the month shows these minutes."""
-        free_ready._refused.clear()
+        ten_minutes_later()
         names = [key for table, key in self.store.rows if table == 'results']
         own = [n for n in names if self.store.rows['jobs', n]['projection_binding']['content_id'] == upload]
         self.ledgers[upload] = {'status': status, 'usage_committed_seconds': sum(map(self.write, own))}
@@ -164,14 +178,23 @@ class World:
 
     def later(self, monkeypatch, seconds=free_ready.REFUSED_SECONDS + 1):
         self.now += seconds
-        free_ready._refused.clear()
+        ten_minutes_later()
+
+
+def ten_minutes_later():
+    free_ready._refused.clear()
+    unpaid._answers.clear()
+
+
+def forget():
+    for memory in (free_ready._refused, free_ready._offered, unpaid._asked, unpaid._answers, unpaid._wanted):
+        memory.clear()
 
 
 @pytest.fixture
 def world(monkeypatch):
     gate.paid_owner.cache_clear()
-    free_ready._refused.clear()
-    free_ready._offered.clear()
+    forget()
     monkeypatch.setattr(
         rollout_cohorts,
         '_membership_resolver',
@@ -179,8 +202,7 @@ def world(monkeypatch):
     )
     yield World(monkeypatch)
     gate.paid_owner.cache_clear()
-    free_ready._refused.clear()
-    free_ready._offered.clear()
+    forget()
 
 
 def test_off_a_free_owner_stays_held(world, monkeypatch):
@@ -222,11 +244,11 @@ def test_the_next_recording_does_not_take_the_minutes_the_last_still_has_to_pay(
     world.used['2026-12'] = 60
     assert world.drain() == ['a']
     # The charge is not there yet: both would fit the 240 minutes the counter still shows.
-    free_ready._refused.clear()
+    ten_minutes_later()
     assert world.drain() == [] and world.refusal() == 'free_uncharged'
     world.write('a', 91)
     world.ledgers['u1'] = {'status': 'partial', 'usage_committed_seconds': 90 * MINUTE}
-    free_ready._refused.clear()
+    ten_minutes_later()
     assert world.drain() == [], 'a charge without all of its speech is followed by another'
     world.charge('u1', 151)
     assert world.drain() == [] and world.refusal() == 'free_minutes'
@@ -389,7 +411,7 @@ def test_a_piece_that_comes_in_front_later_does_not_stop_a_begun_recording(world
     world.piece('a', DEC, 10, siblings=['a', 'b'])
     world.piece('b', DEC + 11 * MINUTE, 10, siblings=['a', 'b'])
     world.open()
-    assert OrderedMerge(world.store, catch_up_depth=0).commit_next(OWNER, world.now)['segment_id'] == 'a'
+    assert world.attempt()['segment_id'] == 'a'
     # Both before and inside the recording. A ready one is held too: it has no grant.
     world.piece('early', DEC - 3600, 10, upload='u0', state=state)
     world.piece('inside', DEC + 5 * MINUTE, 1, upload='u3', state=state)
@@ -458,7 +480,7 @@ def test_a_parked_piece_that_returns_is_finished_with_its_recording(world, captu
     assert world.drain() == [] and world.refusal() == 'free_uncharged', 'one recording at a time'
     world.store.rows['jobs', 'q']['state'] = 'result_ready'
     world.used['2026-12'] = 286
-    free_ready._refused.clear()
+    ten_minutes_later()
     assert world.drain() == ['q'] and world.refusal() == 'free_uncharged', 'the charge does not include it yet'
     world.charge('u1', 290)
     assert world.drain() == ['early']
@@ -481,7 +503,7 @@ def test_a_piece_back_from_quarantine_never_takes_the_next_recording_past_the_mo
         assert world.drain() == [] and world.refusal() == 'free_uncharged', 'it is still parked, its minutes are kept'
         world.store.rows['jobs', 'q'] = returned
     assert world.drain() == (['q'] if upload == 'u1' else ['a', 'q'])
-    free_ready._refused.clear()
+    ten_minutes_later()
     assert world.drain() == [] and world.refusal() == 'free_uncharged', 'the counter does not show it yet'
     world.charge('u9', 0)
     world.charge('u1', 200)
@@ -514,7 +536,7 @@ def test_a_piece_that_may_still_come_back_keeps_its_minutes_and_its_place(world,
     world.used['2026-12'] = 300
     assert world.drain() == ['q']
     world.used['2026-12'] = 141
-    free_ready._refused.clear()
+    ten_minutes_later()
     assert world.drain() == [] and world.refusal() == 'free_uncharged'
     world.charge('u1', 200)
     assert world.drain() == ['third']
@@ -560,7 +582,7 @@ def test_a_published_piece_keeps_its_minutes_until_the_charge_includes_it(world,
         world.put('results', 'q', result)
     assert world.drain() == [] and world.refusal() == ('free_uncharged' if kept else 'free_minutes')
     world.used['2026-12'] = 200 - kept
-    free_ready._refused.clear()
+    ten_minutes_later()
     assert world.drain() == ['early']
 
 
@@ -585,7 +607,7 @@ def test_too_many_pieces_that_may_come_back_hold_the_next_recording(world):
     world.put('owners', owner_key(OWNER), {'free_ready': {'at': NOW - 60, 'uploads': {'u1': lost}, 'pieces': lost}})
     assert world.drain() == [] and world.refusal() == 'free_unfinished'
     del world.store.rows['jobs', 'q0']  # Erased by its owner.
-    free_ready._refused.clear()
+    ten_minutes_later()
     assert world.drain() == ['next']
 
 
@@ -640,7 +662,7 @@ def test_a_begun_recording_is_finished_after_the_cohort_or_the_minutes_end(world
     world.piece('b', DEC + 11 * MINUTE, 10, siblings=['a', 'b'])
     world.piece('next', DEC + 5 * 3600, 1, upload='u2')
     world.open()
-    assert OrderedMerge(world.store, catch_up_depth=0).commit_next(OWNER, world.now)['segment_id'] == 'a'
+    assert world.attempt()['segment_id'] == 'a'
     monkeypatch.setattr(rollout_cohorts, '_membership_resolver', lambda *_, **__: False)
     world.used['2026-12'] = 300
     assert world.drain() == ['b']

@@ -701,6 +701,8 @@ class OrderedMerge:
                 None if entry is not None else waiting.get('due_at'),
                 accelerated=bool(waiting.get('accelerated')),
             )
+            if entry is None:
+                free_ready.unpaid.read_if_asked(self.store, owner_id, now)
             return entry
         key = owner_key(owner_id)
         started = time.monotonic()

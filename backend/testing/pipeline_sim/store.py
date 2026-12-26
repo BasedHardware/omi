@@ -135,6 +135,14 @@ class CustomerData:
         return False
 
 
+def unsettled_pieces(rows, owner_key: str, limit: int) -> list[str]:
+    owned = [(table, key, row) for (table, key), row in sorted(rows.items()) if row.get('owner_key') == owner_key]
+    published = [k for t, k, r in owned if t == 'results' and r.get('projection_state') in PROJECTION_OBLIGATION_STATES]
+    held = [row for table, _, row in owned if table == 'jobs' and row.get('state') == 'quarantined']
+    held.sort(key=lambda row: (row['capture_at'], row['segment_id']))
+    return published[:limit] + [row['segment_id'] for row in held[:limit]]
+
+
 def protected_page(rows, state, now, limit, *, owner_key=None, priority=None, after=None):
     capture_start_floor = protected_share.lower_bound(now) - protected_share.MAX_DURATION_SECONDS
     selected = [
@@ -302,6 +310,9 @@ class SimStore:
             and (after is None or (row['capture_at'], key) > tuple(after))
         )
         return [key for _, key in rows[: max(1, min(limit, 100))]]
+
+    def unsettled_pieces(self, owner_key: str, limit: int) -> list[str]:
+        return unsettled_pieces(self.rows, owner_key, limit)
 
     def run(self, body: Callable[[SimTransaction], T]) -> T:
         self.transactions += 1
