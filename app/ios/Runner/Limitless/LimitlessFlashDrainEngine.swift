@@ -1,3 +1,4 @@
+import CryptoKit
 import Flutter
 import Foundation
 
@@ -9,7 +10,8 @@ import Foundation
 /// into download mode (msg8 {1,0}), reassembles the pushed flash pages, appends the
 /// extracted opus frames to `LimitlessBatchAudioWriter`, and ACKs (msg7) — strictly
 /// after an fsync barrier, because an ACK deletes the pendant's copy. When caught up
-/// (or stalled) it returns the pendant to record-to-flash ({0,0}).
+/// (or stalled) it returns the pendant to record-to-flash ({0,0}). A damaged page is
+/// asked for again before anything after it is ACKed (`LimitlessPageCheck`).
 ///
 /// Hooked from `OmiBleManager`; all state is confined to `queue`. Wire codec lives
 /// in `LimitlessProtocol` (pure, mirrors the Android/Dart golden fixtures).
@@ -26,6 +28,7 @@ final class LimitlessFlashDrainEngine {
     private let stallMs: Int64 = 30_000
     private let stallCheckMs = 5_000
     private let ackEveryPages = 25
+    private let modeSettleMs = 500
     private let storageFullFraction = 0.05
 
     private enum Phase { case idle, awaitingStatus, draining }
@@ -50,6 +53,9 @@ final class LimitlessFlashDrainEngine {
     private var lastAppendedPageIndex = -1
     private var lastAckedPageIndex = -1
     private var pagesSinceAck = 0
+    private var pageCheck = LimitlessPageCheck()
+    private var drainId = 0
+    private var givenUp = (unreadable: 0, missing: 0)
     private var lastPageAtMs: Int64 = 0
     private var cycleTimer: DispatchSourceTimer?
     private var statusTimeoutTask: DispatchWorkItem?
@@ -202,6 +208,8 @@ final class LimitlessFlashDrainEngine {
         lastAppendedPageIndex = -1
         lastAckedPageIndex = -1
         pagesSinceAck = 0
+        pageCheck.begin(device: uuid, oldestPage: state.oldestFlashPage)
+        drainId += 1
         lastPageAtMs = nowMs()
         phase = .draining
         setBoolPref("pendantDraining", true)
@@ -227,8 +235,30 @@ final class LimitlessFlashDrainEngine {
     }
 
     private func processFlashPage(_ page: LimitlessProtocol.FlashPage) {
+        guard phase == .draining else { return } // an earlier page of the same message ended the drain
         lastPageAtMs = nowMs()
         guard let index = page.index else { return }
+
+        let checked = pageCheck.take(index, readable: page.unreadable == nil)
+        givenUp.missing += checked.missing
+        switch checked.step {
+        case .skip:
+            return
+        case .askAgain:
+            askAgain()
+            return
+        case .giveUp:
+            guard let raw = page.unreadable, let owner = UserDefaults.standard.string(forKey: "flutter.uid"),
+                LimitlessDamagedPages.save(raw, session: page.session, page: index, owner: owner)
+            else {
+                NSLog("[LimitlessDrain] damaged page not saved — it stays on the pendant")
+                finishDrain("damaged_page_not_saved")
+                return
+            }
+            givenUp.unreadable += 1
+        case .keep:
+            break
+        }
 
         if !page.opusFrames.isEmpty {
             if !writer.append(page.opusFrames, pageTimestampMs: page.timestampMs) {
@@ -252,6 +282,31 @@ final class LimitlessFlashDrainEngine {
         }
     }
 
+    /// ACKs the pages before the damaged one, then restarts the transfer. The pendant serves again
+    /// from its oldest unACKed page, which is the damaged one.
+    private func askAgain() {
+        guard ackWritten() else {
+            finishDrain("fsync_failed")
+            return
+        }
+        // Pages keep arriving until the stop, so further damaged ones are counted in the same round.
+        let drain = drainId
+        for (wait, on) in [(modeSettleMs, false), (2 * modeSettleMs, true)] {
+            queue.asyncAfter(deadline: .now() + .milliseconds(wait)) { [weak self] in
+                guard let self = self, self.phase == .draining, self.drainId == drain else { return }
+                self.setDownloadMode(on)
+            }
+        }
+    }
+
+    /// Does nothing once batch mode was turned off mid-drain: the Dart connector then owns the mode
+    /// ({0,1}) and a late {0,0} here would silently stop realtime streaming.
+    private func setDownloadMode(_ on: Bool) {
+        guard let uuid = deviceUuid, loadConfig() != nil else { return }
+        write(uuid, LimitlessProtocol.encodeDownloadFlashPages(
+            messageIndex: nextMessageIndex(), requestId: nextRequestId(), batchMode: on, realTime: false))
+    }
+
     /// fsync barrier, then ACK everything appended so far. Never ACKs unwritten pages.
     /// On a failed barrier the watermark rolls back to the last ACK — a later ACK is
     /// up-to-index and would otherwise cover the unconfirmed pages — and the caller
@@ -265,6 +320,10 @@ final class LimitlessFlashDrainEngine {
             lastAppendedPageIndex = lastAckedPageIndex
             return false
         }
+        if givenUp != (0, 0) {
+            NSLog("[LimitlessDrain] gave up on damaged pages: unreadable=\(givenUp.unreadable) (saved) missing=\(givenUp.missing)")
+            givenUp = (0, 0)
+        }
         write(uuid, LimitlessProtocol.encodeAcknowledgeProcessedData(
             messageIndex: nextMessageIndex(), requestId: nextRequestId(), upToIndex: lastAppendedPageIndex))
         lastAckedPageIndex = lastAppendedPageIndex
@@ -277,13 +336,7 @@ final class LimitlessFlashDrainEngine {
         stallCheckTimer?.cancel()
         stallCheckTimer = nil
         ackWritten()
-        // Return the pendant to record-to-flash — unless batch mode was turned off
-        // mid-drain, in which case the Dart connector owns the mode ({0,1}) and a
-        // late {0,0} here would silently stop realtime streaming.
-        if let uuid = deviceUuid, loadConfig() != nil {
-            write(uuid, LimitlessProtocol.encodeDownloadFlashPages(
-                messageIndex: nextMessageIndex(), requestId: nextRequestId(), batchMode: false, realTime: false))
-        }
+        setDownloadMode(false) // back to record-to-flash
         phase = .idle
         setBoolPref("pendantDraining", false)
         NSLog("[LimitlessDrain] drain finished (\(reason)): appended<=\(lastAppendedPageIndex) acked<=\(lastAckedPageIndex) end=\(endPage)")
@@ -418,4 +471,84 @@ struct LimitlessFragmentAssembler {
     }
 
     mutating func reset() { buffer.removeAll() }
+}
+
+/// Holds back the ACK of a damaged page (Dart: `LimitlessPageCheck` in `limitless_page_check.dart`,
+/// Android: `LimitlessPageCheck.kt`). An ACK covers every page up to its number and the pendant then
+/// erases them. Pages are numbered without gaps, so a skipped number is a page lost on the way. A lost or
+/// unreadable page is asked for `askAgainLimit` more times and then given up, so one bad page never
+/// stops a drain.
+struct LimitlessPageCheck {
+    enum Step { case skip, keep, askAgain, giveUp }
+
+    static let askAgainLimit = 3
+
+    private var device: String?
+    private var next = 0
+    private var lastReceived = -1
+    private var awaitingRestart = false
+    /// How often a page was found damaged. Kept when the link drops, so the limit still holds.
+    private var found: [Int: Int] = [:]
+
+    mutating func begin(device: String, oldestPage: Int) {
+        if device != self.device { found.removeAll() }
+        self.device = device
+        next = oldestPage
+        lastReceived = -1
+        awaitingRestart = false
+    }
+
+    /// `missing`: pages before this one that never arrived and are given up.
+    mutating func take(_ index: Int, readable: Bool) -> (missing: Int, step: Step) {
+        // Numbers only go back when the pendant starts over; until then pages are from the earlier request.
+        let restarted = index <= lastReceived
+        lastReceived = index
+        if awaitingRestart, !restarted {
+            if !readable { found[index, default: 0] += 1 }
+            return (0, .skip)
+        }
+        awaitingRestart = false
+        if index < next { return (0, .skip) }
+        if !readable { found[index, default: 0] += 1 }
+        var missing = 0
+        if index > next {
+            found[next, default: 0] += 1
+            if askable(next) { return (0, .askAgain) }
+            missing = index - next
+            next = index
+        }
+        if !readable, askable(index) { return (missing, .askAgain) }
+        next = index + 1
+        if readable { found.removeValue(forKey: index) }
+        return (missing, readable ? .keep : .giveUp)
+    }
+
+    private mutating func askable(_ page: Int) -> Bool {
+        awaitingRestart = found[page, default: 0] <= Self.askAgainLimit
+        return awaitingRestart
+    }
+}
+
+/// Keeps the raw bytes of a page the drain gives up on, in the folder the Dart sync uses and clears with
+/// the account (`DamagedPages` in `limitless_page_check.dart`).
+enum LimitlessDamagedPages {
+    static func save(
+        _ raw: Data, session: Int?, page: Int, owner: String,
+        in base: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    ) -> Bool {
+        guard !owner.isEmpty, let base = base else { return false }
+        let account = SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
+        let folder = base.appendingPathComponent("limitless_damaged_pages/\(account)")
+        let file = folder.appendingPathComponent("\(session ?? 0)_\(page).page")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try raw.write(to: file)
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.synchronize()
+            return true
+        } catch {
+            return false
+        }
+    }
 }

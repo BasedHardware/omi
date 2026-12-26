@@ -1249,6 +1249,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "pairing recovery must fire only for ATT authentication/encryption failures so ordinary Omi notification noise never tears down a healthy GATT link"
+  - id: ios-limitless-flash-drain
+    command: ["ruby", "app/ios/test/limitless_flash_drain_test.rb"]
+    triggers: ["app/ios/Runner/Limitless/LimitlessFlashDrainEngine.swift", "app/ios/Runner/Limitless/LimitlessProtocol.swift", "app/ios/test/limitless_flash_drain_test.rb", "app/ios/test/limitless_flash_drain_test.swift", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "a confirmed Limitless page is erased on the pendant, so damaged or missing pages must be asked for again and saved before the native drain confirms them"
   - id: ios-capture-transaction
     command: ["ruby", "app/ios/test/omi_capture_transaction_test.rb"]
     triggers: ["app/ios/Runner/Ble/OmiCaptureHealth.swift", "app/ios/Runner/Ble/OmiBleCaptureSession.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiBleConnectionPolicy.swift", "app/ios/test/omi_capture_transaction_test.rb", ".github/checks-manifest.yaml"]

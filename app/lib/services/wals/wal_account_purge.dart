@@ -64,6 +64,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       for (final uid in deleted.toList()) {
         if (!_isCurrent(generation)) break;
         await HeldReplayQueue.purge(uid);
+        await DamagedPages.purge(uid);
         await _purgeCoverageWaits(uid);
       }
       await StorageSpoolFile.purge(deleted);
@@ -152,6 +153,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       _notifyUpdated(generation);
     }
     await HeldReplayQueue.purge(uid);
+    await DamagedPages.purge(uid);
     await _purgeCoverageWaits(uid);
     await StorageSpoolFile.purge({uid});
     if (_isCurrent(generation)) _evictCold();

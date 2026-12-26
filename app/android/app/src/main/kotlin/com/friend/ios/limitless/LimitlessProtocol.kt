@@ -16,7 +16,14 @@ object LimitlessProtocol {
 
     data class BlePacket(val index: Int, val seq: Int, val numFrags: Int, val payload: ByteArray)
 
-    data class FlashPage(val index: Int?, val session: Int?, val timestampMs: Long, val opusFrames: List<ByteArray>)
+    /** [unreadable]: the raw page when it holds audio we could not read, else null. */
+    data class FlashPage(
+        val index: Int?,
+        val session: Int?,
+        val timestampMs: Long,
+        val opusFrames: List<ByteArray>,
+        val unreadable: ByteArray? = null,
+    )
 
     data class StorageState(
         val oldestFlashPage: Int,
@@ -216,16 +223,16 @@ object LimitlessProtocol {
             val pageData = flashPageData ?: return null
             if (pageData.isEmpty()) return null
             val frames = extractOpusFramesFromFlashPage(pageData)
-            // Dart parity: an audio page that yielded zero frames is a parse failure and
-            // is never surfaced — ACKing past it would delete audio we failed to extract.
+            // Dart parity: an audio page that yielded zero frames surfaces as unreadable, so the
+            // drain asks for it again instead of ACKing past audio we failed to extract.
             // Diagnostic pages (no audio subfields) surface with zero frames so the drain
             // can advance past them.
-            if (frames.isEmpty() && hasAudioSubfields(pageData)) return null
             return FlashPage(
                 index = index,
                 session = session,
                 timestampMs = parseFlashPageTimestampMs(pageData),
                 opusFrames = frames,
+                unreadable = pageData.takeIf { frames.isEmpty() && hasAudioSubfields(it) },
             )
         } catch (_: Exception) {
         }

@@ -73,7 +73,7 @@ class LimitlessProtocolTest {
         val packets = (0 until packetsJson.length()).map { hexToBytes(packetsJson.getString(it)) }
 
         val expectedPages = fixture.getJSONArray("expectedPages")
-        val pages = drainPages(packets)
+        val pages = drainPages(packets).filter { it.unreadable == null }
         assertEquals("$fileName: page count", expectedPages.length(), pages.size)
         for (i in 0 until expectedPages.length()) {
             val expected = expectedPages.getJSONObject(i)
@@ -124,7 +124,13 @@ class LimitlessProtocolTest {
     fun truncatedTrailingField() = assertFixture("truncated_trailing_field.json")
 
     @Test
-    fun audioPageZeroFrames() = assertFixture("audio_page_zero_frames.json")
+    fun audioPageZeroFrames() {
+        assertFixture("audio_page_zero_frames.json")
+        val packets = loadFixture("audio_page_zero_frames.json").getJSONArray("packets")
+        val page = drainPages((0 until packets.length()).map { hexToBytes(packets.getString(it)) }).single()
+        assertNotNull(page.index)
+        assertNotNull(page.unreadable)
+    }
 
     @Test(timeout = 10_000)
     fun overflowVarintLength() = assertFixture("overflow_varint_length.json")

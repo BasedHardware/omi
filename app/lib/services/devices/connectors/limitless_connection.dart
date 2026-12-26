@@ -10,6 +10,7 @@ import 'package:omi/services/devices/connectors/limitless_realtime_health.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
+import 'package:omi/services/wals/limitless_page_check.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -761,6 +762,12 @@ class LimitlessDeviceConnection extends DeviceConnection {
               'flashPageDataSize': flashPageData.length,
               'firstBytes': firstBytes,
             });
+            _completedFlashPages.add({
+              'opus_frames': <List<int>>[],
+              'unreadable': flashPageData,
+              'session': session,
+              'index': index,
+            });
           }
         }
       }
@@ -1418,6 +1425,19 @@ class LimitlessDeviceConnection extends DeviceConnection {
     }
   }
 
+  /// Ends the running page transfer and starts a new one: the Pendant then serves again from its oldest
+  /// unconfirmed page.
+  Future<void> requestFlashPagesAgain() async {
+    try {
+      final stop = _encodeDownloadFlashPages(batchMode: false, realTime: false);
+      await transport.writeCharacteristic(limitlessServiceUuid, limitlessTxCharUuid, stop);
+      await Future<void>.delayed(_setupSettleDelay);
+    } catch (e) {
+      DebugLogManager.logError(e, null, 'Limitless failed to stop the page transfer');
+    }
+    await enableBatchMode();
+  }
+
   /// Disable batch mode and switch back to real-time streaming
   Future<void> disableBatchMode() async {
     if (!_isInitialized) return;
@@ -1510,9 +1530,15 @@ class LimitlessDeviceConnection extends DeviceConnection {
   /// Extract opus frames from buffer along with session marker info
   /// Returns map with: opus_frames, timestamp_ms, did_start_session, did_stop_session, etc.
   /// This combines frame extraction with session marker parsing
-  Map<String, dynamic>? extractFramesWithSessionInfo() {
+  ///
+  /// In batch mode [check] holds back what comes after a damaged page: 'ask_again' is true when the Pendant
+  /// must be asked for it again, 'given_up' lists the damaged pages to go past.
+  Map<String, dynamic>? extractFramesWithSessionInfo(LimitlessPageCheck check) {
     if (_isBatchMode) {
       if (_completedFlashPages.isEmpty) return null;
+      final checked = check.take([..._completedFlashPages]);
+      _completedFlashPages.clear();
+      if (checked == null) return null;
 
       final allFrames = <List<int>>[];
       int? timestampMs;
@@ -1522,7 +1548,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
       bool didStopRecording = false;
       int? maxIndex;
 
-      for (final page in _completedFlashPages) {
+      for (final page in checked.pages) {
         final frames = page['opus_frames'] as List<List<int>>?;
         if (frames != null) {
           allFrames.addAll(frames);
@@ -1549,17 +1575,23 @@ class LimitlessDeviceConnection extends DeviceConnection {
         if (page['did_stop_recording'] == true) didStopRecording = true;
       }
 
-      final pageCount = _completedFlashPages.length;
-      // Clear processed flash pages
-      _completedFlashPages.clear();
+      for (final damaged in checked.givenUp) {
+        if (maxIndex == null || damaged.last > maxIndex) maxIndex = damaged.last;
+      }
+
+      final pageCount = checked.pages.length;
 
       if (allFrames.isEmpty) {
         // All pages were diagnostic — still return maxIndex so ACK can advance
-        DebugLogManager.logEvent('limitless_batch_diagnostic_only', {'pageCount': pageCount, 'maxIndex': maxIndex});
-        if (maxIndex == null) {
+        if (pageCount > 0) {
+          DebugLogManager.logEvent('limitless_batch_diagnostic_only', {'pageCount': pageCount, 'maxIndex': maxIndex});
+        }
+        if (maxIndex == null && pageCount > 0) {
           DebugLogManager.logWarning('limitless_batch_diagnostic_no_index', {'pageCount': pageCount});
         }
         return {
+          'ask_again': checked.askAgain,
+          'given_up': checked.givenUp,
           'opus_frames': <List<int>>[],
           // Leave phone-now out so WAL sync can skip drift on a missing page RTC.
           'timestamp_ms': timestampMs ?? _firstFlashPageTimestampMs,
@@ -1587,6 +1619,8 @@ class LimitlessDeviceConnection extends DeviceConnection {
       });
 
       return {
+        'ask_again': checked.askAgain,
+        'given_up': checked.givenUp,
         'opus_frames': allFrames,
         // Raw pendant RTC (or null). WAL sync applies clockDriftOffsetMs.
         'timestamp_ms': timestampMs ?? _firstFlashPageTimestampMs,

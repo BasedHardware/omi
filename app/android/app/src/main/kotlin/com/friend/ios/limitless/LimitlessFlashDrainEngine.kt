@@ -20,15 +20,21 @@ import java.util.concurrent.TimeUnit
  * appends the extracted opus frames to [LimitlessBatchAudioWriter], and ACKs (msg7)
  * — strictly after an fsync barrier, because an ACK deletes the pendant's copy.
  * When caught up (or stalled) it returns the pendant to record-to-flash ({0,0}).
+ * A damaged page is asked for again before anything after it is ACKed ([LimitlessPageCheck]).
  *
  * Runs inside [OmiBleForegroundService]; all state is confined to a single-thread
  * executor. Wire codec lives in [LimitlessProtocol] (pure, unit-tested against the
  * golden fixtures shared with the Dart connector).
  */
-class LimitlessFlashDrainEngine(
+class LimitlessFlashDrainEngine internal constructor(
     private val context: Context,
     private val writer: LimitlessBatchAudioWriter,
+    /** Divides every wait; 1 except in tests. */
+    private val speed: Long,
+    private val send: (address: String, data: ByteArray) -> Unit,
 ) {
+    constructor(context: Context, writer: LimitlessBatchAudioWriter) : this(context, writer, 1, { address, data -> writeToPendant(address, data) })
+
     companion object {
         private const val TAG = "OmiBle.LimitlessDrain"
         private const val FLUTTER_PREFS = "FlutterSharedPreferences"
@@ -39,6 +45,15 @@ class LimitlessFlashDrainEngine(
         private const val STALL_CHECK_MS = 5_000L
         private const val ACK_EVERY_PAGES = 25
         private const val STORAGE_FULL_FRACTION = 0.05
+        private const val MODE_SETTLE_MS = 500L
+        private const val SERVICE_UUID = "632de001-604c-446b-a80f-7963e950f3fb"
+        private const val TX_CHAR_UUID = "632de002-604c-446b-a80f-7963e950f3fb"
+
+        private fun writeToPendant(address: String, data: ByteArray) {
+            OmiBleManager.instance.writeCharacteristic(address, SERVICE_UUID, TX_CHAR_UUID, data) { result ->
+                result.exceptionOrNull()?.let { Log.w(TAG, "TX write failed: ${it.message}") }
+            }
+        }
     }
 
     private enum class Phase { IDLE, AWAITING_STATUS, DRAINING }
@@ -60,6 +75,10 @@ class LimitlessFlashDrainEngine(
     private var lastAppendedPageIndex = -1
     private var lastAckedPageIndex = -1
     private var pagesSinceAck = 0
+    private val pageCheck = LimitlessPageCheck()
+    private var drainId = 0
+    private var givenUpUnreadable = 0
+    private var givenUpMissing = 0
     private var lastPageAtMs = 0L
     private var cycleTask: ScheduledFuture<*>? = null
     private var statusTimeoutTask: ScheduledFuture<*>? = null
@@ -72,7 +91,7 @@ class LimitlessFlashDrainEngine(
             deviceAddress = address
             if (phase != Phase.DRAINING) setBoolPref("pendantDraining", false)
             cycleTask?.cancel(false)
-            cycleTask = executor.scheduleWithFixedDelay({ runCycle() }, FIRST_CYCLE_DELAY_MS, CYCLE_MS, TimeUnit.MILLISECONDS)
+            cycleTask = executor.scheduleWithFixedDelay({ runCycle() }, FIRST_CYCLE_DELAY_MS / speed, CYCLE_MS / speed, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -127,7 +146,7 @@ class LimitlessFlashDrainEngine(
                 Log.w(TAG, "storage status timed out — retrying next cycle")
                 phase = Phase.IDLE
             }
-        }, STATUS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        }, STATUS_TIMEOUT_MS / speed, TimeUnit.MILLISECONDS)
     }
 
     private fun processPacket(data: ByteArray) {
@@ -163,6 +182,8 @@ class LimitlessFlashDrainEngine(
         lastAppendedPageIndex = -1
         lastAckedPageIndex = -1
         pagesSinceAck = 0
+        pageCheck.begin(address, state.oldestFlashPage)
+        drainId++
         lastPageAtMs = System.currentTimeMillis()
         phase = Phase.DRAINING
         setBoolPref("pendantDraining", true)
@@ -171,15 +192,37 @@ class LimitlessFlashDrainEngine(
 
         stallCheckTask?.cancel(false)
         stallCheckTask = executor.scheduleWithFixedDelay({
-            if (phase == Phase.DRAINING && System.currentTimeMillis() - lastPageAtMs > STALL_MS) {
+            if (phase == Phase.DRAINING && System.currentTimeMillis() - lastPageAtMs > STALL_MS / speed) {
                 finishDrain("stall")
             }
-        }, STALL_CHECK_MS, STALL_CHECK_MS, TimeUnit.MILLISECONDS)
+        }, STALL_CHECK_MS / speed, STALL_CHECK_MS / speed, TimeUnit.MILLISECONDS)
     }
 
     private fun processFlashPage(page: LimitlessProtocol.FlashPage) {
+        if (phase != Phase.DRAINING) return // an earlier page of the same message ended the drain
         lastPageAtMs = System.currentTimeMillis()
         val index = page.index ?: return
+
+        val checked = pageCheck.take(index, readable = page.unreadable == null)
+        givenUpMissing += checked.missing
+        when (checked.step) {
+            LimitlessPageCheck.Step.SKIP -> return
+            LimitlessPageCheck.Step.ASK_AGAIN -> {
+                askAgain()
+                return
+            }
+            LimitlessPageCheck.Step.GIVE_UP -> {
+                val raw = page.unreadable
+                val owner = flutterString(prefs(), "flutter.uid")
+                if (raw == null || !LimitlessDamagedPages.save(raw, page.session, index, owner, context.filesDir)) {
+                    Log.w(TAG, "damaged page not saved — it stays on the pendant")
+                    finishDrain("damaged_page_not_saved")
+                    return
+                }
+                givenUpUnreadable++
+            }
+            LimitlessPageCheck.Step.KEEP -> Unit
+        }
 
         if (page.opusFrames.isNotEmpty()) {
             if (!writer.append(page.opusFrames, page.timestampMs)) {
@@ -203,6 +246,30 @@ class LimitlessFlashDrainEngine(
         }
     }
 
+    /** ACKs the pages before the damaged one, then restarts the transfer. The pendant serves again
+     *  from its oldest unACKed page, which is the damaged one. */
+    private fun askAgain() {
+        if (!ackWritten()) {
+            finishDrain("fsync_failed")
+            return
+        }
+        // Pages keep arriving until the stop, so further damaged ones are counted in the same round.
+        val drain = drainId
+        for ((wait, on) in listOf(MODE_SETTLE_MS to false, 2 * MODE_SETTLE_MS to true)) {
+            executor.schedule({
+                if (phase == Phase.DRAINING && drainId == drain) setDownloadMode(on)
+            }, wait / speed, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    /** Does nothing once batch mode was turned off mid-drain: the Dart connector then owns the mode
+     *  ({0,1}) and a late {0,0} here would silently stop realtime streaming. */
+    private fun setDownloadMode(on: Boolean) {
+        val address = deviceAddress ?: return
+        if (loadConfig() == null) return
+        write(address, LimitlessProtocol.encodeDownloadFlashPages(messageIndex++, ++requestId, batchMode = on, realTime = false))
+    }
+
     /** fsync barrier, then ACK everything appended so far. Never ACKs unwritten pages.
      *  On a failed barrier the watermark rolls back to the last ACK — a later ACK is
      *  up-to-index and would otherwise cover the unconfirmed pages — and the caller
@@ -215,6 +282,11 @@ class LimitlessFlashDrainEngine(
             lastAppendedPageIndex = lastAckedPageIndex
             return false
         }
+        if (givenUpUnreadable > 0 || givenUpMissing > 0) {
+            Log.w(TAG, "gave up on damaged pages: unreadable=$givenUpUnreadable (saved) missing=$givenUpMissing")
+            givenUpUnreadable = 0
+            givenUpMissing = 0
+        }
         write(address, LimitlessProtocol.encodeAcknowledgeProcessedData(messageIndex++, ++requestId, lastAppendedPageIndex))
         lastAckedPageIndex = lastAppendedPageIndex
         pagesSinceAck = 0
@@ -226,13 +298,7 @@ class LimitlessFlashDrainEngine(
         stallCheckTask?.cancel(false)
         stallCheckTask = null
         ackWritten()
-        val address = deviceAddress
-        // Return the pendant to record-to-flash — unless batch mode was turned off
-        // mid-drain, in which case the Dart connector owns the mode ({0,1}) and a
-        // late {0,0} here would silently stop realtime streaming.
-        if (address != null && loadConfig() != null) {
-            write(address, LimitlessProtocol.encodeDownloadFlashPages(messageIndex++, ++requestId, batchMode = false, realTime = false))
-        }
+        setDownloadMode(false) // back to record-to-flash
         phase = Phase.IDLE
         setBoolPref("pendantDraining", false)
         Log.i(TAG, "drain finished ($reason): appended<=$lastAppendedPageIndex acked<=$lastAckedPageIndex end=$endPage")
@@ -253,20 +319,7 @@ class LimitlessFlashDrainEngine(
 
     // ── IO helpers ──
 
-    private fun write(address: String, data: ByteArray) {
-        OmiBleManager.instance.writeCharacteristic(
-            address,
-            limitlessServiceUuid(),
-            limitlessTxCharUuid(),
-            data,
-        ) { result ->
-            result.exceptionOrNull()?.let { Log.w(TAG, "TX write failed: ${it.message}") }
-        }
-    }
-
-    private fun limitlessServiceUuid() = "632de001-604c-446b-a80f-7963e950f3fb"
-
-    private fun limitlessTxCharUuid() = "632de002-604c-446b-a80f-7963e950f3fb"
+    private fun write(address: String, data: ByteArray) = send(address, data)
 
     private fun publishStorageState(state: LimitlessProtocol.StorageState) {
         val pageCount = (state.newestFlashPage - state.oldestFlashPage + 1).coerceAtLeast(0)

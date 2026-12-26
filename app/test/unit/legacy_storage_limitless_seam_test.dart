@@ -17,6 +17,7 @@ import 'package:omi/services/wals/storage_download_checkpoint.dart';
 import 'package:omi/services/wals/storage_packet_spool.dart';
 import 'package:omi/services/wals/storage_sync.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
+import 'package:omi/services/wals/limitless_page_check.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
@@ -242,7 +243,7 @@ class _FakeLimitless implements LimitlessDeviceConnection {
   int? get clockDriftOffsetMs => null;
 
   @override
-  Map<String, Object?>? extractFramesWithSessionInfo() {
+  Map<String, Object?>? extractFramesWithSessionInfo(LimitlessPageCheck check) {
     if (_extractIdx >= pages.length) return null;
     return pages[_extractIdx++];
   }
