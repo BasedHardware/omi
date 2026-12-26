@@ -72,7 +72,7 @@ def align_projection_words(words, payload, segment_id, *, go=False):
 
 
 def _recovery_part_id(item, index):
-    if item.capture_time_trust != 'untrusted':
+    if not item.receipt_recovery:
         return item.conversation_id
     # Source + admitted PCM unit start + VAD part index, independent of bundle
     # IDs and model word-edge jitter. Disconnected parts and separate units

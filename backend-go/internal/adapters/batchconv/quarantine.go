@@ -145,7 +145,7 @@ func slicesSortedKeys(m map[string]any) []string {
 }
 
 func shouldQuarantineUntrustedCapture(row session.Session, policy map[string]any) bool {
-	if !row.Metadata.UntrustedCapture {
+	if !row.Metadata.UncertainTime() {
 		return false
 	}
 	anchor := resolvePairingAnchor(policy, row.Metadata.ClientDeviceID)

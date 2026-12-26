@@ -176,6 +176,22 @@ def test_untrusted_receipt_clock_projects_without_temporal_binding(batch_project
     assert stored['capture_time_trust'] == 'untrusted'
 
 
+def test_estimate_preserves_explicit_recording_target_and_text(batch_projection):
+    lane = batch_projection
+    job = lane.client.rows[(f'{lane.namespace}_jobs', 'segment')]
+    job.update(capture_time_trust='untrusted', estimated_capture=True)
+    lane.projector.project('segment')
+    lane.planned.assert_called_once()
+    entry = lane.client.rows[(f'{lane.namespace}_results', 'segment')]
+    assert entry['projection']['conversation_id'] == 'live'
+    stored = lane.client.rows[('users', 'u', 'conversations', 'live')]
+    assert stored['capture_time_trust'] == 'untrusted'
+    segments = db.decode_transcript_segments_verified(
+        'u', stored['transcript_segments'], stored.get('transcript_segments_compressed', False)
+    )
+    assert sum(s['text'] == 'Fresh projected speech is also preserved.' for s in segments) == 1
+
+
 @pytest.mark.parametrize('gate', ['on', 'no_s1', 'dedupe_off', 'lineage_off', 'not_allowlisted'])
 def test_batch_entrypoint_dedupes_donor_and_observes_committed_transfer(batch_projection, monkeypatch, caplog, gate):
     lane = batch_projection

@@ -264,3 +264,53 @@ func TestDiscardEmptyRemovesAStampedPlaceholder(t *testing.T) {
 		})
 	}
 }
+
+func TestEstimatedCaptureKeepsTextAndChecksPairing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		paired int64
+		held   bool
+	}{
+		{"paired long ago", 1704067200, false},
+		{"before pairing", 1800003600, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := openV3(t)
+			b.row.CaptureStart, b.row.CaptureEnd = 1800000000, 1800000001
+			b.row.Metadata.V3 = false
+			if err := json.Unmarshal([]byte(`{"estimated_capture":true}`), &b.row.Metadata); err != nil || !b.row.MatchesDevice() {
+				t.Fatalf("estimate changed device matching: %v", err)
+			}
+			if _, err := b.Raw.Collection("users").Doc(testSessionOwner).Set(t.Context(), map[string]any{
+				"data_protection_level": "standard", "first_device_paired_at": time.Unix(tc.paired, 0),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			target := b.initialize(t)
+			fields := b.fields(t, target.ID)
+			if target.ID != b.row.ID || fields["capture_time_trust"] != "untrusted" || isPrePairingQuarantined(fields) != tc.held {
+				t.Fatalf("placeholder trust %v held %v", fields["capture_time_trust"], isPrePairingQuarantined(fields))
+			}
+			b.flush(t, sessionResult(b.row, b.row.CaptureStart, "speech"))
+			fields = b.fields(t, target.ID)
+			if fields["home_list_visible"] != !tc.held || isPrePairingQuarantined(fields) != tc.held || !value[time.Time](fields, "started_at").Equal(time.Unix(1800000000, 0)) {
+				t.Fatal("unexpected visibility or placement")
+			}
+			logical, err := decode(b.writer.Codec, b.row.UID, fields)
+			segments := asSegments(logical[transcriptField])
+			if err != nil || len(segments) != 1 || value[string](asMap(segments[0]), "text") != "Speech" {
+				t.Fatalf("transcript changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestEstimatedCaptureArrivingAfterPlaceholder(t *testing.T) {
+	b := openV3(t)
+	b.initialize(t)
+	b.row.Metadata.EstimatedCapture = true
+	b.flush(t, sessionResult(b.row, 100, "speech"))
+	if b.fields(t, b.row.ID)["capture_time_trust"] != "untrusted" {
+		t.Fatal("later estimate lost at publication")
+	}
+}

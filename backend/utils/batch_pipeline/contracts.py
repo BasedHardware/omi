@@ -112,6 +112,12 @@ class WorkItem:
     journal_generation: int | None = None
     # ``capture_at`` is the receipt time: the recorder's clock was reset. Every job row says so, true or false.
     capture_clock_reset: bool = False
+    # Time uncertainty alone does not select recovery decoding or receipt-part identities.
+    estimated_capture: bool = False
+
+    @property
+    def receipt_recovery(self) -> bool:
+        return self.capture_time_trust == 'untrusted' and not self.estimated_capture
 
     @classmethod
     def from_dict(cls, value: dict) -> 'WorkItem':
@@ -133,6 +139,8 @@ class WorkItem:
             value.pop('capture_source_conversation_id')
         if self.receipt_clock_group is None:
             value.pop('receipt_clock_group')
+        if not self.estimated_capture:
+            value.pop('estimated_capture')
         if include_nulls and not self.capture_clock_reset:
             value.pop('capture_clock_reset')
         if self.source_reuse_key is None:

@@ -318,7 +318,9 @@ def build_incoming(
         **create.model_dump(),
     ).model_dump()
     incoming['data_protection_level'] = binding.data_protection_level
-    if item.capture_time_trust is not None:
+    if item.estimated_capture:
+        incoming['capture_time_trust'] = item.capture_time_trust
+    elif item.receipt_recovery:
         from utils.sync.receipt_provenance import stamp
 
         stamp(incoming, item, binding, receipt_source)
@@ -1157,7 +1159,7 @@ class Projector:
                     hint is not None
                     and hint.parallel_candidate
                     and not binding.target_conversation_id
-                    and item.capture_time_trust != 'untrusted'
+                    and not item.receipt_recovery
                 ):
                     pending_candidate = self._start_candidate(binding, part, part_payload)
                 context, discovered_target = self._resolve_part_context(item, part, binding, manifest, policy)
@@ -1221,11 +1223,7 @@ class Projector:
                         receipt_box[:] = [session.persist(transaction, planned)]
 
                     candidate = None
-                    if (
-                        context.target_id is None
-                        and incoming['transcript_segments']
-                        and item.capture_time_trust != 'untrusted'
-                    ):
+                    if context.target_id is None and incoming['transcript_segments'] and not item.receipt_recovery:
                         with projection_phase('candidate', policy, unit_key=item.segment_id):
                             span = (int(incoming['started_at'].timestamp()), int(incoming['finished_at'].timestamp()))
                             deadline = hint.deadline if hint is not None else None

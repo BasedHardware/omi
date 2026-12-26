@@ -194,7 +194,9 @@ def test_early_upload_job_and_context_documents_equal_main(
             response = routed.post('/v2/sync-local-files', headers=headers, files=files)
         assert response.status_code == 202, response.text
         jobs = {key: row for (table, key), row in store.rows.items() if table == 'jobs'}
-        assert jobs and all('capture_time_trust' not in row for row in jobs.values())
+        assert jobs
+        if module is baseline:
+            assert all('capture_time_trust' not in row for row in jobs.values())
         assert contexts and all('capture_clock_policy' not in row for row in contexts)
         records.append(
             {
@@ -210,6 +212,8 @@ def test_early_upload_job_and_context_documents_equal_main(
     for job in expected['jobs'].values():
         # The 1995 file gets its arrival time, which ends now. The second file keeps its own clock.
         job['capture_clock_reset'] = job['capture_at'] == NOW - 1
+        if job['capture_clock_reset']:
+            job.update(capture_time_trust='untrusted', estimated_capture=True)
     for context in expected['contexts']:
         context.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     for receipt in expected['intakes'].values():
@@ -249,9 +253,19 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
     ]:
         actual = without_retiring_banner((ROOT / path).read_text())
         if path.endswith('/capture_decode.py'):
-            # Exclude only the export and source-frame telemetry. Every byte
+            # Exclude the export, source-frame telemetry and estimate marker. Every byte
             # involved in the actual early-clock decode and placement stays pinned.
             diagnostic = (
+                'from utils.sync.clock_run import capture_clock_run_from_path\n',
+                '        pending_estimate = False\n\n',
+                ', pending_estimate',
+                '            if pending_estimate:\n'
+                '                unit = replace(unit, estimated_clock=True)\n'
+                '                pending_estimate = False\n',
+                '            # A coverage derivative appends its own timestamp to the original stem.\n'
+                "            source = path.rsplit('_', 1)[0] + '.wav' if path in generated else path\n"
+                '            estimated = capture_clock_run_from_path(source) is not None\n',
+                '                pending_estimate |= estimated\n',
                 'validated_frame_count = _frame_count\n',
                 '            if received_at is None:\n'
                 '                unit = replace(unit, source_frames=len(pcm) // 2 - padding_frames)\n',

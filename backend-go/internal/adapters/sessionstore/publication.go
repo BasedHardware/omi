@@ -135,19 +135,25 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	return s.flush(ctx, a, row, now, writer)
 }
 
+// The first chunk supplies the session metadata, but an estimate can occur anywhere in the session.
+const estimatedCaptureSQL = `EXISTS (SELECT 1 FROM session_chunks
+    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"estimated_capture": true}')`
+
 func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
 	var raw []byte
 	var unsaved *time.Time
-	err := s.pool.QueryRow(ctx, `SELECT metadata,(SELECT max(metadata->>'device_target') FROM session_chunks WHERE uid=$1 AND session_id=$2),
+	var estimated bool
+	err := s.pool.QueryRow(ctx, `SELECT metadata,`+estimatedCaptureSQL+`,(SELECT max(metadata->>'device_target') FROM session_chunks WHERE uid=$1 AND session_id=$2),
 		(SELECT min((metadata->>'device_unsaved_since')::timestamptz) FROM session_chunks WHERE uid=$1 AND session_id=$2)
 		FROM session_chunks WHERE uid=$1 AND session_id=$2
-        ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw, &row.DeviceTarget, &unsaved)
+        ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw, &estimated, &row.DeviceTarget, &unsaved)
 	if err != nil {
 		return err
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &row.Metadata) != nil {
 		return session.ErrInvalid
 	}
+	row.Metadata.EstimatedCapture = estimated
 	row.DeviceUnsavedSince = stamp(unsaved)
 	// Keep the attempt marker durable even when the Firestore commit reply is lost.
 	if !attempted {
@@ -336,7 +342,7 @@ func publishable(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.
 	}
 	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,COALESCE(c.result_revision,0),
 		EXISTS (SELECT 1 FROM session_chunks
-		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
+		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}'),`+estimatedCaptureSQL+`
 		FROM session_chunks c
 		WHERE c.uid=$1 AND c.session_id=$2 AND `+filter, row.UID, row.ID)
 	if err != nil {
@@ -347,7 +353,7 @@ func publishable(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.
 	for results.Next() {
 		var c session.Chunk
 		var ids []string
-		if queryErr := results.Scan(append(chunkFields(&c), &ids, &c.ResultRevision, &row.Metadata.UntrustedCapture)...); queryErr != nil {
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &c.ResultRevision, &row.Metadata.UntrustedCapture, &row.Metadata.EstimatedCapture)...); queryErr != nil {
 			results.Close()
 			return nil, nil, queryErr
 		}
