@@ -259,10 +259,29 @@ func TestErasedAudioThatHadBeenSentStaysClosed(t *testing.T) {
 				f.t.Fatal(err)
 			}
 			f.gpu.store.ReadDeletion = read
+			f.exec("UPDATE session_chunks SET metadata=metadata-'vendor_sent'") // older chunks have no such mark
 		},
 		"a vendor send was refused after its grant": func(f *resendFixture) {
 			f.exec(`UPDATE session_chunks SET route='soniox',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'`)
 			f.refuse(session.Soniox, failingVendor{session.ErrPrivacyPending})
+		},
+		"it was sent again since, because its copy was gone": func(f *resendFixture) {
+			f.failGPU(new(6.0))
+			leases, err := f.gpu.claimVendor(f.t.Context(), session.Modulate)
+			if err != nil || len(leases) != 1 {
+				f.t.Fatalf("claim: %v %v", leases, err)
+			}
+			clear(f.objects.staged)
+			f.tenant(func(a queue.Admitting) error {
+				closed, err := f.gpu.store.CloseCopyGone(f.t.Context(), a, leases[0])
+				if !closed {
+					f.t.Error("not closed")
+				}
+				return err
+			})
+			if !f.mustSend(600, clipAt(handoverKeyStart)).Inserted {
+				f.t.Fatal("not taken again")
+			}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

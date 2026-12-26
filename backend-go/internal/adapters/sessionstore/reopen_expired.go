@@ -31,8 +31,11 @@ const expiredHold = `(c.state='failed' AND c.settled_at>=c.allowance_deadline AN
 // its grant back transcribed nothing, so that audio may start again.
 const erasedWaiting = `(c.state='failed' AND c.settled_at IS NOT NULL AND c.authorized_at IS NULL AND NOT c.paid AND c.attempts=0
 	AND c.result IS NULL AND c.object_uri IS NULL AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
-	AND NOT COALESCE(c.metadata ?| ARRAY['gpu_handover','vendor_resend','vendor_job','vendor_sent'],false)
+	AND NOT COALESCE(c.metadata ?| ` + sentMarks + `,false)
 	AND NOT COALESCE(c.metadata ?| ` + serverHeldKeys + `,false) AND NOT ` + alreadyRecorded + `)`
+
+// sentMarks say that a chunk was sent to a transcriber, or that a send may have reached one.
+const sentMarks = "ARRAY['gpu_handover','vendor_resend','vendor_job','vendor_sent']"
 
 // startsAgain is a chunk that a new upload of the same audio starts again as new.
 const startsAgain = `(` + expiredHold + ` OR ` + erasedWaiting + `)`
@@ -134,7 +137,8 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 }
 
 // reopenExpiredSQL starts such a chunk again as its new upload describes it:
-// that upload's audio, route and metadata, and no trace of the earlier hold.
+// that upload's audio, route and metadata, and no trace of the earlier hold. Only that it
+// had been sent stays known, for a later erase.
 // received_at stays, because deletions are compared with when the audio first came.
 // $7 says the stored copy is under a hold: it does not end with its age, so the new
 // attempt gets its full time.
@@ -144,6 +148,7 @@ const reopenExpiredSQL = `WITH reopened AS (
 		metadata=(COALESCE($6::jsonb,'{}'::jsonb)-` + bindingKeys + `)||COALESCE((SELECT jsonb_object_agg(key,value)
 			FROM jsonb_each(c.metadata) WHERE key=ANY(` + bindingKeys + `)),'{}'::jsonb)
 			||CASE WHEN $7::boolean THEN '{"held_copy":true}'::jsonb ELSE '{}'::jsonb END
+			||CASE WHEN c.metadata ?| ` + sentMarks + ` THEN '{"vendor_sent":true}'::jsonb ELSE '{}'::jsonb END
 	FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND ` + startsAgain + ` AND ` + reopenScope + `
 		AND NOT COALESCE($6::jsonb ?| ` + serverHeldKeys + `,false)
 	RETURNING c.uid,c.session_id
