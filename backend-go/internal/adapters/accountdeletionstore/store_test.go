@@ -453,3 +453,15 @@ func TestDeadLetterAfterCrashedFinalAttempt(t *testing.T) {
 		t.Fatal("refused job erased data")
 	}
 }
+
+func TestAnEraseLockWhoseReplyWasLostIsHeldByItsWorker(t *testing.T) {
+	uid := redistest.Unique(t, "erase")
+	client, lost := redistest.Lossy(t, os.Getenv, uid)
+	r := Redis{client}
+	if err := r.Acquire(t.Context(), uid, "a"); err != nil || lost() != 1 {
+		t.Fatalf("acquire: %v after %d lost replies", err, lost())
+	}
+	if err := r.Acquire(t.Context(), uid, "b"); !errors.Is(err, api.ErrBusy) {
+		t.Fatal(err)
+	}
+}

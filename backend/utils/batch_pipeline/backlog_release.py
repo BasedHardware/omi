@@ -273,8 +273,9 @@ def observed_state(store) -> str | None:
 
     The services that answer polls do not carry the release configuration, so this reads the document the
     heartbeat refreshes. One read serves a process for a minute, and it is a snapshot outside the poll's
-    transaction because a lock there would contend with the heartbeat and every token refill. A gate that is
-    stale, missing or unreadable answers None, which keeps the ordinary poll interval.
+    transaction because a lock there would contend with the heartbeat and every token refill. A stale gate
+    releases nothing, whatever it says, so it answers ``closed``. A gate that is missing or unreadable answers
+    None, which keeps the ordinary poll interval.
     """
     checked = _observed.get(store.namespace)
     if checked is not None and 0 <= time.monotonic() - checked[0] < OBSERVED_SECONDS:
@@ -284,9 +285,9 @@ def observed_state(store) -> str | None:
             lambda tx: tx.get('backlog_release', 'gate'), deadline=time.monotonic() + OBSERVE_TIMEOUT_SECONDS
         )
         gate = Gate.parse(row) if row else None
-        state = gate.state if gate and 0 <= time.time() - gate.updated_at < HEARTBEAT_SECONDS else None
-        if state == 'open' and gate and gate.mode == 'allowlist_only':
-            state = 'closed'  # Open for a few named accounts: everyone else's uploads still wait.
+        state = gate.state if gate else None
+        if gate and (gate.mode == 'allowlist_only' or not 0 <= time.time() - gate.updated_at < HEARTBEAT_SECONDS):
+            state = 'closed'  # Open for a few named accounts, or no live writer: everyone else's uploads still wait.
     except Exception:
         record_fallback(
             component='firestore_read',
