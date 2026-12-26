@@ -82,6 +82,7 @@ import 'package:omi/services/wals/cv1_wal_repair.dart';
 import 'package:omi/services/experiments/cv1_wal_repair_gate.dart';
 import 'dart:typed_data';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/limitless_page_check.dart' show DamagedPages;
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';

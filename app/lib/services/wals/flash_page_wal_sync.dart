@@ -10,6 +10,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_clock_drift.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/wals/limitless_page_check.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -33,6 +34,8 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
   bool _isSyncing = false;
   bool _cancelRequested = false;
 
+  final LimitlessPageCheck _pageCheck = LimitlessPageCheck();
+
   FlashSyncStallReason _lastStallReason = FlashSyncStallReason.none;
 
   @override
@@ -44,8 +47,14 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
   IWalSyncListener listener;
 
   final DateTime Function() _clock;
+  final Duration _pollInterval;
 
-  FlashPageWalSyncImpl(this.listener, {DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  FlashPageWalSyncImpl(
+    this.listener, {
+    DateTime Function()? clock,
+    @visibleForTesting Duration pollInterval = const Duration(milliseconds: 500),
+  })  : _clock = clock ?? DateTime.now,
+        _pollInterval = pollInterval;
 
   @visibleForTesting
   set testWals(List<Wal> wals) => _wals = wals;
@@ -366,6 +375,7 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
       }
 
       final limitlessConnection = connection as LimitlessDeviceConnection;
+      _pageCheck.begin(deviceId, (await _getStorageStatus(deviceId))?['oldest_flash_page']);
       limitlessConnection.clearBuffer();
       await limitlessConnection.enableBatchMode();
       Logger.debug("FlashPageSync: Batch mode enabled");
@@ -398,8 +408,9 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
       bool syncComplete = false;
 
       while (!syncComplete) {
-        final pageData = limitlessConnection.extractFramesWithSessionInfo();
+        final pageData = limitlessConnection.extractFramesWithSessionInfo(_pageCheck);
         bool shouldSave = false;
+        bool askAgain = false;
 
         List<List<int>>? pendingFrames;
         int? pendingTimestamp;
@@ -428,6 +439,9 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
             timestampMs = 0;
           }
           final maxIndex = pageData['max_index'] as int?;
+          askAgain = pageData['ask_again'] == true;
+          final givenUp = pageData['given_up'] as List<DamagedPages>? ?? const [];
+          if (givenUp.isNotEmpty) await _keepDamagedPages(givenUp, admittedGeneration);
 
           if (maxIndex != null && (lastProcessedIndex == null || maxIndex > lastProcessedIndex)) {
             lastProcessedIndex = maxIndex;
@@ -482,7 +496,16 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
                 batchMaxIndex = maxIndex;
               }
             }
+          } else if (givenUp.isNotEmpty) {
+            // Nothing readable came with them; what was read before still has to be saved first.
+            if (accumulatedFrames.isEmpty) {
+              lastDurablePageIndex = maxIndex;
+            } else {
+              batchMaxIndex = maxIndex;
+            }
           }
+          // The Pendant serves again from the first page that is not confirmed.
+          if (askAgain) shouldSave = true;
         } else {
           emptyExtractions++;
         }
@@ -611,7 +634,8 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
           return false; // Cancelled, not completed
         }
 
-        await Future.delayed(const Duration(milliseconds: 500));
+        if (askAgain && !syncComplete) await limitlessConnection.requestFlashPagesAgain();
+        await Future.delayed(_pollInterval);
       }
 
       if (accumulatedFrames.isNotEmpty) {
@@ -732,6 +756,21 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
       } catch (_) {}
       return false; // Failed
     }
+  }
+
+  Future<void> _keepDamagedPages(List<DamagedPages> damaged, int admittedGeneration) async {
+    final owner = SharedPreferencesUtil().uid;
+    if (owner.isEmpty || _localSync?.sessionGeneration != admittedGeneration) {
+      throw StateError('Account changed; damaged pages stay on the device');
+    }
+    for (final pages in damaged) {
+      await pages.save(owner);
+    }
+    DebugLogManager.logWarning('Limitless damaged pages confirmed', {
+      'unreadable': damaged.where((pages) => pages.raw != null).length,
+      'missing': damaged.where((pages) => pages.raw == null).fold<int>(0, (sum, pages) => sum + pages.count),
+      'askedAgain': LimitlessPageCheck.askAgainLimit,
+    });
   }
 
   Future<String> _saveBatchToFile(
