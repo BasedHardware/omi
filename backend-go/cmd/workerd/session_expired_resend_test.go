@@ -199,7 +199,7 @@ func TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes(t *testing.T) {
 	}
 	f.publishPendingSpeech()
 	if calls, speech, monthly := f.one("SELECT paid_calls FROM owner_usage"), f.one("SELECT speech_seconds FROM owner_usage"),
-		f.one("SELECT sum(seconds) FROM session_audio_reservations WHERE request_key LIKE 'speech:%'"); calls != 1 || speech != 4 || monthly != 4 || f.reserved() != 4 {
+		f.one("SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations WHERE request_key LIKE 'speech:%'"); calls != 1 || speech != 4 || monthly != 0 || f.reserved() != 0 {
 		t.Fatalf("charged %v calls, %v and %v seconds, %v reserved", calls, speech, monthly, f.reserved())
 	}
 }

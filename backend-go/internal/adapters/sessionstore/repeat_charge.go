@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -42,13 +43,33 @@ const dueSQL = `SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,
  c.settled_at<=statement_timestamp()-interval '24 hours'
  FROM session_chunks c WHERE c.uid=$1 AND c.state='complete' AND c.metadata ? 'speech_due'` + oldestFirst
 
+// A monthly reservation is required for speech_due. Keep the scan clock
+// separate from the recording read shared with held audio. Both clocks
+// live with the owner and are excluded from every allowance sum.
+const takeScanSQL = `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ SELECT $1,'claimat:speech_due','','none',extract(epoch FROM statement_timestamp())
+ WHERE EXISTS(SELECT FROM session_audio_reservations WHERE uid=$1 AND request_key LIKE 'monthly:%')
+ ON CONFLICT(uid,request_key) DO UPDATE SET seconds=excluded.seconds
+ WHERE session_audio_reservations.seconds<=excluded.seconds-60`
+
 // resolveSpeech is best effort. Leave time for the receipt read even if the
 // conversation query times out, and keep the owner erasure fence across both stores.
 func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 	ctx, cancel := context.WithTimeout(ctx, heldReleaseTime)
 	defer cancel()
+	// Wait for the scan slot before pinning a tenant connection. Release it
+	// as soon as the rows are collected, before any recording lookup.
+	conn, err := cmp.Or(s.DueReads, s.pool).Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
 	return s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
-		rows, err := s.pool.Query(ctx, dueSQL, uid)
+		tag, err := conn.Exec(ctx, takeScanSQL, uid)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		rows, err := conn.Query(ctx, dueSQL, uid)
 		if err != nil {
 			return err
 		}
@@ -56,6 +77,7 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 			d.dated, d.due = true, true
 			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace, &d.expiredProof)
 		})
+		conn.Release()
 		if err != nil || len(due) == 0 {
 			return err
 		}
@@ -63,7 +85,7 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 		if errors.Is(err, errReadTaken) {
 			return nil
 		}
-		// After any other failure the 24-hour fallback still counts.
+		// An incomplete read cannot prove a file is new.
 		return s.applyDue(ctx, uid, due, recorded)
 	})
 }
@@ -75,7 +97,7 @@ func (d dueFile) outcome(repeat float64, checked bool) string {
 	case checked && d.pastGrace:
 		return "counted"
 	case d.expiredProof:
-		return "counted_unproven_old"
+		return "waived_unproven_old"
 	default:
 		return "waiting"
 	}
@@ -90,14 +112,15 @@ func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorde
 		var seconds float64
 		if outcome != "waiting" {
 			var err error
-			seconds, err = s.decideSpeech(ctx, uid, d, repeat)
+			refund := outcome != "counted"
+			seconds, err = s.decideSpeech(ctx, uid, d, repeat, refund)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			if repeat > 0 {
+			if refund {
 				freed[d.period] = true
 			}
 		}
@@ -131,13 +154,13 @@ func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile
 // still transcribing. Counting grows speech and metered together (the edge
 // adds published metered seconds back), leaving one charge in monthly.
 // Dropping removes only the kept reservation, as if the file never arrived.
-func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat float64) (float64, error) {
+func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat float64, refund bool) (float64, error) {
 	var seconds float64
 	txErr := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}
-		if repeat > 0 {
+		if refund {
 			if _, err := tx.Exec(ctx, settleReservedSQL, uid, d.period, grantKey+d.period); err != nil {
 				return err
 			}
@@ -152,7 +175,7 @@ func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat 
 		if err != nil {
 			return err
 		}
-		if repeat == 0 {
+		if !refund {
 			return recordSpeech(ctx, tx, uid, d.period, seconds, fresh, true)
 		}
 		_, err = tx.Exec(ctx, `UPDATE session_audio_reservations SET seconds=GREATEST(0,seconds-$3)

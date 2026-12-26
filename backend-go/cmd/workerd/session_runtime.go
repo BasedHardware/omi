@@ -303,8 +303,21 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		closeRuntime()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
 	}
+	store.DueReads, err = openDueReads(startup, pool.Config())
+	if err != nil {
+		closeRuntime()
+		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open the pending speech pool")
+	}
 	store.NativeDocs = docs
-	return store, privacy, docs, closeRuntime, nil
+	return store, privacy, docs, func() {
+		store.DueReads.Close()
+		closeRuntime()
+	}, nil
+}
+
+func openDueReads(ctx context.Context, cfg *pgxpool.Config) (*pgxpool.Pool, error) {
+	cfg.MinConns, cfg.MinIdleConns, cfg.MaxConns = 0, 0, 1
+	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
 // v3Waker bounds the wake: a publication holds its session while it runs, and Python's

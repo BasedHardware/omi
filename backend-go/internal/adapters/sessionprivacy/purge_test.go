@@ -209,14 +209,17 @@ func TestPurgeReturnsReservedSecondsTheConversationDidNotUse(t *testing.T) {
  INSERT INTO queue_tenants(uid) VALUES ('owner');
  INSERT INTO owner_usage(uid) VALUES ('owner');
  INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES
- ('owner','monthly:2026-12','2026-12','processing',7510),('owner','speech:2026-12','2026-12','none',50);
+ ('owner','monthly:2026-12','2026-12','processing',7510+30+40),('owner','speech:2026-12','2026-12','none',50);
  INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','conv',0,20000);
  INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,speech_seconds,metadata) VALUES
  ('owner','spoken','s',0,3600,'complete',360,'{"free_period":"2026-12","free_reserved":3600,"speech_due":true,"fresh":true}'),
  ('owner','waiting','s',4000,7600,'pending',0,'{"free_period":"2026-12","free_reserved":3600}'),
  ('owner','settled','s',8000,8100,'complete',50,'{"free_period":"2026-12","free_reserved":100,"free_settled":true}'),
  ('owner','odd','s',9000,9100,'pending',0,'{"free_period":"2026-12","free_reserved":"x"}'),
- ('owner','plain','s',9200,9300,'pending',0,NULL);`); err != nil {
+ ('owner','plain','s',9200,9300,'pending',0,NULL),
+ ('owner','unverified','s',9400,9440,'complete',30,'{"free_period":"2026-12","free_reserved":40,"speech_due":true}'),
+ ('owner','unverified-settled','s',9500,9540,'complete',30,'{"free_period":"2026-12","free_reserved":40,"free_settled":true,"speech_due":true}');
+ UPDATE session_chunks SET settled_at=now()-interval '25 hours' WHERE chunk_key LIKE 'unverified%';`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
@@ -422,7 +425,7 @@ func TestOwnerPurgeErasesPendingSpeechAndReadClock(t *testing.T) {
  INSERT INTO queue_tenants(uid) VALUES ('owner');
  INSERT INTO owner_usage(uid) VALUES ('owner');
  INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES
- ('owner','monthly:2026-12','2026-12','processing',30),('owner','claimat:recordings','','none',100);
+ ('owner','monthly:2026-12','2026-12','processing',30),('owner','claimat:recordings','','none',100),('owner','claimat:speech_due','','none',100);
  INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES ('owner','s',0,40);
  INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,speech_seconds,metadata)
  VALUES ('owner','spoken','s',0,40,'complete',30,'{"free_period":"2026-12","free_reserved":40,"speech_due":true}');`); err != nil {
