@@ -63,7 +63,9 @@ func openCards(t *testing.T, recordedOwner bool) (cardBench, [][]byte) {
 		{"GET", developer.CardsPath}: true, {"GET", developer.DetailPath}: true,
 		{"GET", "/v1/dev/user/action-items"}: true, {"GET", "/v1/dev/key"}: true,
 		{"GET", "/v1/dev/user/daily-summaries"}: true, {"GET", "/v1/dev/user/profile"}: true,
-		{"GET", "/v1/dev/user/goals"}: true,
+		{"GET", "/v1/dev/user/goals"}: true, {"GET", "/v1/dev/user/daily-summaries/{summary_id}"}: true,
+		{"GET", "/v1/dev/user/folders"}: true, {"GET", "/v1/dev/user/people"}: true,
+		{"GET", "/v1/dev/user/screen-activity"}: true,
 	}}, registeredUnits())
 	if err != nil {
 		t.Fatal(err)
