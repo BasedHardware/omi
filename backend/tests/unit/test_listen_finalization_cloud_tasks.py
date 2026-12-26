@@ -2528,6 +2528,14 @@ class TestFinalizationTaskCapture:
         assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
         pc._get_structured.assert_called_once()
         pc.upsert_action_item_vectors_batch.assert_called_once()
+
+    async def test_a_quiet_conversation_owes_no_tasks(self, capture):
+        """With a marker nobody takes off, it could never be quiet again once new words made it ordinary."""
+        capture.rows[_CAPTURE_ROW]['v3_quiet_repair'] = True
+        assert (await _deliver_capture(1)).value == 'completed'
+        row = capture.rows[_CAPTURE_ROW]
+        assert row['status'] == 'completed' and row.get(finalization_tasks.PENDING_JOB) is None
+        assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
         persisted_finalizer.lifecycle_service.complete_finalization_fanout.assert_called_once()
 
     async def test_lazy_rollout_cannot_take_over_eager_capture(self, capture, monkeypatch):
@@ -2874,9 +2882,12 @@ async def test_finalizer_emits_zero_derived_effects_when_claim_loses_after_persi
 
 
 @pytest.mark.anyio
-async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypatch):
+@pytest.mark.parametrize('quiet, terminal', [(False, False), (True, True), (False, True)])
+async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypatch, quiet, terminal):
     """#10468 r5: when the claim WINS, the deferred derived-effect runner fires
-    exactly once (after the claim, before integration fanout)."""
+    exactly once (after the claim, before integration fanout). A quiet conversation
+    hands back its memories only, and nothing goes to integrations. Any other
+    conversation without effects, such as a recovery's minimum, runs none."""
 
     async def inline_run_blocking(_executor, func, *args, **kwargs):
         return func(*args, **kwargs)
@@ -2895,6 +2906,10 @@ async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypat
         effects_observer = kwargs.get('derived_effects_observer')
         if effects_observer:
             effects_observer(derived_runner)
+        if terminal:
+            kwargs['derived_effects_disposition_observer'](
+                persisted_finalizer.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+            )
         return conv
 
     monkeypatch.setattr(persisted_finalizer, 'run_blocking', inline_run_blocking)
@@ -2905,6 +2920,7 @@ async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypat
             'id': 'conversation-1',
             'status': ConversationStatus.processing.value,
             'discarded': False,
+            'v3_quiet_repair': quiet,
         },
     )
     monkeypatch.setattr(persisted_finalizer, 'deserialize_conversation', lambda value: conversation)
@@ -2928,9 +2944,73 @@ async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypat
     )
 
     assert disposition == ConversationFinalizationDisposition.completed
-    derived_runner.assert_called_once()
-    integrations.assert_awaited_once()
+    assert derived_runner.call_count == (0 if terminal and not quiet else 1)
+    assert integrations.await_count == (0 if terminal else 1)
     complete.assert_called_once_with('job-1', 2, 3)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    'fields, memories, others',
+    [
+        ({}, 1, 1),
+        ({'v3_quiet_repair': True}, 1, 0),
+        ({'v3_quiet_repair': True, 'v3_derived': True}, 0, 0),  # A stage of its own makes them.
+        ({'v3_quiet_repair': True, 'recording': True}, 0, 0),
+        ({'v3_quiet_repair': True, persisted_finalizer.TERMINAL_NO_DERIVED_EFFECTS_FIELD: True}, 0, 0),
+        ({'v3_quiet_repair': True, 'discarded': True}, 0, 0),
+    ],
+)
+async def test_a_retry_after_the_notes_were_saved_makes_the_memories(monkeypatch, fields, memories, others):
+    """The first attempt stopped before the memories. A quiet conversation gets them too, but no tasks and no apps."""
+
+    async def inline_run_blocking(_executor, func, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    row = {
+        'id': 'conversation-1',
+        'status': 'completed',
+        'discarded': False,
+        persisted_finalizer.finalization_tasks.PENDING_JOB: 'job-1',
+        **fields,
+    }
+    conversation = SimpleNamespace(
+        id='conversation-1',
+        status=ConversationStatus.completed,
+        language='en',
+        discarded=row['discarded'],
+        finished_at=None,
+        structured=None,
+    )
+    process, extract, tasks, apps = MagicMock(), MagicMock(), MagicMock(), AsyncMock(return_value=[])
+    monkeypatch.setattr(persisted_finalizer, 'run_blocking', inline_run_blocking)
+    monkeypatch.setattr(persisted_finalizer.conversations_db, 'get_conversation', lambda *a, **k: dict(row))
+    monkeypatch.setattr(persisted_finalizer, 'deserialize_conversation', lambda value: conversation)
+    monkeypatch.setattr(persisted_finalizer, 'get_cached_user_geolocation', lambda uid: None)
+    monkeypatch.setattr(persisted_finalizer, 'finalization_pending', lambda *a: False)
+    monkeypatch.setattr(persisted_finalizer, 'process_conversation', process)
+    monkeypatch.setattr(persisted_finalizer, 'extract_memories', extract)
+    monkeypatch.setattr(persisted_finalizer, 'replay_finalization_tasks', tasks)
+    monkeypatch.setattr(persisted_finalizer, 'smart_merge_step', AsyncMock(return_value=False))
+    monkeypatch.setattr(persisted_finalizer, 'link_duplicate_captures', MagicMock())
+    monkeypatch.setattr(persisted_finalizer, 'record_finalized_meeting_receipt', MagicMock())
+    monkeypatch.setattr(persisted_finalizer, 'trigger_external_integrations', apps)
+    monkeypatch.setattr(
+        persisted_finalizer.lifecycle_service,
+        'claim_finalization_fanout',
+        lambda *args, **kwargs: {'status': 'claimed', 'fanout_key': 'fixture'},
+    )
+    monkeypatch.setattr(
+        persisted_finalizer.lifecycle_service, 'complete_finalization_fanout', MagicMock(return_value=True)
+    )
+
+    disposition = await persisted_finalizer.finalize_persisted_conversation(
+        'uid-1', 'conversation-1', finalization_job_id='job-1', dispatch_generation=2, lease_epoch=3
+    )
+
+    assert disposition == ConversationFinalizationDisposition.completed
+    process.assert_not_called()
+    assert (extract.call_count, tasks.call_count, apps.await_count) == (memories, others, others)
 
 
 @pytest.mark.anyio
@@ -3043,7 +3123,7 @@ async def test_finalizer_completes_when_an_app_permanently_rejects_the_delivery(
         ('completed', False, False, False, False),
     ],
 )
-@pytest.mark.parametrize('terminal', [False, True])
+@pytest.mark.parametrize('terminal', [False, True, 'quiet'])
 @pytest.mark.parametrize('vector_case', ['success', 'embedding_error', 'stale', 'index_unavailable', 'minimum'])
 async def test_finalizer_summary_vector_requires_visible_structure_and_winning_claim(
     monkeypatch, claim_status, deleted, discarded, structured, emits, vector_case, caplog, terminal
@@ -3107,6 +3187,7 @@ async def test_finalizer_summary_vector_requires_visible_structure_and_winning_c
             'deleted': deleted,
             persisted_finalizer.TERMINAL_NO_DERIVED_EFFECTS_FIELD: terminal is True,
             'recording': terminal == 'recording',
+            'v3_quiet_repair': terminal == 'quiet',
         },
     )
     monkeypatch.setattr(persisted_finalizer, 'deserialize_conversation', deserialize)
@@ -3161,10 +3242,12 @@ async def test_finalizer_summary_vector_requires_visible_structure_and_winning_c
         assert 'exception_type=' in caplog.text
     if claim_status == 'claimed':
         persisted_finalizer.lifecycle_service.complete_finalization_fanout.assert_called_once()
-        if not discarded and not terminal:
+        if not discarded and terminal in (False, 'quiet'):  # Its notes were saved, so a retry owes the memories.
             persisted_finalizer.extract_memories.assert_called_once()
         else:
             persisted_finalizer.extract_memories.assert_not_called()
+        if terminal:
+            persisted_finalizer.trigger_external_integrations.assert_not_awaited()
         persisted_finalizer.record_finalized_meeting_receipt.assert_called_once()
 
 

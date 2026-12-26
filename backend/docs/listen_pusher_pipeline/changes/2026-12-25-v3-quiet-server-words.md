@@ -44,15 +44,36 @@ can deploy in any order: until both have it, such a card is ordinary. So are hel
 Any other upload that Python batch kept for over a day counts from its arrival (the job's `enqueued_at`), as in Go. It
 waited in the queue, or was parked until its owner had allowance again. Uploads that wait already are covered too.
 
+A conversation outside v3 has no recording and no builder, so assignment writes the mark when Python adds the words of
+a held file to it. The server accepted the file, the talk ended and the conversation it joins was last saved, all over
+a day ago. A conversation saved within the day may still owe its own tasks, so it stays ordinary. So does one that owes
+them for longer: a status other than `completed`, `processing_deferred`, `deferred`, `summary_retryable`, an open
+`sync_processing_hold`, no summary yet, or tasks a finishing job has yet to save. Later words of any other upload take
+the mark off, also when Go Batch adds them.
+
+Desktop uploads into an existing server recording follow both rules. When the server merges two such conversations, or
+the bridge folds one into a live conversation, the words that join decide in the same way, and two quiet ones stay
+quiet. These quiet conversations get their text, notes and memories, but no new tasks, app results, webhooks or pushes.
+Tasks they had stay. If the person regenerates the notes, it is an ordinary conversation again.
+
+Such a conversation has no memory stage, so the pass that writes the notes extracts the memories, as it does for an
+ordinary one: none when the conversation is hidden or was deleted meanwhile. A finishing job runs that after its claim.
+If the job is retried after the notes were stored, it makes the memories then, and still no tasks and no app results.
+
 Not covered, so ordinary:
 
-- Desktop uploads into an existing server recording, also held ones. Their card may still be announced.
+- Desktop uploads into an existing server recording in v3, also held ones. Their card may still be announced.
 - Pendant journal audio that waits before the journal worker hands it over. Nothing on it says when the server had the
   last of it. Once handed over, it counts like any other upload.
-- Conversations outside v3. The quiet mark is written by the v3 builder only.
+- Conversations outside v3 whose words Go Batch adds, also from a held file, or whose upload waited here without being
+  held.
 
 With `RECORD_TOKEN_LEASE_MODE` or `RECORD_GAP_FILL` on, a phone can also add sound to a closed recording, and nothing on
 the row says when. Both are off. Before one is turned on, that sound needs a time of its own that this rule reads.
+
+Deploy Go Batch with `announceNewWords` (`session_quiet.go`) and every Python host with `announce_new_words`
+(`quiet_server.py`) before the change that marks conversations outside v3. Otherwise fresh words that such a host adds
+to a marked one arrive without tasks. A rollback of the marking alone leaves both in place.
 
 Deploy it after the rule for cards of a stuck builder (`quiet_late.py`): that change writes `applied_at` and keeps a
 quiet card from being announced when the person regenerates it.

@@ -351,8 +351,8 @@ BODY_DIGEST = {
     # Recorded-span recomputation is pure; barrier queries still run under the covered callees.
     # Re-reviewed 2026-11-06: C2 preload runner and deleted-blob refusals; serving query shapes unchanged.
     # Re-reviewed 2026-12-23: the saved-phone-audio refusal (SCA-9435) reads only the two rows already loaded.
-    # Re-reviewed 2026-12-26: taking the quiet mark off reads only the survivor row already loaded.
-    'database.smart_merge.absorb_conversation': '314f804e213869f626522755cca4a444091867d5adeacb7b23d823d8e3d1729f',
+    # Re-reviewed 2026-12-25: the quiet mark reads the save time of the survivor snapshot already loaded.
+    'database.smart_merge.absorb_conversation': '617240dbed37df94554bd24070189c3cf4f6a70435eab8dde7bb4ae4b112f610',
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',

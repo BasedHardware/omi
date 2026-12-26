@@ -1185,6 +1185,7 @@ class Projector:
                         stamp_idle_contributor(incoming, job, self.clock)
                     ambient.stamp_clock(incoming, job)
                     incoming['_batch_held_accepted_at'] = quiet_server.upload_kept_since(job, binding, self.clock())
+                    incoming['_batch_held_file'] = quiet_server.is_held_file(job)
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
                     if binding.record_origin:

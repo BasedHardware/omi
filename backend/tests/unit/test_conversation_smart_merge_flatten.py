@@ -1432,3 +1432,36 @@ def test_absorb_cap_checks_every_inherited_redirect_before_writing(world):
         assert world.raw(cid) == before[_path(cid)]
     assert not world.raw('n').get('deleted')
     assert not world.retracted and not world.processed
+
+
+@pytest.mark.parametrize(
+    'survivor, donor_quiet, saved_days_ago, quiet',
+    [
+        ({}, True, 2, True),  # Words of a released file join an old conversation nobody touched since.
+        ({}, True, 0, False),  # That one was just saved, so its own tasks may still be due.
+        ({}, True, None, False),
+        ({'sync_processing_hold': {'held': True}}, True, 2, False),  # Its own notes are still due.
+        ({'v3_quiet_repair': True}, True, 0, True),
+        ({'v3_quiet_repair': True}, False, 2, False),  # The joining words are ordinary.
+        ({}, False, 2, None),
+    ],
+)
+def test_a_quiet_conversation_keeps_its_silence_through_a_merge(
+    world, monkeypatch, survivor, donor_quiet, saved_days_ago, quiet
+):
+    world.add('p', 0, 10)
+    world.add('n', 15, 10)
+    world.raw('p').update(survivor)
+    world.raw('n').update({'v3_quiet_repair': True} if donor_quiet else {})
+    saved = None if saved_days_ago is None else datetime.now(timezone.utc) - timedelta(days=saved_days_ago)
+    real = StrictFirestoreDocument.get
+
+    def get(self, transaction=None, **kwargs):
+        snapshot = real(self, transaction, **kwargs)
+        snapshot.update_time = saved
+        return snapshot
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
+    world.finish('n')
+    assert world.raw('n')['sync_merged_into'] == 'p'
+    assert world.raw('p').get('v3_quiet_repair') is quiet

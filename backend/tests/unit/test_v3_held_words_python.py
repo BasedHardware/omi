@@ -10,13 +10,15 @@ from types import SimpleNamespace
 import pytest
 
 from database import conversations as db
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from database.finalization_tasks import PENDING_JOB
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from tests.unit.test_batch_pipeline_projection_donor_dedupe import batch_projection  # noqa: F401
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from tests.unit.test_sync_cross_job_assignment import chunk, conversations, intake, load_dependencies  # noqa: F401
 from tests.unit.test_sync_donor_live_dedupe import WORDS, flags, setup_transfer  # noqa: F401
 from utils.batch_pipeline.go_backfill import Backfill
 from utils.batch_pipeline.scheduler import Scheduler
+from utils.conversations.factory import deserialize_conversation
 from utils.conversations.v3 import quiet_server, triggers
 
 ACCEPTED = 1_700_000_000.25
@@ -165,3 +167,207 @@ def test_projection_reads_the_time_from_the_job(batch_projection, monkeypatch, a
             card = {'finished_at': stored['finished_at'], 'v3_recording_ids': ['r']}
             quiet_server.mark(card, {'r': stored}, sound_ended + timedelta(hours=hours))
             assert card.get('v3_quiet_repair', False) is quiet
+
+
+# Conversations of an app that does not use v3 have no recording, so assignment marks them itself.
+
+
+@pytest.fixture
+def saved(monkeypatch):
+    """When each conversation was last saved, as Firestore reports it. The fixture store keeps no such time."""
+    times = {}
+    real = StrictFirestoreDocument.get
+
+    def get(self, *args, **kwargs):
+        snapshot = real(self, *args, **kwargs)
+        snapshot.update_time = times.get(self.path[-1])
+        return snapshot
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
+    return times
+
+
+def old_words(index, held):
+    """The same ten seconds for a conversation without a recording. ``held`` is when the server accepted the file."""
+    line = chunk(f'unit-{index}', 1000 + 10 * index, text=f'Sentence number {index} is about topic {index * 7}.')
+    line['transcript_segments'][0]['id'] = f'line-{index}'
+    return {**line, 'structured': {}, '_batch_held_accepted_at': held, '_batch_held_file': bool(held)}
+
+
+FRESH, AN_HOUR, TWO_DAYS = None, timedelta(hours=1), timedelta(days=2)
+
+
+def settle(store, saved, untouched, **fields):
+    """The notes of the only conversation were written, so nothing is owed, and it was last saved that long ago."""
+    [row] = conversations(store)
+    row.update({'sync_processing_hold': {'held': False}, 'structured': {'overview': 'Written.'}, **fields})
+    store.rows[('users', 'u', 'conversations', row['id'])] = row
+    saved[row['id']] = datetime.now(timezone.utc) - untouched
+    return row
+
+
+@pytest.mark.parametrize(
+    'arrivals, quiet',
+    [
+        ([(ACCEPTED, None)], True),
+        ([(FRESH, None)], False),
+        ([(ACCEPTED, None), (ACCEPTED, AN_HOUR)], True),  # Many files of one talk, minutes apart.
+        ([(FRESH, None), (ACCEPTED, TWO_DAYS)], True),
+        ([(FRESH, None), (ACCEPTED, AN_HOUR)], False),  # The phone's words may still owe their tasks.
+        ([(ACCEPTED, None), (FRESH, AN_HOUR)], False),
+        ([(ACCEPTED, None), (FRESH, AN_HOUR), (ACCEPTED, AN_HOUR)], False),
+    ],
+)
+def test_an_old_card_of_a_held_file_is_quiet_and_fresh_words_win(saved, arrivals, quiet):
+    """Each arrival is one file and how long the conversation had not been saved when it came."""
+    store = StrictFirestore()
+    for index, (held, untouched) in enumerate(arrivals):
+        if index:
+            settle(store, saved, untouched)
+        intake(store, old_words(index, held))
+    [row] = conversations(store)
+    assert len(row['transcript_segments']) == len(arrivals)
+    assert not [key for key in row if key.startswith('_batch')]
+    assert bool(row.get('v3_quiet_repair')) is quiet
+    assert quiet_server.HELD_ACCEPTED_FIELD not in row and 'v3_speech_landed_at' not in row
+    assert deserialize_conversation(row).v3_quiet_repair is quiet  # What the notes, tasks and webhooks look at.
+
+
+@pytest.mark.parametrize(
+    'marked, upload, untouched, quiet',
+    [
+        (True, old_words(1, FRESH), AN_HOUR, False),  # Fresh words from the computer get their tasks.
+        (True, old_words(1, FRESH), TWO_DAYS, False),
+        (True, old_words(1, ACCEPTED), AN_HOUR, True),
+        (False, old_words(1, ACCEPTED), TWO_DAYS, True),
+        (False, old_words(1, ACCEPTED), AN_HOUR, False),
+        (False, old_words(1, FRESH), TWO_DAYS, False),
+        (False, {**old_words(1, ACCEPTED), '_batch_held_file': False}, TWO_DAYS, False),  # It only waited here.
+    ],
+)
+def test_a_desktop_upload_into_a_server_recording_follows_the_same_rule(saved, marked, upload, untouched, quiet):
+    """Such an upload replaces its part of the recording, in a branch of its own."""
+    store = StrictFirestore()
+    intake(store, old_words(0, FRESH))
+    lane = {'record_lane_owner': 'batch_sync_v1', 'data_protection_level': 'standard'}
+    row = settle(store, saved, untouched, **lane, **({'v3_quiet_repair': True} if marked else {}))
+    upload = {**upload, '_batch_replace_live': {'start': 1010, 'end': 1020}}
+    intake(store, upload, target_id=row['id'])
+    [row] = conversations(store)
+    assert len(row['transcript_segments']) == 2
+    assert bool(row.get('v3_quiet_repair')) is quiet
+
+
+@pytest.mark.parametrize('hours, quiet', [(23, False), (25, True)])
+def test_the_day_of_an_old_card_starts_when_the_talk_ended(hours, quiet):
+    """The server can accept a file before its talk ends."""
+    row = {'finished_at': at(ACCEPTED + 3600)}
+    quiet_server.mark_old_card(row, {}, [], {}, ACCEPTED, row['finished_at'] + timedelta(hours=hours))
+    assert bool(row.get('v3_quiet_repair')) is quiet
+
+
+@pytest.mark.parametrize(
+    'owed, quiet',
+    [
+        ({'processing_deferred': True}, False),  # The notes of the phone's words wait for allowance.
+        ({'sync_processing_hold': {'held': True}}, False),
+        ({PENDING_JOB: 'job'}, False),
+        ({'deferred': True}, False),  # A desktop conversation waits for its first opening.
+        ({'status': 'processing'}, False),
+        ({'status': 'failed'}, False),
+        ({'summary_retryable': True}, False),
+        ({'structured': {'title': 'Placeholder'}, 'summary_output_present': False}, False),
+        ({'structured': None}, False),
+        ({'structured': {}, 'summary_output_present': True}, True),
+        ({'structured': {'sections': [{'body_markdown': 'Written.'}]}}, True),
+        ({'structured': {}, 'summary_blocked_reason': 'content_below_floor'}, True),  # Too short for any notes.
+        ({'processing_deferred': False, PENDING_JOB: None}, True),
+        ({'processing_deferred': True, 'v3_quiet_repair': True}, True),  # Only the notes of held words wait.
+    ],
+)
+def test_a_conversation_that_still_owes_its_notes_stays_ordinary(saved, owed, quiet):
+    store = StrictFirestore()
+    intake(store, old_words(0, FRESH))
+    settle(store, saved, TWO_DAYS, **owed)
+    intake(store, old_words(1, ACCEPTED))
+    [row] = conversations(store)
+    assert len(row['transcript_segments']) == 2
+    assert bool(row.get('v3_quiet_repair')) is quiet
+
+
+@pytest.mark.parametrize(
+    'source, target, untouched, quiet',
+    [
+        (True, True, AN_HOUR, True),
+        (True, False, TWO_DAYS, True),
+        (True, False, AN_HOUR, False),
+        (False, True, TWO_DAYS, False),
+        (False, False, TWO_DAYS, False),
+    ],
+)
+def test_the_bridge_to_a_live_conversation_keeps_the_silence(saved, source, target, untouched, quiet):
+    """``utils/sync/bridge.py`` hands over the stored conversation itself, not a file."""
+    store, other = StrictFirestore(), StrictFirestore()
+    intake(store, old_words(0, ACCEPTED if source else FRESH))
+    intake(other, old_words(3, FRESH))
+    row = settle(store, saved, untouched)
+    live = settle(other, saved, untouched, id='live', **({'v3_quiet_repair': True} if target else {}))
+    store.rows[('users', 'u', 'conversations', 'live')] = live
+    joined, _, _ = db.assign_sync_conversation('u', dict(row), target_id='live', firestore_client=store)
+    assert joined['id'] == 'live' and len(joined['transcript_segments']) == 2
+    assert bool(joined.get('v3_quiet_repair')) is quiet
+
+
+def test_an_old_card_without_a_known_save_time_stays_ordinary(saved):
+    store = StrictFirestore()
+    intake(store, old_words(0, FRESH))
+    settle(store, saved, TWO_DAYS)
+    saved.clear()
+    intake(store, old_words(1, ACCEPTED))
+    [row] = conversations(store)
+    assert 'v3_quiet_repair' not in row
+
+
+def test_a_file_held_for_less_than_a_day_makes_an_ordinary_old_card():
+    store = StrictFirestore()
+    intake(store, old_words(0, (datetime.now(timezone.utc) - timedelta(hours=23)).timestamp()))
+    [row] = conversations(store)
+    assert 'v3_quiet_repair' not in row
+
+
+def test_a_repeat_of_a_held_file_leaves_the_old_card_as_it_is(saved):
+    store = StrictFirestore()
+    intake(store, old_words(0, FRESH))
+    settle(store, saved, TWO_DAYS)
+    intake(store, old_words(0, ACCEPTED))
+    [after] = conversations(store)
+    assert 'v3_quiet_repair' not in after
+
+
+@pytest.mark.parametrize('accepted_at', [ACCEPTED, None])
+def test_an_old_card_without_an_end_stays_ordinary(accepted_at):
+    row = {'id': 'c'}
+    quiet_server.mark_old_card(row, {}, [], {}, accepted_at, at(ACCEPTED + 9 * DAY))
+    assert row == {'id': 'c'}
+
+
+@pytest.mark.parametrize('field', ['recording', 'v3_derived'])
+def test_the_builder_keeps_deciding_for_v3_rows(field):
+    row = {field: True, 'finished_at': at(ACCEPTED)}
+    quiet_server.mark_old_card(row, {}, [], {}, ACCEPTED, at(ACCEPTED + 9 * DAY))
+    assert quiet_server.QUIET_FIELD not in row
+
+
+@pytest.mark.parametrize(
+    'job, quiet',
+    [
+        ({'held_accepted_at': ACCEPTED}, True),
+        ({'enqueued_at': ACCEPTED}, False),  # Waited here for two days, but was never held.
+        ({}, False),
+    ],
+)
+def test_projection_marks_old_cards_of_held_files_only(batch_projection, monkeypatch, job, quiet):  # noqa: F811
+    monkeypatch.setattr(batch_projection.projector, 'clock', lambda: ACCEPTED + 2 * DAY)
+    stored = projected(batch_projection, monkeypatch, False, **job)
+    assert not stored.get('recording')
+    assert bool(stored.get('v3_quiet_repair')) is quiet

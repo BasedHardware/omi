@@ -366,7 +366,8 @@ def absorb_conversation(
     def absorb_attempt(transaction, *, audit_unavailable: bool = False) -> AbsorbResult:
         nonlocal size_bucket
         size_bucket = None
-        survivor_raw = survivor_ref.get(transaction=transaction).to_dict()
+        survivor_snapshot = survivor_ref.get(transaction=transaction)
+        survivor_raw = survivor_snapshot.to_dict()
         donor_raw = donor_ref.get(transaction=transaction).to_dict()
         if not donor_raw or not python_owns_finalization(donor_raw) or not python_owns_finalization(survivor_raw or {}):
             return AbsorbResult('rejected', 'conversation_not_eligible')
@@ -508,8 +509,8 @@ def absorb_conversation(
         survivor_update.update(write_span({**survivor, **survivor_update}))
         if 'transcript_segments' in survivor_update:
             rearm_on_revision_change(survivor_raw, survivor_update)
-            if survivor.get(quiet_server.QUIET_FIELD):  # The planner leaves v3 rows to their builder.
-                survivor_update[quiet_server.QUIET_FIELD] = False
+            last_saved = getattr(survivor_snapshot, 'update_time', None)
+            quiet_server.merge_old_cards(survivor_update, survivor, donor, last_saved, datetime.now(timezone.utc))
         payload = conversations_db.encode_conversation_for_write(
             uid, survivor_update, level, conversation_state=survivor_raw
         )

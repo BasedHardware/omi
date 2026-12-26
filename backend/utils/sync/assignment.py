@@ -303,15 +303,18 @@ def assign_in_transaction(
     redrive_target = incoming.pop('_batch_redrive_target', False)
     record_span = incoming.pop('_batch_replace_live', None)
     held_accepted_at = incoming.pop('_batch_held_accepted_at', None)
+    kept_since = held_accepted_at if incoming.pop('_batch_held_file', False) else None
     # Reliability experiment end_open_conversation: the Ends around this unit's first speech (None when off).
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
     read: dict[str, dict | None] = {}
+    written: dict[str, datetime | None] = {}
 
     def load(cid: str) -> dict | None:
         if cid not in read:
             ref = collection.document(cid)
-            row = ref.get(transaction=transaction).to_dict()
+            snapshot = ref.get(transaction=transaction)
+            row, written[cid] = snapshot.to_dict(), getattr(snapshot, 'update_time', None)
             note_stored_conversation(transaction, ref, row)
             if row and not row.get('deleted') and isinstance(row.get('transcript_segments'), dict):
                 try:
@@ -424,10 +427,11 @@ def assign_in_transaction(
         apply_idle_contribution(result, incoming, [current], survivors)
         if result.get('transcript_segments') != current.get('transcript_segments'):
             rearm_on_revision_change(current, result)
-            quiet_server.announce_new_words(result)
+            now = datetime.now(timezone.utc)
             if current.get('recording'):
                 # v3: the landing time commits with the appended speech.
-                result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
+                result[SPEECH_LANDED_FIELD] = now
+            quiet_server.mark_old_card(result, incoming, [current], written, kept_since, now)
         invalidate(result)
         encoded = encode(result)
         estimated = _stored_document_bytes(collection.document(target_id), encoded, target, invalidate)
@@ -1214,11 +1218,12 @@ def assign_in_transaction(
         result.update(write_span(result, arrival_at=incoming.get('arrival_at')))
         if survivors or transfers:
             rearm_on_revision_change(current or {}, result)
-            quiet_server.announce_new_words(result)
+            now = datetime.now(timezone.utc)
             if result.get('recording'):
                 # v3: the landing time commits with the speech it describes.
-                result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
+                result[SPEECH_LANDED_FIELD] = now
                 quiet_server.stamp_released_words(result, records, held_accepted_at)
+            quiet_server.mark_old_card(result, incoming, records, written, kept_since, now)
         donor_updates = {cid: _donor_redirect_patch(raw, canonical) for cid, raw in matched.items() if cid != canonical}
         custody_donors = {
             row['id']: row

@@ -10,11 +10,14 @@ such sound too, in any recording: its day starts when the server accepted it, or
 Everything else keeps its own clock: a recording the phone uploads by itself, sound a phone returned to a lost
 recording, a server recording whose newest words are those of a phone upload that joined it, and a recording that
 is still open.
+
+A conversation without a recording (an app without v3) has no builder. ``mark_old_card`` marks it with the words.
 """
 
 from datetime import datetime, timedelta, timezone
 
 from config.conversations_v3 import SPEECH_LANDED_FIELD
+from database.finalization_tasks import PENDING_JOB
 from utils.conversations.v3 import policy
 
 QUIET_FIELD = 'v3_quiet_repair'
@@ -50,6 +53,10 @@ def _released_file_accepted_at(source):
     return _clock(source.get(HELD_ACCEPTED_FIELD))
 
 
+def is_held_file(job):
+    return bool((job or {}).get('held_accepted_at'))
+
+
 def upload_kept_since(job, binding, now):
     """Go's ``serverHadAudio``: since when the server had the upload behind this work, if the server is what kept it.
 
@@ -75,6 +82,55 @@ def stamp_released_words(result, stored, accepted_at):
     earlier = [_released_file_accepted_at(row) or _clock(row.get(SPEECH_LANDED_FIELD)) for row in stored]
     result[RELEASED_LANDED_FIELD] = result[SPEECH_LANDED_FIELD]
     result[HELD_ACCEPTED_FIELD] = max([datetime.fromtimestamp(accepted_at, timezone.utc), *filter(None, earlier)])
+
+
+def mark_old_card(result, incoming, stored, written, accepted_at, now):
+    """Save a conversation without a recording quietly when a held file brought its new words over a day late.
+
+    ``accepted_at`` is set for a held file only. The bridge to a live conversation brings a stored conversation
+    instead, which may be a quiet one (``incoming``). ``stored`` are the conversations the words joined and ``written``
+    when each was last saved: one that still owes its notes, or that was touched within the day, stays an ordinary one.
+    Later words of any other upload make a quiet one ordinary again.
+    """
+    if result.get('recording') or result.get('v3_derived'):
+        return  # ``mark`` decides for these.
+    joined = [row for row in stored if not row.get(QUIET_FIELD)]
+    times = [result.get('finished_at'), *(written.get(row['id']) for row in joined)]
+    if accepted_at:
+        times.append(datetime.fromtimestamp(accepted_at, timezone.utc))
+    late = accepted_at or incoming.get(QUIET_FIELD)
+    if late and not any(map(_owes_notes, joined)) and _day_old(times, now):
+        result[QUIET_FIELD] = True
+    else:
+        announce_new_words(result)
+
+
+def merge_old_cards(update, survivor, donor, written, now):
+    """The same for two conversations that the server joins: ``survivor``, last saved at ``written``, takes ``donor``."""
+    if donor.get(QUIET_FIELD):
+        update[QUIET_FIELD] = bool(survivor.get(QUIET_FIELD)) or (
+            not _owes_notes(survivor) and _day_old([written], now)
+        )
+    elif survivor.get(QUIET_FIELD):
+        update[QUIET_FIELD] = False
+
+
+def _owes_notes(row):
+    """Whether a conversation waits for its notes or tasks, however long ago it was saved."""
+    waiting = ('processing_deferred', 'deferred', 'summary_retryable', PENDING_JOB)
+    if row.get('status') != 'completed' or any(map(row.get, waiting)):
+        return True
+    if (row.get('sync_processing_hold') or {}).get('held'):
+        return True
+    structured = row.get('structured') or {}
+    written = row.get('summary_output_present') or structured.get('overview') or structured.get('sections')
+    return not written and row.get('summary_blocked_reason') != 'content_below_floor'  # That one never gets any.
+
+
+def _day_old(times, now):
+    """Whether every time is known and over a day ago."""
+    clocks = [clock for at in times if (clock := _clock(at))]
+    return len(clocks) == len(times) and now - max(clocks) > AFTER
 
 
 def _upload_landed_last(source):

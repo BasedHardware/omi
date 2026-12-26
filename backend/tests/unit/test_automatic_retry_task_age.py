@@ -36,9 +36,9 @@ def retry(writer, monkeypatch):  # noqa: F811
     )
     monkeypatch.setattr(pending_work, 'store', store)
 
-    def run(ended, automatic, quiet=False):
+    def run(ended, automatic, quiet=False, v3_derived=False):
         completed = _explicit_selection_flow_conversation()
-        completed.v3_quiet_repair = quiet
+        completed.v3_quiet_repair, completed.v3_derived = quiet, v3_derived
         tasks = conversation().structured.action_items
         completed.source = 'omi'
         completed.structured = SimpleNamespace(title='Lunch', overview='Budget.', action_items=tasks, events=[])
@@ -67,7 +67,7 @@ def test_only_an_automatic_retry_leaves_an_old_conversations_tasks_alone(retry, 
     assert retry(ended, automatic) == effects
 
 
-def test_quiet_retry_makes_no_tasks_and_sends_nothing_then_user_retry_does_both(retry, monkeypatch):
+def test_quiet_retry_makes_only_memories_and_sends_nothing_then_user_retry_makes_all(retry, monkeypatch):
     create = pc.action_items_db.create_action_items_batch
     commit = MagicMock()
     monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', commit)
@@ -76,11 +76,34 @@ def test_quiet_retry_makes_no_tasks_and_sends_nothing_then_user_retry_does_both(
     assert retry(RECENT, True, quiet=True) == (0, 0, 0)
     commit.assert_not_called()
     pc.save_structured_vector.assert_called_once()
+    pc._extract_memories.assert_called_once()
     pc.trigger_conversation_apps.assert_not_called()
     pc.sync_action_item_reminder.assert_not_called()
     monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', create)
     assert retry(RECENT, False, quiet=True) == (1, 1, 1)
     pc.trigger_conversation_apps.assert_called_once()
+
+
+def test_a_quiet_card_of_v3_leaves_its_memories_to_their_own_stage(retry, monkeypatch):
+    monkeypatch.setattr(pc, 'save_structured_vector', MagicMock())
+    assert retry(RECENT, True, quiet=True, v3_derived=True) == (0, 0, 0)
+    pc._extract_memories.assert_not_called()
+
+
+@pytest.mark.parametrize('trigger', [pc.ProcessingTrigger.SYNC_UPDATE, pc.ProcessingTrigger.CAPTURE_END])
+def test_a_finishing_job_gets_the_memories_of_a_quiet_conversation_to_run_after_its_claim(retry, monkeypatch, trigger):
+    monkeypatch.setattr(pc, 'save_structured_vector', MagicMock())
+    retry(RECENT, True, quiet=True)
+    pc._extract_memories.reset_mock()
+    steps, dispositions, source = [], [], MagicMock(source='omi')
+    observers = {'derived_effects_observer': steps.append, 'derived_effects_disposition_observer': dispositions.append}
+    done = pc.process_conversation('u', 'en', source, trigger=trigger, defer_derived_effects=True, **observers)
+    pc._extract_memories.assert_not_called()
+    [step] = steps
+    step()
+    pc._extract_memories.assert_called_once()
+    assert pc._extract_memories.call_args.args == ('u', done)
+    assert dispositions[-1] is pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
 
 
 @pytest.mark.asyncio
