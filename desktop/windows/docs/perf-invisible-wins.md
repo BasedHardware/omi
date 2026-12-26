@@ -13,7 +13,7 @@ The app has had multiple perf passes. Verified in-tree today:
 - **d3-force-3d simulation** (`src/renderer/src/lib/useGraphSimulation.ts`): module-scoped layout cache (unchanged node-set → zero physics), one synchronous batched settle instead of ~170 live frames, alpha-decay stops ticking when settled (no idle CPU), imperative `liveNode()` reads — **zero per-frame React state**. Fully handled.
 - **Orb WebGL loop** (`src/renderer/src/orb/orbAnimator.ts`): `OrbAnimator` self-throttles rAF to **30fps idle / 60fps active / 0fps hidden**. The always-on overlay is already disciplined.
 - **30Hz level stream**: playback levels go into a `useRef` (`playbackLevelRef`) + a lightweight signal bus (`playbackLevelBus` `createSignal`) read imperatively — **not** React `setState` per sample. Correct pattern already in place.
-- **Renderer code-splitting**: the whole 3D stack (three + r3f + drei + d3-force-3d, ~1MB) is `React.lazy`'d via `LazyBrainGraph.tsx`; `@sentry/electron/renderer` and `onnxruntime-web` are dynamically `import()`ed. Startup bundle already trimmed.
+- **Renderer code-splitting**: the whole 3D stack (three + r3f + drei + d3-force-3d, ~1MB) is `React.lazy`'d via `LazyBrainGraph.tsx`; `onnxruntime-web` is dynamically `import()`ed. Startup bundle already trimmed.
 - **BrainGraph off-screen saving**: `frameLoop='demand'` on Memories, `pauseWhenHidden` unmounts the canvas on hidden tabs. Sphere segments already cut 32→16.
 - **SQLite**: main `omi.db` is `journal_mode=WAL` + `busy_timeout=5000`; the knowledge-graph writes run in a **worker_thread** (`kgWorker.ts`) with its own `synchronous=NORMAL` connection; a dedicated read-only connection exists.
 - **d3 edge buffers**: `GraphEdge` reuses one 6-float array across frames (no per-frame allocation).
@@ -80,7 +80,7 @@ Biggest untapped GPU/CPU win in the app. Today `BrainGraph.tsx` draws N nodes as
 
 ## Area 2: Electron app efficiency
 
-Startup code-splitting is already strong (three/Sentry/onnxruntime lazy). Remaining wins are startup compile, resident-idle CPU, and the transparent-window GPU cost.
+Startup code-splitting is already strong (three/onnxruntime lazy). Remaining wins are startup compile, resident-idle CPU, and the transparent-window GPU cost.
 
 - **★ `electron-vite` `bytecodePlugin` for main + preload** — ships V8 bytecode so Electron skips parse/compile at boot. Win: med (startup); risk: low-med — **must regenerate per Electron version in CI** (bytecode is version-locked), else a version bump breaks boot. Maps to `electron.vite.config.*`. Source: electron-vite.org "Source Code Protection" (`bytecodePlugin`).
 - **Lazy `import()` remaining heavy deps** (firebase, ws, koffi-bound modules) so they load on first use, not at process start — Windows `require()` file I/O is disproportionately expensive vs macOS. Win: med; risk: low. Source: VS Code startup-perf writeups; Electron performance guide (electronjs.org/docs/latest/tutorial/performance).

@@ -99,7 +99,6 @@
     "@radix-ui/react-tooltip": "^1.2.8",
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.6.1",
-    "@sentry/electron": "^7.15.0",
     "axios": "~1.20.0",
     "better-sqlite3": "^12.10.0",
     "class-variance-authority": "^0.7.1",

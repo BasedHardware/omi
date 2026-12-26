@@ -4,14 +4,16 @@
 // an OS kill, or a main-process death that bypasses uncaughtException all just
 // leave the process gone, with nothing recorded. macOS solves this with
 // `lastSessionCleanExit` (a UserDefaults bool cleared to dirty at every launch and
-// set clean only in applicationWillTerminate) + AnalyticsManager.detectAndReportCrash,
-// which fires a Sentry MESSAGE — developer-facing telemetry only, no user-visible
-// banner or recovery UI. This mirrors that shape:
+// set clean only in applicationWillTerminate) + AnalyticsManager.detectAndReportCrash.
+// This mirrors that shape, with no user-visible banner or recovery UI:
 //
 //   - On boot: read the persisted flag. If the PREVIOUS session left it dirty
-//     (wrote "running" but never reached the quit path), report a crash to Sentry
-//     as a message (not an exception, no banner). Then mark THIS session dirty.
-//   - On the real quit path (will-quit): mark the flag clean.
+//     (wrote "running" but never reached the quit path), count one crash with the
+//     last fault that session recorded. Then mark THIS session dirty.
+//   - On the real quit path (will-quit) and when Windows ends the session (shutdown,
+//     restart, sign-out — no will-quit then): mark the flag clean.
+//
+// A kill from Task Manager and a power cut also leave the flag dirty, so they count.
 //
 // The flag is written EAGERLY and synchronously, so a hard crash — which never
 // reaches markCleanExit — leaves it dirty and is correctly detected next launch.
@@ -19,10 +21,11 @@
 // crash (flag left dirty) reports, never a double-count.
 import { app } from 'electron'
 import { join } from 'path'
-import { readFileSync, writeFileSync } from 'fs'
-import { captureMessage } from './sentry'
+import { appendFileSync, readFileSync, writeFileSync } from 'fs'
+import { CRASH_CODES, reportCrash, type CrashCode } from './observability/healthEvents'
 
-export type Sentinel = { cleanExit: boolean }
+/** `fault` is the last fault the running session recorded. */
+export type Sentinel = { cleanExit: boolean; fault?: CrashCode }
 
 /**
  * Pure: did the previous session crash? A missing sentinel (first launch ever, or
@@ -39,8 +42,8 @@ export type SentinelDeps = {
   read: () => Sentinel | null
   /** Persist the sentinel synchronously. */
   write: (s: Sentinel) => void
-  /** Report the detected crash (Sentry message). Called at most once per boot. */
-  report: () => void
+  /** Report the detected crash. Called at most once per boot. */
+  report: (fault: CrashCode) => void
 }
 
 /**
@@ -50,8 +53,9 @@ export type SentinelDeps = {
  * a session that dies before markCleanExit stays dirty and is caught next launch.
  */
 export function runCrashDetection(deps: SentinelDeps): boolean {
-  const crashed = previousSessionCrashed(deps.read())
-  if (crashed) deps.report()
+  const previous = deps.read()
+  const crashed = previousSessionCrashed(previous)
+  if (crashed) deps.report(previous?.fault ?? 'none')
   deps.write({ cleanExit: false })
   return crashed
 }
@@ -67,7 +71,9 @@ function sentinelFile(): string {
 export function readSentinelFile(): Sentinel | null {
   try {
     const raw = JSON.parse(readFileSync(sentinelFile(), 'utf-8')) as Partial<Sentinel>
-    return typeof raw?.cleanExit === 'boolean' ? { cleanExit: raw.cleanExit } : null
+    if (typeof raw?.cleanExit !== 'boolean') return null
+    const fault = CRASH_CODES.find((code) => code === raw.fault)
+    return fault ? { cleanExit: raw.cleanExit, fault } : { cleanExit: raw.cleanExit }
   } catch {
     // Missing or corrupt → treat as absent (no crash report). Never throw from
     // the crash path.
@@ -85,18 +91,22 @@ export function writeSentinelFile(s: Sentinel): void {
 }
 
 let bootCrashDetected = false
+/** This process owns the flag: set at boot, cleared by a clean exit. */
+let running = false
 
 /**
- * Wire the real deps and run detection once at startup. Must run AFTER Sentry init
- * (so a detected crash can report) and AFTER the single-instance lock (so a losing
- * duplicate process never reads/rewrites the live instance's sentinel). Returns
- * whether a crash was detected this boot.
+ * Wire the real deps and run detection once at startup. Must run AFTER the
+ * single-instance lock (so a losing duplicate process never reads/rewrites the live
+ * instance's sentinel). Returns whether a crash was detected this boot.
  */
 export function initCrashSentinel(): boolean {
+  running = true
+  // Windows shutdown, restart and sign-out end the process without will-quit.
+  app.on('browser-window-created', (_e, win) => win.on('session-end', markCleanExit))
   bootCrashDetected = runCrashDetection({
     read: readSentinelFile,
     write: writeSentinelFile,
-    report: () => captureMessage('App crash detected', { area: 'lifecycle-crash', level: 'error' })
+    report: reportCrash
   })
   return bootCrashDetected
 }
@@ -106,8 +116,36 @@ export function crashDetectedOnBoot(): boolean {
   return bootCrashDetected
 }
 
+/** Remember the last fault, so a crash that follows it can be told apart. Faults
+ *  during a clean exit are ignored: the flag must stay clean. */
+function noteFault(kind: string): void {
+  const fault = CRASH_CODES.find((code) => code === kind)
+  if (running && fault) writeSentinelFile({ cleanExit: false, fault })
+}
+
+/** Write a fatal event to crash.log and remember it for the next launch.
+ *  Best-effort: never throws from a crash handler. */
+export function logFatal(kind: string, detail: unknown): void {
+  const body = detail instanceof Error ? (detail.stack ?? detail.message) : String(detail)
+  try {
+    // Resolve the path at call time, not module load: the sandbox block in index.ts
+    // re-pins userData, and a path captured at import would send sandbox-mode
+    // crash logs to the production profile.
+    appendFileSync(
+      join(app.getPath('userData'), 'crash.log'),
+      `${new Date().toISOString()} [${kind}] ${body}\n`
+    )
+  } catch {
+    /* best-effort; never throw from a crash handler */
+  }
+  noteFault(kind)
+  console.error(`[fatal] ${kind}:`, detail)
+}
+
 /** Mark a clean exit on the real quit path. Cheap synchronous write — call early
  *  in will-quit, before the heavier teardown. */
 export function markCleanExit(): void {
+  if (!running) return
+  running = false
   writeSentinelFile({ cleanExit: true })
 }

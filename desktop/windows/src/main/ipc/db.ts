@@ -19,7 +19,7 @@ import {
   type RecoveryDriver,
   type RecoveryStatus
 } from './dbRecovery'
-import { captureError } from '../sentry'
+import { reportDatabase } from '../observability/healthEvents'
 import { wipeUserDataOn } from './dbWipe'
 import {
   deleteRewindRowsOn,
@@ -259,9 +259,8 @@ function noteCorruption(handle: Database.Database, err: unknown): void {
   if (corruptionNoticed) return
   corruptionNoticed = true
   console.error('db: a live query raised a corruption error — flagging for repair on restart', err)
-  captureError(err, { area: 'db_corruption_runtime', extra: { file: dbFilePath() } })
   try {
-    markCorruptionSuspected(handle as unknown as RecoveryDb)
+    markCorruptionSuspected(handle as unknown as RecoveryDb, err, reportDatabase)
   } catch {
     // Too damaged even to record it; the startup detector covers that class.
   }
@@ -346,11 +345,10 @@ function get(): Database.Database {
     backupsDir: backups,
     hooks: {
       log,
+      report: reportDatabase,
       onCorruption: (err) => {
-        // Silent UX healing is fine; silent ops is not (AGENTS.md). No Windows
-        // recordFallback emitter exists, so this is console + Sentry.
+        // Silent UX healing is fine; silent ops is not (AGENTS.md).
         console.error('db: CORRUPTION DETECTED in omi.db — recovering', err)
-        captureError(err, { area: 'db_corruption', extra: { file } })
       }
     }
   })
@@ -364,9 +362,9 @@ function get(): Database.Database {
   if (!recoveryStatus.recovered && isCorruptionSuspected(handle)) {
     const hooks = {
       log,
+      report: reportDatabase,
       onCorruption: (err: unknown) => {
         console.error('db: corruption confirmed on restart — repairing', err)
-        captureError(err, { area: 'db_corruption_confirmed', extra: { file } })
       }
     }
     const outcome = repairSuspectedCorruption(handle, file, betterSqliteDriver, {
@@ -389,10 +387,6 @@ function get(): Database.Database {
             // be moved aside so we refused to touch it. Either way, nothing changed.
             'a safe rebuild was not possible (would lose readable rows, or the corrupt file could not be archived)'
       console.error(`db: corruption confirmed but NOT repaired — ${reason}`)
-      captureError(new Error(`db corruption unrepaired: ${reason}`), {
-        area: 'db_corruption_unrepaired',
-        extra: { file, damaged: outcome.damaged }
-      })
       recoveryStatus = {
         ...NO_RECOVERY,
         unrepairable: true,
@@ -1645,14 +1639,8 @@ export function pruneHeldRewindRows(file: string, cutoffTs: number): void {
 
 export function deleteRewindFramesOlderThan(cutoffTs: number): RewindFrame[] {
   const d = get()
-  const select = cachedStmt(
-    d,
-    `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`
-  )
-  const del = cachedStmt(
-    d,
-    'DELETE FROM rewind_frames WHERE ts < ?'
-  )
+  const select = cachedStmt(d, `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`)
+  const del = cachedStmt(d, 'DELETE FROM rewind_frames WHERE ts < ?')
   const pruneOlderThan = d.transaction((cutoff: number) => {
     const doomed = select.all(cutoff) as RewindFrame[]
     del.run(cutoff)

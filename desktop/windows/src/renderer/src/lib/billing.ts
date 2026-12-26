@@ -87,20 +87,11 @@ export function detectLegacyCatalog(plans: SubscriptionPlan[] | undefined): {
   }
 }
 
-// Report once per session — this is a config-level divergence (the backend doesn't
-// know our platform), not a per-request event, so repeating it is pure noise.
-let legacyCatalogReported = false
-
-/** Reset the once-per-session guard (test seam). */
-export function resetLegacyCatalogReport(): void {
-  legacyCatalogReported = false
-}
-
 /**
  * Fire the canary if `plans` is the legacy catalog: a loud, structured
- * console.error (no renderer-side recordFallback exists) plus a one-shot Sentry
- * capture when Sentry is wired. Returns whether the catalog was legacy. Never
- * throws and never blocks rendering. See the section comment for why.
+ * console.error (no renderer-side recordFallback exists). Returns whether the
+ * catalog was legacy. Never throws and never blocks rendering. See the section
+ * comment for why.
  */
 export function reportLegacyCatalog(plans: SubscriptionPlan[] | undefined): boolean {
   const { legacy, reasons } = detectLegacyCatalog(plans)
@@ -111,31 +102,7 @@ export function reportLegacyCatalog(plans: SubscriptionPlan[] | undefined): bool
       `catalog. The plan grid is rendering the wrong catalog. Signals: ${reasons.join('; ')}.`,
     { plan_ids: plans?.map((p) => p.id), plan_titles: plans?.map((p) => p.title) }
   )
-  if (!legacyCatalogReported) {
-    legacyCatalogReported = true
-    captureLegacyCatalog(reasons, plans)
-  }
   return true
-}
-
-// One-shot Sentry capture, gated on a configured DSN exactly like main.tsx's init
-// (so dev builds and tests, which have no DSN, never load the SDK). Dynamic import
-// keeps the Sentry dependency out of billing.ts's static graph.
-function captureLegacyCatalog(reasons: string[], plans: SubscriptionPlan[] | undefined): void {
-  if (!import.meta.env.VITE_SENTRY_DSN) return
-  void import('@sentry/electron/renderer')
-    .then((Sentry) => {
-      Sentry.captureMessage('Legacy plan catalog served to Windows desktop client', {
-        level: 'error',
-        tags: { area: 'billing', signal: 'legacy_catalog', platform: 'windows' },
-        extra: {
-          reasons,
-          plan_ids: (plans ?? []).map((p) => p.id),
-          plan_titles: (plans ?? []).map((p) => p.title)
-        }
-      })
-    })
-    .catch(() => {})
 }
 
 // ── Plan-name resolution (BillingHelpers.currentPlanTitle) ──────────────────

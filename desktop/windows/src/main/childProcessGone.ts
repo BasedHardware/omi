@@ -10,7 +10,7 @@
 // "GPU crash" line to crash.log and broadcast GPU_CONTEXT_LOST at windows that
 // were already being destroyed. Five quits looked exactly like a five-crash loop
 // — it fooled a human reading the log, and it would have made any fleet-wide
-// fallback/Sentry telemetry keyed off this handler worthless (every clean quit in
+// fallback telemetry keyed off this handler worthless (every clean quit in
 // the fleet reporting a GPU crash). `isQuitting()` is the discriminator: the
 // before-quit hook sets it before children are torn down.
 export type ChildProcessGoneDetails = {

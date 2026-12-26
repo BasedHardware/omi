@@ -66,7 +66,7 @@ export function consumesStrike(category: HubCloseCategory): boolean {
 }
 
 // NOTE: Mac's classifier also gates Sentry reporting per category
-// (`shouldReportToSentry` :62). Windows has no Sentry path on these closes — an idle
+// (`shouldReportToSentry` :62). Windows reports none of these closes — an idle
 // close's `onError` no-ops at the driver (turnID is null) — so no logging-suppression
 // helper is wired here. Add one (classify-gated) only if a real close-logging path is
 // introduced; an unused mirror of Mac would just mislead.

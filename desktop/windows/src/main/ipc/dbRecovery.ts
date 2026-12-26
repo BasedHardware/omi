@@ -603,7 +603,12 @@ function writeMeta(db: RecoveryDb, key: string, value: string): boolean {
 
 /** Record that a live query raised a corrupt error, so the next launch repairs.
  *  Returns false if the suspicion could not be persisted. */
-export function markCorruptionSuspected(db: RecoveryDb): boolean {
+export function markCorruptionSuspected(
+  db: RecoveryDb,
+  err?: unknown,
+  report?: RecoveryHooks['report']
+): boolean {
+  report?.('damaged', err)
   return writeMeta(db, FLAG_SUSPECTED, '1')
 }
 
@@ -736,11 +741,13 @@ export function repairSuspectedCorruption(
   opts: { backupsDir: string; hooks?: RecoveryHooks; now?: () => Date }
 ): RepairOutcome {
   const log = opts.hooks?.log ?? ((): void => {})
+  const report = opts.hooks?.report ?? ((): void => {})
   const now = opts.now?.() ?? new Date()
 
   const attempts = repairAttempts(db)
   if (attempts >= MAX_REPAIR_ATTEMPTS) {
     log(`db: repair abandoned after ${attempts} attempts — leaving the database alone`)
+    report('not_repaired', null)
     return { action: 'abandoned', attempts, damaged: probeTables(db).damaged }
   }
   // (2) Burn the attempt before we read anything damaged. See the doc comment.
@@ -754,11 +761,10 @@ export function repairSuspectedCorruption(
     return { action: 'no_repair_needed' }
   }
   log(`db: corruption re-verified in: ${probe.damaged.join(', ')}`)
-  opts.hooks?.onCorruption?.(
-    new Error(`database corruption confirmed in: ${probe.damaged.join(', ')}`),
-    'sanity'
-  )
-  db.close()
+  const confirmed = new Error(`database corruption confirmed in: ${probe.damaged.join(', ')}`)
+  opts.hooks?.onCorruption?.(confirmed, 'sanity')
+  report('damaged', confirmed)
+  let repaired = false
 
   const tmp = `${file}${SALVAGE_TMP_INFIX}${now.getTime()}`
   const staging = `${file}.recover-src-${now.getTime()}`
@@ -769,6 +775,7 @@ export function repairSuspectedCorruption(
   }
 
   try {
+    db.close()
     // (4) Salvage reads a STAGING COPY, never the live file: opening the original
     // read-only re-creates its -wal/-shm, and Windows then refuses to unlink those
     // during the swap (EBUSY), failing the whole repair. The copy carries the
@@ -810,6 +817,7 @@ export function repairSuspectedCorruption(
     log(`db: corrupt database archived to ${backupPath}`)
     archiveSidecars(file, backupPath)
     forceRename(tmp, file)
+    repaired = true
 
     return {
       action: 'repaired',
@@ -823,6 +831,7 @@ export function repairSuspectedCorruption(
       }
     }
   } finally {
+    report(repaired ? 'repaired' : 'not_repaired', null)
     forceRemove(staging)
     for (const s of SIDECARS) forceRemove(`${staging}${s}`)
   }
@@ -863,9 +872,14 @@ export const NO_RECOVERY: RecoveryStatus = {
   backupPath: null
 }
 
+/** What the health counts say about a damaged database. */
+export type DatabaseOutcome = 'damaged' | 'repaired' | 'not_repaired'
+
 export type RecoveryHooks = {
   /** Called once when corruption is confirmed, before anything destructive. */
   onCorruption?: (err: unknown, phase: 'open' | 'sanity') => void
+  /** Counts the damage, then how the repair ended. */
+  report?: (outcome: DatabaseOutcome, err: unknown) => void
   log?: (message: string) => void
 }
 
@@ -1109,7 +1123,16 @@ export function openDatabaseWithRecovery(
 
     const phase: 'open' | 'sanity' = 'open'
     hooks.onCorruption?.(secondErr, phase)
-    return recover(file, driver, backupsDir, log, now, stashed)
+    hooks.report?.('damaged', secondErr)
+    let repaired = false
+    try {
+      const recovered = recover(file, driver, backupsDir, log, now, stashed)
+      // A reset starts empty: the app works again, the data was not repaired.
+      repaired = !recovered.status.reset
+      return recovered
+    } finally {
+      hooks.report?.(repaired ? 'repaired' : 'not_repaired', secondErr)
+    }
   }
 }
 

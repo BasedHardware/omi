@@ -9,7 +9,6 @@ import {
   powerMonitor
 } from 'electron'
 import { join } from 'path'
-import { appendFileSync } from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { supportsMica } from './windowsVersion'
 import { defaultOzonePlatform } from './linuxCompositor'
@@ -144,10 +143,9 @@ import { scheduleStartupSteps } from './startupScheduler'
 // Dev-only benchmarking / sandbox machinery. Every call below is behind
 // `import.meta.env.DEV`, so this module is tree-shaken out of packaged main.
 import * as devBench from './dev/bench'
-import { initSentry, captureMessage } from './sentry'
 import { initMainLog } from './mainLog'
 import { registerMicPermissionHandlers } from './ipc/micPermission'
-import { initCrashSentinel, crashDetectedOnBoot, markCleanExit } from './crashSentinel'
+import { initCrashSentinel, crashDetectedOnBoot, logFatal, markCleanExit } from './crashSentinel'
 import { isQuitting, quitApp } from './lifecycle'
 import { classifyChildProcessGone } from './childProcessGone'
 import { isHideWindowShortcut } from './windowShortcuts'
@@ -237,21 +235,6 @@ perfMark('app:start')
 // fatal events to a crash log under userData so field failures are diagnosable,
 // and keep the app usable on a renderer crash by reloading rather than leaving
 // a blank window. Handlers are best-effort and must never throw themselves.
-function logFatal(kind: string, detail: unknown): void {
-  const body = detail instanceof Error ? (detail.stack ?? detail.message) : String(detail)
-  try {
-    // Resolve the path at call time, not module load: the sandbox block below
-    // re-pins userData, and a path captured at import would send sandbox-mode
-    // crash logs to the production profile.
-    appendFileSync(
-      join(app.getPath('userData'), 'crash.log'),
-      `${new Date().toISOString()} [${kind}] ${body}\n`
-    )
-  } catch {
-    /* best-effort; never throw from a crash handler */
-  }
-  console.error(`[fatal] ${kind}:`, detail)
-}
 process.on('uncaughtException', (err) => logFatal('uncaughtException', err))
 process.on('unhandledRejection', (reason) => logFatal('unhandledRejection', reason))
 // Reload a crashed renderer instead of leaving a white window — but cap rapid
@@ -332,11 +315,10 @@ app.on('child-process-gone', (_e, details) => {
 // alive but wedged, so none of the handlers above see it. Electron surfaces this
 // as the webContents 'unresponsive' event (there is no app-level equivalent), so
 // attach it as each webContents is created — covering every window (main /bar
-// /capture /insight-toast /glow) uniformly. Log + report to Sentry at message
-// level, mirroring the crash handlers above. Purely OBSERVATIONAL: we do NOT kill
-// or force-reload the window — a hang often self-clears (recorded by 'responsive'),
-// and auto-killing a wedged-but-recoverable UI is a heavier behavior change out of
-// scope here.
+// /capture /insight-toast /glow) uniformly. Log it, mirroring the crash handlers
+// above. Purely OBSERVATIONAL: we do NOT kill or force-reload the window — a hang
+// often self-clears (recorded by 'responsive'), and auto-killing a
+// wedged-but-recoverable UI is a heavier behavior change out of scope here.
 app.on('web-contents-created', (_e, wc) => {
   const { id } = wc
   const stopped = (): void => windowStoppedSending(id)
@@ -352,15 +334,10 @@ app.on('web-contents-created', (_e, wc) => {
   }
   wc.on('unresponsive', () => {
     logFatal('unresponsive', `url=${urlOf()} webContents=${wc.id}`)
-    captureMessage('Renderer unresponsive', {
-      area: 'lifecycle-unresponsive',
-      level: 'warning',
-      extra: { url: urlOf(), webContentsId: wc.id }
-    })
   })
   // The recovery signal — a transient hang that cleared. Console-only (not a fatal
-  // event, and we don't Sentry-report heals, matching how render-process-gone
-  // skips clean exits) so crash.log stays a log of things that actually went wrong.
+  // event, matching how render-process-gone skips clean exits) so crash.log stays a
+  // log of things that actually went wrong.
   wc.on('responsive', () => {
     console.log(`[lifecycle] renderer responsive again: url=${urlOf()} webContents=${wc.id}`)
   })
@@ -413,16 +390,10 @@ if (gotSingleInstanceLock) initMainLog(app.getPath('userData'))
 // whenReady/first-window, so it lands ahead of GPU-process init.
 if (import.meta.env.DEV && gotSingleInstanceLock) devBench.clearStaleGpuCaches()
 
-// Crash/error reporting. After the lock check so the throwaway second-launch
-// process doesn't pay SDK setup; no-op unless a DSN is configured, and only
-// enabled for packaged builds (see sentry.ts).
-if (gotSingleInstanceLock) initSentry()
-
 // Clean-shutdown sentinel: detect a crash on the PREVIOUS launch (a hard crash /
 // OS kill / main-process death that bypassed uncaughtException leaves no trace
-// otherwise) and report it to Sentry as a message — developer-facing telemetry
-// only, no user banner (macOS lastSessionCleanExit + detectAndReportCrash parity).
-// After Sentry init so a detected crash can report, and gated on the lock so a
+// otherwise) and count it — developer-facing telemetry only, no user banner
+// (macOS lastSessionCleanExit + detectAndReportCrash parity). Gated on the lock so a
 // losing duplicate process (same userData → same sentinel file) never reads or
 // rewrites the live instance's flag. The clean-exit write is in will-quit below.
 if (gotSingleInstanceLock) initCrashSentinel()
@@ -1287,7 +1258,7 @@ app.whenReady().then(async () => {
         // peer — it's a time-triggered job (no screen frames). Registers the manual
         // Suggest IPC and starts the periodic scheduler; both no-op until a session is
         // relayed and the goalAutoGenerationEnabled toggle is on (default OFF).
-        { name: 'goalGeneration', run: () => registerGoalGeneration() },
+        { name: 'goalGeneration', run: () => registerGoalGeneration() }
       ],
       undefined,
       undefined,
