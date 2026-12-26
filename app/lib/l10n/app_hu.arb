@@ -3584,6 +3584,7 @@
     "captureSourceCall": "Hívás",
     "captureSourcePhoneMic": "Telefon mikrofonja",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Az Omi még mindig szünetel",
     "resume": "Folytatás",
     "finish": "Befejezés",
     "pendantPausedResumesWhenYouFinish": "Medál szüneteltetve · a befejezés után folytatódik",

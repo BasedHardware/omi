@@ -34,6 +34,8 @@ import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/experiments/native_locked_bg_park.dart';
+import 'package:omi/services/experiments/paused_pendant_reminder.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/services/experiments/phone_microphone_gate.dart';
@@ -1225,6 +1227,7 @@ class CaptureController extends ChangeNotifier
       _lastPendantPacketAt = _now();
       CaptureContinuityMonitor.instance.onFrameInCustody();
       SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio', timestamp: _lastPendantPacketAt);
+      PausedPendantReminder.instance.audioArrived(_now());
       return;
     }
     _lastPendantPacketUs = _packetSideEffectClock.elapsedMicroseconds;
@@ -1236,6 +1239,7 @@ class CaptureController extends ChangeNotifier
     if (elapsed - _syncActivityAtMs >= _syncActivityIntervalMs) {
       _syncActivityAtMs = elapsed;
       SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio');
+      PausedPendantReminder.instance.audioArrived(_now());
     }
   }
 
@@ -4996,7 +5000,20 @@ class CaptureController extends ChangeNotifier
     final wasPaused = isPaused;
     if (paused != wasPaused) await _setCaptureMuted(paused);
     _reportMuteToggled(CaptureMuteSource.pendantState, wasPaused: wasPaused);
+    // Null is also a link that could not be read; the later rounds ask again.
+    if (deviceMuted == true) checkPausedReminder();
     return isPaused;
+  }
+
+  /// A connected pendant left paused for hours: one reminder, and Resume on Home. Asked when the
+  /// pendant reconnects and, while it is linked, when the app returns to the foreground and on the
+  /// sync watchdog's rounds.
+  void checkPausedReminder() {
+    if (_captureControllerDisposed || !isPaused || silencePaused) return;
+    if (!PendantAbsence.isPendant(_recordingDevice)) return;
+    final owner = _capture.stagedReadModel;
+    if (owner.phoneOwnsCapture || owner.callActive) return;
+    if (PausedPendantReminder.instance.check(pausedSince: _preferences.pausedSince, now: _now())) notifyListeners();
   }
 
   /// Pause whichever source is live. The live page, the Home capture card and the quick actions

@@ -11107,6 +11107,9 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi joprojām ir pauzēts';
+
+  @override
   String get resume => 'Atsākt';
 
   @override

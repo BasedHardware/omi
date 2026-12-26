@@ -3526,6 +3526,7 @@
     "captureSourceCall": "Звонок",
     "captureSourcePhoneMic": "Микрофон телефона",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi всё ещё на паузе",
     "resume": "Продолжить",
     "finish": "Завершить",
     "pendantPausedResumesWhenYouFinish": "Кулон на паузе · продолжит после завершения",

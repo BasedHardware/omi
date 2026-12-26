@@ -11073,6 +11073,9 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi هنوز متوقف است';
+
+  @override
   String get resume => 'ادامه';
 
   @override

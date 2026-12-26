@@ -11076,6 +11076,9 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi vẫn đang tạm dừng';
+
+  @override
   String get resume => 'Tiếp tục';
 
   @override

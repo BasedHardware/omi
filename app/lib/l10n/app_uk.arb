@@ -3491,6 +3491,7 @@
     "captureSourceCall": "Дзвінок",
     "captureSourcePhoneMic": "Мікрофон телефона",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi досі на паузі",
     "resume": "Продовжити",
     "finish": "Завершити",
     "pendantPausedResumesWhenYouFinish": "Кулон на паузі · продовжить після завершення",

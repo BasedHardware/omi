@@ -3491,6 +3491,7 @@
     "captureSourceCall": "مكالمة",
     "captureSourcePhoneMic": "ميكروفون الهاتف",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "لا يزال Omi متوقفاً مؤقتاً",
     "resume": "استئناف",
     "finish": "إنهاء",
     "pendantPausedResumesWhenYouFinish": "القلادة متوقفة مؤقتاً · تُستأنف عند الانتهاء",

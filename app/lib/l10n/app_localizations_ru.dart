@@ -11116,6 +11116,9 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi всё ещё на паузе';
+
+  @override
   String get resume => 'Продолжить';
 
   @override

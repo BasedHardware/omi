@@ -3491,6 +3491,7 @@
     "captureSourceCall": "การโทร",
     "captureSourcePhoneMic": "ไมค์โทรศัพท์",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi ยังหยุดชั่วคราวอยู่",
     "resume": "บันทึกต่อ",
     "finish": "เสร็จสิ้น",
     "pendantPausedResumesWhenYouFinish": "จี้หยุดชั่วคราว · จะทำงานต่อเมื่อคุณเสร็จ",

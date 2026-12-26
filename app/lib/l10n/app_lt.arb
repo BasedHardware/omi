@@ -3491,6 +3491,7 @@
     "captureSourceCall": "Skambutis",
     "captureSourcePhoneMic": "Telefono mikrofonas",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi vis dar pristabdytas",
     "resume": "Tęsti",
     "finish": "Baigti",
     "pendantPausedResumesWhenYouFinish": "Pakabukas pristabdytas · tęs, kai baigsite",

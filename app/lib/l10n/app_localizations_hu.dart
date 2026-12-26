@@ -11123,6 +11123,9 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Az Omi még mindig szünetel';
+
+  @override
   String get resume => 'Folytatás';
 
   @override

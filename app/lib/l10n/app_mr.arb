@@ -10828,6 +10828,7 @@
     "captureSourceCall": "कॉल",
     "captureSourcePhoneMic": "फोन माइक",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi अजूनही थांबलेला आहे",
     "resume": "पुन्हा सुरू करा",
     "finish": "पूर्ण करा",
     "pendantPausedResumesWhenYouFinish": "पेंडंट थांबवले आहे · तुम्ही पूर्ण केल्यावर पुन्हा सुरू होईल",

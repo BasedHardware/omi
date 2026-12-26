@@ -3491,6 +3491,7 @@
     "captureSourceCall": "Anruf",
     "captureSourcePhoneMic": "Telefonmikrofon",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi ist noch pausiert",
     "resume": "Fortsetzen",
     "finish": "Beenden",
     "pendantPausedResumesWhenYouFinish": "Anhänger pausiert · läuft weiter, wenn du fertig bist",

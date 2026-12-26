@@ -11097,6 +11097,9 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi vis dar pristabdytas';
+
+  @override
   String get resume => 'Tęsti';
 
   @override

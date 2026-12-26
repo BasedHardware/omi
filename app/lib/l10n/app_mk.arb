@@ -10828,6 +10828,7 @@
     "captureSourceCall": "Повик",
     "captureSourcePhoneMic": "Микрофон на телефонот",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi сè уште е паузиран",
     "resume": "Продолжи",
     "finish": "Заврши",
     "pendantPausedResumesWhenYouFinish": "Приврзокот е паузиран · продолжува кога ќе завршите",

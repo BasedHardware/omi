@@ -3526,6 +3526,7 @@
     "captureSourceCall": "Połączenie",
     "captureSourcePhoneMic": "Mikrofon telefonu",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi jest nadal wstrzymany",
     "resume": "Wznów",
     "finish": "Zakończ",
     "pendantPausedResumesWhenYouFinish": "Wisiorek wstrzymany · wznowi po zakończeniu",

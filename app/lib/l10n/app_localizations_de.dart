@@ -11169,6 +11169,9 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi ist noch pausiert';
+
+  @override
   String get resume => 'Fortsetzen';
 
   @override

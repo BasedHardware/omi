@@ -3491,6 +3491,7 @@
     "captureSourceCall": "Puhelu",
     "captureSourcePhoneMic": "Puhelimen mikrofoni",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi on edelleen keskeytetty",
     "resume": "Jatka",
     "finish": "Lopeta",
     "pendantPausedResumesWhenYouFinish": "Riipus tauolla · jatkuu, kun lopetat",

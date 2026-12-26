@@ -3526,6 +3526,7 @@
     "captureSourceCall": "Arama",
     "captureSourcePhoneMic": "Telefon mikrofonu",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi hâlâ duraklatılmış",
     "resume": "Sürdür",
     "finish": "Bitir",
     "pendantPausedResumesWhenYouFinish": "Kolye duraklatıldı · bitirdiğinde devam eder",

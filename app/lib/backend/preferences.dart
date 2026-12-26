@@ -396,6 +396,13 @@ class SharedPreferencesUtil {
   bool get deviceMuted => capturePolicy.muted;
   bool get batchMuted => capturePolicy.muted;
 
+  /// When this phone first knew of the pause now in force; null when there is none. The pendant keeps
+  /// no time for its own pause, so one it reports counts from that report: never too early.
+  DateTime? get pausedSince {
+    final open = LegacyPauseWindowStore.loadWindows(_preferences).where((window) => window.end == null).lastOrNull;
+    return open == null ? null : DateTime.fromMillisecondsSinceEpoch(open.start * 1000);
+  }
+
   /// Persists a new capture authorization in revision order.
   ///
   /// Writes are serialized because native readers may observe the preference

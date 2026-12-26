@@ -3491,6 +3491,7 @@
     "captureSourceCall": "Kõne",
     "captureSourcePhoneMic": "Telefoni mikrofon",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi on endiselt peatatud",
     "resume": "Jätka",
     "finish": "Lõpeta",
     "pendantPausedResumesWhenYouFinish": "Ripats peatatud · jätkab, kui lõpetad",

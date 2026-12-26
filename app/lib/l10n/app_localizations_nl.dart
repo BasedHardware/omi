@@ -11108,6 +11108,9 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi staat nog op pauze';
+
+  @override
   String get resume => 'Hervatten';
 
   @override

@@ -10828,6 +10828,7 @@
     "captureSourceCall": "அழைப்பு",
     "captureSourcePhoneMic": "போன் மைக்",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi இன்னும் இடைநிறுத்தப்பட்டுள்ளது",
     "resume": "மீண்டும் தொடரவும்",
     "finish": "முடிக்கவும்",
     "pendantPausedResumesWhenYouFinish": "பதக்கம் இடைநிறுத்தப்பட்டது · நீங்கள் முடித்ததும் தொடரும்",

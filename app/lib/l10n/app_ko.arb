@@ -3491,6 +3491,7 @@
     "captureSourceCall": "통화",
     "captureSourcePhoneMic": "휴대폰 마이크",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi가 아직 일시정지 상태예요",
     "resume": "재개",
     "finish": "종료",
     "pendantPausedResumesWhenYouFinish": "펜던트 일시중지됨 · 종료하면 다시 시작",

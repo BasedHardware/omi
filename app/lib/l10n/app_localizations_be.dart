@@ -11108,6 +11108,9 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi усё яшчэ прыпынены';
+
+  @override
   String get resume => 'Працягнуць';
 
   @override

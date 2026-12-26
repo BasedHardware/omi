@@ -11153,6 +11153,9 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Το Omi είναι ακόμα σε παύση';
+
+  @override
   String get resume => 'Συνέχεια';
 
   @override

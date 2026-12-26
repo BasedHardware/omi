@@ -3526,6 +3526,7 @@
     "captureSourceCall": "Chamada",
     "captureSourcePhoneMic": "Microfone do telefone",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "O Omi continua em pausa",
     "resume": "Retomar",
     "finish": "Finalizar",
     "pendantPausedResumesWhenYouFinish": "Pendente pausado · retoma quando você terminar",

@@ -10992,6 +10992,9 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi עדיין מושהה';
+
+  @override
   String get resume => 'המשך';
 
   @override

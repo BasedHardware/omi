@@ -11021,6 +11021,9 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi ยังหยุดชั่วคราวอยู่';
+
+  @override
   String get resume => 'บันทึกต่อ';
 
   @override

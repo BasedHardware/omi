@@ -3491,6 +3491,7 @@
     "captureSourceCall": "Panggilan",
     "captureSourcePhoneMic": "Mikrofon telefon",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi masih dijeda",
     "resume": "Sambung",
     "finish": "Selesai",
     "pendantPausedResumesWhenYouFinish": "Loket dijeda · disambung apabila anda selesai",

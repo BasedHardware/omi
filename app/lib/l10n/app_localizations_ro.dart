@@ -11132,6 +11132,9 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi este încă în pauză';
+
+  @override
   String get resume => 'Reia';
 
   @override

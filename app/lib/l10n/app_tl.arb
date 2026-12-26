@@ -10828,6 +10828,7 @@
     "captureSourceCall": "Tawag",
     "captureSourcePhoneMic": "Mic ng telepono",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Naka-pause pa rin ang Omi",
     "resume": "Ituloy",
     "finish": "Tapusin",
     "pendantPausedResumesWhenYouFinish": "Naka-pause ang pendant · magpapatuloy pagkatapos mo",

@@ -3491,6 +3491,7 @@
     "captureSourceCall": "कॉल",
     "captureSourcePhoneMic": "फ़ोन माइक",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi अभी भी रुका हुआ है",
     "resume": "फिर शुरू करें",
     "finish": "समाप्त करें",
     "pendantPausedResumesWhenYouFinish": "पेंडेंट रुका है · आपके खत्म करने पर फिर शुरू होगा",

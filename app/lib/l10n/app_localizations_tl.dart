@@ -11174,6 +11174,9 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Naka-pause pa rin ang Omi';
+
+  @override
   String get resume => 'Ituloy';
 
   @override

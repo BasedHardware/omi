@@ -3491,6 +3491,7 @@
     "captureSourceCall": "Chiamata",
     "captureSourcePhoneMic": "Microfono del telefono",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi è ancora in pausa",
     "resume": "Riprendi",
     "finish": "Termina",
     "pendantPausedResumesWhenYouFinish": "Ciondolo in pausa · riprende quando finisci",

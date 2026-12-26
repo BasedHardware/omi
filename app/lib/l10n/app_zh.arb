@@ -3491,6 +3491,7 @@
     "captureSourceCall": "通话",
     "captureSourcePhoneMic": "手机麦克风",
     "captureStatusWithSource": "{status} · {source}",
+    "omiStillPaused": "Omi 仍处于暂停状态",
     "resume": "继续",
     "finish": "结束",
     "pendantPausedResumesWhenYouFinish": "吊坠已暂停 · 结束后恢复",

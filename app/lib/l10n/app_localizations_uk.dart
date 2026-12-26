@@ -11101,6 +11101,9 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String get omiStillPaused => 'Omi досі на паузі';
+
+  @override
   String get resume => 'Продовжити';
 
   @override
