@@ -214,6 +214,7 @@ BODY_DIGEST = {
     'utils.support.early_recordings._marked': 'f4ed0b1c017a12a636a780627850228ab9e0f5a30889930655287508fa131182',
     'utils.support.early_recordings._opened': 'd5f04afa48815508ac5265fb346f3de79d5addc9a1be4def648cf1287ece50b7',
     'utils.support.early_recordings._rows': '0a14dd8a7eeb816d21b3de9d2e29170f3a90e3c36e181fa2527e75f82fdd86b8',
+    'utils.support.waiting_recordings._marked': '0b3290e6fb676907184f3d3323614eb1eb25e337765a06cb12fd6c68c7a9ab9a',
     'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
     'utils.support.holds._held_deferred_deletes': '612a521045553ef1b02d1eb81aac37a3c63a75c598ce5e99484c007c7c87e878',
@@ -5486,6 +5487,12 @@ for _key, _reason in (
             'field-masked.',
         )
         for name in ('_marked', '_opened', '_rows')
+    ),
+    (
+        'utils.support.waiting_recordings._marked',
+        'Support operator CLI and API `early-recordings status` only: one account\'s conversations, four reads with a '
+        'single equality filter each on a mark (automatic single-field index, no order_by, no composite index), '
+        'field-masked.',
     ),
     (
         'utils.support.held_uploads._held_ledger_rows',

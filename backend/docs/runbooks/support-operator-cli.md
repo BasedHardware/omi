@@ -292,6 +292,33 @@ python scripts/support/ops.py --ticket T --actor A --reason R early-recordings o
 python scripts/support/ops.py --ticket T --actor A --reason R early-recordings undo UID --apply
 ```
 
+`status` answers a ticket about a missing recording. It reads only and prints counts and days, never a title, text or
+recording id. With made-up data:
+
+```json
+{
+  "closed": {"conversations": 0, "source_recordings": 1},
+  "opened": {"conversations": 0, "source_recordings": 0},
+  "waiting": {
+    "recordings": 3,
+    "since": "2026-12-28",
+    "reasons": {
+      "from_before_first_pairing": {"recordings": 1, "since": "2026-12-29"},
+      "owner_not_confirmed_yet": {"recordings": 2, "since": "2026-12-28"}
+    },
+    "on_hold": 0
+  },
+  "without_speech": 0,
+  "erased": 0,
+  "account_deletion_pending": false
+}
+```
+
+- `since` is the day the server received the oldest of them, in UTC, or `null` when that was not stored.
+- A recording that its owner deleted is not counted. One without speech or whose sound is erased is counted apart.
+- Tell the customer that a recording is waiting only when `recordings` is above 0, `erased` is 0 and no deletion is
+  pending. Use the approved reply from the private support notes.
+
 - There is no way to open a whole account. Everything that is not on the list stays closed, and later recordings are
   judged by their date as before.
 - List recordings, not the cards made from them. A card opens only when all of its recordings are open; the dry run

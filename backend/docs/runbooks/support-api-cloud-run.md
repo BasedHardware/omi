@@ -42,7 +42,7 @@ with `action_id` and `apply` added.
 | `GET /credits/{uid}` | `transcription-credit status` | Needs `OMI_ENV_STAGE=prod` for the parked-batch scan |
 | `POST /credits/{uid}/grant` | `transcription-credit grant` | Body `{"hours"\|"seconds", "expires_days", "allow_partial", "apply", "approval_id"}` |
 | `POST /credits/{uid}/revoke` | `transcription-credit revoke` | Body `{"grant_id", "apply", "approval_id"}` |
-| `GET /early-recordings/{uid}` | `early-recordings status` | How many recordings are closed or opened |
+| `GET /early-recordings/{uid}` | `early-recordings status` | How many recordings wait, since when and why; how many are closed or opened |
 | `POST /early-recordings/{uid}/open` | `early-recordings open` | Body `{"recordings": [ids], "sha256", "apply", "approval_id"}`. Opens the listed recordings, after Support checked that they are the owner's. The dry run returns `sha256`; the applied call must send the same one |
 | `POST /early-recordings/{uid}/undo` | `early-recordings undo` | Body `{"apply"}`; closes the same recordings again, so no approval is required |
 | `GET /held-uploads/{uid}` | `held_uploads.status` | The account's legacy (cap-hold) held uploads: job id, holds, remaining held seconds; at most 200 ledger rows |

@@ -37,6 +37,7 @@ from models.pre_pairing_quarantine import (
     is_pre_pairing_quarantine_held,
     is_pre_pairing_quarantined,
 )
+from utils.support import waiting_recordings
 
 MAX_RECORDINGS = 2000
 _FIELDS = [
@@ -209,7 +210,9 @@ def _listed(recordings: Sequence[str]) -> list[str]:
 
 
 def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
-    return _view(_account(_firestore_client(), args.uid))
+    client = _firestore_client()
+    account = _account(client, args.uid)
+    return {**_view(account), **waiting_recordings.waiting(client, account)}
 
 
 def open_listed(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
@@ -279,7 +282,7 @@ def register(groups: Any) -> None:
     group = groups.add_parser('early-recordings', help='open chosen early recordings of an account for its owner')
     actions = group.add_subparsers(dest='action', required=True)
     for name, handler, text in (
-        ('status', status, 'how many recordings are closed and opened'),
+        ('status', status, 'how many recordings wait, since when and why; how many are closed and opened'),
         ('open', open_listed, 'open the listed recordings (dry run unless --apply)'),
         ('undo', undo, 'close everything that is open again (dry run unless --apply)'),
     ):
