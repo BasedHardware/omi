@@ -277,6 +277,10 @@ def claim_late_evidence(transaction, conversation_ref, *, marker_at, fingerprint
         data.get('deleted')
         or data.get('status') != 'completed'
         or (isinstance(data.get('user_title'), str) and data['user_title'].strip())
+        or data.get('is_locked')
+        or data.get('desktop_conflict_of')
+        or data.get('desktop_refresh_revision')
+        or data.get('desktop_manual_refresh_revision')
         or data.get('notes_screen_frame_count') != 0
         or not data.get('notes_written_at')
         or marker_at <= data['notes_written_at']

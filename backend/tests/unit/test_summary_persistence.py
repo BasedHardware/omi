@@ -535,3 +535,24 @@ def test_an_existing_outline_is_not_measured_when_processing_returns_empty_notes
     assert db.persist_processing_result_with_lifecycle('u', payload(overview=''))
     observe.assert_not_called()
     assert not writer.commits[0].get(metrics.FIRST_SUMMARY_STORED_FIELD)
+
+
+def test_desktop_refresh_preserves_user_edits_and_reindexes_only_committed_notes(writer, monkeypatch):
+    writer.document.update(
+        desktop_refresh_revision=3,
+        user_title='My title',
+        user_overview='My notes',
+        external_data={'from_segments_client_session_id': 'session'},
+        structured={'title': 'Earlier title', 'overview': 'Earlier notes'},
+    )
+    indexed = Mock()
+    monkeypatch.setattr(db, '_sync_conversation_search_index', indexed)
+    assert db.persist_processing_result_with_lifecycle('u', payload())
+    saved = writer.commits[-1]
+    assert saved['structured']['title'] == 'My title'
+    assert saved['structured']['overview'] == 'My notes'
+    indexed.assert_called_once_with('u', 'c')
+    writer.document['is_locked'] = True
+    assert not db.persist_processing_result_with_lifecycle('u', payload())
+    assert writer.commits[-1] is None
+    indexed.assert_called_once()

@@ -274,7 +274,7 @@ def test_blank_client_session_id_gets_server_derived_retry_identity(monkeypatch,
         lambda _request: SimpleNamespace(client_device_id=None, platform=None),
     )
 
-    def process(_uid, _language, conversation, *, trigger):
+    def process(_uid, _language, conversation, *, trigger, persistence_observer):
         captured.append(conversation)
         conversation.status = ConversationStatus.completed
         return conversation
@@ -730,6 +730,11 @@ def test_retryable_cut_retains_claim_and_fast_retry_returns_completed(
     replay = _request(
         source=source, client_session_id=session, transcript_segments=[{**_segment(), 'text': 'retry payload'}]
     )
+    if source == 'desktop':
+        conflict = segment_api_client.post(path, headers=headers, json=replay.model_dump(mode='json'))
+        assert conflict.status_code == 503
+        admit.assert_not_called()
+        replay = _request(source=source, client_session_id=session)
     retry = segment_api_client.post(path, headers=headers, json=replay.model_dump(mode='json'))
     assert retry.status_code == 200
     assert retry.json()['id'] == row['id']
@@ -829,9 +834,10 @@ def test_an_unreadable_deletion_marker_keeps_the_upload_for_its_retry(monkeypatc
 
 @pytest.mark.parametrize('headers', [{}, {'X-App-Platform': 'macos'}], ids=['default', 'macos'])
 def test_from_segments_returns_byok_rate_limit_and_releases_idempotent_claim(monkeypatch, headers):
-    """Typed processing errors retain the existing idempotent cleanup path."""
+    """A typed error releases the claim without deleting a possible later completion."""
     expected_id = developer._from_segments_conversation_id('uid1', 'byok-rate-limited-session')
-    delete = MagicMock()
+    delete, rollback = MagicMock(), MagicMock(return_value=True)
+    monkeypatch.setattr(developer.lifecycle_service, 'rollback_processing_admission', rollback)
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
     monkeypatch.setattr(conversations_db, 'delete_conversation', delete)
@@ -869,7 +875,8 @@ def test_from_segments_returns_byok_rate_limit_and_releases_idempotent_claim(mon
         response.json()['detail']['message']
         == 'The configured provider account is rate limited. Please retry later or check its limits.'
     )
-    delete.assert_called_once_with('uid1', expected_id)
+    rollback.assert_called_once_with('uid1', expected_id)
+    delete.assert_not_called()
 
 
 def test_client_session_id_atomic_claim_winner_processes_once(monkeypatch):
@@ -1144,6 +1151,8 @@ def test_product_creation_metric_through_http(monkeypatch, platform, client_kind
         MagicMock(
             return_value={
                 'id': response.json()['id'],
+                'external_data': {'from_segments_client_session_id': 'metric-session'},
+                'transcript_segments': [_segment()],
                 'status': 'completed',
                 'discarded': False,
             }
@@ -1482,7 +1491,9 @@ def test_idempotent_hit_binds_folder_the_retry_carries(monkeypatch):
     writes = []
     refreshes = []
     monkeypatch.setattr(
-        conversations_db, 'update_conversation', lambda uid, cid, data: writes.append((uid, cid, data)) or True
+        conversations_db,
+        'update_conversation',
+        lambda uid, cid, data, *, require_unlocked: writes.append((uid, cid, data)) or True,
     )
     monkeypatch.setattr(
         developer.folders_db, 'update_folder_conversation_count', lambda uid, fid: refreshes.append(fid)
@@ -1500,7 +1511,7 @@ def test_idempotent_hit_moves_folder_and_refreshes_both_counts(monkeypatch):
     """Changing the folder on a retry must refresh the folder it left as well as the one it enters."""
     existing = {'id': 'conv-1', 'folder_id': 'folder-1', 'external_data': {}}
     refreshes = []
-    monkeypatch.setattr(conversations_db, 'update_conversation', lambda uid, cid, data: True)
+    monkeypatch.setattr(conversations_db, 'update_conversation', lambda uid, cid, data, *, require_unlocked: True)
     monkeypatch.setattr(
         developer.folders_db, 'update_folder_conversation_count', lambda uid, fid: refreshes.append(fid)
     )
@@ -1515,7 +1526,9 @@ def test_idempotent_hit_stores_calendar_context_once(monkeypatch):
     """The meeting block must reach the stored row, and a second retry must not rewrite it."""
     existing = {'id': 'conv-1', 'folder_id': None, 'external_data': {'keep': 'me'}}
     writes = []
-    monkeypatch.setattr(conversations_db, 'update_conversation', lambda uid, cid, data: writes.append(data) or True)
+    monkeypatch.setattr(
+        conversations_db, 'update_conversation', lambda uid, cid, data, *, require_unlocked: writes.append(data) or True
+    )
 
     updated = developer._apply_late_from_segments_context(
         'uid1', existing, _late_request(calendar_context=_calendar_context())
@@ -1538,7 +1551,9 @@ def test_idempotent_hit_skips_a_folder_deleted_between_attempts(monkeypatch):
     """A folder that no longer exists must not be written back as a dangling reference."""
     existing = {'id': 'conv-1', 'folder_id': 'folder-1', 'external_data': {}}
     writes = []
-    monkeypatch.setattr(conversations_db, 'update_conversation', lambda uid, cid, data: writes.append(data) or True)
+    monkeypatch.setattr(
+        conversations_db, 'update_conversation', lambda uid, cid, data, *, require_unlocked: writes.append(data) or True
+    )
     monkeypatch.setattr(developer.folders_db, 'get_folder', MagicMock(return_value=None))
 
     updated = developer._apply_late_from_segments_context('uid1', existing, _late_request(folder_id='folder-gone'))
@@ -1550,7 +1565,9 @@ def test_idempotent_hit_skips_a_folder_deleted_between_attempts(monkeypatch):
 def test_idempotent_hit_without_new_context_writes_nothing(monkeypatch):
     existing = {'id': 'conv-1', 'folder_id': 'folder-1', 'external_data': {'calendar_meeting_context': {'title': 'x'}}}
     writes = []
-    monkeypatch.setattr(conversations_db, 'update_conversation', lambda uid, cid, data: writes.append(data) or True)
+    monkeypatch.setattr(
+        conversations_db, 'update_conversation', lambda uid, cid, data, *, require_unlocked: writes.append(data) or True
+    )
 
     developer._apply_late_from_segments_context('uid1', existing, _late_request(folder_id='folder-1'))
 

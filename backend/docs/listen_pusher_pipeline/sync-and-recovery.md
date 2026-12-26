@@ -558,6 +558,20 @@ Uploads carrying BYOK keys, deployments without Cloud Tasks and the developer AP
 run the notes in the API process, because a job cannot hold request keys and the
 developer API answers with the finished conversation.
 
+A Mac retry can replace local words on success, including uploads recorded on a
+wearable. Compare the ordered words for the same session before acknowledging it.
+If the server has only a prefix, append the missing words and advance the content
+revision together. A late processor loses its write. Managed recovery schedules
+one sync refresh per recording. Own-key and deferred recoveries need an explicit
+Reprocess. Existing segment identities and speaker assignments stay in place.
+
+When the words diverge, keep the original and return a private transcript-only
+copy at the original recording time. The account, session and submitted words
+determine its ID. A retry reuses that copy without another model call. A live
+writer or a changed snapshot still gets a retryable response. A locked row
+cannot be recovered. Released Macs stop retrying after binding the returned ID.
+An already bound local session can refuse a different ID and keep retrying.
+
 A delete during processing wins: the job finds the row gone, or the recording's
 session id tombstoned, and writes nothing. See the
 [change note](changes/2026-12-22-from-segments-durable-handoff.md).
