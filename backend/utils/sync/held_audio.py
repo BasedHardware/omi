@@ -5,14 +5,12 @@ from __future__ import annotations
 from functools import partial
 from typing import Any, Optional
 
+from utils.batch_pipeline.projection_errors import projection_exception_transient
 from utils.sync.merge_audio import StoreRetryable, store_intake_audio
 
 
 def _retry(checkpoint: dict, error: BaseException) -> bool:
     """Retry a passing failure, and mark a lasting one so the hold is kept."""
-    # Imported here: only a failed recovery upload needs the batch projection stack.
-    from utils.batch_pipeline.projection import projection_exception_transient
-
     if projection_exception_transient(error):
         return True
     checkpoint['playback_unsaved'] = True

@@ -19,7 +19,7 @@ from utils.fair_use import (
     get_enforcement_stage,
     is_dg_budget_exhausted,
 )
-from config.policy.kill_switches import cloud_admission_enabled
+from config.policy.kill_switches import cloud_admission_upload_scope
 from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal
 from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS, resolve_transcription_allowance
 from utils.transcribe_decisions import (
@@ -103,8 +103,10 @@ async def load_listen_connect_base(
         allowance = await run_blocking(db_executor, resolve_transcription_allowance, uid, source=source)
         user_has_credits = allowance.managed
         credits_unread = allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
-        if not user_has_credits and await run_blocking(db_executor, cloud_admission_enabled, uid):
-            record_cloud_admission_refusal('unknown', 'listen_refused', 'named')
+        if not user_has_credits:
+            scope = await run_blocking(db_executor, cloud_admission_upload_scope, uid, False)
+            if scope is not None:
+                record_cloud_admission_refusal('unknown', 'listen_refused', scope)
 
     transcription_prefs = await run_blocking(db_executor, get_user_transcription_preferences, uid)
 

@@ -24,6 +24,8 @@ Provides shared executors with strict separation (bulkhead pattern):
   starve normal post-processing.
 - erasure_executor: conversation batch purges and accepted-delete erasures
   (conversation-erasure queue), apart from account-deletion wipes.
+- account_purge_executor: object deletes of account wipes. All wipes in a process share its
+  few workers, so a huge account cannot crowd out uploads and reads on storage_executor.
 - storage_executor: audio file precaching, GCS operations.
 - pinecone_shutdown: lazy single-worker mutation settlement, isolated from
   provider calls and the event loop's default executor during termination.
@@ -390,6 +392,10 @@ cleanup_executor = MonitoredThreadPoolExecutor(name="cleanup", max_workers=4, th
 # never waits here against its dispatch deadline, and a cleanup burst never waits in
 # front of account wipes on cleanup's four workers.
 erasure_executor = MonitoredThreadPoolExecutor(name="erasure", max_workers=20, thread_name_prefix="erasure")
+# Leaves only: cleanup_executor's four wipes submit here and wait.
+account_purge_executor = MonitoredThreadPoolExecutor(
+    name="account_purge", max_workers=16, thread_name_prefix="account-purge"
+)
 storage_executor = MonitoredThreadPoolExecutor(name="storage", max_workers=128, thread_name_prefix="storage")
 # Revalidation is the bounded fan-out after batch identity decoding. Keep it
 # shared across conversations so concurrent passes cannot each create a pool.
@@ -487,6 +493,7 @@ _ALL_EXECUTORS = [
     postprocess_executor,
     cleanup_executor,
     erasure_executor,
+    account_purge_executor,
     storage_executor,
     batch_identity_revalidation_executor,
     batch_identity_lookup_executor,

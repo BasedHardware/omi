@@ -18,6 +18,7 @@
 // same shared session.
 import { onIdTokenChanged, type User } from 'firebase/auth'
 import { auth } from './firebase'
+import { accountReady, whenAccountReady } from './authTeardown'
 
 let started = false
 
@@ -33,6 +34,7 @@ let authSeq = 0
  *  and never logs the token. */
 async function pushSession(user: User, seq: number): Promise<void> {
   try {
+    await whenAccountReady(user.uid)
     const token = await user.getIdToken()
     // Two independent staleness checks, both AFTER the await:
     //   seq      — a newer auth event (sign-out, or another user) has since fired.
@@ -61,7 +63,7 @@ async function pushSession(user: User, seq: number): Promise<void> {
 async function respondTokenPull(requestId: number): Promise<void> {
   try {
     const user = auth.currentUser
-    if (!user) {
+    if (!user || !accountReady(user.uid)) {
       window.omi.respondSessionToken(requestId, null)
       return
     }

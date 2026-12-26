@@ -19,7 +19,13 @@ probe and parking. Listen uses the same monthly credits for transcripts.
 The [admission contract](../../utils/ADMISSION_CONTRACT.md) describes
 `omi_cloud_admission_shadow_total{reason}` and its coverage.
 
-Only explicit `true` enforces the new policy. Basic then has no recurring
+With the master on and a fresh active `cloud_admission_gate` rule, named users and
+the [full rollout](changes/2026-12-25-full-admission.md) get the policy across Listen and uploads.
+The optional payload `{"full_rollout_percentage": 10}` accepts one number from 0 to 100.
+Missing or invalid payloads disable that percentage. The independent `rollout_percentage`
+only gates phone-first uploads. Both use the same UID bucket and deny takes priority.
+
+Under the full policy Basic has no recurring
 cloud seconds. A verified declined first trial charge grants 48 hours once,
 independent of notification delivery. The first pendant pairing grants seven days
 once, from the stored `first_device_paired_at`

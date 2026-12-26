@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 import re
 
@@ -11,8 +12,10 @@ from models import Conversation, EndpointResponse
 
 try:
     from .client import get_notion, DEFAULT_TIMEOUT, _safe_json
+    from .notion_crm_auth import delivery_uid as notion_crm_delivery_uid
 except (ImportError, ValueError):
     from oauth.client import get_notion, DEFAULT_TIMEOUT, _safe_json
+    from oauth.notion_crm_auth import delivery_uid as notion_crm_delivery_uid
 
 router = APIRouter()
 # noinspection PyRedeclaration
@@ -122,9 +125,7 @@ async def callback_auth_notion_crm(request: Request, state: str, code: str):
                 request, uid, "Something went wrong. Please try again! \n (code: 400005)"
             )
     except HTTPException:
-        return response_setup_notion_crm_page(
-            request, uid, "Something went wrong. Please try again! \n (code: 400005)"
-        )
+        return response_setup_notion_crm_page(request, uid, "Something went wrong. Please try again! \n (code: 400005)")
 
     # Save
     store_notion_crm_api_key(uid, access_token)
@@ -144,10 +145,15 @@ def is_setup_completed(uid: str):
 
 
 @router.post('/notion-crm', tags=['notion'], response_model=EndpointResponse)
-def notion_crm(request: Request, conversation: Conversation, uid: str):
+async def notion_crm(request: Request, conversation: Conversation, uid: str = ''):
     """
     The actual plugin that gets triggered when a conversation gets created, and adds the conversation to the Notion CRM.
     """
+    account = await notion_crm_delivery_uid(request, uid)
+    return await asyncio.to_thread(_save_for_account, account, request, conversation)
+
+
+def _save_for_account(uid: str, request: Request, conversation: Conversation) -> dict:
     notion_api_key = get_notion_crm_api_key(uid)
     if not notion_api_key:
         return {'message': 'Your Notion CRM plugin is not setup properly. Check your plugin settings.'}
@@ -359,9 +365,7 @@ def _build_notion_conversation_properties(conversation: Conversation) -> tuple[d
     speakers_count = 0
     segments = getattr(conversation, "transcript_segments", None)
     if segments and isinstance(segments, list):
-        valid_speakers = {
-            s.speaker for s in segments if s and getattr(s, "speaker", None) is not None
-        }
+        valid_speakers = {s.speaker for s in segments if s and getattr(s, "speaker", None) is not None}
         speakers_count = len(valid_speakers)
 
     # Safe category

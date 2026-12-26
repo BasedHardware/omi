@@ -80,6 +80,7 @@ func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Se
 	if err != nil {
 		return false, err
 	}
+	stampReleasedWords(fields, stored, chunks)
 	stage, err := s.partition(row.UID, row.ConversationID, stored, parts, fields)
 	if err != nil {
 		return false, err

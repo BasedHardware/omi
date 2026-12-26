@@ -39,6 +39,7 @@ from database.apps import (
     update_app_in_db,
     get_audio_apps_count,
     get_persona_by_uid_db,
+    get_persona_by_username_db,
     get_omi_personas_by_uid_db,
     get_api_key_by_hash_db,
     get_popular_apps_db,
@@ -46,7 +47,7 @@ from database.apps import (
 )
 from database.auth import get_user_name
 from database.persona_sources import save_persona_build
-from models.persona_sources import omi_writes_prompt, short_persona_description
+from models.persona_sources import omi_writes_prompt, short_persona_description, short_persona_prompt
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversations import get_conversations
@@ -682,9 +683,12 @@ def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
 
     Every route that returns an App to someone who may not own it builds it here. Other people's apps must be
     public and approved, and come without their owner's fields. Chat, prompts and summaries use the stored record.
-    Chat and persona prompts stay readable: the desktop client applies them when chatting with the app.
+    A prompt its owner typed stays readable: the desktop client applies it when chatting with the app. One that Omi
+    wrote holds the owner's facts and conversations, so other people get a short one in its place.
     """
-    app = _safe_build_app(record) if record else None
+    if not record:
+        return None
+    app = _safe_build_app(record)
     if not app:
         return None
     hidden: Dict[str, Any] = dict.fromkeys(_UNREAD_APP_FIELDS)
@@ -693,7 +697,17 @@ def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
             return None
         hidden['memory_prompt'] = None
         hidden['reviews'] = reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
+        if app.persona_prompt and omi_writes_prompt(record):
+            hidden['persona_prompt'] = short_persona_prompt(app.name)
+        if GENERATED_PROMPT_MARK in (app.chat_prompt or ''):
+            hidden['chat_prompt'] = None
     return app.model_copy(update=hidden)
+
+
+def get_persona_for_viewer(username: str, uid: str) -> Optional[Dict[str, Any]]:
+    """The stored persona with this username, if this person may open it. Never return its prompt to them."""
+    app = app_for_viewer(persona := get_persona_by_username_db(username), uid)
+    return persona if app and get_available_app_by_id(app.id, uid, fresh=True) else None
 
 
 def get_public_unapproved_apps(uid: str) -> List[Dict[str, Any]]:

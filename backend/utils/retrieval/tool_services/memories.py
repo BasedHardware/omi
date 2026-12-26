@@ -11,6 +11,7 @@ from utils.model_text import format_date, format_instant, truncation_note
 from utils.user_clock import clock_for_uid
 from utils.memory.compatibility_reads import memory_sort_key
 from utils.memory.memory_service import MemoryService
+from utils.memory_search_coverage import INCOMPLETE_RESULTS_NOTE, incomplete_empty_message, track_search_coverage
 from utils.retrieval.tool_services.conversations import parse_iso_date
 from utils.retrieval.safety import safe_isoformat
 from utils.retrieval.memory_evidence import MAX_MEMORY_EVIDENCE_CHARS, format_memory_evidence, render_memory_evidence
@@ -184,9 +185,12 @@ def search_memories_text(
     clock = clock_for_uid(uid)
 
     try:
-        matches = MemoryService(db_client=firestore_db).search(uid, query, limit=limit)
+        with track_search_coverage() as coverage:
+            matches = MemoryService(db_client=firestore_db).search(uid, query, limit=limit)
         matches = [match for match in matches if not match.memory.is_locked]
         if not matches:
+            if not coverage.complete:
+                return incomplete_empty_message(query)
             return f"No memories found matching '{query}'."
         records = []
         for match in matches:
@@ -224,6 +228,8 @@ def search_memories_text(
                     }
                 )
 
+        if not coverage.complete:
+            result += INCOMPLETE_RESULTS_NOTE
         if len(included_indices) < len(records):
             result += _memory_truncation_suffix(len(included_indices))
         return result

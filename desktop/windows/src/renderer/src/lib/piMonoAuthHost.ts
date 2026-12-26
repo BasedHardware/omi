@@ -18,6 +18,7 @@
 // break another's session by changing its own relay.
 import { onIdTokenChanged, type User } from 'firebase/auth'
 import { auth } from './firebase'
+import { whenAccountReady } from './authTeardown'
 
 let started = false
 
@@ -31,6 +32,7 @@ let authSeq = 0
  *  and never logs the token. */
 async function pushSession(user: User, seq: number): Promise<void> {
   try {
+    await whenAccountReady(user.uid)
     const token = await user.getIdToken()
     if (seq !== authSeq || auth.currentUser !== user) {
       console.log('[pi-mono-auth-host] dropping stale session push')
