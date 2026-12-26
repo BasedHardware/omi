@@ -36,6 +36,7 @@ on:
         options:
           - release_now
           - force_release
+          - draft_beta
       next_version:
         description: 'Optional explicit version to tag (for example, 1.2.0)'
         required: false
@@ -113,6 +114,11 @@ jobs:
 
           set_output() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
 
+          if [ "$GITHUB_REF" = refs/heads/windows/maintenance-1035 ]; then
+            test "$RELEASE_MODE" = draft_beta
+            test "$NEXT_VERSION" = 1.0.37
+          fi
+
           # --- Latest Windows release tag (source of truth for the version) ---
           LATEST=$(git tag -l 'v*-windows' | sort -V | tail -1)
           echo "Latest windows tag: ${LATEST:-none}"
@@ -161,6 +167,13 @@ jobs:
           if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
             echo "Tag ${RELEASE_TAG} already exists — aborting to avoid clobbering a release." >&2
             exit 1
+          fi
+
+          if [ "$RELEASE_MODE" = draft_beta ]; then
+            set_output should_release true
+            set_output version "$VERSION"
+            set_output release_tag "$RELEASE_TAG"
+            exit 0
           fi
 
           # --- Stamp package.json and tag that commit ---
@@ -218,10 +231,10 @@ jobs:
       run:
         working-directory: desktop/windows
     steps:
-      - name: Checkout release tag
+      - name: Checkout release source
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.plan-and-tag.outputs.release_tag }}
+          ref: ${{ inputs.release_mode == 'draft_beta' && github.sha || needs.plan-and-tag.outputs.release_tag }}
 
       # Re-probe at publish time: if build-and-publish is retried (re-run failed
       # jobs), GitHub Actions reuses the cached plan-and-tag outputs and does not
@@ -252,6 +265,16 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
+
+      - name: Set draft version
+        if: inputs.release_mode == 'draft_beta'
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan-and-tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node -e "const fs=require('fs'),j=require('./package.json');j.version=process.env.VERSION;fs.writeFileSync('package.json',JSON.stringify(j,null,2)+'\n');"
 
       - name: Provision .env (ships public Firebase/PostHog config)
         shell: pwsh
@@ -284,6 +307,10 @@ jobs:
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Check draft signing configuration
+        if: inputs.release_mode == 'draft_beta' && steps.signing.outputs.signed != 'false'
+        run: exit 1
 
       - name: Build signed installer (Azure Trusted Signing)
         if: steps.signing.outputs.signed == 'true'
@@ -322,6 +349,25 @@ jobs:
         # GH_TOKEN; the real upload happens in the explicit `gh release` step below.
         run: pnpm build:win
 
+      - name: Check draft installer
+        if: inputs.release_mode == 'draft_beta'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.plan-and-tag.outputs.version }}
+        run: |
+          $installer = "dist/Omi-for-Windows-Setup-$env:VERSION.exe"
+          $out = Join-Path $env:RUNNER_TEMP "payload-$env:GITHUB_RUN_ATTEMPT"
+          7z e $installer '$PLUGINSDIR/app-64.7z' "-o$out" -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          7z x "$out/app-64.7z" 'omi-windows.exe' 'resources/app.asar.unpacked/resources/win-*-helper/*.exe' "-o$out" -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($file in $installer, "$out/omi-windows.exe") {
+            if ((Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'NotSigned') { throw "Unexpected signature on $file" }
+          }
+          foreach ($h in 'ocr','audio','automation') {
+            if (!(Get-Item -LiteralPath "$out/resources/app.asar.unpacked/resources/win-$h-helper/win-$h-helper.exe").Length) { throw "Missing $h helper" }
+          }
+
       - name: Collect release artifacts
         shell: bash
         run: |
@@ -340,15 +386,28 @@ jobs:
           test -n "$installer" || { echo "versioned installer not found for canonical copy." >&2; exit 1; }
           cp "$installer" dist/omi-setup.exe
 
-      - name: Publish prerelease (beta) GitHub Release
+      - name: Create Windows release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.plan-and-tag.outputs.release_tag }}
           VERSION: ${{ needs.plan-and-tag.outputs.version }}
+          RELEASE_MODE: ${{ inputs.release_mode }}
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           set -euo pipefail
+          if [ "$GITHUB_REF" = refs/heads/windows/maintenance-1035 ]; then
+            test "$RELEASE_MODE" = draft_beta
+            test "$RELEASE_TAG" = v1.0.37-windows
+          fi
+          if [ "$RELEASE_MODE" = draft_beta ]; then
+            installer="dist/Omi-for-Windows-Setup-$VERSION.exe"
+            gh release create "$RELEASE_TAG" --draft --prerelease --target "$GITHUB_SHA" \
+              --title "Omi for Windows $VERSION (beta)" --notes "Bug fixes and improvements." \
+              "$installer" "$installer.blockmap" dist/omi-setup.exe dist/latest.yml
+            exit 0
+          fi
+
           if [ "$SIGNED" = "true" ]; then
             SIGN_NOTE="Signed with Azure Trusted Signing."
           else
