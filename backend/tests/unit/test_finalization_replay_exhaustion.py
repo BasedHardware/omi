@@ -7,10 +7,12 @@ from unittest.mock import ANY, Mock
 import pytest
 
 from database import conversation_finalization_jobs as jobs
+from database import conversation_terminal_title
 from database import finalization_due_marker_sweep as sweep
 from services import conversation_finalization as service
 from models.account_cutover import AccountCutoverRecord, AccountCutoverState
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
+from utils.batch_pipeline import live
 from utils.conversations import lifecycle, typesense_index
 from utils.conversations.relevance_rules import RULES_VERSION
 
@@ -649,3 +651,175 @@ def test_due_marker_sweep_pages_by_status_and_reports_each_outcome(store, monkey
     cursor_state = store.rows[('conversation_recovery_state', 'due_marker_queued')]
     assert cursor_state['generation'] == 1
     assert cursor_state['resume_after_path'] is None
+
+
+@pytest.fixture
+def stored_audio(store, monkeypatch):
+    # StrictFirestore supports the single-photo probe. There are no photos in this fixture.
+    monkeypatch.setattr(conversation_terminal_title, 'PHOTO_DESCRIPTION_PROBE_LIMIT', 1)
+    monkeypatch.setenv("OMI_ENV_STAGE", "dev")
+    store.rows[ROW_PATH[:2]] = {'private_cloud_sync_enabled': True}
+    store.rows[ROW_PATH].update(
+        source='phone',
+        transcript_segments=[],
+        photos=[],
+        structured={'title': 'Keep', 'overview': 'Notes'},
+        record_lane_owner='batch_live_v1',
+        server_batch_only=True,
+        private_cloud_sync_enabled=True,
+        server_batch_audio_start=1.0,
+        server_batch_audio_end=9.0,
+        server_batch_audio_closed=True,
+        has_content=True,
+    )
+    monkeypatch.setattr(jobs, 'prepare_calendar_probe', lambda *_: lambda _: False)
+    return store
+
+
+def _fail(store):
+    return jobs.mark_finalization_dead_letter(JOB_PATH[-1], 52, 56, 5, firestore_client=store)
+
+
+def _records(store):
+    return [row for row in store.rows.values() if row.get('record_content_id')]
+
+
+@pytest.mark.parametrize('route', ['worker', 'replay', 'queued', 'completed'])
+def test_stored_audio_atomic_handoff(stored_audio, route):
+    store = stored_audio
+    if route == 'queued':
+        store.rows[JOB_PATH]['status'] = 'queued'
+        assert jobs.terminalize_exhausted_requeued_job(
+            JOB_PATH[-1],
+            expected_status='queued',
+            expected_dispatch_generation=52,
+            expected_lease_epoch=56,
+            firestore_client=store,
+        )
+    elif route == 'replay':
+        assert replay(store)['status'] == 'dead_letter'
+    else:
+        if route == 'completed':
+            store.rows[ROW_PATH]['status'] = 'completed'
+        assert _fail(store)
+    (record,) = _records(store)
+    assert record['state'] == 'record_pending'
+    assert record['conversation_id'] == ROW_PATH[-1]
+    assert store.rows[ROW_PATH]['structured'] == {'title': 'Keep', 'overview': 'Notes'}
+    assert not store.rows[ROW_PATH]['discarded']
+    assert not _fail(store)
+    record['state'] = 'completed'
+    store.rows[JOB_PATH].update(status='leased', finalization_revision=4)
+    store.rows[ROW_PATH].update(status='processing', finalization_revision=4)
+    assert _fail(store)
+    assert _records(store) == [record] and record['state'] == 'completed'
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'deleted': True},
+        {'private_cloud_sync_enabled': False},
+        {'uses_custom_stt': True},
+        {'discarded': True},
+        {'sync_batch_session_id': 'live'},
+        {'finalization_failure_code': jobs.BATCH_PRIVACY_BLOCKED},
+        {'data_protection_level': 'e2ee'},
+        {'sync_merged_into': 'other'},
+        {'is_locked': True},
+        {'finalization_revision': 4},
+    ],
+)
+def test_stored_audio_fences(stored_audio, change):
+    stored_audio.rows[ROW_PATH].update(change)
+    assert _fail(stored_audio)
+    assert not _records(stored_audio)
+    if not change.get('discarded'):
+        assert not stored_audio.rows[ROW_PATH]['discarded']
+
+
+@pytest.mark.parametrize('marker', ['account', 'recording', 'opt_out'])
+def test_stored_audio_privacy(stored_audio, marker):
+    if marker == 'account':
+        stored_audio.rows[('account_deletions', ROW_PATH[1])] = {'wipe_status': 'pending'}
+    elif marker == 'recording':
+        stored_audio.rows[(*ROW_PATH[:2], 'deleted_conversations', ROW_PATH[-1])] = {}
+    else:
+        stored_audio.rows[ROW_PATH[:2]]['private_cloud_sync_enabled'] = False
+    assert _fail(stored_audio)
+    assert not _records(stored_audio)
+    assert not stored_audio.rows[ROW_PATH]['discarded']
+
+
+def test_stored_audio_crash_before_commit(stored_audio, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(live, 'register_recording', Mock(side_effect=RuntimeError('interrupted')))
+        with pytest.raises(RuntimeError, match='interrupted'):
+            _fail(stored_audio)
+    assert stored_audio.rows[JOB_PATH]['status'] == 'leased'
+    assert replay(stored_audio)['status'] == 'dead_letter'
+    assert len(_records(stored_audio)) == 1
+
+
+@pytest.mark.parametrize('covered', [False, True])
+def test_stored_audio_only_discard_after_silence(stored_audio, covered):
+    stored_audio.rows[ROW_PATH].update(
+        record_projection_revision=2,
+        record_transcription_empty=dict(
+            version=1,
+            projection_revision=2,
+            pending_generation=[None, None],
+            spans=[dict(start=1, end=9 if covered else 5)],
+        ),
+    )
+    assert _fail(stored_audio)
+    row = stored_audio.rows[ROW_PATH]
+    assert bool(_records(stored_audio)) is not covered
+    assert row['discarded'] is covered
+    assert (row['relevance_decision']['reason'] == 'empty_transcript') is covered
+
+
+def test_stored_audio_read_budget(stored_audio, monkeypatch):
+    reads = []
+    original = StrictFirestoreDocument.get
+
+    def count(ref, *args, **kwargs):
+        reads.append(ref.path[:-1:2])
+        return original(ref, *args, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', count)
+    assert _fail(stored_audio)
+    # Exclude the existing finalizer reads through the attention lookup.
+    added = reads[reads.index(('users', 'processing_attention_items')) + 1 :]
+    assert added[0] == ('batch_pipeline_dev_jobs',)
+    assert len(added) <= 11  # job + registrar and flush privacy checks
+    reads.clear()
+    stored_audio.rows[JOB_PATH].update(status='leased', finalization_revision=4)
+    stored_audio.rows[ROW_PATH].update(status='processing', finalization_revision=4)
+    assert _fail(stored_audio)
+    assert reads[reads.index(('users', 'processing_attention_items')) + 1 :] == [('batch_pipeline_dev_jobs',)]
+
+
+def test_stored_audio_byok_abandonment_keeps_without_funding(stored_audio, monkeypatch):
+    stored_audio.rows[JOB_PATH].update(requires_byok=True, status='blocked_byok')
+    monkeypatch.setattr(conversation_terminal_title, 'calendar_retains', lambda *_: False)
+    result = jobs.abandon_byok_finalization_job(
+        JOB_PATH[-1],
+        expected_status='blocked_byok',
+        expected_dispatch_generation=52,
+        expected_lease_epoch=56,
+        abandoned_after=timedelta(hours=1),
+        firestore_client=stored_audio,
+    )
+    assert result['status'] == 'abandoned'
+    assert not stored_audio.rows[ROW_PATH]['discarded']
+    assert not _records(stored_audio)
+
+
+def test_stored_audio_registration_refusal_is_terminal(stored_audio, monkeypatch):
+    refused = Mock(return_value=False)
+    monkeypatch.setattr(live, 'register_recording', refused)
+    assert _fail(stored_audio)
+    assert not _fail(stored_audio)
+    refused.assert_called_once()
+    assert not _records(stored_audio)
