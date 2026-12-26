@@ -43,13 +43,6 @@ IdempotencyHeader = Annotated[str, Header(alias='Idempotency-Key', min_length=1,
 AccountGenerationHeader = Annotated[int, Header(alias='X-Account-Generation', ge=0)]
 
 
-@router.get('/v1/goals', tags=['goals'], response_model=Optional[GoalResponse])
-def get_current_goal(uid: str = Depends(auth.get_current_user_uid)) -> Optional[dict]:
-    """Get the current active goal for the user (backward compatibility)."""
-    goal = goals_db.get_user_goal(uid)
-    return normalize_goal_response(goal) if goal else None
-
-
 @router.get('/v1/goals/canonical/list', tags=['goals'], response_model=List[GoalResponse])
 def get_canonical_goals(
     include_ended: bool = Query(False),
@@ -200,15 +193,6 @@ def append_goal_progress_event(
     except goals_db.GoalStoreError as exc:
         _raise_goal_store_error(exc)
         raise AssertionError('unreachable')
-
-
-@router.get('/v1/goals/{goal_id}/progress-events', tags=['goals'], response_model=list[GoalProgressEvent])
-def list_goal_progress_events(
-    goal_id: str,
-    limit: int = Query(100, ge=1, le=500),
-    uid: str = Depends(require_canonical_task_user),
-) -> list[GoalProgressEvent]:
-    return goals_db.list_goal_progress_events(uid, goal_id, limit=limit)
 
 
 @router.patch('/v1/goals/{goal_id}', tags=['goals'], response_model=GoalResponse)

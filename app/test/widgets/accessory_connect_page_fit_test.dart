@@ -25,6 +25,8 @@ class _Pairing extends ChangeNotifier implements OnboardingProvider {
   @override
   bool isConnected = false;
   @override
+  bool get isConnectingWatch => false;
+  @override
   String deviceName = '';
   @override
   DeviceType? deviceType;

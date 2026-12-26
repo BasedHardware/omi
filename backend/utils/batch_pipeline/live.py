@@ -23,6 +23,7 @@ from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.conversations import phase_shadow
 
 from config.capture_retention import RETAINED_AT
+from database import record_repair_hold as repair_hold
 from database import record_pause_custody as custody
 from config.record_wal_storage import canonical_regional_bucket
 from config.go_batch import external_native_record_candidate, protected_native_record_enabled
@@ -850,11 +851,7 @@ async def _manual_finish_admitted(
 async def _native_record_cohort_contains(uid: str, *, go_owns: bool = False) -> bool:
     # A cold or expired synchronous check on the event loop schedules the read
     # and immediately denies. Join that bounded refresh, then check the grant.
-    if (
-        default_on('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED')
-        and not protected_native_record_enabled(uid)
-        and external_native_record_candidate(uid)
-    ):
+    if not protected_native_record_enabled(uid) and external_native_record_candidate(uid):
         await warm_ramp()
     return go_native_record.native_record_cohort_contains(uid, go_owns=go_owns)
 
@@ -882,7 +879,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
 
     _admission_stage.set('barrier')
     current = await run_blocking(db_executor, read_current)
-    if RETAINED_AT in current:
+    if RETAINED_AT in current or await run_blocking(db_executor, repair_hold.is_held, uid, conversation_id):
         return {'outcome': 'go_held'}
     try:
         record_barrier = require_record_audio_barrier(current)

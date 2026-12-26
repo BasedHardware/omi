@@ -95,6 +95,16 @@ def test_dry_run_counts_only_and_atomic_idempotent_apply(source):
     assert len([tx for tx in client.transactions if tx.sets]) == 1
 
 
+def test_scoped_hold_rechecks_inside_nojob_backfill_transaction(source, monkeypatch):
+    from database import record_repair_hold
+
+    result = plan(source)
+    monkeypatch.setattr(record_repair_hold, 'is_held', lambda uid, cid: (uid, cid) == ('synthetic', 'capture'))
+    assert apply(source, result) == {'repair_hold': 1}
+    assert 'record_audio_closed' not in source[1].rows[PATH]
+    assert no_writes(source[1])
+
+
 def test_active_refused_row_cannot_churn_approval_or_gain_write_authority(source):
     store, client, artifacts = source
     active = ('users', 'synthetic', 'conversations', 'active')
