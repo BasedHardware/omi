@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path_provider/path_provider.dart';
@@ -51,7 +50,7 @@ class LimitlessPageCheck {
 
   /// The page expected next, null until the first one when the Pendant did not say where it starts.
   int? _next;
-  int _newestReceived = -1;
+  int _lastReceived = -1;
   bool _awaitingRestart = false;
 
   /// How often a page was found damaged, by its number. Kept when the link drops, so the limit still holds.
@@ -63,14 +62,21 @@ class LimitlessPageCheck {
     if (pendant != _pendant) _found.clear();
     _pendant = pendant;
     _next = oldestPage;
-    _newestReceived = -1;
+    _lastReceived = -1;
     _awaitingRestart = false;
   }
 
   /// Null while pages of the earlier request still arrive.
   CheckedPages? take(List<Map<String, dynamic>> received) {
     if (_awaitingRestart) {
-      final restart = received.indexWhere((page) => (page['index'] as int? ?? _newestReceived + 1) <= _newestReceived);
+      // Numbers only go back when the Pendant starts over; until then pages are from the earlier request.
+      final restart = received.indexWhere((page) {
+        final index = page['index'] as int?;
+        if (index == null) return false;
+        final restarted = index <= _lastReceived;
+        _lastReceived = index;
+        return restarted;
+      });
       if (restart < 0) return null;
       received = received.sublist(restart);
       _awaitingRestart = false;
@@ -98,7 +104,7 @@ class LimitlessPageCheck {
         if (!askAgain) pages.add(page);
         continue;
       }
-      _newestReceived = max(_newestReceived, index);
+      _lastReceived = index;
       if (next != null && index < next) continue;
       if (next != null && index > next) damaged(DamagedPages(next, index - 1));
       final raw = page['unreadable'] as List<int>?;

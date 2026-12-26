@@ -350,5 +350,16 @@ void main() {
     final answer = check.take([page(6), page(2), page(3)])!;
     expect(answer.askAgain, isFalse);
     expect(answer.pages.map((p) => p['index']), [2, 3]);
+
+    // Also in a later round, when the earlier one had come further.
+    final later = LimitlessPageCheck()..begin('limitless-1', 1);
+    final unreadable = {
+      ...page(2),
+      'unreadable': <int>[1]
+    };
+    expect(later.take([page(1), unreadable, for (var i = 3; i < 10; i++) page(i)])!.askAgain, isTrue);
+    expect(later.take([unreadable, page(3)])!.askAgain, isTrue);
+    expect(later.take([page(4), page(5)]), isNull);
+    expect(later.take([page(2), page(3)])!.pages.map((p) => p['index']), [2, 3]);
   });
 }
