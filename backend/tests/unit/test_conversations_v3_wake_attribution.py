@@ -9,6 +9,7 @@
 """
 
 import ast
+import gc
 import hashlib
 import os
 import re
@@ -178,7 +179,12 @@ def _call_sites():
 
 
 def test_every_production_wake_names_a_closed_source():
-    sites = _call_sites()
+    # A syntax tree holds no reference cycles, so collecting while it is built only re-walks every imported module.
+    gc.disable()
+    try:
+        sites = _call_sites()
+    finally:
+        gc.enable()
     # The scan must find the real call sites, or it passes vacuously.
     assert len(sites) >= 35, sites
     used = set()
