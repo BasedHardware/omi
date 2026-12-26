@@ -239,6 +239,51 @@ describe('ChatMessages — shared-thread agent cards (B4)', () => {
     expect(screen.getByText('Failed')).not.toBeNull()
   })
 
+  it('keeps the pending bar indicator before a trailing spawn card', () => {
+    render(
+      <ChatMessages
+        messages={[user('go'), assistant(''), spawnCard()]}
+        sending={true}
+        variant="overlay"
+      />
+    )
+    expect(screen.getByRole('status', { name: 'Omi is thinking' })).not.toBeNull()
+    expect(screen.getByText('Running')).not.toBeNull()
+  })
+
+  it.each(['main', 'overlay'] as const)(
+    'keeps partial text non-copyable when agent cards arrive mid-reply [%s]',
+    (variant) => {
+      const cards = [spawnCard(), completionCard('succeeded', 'Report sent')]
+      const { rerender } = render(
+        <ChatMessages
+          messages={[assistant('Partial'), ...cards]}
+          sending={true}
+          variant={variant}
+        />
+      )
+      expect(screen.getByText('Report sent')).not.toBeNull()
+      expect(screen.queryByRole('button', { name: 'Copy message' })).toBeNull()
+
+      rerender(
+        <ChatMessages messages={[assistant('Final'), ...cards]} sending={false} variant={variant} />
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+      expect(writeText).toHaveBeenCalledWith('Final')
+    }
+  )
+
+  it('does not cross a newer user turn to mark an earlier reply as streaming', () => {
+    render(
+      <ChatMessages
+        messages={[assistant('Earlier'), user('go'), spawnCard()]}
+        sending={true}
+        variant="main"
+      />
+    )
+    expect(screen.getAllByRole('button', { name: 'Copy message' })).toHaveLength(2)
+  })
+
   it('a card as the last message while sending does NOT show the pending spinner', () => {
     // Regression: a spawn card can land as the last message mid-turn; the card
     // branch must precede the overlay pending-spinner branch (empty content +
