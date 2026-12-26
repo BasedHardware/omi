@@ -347,6 +347,55 @@ def test_subscription_trial_dates_require_verified_mobile_billing_evidence(
     assert reads == ['sub_1']
 
 
+PERIOD_START, PERIOD_END = 1_798_622_400, 1_830_158_400  # Dec 30 2026 and Dec 30 2027, 08:00 UTC
+YEAR_COUPON = {'coupon': {'id': 'omi_shopify_pro_year_20261102'}, 'end': PERIOD_END}
+
+
+@pytest.mark.parametrize(
+    'fields,ends',
+    [
+        ({}, None),
+        # Stripe reports an earlier fixed end as the period's end too.
+        ({'cancel_at': PERIOD_START + 86400, 'current_period_end': PERIOD_START + 86400}, PERIOD_START + 86400),
+        ({'cancel_at': PERIOD_END}, PERIOD_END),
+        ({'cancel_at': PERIOD_END, 'status': 'trialing', 'trial_end': PERIOD_END}, PERIOD_END),
+        ({'cancel_at': PERIOD_END + 86400}, None),  # it renews once more before it ends
+        ({'cancel_at': PERIOD_END, 'cancel_at_period_end': True}, None),  # an ordinary cancel, which can be undone
+        ({'cancel_at': PERIOD_END, 'discount': YEAR_COUPON}, None),  # a cancelled prepaid year, the same
+        ({'cancel_at': PERIOD_END, 'status': 'past_due'}, None),
+    ],
+)
+@pytest.mark.parametrize('platform', ['ios', 'android', 'web', None])
+def test_a_plan_with_a_fixed_end_is_served_as_ending_not_renewing(monkeypatch, fields, ends, platform):
+    reads = []
+
+    def read(subscription_id):
+        reads.append(subscription_id)
+        return {
+            'id': subscription_id,
+            'items': {'data': [{'price': {'id': OMI_PRO_MONTHLY}}]},
+            'metadata': {'uid': 'fixture-user'},
+            'status': 'active',
+            'current_period_end': PERIOD_END,
+            'trial_start': PERIOD_START,
+            'cancel_at_period_end': False,
+            **fields,
+        }
+
+    monkeypatch.setattr(users_router.screen_vector_entitlements, 'read_stripe_subscription', read)
+    body, _ = _client(
+        monkeypatch, plan=users_router.PlanType.unlimited_v2, platform=platform, period_end=PERIOD_END + 60
+    )
+    row = body['subscription']
+    assert row['cancel_at_period_end'] is False
+    assert reads == ['sub_1']  # no extra Stripe read
+    if ends is None:
+        assert 'prepaid' not in row and row['current_period_end'] == PERIOD_END + 60
+    else:
+        assert row['prepaid'] is True and row['current_period_end'] == ends
+        assert 'trial_end' not in row  # no charge follows this trial
+
+
 # --- test yearly-decline-step-down (utils/auto_monthly.py) --------------------------------------
 
 
