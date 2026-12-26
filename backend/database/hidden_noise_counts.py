@@ -8,6 +8,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 HIDDEN_NOISE_ROW_CAP = 1000
 HIDDEN_NOISE_FIELDS = (
@@ -18,6 +19,8 @@ HIDDEN_NOISE_FIELDS = (
     'deleted',
     'sync_merged_into',
     'status',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
 )
 
 
@@ -59,6 +62,7 @@ def count_hidden_noise_by_day(
             and not row.get('deleted')
             and not row.get('sync_merged_into')
             and row.get('status') in ('completed', 'processing')
+            and not is_pre_pairing_quarantined(row)
         ):
             counts[row['created_at'].astimezone(tz).date().isoformat()] += 1
     return {

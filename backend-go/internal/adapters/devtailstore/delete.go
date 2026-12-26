@@ -27,7 +27,7 @@ func (s *Store) deleteAction(ctx context.Context, c apix.Call, ref docstore.Ref,
 			op, e = pendingCancellation(tx, pending)
 			return e
 		}
-		if row["deleted"] == true {
+		if hiddenTask(row) {
 			return devtail.Refuse(404, "Action item not found")
 		}
 		if row["is_locked"] == true {

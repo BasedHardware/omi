@@ -20,6 +20,10 @@ from scripts import backfill_home_visibility_index as backfill
         ({'recording': True}, {'recording': DELETE_FIELD}, True),
         ({'home_hidden': True, 'recording': None}, {'home_hidden': False}, True),
         ({'home_hidden': 'legacy_truthy_value'}, {}, False),
+        ({'pre_pairing_quarantined': True}, {'title': 'x'}, False),
+        ({'home_hidden_reason': 'pre_account_untrusted_capture'}, {'home_hidden': False}, False),
+        ({'pre_pairing_quarantined': True}, {'pre_pairing_quarantined': DELETE_FIELD}, True),
+        ({'home_hidden_reason': 'pairing_pending'}, {}, True),
     ],
 )
 def test_stamp_uses_post_write_truthiness(current, patch, expected):

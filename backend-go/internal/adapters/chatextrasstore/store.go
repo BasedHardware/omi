@@ -17,6 +17,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Store binds caller-supplied clients, time, encryption and domain hooks.
@@ -66,7 +67,7 @@ func (s *Store) Available(ctx context.Context, c apix.Call, kind, id string) (bo
 	if kind == "task" {
 		return true, nil
 	}
-	if data["discarded"] == true {
+	if data["discarded"] == true || playback.Quarantined(data) {
 		return false, nil
 	}
 	if kind == "capture" {

@@ -297,6 +297,18 @@ class TestDevApiConversationLockEnforcement:
         assert exc_info.value.status_code == 402
         assert 'paid plan' in exc_info.value.detail.lower()
 
+    def test_delete_conversation_answers_a_hidden_recording_as_missing(self):
+        import database.conversations as conversations_db
+
+        from routers.developer import delete_conversation_endpoint
+        from fastapi import HTTPException
+
+        for mark in ({'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}):
+            conversations_db.get_conversation = MagicMock(return_value={**_make_conversation(locked=True), **mark})
+            with pytest.raises(HTTPException) as exc_info:
+                delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
+            assert (exc_info.value.status_code, exc_info.value.detail) == (404, 'Conversation not found')
+
     def test_delete_conversation_allows_unlocked(self):
         """D2: DELETE should proceed for unlocked conversations."""
         import database.conversations as conversations_db

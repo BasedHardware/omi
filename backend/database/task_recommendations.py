@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from database._client import get_firestore_client
 from database.firestore_index_registry import ACTIVE_ATTENTION_OVERRIDE_QUERY
 from database.read_boundary import parse_snapshot_or_none, parse_snapshot_strict
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.task_recommendation import (
     DecisionRecord,
     FeedbackCreate,
@@ -980,7 +981,7 @@ def load_canonical_product_state(
                 records.append(payload)
         return records
 
-    tasks = load_collection('action_items', 500)
+    tasks = [task for task in load_collection('action_items', 500) if not is_pre_pairing_quarantined(task)]
     candidates = load_collection('candidates', 200)
     goals = load_collection('goals', 100)
     workstreams = load_collection('workstreams', 200)

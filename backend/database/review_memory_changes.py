@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from database import review_store as store
 from database.read_boundary import parse_payload_strict
+from models.pre_pairing_quarantine import is_withheld
 from models.review import ReviewChange
 
 
@@ -106,9 +107,10 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
             return current, False
         active = store.user(uid).collection('memory_items').document(current['active_memory_id']).get(transaction=tx)
         if current['phase'] == 'applied':
-            if not active.exists or active.to_dict().get('status') != 'active':
+            row = active.to_dict() or {}
+            if row.get('status') != 'active' or is_withheld(row):
                 raise store.ReviewConflict('Memory has a newer edit')
-            current['source'] = active.to_dict()
+            current['source'] = row
         revision = current.get('revision', 0) + (1 if current.get('phase') == 'applied' else 0)
         current.update(phase=desired, revision=revision)
         tx.update(ref, store.encode_doc(uid, {'phase': desired, 'revision': revision, 'source': current['source']}))

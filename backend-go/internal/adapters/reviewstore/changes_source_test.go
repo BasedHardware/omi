@@ -109,8 +109,8 @@ func TestJournalHidesMemoryCleanupsFromDeletedConversations(t *testing.T) {
 		"two": closedMemory("two", "Plain twin", "live"), "mem_new": nil,
 	})
 
-	// Ten rows, the account marker and three conversations.
-	body, changes := b.wire(t, 10+1+3)
+	// Ten rows, the account marker, three deletion markers, the mark of the one that is left and the memories.
+	body, changes := b.wire(t, 10+1+3+1+1)
 	if strings.Contains(body, "Secret") {
 		t.Errorf("a deleted conversation came back: %s", body)
 	}
@@ -253,8 +253,8 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 		if tc.deleted != nil {
 			b.seed(t, marker, map[string]any{"deleted_at": tc.deleted})
 		}
-		// Seven rows, the account marker, one task, one conversation and the newest deletion. wire also asserts zero writes.
-		_, changes := b.wire(t, 7+1+1+1+1)
+		// Seven rows, the account marker, one task, one deletion marker, that conversation's mark, the memory and the newest deletion. wire also asserts zero writes.
+		_, changes := b.wire(t, 7+1+1+1+1+1+1)
 		sameJSON(t, changes["named"], named)
 		if slices.Contains(tc.cut, "task") {
 			sameJSON(t, changes["task"], cut)

@@ -3,11 +3,13 @@ package accountdeletionstore
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/accountdeletion"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Blobs supplies only images belonging to the authenticated owner.
@@ -44,12 +46,34 @@ func (e Exporter) Snapshot(ctx context.Context, c apix.Call) (api.Snapshot, erro
 			}
 			out.Rows[t.Key] = rows
 		}
+		dropEarly(out.Rows)
 		return nil
 	})
 	if err != nil {
 		return api.Snapshot{}, err
 	}
 	return out, nil
+}
+
+// dropEarly leaves out what services/users/data_export.py leaves out: marked and hidden rows, and
+// every row of a conversation that is marked, hidden or deleted.
+func dropEarly(sections map[string][]api.Record) {
+	gone := map[any]bool{}
+	for _, row := range sections["conversations"] {
+		if playback.Withheld(row) || row["deleted"] == true {
+			gone[row["id"]] = true
+		}
+	}
+	for key, rows := range sections {
+		sections[key] = slices.DeleteFunc(rows, func(row api.Record) bool {
+			return playback.Withheld(row) || ofGone(gone, row["conversation_id"]) || ofGone(gone, row["parent_id"])
+		})
+	}
+}
+
+func ofGone(gone map[any]bool, id any) bool {
+	name, ok := id.(string)
+	return ok && gone[name]
 }
 
 func portableRows(tx *docstore.Tx, uid, path string) ([]api.Record, error) {

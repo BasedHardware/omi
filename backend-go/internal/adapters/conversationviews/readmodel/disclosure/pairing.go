@@ -20,7 +20,8 @@ func (c *Cards) pairingAllows(row map[string]any) (bool, error) {
 	if readmodel.Quarantined(row) {
 		return false, nil
 	}
-	if row["capture_time_trust"] != "untrusted" || truthy(row["manual_end"]) {
+	// early_recording_opened (OPENED_FIELD): Support opened exactly this recording or card for its owner.
+	if row["capture_time_trust"] != "untrusted" || truthy(row["manual_end"]) || row["early_recording_opened"] == true {
 		return true, nil
 	}
 	captured := earliest(row["started_at"], row["finished_at"])

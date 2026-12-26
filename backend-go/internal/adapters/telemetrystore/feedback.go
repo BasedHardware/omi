@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // storedFeedback is one feedback_events document (backend/database/feedback.py,
@@ -109,6 +110,9 @@ func conversation(tx *docstore.Tx, owner, id string) (rules.ConversationFacts, e
 	}
 	if err != nil {
 		return rules.ConversationFacts{}, err
+	}
+	if playback.Quarantined(doc) {
+		return rules.ConversationFacts{}, nil
 	}
 	return rules.ConversationFacts{
 		Found: true, Recording: truthy(doc["recording"]), Deleted: truthy(doc["deleted"]), Provenance: rules.ProvenanceOf(doc),

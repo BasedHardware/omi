@@ -128,6 +128,108 @@ func TestPendingAndRetry(t *testing.T) {
 	}
 }
 
+// Neither undo nor redo writes to a row with the mark, also when the change holds a fence that
+// allows an exact restore of a hidden row.
+func TestNoUndoOnAnEarlyRecording(t *testing.T) {
+	f := live(t)
+	state := func(title string) doc { return doc{"structured.title": doc{"present": true, "value": title}} }
+	for name, mark := range map[string]doc{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}} {
+		mark["structured"] = doc{"title": "New"}
+		f.seed(t, "conversations/"+name, mark)
+		row := f.read(t, "conversations/"+name)
+		for kind, fences := range map[string]any{
+			"plain": nil, "exact": []any{doc{"collection": "conversations", "document_id": name, "after": digest(row), "before": digest(row)}},
+		} {
+			id := name + "-" + kind
+			f.seed(t, "review_changes/"+hash(id), doc{
+				"change": doc{"change_id": id, "undone": false}, "created_at": f.store.clock.Now(), "edit_key": id, "reversal_fences": fences,
+				"edits": []any{doc{"collection": "conversations", "document_id": name, "before": state("Old"), "after": state("New")}},
+			})
+			f.call(t, "POST /v1/review/changes/"+id+"/undo", "", "", 409)
+			f.seed(t, "review_changes/"+hash(id), doc{
+				"change": doc{"change_id": id, "undone": true}, "created_at": f.store.clock.Now(), "edit_key": id, "reversal_fences": fences,
+				"edits": []any{doc{"collection": "conversations", "document_id": name, "before": state("New"), "after": state("Old")}},
+			})
+			f.call(t, "POST /v1/review/changes/"+id+"/redo", "", "", 409)
+		}
+		if title := obj(f.read(t, "conversations/"+name)["structured"])["title"]; title != "New" {
+			t.Errorf("%s: %v", name, title)
+		}
+	}
+}
+
+// A settled change is answered with its text, so what it shows is checked before that.
+func TestASettledChangeOfAnEarlyRecordingIsRefused(t *testing.T) {
+	f := live(t)
+	for id, mark := range map[string]doc{
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "later": {"title": "x"},
+	} {
+		f.seed(t, "conversations/"+id, mark)
+		f.seed(t, "action_items/of-"+id, doc{"conversation_id": id})
+		f.seed(t, "action_items/own-"+id, mark)
+		f.seed(t, "memory_items/"+id, doc{"promotion": mark})
+		from := func(source doc) doc { return doc{"memory_id": "absent", "evidence": []any{source}} }
+		ref := func(kind, id string) []any { return []any{doc{"type": kind, "id": id}} }
+		edit := func(collection, id string) doc {
+			return doc{"edits": []any{doc{"collection": collection, "document_id": id}}}
+		}
+		refs := map[string][]any{"ref": ref("conversation", id), "task": ref("task", "of-"+id), "own-task": ref("task", "own-"+id)}
+		for name, fields := range map[string]doc{
+			"ref": {}, "task": {}, "own-task": {}, "edit": edit("conversations", id), "edit-task": edit("action_items", "of-"+id),
+			"speech":        {"transcript_overlay": doc{"conversation_id": id}},
+			"cited":         {"memory_hygiene": doc{"edit": doc{"evidence": []any{"conversations/" + id + "#s1"}}}},
+			"rewrite":       {"before": from(doc{"conversation_id": id})},
+			"rewrite-saved": {"before": from(doc{"source_type": "conversation", "source_id": id})},
+			"merge":         {"before": []any{from(doc{"conversation_id": "later"}), from(doc{"conversation_id": id})}},
+			"cleanup":       {"memory_hygiene": doc{"before": doc{"absent": from(doc{"conversation_id": id})}}},
+			"active":        {"active_memory_id": id}, "active-both": {"active_memory_ids": []any{"later", id}},
+			"before":  {"before": doc{"memory_id": id}},
+			"cleaned": {"memory_hygiene": doc{"before": doc{id: nil}}}, "closed": {"memory_hygiene": doc{"after": doc{id: nil}}},
+		} {
+			for undone, action := range map[bool]string{false: "redo", true: "undo"} {
+				change := name + "-" + id + "-" + action
+				fields["change"] = f.sealed(t, doc{"change_id": change, "title": "zebrafish", "undone": undone, "refs": refs[name]})
+				fields["created_at"] = f.store.clock.Now()
+				f.seed(t, "review_changes/"+hash(change), fields)
+				want := 409
+				if id == "later" {
+					want = 200
+				}
+				answer := f.send(t.Context(), f.uid, "POST /v1/review/changes/"+change+"/"+action, "", "")
+				if told := strings.Contains(answer.Body.String(), "zebrafish"); answer.Code != want || told != (want == 200) {
+					t.Errorf("%s: %d %s", change, answer.Code, answer.Body)
+				}
+			}
+		}
+	}
+}
+
+func (f *fixture) sealed(t *testing.T, d doc) doc {
+	t.Helper()
+	tx := &transaction{owner: f.uid, codec: f.store.codec}
+	envelope := tx.seal(d)
+	if tx.err != nil {
+		t.Fatal(tx.err)
+	}
+	return envelope
+}
+
+// A recording with the pre-pairing mark gives no retry, no task and no entities.
+func TestAnEarlyRecordingIsNotThere(t *testing.T) {
+	f := live(t)
+	f.attention(t, "a")
+	for _, mark := range []doc{{"pre_pairing_quarantined": true}, {"home_hidden_reason": "pre_account_untrusted_capture"}} {
+		mark["structured"] = doc{"action_items": []any{"write"}}
+		f.seed(t, "conversations/a", mark)
+		f.call(t, "POST /v1/attention-items/a/retry", "", "key", 404)
+		f.call(t, "POST /v1/candidates/from-conversation", `{"conversation_id":"a","action_item_index":0,"expected_description":"write"}`, "summary", 404)
+		f.call(t, "GET /v1/conversations/a/entities", "", "", 404)
+	}
+	if f.effects.retried.Load() != 0 {
+		t.Fatal("reprocessed")
+	}
+}
+
 func TestLeaseTakeover(t *testing.T) {
 	f := live(t)
 	f.attention(t, "a")

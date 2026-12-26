@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -60,14 +61,14 @@ func dailyScore(tx docstore.TenantReadTx, req goals.Read, now time.Time) (goals.
 		return nil, err
 	}
 	end := start.AddDate(0, 0, 1)
-	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Fields: []string{"due_at", "deleted", "completed"},
+	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Fields: append(rules.HiddenReadFields(), "due_at", "deleted", "completed"),
 		Filters: rangeFilters("due_at", start, end), Orders: []docstore.ScanOrder{{Field: "due_at"}}})
 	if err != nil {
 		return nil, err
 	}
 	var t tally
 	for _, row := range rows {
-		if truth(row.Fields["deleted"]) {
+		if hiddenTask(row.Fields) {
 			continue
 		}
 		t.total++
@@ -105,9 +106,31 @@ func (s *Store) aggregate(ctx context.Context, call apix.Call, req goals.Read, n
 	return result, unavailable(readErr)
 }
 
+// uncounted reads the tasks that hiddenTask leaves out, each one once.
+func uncounted(tx *docstore.Tx, parent docstore.Ref) ([]docstore.ScanRow, error) {
+	var out []docstore.ScanRow
+	seen := map[string]bool{}
+	for _, mark := range []docstore.Filter{
+		equal("deleted", true), equal("pre_pairing_quarantined", true), equal("hidden", true), equal("suppressed", true),
+		equal("home_hidden_reason", "pre_account_untrusted_capture"),
+	} {
+		rows, err := scanAll(tx.ScanChildren, parent, docstore.GroupScan{Collection: "action_items",
+			Fields: []string{"due_at", "created_at", "completed"}, Filters: []docstore.Filter{mark}})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if !seen[row.Path] {
+				seen[row.Path] = true
+				out = append(out, row)
+			}
+		}
+	}
+	return out, nil
+}
+
 func aggregateScores(ctx context.Context, tx *docstore.Tx, parent docstore.Ref, start, end time.Time) (goals.Document, error) {
-	deleted, err := scanAll(tx.ScanChildren, parent, docstore.GroupScan{Collection: "action_items", Fields: []string{"due_at", "created_at", "completed"},
-		Filters: []docstore.Filter{equal("deleted", true)}})
+	deleted, err := uncounted(tx, parent)
 	if err != nil {
 		return nil, err
 	}

@@ -176,6 +176,8 @@ run_proof "conversation merge twice (own audio copied forward, then erased)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_merge_own_audio_firestore.py
 run_proof "merge, lease and empty-recording transactions (deletion and stale-worker races)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_refactor_integration_emulator.py
+run_proof "change journal and the pre-pairing mark (record, undo, redo)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_early_recording_undo_emulator.py
 run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
