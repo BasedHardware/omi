@@ -39,6 +39,7 @@ from database import record_notes_hold
 from database import users as users_db
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
 from config import held_backlog
+from utils.enrichment import tail_refresh
 from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows
@@ -574,6 +575,7 @@ class FirestoreEnrichmentOutbox:
         held_source = None
         early = False
         held_decision: list[held_credits.Grant | str | None] = [None]  # Final attempt's held-summary grant or denial.
+        tail_decision = None
         late_skip: list[str | None] = [None]  # Why the final attempt left an extra late-words run for the next day.
 
         def claim(
@@ -582,7 +584,8 @@ class FirestoreEnrichmentOutbox:
             source_snapshot: DocumentSnapshot | None = None,
             transaction: firestore.Transaction | None = None,
         ):
-            nonlocal held_source, early
+            nonlocal held_source, early, tail_decision
+            tail_decision = None
             held_source = None
             early = False
             held_decision[0] = late_skip[0] = None
@@ -671,6 +674,9 @@ class FirestoreEnrichmentOutbox:
             row, late_skip[0] = late_words.admit(row, self._client(), transaction, now=now)
             if late_skip[0]:
                 return row, (Outcome.DEFERRED, row)
+            tail_decision = tail_refresh.admit(row, now)
+            if tail_decision and tail_decision.deferred:
+                return row, (Outcome.DEFERRED, row)
             row.update(lease_until=now + lease_seconds, owner=owner, claim_attempts=attempt)
             return row, (None, row)
 
@@ -698,6 +704,7 @@ class FirestoreEnrichmentOutbox:
         decision = held_decision[0]
         held_credits.record_claim(decision)
         late_words.record_skipped(late_skip[0])
+        tail_refresh.record(tail_decision)
         outbox.record_summary_stamps(stamps)
         if expired_sources:
             record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)
@@ -810,7 +817,7 @@ class FirestoreEnrichmentOutbox:
                     return old, (True, None)
                 if summary_seen:
                     return _summary_receipt(old, now=now), (True, None)
-                return None, (True, None)
+                return tail_refresh.retire(old, now), (True, None)
             pending = dict(old)
             pending.pop('summary_seen_by', None)
             if summary_seen:
@@ -819,7 +826,7 @@ class FirestoreEnrichmentOutbox:
                     first_pending_at=now,
                     summary_repair=False,
                     summary_expected_revision=None,
-                    due_at=now + outbox.settle_seconds(),
+                    due_at=pending['due_at'] if tail_refresh.pending(pending) else now + outbox.settle_seconds(),
                 )
             pending.update(lease_until=0, owner=None, task_token=uuid.uuid4().hex, task_due_at=pending['due_at'])
             return pending, (True, pending)

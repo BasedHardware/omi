@@ -13,6 +13,20 @@ missed wake. On a recording already held for pendant sync, an automatic
 Finish can use the remaining late refresh for a short tail. The change adds
 no flag or wire field. V3 and batch ownership remain unchanged.
 
+Live and sync End tails share the same
+[refresh budget](../../../utils/enrichment/tail_refresh.py). After a lease starts,
+the quiet period doubles from 10 seconds to at most 600 seconds. The outbox
+keeps the last 12 lease times across acknowledgments. Each conversation can
+start at most six automatic tail refreshes in a rolling 30 minutes and twelve
+in 24 hours. Failed or superseded starts count. New words save immediately.
+A single pending refresh waits for quiet and the next legal slot. Non-tail
+sync retains its own schedule and admission rules.
+
+`omi_enrichment_tail_starts_per_conversation` samples each rolling count on a
+committed lease. `omi_enrichment_tail_limited_total` counts committed deferrals
+by limiting window. Neither metric carries conversation or user identifiers.
+
 Regression coverage lives in
-[transaction tests](../../../tests/unit/test_sync_lineage_live_fences.py) and
+[transaction tests](../../../tests/unit/test_sync_lineage_live_fences.py),
+[queue tests](../../../tests/unit/test_outbox_firestore.py) and
 [inline Finish tests](../../../tests/unit/test_conversation_search_date_validation.py).

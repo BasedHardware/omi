@@ -43,7 +43,7 @@ from config.summary_guarantee import (
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
 from config.sync_reprocess import settle_seconds
-from utils.enrichment import age_gate, late_words
+from utils.enrichment import age_gate, late_words, tail_refresh
 from utils.enrichment.row_cas import COLLECTION as COLLECTION, ResultT, Row, compare_and_swap as _cas
 from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
 from utils.sync import processing_hold
@@ -614,6 +614,8 @@ def mark_update(
         if old:
             old = late_words.joined(old, now=current)
         row = dict(old or {})
+        if coalesce != 'end_tail' and tail_refresh.pending(old):
+            row['due_at'] = None  # A non-tail producer takes over without inheriting the tail delay.
         row.pop('_wake', None)  # Dispatch intent belongs to this CAS result, not its persisted replay.
         row.update(
             document_id=key(uid, conversation_id + ('\0effects' if effects_only else '')),
@@ -701,7 +703,7 @@ def mark_update(
             )
 
         if coalesce == 'end_tail':
-            row['due_at'] = settle_at
+            tail_refresh.schedule(row, old, current)
         row.setdefault('summary_lane', 'batch' if batch else summary_delivery.lane({}))
         if first_week and not isinstance(row.get('first_week_summary'), dict):
             # Stored once on the row so the deadline, demotion and age-gate readers
@@ -872,10 +874,13 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     expired_sources = []
     claim_owner = []
 
+    tail_decision = None
     late_skip: list[str | None] = [None]  # The final attempt's answer.
     before: list[Row | None] = [None]
 
     def claim(old: Row | None) -> tuple[Row | None, tuple[str, Row | None]]:
+        nonlocal tail_decision
+        tail_decision = None
         late_skip[0], before[0] = None, old
         stamps.clear()
         expired_sources.clear()
@@ -917,6 +922,9 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         row, late_skip[0] = late_words.admit(row, get_firestore_client(), None, now=current)
         if late_skip[0]:
             return row, ('deferred', row)
+        tail_decision = tail_refresh.admit(row, current)
+        if tail_decision and tail_decision.deferred:
+            return row, ('deferred', row)
         first_summary = first_summary_pending(row)
         lease_seconds = FIRST_SUMMARY_LEASE_SECONDS if first_summary else LEASE_SECONDS
         row.update(lease_until=current + lease_seconds, owner=owner)
@@ -925,6 +933,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     status, row = _mutate(document_id, claim)
     record_summary_stamps(stamps)
     late_words.record_skipped(late_skip[0])
+    tail_refresh.record(tail_decision)
     if expired_sources:
         record_notes_hold.record_timeout(get_firestore_client(), claim_owner[0], expired_sources, now=current)
     if status in {'deferred', 'busy'}:
@@ -1202,14 +1211,15 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         if old['version'] == row['version']:
             if summary_policy and summary_seen:
                 return {**old, **summary_receipt_fields(old, current)}, None
-            return None, None
+            return tail_refresh.retire(old, current), None
         pending = dict(old)
         if summary_seen and summary_policy:
             pending['summary_seen'] = True
             pending['first_pending_at'] = current
             pending['summary_repair'] = False
             pending['summary_expected_revision'] = None
-            pending['due_at'] = max(current, pending['first_pending_at']) + settle_seconds()
+            if not tail_refresh.pending(pending):
+                pending['due_at'] = max(current, pending['first_pending_at']) + settle_seconds()
         pending.update(
             lease_until=0,
             task_token=uuid.uuid4().hex,

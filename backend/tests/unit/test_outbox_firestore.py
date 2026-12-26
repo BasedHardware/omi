@@ -428,3 +428,110 @@ def test_expired_go_notes_reservation_keeps_its_paid_turn_and_releases_new_versi
     assert reprocess.run(KEY, row['task_token'], lambda *_: pytest.fail('duplicate paid turn'), now=1000) == 'busy'
     _enqueue(50.0, now=20)
     assert _claim(rows).lease_token
+
+
+@pytest.mark.parametrize('route', ['enrichment', 'sync'])
+def test_tail_rolls_both_limits_forward_and_delivers_latest_revision_once(rows, route, monkeypatch):
+    from utils.enrichment import tail_refresh
+
+    data, tasks = rows
+    counts = [tail_refresh.STARTS.labels(window=window) for window in ('30m', '24h')]
+    limits = [tail_refresh.LIMITED.labels(window=window) for window in ('30m', '24h')]
+
+    def sample():
+        return [
+            *[sum(bucket.get() for bucket in metric._buckets) for metric in counts],
+            *[metric._value.get() for metric in limits],
+        ]
+
+    before = sample()
+    # Replay the mutation closure on a discarded transaction attempt before every commit.
+    mutate = reprocess._mutate
+
+    def replay(key, operation, **kwargs):
+        from copy import deepcopy
+
+        operation(deepcopy(data.get(key)))
+        return mutate(key, operation, **kwargs)
+
+    monkeypatch.setattr(reprocess, '_mutate', replay)
+    starts, saved = [], []
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=0)
+
+    def deliver(now, expected):
+        token = data[KEY]['task_token']
+        if route == 'sync':
+
+            def process(*args):
+                starts.append(now)
+                saved.append(data[KEY]['version'])
+                return {'structured': {'overview': 'Synthetic notes'}}
+
+            assert reprocess.run(KEY, token, process, now=now) == expected
+            assert reprocess.run(KEY, token, process, now=now) == 'stale'
+        else:
+            claim = outbox.claim_key(KEY, token, 120, now=now)
+            if expected == 'deferred':
+                assert claim == Outcome.DEFERRED
+            else:
+                assert isinstance(claim, Claim)
+                starts.append(now)
+                saved.append(claim.payload['version'])
+                assert outbox.record_summary(claim)
+                assert outbox.ack(claim, 'processed', now=now + 0.25)
+            assert outbox.claim_key(KEY, token, 120, now=now) == Outcome.STALE
+        assert len(data[KEY]['tail_starts']) <= 12
+
+    for index in range(12):
+        now = data[KEY]['due_at']
+        if index == 6:
+            deliver(now, 'deferred')
+            assert data[KEY]['due_at'] == starts[0] + 1800
+            now = data[KEY]['due_at']
+        deliver(now, 'processed')
+        reprocess.mark('u', 'c', 'en', end_tail=True, now=now + 1)
+    deliver(data[KEY]['due_at'], 'deferred')
+    assert data[KEY]['due_at'] == 86410
+    for arrived in (7200, 14400, 18000):
+        reprocess.mark('u', 'c', 'en', end_tail=True, now=arrived)
+    assert data[KEY]['due_at'] == 86410
+    deliver(86410, 'processed')
+    assert data[KEY]['dormant'] and saved.count(data[KEY]['version']) == 1
+    assert starts[:6] == [10, 31, 72, 153, 314, 635]
+    assert all(b - a >= 1800 for a, b in zip(starts, starts[6:]))
+    assert starts[12] - starts[0] == 86400
+    assert [end - start for end, start in zip(sample(), before)] == [13, 13, 1, 1]
+
+
+def test_tail_retry_release_and_ack_without_output_keep_prior_starts(rows):
+    data, tasks = rows
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=0)
+    first = _claim(rows, now=10)
+    assert outbox.release(first, 'dependency_warming', now=11)
+    assert outbox.claim_key(KEY, first.wake_token, 120, now=12) == Outcome.DEFERRED
+    assert data[KEY]['due_at'] == 30
+    second = _claim(rows, now=30)
+    assert outbox.ack(second, 'processed', now=31)
+    assert not data[KEY]['summary_seen']
+    assert data[KEY]['uid'] is None and data[KEY][RECEIPT_OWNER_FIELD] == receipt_owner_key('u')
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=32)
+    assert data[KEY]['due_at'] == 72 and data[KEY]['tail_starts'] == [10, 30]
+
+
+def test_tail_delay_cannot_take_over_non_tail_sync_or_be_reset_by_it(rows):
+    data, _ = rows
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=0)
+    first = _claim(rows, now=10)
+    assert outbox.record_summary(first)
+    assert outbox.ack(first, 'processed', now=11)
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=12)
+    data[KEY]['due_at'] = 9000  # A prior daily deferral belongs to tail work alone.
+    reprocess.mark('u', 'c', 'en', now=13, sync_hold=True)
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=14)
+    assert data[KEY]['due_at'] == 613 and data[KEY]['sync_hold']
+    claim = _claim(rows, now=613)
+    assert data[KEY]['tail_starts'] == [10]
+    assert outbox.record_summary(claim)
+    assert outbox.ack(claim, 'processed', now=614)
+    reprocess.mark('u', 'c', 'en', end_tail=True, now=615)
+    assert data[KEY]['due_at'] == 635

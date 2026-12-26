@@ -285,3 +285,90 @@ def test_finalized_speech_does_not_dispatch_blocked_rows(capture, blocked):
     store.rows[path].update(status='completed', **blocked)
     flush(fresh)
     assert all(key[0] != transcripts.enrichment.COLLECTION for key in store.rows)
+
+
+@pytest.mark.parametrize(
+    'span,spacing,duration,starts_expected,saves_expected',
+    [
+        (1800, 5, 0.25, 1, 1),
+        (1800, 11, 0.25, 2, 2),
+        (1800, 15, 8, 2, 1),
+        (1800, 30, 8, 3, 3),
+        (7200, 60, 8, 4, 4),
+        (7200, 360, 8, 7, 7),
+    ],
+)
+def test_completed_live_stream_refreshes_latest_once_after_quiet(
+    world, capture, monkeypatch, span, spacing, duration, starts_expected, saves_expected
+):
+    """Run actual writes, lease decisions, revision fences and acks on a simulated clock."""
+    from collections import deque
+    from types import SimpleNamespace
+
+    from database.outbox import Outcome
+    from database.outbox_firestore import FirestoreEnrichmentOutbox
+    from utils.enrichment.admission import SyncConversationPersistenceFenced
+    from utils.enrichment.consumer import EnrichmentConsumer
+
+    store, path, fresh = capture
+    store.rows[path]['status'] = 'completed'
+    key = transcripts.enrichment.key('u', 'c')
+    obligation = (transcripts.enrichment.COLLECTION, key)
+    arrivals = deque(range(0, span, spacing))
+    tasks, starts, saves = deque(), [], []
+    origin = NOW.timestamp()
+
+    def mutate(row_id, operation, **kwargs):
+        assert row_id == key
+        new, result = operation(deepcopy(store.rows.get(obligation)))
+        assert new is not None
+        store.rows[obligation] = new
+        return result
+
+    worker = FirestoreEnrichmentOutbox(
+        store, privacy_blocked=lambda *_: False, create_wake=lambda _, token, due: tasks.append((due - origin, token))
+    )
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
+    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
+    monkeypatch.setattr(transcripts.enrichment, 'mutate_row', mutate)
+    monkeypatch.setattr(transcripts, 'FirestoreEnrichmentOutbox', lambda client: worker)
+    monkeypatch.setattr(transcripts, 'time', SimpleNamespace(time=lambda: origin + now))
+    monkeypatch.setattr(db, 'get_conversation_raw_snapshot', lambda *a, **kw: read(world))
+
+    def speak():
+        nonlocal now
+        now = arrivals.popleft()
+        segment = dict(fresh, id=f'seg-{now}', text=f'Word {now}.', start=now + 2, end=now + 2 + spacing)
+        flush(segment)
+        if now % 5 == 0:
+            flush(segment)  # replay the same delivery
+        assert store.rows[path]['sync_content_revision'] == 1 + now // spacing
+
+    def summarize(uid, cid, language):
+        starts.append(now)
+        assert consumer.run_push(key, token, now=origin + now).outcome == Outcome.BUSY
+        snapshot = read(world)
+        finish = now + duration
+        while arrivals and arrivals[0] <= finish:
+            speak()
+        snapshot['structured'] = {'overview': 'Synthetic notes'}
+        if not db.persist_processing_result_with_lifecycle(uid, snapshot):
+            raise SyncConversationPersistenceFenced('late speech')
+        saves.append(snapshot['sync_content_revision'])
+        return snapshot
+
+    consumer = EnrichmentConsumer(worker, process=summarize)
+    while arrivals or tasks:
+        if arrivals and (not tasks or arrivals[0] <= tasks[0][0]):
+            speak()
+        else:
+            now, token = tasks.popleft()
+            result = consumer.run_push(key, token, now=origin + now)
+            assert result.outcome in (Outcome.DONE, Outcome.DISCARDED, Outcome.DEFERRED)
+            assert consumer.run_push(key, token, now=origin + now).outcome == Outcome.STALE
+    words = range(0, span, spacing)
+    text = ' '.join(segment['text'] for segment in read(world)['transcript_segments'])
+    assert all(text.count(f'Word {at}.') == 1 for at in words)
+    assert (len(starts), len(saves)) == (starts_expected, saves_expected)
+    assert saves.count(len(words)) == 1 and store.rows[obligation]['dormant']
+    assert all(b - a >= duration for a, b in zip(starts, starts[1:]))

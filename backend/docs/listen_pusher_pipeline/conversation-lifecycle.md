@@ -58,7 +58,8 @@ For ordinary Python live recordings, new words during processing advance
 Inline Finish reloads a changed admission snapshot by ID and retries one lost save.
 Eligible words after completion commit a single coalesced notes refresh with the
 transcript. A checkpoint restricts that refresh to speech starting before the cut.
-See [live transcript revisions](changes/2026-12-26-live-transcript-revision.md).
+The [refresh budget](changes/2026-12-26-live-transcript-revision.md) delays notes
+when speech continues. Transcript writes remain immediate.
 
 ## Summary vectors during durable finalization
 
