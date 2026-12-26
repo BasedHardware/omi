@@ -30327,6 +30327,114 @@ abstract class AppLocalizations {
   /// **'Keep My Plan'**
   String get cancelOfferConfirmKeep;
 
+  /// Cancel flow, longer free trial offer: title, a 7-day trial becomes 30 days
+  ///
+  /// In en, this message translates to:
+  /// **'Take 30 days, free'**
+  String get cancelTrialTitle30;
+
+  /// Cancel flow, longer free trial offer: title, a 30-day trial becomes 45 days
+  ///
+  /// In en, this message translates to:
+  /// **'Take 15 more days, free'**
+  String get cancelTrialTitle45;
+
+  /// Cancel flow, longer free trial offer: line under the title for the 30-day trial
+  ///
+  /// In en, this message translates to:
+  /// **'A week goes by fast. Have the whole month on us.'**
+  String get cancelTrialSub30;
+
+  /// Cancel flow, longer free trial offer: line under the title for the 45-day trial
+  ///
+  /// In en, this message translates to:
+  /// **'Not sure yet? Take your time, it\'s on us.'**
+  String get cancelTrialSub45;
+
+  /// Cancel flow, longer free trial offer: badge on the offer card
+  ///
+  /// In en, this message translates to:
+  /// **'One-time offer'**
+  String get cancelTrialBadge;
+
+  /// Cancel flow, longer free trial offer: the old trial length, struck through
+  ///
+  /// In en, this message translates to:
+  /// **'7 days'**
+  String get cancelTrialWas7;
+
+  /// Cancel flow, longer free trial offer: the old trial length, struck through
+  ///
+  /// In en, this message translates to:
+  /// **'30 days'**
+  String get cancelTrialWas30;
+
+  /// Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break
+  ///
+  /// In en, this message translates to:
+  /// **'30 days\nfree'**
+  String get cancelTrialFree30;
+
+  /// Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break
+  ///
+  /// In en, this message translates to:
+  /// **'45 days\nfree'**
+  String get cancelTrialFree45;
+
+  /// Cancel flow, longer free trial offer: under the large days: what the days are of
+  ///
+  /// In en, this message translates to:
+  /// **'of Omi Pro'**
+  String get cancelTrialUnit;
+
+  /// Cancel flow, longer free trial offer: row title: nothing is charged today
+  ///
+  /// In en, this message translates to:
+  /// **'\$0 today'**
+  String get cancelTrialToday;
+
+  /// Cancel flow, longer free trial offer: row text under $0 today
+  ///
+  /// In en, this message translates to:
+  /// **'Everything in Pro stays unlocked.'**
+  String get cancelTrialTodayBody;
+
+  /// Cancel flow, longer free trial offer: row title about the reminder
+  ///
+  /// In en, this message translates to:
+  /// **'No surprises'**
+  String get cancelTrialReminder;
+
+  /// Cancel flow, longer free trial offer: row text: a reminder is sent 3 days before the trial ends
+  ///
+  /// In en, this message translates to:
+  /// **'We\'ll remind you 3 days before it ends.'**
+  String get cancelTrialReminderBody;
+
+  /// Cancel flow, longer free trial offer: full price and date above the button, yearly plan
+  ///
+  /// In en, this message translates to:
+  /// **'Free until {date}, then {price}/year. Cancel anytime before.'**
+  String cancelTrialTermsYear(String date, String price);
+
+  /// Cancel flow, longer free trial offer: full price and date above the button, monthly plan
+  ///
+  /// In en, this message translates to:
+  /// **'Free until {date}, then {price}/month. Cancel anytime before.'**
+  String cancelTrialTermsMonth(String date, String price);
+
+  /// Cancel flow, longer free trial offer: button: take the 30-day trial
+  ///
+  /// In en, this message translates to:
+  /// **'Claim 30 Free Days'**
+  String get cancelTrialAccept30;
+
+  /// Cancel flow, longer free trial offer: button: take 15 more free days
+  ///
+  /// In en, this message translates to:
+  /// **'Claim 15 More Free Days'**
+  String get cancelTrialAccept45;
+
   /// Name of the integration that reads calendars stored on this Android phone. Title on its settings page.
   ///
   /// In en, this message translates to:

@@ -748,8 +748,11 @@ def test_contending_offers_share_lease_and_stripe_claim_after_expiry(monkeypatch
     )
     rule = omi_flags.Resolved(enabled=True, payload='{"exclusive_with":[]}')
 
+    def only_this_rule(key, uid):
+        return rule if key == cancel_flow_offer.OFFER_FLAG_KEY else None
+
     def take_cancel_offer():
-        return cancel_flow_offer.accept('uid', 'sub_trial', 'other', lambda key, uid: rule, dict)
+        return cancel_flow_offer.accept('uid', 'sub_trial', 'other', only_this_rule, dict)
 
     def delayed_stay_claim(cid, **params):
         with pytest.raises(ValueError, match='in_progress'):

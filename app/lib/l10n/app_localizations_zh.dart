@@ -17084,6 +17084,64 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelOfferConfirmKeep => '保留我的套餐';
 
   @override
+  String get cancelTrialTitle30 => '免费使用 30 天';
+
+  @override
+  String get cancelTrialTitle45 => '再免费使用 15 天';
+
+  @override
+  String get cancelTrialSub30 => '一周过得很快。整个月我们请客。';
+
+  @override
+  String get cancelTrialSub45 => '还没想好？慢慢来，我们请客。';
+
+  @override
+  String get cancelTrialBadge => '仅限一次';
+
+  @override
+  String get cancelTrialWas7 => '7 天';
+
+  @override
+  String get cancelTrialWas30 => '30 天';
+
+  @override
+  String get cancelTrialFree30 => '30 天\n免费';
+
+  @override
+  String get cancelTrialFree45 => '45 天\n免费';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '今天 \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Pro 的所有功能保持开放。';
+
+  @override
+  String get cancelTrialReminder => '没有意外扣费';
+
+  @override
+  String get cancelTrialReminderBody => '结束前 3 天我们会提醒你。';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$date 前免费，之后每年 $price。在此之前可随时取消。';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$date 前免费，之后每月 $price。在此之前可随时取消。';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '领取 30 天免费';
+
+  @override
+  String get cancelTrialAccept45 => '再领取 15 天免费';
+
+  @override
   String get deviceCalendarTitle => '设备日历';
 
   @override

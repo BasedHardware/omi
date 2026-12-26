@@ -184,7 +184,11 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
   void _pop(Object result) {
     if (_closed || !mounted) return;
     _closed = true;
-    Navigator.of(context).pop(result);
+    // The longer trial's own step may be on top of this page.
+    final route = ModalRoute.of(context);
+    Navigator.of(context)
+      ..popUntil((r) => r == route)
+      ..pop(result);
   }
 
   void _onPresent() {
@@ -237,8 +241,10 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
         _pop(false);
         return const {};
       case SuperwallCancelPage.confirmCallback:
-        final details = variables?['details'];
-        return _cancel(details is String && details.trim().isNotEmpty ? details.trim() : null);
+        final text = variables?['details'];
+        final details = text is String && text.trim().isNotEmpty ? text.trim() : null;
+        final test = _offer == null ? _testOffer : null;
+        return test != null && test.isLongerTrial ? _offerLongerTrial(test, details) : _cancel(details);
       default:
         return null;
     }
@@ -266,12 +272,13 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
     }
 
     final response = answers[1] as wire.GeneratedCancelFlowOfferResponse?;
-    if (response != null) {
-      final arm = response.arm;
+    final assignment = response == null ? null : CancelFlowOfferExperiment.assignment(response);
+    if (response != null && assignment != null) {
+      final (key, arm) = assignment;
       final offer = CancelFlowTestOffer.fromWire(response);
       // An offer answer missing its terms shows nothing and records nothing, so control stays clean.
       if (arm == 'control' || offer != null) {
-        CancelFlowOfferExperiment.recordExposure(arm!);
+        CancelFlowOfferExperiment.recordExposure(arm, key: key);
         const TypedEvents().emit(SubscriptionCancelOfferShown(
           arm: arm == 'offer' ? SubscriptionCancelOfferShownArm.offer : SubscriptionCancelOfferShownArm.control,
           offer: SubscriptionCancelOfferShownOffer.values
@@ -294,7 +301,8 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
       };
     }
     final test = _testOffer;
-    if (test == null) return const {'offer': 'none'};
+    // The longer trial is the app's own step after Cancel Subscription; this screen stays as it is.
+    if (test == null || test.isLongerTrial) return const {'offer': 'none'};
     if (test.isTrialExtension) {
       return {
         'offer': test.kind,
@@ -312,6 +320,22 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
       'renewal': money(test.renewalAmount!),
       'charge_date': date.date(test.chargeDate!),
     };
+  }
+
+  /// Cancel Subscription with a longer trial on offer: the app's own step, the same one its own flow opens. Going
+  /// back leaves the screen as it was.
+  Future<Map<String, Object>?> _offerLongerTrial(CancelFlowTestOffer offer, String? details) async {
+    if (_busy || _reason == null) return null;
+    final l10n = context.l10n;
+    await routeToPage(
+      context,
+      CancelTrialOfferStep(
+        offer: offer,
+        onAccept: () async => await _accept() == null ? l10n.anErrorOccurredTryAgain : null,
+        onCancel: () async => await _cancel(details) == null ? l10n.failedToCancelSubscription : null,
+      ),
+    );
+    return _closed ? const {} : const {'dismissed': true};
   }
 
   /// Takes the offer [_loadOffers] last answered with. Null (a failure) leaves the screen as it is.

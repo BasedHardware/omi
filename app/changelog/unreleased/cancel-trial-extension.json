@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The longer trial in the cancel flow is behind cancel-trial-extension, which has no rule and enrolls nobody. The cancel flow is unchanged until the flag is turned on."
+}

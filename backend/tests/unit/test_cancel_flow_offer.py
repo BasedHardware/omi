@@ -308,6 +308,82 @@ def _offer_uid():
     return next(f'uid-{i}' for i in range(100) if cfo.arm_for(f'uid-{i}') == cfo.OFFER)
 
 
+EXTEND_ON = _resolver({cfo.EXTEND_FLAG_KEY: omi_flags.Resolved(enabled=True, payload=None)})
+
+
+def _extend_uid(arm):
+    return next(f'uid-{i}' for i in range(200) if cfo.extend_arm_for(f'uid-{i}') == arm)
+
+
+def _trial_of(days, group='yearly_trial', **over):
+    return _sub(group, trial_start=NOW + 5 * DAY - days * DAY, **over)
+
+
+@pytest.mark.parametrize('group,amount', [('monthly_trial', 2999), ('yearly_trial', 26991)])
+@pytest.mark.parametrize('days,offer,total', [(7, 'trial_to_30', 30), (30, 'trial_to_45', 45)])
+@pytest.mark.parametrize('reason', ['too_expensive', 'other', None])
+def test_extension_counts_from_the_trial_start_for_every_reason(monkeypatch, group, amount, days, offer, total, reason):
+    sub = _trial_of(days, group)
+    fake = _FakeStripe(monkeypatch, sub)
+    uid = _extend_uid(cfo.EXTEND_OFFER)
+    terms = cfo.accept(uid, 'sub_1', reason, EXTEND_ON, dict)
+    end = sub['trial_start'] + total * DAY
+    assert (terms.offer, terms.trial_end, terms.charge_date) == (offer, end, end)
+    assert terms.renewal_amount == amount and terms.extension_days == total - days
+    assert fake.sub_writes == [
+        {
+            'metadata': {offer_redemption.CANCEL_APPLIED: offer},
+            'trial_end': end,
+            'proration_behavior': 'none',
+        }
+    ]
+    # A retry changes nothing, and a second trip through the flow offers nothing.
+    assert cfo.accept(uid, 'sub_1', reason, EXTEND_ON, dict).offer == offer
+    assert len(fake.sub_writes) == 1
+    assert cfo.terms_for('sub_1', reason, True) == (None, 'already_used')
+
+
+@pytest.mark.parametrize(
+    'sub,why',
+    [
+        (_trial_of(14), 'no_offer'),
+        (_sub('yearly_trial'), 'no_offer'),  # no trial_start
+        (_sub('paid_yearly', trial_start=NOW - 307 * DAY), 'no_offer'),
+        (_trial_of(7, cancel_at_period_end=True), 'cancel_scheduled'),
+        (_trial_of(7, discounts=['di_1']), 'already_discounted'),
+    ],
+)
+def test_extension_refuses_without_a_write(monkeypatch, sub, why):
+    fake = _FakeStripe(monkeypatch, sub)
+    with pytest.raises(ValueError, match=why):
+        cfo.accept(_extend_uid(cfo.EXTEND_OFFER), 'sub_1', 'other', EXTEND_ON, dict)
+    assert fake.sub_writes == fake.claims == []
+
+
+def test_extension_holds_out_a_tenth_and_control_cannot_take_it(monkeypatch):
+    arms = [cfo.extend_arm_for(f'uid-{i}') for i in range(4000)]
+    assert 0.08 < arms.count(cfo.EXTEND_CONTROL) / len(arms) < 0.12
+    fake = _FakeStripe(monkeypatch, _trial_of(7))
+    with pytest.raises(ValueError, match='control'):
+        cfo.accept(_extend_uid(cfo.EXTEND_CONTROL), 'sub_1', 'other', EXTEND_ON, dict)
+    assert fake.sub_writes == []
+
+
+def test_extension_answer_uses_arm_names_older_apps_ignore(monkeypatch):
+    _FakeStripe(monkeypatch, _trial_of(7))
+    monkeypatch.setattr(router.users_db, 'get_user_subscription', lambda uid: _User())
+    monkeypatch.setattr(router.omi_flags, 'resolve', EXTEND_ON)
+    for arm in (cfo.EXTEND_OFFER, cfo.EXTEND_CONTROL):
+        answer = router.get_cancel_flow_offer_endpoint(reason='other', uid=_extend_uid(arm))
+        assert (answer.experiment, answer.arm) == (cfo.EXTEND_FLAG_KEY, arm) and arm not in cfo.ARMS
+        assert (answer.offer == 'trial_to_30') == (arm == cfo.EXTEND_OFFER)
+        assert (answer.renewal_amount is not None) == (arm == cfo.EXTEND_OFFER)
+    taken = router.accept_cancel_flow_offer_endpoint(
+        router.CancelFlowOfferRequest(reason='other'), uid=_extend_uid(cfo.EXTEND_OFFER)
+    )
+    assert (taken.experiment, taken.arm) == (cfo.EXTEND_FLAG_KEY, cfo.EXTEND_OFFER)
+
+
 def _control_uid():
     return next(f'uid-{i}' for i in range(100) if cfo.arm_for(f'uid-{i}') == cfo.CONTROL)
 

@@ -17399,6 +17399,64 @@ class AppLocalizationsSl extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Obdrži moj načrt';
 
   @override
+  String get cancelTrialTitle30 => 'Vzemite 30 dni brezplačno';
+
+  @override
+  String get cancelTrialTitle45 => 'Vzemite še 15 dni brezplačno';
+
+  @override
+  String get cancelTrialSub30 => 'Teden hitro mine. Ves mesec častimo mi.';
+
+  @override
+  String get cancelTrialSub45 => 'Še niste prepričani? Vzemite si čas, častimo mi.';
+
+  @override
+  String get cancelTrialBadge => 'Enkratna ponudba';
+
+  @override
+  String get cancelTrialWas7 => '7 dni';
+
+  @override
+  String get cancelTrialWas30 => '30 dni';
+
+  @override
+  String get cancelTrialFree30 => '30 dni\nbrezplačno';
+
+  @override
+  String get cancelTrialFree45 => '45 dni\nbrezplačno';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Danes \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Vse v Pro ostane odklenjeno.';
+
+  @override
+  String get cancelTrialReminder => 'Brez presenečenj';
+
+  @override
+  String get cancelTrialReminderBody => 'Opomnili vas bomo 3 dni pred koncem.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Brezplačno do $date, nato $price na leto. Do takrat lahko kadar koli prekličete.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Brezplačno do $date, nato $price na mesec. Do takrat lahko kadar koli prekličete.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Prevzemi 30 brezplačnih dni';
+
+  @override
+  String get cancelTrialAccept45 => 'Prevzemi še 15 brezplačnih dni';
+
+  @override
   String get deviceCalendarTitle => 'Koledar naprave';
 
   @override

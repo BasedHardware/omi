@@ -165,6 +165,34 @@ void main() {
       await captureRenderFrame(tester, 'cancel-flow-offer-more-days-$tone');
     });
 
+    for (final (offer, group, amount) in [
+      ('trial_to_30', 'yearly_trial', 26991),
+      ('trial_to_45', 'monthly_trial', 2999),
+    ]) {
+      testWidgets('longer trial, $offer, $tone', (tester) async {
+        final end = _s(_trialEnd.add(const Duration(days: 23)));
+        await lastStep(
+            tester,
+            _trial(),
+            wire.GeneratedCancelFlowOfferResponse(
+              experiment: 'cancel-trial-extension',
+              arm: 'extend_offer',
+              offer: offer,
+              group: group,
+              trialEnd: end,
+              renewalAmount: amount,
+              chargeDate: end,
+              currency: 'usd',
+            ),
+            brightness: brightness);
+        await tester
+            .tap(find.text(AppLocalizations.of(tester.element(find.byType(OmiButton).last)).cancelSubscription));
+        await settleRenderFrames(tester, frames: 10);
+        expect(find.byKey(const ValueKey('cancel_trial_offer_price')), findsOneWidget);
+        await captureRenderFrame(tester, 'cancel-$offer-$tone');
+      });
+    }
+
     testWidgets('trial, another reason, the accept fails, $tone', (tester) async {
       await lastStep(tester, _trial(), moreDays,
           brightness: brightness, reason: (l) => l.cancelReasonNotUsing, acceptOk: false);

@@ -17519,6 +17519,64 @@ class AppLocalizationsTa extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'என் திட்டத்தைத் தொடரவும்';
 
   @override
+  String get cancelTrialTitle30 => '30 நாட்கள், இலவசம்';
+
+  @override
+  String get cancelTrialTitle45 => 'மேலும் 15 நாட்கள், இலவசம்';
+
+  @override
+  String get cancelTrialSub30 => 'ஒரு வாரம் விரைவாகக் கடந்துவிடும். முழு மாதமும் எங்கள் சார்பில்.';
+
+  @override
+  String get cancelTrialSub45 => 'இன்னும் முடிவு செய்யவில்லையா? நிதானமாக முடிவு செய்யுங்கள், இது எங்கள் சார்பில்.';
+
+  @override
+  String get cancelTrialBadge => 'ஒருமுறை சலுகை';
+
+  @override
+  String get cancelTrialWas7 => '7 நாட்கள்';
+
+  @override
+  String get cancelTrialWas30 => '30 நாட்கள்';
+
+  @override
+  String get cancelTrialFree30 => '30 நாட்கள்\nஇலவசம்';
+
+  @override
+  String get cancelTrialFree45 => '45 நாட்கள்\nஇலவசம்';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'இன்று \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Pro-இல் உள்ள அனைத்தும் திறந்தே இருக்கும்.';
+
+  @override
+  String get cancelTrialReminder => 'எதிர்பாராத கட்டணம் இல்லை';
+
+  @override
+  String get cancelTrialReminderBody => 'முடிவதற்கு 3 நாட்களுக்கு முன் நினைவூட்டுவோம்.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$date வரை இலவசம், பிறகு ஆண்டுக்கு $price. அதற்கு முன் எப்போது வேண்டுமானாலும் ரத்து செய்யலாம்.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$date வரை இலவசம், பிறகு மாதத்திற்கு $price. அதற்கு முன் எப்போது வேண்டுமானாலும் ரத்து செய்யலாம்.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30 இலவச நாட்களைப் பெறுங்கள்';
+
+  @override
+  String get cancelTrialAccept45 => 'மேலும் 15 இலவச நாட்களைப் பெறுங்கள்';
+
+  @override
   String get deviceCalendarTitle => 'சாதன நாட்காட்டி';
 
   @override

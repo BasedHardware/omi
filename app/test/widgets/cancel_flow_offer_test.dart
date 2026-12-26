@@ -314,4 +314,94 @@ void main() {
     expect(await result, isTrue);
     expect(usage.cancels, 1);
   });
+
+  wire.GeneratedCancelFlowOfferResponse longer(String offer, String group, int amount, int end) =>
+      wire.GeneratedCancelFlowOfferResponse(
+        experiment: 'cancel-trial-extension',
+        arm: 'extend_offer',
+        offer: offer,
+        group: group,
+        trialEnd: end,
+        renewalAmount: amount,
+        chargeDate: end,
+        currency: 'usd',
+      );
+  final price = find.byKey(const ValueKey('cancel_trial_offer_price'));
+  final take = find.byKey(const ValueKey('cancel_trial_offer_accept'));
+  final leave = find.byKey(const ValueKey('cancel_trial_offer_cancel'));
+
+  for (final (offer, group, amount) in [
+    ('trial_to_30', 'yearly_trial', 26991),
+    ('trial_to_45', 'monthly_trial', 2999),
+  ]) {
+    testWidgets('longer trial, $offer: its own step after Cancel Subscription, with the full price and date',
+        (tester) async {
+      final sub = _trial();
+      final end = sub.trialEnd! + 23 * 86400;
+      final (l10n, usage, result, asked) = await toLastStep(tester, sub, longer(offer, group, amount, end));
+      // The last step is today's until Cancel Subscription is tapped.
+      expect(_terms, findsNothing);
+      expect(_button(l10n.keepMyTrial), findsOneWidget);
+      expect(exposures, [('cancel-trial-extension', 'offer')]);
+
+      await tester.tap(_button(l10n.cancelSubscription));
+      await tester.pumpAndSettle();
+      expect(usage.cancels, 0);
+      final terms = offer == 'trial_to_30'
+          ? l10n.cancelTrialTermsYear(date(tester, end), r'$269.91')
+          : l10n.cancelTrialTermsMonth(date(tester, end), r'$29.99');
+      expect(find.descendant(of: price, matching: find.text(terms)), findsOneWidget);
+      expect(tester.getBottomLeft(price).dy, lessThan(tester.getTopLeft(take).dy));
+      expect(leave, findsOneWidget);
+
+      await tester.tap(take);
+      await tester.pumpAndSettle();
+      expect(asked.last, 'accept:too_expensive');
+      expect(await result, isFalse);
+      expect((usage.cancels, usage.refreshes), (0, 1));
+      expect(find.text(l10n.cancelOfferMoreDaysApplied(date(tester, end))), findsOneWidget);
+      expect(
+          (await events(tester, 'Subscription Cancel Offer Accepted')).single, {'offer': offer, 'outcome': 'applied'});
+    });
+  }
+
+  testWidgets('longer trial: back returns to the last step, and cancelling from the offer cancels', (tester) async {
+    final sub = _trial();
+    final answer = longer('trial_to_30', 'yearly_trial', 26991, sub.trialEnd! + 23 * 86400);
+    final (l10n, usage, result, asked) = await toLastStep(tester, sub, answer, acceptOk: false);
+    await tester.tap(_button(l10n.cancelSubscription));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(OmiBackButton).last);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.justAMoment), findsOneWidget);
+    await tester.tap(_button(l10n.cancelSubscription));
+    await tester.pumpAndSettle();
+
+    await tester.tap(take);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('cancel_trial_offer_error')), findsOneWidget);
+    await tester.tap(leave);
+    await tester.pumpAndSettle();
+    expect(await result, isTrue);
+    expect((usage.cancels, asked.where((a) => a!.startsWith('accept')).length), (1, 1));
+  });
+
+  testWidgets('longer trial: control cancels at once', (tester) async {
+    final (l10n, usage, result, _) = await toLastStep(tester, _trial(),
+        const wire.GeneratedCancelFlowOfferResponse(experiment: 'cancel-trial-extension', arm: 'extend_control'));
+    expect(exposures, [('cancel-trial-extension', 'control')]);
+    await tester.tap(_button(l10n.cancelSubscription));
+    await tester.pumpAndSettle();
+    expect(await result, isTrue);
+    expect(usage.cancels, 1);
+  });
+
+  testWidgets('longer trial: missing terms record nothing', (tester) async {
+    await toLastStep(
+        tester,
+        _trial(),
+        const wire.GeneratedCancelFlowOfferResponse(
+            experiment: 'cancel-trial-extension', arm: 'extend_offer', offer: 'trial_to_30', group: 'yearly_trial'));
+    expect(exposures, isEmpty);
+  });
 }

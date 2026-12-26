@@ -17437,6 +17437,64 @@ class AppLocalizationsHu extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Megtartom az előfizetésem';
 
   @override
+  String get cancelTrialTitle30 => '30 nap ingyen';
+
+  @override
+  String get cancelTrialTitle45 => 'További 15 nap ingyen';
+
+  @override
+  String get cancelTrialSub30 => 'Egy hét gyorsan elszalad. Az egész hónap a mi ajándékunk.';
+
+  @override
+  String get cancelTrialSub45 => 'Még nem biztos benne? Ne siessen, a mi ajándékunk.';
+
+  @override
+  String get cancelTrialBadge => 'Egyszeri ajánlat';
+
+  @override
+  String get cancelTrialWas7 => '7 nap';
+
+  @override
+  String get cancelTrialWas30 => '30 nap';
+
+  @override
+  String get cancelTrialFree30 => '30 nap\ningyen';
+
+  @override
+  String get cancelTrialFree45 => '45 nap\ningyen';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Ma \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'A Pro minden funkciója elérhető marad.';
+
+  @override
+  String get cancelTrialReminder => 'Nincs meglepetés';
+
+  @override
+  String get cancelTrialReminderBody => '3 nappal a vége előtt emlékeztetjük.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Ingyenes eddig: $date, utána $price évente. Előtte bármikor lemondható.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Ingyenes eddig: $date, utána $price havonta. Előtte bármikor lemondható.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30 ingyenes nap igénylése';
+
+  @override
+  String get cancelTrialAccept45 => 'További 15 ingyenes nap igénylése';
+
+  @override
   String get deviceCalendarTitle => 'Eszköznaptár';
 
   @override
