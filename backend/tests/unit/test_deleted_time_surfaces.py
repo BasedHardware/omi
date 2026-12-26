@@ -15,6 +15,7 @@ from config.deleted_time import DeletedSpan
 from database import conversation_disclosure, deleted_time as stored
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import T0, derived, put_recording, reconcile_at, speech
+from services.users import data_export
 from utils.batch_pipeline import live
 from utils.conversations.v3 import pending_audio, service
 
@@ -90,6 +91,52 @@ async def test_off_builds_exactly_what_no_deleted_time_builds(account, monkeypat
 def _stable(rows):
     # The lease of each pass has its own token and end.
     return {key: {k: v for k, v in row.items() if k not in ('token', 'until')} for key, row in rows.items()}
+
+
+@pytest.mark.parametrize('off', [None, '', 'off'])
+@pytest.mark.parametrize('lines', [8, 0])
+@pytest.mark.parametrize(
+    'field,value',
+    [
+        (rule.ACCOUNT_DELETED, [{'start': T0, 'end': T0 + timedelta(minutes=6)}]),
+        (rule.ACCOUNT_DELETED, True),
+        ('deleted_spans', True),
+        ('deleted_spans', 5),
+    ],
+)
+async def test_off_a_leftover_mark_or_damaged_cuts_change_nothing(account, monkeypatch, off, lines, field, value):
+    """The outcomes are those of the code before the deleted time existed."""
+    row = account.strict.rows[path('r')]
+    row[field] = value
+    if not lines:
+        row['transcript_segments'] = []
+    account.deletes()
+    row['v3_pending'] = True
+    monkeypatch.delenv('DELETED_TIME_ENABLED', raising=False)
+    if off is not None:
+        monkeypatch.setenv('DELETED_TIME_ENABLED', off)
+    if lines and field == 'deleted_spans':
+        with pytest.raises(TypeError):
+            await reconcile_at(account.strict, monkeypatch, T0 + timedelta(hours=1))
+        return
+    assert await reconcile_at(account.strict, monkeypatch, T0 + timedelta(hours=1)) == 'committed'
+    assert len(words(derived(account.strict))) == lines
+    assert not account.strict.rows[path('r')]['v3_pending'] and account.strict.rows[path('r')][field] == value
+
+
+async def test_on_a_stored_mark_is_not_the_accounts_time(account, monkeypatch):
+    account.strict.rows[path('r')][rule.ACCOUNT_DELETED] = [{'start': T0, 'end': T0 + timedelta(minutes=6)}]
+    assert await build(account, monkeypatch, 'on') == 'committed'
+    assert len(words(derived(account.strict))) == 8
+
+
+@pytest.mark.parametrize('mode,place', [('on', 'left_out'), ('off', 'undeclared'), ('', 'undeclared')])
+def test_an_export_names_the_deleted_time_only_once_it_is_in_use(monkeypatch, mode, place):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
+    manifest = data_export._export_manifest({'deletion_times', 'deleted_conversations'})
+    assert 'deletion_times' in manifest[place]
+    assert [name for name in ('left_out', 'undeclared') if 'deletion_times' in manifest[name]] == [place]
+    assert 'deleted_conversations' in manifest['left_out']
 
 
 async def test_a_time_set_while_the_builder_works_stops_that_commit(account, monkeypatch):

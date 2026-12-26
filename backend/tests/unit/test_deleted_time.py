@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
+import runpy
+import subprocess
+import sys
 import time
 from typing import Any
 from unittest.mock import Mock
@@ -13,7 +17,7 @@ import pytest
 
 from config import deleted_time as rule
 from config.deleted_time import DeletedSpan, DeletedTimeUnreadable, Mode, Verdict
-from database import deleted_time as stored
+from database import deleted_time as stored, deleted_time_changes
 from scripts.support import ops
 from tests.unit.fixtures.generic_firestore_fake import FakeFirestore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -55,12 +59,23 @@ def test_the_door_never_says_more_than_the_measured_length_would(case):
     assert order.index(at_door) <= order.index(Verdict(case['verdict']))
 
 
-@pytest.mark.parametrize('raw,expected', [(None, 'off'), ('', 'off'), ('count', 'off'), (' ON ', 'on'), ('yes', 'off')])
+@pytest.mark.parametrize('raw,expected', [(None, 'off'), ('', 'off'), ('off', 'off'), ('on', 'on')])
 def test_only_the_exact_words_turn_it_on(monkeypatch, raw, expected):
     monkeypatch.delenv('DELETED_TIME_ENABLED', raising=False)
     if raw is not None:
         monkeypatch.setenv('DELETED_TIME_ENABLED', raw)
+    monkeypatch.setenv('DELETED_TIME_MODE', 'on')  # the name of an earlier draft
     assert rule.mode() == expected
+
+
+@pytest.mark.parametrize('word', ['count', 'ON', ' on ', 'OFF', 'onn', 'true', '1', 'yes'])
+def test_any_other_word_stops_the_process(monkeypatch, word):
+    """Go refuses the same words (deleted_time_test.go)."""
+    monkeypatch.setenv('DELETED_TIME_ENABLED', word)
+    with pytest.raises(ValueError):
+        rule.mode()
+    with pytest.raises(ValueError):
+        runpy.run_path(rule.__file__)
 
 
 def row(**change: Any) -> dict:
@@ -158,11 +173,31 @@ async def test_a_deleted_period_leaves_older_and_newer_sound_alone(account):
     assert [answer and answer.status_code for answer in answers] == [None, 409, None]
 
 
-async def test_off_reads_nothing(account, monkeypatch):
+@pytest.mark.parametrize('off', ['off', '', None])
+async def test_off_reads_nothing_and_says_nothing(account, monkeypatch, caplog, off):
     _, read, now = account
-    monkeypatch.setenv('DELETED_TIME_ENABLED', 'off')
-    assert await door.answer(UID, [name(now - 40 * DAY)]) is None
+    monkeypatch.delenv('DELETED_TIME_ENABLED') if off is None else monkeypatch.setenv('DELETED_TIME_ENABLED', off)
+    monkeypatch.setenv('DELETED_TIME_MODE', 'on')
+    counts = Mock()
+    monkeypatch.setattr(door, 'observe', counts)
+    with caplog.at_level('DEBUG'):
+        assert await door.answer(UID, [name(now - 40 * DAY)]) is None
     read.assert_not_called()
+    counts.assert_not_called()
+    assert not [record for record in caplog.records if record.name == door.__name__]
+
+
+def test_the_counter_is_on_the_metrics_page_only_once_it_counts():
+    """A new process: here another test may have counted already."""
+    code = (
+        'from prometheus_client import generate_latest as page; from utils.observability import deleted_time as d; '
+        "print(b'deleted_time' in page()); d.observe(d.Site.UPLOAD, None); d.observe(d.Site.UPLOAD, None); "
+        "print(b'verdict=\"unreadable\"} 2.0' in page())"
+    )
+    for switch, first in (('', 'False'), ('off', 'False'), ('on', 'True')):
+        env = {**os.environ, 'DELETED_TIME_ENABLED': switch}
+        done = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True, check=True)
+        assert done.stdout.split() == [first, 'True']
 
 
 async def test_an_unread_time_asks_the_phone_to_come_back(account, caplog):
@@ -262,16 +297,19 @@ def test_lift_needs_the_state_somebody_looked_at(operator):
     assert operator.spans == [] and stored.read_spans(UID, firestore_client=operator.store) == ()
 
 
-def test_nothing_is_written_while_the_switch_is_off(operator, monkeypatch):
+@pytest.mark.parametrize('off', ['off', '', None])
+def test_there_is_no_command_while_the_switch_is_off(operator, monkeypatch, off):
     operator.run('set', *EVERYTHING, '--apply')
-    before = json.dumps(operator.store.rows[PLACE], default=str)
-    for off in ('off', 'count', None):
-        monkeypatch.delenv('DELETED_TIME_ENABLED') if off is None else monkeypatch.setenv('DELETED_TIME_ENABLED', off)
-        for change in (('set', *PERIOD), ('lift', *LOOKED, '1')):
-            with pytest.raises(command.DeletedTimeCommandError, match='nothing is written'):
-                operator.run(*change, '--apply')
-            assert operator.run(*change)['dry_run'] is True
-    assert json.dumps(operator.store.rows[PLACE], default=str) == before
+    before, audits = json.dumps(operator.store.rows[PLACE], default=str), len(operator.audit.docs)
+    monkeypatch.delenv('DELETED_TIME_ENABLED') if off is None else monkeypatch.setenv('DELETED_TIME_ENABLED', off)
+    monkeypatch.setattr(command, '_firestore_client', Mock(side_effect=AssertionError('read')))
+    for asked in (('show',), ('set', *PERIOD), ('set', *PERIOD, '--apply'), ('lift', *LOOKED, '1', '--apply')):
+        with pytest.raises(SystemExit):
+            operator.run(*asked)
+    # Not from other code either.
+    with pytest.raises(deleted_time_changes.DeletedTimeRefused, match='nothing is written'):
+        deleted_time_changes.lift_span(UID, 0, revision=1, apply=True, client=operator.store)
+    assert json.dumps(operator.store.rows[PLACE], default=str) == before and len(operator.audit.docs) == audits
 
 
 def test_an_unknown_account_and_one_being_deleted_are_refused(operator):

@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Collection, Iterator, Mapping, Optional
 
+from config import deleted_time
 from database.open_loops import reveal as reveal_open_loop
 from database.review_store import decode_doc
 from utils import encryption
@@ -505,6 +506,13 @@ NOT_UNDER_USERS = frozenset(
         'users',
     }
 )
+
+
+def declared_collections() -> Mapping[str, Export | str]:
+    """What an export may call known. The deleted time is not in use before its switch is on."""
+    if deleted_time.mode() is deleted_time.Mode.ON:
+        return USER_COLLECTIONS
+    return {path: entry for path, entry in USER_COLLECTIONS.items() if path != deleted_time.COLLECTION}
 
 
 def section(name: str) -> dict[str, str]:

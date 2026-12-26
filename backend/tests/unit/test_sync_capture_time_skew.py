@@ -268,9 +268,7 @@ def test_v2_route_accepts_capture_time_ahead_of_server_within_tolerance(client):
     assert response.json()['status'] == 'completed'
 
 
-@pytest.mark.parametrize(
-    'mode,age,status', [('on', 7200, 409), ('on', 600, 202), ('count', 7200, 202), ('off', 7200, 202)]
-)
+@pytest.mark.parametrize('mode,age,status', [('on', 7200, 409), ('on', 600, 202), ('off', 7200, 202)])
 def test_v2_route_keeps_sound_from_a_deleted_time_on_the_phone(client, monkeypatch, mode, age, status):
     """The owner deleted everything an hour ago. Nothing of the older upload is staged."""
     ended = time.time() - 3600

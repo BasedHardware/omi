@@ -132,8 +132,11 @@ func TestDeletedTimeMode(t *testing.T) {
 			t.Errorf("%q: %s, %v", raw, got, err)
 		}
 	}
-	if got, err := ParseDeletedTimeMode("true"); got != DeletedTimeOff || err == nil {
-		t.Errorf("unknown setting: %s, %v", got, err)
+	// Python refuses the same words (test_deleted_time.py).
+	for _, raw := range []string{"count", "ON", " on ", "OFF", "onn", "true", "1", "yes"} {
+		if got, err := ParseDeletedTimeMode(raw); got != DeletedTimeOff || !errors.Is(err, ErrDeletedTimeMode) {
+			t.Errorf("%q: %s, %v", raw, got, err)
+		}
 	}
 	if (&DeletionReader{}).holdsTime([]DeletionBinding{{Send: true}}) {
 		t.Error("an unset reader reads the time")

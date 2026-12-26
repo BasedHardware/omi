@@ -27,8 +27,9 @@ type mergeChains struct {
 	// deletedAt is the end of the time the owner deleted, if any. reads counts how often it was asked for.
 	deletedAt time.Time
 	reads     atomic.Int64
-	// wide counts reads that asked for the fields of the deleted time.
-	wide atomic.Int64
+	// other counts reads whose fields are not mask, in this order.
+	mask  []string
+	other atomic.Int64
 }
 
 func (s *mergeChains) deletionTime(name string) *firestorepb.Document {
@@ -41,8 +42,8 @@ func (s *mergeChains) deletionTime(name string) *firestorepb.Document {
 }
 
 func (s *mergeChains) BatchGetDocuments(req *firestorepb.BatchGetDocumentsRequest, stream firestorepb.Firestore_BatchGetDocumentsServer) error {
-	if slices.Contains(req.GetMask().GetFieldPaths(), "spans") {
-		s.wide.Add(1)
+	if s.mask != nil && !slices.Equal(req.GetMask().GetFieldPaths(), s.mask) {
+		s.other.Add(1)
 	}
 	for _, name := range req.GetDocuments() {
 		id, kind := path.Base(name), path.Base(path.Dir(name))
@@ -98,13 +99,15 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 	chains := &mergeChains{cards: map[string]string{"card": "", "from": "card"}, deletedAt: deletedAt}
 	reader := openDeletionReader(t, chains)
 	owner := &alive{tenant: "owner"}
+	chains.mask = []string{"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims"}
 	chunk := func(age time.Duration) []docstore.DeletionBinding {
 		start := float64(deletedAt.Add(-age).Unix())
 		return []docstore.DeletionBinding{{IDs: []string{"from"}, Start: start, End: start + 30, Send: true}}
 	}
-	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || reader.TimeSet(t.Context(), owner) || chains.reads.Load() != 0 || chains.wide.Load() != 0 {
-		t.Fatalf("off: %v %v, %d reads, %d wider", gone, err, chains.reads.Load(), chains.wide.Load())
+	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || reader.TimeSet(t.Context(), owner) || chains.reads.Load() != 0 || chains.other.Load() != 0 {
+		t.Fatalf("off: %v %v, %d reads, %d with other fields", gone, err, chains.reads.Load(), chains.other.Load())
 	}
+	chains.mask = append(chains.mask, "version", "spans")
 	reader.Time, reader.Clock = docstore.DeletedTimeOn, clock.System{}
 	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || !errors.Is(err, docstore.ErrSpanOverlap) {
 		t.Fatalf("old chunk: %v %v", gone, err)
@@ -123,6 +126,9 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 	chains.deletedAt = time.Time{}
 	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || reader.TimeSet(t.Context(), owner) {
 		t.Fatalf("taken back: %v %v", gone, err)
+	}
+	if chains.other.Load() != 0 {
+		t.Fatalf("on: %d reads with other fields", chains.other.Load())
 	}
 	chains.fail = "current"
 	if !reader.TimeSet(t.Context(), owner) {

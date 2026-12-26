@@ -558,7 +558,7 @@ def stretches(
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
             if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment, row):
                 covering.append((start, end, text))
-            if any(start < utc(span['end']) and end > utc(span['start']) for span in cut_spans(row)):
+            if any(start < utc(span['end']) and end > utc(span['start']) for span in cut_spans(row) or []):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}

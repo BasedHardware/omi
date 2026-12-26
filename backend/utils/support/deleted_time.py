@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import re
 from typing import Any, Callable
 
+from config.deleted_time import Mode, mode
 from database import deleted_time_changes
 from database.account_deletion_marker import account_deletion_firestore_client
 from database.support_actions import ActionContext, ActionRecord, digest
@@ -88,6 +89,9 @@ def lift(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> 
 
 
 def register(groups: Any) -> None:
+    """Only while the switch is on: else the tool does not know this command."""
+    if mode() is not Mode.ON:
+        return
     group = groups.add_parser('deleted-time', help='the time an owner deleted, so older sound does not come back')
     actions = group.add_subparsers(dest='action', required=True)
 

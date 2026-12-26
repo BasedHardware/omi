@@ -2404,12 +2404,16 @@ def test_sound_from_the_time_its_owner_deleted_waits(world, monkeypatch, mode, b
     assert dispatch(client) == expected
 
 
-def test_off_leaves_the_shared_read_alone(world, monkeypatch):
+@pytest.mark.parametrize('off', ['off', '', None])
+def test_off_leaves_the_shared_read_alone(world, monkeypatch, off):
     client = world[0].client
     owner_deleted_before(client, 15)
     read = Mock(wraps=client.get_all)
     monkeypatch.setattr(client, 'get_all', read)
-    monkeypatch.setenv('DELETED_TIME_ENABLED', 'off')
+    monkeypatch.delenv('DELETED_TIME_ENABLED', raising=False)
+    if off is not None:
+        monkeypatch.setenv('DELETED_TIME_ENABLED', off)
+    monkeypatch.setenv('DELETED_TIME_MODE', 'on')
     assert dispatch(client) is None
     assert read.call_args.kwargs['field_paths'] == batch_provider_dispatch.FIELDS
     assert not [ref for call in read.call_args_list for ref in call.args[0] if 'deletion_times' in ref.path]

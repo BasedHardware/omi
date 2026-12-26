@@ -107,7 +107,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.meeting_treatment import deduplicated_transcribed_speech_seconds
 from utils.executors import run_blocking, db_executor, llm_executor, postprocess_executor, storage_executor
 from config import deleted_time
-from config.deleted_time import ACCOUNT_DELETED
+from config.deleted_time import ACCOUNT_DELETED, AccountIntervals
 from database.deleted_time import deleted_intervals
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.observability.fallback import record_fallback
@@ -325,7 +325,7 @@ def _mark_account_deleted(recordings, account_deleted):
         start, end = outline.utc(row.get('started_at')), outline.utc(row.get('finished_at'))
         reached = [s for s in intervals if (start is None or start < s['end']) and (end is None or end > s['start'])]
         if reached:
-            row[ACCOUNT_DELETED] = reached
+            row[ACCOUNT_DELETED] = AccountIntervals(reached)
 
 
 def historical_stretches(eligible, now, *, since, until, internal_end=False):

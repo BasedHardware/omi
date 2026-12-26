@@ -99,7 +99,8 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
                 spans = recording.get('deleted_spans', [])
                 if not isinstance(spans, list):
                     raise HTTPException(404)
-                spans = [*spans, *account_deleted]
+                if account_deleted:
+                    spans = [*spans, *account_deleted]
                 for span in spans:
                     if not isinstance(span, dict):
                         raise HTTPException(404)

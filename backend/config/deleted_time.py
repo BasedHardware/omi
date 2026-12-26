@@ -1,6 +1,8 @@
 """The time an account's owner deleted, and what it means for one piece of sound. Pure rules, no I/O.
 
-``DELETED_TIME_ENABLED`` is ``off`` (default) or ``on``. Off reads and writes nothing.
+``DELETED_TIME_ENABLED`` is ``off`` (default) or ``on``, in exactly these words, as in Go. Any other word stops the
+process as it starts: read as off, a misspelled ``on`` would let held sound through. While it is off nothing here is
+asked: no document and no field of the deleted time is read, also not one that was left behind.
 
 A recorder's date proves little. After a power loss the necklace goes on from the last time it saved, so new
 speech can carry a past date that looks right. That is why the only answer to old sound is ``HOLD``: it is
@@ -37,6 +39,9 @@ class Mode(str, Enum):
     ON = 'on'
 
 
+_MODES = {'': Mode.OFF, 'off': Mode.OFF, 'on': Mode.ON}
+
+
 class Verdict(str, Enum):
     KEEP = 'keep'
     HOLD = 'hold'
@@ -55,16 +60,24 @@ class DeletedSpan:
     set_at: float
 
 
-def cut_spans(recording: Mapping[str, Any]) -> list[Any]:
-    """The stored deleted intervals of a recording and those of its account."""
-    return [*(recording.get('deleted_spans') or []), *(recording.get(ACCOUNT_DELETED) or [])]
+class AccountIntervals(list[Any]):
+    """The account's intervals, as this pass put them on a recording. A stored field is never of this type."""
+
+
+def cut_spans(recording: Mapping[str, Any]) -> Any:
+    """The stored ``deleted_spans`` as they are. With the switch on, those of the account are added to them."""
+    stored = recording.get('deleted_spans')
+    if mode() is Mode.OFF:
+        return stored
+    account = recording.get(ACCOUNT_DELETED)
+    return [*(stored or []), *account] if isinstance(account, AccountIntervals) else stored
 
 
 def mode() -> Mode:
-    try:
-        return Mode(os.getenv('DELETED_TIME_ENABLED', 'off').strip().lower() or 'off')
-    except ValueError:
-        return Mode.OFF
+    raw = os.getenv('DELETED_TIME_ENABLED', '')
+    if raw not in _MODES:
+        raise ValueError('DELETED_TIME_ENABLED must be off or on')
+    return _MODES[raw]
 
 
 def parse_spans(document: dict[str, Any] | None, *, now: float | None = None) -> tuple[DeletedSpan, ...]:
@@ -143,3 +156,6 @@ def _covered(spans: Iterable[DeletedSpan], start: float, end: float) -> float:
             covered += high - low
             cursor = high
     return covered
+
+
+mode()  # refuse a misspelled switch before anything is served
