@@ -54,17 +54,8 @@ final class TranscriptionRetryService {
   /// Called once at launch, after database initialization; an account that signs
   /// in later is recovered by its first retry pass.
   func recoverPendingTranscriptions() async {
-    let owner = RecordingOwnerScope.binding
-    guard let session = RecordingOwnerScope.session, session.ownerID == owner, RecordingOwnerScope.isAuthorized,
-      RecordingOwnerScope.isCurrent
-    else {
-      log("TranscriptionRetryService: Recovery deferred until an account is signed in")
-      return
-    }
-    await RecordingOwnerScope.$authorization.withValue(session) {
-      await RecordingOwnerScope.$ownerID.withValue(owner) {
-        if await recoverSessionsOfEarlierLaunches() { recoveredOwners.insert(owner) }
-      }
+    await RecordingOwnerScope.withSignedInOwner {
+      if await recoverSessionsOfEarlierLaunches() { recoveredOwners.insert(RecordingOwnerScope.binding) }
     }
   }
 
@@ -265,28 +256,19 @@ final class TranscriptionRetryService {
   /// One retry pass over the open account's unfinished recordings. The first one
   /// for an account that signed in after launch also covers earlier launches.
   func recoverOpenAccount() async throws {
-    let owner = RecordingOwnerScope.binding
-    guard let session = RecordingOwnerScope.session, session.ownerID == owner else { return }
-    try await RecordingOwnerScope.$authorization.withValue(session) {
-      try await RecordingOwnerScope.$ownerID.withValue(owner) {
-        try await recoverAbandonedRecordingSessions()
-        if recoveredOwners.contains(owner) {
-          await ConversationFinalizationService.shared.recoverPendingFinalizations()
-        } else {
-          await recoverPendingTranscriptions()
-        }
+    try await RecordingOwnerScope.withSignedInOwner {
+      try await recoverAbandonedRecordingSessions()
+      if recoveredOwners.contains(RecordingOwnerScope.binding) {
+        await ConversationFinalizationService.shared.recoverPendingFinalizations()
+      } else {
+        await recoverPendingTranscriptions()
       }
     }
   }
 
-  /// Process the retry queue (called periodically by timer)
+  /// Process the retry queue (called periodically by timer).
   func processRetryQueue() async {
-    guard let session = RecordingOwnerScope.session else { return }
-    await RecordingOwnerScope.$authorization.withValue(session) {
-      await RecordingOwnerScope.$ownerID.withValue(RecordingOwnerScope.binding) {
-        await processSignedInQueue()
-      }
-    }
+    await RecordingOwnerScope.withSignedInOwner { await processSignedInQueue() }
   }
 
   private func processSignedInQueue() async {
@@ -309,12 +291,11 @@ final class TranscriptionRetryService {
     }
 
     do {
-      try RecordingOwnerScope.requireAuthorization()
-      guard RecordingOwnerScope.authorization?.ownerID == RecordingOwnerScope.binding else { return }
       _ = try await TranscriptionStorage.shared.getStats()
       if consecutiveDBFailures > 0 { log("TranscriptionRetryService: DB healthy again") }
       consecutiveDBFailures = 0
       try await recoverOpenAccount()
+      try RecordingOwnerScope.requireAuthorization()
       let left = try await TranscriptionStorage.shared.getStats()
       waitingUploads = left.pendingCount + left.failedCount
 

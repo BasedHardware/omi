@@ -44,6 +44,19 @@ enum RecordingOwnerScope {
     guard isAuthorized else { throw CancellationError() }
   }
 
+  /// Recovery and finalization need both the original session and its open database.
+  /// Local stop writes use ownerID alone so they can drain while sign-out revokes requests.
+  nonisolated(nonsending) static func withSignedInOwner(
+    _ operation: () async throws -> Void
+  ) async rethrows {
+    guard let session, session.ownerID == binding, isCurrent, isAuthorized else { return }
+    try await $authorization.withValue(session) {
+      try await $ownerID.withValue(session.ownerID) {
+        try await operation()
+      }
+    }
+  }
+
   /// Run a long operation, such as an import, for the session it starts in: its
   /// requests stop when that session ends.
   nonisolated(nonsending) static func forCurrentSession<Value>(

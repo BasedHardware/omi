@@ -52,30 +52,12 @@ actor ConversationFinalizationService {
     meetingContextSyncForTesting = sync
   }
 
-  /// Finalization reads rows by per-account id and sends them over many awaits,
-  /// so one attempt is bound to one account and one signed-in session for its
-  /// whole length. With nobody signed in, or another account's database open,
-  /// the row waits for its own account.
-  private func withSignedInOwner(_ operation: () async -> Void) async {
-    guard let authorization = RecordingOwnerScope.session, RecordingOwnerScope.isAuthorized,
-      authorization.ownerID == RecordingOwnerScope.binding
-    else {
-      log("ConversationFinalization: Deferred until the open account is signed in")
-      return
-    }
-    await RecordingOwnerScope.$authorization.withValue(authorization) {
-      await RecordingOwnerScope.$ownerID.withValue(authorization.ownerID) {
-        await operation()
-      }
-    }
-  }
-
   func finalizeSession(
     id sessionId: Int64,
     reason: TranscriptionFinalizationReason,
     allowCloudForceProcess: Bool = false
   ) async {
-    await withSignedInOwner {
+    await RecordingOwnerScope.withSignedInOwner {
       await loadAndFinalizeSession(id: sessionId, reason: reason, allowCloudForceProcess: allowCloudForceProcess)
     }
   }
@@ -88,13 +70,15 @@ actor ConversationFinalizationService {
         return
       }
       await finalizeSession(session, reason: reason, allowCloudForceProcess: allowCloudForceProcess)
+    } catch is CancellationError {
+      return
     } catch {
       logError("ConversationFinalization: Failed to load session \(sessionId)", error: error)
     }
   }
 
   func recoverPendingFinalizations() async {
-    await withSignedInOwner { await finalizePendingSessions() }
+    await RecordingOwnerScope.withSignedInOwner { await finalizePendingSessions() }
   }
 
   private func finalizePendingSessions() async {
@@ -152,6 +136,8 @@ actor ConversationFinalizationService {
       if heldBack > 0 {
         log("ConversationFinalization: Hourly upload allowance used; \(heldBack) recordings wait their turn")
       }
+    } catch is CancellationError {
+      return
     } catch {
       logError("ConversationFinalization: Recovery failed", error: error)
     }

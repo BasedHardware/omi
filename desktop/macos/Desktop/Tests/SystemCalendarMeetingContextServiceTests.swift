@@ -185,7 +185,10 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     XCTAssertEqual(teams?.platform, "Teams")
   }
 
+  @MainActor
   func testDeniedPermissionDoesNotPromptAgainOrReadEvents() async {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    await owners.establish(authOwnerID: "calendar-test")
     let provider = SystemCalendarProviderStub(state: .notDetermined, grantsAccess: false)
     let uploader = SystemCalendarUploaderStub()
     let service = SystemCalendarMeetingContextService(provider: provider, uploader: uploader)
@@ -200,9 +203,13 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     XCTAssertEqual(counts.requests, 1)
     XCTAssertEqual(counts.reads, 0)
     XCTAssertTrue(uploaded.isEmpty)
+    await owners.restore()
   }
 
+  @MainActor
   func testAuthorizedSyncUploadsEachEventIdentifierOnlyOnce() async {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    await owners.establish(authOwnerID: "calendar-test")
     let event = snapshot(
       id: "event-1",
       title: "Weekly sync",
@@ -222,6 +229,7 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     let counts = await provider.counts()
     XCTAssertEqual(uploaded.map(\.calendarEventID), ["event-1"])
     XCTAssertEqual(counts.reads, 2)
+    await owners.restore()
   }
 
   func testMeetingBriefReadNeverPromptsOrUploads() async {

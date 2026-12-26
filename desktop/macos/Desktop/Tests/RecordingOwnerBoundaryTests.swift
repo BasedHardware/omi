@@ -407,6 +407,7 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     let row = try await beginRecording(mode: .cloud)
     try await backdate(row: row)
     let gate = Gate()
+    defer { Task { await gate.open() } }
     state.transcriptPersistenceTail = Task { await gate.wait() }
     state.handleBackendSegments([segment("tail", text: "last words")])
     state.stopTranscription()

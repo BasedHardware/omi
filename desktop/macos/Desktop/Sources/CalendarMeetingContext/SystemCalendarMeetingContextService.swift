@@ -256,7 +256,7 @@ actor SystemCalendarMeetingContextService {
   private let uploader: any DesktopMeetingUploading
   private var requestedAccessThisLaunch = false
   /// By account: each one needs its own copy of an event on this Mac's calendar.
-  private var uploadedEventIDs: [String?: Set<String>] = [:]
+  private var uploadedEventIDs: [String: Set<String>] = [:]
   private var activeEventsCache: (at: Date, events: [SystemCalendarEventSnapshot])?
 
   init(
@@ -271,14 +271,15 @@ actor SystemCalendarMeetingContextService {
   /// the meeting-brief setting also has an explicit user-initiated request path.
   /// A denied/restricted decision is terminal until macOS reports a different authorization state.
   func prepareAroundNow(now: Date = Date()) async {
+    guard let account = RecordingOwnerScope.session else { return }
     switch await provider.authorizationState() {
     case .allowed:
-      await sync(interval: Self.queryInterval(overlapping: DateInterval(start: now, end: now)))
+      await sync(interval: Self.queryInterval(overlapping: DateInterval(start: now, end: now)), account: account)
     case .notDetermined:
       guard !requestedAccessThisLaunch else { return }
       requestedAccessThisLaunch = true
       guard await provider.requestAccess() else { return }
-      await sync(interval: Self.queryInterval(overlapping: DateInterval(start: now, end: now)))
+      await sync(interval: Self.queryInterval(overlapping: DateInterval(start: now, end: now)), account: account)
     case .unavailable:
       return
     }
@@ -287,8 +288,8 @@ actor SystemCalendarMeetingContextService {
   /// Finalization never prompts. It only consumes an existing grant, and every error is fail-open
   /// so calendar work cannot prevent the recording from becoming a conversation.
   func syncAuthorizedEvents(overlapping recordingInterval: DateInterval) async {
-    guard await provider.authorizationState() == .allowed else { return }
-    await sync(interval: Self.queryInterval(overlapping: recordingInterval))
+    guard let account = RecordingOwnerScope.session, await provider.authorizationState() == .allowed else { return }
+    await sync(interval: Self.queryInterval(overlapping: recordingInterval), account: account)
   }
 
   /// Local continuity evidence only: never prompts or uploads. Short caching keeps the
@@ -352,23 +353,14 @@ actor SystemCalendarMeetingContextService {
       .sorted { $0.startTime < $1.startTime }
   }
 
-  /// Local trigger observations consume an existing calendar grant only. This
-  /// path never calls requestAccess and never uploads event content.
-
-  private func sync(interval: DateInterval) async {
-    let account = RecordingOwnerScope.session
-    await RecordingOwnerScope.$authorization.withValue(account) {
-      await syncEvents(in: interval, ownerID: account?.ownerID)
-    }
-  }
-
-  private func syncEvents(in interval: DateInterval, ownerID: String?) async {
+  private func sync(interval: DateInterval, account: RuntimeOwnerAuthorizationSnapshot) async {
+    let ownerID = account.ownerID
     let payloads = Self.payloads(from: await provider.events(in: interval), within: interval)
     var stored = 0
     for payload in payloads where uploadedEventIDs[ownerID]?.contains(payload.calendarEventID) != true {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, RuntimeOwnerIdentity.isAuthorizationCurrent(account) else { return }
       do {
-        try await uploader.upload(payload)
+        try await uploader.upload(payload, authorizationSnapshot: account)
         uploadedEventIDs[ownerID, default: []].insert(payload.calendarEventID)
         stored += 1
       } catch {
