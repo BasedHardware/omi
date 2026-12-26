@@ -1652,7 +1652,7 @@ for _list_route in ('action-items', 'conversations', 'memories'):
         LIST_READ_REQUEST_TOTAL.labels(route=_list_route, outcome=_list_outcome)
 
 MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL = Counter(
-    'memory_kept_on_conversation_deletion_total',
+    'omi_memory_kept_on_conversation_deletion_total',
     'Committed detachments preserving a person-written or edited memory across both stores',
 )
 

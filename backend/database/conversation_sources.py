@@ -5,7 +5,6 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from database._client import get_firestore_client
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
 
@@ -96,7 +95,10 @@ def deletions_carried_out(uid: str, ids: set[str], *, client=None) -> set[str]:
     if not keys:
         return deleted
     try:
-        client = get_firestore_client() if client is None else client
+        if client is None:
+            from database._client import get_firestore_client
+
+            client = get_firestore_client()
         user = client.collection('users').document(uid)
         for start in range(0, len(keys), 100):
             markers = client.get_all(

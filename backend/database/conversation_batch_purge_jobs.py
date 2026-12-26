@@ -489,6 +489,20 @@ def finish_run(
                 # A late hold recorded more merge donors after this run claimed the job.
                 transaction.update(ref, {**release, 'due_at': current, 'last_outcome': 'rearmed'})
                 return False
+            if collection == ERASURE_COLLECTION and erased_audio_source_ids is not None:
+                # A released hold must stop protecting this source only when its cascade actually finishes.
+                user = client.collection('users').document(row['uid'])
+                marker = user.collection(TOMBSTONES).document(row['conversation_id'])
+                state = marker.get(transaction=transaction).to_dict() or {}
+                if state.get('legal_hold_deferred') is True and state.get('erasure_armed') is True:
+                    legal_holds.assert_legal_hold_inactive_transaction(transaction, client, uid=row['uid'])
+                    if (
+                        not user.collection('conversations')
+                        .document(row['conversation_id'])
+                        .get(transaction=transaction)
+                        .exists
+                    ):
+                        transaction.update(marker, {'legal_hold_deferred': False})
             if not row.get('post_window'):
                 stage_queue_rows(
                     transaction,
@@ -944,7 +958,11 @@ def run_erasure_job(
     except BaseException:
         _finish_failed(finish)
         raise
-    return 'erased' if finish('completed', erased_audio_source_ids=audio_source_ids) else 'superseded'
+    try:
+        return 'erased' if finish('completed', erased_audio_source_ids=audio_source_ids) else 'superseded'
+    except LegalHoldActive:
+        finish('held')
+        return 'held'
 
 
 __all__ = [

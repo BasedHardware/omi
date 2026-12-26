@@ -8,7 +8,7 @@ inactive rows to erase after audio succeeds and holds the memory gate through re
 parent and its fragments. Inactive rows the person wrote or edited stay unchanged.
 An active hold stops the operation. A merge keeps the source, and its marker records that choice.
 The existing historical index switch still controls the scan optimization. No new rollout flag.
-The unlabeled counter `memory_kept_on_conversation_deletion_total` increments after a successful
+The unlabeled counter `omi_memory_kept_on_conversation_deletion_total` increments after a successful
 detach in either store. It counts one event per memory and conversation, including merge cleanup.
 
 The Firestore tests in `tests/unit/test_memory_retraction_source_index.py` cover the source check,

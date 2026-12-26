@@ -1,6 +1,7 @@
 """Historical source index: retraction skips the legacy scan only when no live row can name the donor."""
 
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -555,6 +556,17 @@ def test_only_an_explicit_scan_returns_inactive_rows():
         ('rejected', False, None),
         ('ended', None, ENDED),
     ]
+
+
+@pytest.mark.parametrize('profile', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_backend_sync.yaml'])
+def test_normal_and_deferred_deletion_export_one_aggregate_counter(profile):
+    from scripts.check_prometheus_gmp_keep import kept, profile_rules
+
+    rules = profile_rules((Path(__file__).resolve().parents[2] / 'deploy' / profile).read_text())
+    metric = memories.MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL
+    (total,) = [s for family in metric.collect() for s in family.samples if s.name.endswith('_total')]
+    assert total.labels == {}
+    assert kept(rules, total.name)
 
 
 def test_detaching_a_kept_row_removes_the_conversation_and_what_was_extracted_from_it(world):
