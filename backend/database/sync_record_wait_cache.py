@@ -110,6 +110,15 @@ def claim_refused_speech_marker(content_id: str) -> bool | None:
         return False
 
 
+def claim_device_shadow_file(kind: str, file: str) -> str:
+    """``first`` or ``repeat`` for one hashed file in 35 days, or ``-`` when Redis cannot say (SCA-9435)."""
+    try:
+        first = _marker_client().set(f'sync:device_shadow_file:v1:{kind}:{file}', '1', ex=35 * 86400, nx=True)
+        return 'first' if first else 'repeat'
+    except Exception:
+        return '-'
+
+
 def refused_speech_accounts(uid: str, phone_id: str, audio: float, speech: float) -> dict:
     """Add one file to its account. At most every ten minutes, return totals over the sampled accounts.
 
