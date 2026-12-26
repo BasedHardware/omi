@@ -378,10 +378,10 @@ def _get_valid_conversation_by_id(
     return conversation
 
 
-def read_card(uid: str, conversation_id: str, conversation: dict) -> media_disclosure.CardRead:
+def read_card(uid: str, cid: str, conversation: dict, *, owner: bool = True) -> media_disclosure.CardRead:
     """What its owner may see of a card. When that cannot be read now: the retryable 503, never the text."""
     with retry_if_unreadable('card_sources'):
-        return media_disclosure.read_card(uid, conversation_id, conversation, owner=True)
+        return media_disclosure.read_card(uid, cid, conversation, owner=owner, strict_date=True)
 
 
 def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
@@ -1253,7 +1253,12 @@ def reprocess_conversation(
     first_party_only = source == FIRST_PARTY_SUMMARY_SOURCE
     if first_party_only and app_id:
         raise HTTPException(status_code=400, detail='app_id and source=omi are mutually exclusive')
-    conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    try:
+        conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    except HTTPException as error:
+        if error.status_code == 503:
+            _release_reprocess_slot(uid, rate_limit_expiry)
+        raise
     # Reprocess force-processes a *discarded* conversation to revive it, but a
     # soft-deleted tombstone is invisible to the user and must not be reprocessed:
     # process_conversation would regenerate structured data, action items, memories
@@ -3279,11 +3284,9 @@ class SendShareEmailResponse(BaseModel):
 
 
 def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
-    try:
+    with retry_if_unreadable('conversation_visibility'):
         if deleted_ids(uid, [conversation_id]):
             raise HTTPException(status_code=404, detail='Conversation not found')
-    except ConversationMarkersUnavailable as exc:
-        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
 
 
 @router.get(
@@ -3489,7 +3492,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
 
     try:
         conversation = _get_valid_conversation_by_id(uid, conversation_id)
-        conversation = media_disclosure.read_card(uid, conversation_id, conversation).view
+        conversation = read_card(uid, conversation_id, conversation, owner=False).view
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:

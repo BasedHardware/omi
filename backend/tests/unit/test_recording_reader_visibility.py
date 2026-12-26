@@ -447,17 +447,29 @@ def account_date(store, monkeypatch):
     return ask
 
 
-@pytest.mark.parametrize('part', ['account_date', 'conversation_visibility', 'card_sources'])
-def test_a_failed_read_asks_the_app_to_retry_and_never_says_not_found(store, account_date, counted, monkeypatch, part):
+@pytest.mark.parametrize(
+    'failure, part',
+    [
+        ('firebase_auth', 'account_date'),
+        ('owner_document', 'conversation_visibility'),
+        ('deletion_marker', 'conversation_visibility'),
+        ('card_sources', 'card_sources'),
+    ],
+)
+def test_a_failed_read_asks_the_app_to_retry_and_never_says_not_found(
+    store, account_date, counted, monkeypatch, failure, part
+):
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
     failed = Mock(side_effect=ServiceUnavailable('synthetic'))
     with TestClient(app) as http:
         assert http.get('/v1/conversations/visible').status_code == 200
-        if part == 'account_date':
+        if failure == 'firebase_auth':
             account_date.side_effect = FirebaseUnavailable('synthetic')
-        elif part == 'conversation_visibility':
+        elif failure == 'owner_document':
+            monkeypatch.setattr(store, 'get', failed)
+        elif failure == 'deletion_marker':
             monkeypatch.setattr(conversation_tombstones, 'is_deleted', failed)
         else:
             store._rows['visible']['v3_recording_ids'] = ['partial']
@@ -470,12 +482,22 @@ def test_a_failed_read_asks_the_app_to_retry_and_never_says_not_found(store, acc
     assert UID not in str(counted.call_args) and 'visible' not in counted.call_args.kwargs.values()
 
 
-def test_a_shared_link_asks_for_a_retry_when_the_account_date_is_unreadable(store, account_date, counted):
+@pytest.mark.parametrize('part', ['account_date', 'conversation_visibility', 'card_sources'])
+def test_a_shared_link_asks_for_a_retry_when_a_read_fails(store, account_date, counted, monkeypatch, part):
     assert routes.get_shared_conversation_by_id('visible', Response()).id == 'visible'
-    account_date.side_effect = FirebaseUnavailable('synthetic')
+    if part == 'account_date':
+        account_date.side_effect = FirebaseUnavailable('synthetic')
+    elif part == 'conversation_visibility':
+        monkeypatch.setattr(routes, 'deleted_ids', Mock(side_effect=routes.ConversationMarkersUnavailable))
+    else:
+        store._rows['visible']['v3_recording_ids'] = ['partial']
+        load = Mock(side_effect=ServiceUnavailable('synthetic'))
+        monkeypatch.setattr(media_disclosure, '_load', load)
     with pytest.raises(HTTPException) as error:
         routes.get_shared_conversation_by_id('visible', Response())
-    assert error.value.status_code == 503
+    assert error.value.status_code == 503 and error.value.headers['Retry-After'] == '2'
+    counted.assert_called_once()
+    assert counted.call_args.kwargs['from_mode'] == part
 
 
 @pytest.mark.parametrize('case', ['no_user', 'no_date', 'account_is_newer', 'raw_recording'])

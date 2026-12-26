@@ -296,8 +296,18 @@ def _load(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
     return {ref.id: (stored(snapshots[ref.path]), snapshots[marker.path].exists) for ref, marker in pairs}
 
 
+def _paired(uid: str, source: dict[str, Any], client: Any, strict_date: bool) -> bool:
+    """Whether the pairing date lets a recording be used. An unreadable account date withholds it, or raises."""
+    try:
+        return pairing_allows(uid, source, firestore_client=client, strict=True)
+    except pairing.AccountDateUnavailable:
+        if strict_date:
+            raise
+        return False
+
+
 def _resolve_source(
-    uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]
+    uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source], strict_date: bool
 ) -> tuple[dict[str, Any] | None, bool, bool]:
     """Follow only same-owner merge donors with reciprocal live lineage.
 
@@ -315,9 +325,7 @@ def _resolve_source(
         if not isinstance(source, dict) or source.get('id', rid) != rid or source.get('owner_uid', uid) != uid:
             raise ValueError
         erased = marker or source.get('v3_audio_erased') or source.get('v3_audio_purge_pending')
-        blocked = (
-            erased or source.get('is_locked') or not pairing_allows(uid, source, firestore_client=client, strict=True)
-        )
+        blocked = erased or source.get('is_locked') or not _paired(uid, source, client, strict_date)
         target = source.get('sync_merged_into')
         if target or seen:
             if blocked:
@@ -392,8 +400,13 @@ def read_card(
     firestore_client: Any = None,
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
+    strict_date: bool = False,
 ) -> CardRead:
-    """Verify live reciprocal sources with masked reads, then check each card segment."""
+    """Verify live reciprocal sources with masked reads, then check each card segment.
+
+    Without the account date a recording from before it cannot be told, so its lines are withheld. That is
+    not a deletion. ``strict_date`` raises ``CardUnreadable`` instead, for an answer that would say "gone".
+    """
     ids = row.get('v3_recording_ids')
     if ids is None or ids == []:
         return CardRead(row)
@@ -416,7 +429,7 @@ def read_card(
         reads: list[datetime | None] = []
         withheld = uncertain = False
         for rid in dict.fromkeys(ids):
-            source, blocked, gone = _resolve_source(uid, rid, client, user, sources)
+            source, blocked, gone = _resolve_source(uid, rid, client, user, sources, strict_date)
             if source is None:
                 uncertain = True
             elif blocked:

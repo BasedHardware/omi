@@ -6,6 +6,7 @@ from contextlib import contextmanager
 
 from fastapi import HTTPException
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.conversations.media_disclosure import READ_ERRORS, CardUnreadable
 from utils.conversations.pre_pairing_quarantine import AccountDateUnavailable
 from utils.llm.gateway_error_contract import (
@@ -22,7 +23,7 @@ def retry_if_unreadable(part: str) -> Iterator[None]:
     """Turn a failed read into the retryable 503 and count which ``part`` failed."""
     try:
         yield
-    except (*READ_ERRORS, CardUnreadable) as error:
+    except (*READ_ERRORS, CardUnreadable, ConversationMarkersUnavailable) as error:
         record_fallback(
             component='firestore_read',
             from_mode='account_date' if isinstance(error, AccountDateUnavailable) else part,
