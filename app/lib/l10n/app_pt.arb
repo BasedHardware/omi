@@ -234,6 +234,7 @@
     "providingSubtitle": "Tarefas e notas, capturadas automaticamente.",
     "remembering": "Lembrando",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "Gerenciar / cancelar plano",
     "managePlan": "Gerenciar plano",
     "cancelAtPeriodEnd": "Seu plano termina em {date}.",
     "basicPlan": "Plano Gratuito",

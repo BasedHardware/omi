@@ -750,6 +750,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'إدارة الخطة / إلغاؤها';
+
+  @override
   String get managePlan => 'إدارة الخطة';
 
   @override

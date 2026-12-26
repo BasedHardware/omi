@@ -921,6 +921,7 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
+    "manageCancelPlan": "ניהול / ביטול המינוי",
     "managePlan": "נהל תוכנית",
     "@managePlan": {
         "description": "Manage plan button"

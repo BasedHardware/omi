@@ -985,6 +985,10 @@
     "@unlimitedPlan": {
         "description": "Plan name shown after a successful purchase; Omi Pro is a product name and is not translated"
     },
+    "manageCancelPlan": "Manage / Cancel Plan",
+    "@manageCancelPlan": {
+        "description": "Open the Stripe billing portal for the current plan, including during a trial or after a missed payment."
+    },
     "managePlan": "Manage Plan",
     "@managePlan": {
         "description": "Manage plan button"

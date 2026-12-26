@@ -232,6 +232,7 @@
     "providingSubtitle": "Uzdevumi un piezīmes, kas automātiski fiksēti.",
     "remembering": "Atceras",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "Pārvaldīt / atcelt plānu",
     "managePlan": "Pārvaldīt plānu",
     "cancelAtPeriodEnd": "Jūsu plāns tiks atcelts {date}.",
     "basicPlan": "Bezmaksas plāns",

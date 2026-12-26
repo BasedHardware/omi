@@ -232,6 +232,7 @@
     "providingSubtitle": "งานและบันทึก จับได้โดยอัตโนมัติ",
     "remembering": "การจดจำ",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "จัดการ / ยกเลิกแพ็กเกจ",
     "managePlan": "จัดการแผน",
     "cancelAtPeriodEnd": "แผนของคุณจะยกเลิกในวันที่ {date}",
     "basicPlan": "แผนฟรี",

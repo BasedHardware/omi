@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -5,18 +7,28 @@ import 'package:provider/provider.dart';
 // ignore: depend_on_referenced_packages
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/models/subscription.dart';
+import 'package:omi/models/user_usage.dart';
+import 'package:omi/pages/settings/usage_page.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/experiments/stripe_plan_portal_gate.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+
+import '../../helpers/render_shells.dart';
 
 class _WebView extends WebViewPlatform {
   late _Navigation navigation;
+  final requests = <Uri>[];
 
   @override
   PlatformWebViewController createPlatformWebViewController(PlatformWebViewControllerCreationParams params) =>
-      _Controller(params);
+      _Controller(params, requests);
 
   @override
   PlatformNavigationDelegate createPlatformNavigationDelegate(PlatformNavigationDelegateCreationParams params) =>
@@ -27,13 +39,14 @@ class _WebView extends WebViewPlatform {
 }
 
 class _Controller extends PlatformWebViewController {
-  _Controller(super.params) : super.implementation();
+  final List<Uri> requests;
+  _Controller(super.params, this.requests) : super.implementation();
   @override
   Future<void> setJavaScriptMode(JavaScriptMode mode) async {}
   @override
   Future<void> setPlatformNavigationDelegate(PlatformNavigationDelegate handler) async {}
   @override
-  Future<void> loadRequest(LoadRequestParams params) async {}
+  Future<void> loadRequest(LoadRequestParams params) async => requests.add(params.uri);
   @override
   Future<String?> currentUrl() async => 'https://billing.stripe.com/portal';
   @override
@@ -67,7 +80,10 @@ class _Navigation extends PlatformNavigationDelegate {
 
 void main() {
   late _WebView webView;
-  setUp(() {
+  setUpAll(loadFonts);
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
     Env.overrideApiBaseUrl('http://127.0.0.1:1/');
     PlatformManager.initializeForLocalHarness();
     webView = _WebView();
@@ -116,5 +132,195 @@ void main() {
     ));
     webView.navigation.finished('https://billing.stripe.com/portal');
     expect(loaded, 0);
+  });
+
+  group('Plan & Usage', () {
+    const url = 'https://billing.stripe.com/p/session/test';
+    const label = 'Manage / Cancel Plan';
+    final manage = find.byKey(const Key('manage_cancel_plan'));
+    UserSubscriptionResponse plan({
+      PlanType tier = PlanType.unlimitedV2,
+      String? id = 'sub_test',
+      bool play = false,
+      bool playSetup = false,
+      bool prepaid = false,
+      bool trial = false,
+      bool overdue = false,
+      bool visible = true,
+    }) =>
+        UserSubscriptionResponse(
+          subscription: Subscription(
+            plan: tier,
+            status: SubscriptionStatus.active,
+            stripeSubscriptionId: id,
+            trialStart: trial ? 1893456000 : null,
+            trialEnd: trial ? 1894060800 : null,
+            provider: play ? 'play' : null,
+            prepaid: prepaid,
+          ),
+          paymentIssue: overdue ? const PaymentIssue(status: 'past_due', plan: PlanType.unlimitedV2) : null,
+          playBilling: playSetup
+              ? const PlayBillingConfig(
+                  productId: 'omi_pro',
+                  basePlans: {'monthly': 'month'},
+                  trialOfferId: 'trial',
+                  obfuscatedAccountId: 'hash',
+                )
+              : null,
+          showSubscriptionUi: visible,
+          transcriptionSecondsUsed: 0,
+          transcriptionSecondsLimit: 0,
+          wordsTranscribedUsed: 0,
+          insightsGainedUsed: 0,
+        );
+
+    Future<UsageProvider> show(
+      WidgetTester tester,
+      UserSubscriptionResponse response, {
+      Future<Map<String, String>?> Function()? request,
+      bool withUsage = true,
+      UserSubscriptionResponse Function()? refresh,
+    }) async {
+      final provider = UsageProvider(
+        portalRequest: request ?? () async => {'url': url},
+        subscriptionRequest: () async => refresh?.call() ?? response,
+      )..debugSetSubscription(response);
+      addTearDown(provider.dispose);
+      if (withUsage) {
+        provider.debugSetUsage(
+            'today',
+            UsageStats(
+              transcriptionSeconds: 3900,
+              speechSeconds: 1200,
+              wordsTranscribed: 6910,
+              insightsGained: 18,
+              memoriesCreated: 12,
+            ),
+            []);
+      }
+      await pumpRenderApp(tester, const UsagePage(debugSkipFetch: true),
+          includeDefaultProviders: false, providers: [ChangeNotifierProvider<UsageProvider>.value(value: provider)]);
+      return provider;
+    }
+
+    for (final state in ['active', 'trialing', 'past_due']) {
+      testWidgets('$state opens Stripe directly and refreshes on return', (tester) async {
+        final response = plan(
+          tier: state == 'active' ? PlanType.unlimitedV2 : PlanType.basic,
+          trial: state == 'trialing',
+          overdue: state == 'past_due',
+        );
+        var refreshes = 0;
+        await show(tester, response, refresh: () {
+          refreshes++;
+          return response;
+        });
+        expect(find.text(label), findsOneWidget);
+        await captureRenderFrame(tester, 'plan-$state');
+        await tester.tap(manage);
+        await settleRenderFrames(tester, frames: 12);
+        expect(webView.requests, [Uri.parse(url)]);
+        webView.navigation.finished(url);
+        await tester.tap(find.descendant(of: find.byType(PaymentWebViewPage), matching: find.byTooltip('Back')));
+        await settleRenderFrames(tester, frames: 12);
+        expect(refreshes, 1);
+        expect(manage, findsOneWidget);
+      });
+    }
+
+    testWidgets('Stripe on a Play build still opens its own portal', (tester) async {
+      final usage = await show(tester, plan(tier: PlanType.basic, overdue: true, playSetup: true));
+      expect(usage.buysThroughPlay, isTrue);
+      await tester.tap(manage);
+      await settleRenderFrames(tester, frames: 12);
+      expect(webView.requests, [Uri.parse(url)]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('rollback restores the prior paid-plan entry point', (tester) async {
+      StripePlanPortalGate.readFlag = (key) => key == 'mobile-stripe-plan-portal-off';
+      addTearDown(() => StripePlanPortalGate.readFlag = null);
+      await show(tester, plan());
+      expect(manage, findsNothing);
+      expect(find.text('Manage Plan'), findsOneWidget);
+    });
+
+    testWidgets('Play, prepaid, grants, hidden plans and free accounts do not route to Stripe', (tester) async {
+      final usage = await show(tester, plan(play: true));
+      expect(find.text('Manage Plan'), findsOneWidget);
+      expect(manage, findsNothing);
+      for (final other in [
+        plan(prepaid: true),
+        plan(id: 'pi_grant'),
+        plan(id: null),
+        plan(visible: false),
+        plan(id: null, tier: PlanType.basic)
+      ]) {
+        usage.debugSetSubscription(other);
+        await tester.pump();
+        expect(manage, findsNothing);
+      }
+      expect(find.text('Upgrade'), findsOneWidget);
+    });
+
+    testWidgets('no usage yet, request fails, retry gets a fresh session', (tester) async {
+      var attempts = 0;
+      await show(tester, plan(tier: PlanType.basic), withUsage: false, request: () async {
+        if (++attempts == 1) throw Exception('offline');
+        return {'url': url};
+      });
+      await tester.tap(manage);
+      await settleRenderFrames(tester, frames: 12);
+      expect(find.text(label), findsOneWidget);
+      expect(find.text('Could not open payment settings. Please try again.'), findsOneWidget);
+      await captureRenderFrame(tester, 'plan-retry');
+      await tester.tap(find.text('Try Again'));
+      await settleRenderFrames(tester, frames: 12);
+      expect(attempts, 2);
+      expect(webView.requests, [Uri.parse(url)]);
+    });
+
+    testWidgets('missing or non-Stripe session never launches, action stays available', (tester) async {
+      final answers = <Map<String, String>?>[
+        null,
+        {'url': ''},
+        {'url': 'https://play.google.com/'}
+      ];
+      await show(tester, plan(), request: () async => answers.removeAt(0));
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(manage);
+        await settleRenderFrames(tester, frames: 12);
+        expect(manage, findsOneWidget);
+        expect(webView.requests, isEmpty);
+      }
+      expect(answers, isEmpty);
+    });
+
+    testWidgets('a delayed session cannot cross sign-ins', (tester) async {
+      final pending = Completer<Map<String, String>?>();
+      final usage = await show(tester, plan(), request: () => pending.future);
+      await tester.tap(manage);
+      await tester.pump();
+      usage.clearUserData();
+      usage.debugSetSubscription(plan(id: 'sub_other'));
+      pending.complete({'url': url});
+      await settleRenderFrames(tester, frames: 12);
+      expect(webView.requests, isEmpty);
+      expect(manage, findsOneWidget);
+    });
+
+    testWidgets('failed portal page offers retry and closes on account change', (tester) async {
+      final usage = await show(tester, plan());
+      await tester.tap(manage);
+      await settleRenderFrames(tester, frames: 12);
+      webView.navigation.httpFailed(HttpResponseError(request: WebResourceRequest(uri: Uri.parse(url))));
+      webView.navigation.finished(url);
+      await tester.pump();
+      await tester.tap(find.text('Try Again'));
+      await tester.pump();
+      expect(find.text('Try Again'), findsNothing);
+      usage.clearUserData();
+      await settleRenderFrames(tester, frames: 12);
+      expect(find.byType(PaymentWebViewPage), findsNothing);
+    });
   });
 }

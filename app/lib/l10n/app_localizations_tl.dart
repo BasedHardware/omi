@@ -760,6 +760,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Pamahalaan / kanselahin ang plan';
+
+  @override
   String get managePlan => 'Pamahalaan ang Plan';
 
   @override

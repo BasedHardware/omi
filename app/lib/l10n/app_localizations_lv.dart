@@ -756,6 +756,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Pārvaldīt / atcelt plānu';
+
+  @override
   String get managePlan => 'Pārvaldīt plānu';
 
   @override

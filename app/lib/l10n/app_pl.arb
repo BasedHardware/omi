@@ -232,6 +232,7 @@
     "providingSubtitle": "Zadania i notatki automatycznie zarejestrowane.",
     "remembering": "Zapamiętywanie",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "Zarządzaj / anuluj plan",
     "managePlan": "Zarządzaj planem",
     "cancelAtPeriodEnd": "Twój plan zostanie anulowany {date}.",
     "basicPlan": "Plan darmowy",

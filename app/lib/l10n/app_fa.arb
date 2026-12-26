@@ -921,6 +921,7 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
+    "manageCancelPlan": "مدیریت / لغو طرح",
     "managePlan": "مدیریت طرح",
     "@managePlan": {
         "description": "Manage plan button"

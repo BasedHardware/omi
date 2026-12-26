@@ -759,6 +759,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Csomag kezelése / lemondása';
+
+  @override
   String get managePlan => 'Csomag kezelése';
 
   @override

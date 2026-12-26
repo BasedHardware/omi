@@ -757,6 +757,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'ప్లాన్ నిర్వహించండి / రద్దు చేయండి';
+
+  @override
   String get managePlan => 'ప్లాన్‌ను నిర్వహించండి';
 
   @override

@@ -232,6 +232,7 @@
     "providingSubtitle": "Tasques i notes, capturades automàticament.",
     "remembering": "Recordant",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "Gestiona / cancel·la el pla",
     "managePlan": "Gestionar pla",
     "cancelAtPeriodEnd": "El vostre pla es cancel·larà el {date}.",
     "basicPlan": "Pla gratuït",

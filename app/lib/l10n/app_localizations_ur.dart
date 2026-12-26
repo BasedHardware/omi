@@ -756,6 +756,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'پلان کا انتظام / منسوخی';
+
+  @override
   String get managePlan => 'منصوبہ منیج کریں';
 
   @override

@@ -760,6 +760,9 @@ class AppLocalizationsTa extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'திட்டத்தை நிர்வகி / ரத்துசெய்';
+
+  @override
   String get managePlan => 'திட்டத்தை நிர்வகிக்கவும்';
 
   @override

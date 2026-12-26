@@ -232,6 +232,7 @@
     "providingSubtitle": "Úkoly a poznámky automaticky zachycené.",
     "remembering": "Zapamatování",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "Spravovat / zrušit tarif",
     "managePlan": "Spravovat plán",
     "cancelAtPeriodEnd": "Váš plán bude zrušen dne {date}.",
     "basicPlan": "Bezplatný plán",

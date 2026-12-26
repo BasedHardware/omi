@@ -758,6 +758,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Quản lý / hủy gói';
+
+  @override
   String get managePlan => 'Quản lý gói';
 
   @override

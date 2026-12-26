@@ -233,6 +233,7 @@
     "providingSubtitle": "タスクとメモを自動でキャプチャ。",
     "remembering": "記憶",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "プランの管理 / 解約",
     "managePlan": "プランの管理",
     "cancelAtPeriodEnd": "プランは{date}にキャンセルされます。",
     "basicPlan": "無料プラン",

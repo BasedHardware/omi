@@ -756,6 +756,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Kelola / batalkan paket';
+
+  @override
   String get managePlan => 'Kelola Paket';
 
   @override

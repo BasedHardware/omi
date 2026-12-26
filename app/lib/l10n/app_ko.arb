@@ -232,6 +232,7 @@
     "providingSubtitle": "작업 및 메모가 자동으로 캡처됩니다.",
     "remembering": "기억",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "요금제 관리 / 해지",
     "managePlan": "플랜 관리",
     "cancelAtPeriodEnd": "플랜이 {date}에 취소됩니다.",
     "basicPlan": "무료 플랜",

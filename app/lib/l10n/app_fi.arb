@@ -232,6 +232,7 @@
     "providingSubtitle": "Tehtävät ja muistiinpanot automaattisesti tallennettu.",
     "remembering": "Muistaminen",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "Hallitse / peru tilaus",
     "managePlan": "Hallitse pakettia",
     "cancelAtPeriodEnd": "Pakettisi peruuntuu {date}.",
     "basicPlan": "Ilmaispaketti",

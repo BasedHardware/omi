@@ -753,6 +753,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Hallitse / peru tilaus';
+
+  @override
   String get managePlan => 'Hallitse pakettia';
 
   @override

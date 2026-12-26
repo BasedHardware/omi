@@ -921,6 +921,7 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
+    "manageCancelPlan": "प्लॅन व्यवस्थापित / रद्द करा",
     "managePlan": "योजना व्यवस्थापित करा",
     "@managePlan": {
         "description": "Manage plan button"

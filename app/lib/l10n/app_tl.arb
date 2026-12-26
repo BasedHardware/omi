@@ -921,6 +921,7 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
+    "manageCancelPlan": "Pamahalaan / kanselahin ang plan",
     "managePlan": "Pamahalaan ang Plan",
     "@managePlan": {
         "description": "Manage plan button"

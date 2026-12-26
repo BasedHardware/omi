@@ -756,6 +756,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'مدیریت / لغو طرح';
+
+  @override
   String get managePlan => 'مدیریت طرح';
 
   @override

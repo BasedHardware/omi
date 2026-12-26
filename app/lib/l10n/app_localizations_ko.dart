@@ -744,6 +744,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => '요금제 관리 / 해지';
+
+  @override
   String get managePlan => '플랜 관리';
 
   @override

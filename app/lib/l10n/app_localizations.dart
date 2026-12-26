@@ -1641,6 +1641,12 @@ abstract class AppLocalizations {
   /// **'Omi Pro'**
   String get unlimitedPlan;
 
+  /// Open the Stripe billing portal for the current plan, including during a trial or after a missed payment.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage / Cancel Plan'**
+  String get manageCancelPlan;
+
   /// Manage plan button
   ///
   /// In en, this message translates to:

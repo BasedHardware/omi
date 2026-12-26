@@ -61,6 +61,7 @@ class UsageProvider with ChangeNotifier {
     Future<String?> Function()? deviceTimeZone,
     UsageRequest? usageRequest,
     Future<UserSubscriptionResponse?> Function()? subscriptionRequest,
+    Future<Map<String, String>?> Function()? portalRequest,
     Future<Map<String, dynamic>?> Function()? availablePlansRequest,
     ProcessingBacklogRequest? processBacklogRequest,
     CloudHeldProcessRequest? cloudHeldProcessRequest,
@@ -73,6 +74,7 @@ class UsageProvider with ChangeNotifier {
         _deviceTimeZone = deviceTimeZone ?? getUsageDeviceTimeZone,
         _usageRequest = usageRequest ?? getUserUsage,
         _subscriptionRequest = subscriptionRequest ?? getUserSubscription,
+        _portalRequest = portalRequest ?? createCustomerPortalSession,
         _availablePlansRequest = availablePlansRequest ?? getAvailablePlans,
         _processBacklogRequest = processBacklogRequest ?? processProcessingBacklog,
         _cloudHeldProcessRequest = cloudHeldProcessRequest ?? postCloudHeldAudioProcess,
@@ -82,6 +84,7 @@ class UsageProvider with ChangeNotifier {
   final Future<String?> Function() _deviceTimeZone;
   final UsageRequest _usageRequest;
   final Future<UserSubscriptionResponse?> Function() _subscriptionRequest;
+  final Future<Map<String, String>?> Function() _portalRequest;
   final Future<Map<String, dynamic>?> Function() _availablePlansRequest;
   final SubscriptionCodeRequest _redeemCodeRequest;
   final DateTime Function() _now;
@@ -1239,20 +1242,22 @@ class UsageProvider with ChangeNotifier {
   Future<Map<String, String>?> openCustomerPortal() async {
     if (_isPaymentLoading) return null;
 
+    final session = _sessionGeneration;
     _isPaymentLoading = true;
-    _error = null;
     notifyListeners();
 
     try {
-      final sessionData = await createCustomerPortalSession();
-      return sessionData;
+      final sessionData = await _portalRequest();
+      return session == _sessionGeneration ? sessionData : null;
     } catch (e) {
-      _error = 'Failed to open customer portal. Please try again.';
-      Logger.debug('Error opening customer portal: $e');
+      // Portal failures have their own retry. Keep usage errors and session URLs out of it.
+      Logger.debug('Error opening customer portal: ${e.runtimeType}');
       return null;
     } finally {
-      _isPaymentLoading = false;
-      notifyListeners();
+      if (session == _sessionGeneration) {
+        _isPaymentLoading = false;
+        notifyListeners();
+      }
     }
   }
 }

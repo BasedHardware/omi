@@ -232,6 +232,7 @@
     "providingSubtitle": "Otomatik olarak yakalanan görevler ve notlar.",
     "remembering": "Hatırlama",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "Planı yönet / iptal et",
     "managePlan": "Planı Yönet",
     "cancelAtPeriodEnd": "Planınız {date} tarihinde iptal edilecek.",
     "basicPlan": "Ücretsiz Plan",

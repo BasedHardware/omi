@@ -754,6 +754,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Upravljaj / prekliči paket';
+
+  @override
   String get managePlan => 'Upravljajte načrt';
 
   @override

@@ -232,6 +232,7 @@
     "providingSubtitle": "Задачи и бележки, записани автоматично.",
     "remembering": "Запомняне",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "Управление / отказ от план",
     "managePlan": "Управлявай план",
     "cancelAtPeriodEnd": "Вашият план ще бъде анулиран на {date}.",
     "basicPlan": "Безплатен план",

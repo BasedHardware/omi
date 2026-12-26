@@ -22,6 +22,7 @@ import 'package:omi/models/user_usage.dart';
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/settings/fair_use_page.dart';
+import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/pages/settings/transcription/cloud_balance.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
@@ -31,6 +32,7 @@ import 'package:omi/pages/settings/widgets/usage/usage_chart.dart';
 import 'package:omi/pages/settings/widgets/usage/usage_stat_tile.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
+import 'package:omi/services/experiments/stripe_plan_portal_gate.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
@@ -412,37 +414,26 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               provider.yearlyUsage != null ||
               provider.allTimeUsage != null;
 
-          if (provider.isLoading && !hasAnyData) {
-            return Column(
-              children: [
-                _buildFairUseBanner(),
-                const Expanded(child: OmiLoadingState()),
-              ],
-            );
-          }
-
-          if (provider.error != null && !hasAnyData) {
-            // Usage data failed to load, but plan management/cancellation must stay
-            // reachable whenever subscription data did load (see #20621).
-            return Column(
-              children: [
-                if (provider.subscription != null) _buildSubscriptionInfo(context, provider),
-                _buildFairUseBanner(),
-                Expanded(
-                  child: OmiErrorState(
-                    message: provider.error!,
-                    onRetry: () => provider.fetchUsageStats(period: _getPeriodForIndex(_tabController.index)),
-                  ),
+          if (!hasAnyData) {
+            // Plan management is independent of usage (including its first load and retries).
+            return CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.md, OmiSpacing.md, 0),
+                  sliver: SliverToBoxAdapter(child: _buildSubscriptionInfo(context, provider)),
                 ),
-              ],
-            );
-          }
-
-          if (!provider.isLoading && !hasAnyData && provider.error == null) {
-            return Column(
-              children: [
-                _buildFairUseBanner(),
-                Expanded(child: _buildEmptyState()),
+                SliverToBoxAdapter(child: _buildFairUseBanner()),
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: provider.isLoading
+                      ? const OmiLoadingState()
+                      : provider.error != null
+                          ? OmiErrorState(
+                              message: provider.error!,
+                              onRetry: () => provider.fetchUsageStats(period: _getPeriodForIndex(_tabController.index)),
+                            )
+                          : _buildEmptyState(),
+                ),
               ],
             );
           }
@@ -474,19 +465,12 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
   }
 
   Widget _buildSubscriptionInfo(BuildContext context, UsageProvider provider) {
-    if (provider.isLoading && provider.subscription == null) {
-      return const SizedBox.shrink();
-    }
+    final sub = provider.subscription?.subscription;
+    if (sub == null || !provider.showSubscriptionUI) return const SizedBox.shrink();
 
-    if (provider.subscription?.showSubscriptionUi == false) {
-      return const SizedBox.shrink();
-    }
-
-    if (provider.subscription == null) {
-      return const SizedBox.shrink();
-    }
-
-    final isPaid = provider.subscription!.subscription.plan.isPaid;
+    final isPaid = sub.plan.isPaid;
+    // Billing can outlive paid access. Play setup describes new sales, not who bills this plan.
+    final stripe = sub.hasRecurringStripeSubscription && !sub.prepaid && StripePlanPortalGate.enabled;
     // The backend's name for the plan ("Plus", "Operator", …); "Free Plan" for the free tier.
     final planLabel = currentPlanDisplayName(context, provider.subscription);
 
@@ -516,7 +500,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
             children: [
               Flexible(
                 child: Text(
-                  context.l10n.managePlan,
+                  stripe ? context.l10n.paywallPlans : context.l10n.managePlan,
                   style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                 ),
               ),
@@ -556,6 +540,18 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               const SizedBox(height: OmiSpacing.xxs),
               Text(where, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
             ],
+          ],
+          if (stripe) ...[
+            const SizedBox(height: OmiSpacing.xs),
+            OmiButton.secondary(
+              key: const Key('manage_cancel_plan'),
+              label: context.l10n.manageCancelPlan,
+              expand: true,
+              maxLines: null,
+              onPressed: () => _openStripePlan(provider, provider.accountSession, sub.stripeSubscriptionId!),
+            ),
+          ],
+          if (!isPaid) ...[
             const SizedBox(height: OmiSpacing.md),
             OmiButton(
               label: context.l10n.upgrade,
@@ -567,6 +563,42 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
         ],
       ),
     );
+  }
+
+  Future<void> _openStripePlan(UsageProvider provider, int session, String subscriptionId) async {
+    bool stillCurrent() {
+      if (!mounted || context.read<UsageProvider>() != provider || provider.accountSession != session) return false;
+      final sub = provider.subscription?.subscription;
+      return provider.showSubscriptionUI &&
+          StripePlanPortalGate.enabled &&
+          sub != null &&
+          !sub.billedByPlay &&
+          !sub.prepaid &&
+          sub.stripeSubscriptionId == subscriptionId;
+    }
+
+    if (!stillCurrent()) return;
+    // The authenticated endpoint selects the customer. Never pass a customer or subscription ID.
+    final url = (await provider.openCustomerPortal())?['url'];
+    if (!mounted || !stillCurrent()) return;
+    final uri = url == null ? null : Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.host != 'billing.stripe.com') {
+      OmiFeedback.error(
+        context,
+        context.l10n.couldNotOpenPaymentSettings,
+        actionLabel: context.l10n.tryAgain,
+        onAction: () => _openStripePlan(provider, session, subscriptionId),
+      );
+      return;
+    }
+    await routeToPage(
+        context,
+        PaymentWebViewPage(
+          checkoutUrl: url!,
+          title: context.l10n.manageCancelPlan,
+          portalSession: session,
+        ));
+    if (stillCurrent()) await provider.fetchSubscription(fresh: true);
   }
 
   Future<void> _showPlansSheet({required String source, required bool trackOpen}) async {

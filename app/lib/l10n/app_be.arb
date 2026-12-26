@@ -921,6 +921,7 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
+    "manageCancelPlan": "Кіраванне / скасаванне плана",
     "managePlan": "Кантраляваць план",
     "@managePlan": {
         "description": "Manage plan button"

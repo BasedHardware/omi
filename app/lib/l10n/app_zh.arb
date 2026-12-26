@@ -234,6 +234,7 @@
     "providingSubtitle": "任务和笔记，自动捕获。",
     "remembering": "记忆",
     "unlimitedPlan": "Omi Pro",
+    "manageCancelPlan": "管理 / 取消套餐",
     "managePlan": "管理套餐",
     "cancelAtPeriodEnd": "您的套餐将于 {date} 结束。",
     "basicPlan": "免费套餐",

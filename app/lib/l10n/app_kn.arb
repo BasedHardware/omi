@@ -921,6 +921,7 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
+    "manageCancelPlan": "ಪ್ಲಾನ್ ನಿರ್ವಹಿಸಿ / ರದ್ದುಮಾಡಿ",
     "managePlan": "ಯೋಜನೆ ನಿರ್ವಹಿಸಿ",
     "@managePlan": {
         "description": "Manage plan button"

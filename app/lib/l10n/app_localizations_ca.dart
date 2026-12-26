@@ -759,6 +759,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Gestiona / cancel·la el pla';
+
+  @override
   String get managePlan => 'Gestionar pla';
 
   @override
