@@ -10,7 +10,8 @@
   2. The owner had minutes left. Nothing recorded that, so the coordinator now keeps a mark, `partial_run.minutes`:
      `{generation, since, checked_at}`. `generation` is the one of the allowance holds (plan, support credit, usage month).
      Usage only grows within a month, so the same generation with minutes left at the charge means they were left all the
-     time. A new plan, credit or month starts the mark again. An open run checks it once an hour.
+     time. A new plan, credit or month starts the mark again. An open run checks it once an hour. So does the hourly poll
+     of a finished run whose sound did not change. A retired run drops the mark, because nobody checks it until it is woken.
   3. A plan that lapsed and came back is the same generation again. So a page with a unit that was ever held for minutes
      (`allowance_held_at`) is charged, and the coordinator's current mark must be older than 72 hours too. It began again at
      the return, which also covers units of an outside provider, which are never held.

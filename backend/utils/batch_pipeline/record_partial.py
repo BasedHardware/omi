@@ -188,14 +188,19 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
         return None
     if previous and previous.get('complete') and previous['fingerprint'] == fingerprint:
         changed_at = previous.get('inventory_changed_at', now)
+        minutes = await run_blocking(
+            db_executor, late_part.renew_mark, store.client, pending['owner_id'], previous.get('minutes'), now
+        )
         updated = {
             **previous,
+            'minutes': minutes,
             **gaps,
             'inventory_changed_at': changed_at,
             'next_inventory_at': now + config.INVENTORY_POLL_SECONDS,
         }
         if now - changed_at >= config.INVENTORY_IDLE_SECONDS:
             updated['retired_at'] = now
+            updated.pop('minutes', None)
         changed = await run_blocking(db_executor, update_run, store, pending, barrier, previous, updated, now=now)
         if changed and updated.get('retired_at'):
             event('retired', late=True)
