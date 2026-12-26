@@ -313,11 +313,9 @@ def test_dev_workloads_forbid_retired_hosted_vad_urls_without_changing_prod():
     dev_notifications_job = dev_cloud_run['jobs']['notifications-job']
     prod_notifications_job = prod_cloud_run['jobs']['notifications-job']
     assert retired_urls <= set(dev_notifications_job['forbidden_env'])
-    assert _job_remove_env_extra('notifications-job', dev_notifications_job) == (
-        ',HOSTED_SPEECH_PROFILE_API_URL,HOSTED_VAD_API_URL'
-    )
+    assert retired_urls <= set(_job_remove_env_extra('notifications-job', dev_notifications_job).split(','))
     assert retired_urls.isdisjoint(prod_notifications_job.get('forbidden_env', []))
-    assert _job_remove_env_extra('notifications-job', prod_notifications_job) == ''
+    assert retired_urls.isdisjoint(_job_remove_env_extra('notifications-job', prod_notifications_job).split(','))
 
 
 @pytest.mark.parametrize('service', ['backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'])

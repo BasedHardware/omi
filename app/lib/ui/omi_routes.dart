@@ -2,6 +2,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'package:omi/ui/navigation/omi_panes.dart';
+
 /// A page route that keeps the platform's own transition and back gesture: a
 /// [CupertinoPageRoute] on iOS (edge-swipe back works) and a [MaterialPageRoute] elsewhere.
 ///
@@ -13,30 +15,82 @@ import 'package:flutter/material.dart';
 /// only for modals that carry an explicit `OmiCloseButton`. Set [fullscreenDialog] for a
 /// full-screen modal (slides up, has no back swipe, and its header uses a close X, not a back
 /// chevron).
+///
+/// On a window with room for two panes the route is one step of the path and stands beside the step
+/// before it (`navigation/omi_panes.dart`). [fullWindow] keeps it over the whole window: a call, a
+/// paywall, a firmware update, a viewer. A [fullscreenDialog] always is.
 Route<T> omiPageRoute<T>({
   required WidgetBuilder builder,
   RouteSettings? settings,
   bool fullscreenDialog = false,
   bool maintainState = true,
+  bool fullWindow = false,
+  OmiPanePage? page,
 }) {
   switch (defaultTargetPlatform) {
     case TargetPlatform.iOS:
     case TargetPlatform.macOS:
-      return CupertinoPageRoute<T>(
+      return _OmiCupertinoPageRoute<T>(
         builder: builder,
         settings: settings,
         fullscreenDialog: fullscreenDialog,
         maintainState: maintainState,
+        fullWindow: fullWindow || fullscreenDialog,
+        page: page,
       );
     case TargetPlatform.android:
     case TargetPlatform.fuchsia:
     case TargetPlatform.linux:
     case TargetPlatform.windows:
-      return MaterialPageRoute<T>(
+      return _OmiMaterialPageRoute<T>(
         builder: builder,
         settings: settings,
         fullscreenDialog: fullscreenDialog,
         maintainState: maintainState,
+        fullWindow: fullWindow || fullscreenDialog,
+        page: page,
       );
   }
+}
+
+class _OmiCupertinoPageRoute<T> extends CupertinoPageRoute<T> with OmiPaneRoute<T> {
+  _OmiCupertinoPageRoute({
+    required super.builder,
+    super.settings,
+    super.fullscreenDialog,
+    super.maintainState,
+    required this.fullWindow,
+    this.page,
+  });
+
+  @override
+  final bool fullWindow;
+  final OmiPanePage? page;
+
+  @override
+  Object? get paneGroup => page?.paneGroup;
+
+  @override
+  Object? get paneKey => page?.paneKey;
+}
+
+class _OmiMaterialPageRoute<T> extends MaterialPageRoute<T> with OmiPaneRoute<T> {
+  _OmiMaterialPageRoute({
+    required super.builder,
+    super.settings,
+    super.fullscreenDialog,
+    super.maintainState,
+    required this.fullWindow,
+    this.page,
+  });
+
+  @override
+  final bool fullWindow;
+  final OmiPanePage? page;
+
+  @override
+  Object? get paneGroup => page?.paneGroup;
+
+  @override
+  Object? get paneKey => page?.paneKey;
 }

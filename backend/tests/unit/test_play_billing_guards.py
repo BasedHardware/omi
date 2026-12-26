@@ -1248,6 +1248,7 @@ LINK_ROUTES = [
 def link_routes(monkeypatch):
     from models.app import App
     from routers import apps, conversations
+    from utils.apps import normalize_app_numeric_fields
 
     for name in list(os.environ):
         if name.startswith(('ANDROID_', 'PLAY_')):
@@ -1285,7 +1286,9 @@ def link_routes(monkeypatch):
                 )
                 app.add_api_route(
                     route.path,
-                    _base_function(key, module.__dict__),
+                    _base_function(
+                        key, {**module.__dict__, 'normalize_app_numeric_fields': normalize_app_numeric_fields}
+                    ),
                     methods=list(route.methods),
                     response_model=route.response_model,
                 )
