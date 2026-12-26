@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "保存済み会話のバックアップ（{duration}）も削除されます。端末内の文字起こしで取りこぼした短い区間は後から復元できません。",
     "diagnosticsHistoryUnavailable": "接続履歴は利用できません",
     "beeAudioKeyTitle": "Bee オーディオキー",
+    "beeAudioUnreadable": "Omi はこのブレスレットの音声を読み取れないため、何も録音されていません。",
     "beeAudioKeyIntro": "Bee ファームウェア 0.6.1 以降は音声を暗号化します。Omi はブレスレットのキーを使ってこのスマートフォン上で復号します。すでにキーを持つブレスレットは新しいキーを受け付けないため、Omi には現在使用中のキーが必要です。Bee のログイン情報で取得するか、お持ちの場合は貼り付けてください。キーの取得は一度だけで、その後は再利用されます。",
     "beeAudioKeyStoredNone": "このブレスレットのキーは保存されていません",
     "beeAudioKeyStoredToken": "保存済み: 完全な Bee キートークン",

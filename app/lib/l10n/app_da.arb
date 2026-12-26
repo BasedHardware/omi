@@ -5304,6 +5304,7 @@
     "storageDeleteAllBackupsNote": "Sletter også {duration} sikkerhedskopier af gemte samtaler. Korte huller, som transskription på enheden missede, kan ikke gendannes bagefter.",
     "diagnosticsHistoryUnavailable": "Forbindelseshistorik er ikke tilgængelig",
     "beeAudioKeyTitle": "Bee-lydnøgle",
+    "beeAudioUnreadable": "Omi kan ikke læse lyden fra dette armbånd, så der optages intet.",
     "beeAudioKeyIntro": "Bee-firmware 0.6.1 og nyere krypterer lyd. Omi dekrypterer den på denne telefon med dit armbånds nøgle. Et armbånd, der allerede har en nøgle, accepterer ikke en ny, så Omi skal bruge den nøgle, armbåndet allerede bruger. Hent den med dit Bee-login, eller indsæt den, hvis du har den. En nøgle skal kun hentes én gang og genbruges derefter.",
     "beeAudioKeyStoredNone": "Ingen nøgle gemt for dette armbånd",
     "beeAudioKeyStoredToken": "Gemt: fuldt Bee-nøgletoken",

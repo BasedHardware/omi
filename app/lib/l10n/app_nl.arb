@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "Hiermee worden ook {duration} aan back-ups van opgeslagen gesprekken verwijderd. Korte hiaten die de transcriptie op het apparaat heeft gemist, kunnen daarna niet meer worden hersteld.",
     "diagnosticsHistoryUnavailable": "Verbindingsgeschiedenis niet beschikbaar",
     "beeAudioKeyTitle": "Bee-audiosleutel",
+    "beeAudioUnreadable": "Omi kan de audio van deze armband niet lezen, dus er wordt niets opgenomen.",
     "beeAudioKeyIntro": "Bee-firmware 0.6.1 en nieuwer versleutelt audio. Omi ontsleutelt die op deze telefoon met de sleutel van je armband. Een armband die al een sleutel heeft, accepteert geen nieuwe, dus Omi heeft de sleutel nodig die de armband al gebruikt. Haal hem op met je Bee-login of plak hem als je hem hebt. Een sleutel hoeft maar één keer opgehaald te worden en wordt daarna hergebruikt.",
     "beeAudioKeyStoredNone": "Geen sleutel opgeslagen voor deze armband",
     "beeAudioKeyStoredToken": "Opgeslagen: volledig Bee-sleuteltoken",

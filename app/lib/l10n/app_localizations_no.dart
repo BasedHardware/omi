@@ -17639,6 +17639,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee-lydnøkkel';
 
   @override
+  String get beeAudioUnreadable => 'Omi kan ikke lese lyden fra dette armbåndet, så ingenting blir tatt opp.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee-fastvare 0.6.1 og nyere krypterer lyd. Omi dekrypterer den på denne telefonen med armbåndets nøkkel. Et armbånd som allerede har en nøkkel, godtar ikke en ny, så Omi trenger nøkkelen armbåndet allerede bruker. Hent den med Bee-innloggingen din, eller lim den inn hvis du har den. En nøkkel må bare hentes én gang og brukes deretter på nytt.';
 

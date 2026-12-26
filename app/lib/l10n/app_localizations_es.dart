@@ -17704,6 +17704,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get beeAudioKeyTitle => 'Clave de audio de Bee';
 
   @override
+  String get beeAudioUnreadable => 'Omi no puede leer el audio de esta pulsera, así que no se está grabando nada.';
+
+  @override
   String get beeAudioKeyIntro =>
       'El firmware de Bee 0.6.1 y posteriores cifra el audio. Omi lo descifra en este teléfono con la clave de tu pulsera. Una pulsera que ya tiene una clave no acepta una nueva, así que Omi necesita la clave que ya usa. Obtenla con tu inicio de sesión de Bee o pégala si la tienes. La clave solo se obtiene una vez y después se reutiliza.';
 

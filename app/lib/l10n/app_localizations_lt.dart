@@ -17669,6 +17669,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee garso raktas';
 
   @override
+  String get beeAudioUnreadable => 'Omi negali nuskaityti šios apyrankės garso, todėl niekas neįrašoma.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee programinė įranga 0.6.1 ir naujesnė šifruoja garsą. Omi jį iššifruoja šiame telefone naudodama jūsų apyrankės raktą. Apyrankė, kuri jau turi raktą, naujo nepriims, todėl Omi reikia rakto, kurį ji jau naudoja. Gaukite jį prisijungę prie Bee arba įklijuokite, jei jį turite. Raktą reikia gauti tik kartą, vėliau jis naudojamas pakartotinai.';
 

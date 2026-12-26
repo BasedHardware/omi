@@ -17696,6 +17696,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee-audiosleutel';
 
   @override
+  String get beeAudioUnreadable => 'Omi kan de audio van deze armband niet lezen, dus er wordt niets opgenomen.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee-firmware 0.6.1 en nieuwer versleutelt audio. Omi ontsleutelt die op deze telefoon met de sleutel van je armband. Een armband die al een sleutel heeft, accepteert geen nieuwe, dus Omi heeft de sleutel nodig die de armband al gebruikt. Haal hem op met je Bee-login of plak hem als je hem hebt. Een sleutel hoeft maar één keer opgehaald te worden en wordt daarna hergebruikt.';
 

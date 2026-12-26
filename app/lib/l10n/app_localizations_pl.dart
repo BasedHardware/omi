@@ -17695,6 +17695,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get beeAudioKeyTitle => 'Klucz audio Bee';
 
   @override
+  String get beeAudioUnreadable => 'Omi nie może odczytać dźwięku z tej opaski, więc nic się nie nagrywa.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Oprogramowanie układowe Bee 0.6.1 i nowsze szyfruje dźwięk. Omi odszyfrowuje go na tym telefonie kluczem Twojej opaski. Opaska, która ma już klucz, nie przyjmie nowego, więc Omi potrzebuje klucza, którego opaska już używa. Pobierz go, logując się do Bee, lub wklej, jeśli go masz. Klucz wystarczy pobrać raz, potem jest używany ponownie.';
 

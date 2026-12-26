@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
+import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
@@ -496,7 +497,7 @@ class BtDevice {
 
   Future _getDeviceInfoFromBee(DeviceConnection conn) async {
     var modelNumber = 'Bee';
-    var firmwareRevision = '1.0.0';
+    var firmwareRevision = 'Unknown';
     var hardwareRevision = '1.0.0';
     var manufacturerName = 'Bee';
 
@@ -674,6 +675,8 @@ class BtDevice {
         DeviceType.friendPendant ||
         DeviceType.limitless =>
           'firmware_warning_acknowledged_v2_$type',
+        DeviceType.bee when beeFirmwareUsesEncryption(firmwareRevision) == null =>
+          'firmware_warning_acknowledged_v2_$type',
         _ => 'firmware_warning_acknowledged_$type',
       };
 
@@ -694,6 +697,8 @@ class BtDevice {
       case DeviceType.bee:
         // Encrypted firmware without a key gets the localized
         // l10n.beeFirmwareNeedsKey from the pairing screen instead of this note.
+        // A Bee that never reported its version can't be called compatible.
+        if (beeFirmwareUsesEncryption(firmwareRevision) == null) return _unverifiedFirmwareNote('Bee');
         return 'Your $name\'s current firmware works great with Omi.\n\n'
             'We recommend keeping your current firmware and not updating through the Bee app, as newer versions may affect compatibility.\n\n'
             'For the best experience, please keep your current firmware version.';

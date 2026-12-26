@@ -17343,6 +17343,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee 音频密钥';
 
   @override
+  String get beeAudioUnreadable => 'Omi 无法读取此手环的音频，因此没有录下任何内容。';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee 固件 0.6.1 及更高版本会加密音频。Omi 会在这部手机上用您手环的密钥解密音频。已有密钥的手环不会接受新密钥，因此 Omi 需要它当前使用的密钥。请用您的 Bee 登录信息获取密钥，如果您已有密钥，也可以直接粘贴。密钥只需获取一次，之后会重复使用。';
 

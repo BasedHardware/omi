@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "저장된 대화 백업 {duration}도 삭제됩니다. 기기 내 텍스트 변환에서 놓친 짧은 구간은 이후 복구할 수 없습니다.",
     "diagnosticsHistoryUnavailable": "연결 기록을 사용할 수 없음",
     "beeAudioKeyTitle": "Bee 오디오 키",
+    "beeAudioUnreadable": "Omi가 이 팔찌의 오디오를 읽을 수 없어 아무것도 녹음되지 않고 있습니다.",
     "beeAudioKeyIntro": "Bee 펌웨어 0.6.1 이상은 오디오를 암호화합니다. Omi는 팔찌의 키로 이 휴대폰에서 오디오를 복호화합니다. 이미 키가 있는 팔찌는 새 키를 받지 않으므로 Omi에는 팔찌가 현재 사용 중인 키가 필요합니다. Bee 로그인으로 가져오거나, 키가 있다면 붙여넣으세요. 키는 한 번만 가져오면 이후 계속 재사용됩니다.",
     "beeAudioKeyStoredNone": "이 팔찌에 저장된 키가 없습니다",
     "beeAudioKeyStoredToken": "저장됨: 전체 Bee 키 토큰",

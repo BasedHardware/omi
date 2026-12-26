@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "Șterge și copiile de rezervă salvate ale conversațiilor ({duration}). Scurtele lacune pe care transcrierea de pe dispozitiv nu le-a surprins nu pot fi recuperate ulterior.",
     "diagnosticsHistoryUnavailable": "Istoricul conexiunii nu este disponibil",
     "beeAudioKeyTitle": "Cheie audio Bee",
+    "beeAudioUnreadable": "Omi nu poate citi sunetul acestei brățări, așa că nu se înregistrează nimic.",
     "beeAudioKeyIntro": "Firmware-ul Bee 0.6.1 și versiunile ulterioare criptează audio. Omi îl decriptează pe acest telefon cu cheia brățării tale. O brățară care are deja o cheie nu acceptă una nouă, așa că Omi are nevoie de cheia pe care o folosește deja. Obține-o cu datele tale de conectare Bee sau lipește-o dacă o ai. Cheia trebuie obținută o singură dată și apoi este refolosită.",
     "beeAudioKeyStoredNone": "Nicio cheie salvată pentru această brățară",
     "beeAudioKeyStoredToken": "Salvat: token complet al cheii Bee",

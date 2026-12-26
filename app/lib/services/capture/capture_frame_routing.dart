@@ -94,7 +94,8 @@ extension _CaptureFrameRouting on CaptureController {
       _checkParkedCustody(walAccepted, payload);
     } else if (!walAccepted &&
         _lockedPark.awaitingReconnect &&
-        frames.isNotEmpty &&
+        // A Bee has no phone copy, so its packets carry no WAL frames.
+        (frames.isNotEmpty || _recordingDevice?.type == DeviceType.bee) &&
         _socket?.state != SocketServiceState.connected) {
       _lockedPark.holdRefusedFrame(payload);
     }

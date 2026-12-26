@@ -17677,6 +17677,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee audio atslēga';
 
   @override
+  String get beeAudioUnreadable => 'Omi nevar nolasīt šīs aproces audio, tāpēc nekas netiek ierakstīts.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee programmaparatūra 0.6.1 un jaunāka šifrē audio. Omi to atšifrē šajā tālrunī ar jūsu aproces atslēgu. Aproce, kurai jau ir atslēga, jaunu nepieņems, tāpēc Omi ir vajadzīga atslēga, ko tā jau izmanto. Iegūstiet to ar savu Bee pieteikšanos vai ielīmējiet, ja tā jums ir. Atslēga jāiegūst tikai vienreiz, pēc tam tā tiek izmantota atkārtoti.';
 

@@ -40,6 +40,7 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/devices.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
 import 'package:omi/services/services.dart';
@@ -568,11 +569,18 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           ),
         // Bee firmware 0.6.1+ encrypts audio; the key is imported here.
         if (paired?.type == DeviceType.bee)
-          OmiSettingsRow(
-            key: const Key('bee_audio_key'),
-            leading: const FaIcon(FontAwesomeIcons.key),
-            title: l10n.beeAudioKeyTitle,
-            onTap: () => routeToPage(context, BeeAudioKeyPage(deviceId: paired!.id)),
+          ValueListenableBuilder(
+            valueListenable: BeeDeviceConnection.encryptionStatus,
+            builder: (context, status, _) => OmiSettingsRow(
+              key: const Key('bee_audio_key'),
+              leading: const FaIcon(FontAwesomeIcons.key),
+              title: l10n.beeAudioKeyTitle,
+              subtitle: connected != null &&
+                      BeeDeviceConnection.beeAudioUnreadable(status[paired!.id], paired.firmwareRevision)
+                  ? l10n.beeAudioUnreadable
+                  : null,
+              onTap: () => routeToPage(context, BeeAudioKeyPage(deviceId: paired!.id)),
+            ),
           ),
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.sdCard),

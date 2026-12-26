@@ -12736,6 +12736,7 @@
     "storageDeleteAllBackupsNote": "Takođe briše {duration} rezervnih kopija sačuvanih razgovora. Kratke praznine koje je transkripcija na uređaju preskočila kasnije više nije moguće vratiti.",
     "diagnosticsHistoryUnavailable": "Historija konekcije nije dostupna",
     "beeAudioKeyTitle": "Bee audio ključ",
+    "beeAudioUnreadable": "Omi ne može pročitati zvuk s ove narukvice, pa se ništa ne snima.",
     "beeAudioKeyIntro": "Bee firmver 0.6.1 i noviji šifrira zvuk. Omi ga dešifruje na ovom telefonu pomoću ključa vaše narukvice. Narukvica koja već ima ključ neće prihvatiti novi, pa Omi treba ključ koji ona već koristi. Preuzmite ga putem Bee prijave ili ga zalijepite ako ga imate. Ključ je potrebno preuzeti samo jednom, a zatim se ponovo koristi.",
     "beeAudioKeyStoredNone": "Nema sačuvanog ključa za ovu narukvicu",
     "beeAudioKeyStoredToken": "Sačuvano: puni Bee token ključa",

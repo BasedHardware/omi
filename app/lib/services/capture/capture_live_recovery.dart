@@ -86,6 +86,14 @@ extension _CaptureLiveRecovery on CaptureController {
     _kickLiveRecovery('socket_closed_${closeCode ?? 'none'}');
   }
 
+  /// A Bee's first readable frame arrives while its socket is still down (no reconnect runs without
+  /// readable audio): hold the frames until the socket is back, so none is lost (INV-CAP-1).
+  void _reopenForReadableBee() {
+    if (!_shouldReconnectTranscriptionSocket || _preferences.batchModeEnabled) return;
+    if (!_transcriptServiceReady) _lockedPark.awaitReconnect();
+    _kickLiveRecovery('bee_audio_readable');
+  }
+
   /// Bring capture back whenever it should be on: re-install a missing pendant
   /// audio stream, and reconnect a socket that is not delivering transcripts.
   void _kickLiveRecovery(String reason) {

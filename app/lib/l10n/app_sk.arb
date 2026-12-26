@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "Tým sa tiež odstránia uložené zálohy konverzácií ({duration}). Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť.",
     "diagnosticsHistoryUnavailable": "História pripojení nie je k dispozícii",
     "beeAudioKeyTitle": "Zvukový kľúč Bee",
+    "beeAudioUnreadable": "Omi nedokáže prečítať zvuk z tohto náramku, takže sa nič nenahráva.",
     "beeAudioKeyIntro": "Firmvér Bee 0.6.1 a novší šifruje zvuk. Omi ho dešifruje v tomto telefóne kľúčom vášho náramku. Náramok, ktorý už kľúč má, nový neprijme, preto Omi potrebuje kľúč, ktorý náramok už používa. Získajte ho prihlásením do Bee alebo ho vložte, ak ho máte. Kľúč stačí získať raz a potom sa používa opakovane.",
     "beeAudioKeyStoredNone": "Pre tento náramok nie je uložený žiadny kľúč",
     "beeAudioKeyStoredToken": "Uložené: úplný token kľúča Bee",

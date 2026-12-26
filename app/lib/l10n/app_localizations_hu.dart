@@ -17707,6 +17707,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee hangkulcs';
 
   @override
+  String get beeAudioUnreadable =>
+      'Az Omi nem tudja olvasni ennek a karkötőnek a hangját, ezért semmi sem kerül rögzítésre.';
+
+  @override
   String get beeAudioKeyIntro =>
       'A Bee 0.6.1-es és újabb firmware titkosítja a hangot. Az Omi ezen a telefonon fejti vissza a karkötőd kulcsával. Az a karkötő, amelynek már van kulcsa, nem fogad el újat, ezért az Omi-nak arra a kulcsra van szüksége, amelyet a karkötő már használ. Kérd le a Bee-bejelentkezéseddel, vagy illeszd be, ha megvan. A kulcsot csak egyszer kell lekérni, utána újra felhasználható.';
 

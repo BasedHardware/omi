@@ -17721,6 +17721,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get beeAudioKeyTitle => 'Cheie audio Bee';
 
   @override
+  String get beeAudioUnreadable => 'Omi nu poate citi sunetul acestei brățări, așa că nu se înregistrează nimic.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Firmware-ul Bee 0.6.1 și versiunile ulterioare criptează audio. Omi îl decriptează pe acest telefon cu cheia brățării tale. O brățară care are deja o cheie nu acceptă una nouă, așa că Omi are nevoie de cheia pe care o folosește deja. Obține-o cu datele tale de conectare Bee sau lipește-o dacă o ai. Cheia trebuie obținută o singură dată și apoi este refolosită.';
 

@@ -100,6 +100,14 @@ class BeeDeviceConnection extends CustomDeviceConnection {
       status != BeeEncryptionStatus.keySaved &&
       status != BeeEncryptionStatus.connecting;
 
+  /// The device page says this bracelet's audio can't be read: the user has to
+  /// act, or it never reported its firmware and has not sent a readable frame.
+  /// Plain firmware never awaits audio, so a stored [firmware] that says plain
+  /// is the 0.6.0 older app versions saved for a bracelet that didn't answer.
+  static bool beeAudioUnreadable(BeeEncryptionStatus? status, String? firmware) =>
+      beeCaptureActionRequired(status) ||
+      (status == BeeEncryptionStatus.awaitingAudio && beeFirmwareUsesEncryption(firmware) != true);
+
   /// Each bracelet's secure-id device id (hex) from its last handshake, keyed by
   /// the Omi device id. Needed as the `deviceId` in Bee's /ble/secure-key request
   /// and to check that a stored token belongs to the bracelet.
@@ -865,7 +873,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   Future<Map<String, String>> getDeviceInfo() async {
     return {
       'modelNumber': 'Bee',
-      'firmwareRevision': _cachedFirmwareVersion ?? '0.6.0',
+      'firmwareRevision': _cachedFirmwareVersion ?? 'Unknown',
       'hardwareRevision': '1.0.0',
       'manufacturerName': 'Bee',
     };

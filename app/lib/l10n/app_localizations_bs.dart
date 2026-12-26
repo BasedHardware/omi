@@ -17669,6 +17669,9 @@ class AppLocalizationsBs extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee audio ključ';
 
   @override
+  String get beeAudioUnreadable => 'Omi ne može pročitati zvuk s ove narukvice, pa se ništa ne snima.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee firmver 0.6.1 i noviji šifrira zvuk. Omi ga dešifruje na ovom telefonu pomoću ključa vaše narukvice. Narukvica koja već ima ključ neće prihvatiti novi, pa Omi treba ključ koji ona već koristi. Preuzmite ga putem Bee prijave ili ga zalijepite ako ga imate. Ključ je potrebno preuzeti samo jednom, a zatim se ponovo koristi.';
 

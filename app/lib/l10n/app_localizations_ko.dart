@@ -17385,6 +17385,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee 오디오 키';
 
   @override
+  String get beeAudioUnreadable => 'Omi가 이 팔찌의 오디오를 읽을 수 없어 아무것도 녹음되지 않고 있습니다.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee 펌웨어 0.6.1 이상은 오디오를 암호화합니다. Omi는 팔찌의 키로 이 휴대폰에서 오디오를 복호화합니다. 이미 키가 있는 팔찌는 새 키를 받지 않으므로 Omi에는 팔찌가 현재 사용 중인 키가 필요합니다. Bee 로그인으로 가져오거나, 키가 있다면 붙여넣으세요. 키는 한 번만 가져오면 이후 계속 재사용됩니다.';
 

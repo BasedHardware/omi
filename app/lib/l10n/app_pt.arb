@@ -5297,6 +5297,7 @@
     "storageDeleteAllBackupsNote": "Também exclui {duration} de backups de conversas salvas. As pequenas lacunas que a transcrição no dispositivo não capturou não poderão ser recuperadas depois.",
     "diagnosticsHistoryUnavailable": "Histórico de conexão indisponível",
     "beeAudioKeyTitle": "Chave de áudio do Bee",
+    "beeAudioUnreadable": "O Omi não consegue ler o áudio desta pulseira, então nada está sendo gravado.",
     "beeAudioKeyIntro": "O firmware do Bee 0.6.1 e posteriores criptografa o áudio. O Omi o descriptografa neste celular com a chave da sua pulseira. Uma pulseira que já tem uma chave não aceita uma nova, então o Omi precisa da chave que ela já usa. Obtenha a chave com seu login do Bee ou cole-a se você já a tiver. A chave só precisa ser obtida uma vez e depois é reutilizada.",
     "beeAudioKeyStoredNone": "Nenhuma chave salva para esta pulseira",
     "beeAudioKeyStoredToken": "Salvo: token de chave completo do Bee",

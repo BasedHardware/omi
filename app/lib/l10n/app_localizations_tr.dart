@@ -17657,6 +17657,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee ses anahtarı';
 
   @override
+  String get beeAudioUnreadable => 'Omi bu bilekliğin sesini okuyamıyor, bu yüzden hiçbir şey kaydedilmiyor.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee 0.6.1 ve sonraki ürün yazılımları sesi şifreler. Omi, sesi bu telefonda bilekliğinizin anahtarıyla çözer. Zaten anahtarı olan bir bileklik yenisini kabul etmez, bu yüzden Omi bilekliğin hâlihazırda kullandığı anahtara ihtiyaç duyar. Anahtarı Bee girişinizle alın veya elinizdeyse yapıştırın. Anahtarın yalnızca bir kez alınması gerekir, sonra yeniden kullanılır.';
 

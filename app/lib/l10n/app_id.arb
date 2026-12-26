@@ -5297,6 +5297,7 @@
     "storageDeleteAllBackupsNote": "Juga menghapus {duration} cadangan percakapan yang disimpan. Celah singkat yang terlewat oleh transkripsi di perangkat tidak bisa dipulihkan setelahnya.",
     "diagnosticsHistoryUnavailable": "Riwayat koneksi tidak tersedia",
     "beeAudioKeyTitle": "Kunci audio Bee",
+    "beeAudioUnreadable": "Omi tidak dapat membaca audio gelang ini, jadi tidak ada yang direkam.",
     "beeAudioKeyIntro": "Firmware Bee 0.6.1 dan yang lebih baru mengenkripsi audio. Omi mendekripsinya di ponsel ini dengan kunci gelang Anda. Gelang yang sudah memiliki kunci tidak akan menerima kunci baru, jadi Omi memerlukan kunci yang sudah digunakannya. Ambil kunci dengan login Bee Anda, atau tempel jika Anda memilikinya. Kunci hanya perlu diambil sekali dan digunakan kembali setelahnya.",
     "beeAudioKeyStoredNone": "Tidak ada kunci tersimpan untuk gelang ini",
     "beeAudioKeyStoredToken": "Tersimpan: token kunci Bee lengkap",

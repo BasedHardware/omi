@@ -17635,6 +17635,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get beeAudioKeyTitle => 'Zvukový klíč Bee';
 
   @override
+  String get beeAudioUnreadable => 'Omi nedokáže přečíst zvuk z tohoto náramku, takže se nic nenahrává.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Firmware Bee 0.6.1 a novější šifruje zvuk. Omi ho dešifruje v tomto telefonu pomocí klíče vašeho náramku. Náramek, který už klíč má, nový nepřijme, proto Omi potřebuje klíč, který náramek už používá. Získejte ho přihlášením k Bee, nebo ho vložte, pokud ho máte. Klíč stačí získat jednou a potom se používá znovu.';
 

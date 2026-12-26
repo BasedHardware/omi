@@ -17614,6 +17614,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee audio key';
 
   @override
+  String get beeAudioUnreadable => 'Omi can\'t read this bracelet\'s audio, so nothing is being recorded.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee firmware 0.6.1 and later encrypts audio. Omi decrypts it on this phone with your bracelet\'s key. A bracelet that already has a key won\'t accept a new one, so Omi needs the key it already uses. Fetch it with your Bee login, or paste it if you have it. A key only needs to be fetched once and is reused after that.';
 

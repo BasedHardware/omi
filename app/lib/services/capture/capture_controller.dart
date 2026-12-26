@@ -768,12 +768,12 @@ class CaptureController extends ChangeNotifier
       omiCall.addListener(_onOmiCallStateChanged);
       lifetime.own(() => omiCall.removeListener(_onOmiCallStateChanged));
     }
-    // A Bee bracelet's capture-live state follows its encryption status (key
-    // installed, audio decoding), which changes outside the capture pipeline.
-    // Rebuild the capture surfaces when it does, so "needs key / no audio"
-    // clears the instant audio starts decoding and shows the instant it stops.
+    // A Bee bracelet's capture-live state follows its encryption status, which changes outside the
+    // capture pipeline. Rebuild the capture surfaces, and reopen the socket once audio decodes.
     void onBeeEncryptionChanged() {
-      if (_recordingDevice?.type == DeviceType.bee && !_captureControllerDisposed) notifyListeners();
+      if (_recordingDevice?.type != DeviceType.bee || _captureControllerDisposed) return;
+      notifyListeners();
+      if (pendantCaptureVerified) _reopenForReadableBee();
     }
 
     BeeDeviceConnection.encryptionStatus.addListener(onBeeEncryptionChanged);

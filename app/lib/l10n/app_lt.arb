@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "Taip pat ištrins {duration} išsaugotų pokalbių atsarginių kopijų. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau atkurti nebus galima.",
     "diagnosticsHistoryUnavailable": "Ryšio istorija nepasiekiama",
     "beeAudioKeyTitle": "Bee garso raktas",
+    "beeAudioUnreadable": "Omi negali nuskaityti šios apyrankės garso, todėl niekas neįrašoma.",
     "beeAudioKeyIntro": "Bee programinė įranga 0.6.1 ir naujesnė šifruoja garsą. Omi jį iššifruoja šiame telefone naudodama jūsų apyrankės raktą. Apyrankė, kuri jau turi raktą, naujo nepriims, todėl Omi reikia rakto, kurį ji jau naudoja. Gaukite jį prisijungę prie Bee arba įklijuokite, jei jį turite. Raktą reikia gauti tik kartą, vėliau jis naudojamas pakartotinai.",
     "beeAudioKeyStoredNone": "Šiai apyrankei raktas neišsaugotas",
     "beeAudioKeyStoredToken": "Išsaugota: visas Bee rakto prieigos raktas",

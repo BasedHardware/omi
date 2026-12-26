@@ -843,6 +843,30 @@ void main() {
     });
   });
 
+  test('the device page says the audio is unreadable only when it is', () {
+    bool unreadable(BeeEncryptionStatus? status, String? firmware) =>
+        BeeDeviceConnection.beeAudioUnreadable(status, firmware);
+
+    for (final status in [
+      BeeEncryptionStatus.sealedNoKey,
+      BeeEncryptionStatus.needsFullToken,
+      BeeEncryptionStatus.keyDoesNotDecrypt,
+      BeeEncryptionStatus.opusNotSupported,
+      BeeEncryptionStatus.noSecureIds,
+    ]) {
+      expect(unreadable(status, '0.6.20'), isTrue, reason: status.name);
+    }
+    // The firmware was never reported and no readable frame came. Older app
+    // versions stored that bracelet as 0.6.0.
+    expect(unreadable(BeeEncryptionStatus.awaitingAudio, 'Unknown'), isTrue);
+    expect(unreadable(BeeEncryptionStatus.awaitingAudio, '0.6.0'), isTrue);
+    // A key is in and its first audio is on the way.
+    expect(unreadable(BeeEncryptionStatus.awaitingAudio, '0.6.20'), isFalse);
+    expect(unreadable(BeeEncryptionStatus.connecting, 'Unknown'), isFalse);
+    expect(unreadable(BeeEncryptionStatus.ready, '0.6.20'), isFalse);
+    expect(unreadable(null, '0.6.0'), isFalse);
+  });
+
   group('firmware gate', () {
     test('0.6.1+ is unsupported only until that bracelet has a key', () async {
       final backend = InMemoryBeeSecureBackend();

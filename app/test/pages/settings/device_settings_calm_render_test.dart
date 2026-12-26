@@ -27,6 +27,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
@@ -52,17 +53,18 @@ class _TestConnectivityPlatform extends ConnectivityPlatform {
 }
 
 class _Device extends ChangeNotifier implements DeviceProvider {
-  _Device(this.batteryLevel, {required bool firstChargePending})
-      : settingsBatteryLevel = firstChargePending ? -1 : batteryLevel;
+  _Device(this.batteryLevel, {required bool firstChargePending, BtDevice? bee})
+      : settingsBatteryLevel = firstChargePending ? -1 : batteryLevel,
+        device = bee ?? BtDevice(id: 'omi-evidence', name: 'Omi', type: DeviceType.omi, rssi: -40);
 
-  final device = BtDevice(id: 'omi-evidence', name: 'Omi', type: DeviceType.omi, rssi: -40);
+  final BtDevice device;
   @override
-  bool get supportsInteractiveTutorial => true;
+  bool get supportsInteractiveTutorial => device.type == DeviceType.omi;
 
   @override
   BtDevice? get connectedDevice => device;
   @override
-  BtDevice? get pairedDevice => null; // No BLE feature discovery in a hermetic test.
+  BtDevice? pairedDevice; // Null while the page loads: no BLE feature discovery in a hermetic test.
   @override
   bool get isConnected => true;
   @override
@@ -243,7 +245,8 @@ void main() {
       {int batteryLevel = 72,
       bool firstChargePending = false,
       bool pausePending = false,
-      bool resumePending = false}) async {
+      bool resumePending = false,
+      BtDevice? bee}) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -255,7 +258,7 @@ void main() {
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
       loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
     );
-    final device = _Device(batteryLevel, firstChargePending: firstChargePending);
+    final device = _Device(batteryLevel, firstChargePending: firstChargePending, bee: bee);
     final capture = _Capture(pausePending: pausePending, resumePending: resumePending);
     final sync = _Sync([_stalledUpload()]);
     final conversations = ConversationProvider(isSignedIn: () => false);
@@ -332,6 +335,34 @@ void main() {
       expect(find.text('Try Again'), findsNothing);
     } finally {
       semantics.dispose();
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Device Settings says when a Bee sends audio Omi cannot read', (tester) async {
+    final en = lookupAppLocalizations(const Locale('en'));
+    final bee = BtDevice(id: 'bee-evidence', name: 'Bee', type: DeviceType.bee, rssi: -40, firmwareRevision: '0.6.20');
+    void status(BeeEncryptionStatus value) => BeeDeviceConnection.encryptionStatus.value = {bee.id: value};
+    addTearDown(() => BeeDeviceConnection.encryptionStatus.value = const {});
+    try {
+      status(BeeEncryptionStatus.sealedNoKey);
+      final device = await pumpDevice(tester, bee: bee);
+      device
+        ..pairedDevice = bee
+        ..publishBatteryLevel(72);
+      await tester.pump();
+      final row = find.byKey(const Key('bee_audio_key'), skipOffstage: false);
+      await tester.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).first);
+      await Scrollable.ensureVisible(tester.element(row), alignment: 0.5);
+      await tester.pump();
+      expect(find.descendant(of: row, matching: find.text(en.beeAudioUnreadable)), findsOneWidget);
+      await writeFrame(tester, '006-mobile-ios-bee-audio-unreadable');
+
+      status(BeeEncryptionStatus.ready);
+      await tester.pump();
+      expect(row, findsOneWidget);
+      expect(find.text(en.beeAudioUnreadable), findsNothing);
+    } finally {
       debugDefaultTargetPlatformOverride = null;
     }
   });

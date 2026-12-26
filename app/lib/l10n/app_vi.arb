@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "Đồng thời xóa {duration} bản sao lưu cuộc trò chuyện đã lưu. Những khoảng ghi âm ngắn mà quá trình chuyển đổi trên thiết bị bỏ lỡ sẽ không thể khôi phục về sau.",
     "diagnosticsHistoryUnavailable": "Lịch sử kết nối không khả dụng",
     "beeAudioKeyTitle": "Khóa âm thanh Bee",
+    "beeAudioUnreadable": "Omi không đọc được âm thanh của vòng đeo tay này nên không có gì được ghi lại.",
     "beeAudioKeyIntro": "Firmware Bee 0.6.1 trở lên mã hóa âm thanh. Omi giải mã âm thanh trên điện thoại này bằng khóa của vòng đeo tay của bạn. Vòng đeo tay đã có khóa sẽ không nhận khóa mới, vì vậy Omi cần khóa mà vòng đang dùng. Hãy lấy khóa bằng thông tin đăng nhập Bee hoặc dán khóa nếu bạn đã có. Khóa chỉ cần lấy một lần và sau đó được dùng lại.",
     "beeAudioKeyStoredNone": "Chưa lưu khóa nào cho vòng đeo tay này",
     "beeAudioKeyStoredToken": "Đã lưu: token khóa Bee đầy đủ",

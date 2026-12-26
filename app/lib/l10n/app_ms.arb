@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "Turut memadam {duration} sandaran perbualan tersimpan. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan selepas itu.",
     "diagnosticsHistoryUnavailable": "Sejarah Sambungan Tidak Tersedia",
     "beeAudioKeyTitle": "Kunci audio Bee",
+    "beeAudioUnreadable": "Omi tidak dapat membaca audio gelang ini, jadi tiada apa-apa yang dirakam.",
     "beeAudioKeyIntro": "Perisian tegar Bee 0.6.1 dan yang lebih baharu menyulitkan audio. Omi menyahsulitnya pada telefon ini dengan kunci gelang anda. Gelang yang sudah mempunyai kunci tidak akan menerima kunci baharu, jadi Omi memerlukan kunci yang sedang digunakannya. Dapatkan kunci dengan log masuk Bee anda, atau tampalkannya jika anda memilikinya. Kunci hanya perlu didapatkan sekali dan digunakan semula selepas itu.",
     "beeAudioKeyStoredNone": "Tiada kunci disimpan untuk gelang ini",
     "beeAudioKeyStoredToken": "Disimpan: token kunci Bee penuh",
