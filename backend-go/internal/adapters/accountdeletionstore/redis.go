@@ -23,7 +23,7 @@ func lock(uid string) string { return "sync_job_lock:account-deletion:" + uid }
 
 // Acquire excludes other workers.
 func (r Redis) Acquire(ctx context.Context, uid, token string) error {
-	ok, err := r.Client.SetNX(ctx, lock(uid), token, lease)
+	ok, err := r.Client.Claim(ctx, lock(uid), token, lease)
 	if err == nil && !ok {
 		return api.ErrBusy
 	}
