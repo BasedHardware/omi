@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import re
 from typing import Any, Callable
 
-from database import deleted_time
+from database import deleted_time_changes
 from database.account_deletion_marker import account_deletion_firestore_client
 from database.support_actions import ActionContext, ActionRecord, digest
 
@@ -47,7 +47,7 @@ def _shown(document: dict[str, Any]) -> dict[str, Any]:
 def _guarded(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     try:
         return call()
-    except deleted_time.DeletedTimeRefused as refusal:
+    except deleted_time_changes.DeletedTimeRefused as refusal:
         raise DeletedTimeCommandError(str(refusal)) from None
     except Exception as error:  # noqa: BLE001 - a Firestore error can carry the document path
         raise DeletedTimeCommandError(f'the time could not be read or written: {type(error).__name__}') from None
@@ -71,7 +71,7 @@ def _change(ctx: ActionContext, record: ActionRecord, change: Callable[..., dict
 
 
 def show(args: argparse.Namespace, _ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
-    document = _guarded(lambda: deleted_time.read_document(args.uid, firestore_client=_firestore_client()))
+    document = _guarded(lambda: deleted_time_changes.read_document(args.uid, firestore_client=_firestore_client()))
     record.summary = {'spans': len(document['spans'])}
     return _shown(document)
 
@@ -79,12 +79,12 @@ def show(args: argparse.Namespace, _ctx: ActionContext, record: ActionRecord) ->
 def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     given = {'start': args.start, 'end': args.end, 'everything': args.everything}
     who = {'case': ctx.ticket.strip(), 'set_by': ctx.actor.strip()}
-    return _change(ctx, record, deleted_time.set_span, uid=args.uid, **given, **who)
+    return _change(ctx, record, deleted_time_changes.set_span, uid=args.uid, **given, **who)
 
 
 def lift(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     looked = {'index': args.index, 'revision': args.revision}
-    return _change(ctx, record, deleted_time.lift_span, uid=args.uid, **looked)
+    return _change(ctx, record, deleted_time_changes.lift_span, uid=args.uid, **looked)
 
 
 def register(groups: Any) -> None:
