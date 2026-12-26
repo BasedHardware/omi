@@ -202,7 +202,7 @@ def test_repeated_refresh_preserves_all_state_and_adds_once(world, trigger):
 def test_a_manual_merge_repeats_none_of_the_tasks_it_brought_whatever_the_switch_says(world, monkeypatch):
     monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'false')
     world.store.rows[conv_path('survivor')]['sync_content_revision'] = 2  # Late words have joined since.
-    world.write(['Send report', 'Book room'], Trigger.MERGE)
+    world.write(['Send report', '', 'Book room'], Trigger.MERGE)
     texts = [row['description'] for path, row in world.store.rows.items() if path[-2] == 'action_items']
     assert sorted(texts) == ['Book room', 'Send report']
     world.store.rows[conv_path('survivor')]['deleted'] = True
@@ -254,14 +254,22 @@ A, B, C, D = (key(text) for text in ('Send the draft', 'Water the plants', 'Pay 
         # The notes lack an untouched task's wording too: they were written anew, and tell nothing of the other.
         ({'a': 'Pay the rent', 'b': 'Water the plants'}, ['a'], ['Send the draft'], {}, {C: ['a']}),
         # The receipt knows whose the other wording is.
-        ({'a': 'Pay the rent', 'b': 'Send the draft'}, ['a'], ['Send the draft'], {A: ['b']}, {C: ['a']}),
+        ({'a': 'Pay the rent', 'b': 'Send the draft'}, ['a'], ['Send the draft'], {A: ['b'], C: ['a']}, {C: ['a']}),
         # The same with a second wording of an untouched task.
         (
             {'a': 'Pay the rent', 'b': 'Water the plants'},
             ['a'],
             ['Send the draft', 'Water the plants'],
-            {A: ['b'], B: ['b']},
+            {A: ['b'], B: ['b'], C: ['a']},
             {C: ['a']},
+        ),
+        # One that lacks a task the notes wrote is from before a reprocess: nobody removed what it misses.
+        (
+            {'a': 'Send the draft', 'b': 'Water the plants'},
+            ['a'],
+            ['Send the draft', 'Water the plants'],
+            {A: ['old'], C: ['gone']},
+            {A: ['a']},
         ),
         # A receipt remembers older wordings, and tasks removed since. The untouched task's own go with it.
         (
@@ -317,7 +325,7 @@ def test_a_merge_knows_a_kept_task_in_longer_or_shorter_words(kept, said, repeat
         (
             {'a!': 'Ring Bob', 'b': 'Send Ann Lee the final contract'},
             ['a'],
-            {key('Send Ann Lee the contract'): ['a']},
+            {key('Send Ann Lee the contract'): ['a'], key('Send Ann Lee the final contract'): ['b']},
             'Send Ann Lee the contract',
             ['a', 'b'],
             ['new'],
@@ -334,7 +342,7 @@ def test_which_tasks_of_a_source_go_on(source, kept, receipt, own, moving, copie
     rows = {i.rstrip('!'): said(text, deleted=i.endswith('!')) for i, text in source.items()}
     new = {'new': said(own)} if own else {}
     listed = [row['description'] for row in rows.values()]
-    found = carry(rows, {i: rows[i] for i in kept}, listed, {'keys': receipt}, new, new, {})
+    found = carry(rows, {i: rows[i] for i in kept}, listed, {'keys': receipt}, new, new, {}, lambda identity: '')
     assert (sorted(found[1]), sorted(found[2])) == (moving, copies)
 
 

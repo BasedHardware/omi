@@ -19,6 +19,7 @@ from database import candidates
 from database import conversation_merge_jobs as merges
 from database import conversation_tombstones
 from database import conversations
+from database import go_conversation_purge
 from models.candidate import CandidateCreate, SummaryTaskReference
 from models.conversation import Conversation
 from models.structured import ActionItem, Structured
@@ -744,6 +745,155 @@ def test_deleting_the_merged_conversation_takes_the_touched_tasks_too(world, mon
     user.collection('deleted_conversations').document(target.id).set({'client_session_id': None})
     worker._delete_conversation_tasks(owner, 'a', target.id)
     assert [*user.collection('action_items').stream()] == []
+
+
+def _absorb_with_history(owner, user, *texts):
+    """Like ``_absorb``, but d was refreshed before, so it has a receipt of its own."""
+    donor = user.collection('conversations').document('d')
+    donor.set({'status': 'completed'})
+    _notes_write(owner, 'd', *texts)
+    _notes_write(owner, 'd', *texts, trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert donor.get().to_dict()['action_item_refresh']['keys']
+    donor.update({'deleted': True, 'sync_merged_into': 'a', 'smart_merge': {'survivor_id': 'a'}})
+    user.collection('conversations').document('a').update({'sync_merged_from': ['d']})
+    refresh_flow.transfer_donor(owner, 'd', 'a')
+    worker._delete_conversation_tasks(owner, 'd')
+
+
+def test_a_receipt_of_an_absorbed_conversation_hides_no_merged_task(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    _absorb_with_history(owner, user, 'Call the plumber')
+    for cid in ('a', 'b'):
+        worker._keep_touched_tasks(owner, cid, target.id)
+    _notes_write(owner, target.id, 'Call the plumber')
+    monkeypatch.setattr(worker, 'MemoryService', Mock())
+    monkeypatch.setattr(worker, 'retraction_can_be_skipped', lambda *a, **k: True)
+    monkeypatch.setattr(worker, 'fence_record_audio_removal', lambda *a, **k: False)
+    monkeypatch.setattr(worker, '_purge_rederive_priors', Mock())
+    monkeypatch.setattr(worker, 'record_survivor_deleted', Mock())
+    monkeypatch.setattr(worker, 'delete_conversation_audio_files', Mock())
+    monkeypatch.setattr(worker, 'delete_vector', Mock())
+    monkeypatch.setattr(worker, 'firestore_db', client)
+    monkeypatch.setattr(conversation_tombstones, 'record_deletion', Mock())
+    monkeypatch.setattr(conversations, 'delete_conversation', Mock())
+    monkeypatch.setattr(conversations, 'delete_conversation_photos', Mock())
+    for cid in ('a', 'b'):
+        worker._delete_conversation_and_related_data(owner, cid, merged_into=target.id)
+    assert _living(user, target.id) == ['Call the plumber']
+
+
+def test_tasks_a_reprocess_replaced_are_not_removed_by_their_owner(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    for trigger in (ProcessingTrigger.MERGE, ProcessingTrigger.SYNC_UPDATE):
+        _notes_write(owner, 'a', 'Call the plumber', 'Water the plants', trigger=trigger)
+    _notes_write(owner, 'a', 'Call the plumber', 'Give the plants water', trigger=ProcessingTrigger.USER_REPROCESS)
+    assert _living(user, 'a') == ['Call the plumber', 'Give the plants water']
+    _merge(owner, target, 'Call the plumber', 'Water the plants')
+    assert _living(user, target.id) == ['Call the plumber', 'Water the plants']
+
+
+def test_an_open_task_goes_on_beside_an_equal_done_one_of_another_source(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    action_items.mark_action_item_completed(owner, _task_id(user, 'Call the plumber'))
+    _notes_write(owner, 'b', 'Call the plumber')
+    _merge(owner, target, 'Call the plumber')
+    rows = [r.to_dict() for r in user.collection('action_items').stream()]
+    assert sorted(bool(r['completed']) for r in rows if not r.get('deleted')) == [False, True]
+
+
+def test_a_touched_task_stays_when_the_merged_conversation_was_merged_on_by_hand(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    worker._keep_touched_tasks(owner, 'a', target.id)
+    user.collection('conversations').document('later').set({'status': 'completed'})
+    # What merging the merged conversation by hand does to its row at the end.
+    go_conversation_purge.delete_document(client, target, owner, target.id, 'later')
+    assert not target.get().exists
+    action_items.mark_action_item_completed(owner, _task_id(user, 'Call the plumber'))
+    worker._delete_conversation_tasks(owner, 'a', target.id)
+    left = [r.to_dict() for r in user.collection('action_items').stream()]
+    assert [r['description'] for r in left] == ['Call the plumber']
+
+
+def test_a_task_that_moves_after_the_notes_were_written_replaces_their_copy(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    worker._keep_touched_tasks(owner, 'a', target.id)
+    action_items.mark_action_item_completed(owner, _task_id(user, 'Call the plumber'))
+    looked = process_conversation.preserve_refresh_tasks
+
+    def then_removed(*args):
+        found = looked(*args)
+        worker._delete_conversation_tasks(owner, 'a', target.id)
+        return found
+
+    monkeypatch.setattr(process_conversation, 'preserve_refresh_tasks', then_removed)
+    _notes_write(owner, target.id, 'Call the plumber')
+    assert _living(user, target.id) == ['Call the plumber']
+
+
+@pytest.mark.parametrize('source', ['conversation', 'manual'])
+def test_a_merge_source_can_have_many_tasks(world, monkeypatch, source):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    now = datetime.now(timezone.utc)
+    for start in range(0, 1200, 400):
+        batch = client.batch()
+        for number in range(start, start + 400):
+            batch.set(
+                user.collection('action_items').document(f't{number}'),
+                {'conversation_id': 'a', 'description': f'Order part {number}', 'source': source, 'updated_at': now},
+            )
+        batch.commit()
+    worker._delete_conversation_tasks(owner, 'a', target.id)
+    assert len(_living(user, target.id)) == (1200 if source == 'manual' else 0) and _living(user, 'a') == []
+
+
+def test_later_words_join_a_merged_conversation_with_many_tasks(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    target.update({'external_data': {'merge_metadata': {'source_conversation_ids': ['a', 'b']}}})
+    batch = client.batch()
+    for number in range(201):
+        task = {'conversation_id': 'a', 'description': f'Order part {number}', 'source': 'manual'}
+        batch.set(user.collection('action_items').document(f't{number}'), task)
+    batch.commit()
+    _merge(owner, target, 'Book a room')
+    _notes_write(owner, target.id, 'Book a room', 'Pay the rent', trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert 'Pay the rent' in _living(user, target.id)
+
+
+def test_a_task_removed_from_the_merged_conversation_stays_removed(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber', 'Water the plants'])
+    _notes_write(owner, 'a', 'Call the plumber', 'Water the plants')
+    action_items.mark_action_item_completed(owner, _task_id(user, 'Call the plumber'))
+    worker._keep_touched_tasks(owner, 'a', target.id)
+    _notes_write(owner, target.id, 'Call the plumber', 'Water the plants')
+    (copy,) = [
+        r.id
+        for r in user.collection('action_items').where('conversation_id', '==', target.id).stream()
+        if r.to_dict()['description'] == 'Water the plants'
+    ]
+    action_items.delete_action_item(owner, copy)
+    worker._delete_conversation_tasks(owner, 'a', target.id)
+    assert _living(user, target.id) == ['Call the plumber']
+
+
+def test_a_task_whose_first_move_failed_replaces_the_copy(world, monkeypatch):
+    """The first move fails, the writer is between its look and its write when the removal moves the task."""
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    action_items.mark_action_item_completed(owner, _task_id(user, 'Call the plumber'))
+    looked = process_conversation.preserve_refresh_tasks
+
+    def then_removed(*args):
+        found = looked(*args)
+        worker._delete_conversation_tasks(owner, 'a', target.id)
+        return found
+
+    monkeypatch.setattr(process_conversation, 'preserve_refresh_tasks', then_removed)
+    _notes_write(owner, target.id, 'Call the plumber')
+    worker._delete_conversation_tasks(owner, 'b', target.id)
+    assert _living(user, target.id) == ['Call the plumber']
 
 
 def test_preexisting_partial_merge_receipt_fences_new_admission(world):

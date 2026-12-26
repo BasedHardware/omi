@@ -3,8 +3,7 @@
 Existing rows never enter task-app delivery or reminder rescheduling. This includes
 Apple-linked tasks: preserving their original IDs and fields avoids replacement's
 last-writer-wins problem. Delivery of newly added rows is claimed once, not retried
-on an ambiguous provider outcome. The legacy writer handles all other triggers, and a
-manual merge that brought no tasks along.
+on an ambiguous provider outcome. The legacy writer handles all other triggers.
 """
 
 from __future__ import annotations
@@ -74,7 +73,7 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
             return True  # Deleted by now, so it gets none.
         raise
     if result is None:
-        return False
+        return merged  # A merge without tasks has nothing to write either.
     _emit(result['counts'])
     # Read persisted rows at claim, after vectors. Never enqueue before durable task creation.
     # Vector payload uses current state on retry, not a possibly edited extraction.

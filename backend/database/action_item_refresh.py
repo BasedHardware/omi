@@ -23,7 +23,7 @@ from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
-from database.action_item_refresh_policy import LIMIT, RECEIPT, carry, key, plan, rewordings
+from database.action_item_refresh_policy import LIMIT, RECEIPT, carry, key, new_id, plan, rewordings
 from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
 
 UNDONE = Counter(
@@ -137,8 +137,10 @@ def reconcile(
     """Add the new ``items`` to the conversation's tasks, or take over a donor's.
 
     ``merged``: the items are a manual merge's. Its owner brought every task it has so far, and words may have joined it
-    since.
+    since. Its first tasks are written here too: a source can bring one of its own at the same moment.
     """
+    if merged:  # One without words must not cost the others.
+        items = [item for item in items if key(item.get('description'))]
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user = client.collection('users').document(uid)
     conversation_ref = user.collection('conversations').document(conversation_id)
@@ -161,7 +163,10 @@ def reconcile(
         generation = int(control.get('account_generation', 0))
         if conversation.get(RECEIPT) and conversation[RECEIPT].get('generation') != generation:
             raise ValueError('refresh receipt generation changed')
-        limit = MERGE_LIMIT if merged else LIMIT
+        external = conversation.get('external_data')
+        # It keeps what its owner touched in all its sources, also when more words join it later.
+        by_hand = merged or isinstance(external, dict) and external.get('merge_metadata')
+        limit = MERGE_LIMIT if by_hand else LIMIT
         refs = task_refs(user, conversation_id, transaction, limit)
         rows = {ref.id: typed_doc(ref.get(transaction=transaction)) for ref in refs}
         donor_rows, donor_receipt = None, None
@@ -181,10 +186,10 @@ def reconcile(
             donor_receipt = donor.get(RECEIPT) or {}
             if donor_receipt and donor_receipt.get('generation') != generation:
                 raise ValueError('refresh donor generation changed')
-        elif not rows and not conversation.get(RECEIPT):
+        elif not rows and not conversation.get(RECEIPT) and not (merged and items):
             return None  # First processing: original writer and delivery order, unchanged.
         all_rows = {**rows, **(donor_rows or {})}
-        if not all_rows and not conversation.get(RECEIPT) and not donor_receipt:
+        if donor_id is not None and not all_rows and not conversation.get(RECEIPT) and not donor_receipt:
             return None  # Empty donor cleanup must not change first-processing behavior.
         if any(row.get('account_generation', 0) != generation for row in all_rows.values()):
             raise ValueError('refresh account generation changed')
@@ -334,13 +339,16 @@ def undo_merge(
 
 
 def _survivor(user: Any, conversation_id: str, transaction: Any) -> tuple[Any, dict] | None:
-    """The conversation, or the one that absorbed it since. None if its owner deleted it."""
+    """The conversation, or the one that absorbed it since. None if its owner deleted it.
+
+    An empty one was merged on by hand: that removes it, and nothing on it says where it went.
+    """
     for _ in range(SUCCESSORS):
         ref = user.collection('conversations').document(conversation_id)
         row = typed_doc(ref.get(transaction=transaction))
         marker = user.collection(TOMBSTONES).document(conversation_id).get(transaction=transaction)
         if not row.get('deleted'):
-            return (ref, row) if row and not marker.exists else None
+            return None if marker.exists else (ref, row)
         conversation_id = row.get('sync_merged_into')
         if not conversation_id or marker.exists and not typed_doc(marker).get('sync_merged_into'):
             return None
@@ -375,9 +383,14 @@ def carry_touched(
         survivor = _survivor(user, target_id, transaction)
         old = of(source_id, transaction)
         rows = {task_id: row for task_id, (_, row) in old.items()}
+        kept = {task_id: row for task_id, (untouched, row) in old.items() if not untouched}
         moved: dict[str, dict] = {}
         copies: dict[str, dict] = {}
-        if survivor:  # Else its owner deleted the merged conversation, and these tasks go with it.
+        if survivor and not survivor[1]:
+            moved = {task_id: {**row, 'conversation_id': None} for task_id, row in kept.items()}
+            for task_id in moved:
+                stage('update', task_id, {'conversation_id': None})
+        elif survivor:  # Else its owner deleted the merged conversation, and these tasks go with it.
             target_ref, target = survivor
             state = user.collection('task_intelligence_control').document('state').get(transaction=transaction)
             generation = int(typed_doc(state).get('account_generation', 0))
@@ -386,12 +399,14 @@ def carry_touched(
             receipt: dict[str, Any] = target.get(RECEIPT) or {'generation': generation}
             ledger, moved, copies = carry(
                 rows,
-                {task_id: row for task_id, (untouched, row) in old.items() if not untouched},
+                kept,
                 [task.get('description') for task in noted if isinstance(task, dict)],
-                source.get(RECEIPT) or {},
+                # The one that absorbed it took over its tasks and its receipt, which says only what is gone from here.
+                {} if source.get('sync_merged_into') else source.get(RECEIPT) or {},
                 {task_id: row for task_id, (_, row) in new.items()},
                 {task_id: row for task_id, (untouched, row) in new.items() if untouched},
                 receipt.get('keys') or {},
+                lambda identity: new_id(target_id, generation, identity),
             )
             for task_id, row in moved.items():
                 patch = {'conversation_id': target_ref.id, 'account_generation': generation}
