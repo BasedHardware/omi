@@ -2952,7 +2952,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)
 @read_origin('job:cap_hold_recovery')
 async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    return await cap_hold_redrive.sweep_with_journal()
+    return await cap_hold_redrive.sweep()
 
 
 @router.post('/v2/batch-census/run', include_in_schema=False)

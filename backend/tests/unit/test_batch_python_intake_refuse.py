@@ -14,7 +14,6 @@ from utils.sync.legacy_dark import LegacySyncMode
 FLAG = 'BATCH_PIPELINE_PYTHON_INTAKE_REFUSE'
 PYTHON = SimpleNamespace(engine='python')
 EXCLUSIONS = dict(
-    journal=False,
     byok=False,
     repair=False,
     release=False,
@@ -36,7 +35,6 @@ def test_reason_is_the_first_enroll_exclusion_in_order():
     assert reason(held_decode=True) == 'held_decode'
     assert reason(coalesced=True, prior_content=True) == 'coalesced'
     assert reason(prior_content=True) == 'prior_content'
-    assert reason(journal=True, byok=True) == 'journal'
 
 
 def test_reason_without_an_exclusion_names_the_owner_gate(monkeypatch):

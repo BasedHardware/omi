@@ -36,7 +36,6 @@ from database import (
     users as users_db,
 )
 import database.device_pairing_state as device_pairing_state_db
-from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from omi_logging import trace_context
 from database._client import get_customer_firestore_client
@@ -655,7 +654,8 @@ def store_recording_permission(value: bool, uid: str = Depends(auth.get_current_
 
 @router.delete('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
 def delete_permission_and_recordings(uid: str = Depends(auth.get_current_user_uid)):
-    revoke_journal_recordings(uid, delete_recordings=delete_all_conversation_recordings)
+    set_user_store_recording_permission(uid, False)
+    delete_all_conversation_recordings(uid)
     return {'status': 'ok'}
 
 
