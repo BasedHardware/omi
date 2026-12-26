@@ -1,5 +1,4 @@
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/users.dart';
@@ -253,7 +252,7 @@ class DeveloperModeProvider extends BaseProvider {
         _webhookFields[type]!.any((field) => current[field] != (_savedWebhookText[field] ?? ''));
   }
 
-  /// Saves webhook URLs and, outside release builds, the custom backend URL. Resolves whether
+  /// Saves webhook URLs and, when [BackendUrlOverride.isSupported], the custom backend URL. Resolves whether
   /// they were saved.
   Future<bool> saveSettings() async {
     if (!_isCurrentSession() || savingSettingsLoading) return false;
@@ -262,7 +261,7 @@ class DeveloperModeProvider extends BaseProvider {
     // Decided before the audio interval default below, which is not an edit.
     final webhooksToSave = _webhookFields.keys.where(_savesWebhook).toSet();
 
-    if (!kReleaseMode) {
+    if (BackendUrlOverride.isSupported) {
       try {
         final rawBackendUrl = customBackendUrl.text.trim();
         final normalizedBackendUrl = rawBackendUrl.isEmpty ? '' : BackendUrlOverride.parse(rawBackendUrl).url;
