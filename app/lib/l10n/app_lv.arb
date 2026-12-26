@@ -5483,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL noraidīts",
     "pendantButtonTestStatus": "Webhook atgrieza {code}",
     "pendantButtonTestRateLimited": "Pārāk daudz testu. Uzgaidiet minūti un mēģiniet vēlreiz.",
-    "pendantButtonTestFailed": "Neizdevās nosūtīt testu. Mēģiniet vēlreiz."
+    "pendantButtonTestFailed": "Neizdevās nosūtīt testu. Mēģiniet vēlreiz.",
+    "updatePaymentMethod": "Atjaunināt maksājuma metodi"
 }

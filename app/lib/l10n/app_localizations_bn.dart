@@ -18382,4 +18382,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।';
+
+  @override
+  String get updatePaymentMethod => 'পেমেন্ট পদ্ধতি আপডেট করুন';
 }
