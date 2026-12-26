@@ -238,7 +238,7 @@ def test_an_unreadable_marker_shows_nothing(store, open_link, caplog):
 
     assert (response.status_code, response.json()) == (503, {'detail': 'Shared chat unavailable'})
     assert [r.getMessage() for r in caplog.records if r.name == 'routers.chat'] == [
-        'shared chat unavailable error_type=ConversationMarkersUnavailable'
+        'shared chat unavailable error_type=MarkerReadUnavailable'
     ]
 
 

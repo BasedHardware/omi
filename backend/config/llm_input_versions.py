@@ -19,7 +19,7 @@ construction): those must not re-buy anything.
 from __future__ import annotations
 
 NOTES_PROMPT_VERSION = 'notes-20'
-# notes-20 leaves tasks of a deleted conversation out of the notes agent's task search
+# notes-20 leaves tasks of a deleted conversation out of the notes agent's task search and its past-meeting lookup
 # (utils/conversations/notes_agent_tools.py). Prompts and output are unchanged, and a changed source gets its own input
 # fingerprint, so validated notes-19 checkpoints for identical inputs stay reusable and nothing is re-bought.
 # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED) in

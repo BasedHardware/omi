@@ -644,6 +644,8 @@ class AppState: ObservableObject {
   /// The recording's DB session creation. Resolves to the created row id (nil
   /// when no row was written) so a stop can adopt a row that outlived it.
   var sessionCreationTask: Task<Int64?, Never>?
+  /// Tests can exercise rotation without opening a microphone.
+  var microphoneAuthorizationForTesting: AVAuthorizationStatus?
   /// Tests only: replaces the on-device re-arm (fresh Parakeet + CoreAudio
   /// rebuild) during conversation rotation, so a stop can land in that await.
   var localRotationRearmOverrideForTesting: (@MainActor () async -> Void)?
@@ -909,7 +911,18 @@ class AppState: ObservableObject {
   }
 
   /// A long drain can age a row past the abandoned-recording cutoff.
-  static private(set) var pendingCaptureStops: Set<String> = []
+  private static var stopCounts: [String: Int] = [:]
+  static var pendingCaptureStops: Set<String> { Set(stopCounts.keys) }
+
+  // A stop, rotation and follow-up finish can overlap for the same attempt.
+  static func beginStopWrite(_ attempt: String?) {
+    if let attempt { stopCounts[attempt, default: 0] += 1 }
+  }
+
+  static func endStopWrite(_ attempt: String?) {
+    guard let attempt, let count = stopCounts[attempt] else { return }
+    stopCounts[attempt] = count > 1 ? count - 1 : nil
+  }
 
   /// Detach the session and any local decoders before stopAudioCapture allows a new
   /// start. Only a stop that still owns the UI may feed the live transcript.
@@ -919,7 +932,7 @@ class AppState: ObservableObject {
   ) -> Task<Void, Never> {
     let owner = RewindDatabase.currentUserId
     let attempt = captureAttempt?.attemptId
-    if let attempt { Self.pendingCaptureStops.insert(attempt) }
+    Self.beginStopWrite(attempt)
     let bound = currentSessionId
     currentSessionId = nil
     let creating = sessionCreationTask
@@ -932,15 +945,16 @@ class AppState: ObservableObject {
     let previousSegments = speakerSegments
     let assignments = liveManualSpeakerPersonMap
     let playback = FloatingBarVoicePlaybackService.shared.recentlySpokenWords
-    let mic = local ? localMicService?.retireForStop(waitForModel: reason == .systemSleep) : nil
+    let waitForModel = reason == .systemSleep || reason == .sessionEnded
+    let mic = local ? localMicService?.retireForStop(waitForModel: waitForModel) : nil
     let system =
-      local ? localSystemService?.retireForStop(waitForModel: reason == .systemSleep, recheckAfter: mic) : nil
+      local ? localSystemService?.retireForStop(waitForModel: waitForModel, recheckAfter: mic) : nil
     if local {
       localMicService = nil
       localSystemService = nil
     }
     let drain = RecordingOwnerScope.task {
-      defer { if let attempt { Self.pendingCaptureStops.remove(attempt) } }
+      defer { Self.endStopWrite(attempt) }
       var session = bound
       if session == nil { session = await creating?.value }
       await previousWrites?.value

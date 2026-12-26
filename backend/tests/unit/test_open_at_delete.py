@@ -144,6 +144,7 @@ def test_failure_keeps_original_delete(store, monkeypatch):
     marker = store.rows[MARK]
     assert marker == {
         **deletes.deletion_metadata('c', store.rows[CARD], marker['deleted_at']),
+        'erases_voice_samples': False,
         'client_session_id': None,
     }
     assert store.rows[REC]['deleted_spans'] == [CLAIM]

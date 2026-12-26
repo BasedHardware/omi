@@ -420,7 +420,7 @@ def test_deleting_the_merged_card_takes_the_sources_a_lost_worker_left(monkeypat
 def _lost_before_the_seal(cards):
     """A merge whose worker was lost with the merged card already on screen. Returns its rollback."""
     job = f'merge-{cards.uid}'
-    _rows(cards).document('merged').set({**_card('merged', 0, 60), 'status': 'completed'})
+    _rows(cards).document('merged').set({**_card('merged', 0, 60), 'merge_target_job_id': job})
     for cid in ('gone', 'kept'):
         _rows(cards).document(cid).update({'status': 'merging', 'merge_job_id': job})
     cards.client.collection('conversation_finalization_jobs').document(job).set(

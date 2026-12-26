@@ -232,13 +232,13 @@ class World:
         self.reload(client)
         return self.cards.pop(cid, None)
 
-    def commit_deletion(self, cid, client, *, kept_by_merge=False):
+    def commit_deletion(self, cid, client, *, kept_by_merge=False, voices=False):
         """The real ``record_deletion``, without the purges of other collections that follow its commit."""
         with self.monkeypatch.context() as patch:
             patch.setattr(conversation_tombstones, 'db', client)
             patch.setattr(from_segments_chunks, 'purge_chunks', lambda *a, **kw: None)
             patch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda *a, **kw: None)
-            conversation_tombstones.record_deletion('u', cid, kept_by_merge=kept_by_merge)
+            conversation_tombstones.record_deletion('u', cid, voice_samples_too=voices, kept_by_merge=kept_by_merge)
         self.gone.add(cid)
 
     def erase(self, cid, client):
@@ -2030,6 +2030,19 @@ async def test_the_obligation_is_part_of_the_commit_of_the_deletion(world):
     world.commit_deletion('gone', client)
     apply_field_deletes(client)
     assert UNCHECKED not in marker(client)
+
+
+@pytest.mark.parametrize('first, again, left', [(False, True, True), (True, False, True), (False, False, False)])
+async def test_a_retried_deletion_owes_the_look_and_the_voice_samples(world, first, again, left):
+    apart(world)
+    client = world.firestore()
+    with pytest.MonkeyPatch().context() as patch:
+        patch.setattr(beside, 'clean_neighbours', lambda *a: None)
+        world.commit_deletion('gone', client, voices=first)
+        del marker(client)[UNCHECKED]
+        world.commit_deletion('gone', client, voices=again)
+    assert marker(client)[UNCHECKED]['recordings'] == ['live']
+    assert marker(client).get(conversation_tombstones.ERASES_VOICE_SAMPLES, False) is left
 
 
 @pytest.mark.parametrize('why', ['error', 'hold'])

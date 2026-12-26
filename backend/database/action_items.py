@@ -10,6 +10,10 @@ this store owns documents only -- list-shaping policy lives at the callers
 from __future__ import annotations
 
 from copy import deepcopy
+from time import time_ns
+from config.action_item_identity import action_item_refresh_preserve_enabled
+from database import action_item_refresh_policy as policy
+from config.action_item_similarity import sketch
 from database.action_item_fence import ActionItemCommitFence, fenced_action_item_commit
 import base64
 import json
@@ -34,6 +38,7 @@ from database.dream_dirty import after_write
 from google.api_core.exceptions import (
     DeadlineExceeded as FirestoreDeadlineExceeded,
     GoogleAPICallError,
+    InvalidArgument,
     NotFound,
 )
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
@@ -54,7 +59,7 @@ from database.firestore_index_registry import (
     ACTION_ITEMS_CANONICAL_COMPLETION_COUNT_QUERY,
     ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY,
 )
-from ._client import db, get_firestore_client
+from ._client import db, get_firestore_client, is_document_size_limit_error, run_in_transaction
 from utils.observability.fallback import record_fallback
 from utils.observability.external_lists import observe_action_items_rows
 from utils.observability.firestore_request_reads import ReadComponent, read_component
@@ -1118,18 +1123,88 @@ def delete_action_item(uid: str, action_item_id: str) -> bool:
     Returns:
         True if deleted successfully, False otherwise
     """
-    return FirestoreActionItems(uid, firestore_client=db).delete_document(action_item_id)
+    if not action_item_refresh_preserve_enabled():
+        return FirestoreActionItems(uid, firestore_client=db).delete_document(action_item_id)
+    return bool(_remove(uid, [action_item_id]))
 
 
 def delete_action_items_batch(uid: str, action_item_ids: List[str]) -> List[str]:
-    """
-    Delete multiple action items by id, chunking into 500-op Firestore batches.
+    """Missing ids are successful no-ops, including for downstream vector and reminder cleanup."""
+    if not action_item_refresh_preserve_enabled():
+        return FirestoreActionItems(uid, firestore_client=db).delete_documents(action_item_ids)
+    # Leave room for both task deletes and conversation receipts in a 500-write commit.
+    for start in range(0, len(action_item_ids), 250):
+        _remove(uid, action_item_ids[start : start + 250])
+    return action_item_ids
 
-    Skips per-id existence reads: batch.delete() is a no-op for missing
-    docs, and downstream vector + FCM cleanup are both idempotent for
-    unknown ids.
-    """
-    return FirestoreActionItems(uid, firestore_client=db).delete_documents(action_item_ids)
+
+def _remove(uid: str, ids: list[str]) -> int:
+    """Record a person's intent atomically with deletion when the conversation has room."""
+    user = db.collection('users').document(uid)
+    refs = [user.collection('action_items').document(i) for i in ids]
+
+    count = 0
+
+    def write(tx):
+        nonlocal count
+        rows = {snap.id: typed_doc(snap) for snap in db.get_all(refs, transaction=tx) if snap.exists}
+        # A commit whose reply was lost can leave a retry with no rows.
+        count = max(count, len(rows))
+        grouped: dict[str, dict] = {}
+        for task_id, row in rows.items():
+            if cid := row.get('conversation_id'):
+                grouped.setdefault(cid, {})[task_id] = row
+        conversations = [user.collection('conversations').document(cid) for cid in grouped]
+        snapshots = (
+            list(db.get_all(conversations, field_paths=[policy.RECEIPT, 'deleted'], transaction=tx))
+            if conversations
+            else []
+        )
+        control = user.collection(TASK_INTELLIGENCE_CONTROL_COLLECTION).document(TASK_INTELLIGENCE_CONTROL_DOCUMENT)
+        generation = typed_doc(control.get(transaction=tx)).get('account_generation', 0) if snapshots else 0
+        for snap in snapshots:
+            if not snap.exists or typed_doc(snap).get('deleted'):
+                continue
+            prior = typed_doc(snap).get(policy.RECEIPT) or {}
+            tasks = grouped[snap.id]
+            if prior.get('generation', generation) != generation:
+                prior = {}
+            tasks = {i: row for i, row in tasks.items() if row.get('account_generation', 0) == generation}
+            if not tasks or prior.get('full'):
+                continue
+            ledger = deepcopy(prior.get('keys') or {})
+            policy.enroll(ledger, tasks)
+            receipt = policy.remember(prior, generation, ledger)
+            removed = dict(prior.get('removed') or {})
+            for i, row in tasks.items():
+                removed[i] = dict(
+                    lines=sorted(policy.lines(row)), sketch=sketch(row.get('description'), i), at=time_ns()
+                )
+            receipt['removed'] = policy.newest(removed)
+            tx.update(snap.reference, {policy.RECEIPT: receipt})
+        for ref in refs:
+            tx.delete(ref)
+
+    try:
+        with fenced_action_item_commit(uid):
+            run_in_transaction(db, write)
+    except InvalidArgument as error:
+        if not is_document_size_limit_error(error):
+            raise
+        record_fallback(
+            component='conversation_notes',
+            from_mode='task_delete_with_receipt',
+            to_mode='task_delete_only',
+            reason='other',
+            outcome='degraded',
+        )
+        FirestoreActionItems(uid, firestore_client=db).delete_documents(ids)
+        return count
+    for i in ids:
+        _purge_proactivity_source(uid, i)
+    if count:
+        bump_action_items_list_version(uid)
+    return count
 
 
 def delete_action_items_for_conversation(uid: str, conversation_id: str) -> int:

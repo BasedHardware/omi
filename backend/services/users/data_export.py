@@ -11,6 +11,7 @@ from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
 from utils.conversations.media_disclosure import pairing_allows, project_card
 from database import conversations as conversations_db
+from database.action_item_refresh_policy import RECEIPT
 from database.action_items import iter_all_action_items
 from database.plugin_user_state import export_plugin_user_state
 from database.recording_cuts import SEND_BLOCKED
@@ -37,6 +38,7 @@ from utils.other.portability_read import (
     iter_portability_guarded,
     portability_read_scope,
 )
+from utils.speakers.person_pool import HELD_KEY
 
 JsonRecord = dict[str, Any]
 
@@ -440,8 +442,9 @@ def _iter_user_data_export_from_spool(
             # Below or beside a cut conversation, no raw transcript, quote or correction has a trustworthy boundary.
             if visible.row is conv and isinstance(conv_id, str) and conv_id:
                 whole_conv_ids.append(conv_id)
-            # Names a conversation the user deleted, and only a vendor send check reads it.
-            shown = {key: value for key, value in visible.row.items() if key != SEND_BLOCKED}
+            # The first names a conversation the user deleted, and only a vendor send check reads it. The second is the
+            # server's own record of the tasks they deleted.
+            shown = {key: value for key, value in visible.row.items() if key not in (SEND_BLOCKED, RECEIPT)}
             yield "    " + _dumps_record(shown, indent=4)
     finally:
         raw_conversations.close()
@@ -500,7 +503,10 @@ def _iter_user_data_export_from_spool(
 
     # Soft-dismissed people stay in the user's portable archive even though
     # normal product and MCP reads hide them.
-    people = cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
+    people = [
+        {key: value for key, value in person.items() if key != HELD_KEY}
+        for person in cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
+    ]
     yield '  "people": ' + _dumps_record(list(sources.people(people)), indent=2) + ",\n"
 
     # Plugins-service connections (Notion CRM, Zapier, Multion) live outside users/{uid}.

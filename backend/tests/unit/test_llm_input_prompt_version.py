@@ -132,8 +132,9 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-18': '4a02112a81ce738e9a526a4e555086b6a324ddf5e42394bef6793b278044c4cc',
         # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED).
         'notes-19': '4d5ee19f10145b7e743725ac10d6897a7045556f2d71c343648a659be60a0abd',
-        # notes-20 leaves tasks of a deleted conversation out of search_tasks in notes_agent_tools.py.
-        'notes-20': 'cc196bbefa7e505310b191dbce0b614ae8ddb1565fecf1c91a1786e1b9ef8b13',
+        # notes-20 leaves tasks of a deleted conversation out of search_tasks and get_past_meeting in
+        # notes_agent_tools.py.
+        'notes-20': '23f49deb8db5c8082030794ff111e76c044c5431ff07f999786b92d3f53532b6',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

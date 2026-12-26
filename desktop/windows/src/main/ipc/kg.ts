@@ -1,4 +1,4 @@
-import { app, ipcMain } from 'electron'
+import { app, ipcMain, type WebContents } from 'electron'
 import { join } from 'path'
 import { Worker } from 'worker_threads'
 import {
@@ -8,6 +8,12 @@ import {
   queryKgNodes,
   searchIndexedFiles
 } from './db'
+import {
+  isReadOnlySql,
+  tablesAllowed,
+  rejectDangerousShape,
+  wrapWithRowCap
+} from '../assistants/core/readOnlySql'
 import { guardSelect } from '../../shared/sqlGuard'
 import { KgWriteQueue } from './kgWriteQueue'
 import type { LocalKnowledgeGraph } from '../../shared/types'
@@ -62,7 +68,14 @@ export function withKgGraphCleared<T>(clear: () => Promise<T>): Promise<T> {
 // IPC handlers
 // ---------------------------------------------------------------------------
 
-export function registerKgHandlers(): void {
+const KG_TABLES = new Set([
+  'local_kg_nodes',
+  'local_kg_edges',
+  'indexed_files',
+  'local_conversation'
+])
+
+export function registerKgHandlers(mainContents: () => WebContents | undefined): void {
   // Terminate the worker thread before Electron quits so the process does not
   // hang waiting for the background thread and the SQLite connection it holds.
   app.on('before-quit', () => {
@@ -100,9 +113,21 @@ export function registerKgHandlers(): void {
   ipcMain.handle('kg:searchFiles', async (_e, q: string, fileType?: string, limit?: number) =>
     searchIndexedFiles(q, fileType, limit)
   )
-  // The chat agent writes SQL here. guardSelect validates read-only + single
-  // statement; execSafeSelect runs it on a readonly connection (defense in depth).
-  ipcMain.handle('kg:executeSql', async (_e, sql: string) =>
-    execSafeSelect(guardSelect(String(sql ?? '')))
-  )
+  ipcMain.handle('kg:executeSql', async (e, sql: string) => {
+    const main = mainContents()
+    if (
+      !main ||
+      main.isDestroyed() ||
+      e.sender !== main ||
+      !e.senderFrame ||
+      e.senderFrame !== main.mainFrame
+    ) {
+      throw new Error('Query rejected')
+    }
+    const query = guardSelect(sql)
+    if (!isReadOnlySql(query) || !tablesAllowed(query, KG_TABLES) || rejectDangerousShape(query)) {
+      throw new Error('Query rejected')
+    }
+    return execSafeSelect(wrapWithRowCap(query, 200))
+  })
 }
