@@ -513,20 +513,21 @@ def test_a_parked_owners_closed_window_is_loaded_only_for_a_recording_that_still
     assert page.independent == (frozenset() if parked else {'do', 'o'})
 
 
+@pytest.mark.parametrize('error', [store.TranscriptBlobAbsent, store.MultipartTranscriptUnreadable])
 @pytest.mark.parametrize(
     'window, parked, refusal',
     [
-        ({'status': 'in_progress'}, 1, store.TranscriptBlobAbsent),
+        ({'status': 'in_progress'}, 1, 'itself'),
         # Provisional: this pass may still move its edges.
-        ({'status': 'completed', 'v3_unlocked': True}, 1, store.TranscriptBlobAbsent),
+        ({'status': 'completed', 'v3_unlocked': True}, 1, 'itself'),
         # Its admission can still be rolled back to an open window.
-        ({'status': 'processing'}, 1, store.TranscriptBlobAbsent),
+        ({'status': 'processing'}, 1, 'itself'),
         # A commit made for an opened card ends the park and keeps the pointer. This refusal parks the owner again.
         ({'status': 'completed'}, 0, Conflict),
         ({'status': 'completed'}, 1, None),
     ],
 )
-def test_an_unreadable_window_stops_the_pass_only_while_it_can_change(monkeypatch, window, parked, refusal):
+def test_an_unreadable_window_stops_the_pass_only_while_it_can_change(monkeypatch, window, parked, refusal, error):
     rows = {}
     healthy(rows)
     open_window(rows, heavy=False)
@@ -536,13 +537,13 @@ def test_an_unreadable_window_stops_the_pass_only_while_it_can_change(monkeypatc
 
     def unreadable(uid, snapshot, **options):
         if snapshot.id == 'do':
-            raise store.TranscriptBlobAbsent('synthetic unavailable blob')
+            raise error('synthetic unavailable text')
         return decode(uid, snapshot, **options)
 
     monkeypatch.setattr(store, 'decode_row', unreadable)
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
     if refusal:
-        with pytest.raises(refusal):
+        with pytest.raises(error if refusal == 'itself' else refusal):
             store.load('u', firestore_client=MemoryQuery(rows))
     else:
         recordings, existing, _ = store.load('u', firestore_client=MemoryQuery(rows))
