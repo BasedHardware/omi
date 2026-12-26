@@ -89,6 +89,11 @@ def _refusal(job: dict, now: float) -> str | None:
         or not two_empty_recognizers(recovery.get('recognizers'))
     ):
         return 'not_heard_twice'
+    return _spoken(job)
+
+
+def _spoken(job: dict) -> str | None:
+    """The phone keeps its own copy of sound with this much speech and no words. No upload with such a piece is finished."""
     speech = measured_speech(job)
     if speech is None:
         return 'not_measured'
@@ -121,6 +126,10 @@ def completed_result(partial: dict, closed: int, silent: int, total: int) -> dic
     return result
 
 
+class Malformed(Exception):
+    """A row that cannot be read as one of ours. Nothing was written."""
+
+
 class NoSpeechClose:
     def __init__(self, store: Any):
         self.store = store
@@ -134,13 +143,19 @@ class NoSpeechClose:
 
         def attempt(transaction: Any) -> str:
             touched.clear()
-            return body(FirestoreTransaction(client, self.store.namespace, transaction), transaction, touched)
+            try:
+                return body(FirestoreTransaction(client, self.store.namespace, transaction), transaction, touched)
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                raise Malformed from error  # Raised, so that the transaction is dropped whole.
 
-        outcome = run_with_transaction_contention_retry(
-            lambda: client.transaction(max_attempts=1, **options),
-            firestore.transactional(attempt),
-            operation_name='batch_no_speech_close',
-        )
+        try:
+            outcome = run_with_transaction_contention_retry(
+                lambda: client.transaction(max_attempts=1, **options),
+                firestore.transactional(attempt),
+                operation_name='batch_no_speech_close',
+            )
+        except Malformed:
+            return 'malformed'
         mirror_refresh(self.store.namespace, touched)
         return outcome
 
@@ -193,8 +208,11 @@ class NoSpeechClose:
                 elif not _settled(job, entry, uid):
                     return 'sibling_waits'
                 else:
+                    outcome = (entry.get('result') or {}).get('outcome')
+                    if outcome == 'no_recoverable_speech' and (why := _spoken(job)):
+                        return why
                     siblings[sid] = entry['projection_state']
-                    silent += (entry.get('result') or {}).get('outcome') == 'silence'
+                    silent += outcome == 'silence'
             if len(pieces) != partial['held_segments']:
                 return 'upload_changed'
             result = completed_result(partial, len(pieces), silent, len(ids))
@@ -274,7 +292,13 @@ class NoSpeechClose:
                 job, _ = self.fence.checked(tx, sid, allow_no_speech_close=True)
                 if (job.get(NO_SPEECH_CLOSE) or {}).get('plan') != plan or job.get('state') != 'quarantine_parked':
                     return 'upload_changed'
-            siblings = {sid: tx.get('results', sid) for sid in closed['siblings']}
+            siblings = {}
+            for sid in closed['siblings']:
+                found = tx.get('results', sid).get('projection_state')
+                if found not in {'completed', 'erased', None}:
+                    return 'upload_changed'
+                if found == 'completed':  # What was erased meanwhile stays erased.
+                    siblings[sid] = closed['siblings'][sid]
             sound = self._sound(transaction, ids)
             before = closed['before']
 
@@ -285,19 +309,15 @@ class NoSpeechClose:
                     'result': before['result'],
                     'completed_at': _DROP,
                     'updated_at': before['updated_at'] or _DROP,
-                    'expires_at': before['expires_at'] or _DROP,
                     NO_SPEECH_CLOSE: _DROP,
+                    **_old_end(before['expires_at'], at),
                 },
             )
-            transaction.update(
-                self._ref('intakes', ledger['job_id']), {'expires_at': before['intake_expires_at'] or _DROP}
-            )
+            if end := _old_end(before['intake_expires_at'], at):
+                transaction.update(self._ref('intakes', ledger['job_id']), end)
             for sid in closed['pieces']:
                 transaction.update(self._ref('jobs', sid), {NO_SPEECH_CLOSE: _DROP, 'expires_at': _DROP})
-            for sid, entry in siblings.items():
-                if entry.get('projection_state') != 'completed':
-                    continue  # Erased meanwhile: nothing of it comes back.
-                state = closed['siblings'][sid]
+            for sid, state in siblings.items():
                 transaction.update(self._ref('jobs', sid), {'expires_at': _DROP})
                 transaction.update(
                     self._ref('results', sid),
@@ -315,6 +335,13 @@ class NoSpeechClose:
             return 'reopened'
 
         return self._run(body)
+
+
+def _old_end(end: datetime | None, at: datetime) -> dict:
+    """The end date a record had before. One that has passed is not put back: the record would go at once."""
+    if end and end <= at + REOPEN_MARGIN:
+        return {}
+    return {'expires_at': end or _DROP}
 
 
 def _stays(row: Any) -> bool:

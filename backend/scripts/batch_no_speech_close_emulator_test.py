@@ -152,7 +152,7 @@ def test_the_program_plans_closes_checks_and_undoes(plane, monkeypatch, tmp_path
         1,
     )
     assert stat.S_IMODE((tmp_path / 'plan.json').stat().st_mode) == 0o600
-    assert UID not in json.dumps(planned)
+    assert planned['reads_an_hour_after_apply_at_most'] == 1 and UID not in json.dumps(planned)
     assert everything(client) == before
     checksum = ('--checksum', planned['checksum'])
 

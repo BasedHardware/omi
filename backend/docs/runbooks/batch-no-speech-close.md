@@ -8,7 +8,7 @@ never ends on the server, and the phone keeps asking for it.
 
 **Which uploads:** every waiting piece is `quarantine_parked`, was heard as empty by both recognizers, and has less than
 two seconds of speech in every measurement (held, worker, recognizers). With two seconds or more the phone keeps its own
-copy, so such an upload is left alone. All other pieces are on their card already or are silent. Server recordings,
+copy, so such an upload is left alone. The same holds for a piece beside it that ended without words. All other pieces are on their card already or are silent. Server recordings,
 joined uploads, an account with a legal hold, a deleted account or conversation and a changed privacy level are refused.
 
 **What changes:**
@@ -39,8 +39,12 @@ python scripts/batch_no_speech_close.py undo  --stage prod --plan PLAN --checksu
 (`durable_status`) first: without it the phone hears "failed". Start with one upload, read it back, then the rest. A
 second `apply` skips what is done.
 
-**Undo** puts every row back as it was, for 29 days, only the clocks of the finished projection start anew. After that the
-sound may be gone and `undo` answers `too_late`. What was erased meanwhile stays erased.
+**How many.** The hourly count of stuck people reads every closed piece, for 45 days. That pass may read 20,000 rows and
+uses about 11,500. `plan` says how many reads a run adds. Keep all runs of 45 days together below 3,000 pieces.
+
+**Undo** puts every row back as it was, for 29 days. The clocks of the finished projection start anew, and a record whose
+old end date has passed keeps the later one. After 29 days the sound may be gone and `undo` answers `too_late`. What was
+erased meanwhile stays erased. When a piece changed in another way, `undo` answers `upload_changed` and writes nothing.
 
 **Deploy and rollback.** A server without this change tells the phone that a closed upload has "failed". The app then marks
 the recording as not uploaded and sends it again. No sound is lost, but the upload comes back. So run `apply` only when

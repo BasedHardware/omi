@@ -17,6 +17,7 @@ from database.batch_pipeline_recovery_fence import NO_SPEECH_CLOSE, RecoveryFenc
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_terminal_empty import EMPTY_FAILURE
 from database.legal_holds import LEGAL_HOLD_SCHEMA_VERSION, LegalHoldActive
+from scripts.batch_no_speech_close import uploads_of
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import intake
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
@@ -236,6 +237,50 @@ def test_what_was_erased_in_between_stays_erased(upload):
     assert _row(client, 'artifacts', 'a-talk')['cleanup_after'] and _row(client, 'artifacts', 'a-talk')['uri']
 
 
+@pytest.mark.parametrize('found', ['quarantine_held', 'pending', 'ready'])
+def test_an_upload_whose_talk_changed_is_not_reopened(upload, found):
+    client = upload[0]
+    assert _close(upload) == 'closed'
+    _row(client, 'results', 'talk-1').update(projection_state=found)
+    before = deepcopy(client.rows)
+    assert _reopen(upload) == 'upload_changed'
+    assert client.rows == before
+
+
+def test_an_end_that_has_passed_is_not_put_back(upload):
+    """The partial record of an old upload ends by itself. Reopened after that day, it must not go at once."""
+    client = upload[0]
+    soon = datetime.fromtimestamp(NOW + 5 * DAY, timezone.utc)
+    _ledger(client)['expires_at'] = _row(client, 'intakes', JOB)['expires_at'] = soon
+    assert _close(upload) == 'closed'
+    kept = _ledger(client)['expires_at']
+    assert _reopen(upload, NOW + 20 * DAY) == 'reopened'
+    assert _ledger(client)['expires_at'] == _row(client, 'intakes', JOB)['expires_at'] == kept
+    assert kept > datetime.fromtimestamp(NOW + 40 * DAY, timezone.utc) and _ledger(client)['status'] == 'partial'
+    assert _close(upload, NOW + 20 * DAY, 'second') == 'closed' and _reopen(upload, NOW + 21 * DAY, 'second')
+    assert _ledger(client)['expires_at'] == kept
+
+
+def test_a_date_still_ahead_is_put_back(upload):
+    client = upload[0]
+    ahead = datetime.fromtimestamp(NOW + 5 * DAY, timezone.utc)
+    _ledger(client)['expires_at'] = _row(client, 'intakes', JOB)['expires_at'] = ahead
+    assert _close(upload) == 'closed' and _reopen(upload, NOW + 2 * DAY) == 'reopened'
+    assert _ledger(client)['expires_at'] == _row(client, 'intakes', JOB)['expires_at'] == ahead
+
+
+@pytest.mark.parametrize('speech, reason', [(None, 'not_measured'), (2.0, 'speech'), (1.9, 'closed')])
+def test_speech_without_words_beside_it_keeps_the_upload_open(upload, speech, reason):
+    """The ordinary end of such an upload tells the phone to keep its copy. This one could not."""
+    client = upload[0]
+    talk = _row(client, 'jobs', 'talk-1')
+    talk.update(measured_held_vad_speech_seconds=speech, worker_vad_receipt=_receipt(talk, 0.4))
+    _row(client, 'results', 'talk-1')['result']['outcome'] = 'no_recoverable_speech'
+    before = deepcopy(client.rows)
+    assert _close(upload) == reason
+    assert (client.rows == before) is (reason != 'closed')
+
+
 def test_a_piece_erased_before_keeps_its_own_end(upload):
     client = upload[0]
     del client.rows[(KEYS['jobs'], 'talk-1')]
@@ -345,6 +390,12 @@ def _binding(**fields):
         (_set('jobs', 'quiet', projection_binding='broken'), 'malformed'),
         (_set('results', 'talk-1', projection_state='erased', owner_key='someone-else'), 'sibling_waits'),
         (_binding(content_id=None), 'malformed'),
+        (_set('jobs', 'quiet', capture_at='broken'), 'malformed'),
+        (lambda client: client.rows[(KEYS['jobs'], 'quiet')].pop('capture_at'), 'malformed'),
+        (lambda client: client.rows[(KEYS['jobs'], 'quiet')]['projection_binding'].pop('segment_ids'), 'malformed'),
+        (_binding(unknown='field'), 'malformed'),
+        (_set('results', 'talk-1', projection='broken'), 'malformed'),
+        (_of_ledger(batch_pipeline=None), 'malformed'),
         (_set('jobs', 'talk-1', state='result_ready'), 'sibling_waits'),
         (_set('intakes', JOB, owner_cancelled_at=NOW), 'upload_changed'),
         (_set('intakes', JOB, coalesce_group='group'), 'upload_changed'),
@@ -392,6 +443,16 @@ def test_the_highest_of_all_measurements_counts(upload):
     assert refusal({**job, 'worker_vad_receipt': _receipt({'audio_uri': 'another'}, 0)}, NOW) == 'not_measured'
     assert refusal({**job, 'measured_held_vad_speech_seconds': 1.9}, NOW) is None
     assert refusal({**job, 'measured_held_vad_speech_seconds': None}, NOW) == 'not_measured'
+
+
+@pytest.mark.parametrize(
+    'broken', [{'recovery': 'broken'}, {'projection_binding': 'broken'}, {'projection_binding': {}}, {'owner_id': None}]
+)
+def test_the_plan_counts_a_malformed_piece_and_goes_on(upload, broken):
+    client, store, _ = upload
+    client.rows[(KEYS['jobs'], 'another')] = {**deepcopy(_row(client, 'jobs', 'quiet')), **broken}
+    found, counted = uploads_of(store, ['another', 'quiet'], NOW)
+    assert (found, counted) == ([(UID, CONTENT)], {'can_close': 1, 'malformed': 1})
 
 
 def test_an_upload_with_only_silence_beside_it_says_so(upload):

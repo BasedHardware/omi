@@ -43,7 +43,9 @@ from database.sync_ledger import sync_content_ledger_ref
 
 OPERATION = 'batch-no-speech-close-v1'
 WORKERS = 8
-MAX_PIECES = 20_000
+# The hourly count of stuck people reads each closed piece once, for as long as its row is kept (45 days). That pass may
+# read 20,000 rows and uses about 11,500. The runbook: all runs of 45 days together stay below this number.
+MAX_PIECES = 3_000
 
 
 def checksum(plan: dict) -> str:
@@ -147,6 +149,7 @@ def main(argv=None):
         with os.fdopen(os.open(args.plan, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as out:
             json.dump(plan, out)
         report = {'pieces': pieces, 'uploads': Counter(answers), 'people': len({uid for uid, _ in chosen})}
+        report['reads_an_hour_after_apply_at_most'] = pieces['can_close']
         return {**report, 'checksum': checksum(plan)}
 
     plan = json.loads(read_private(args.plan))
