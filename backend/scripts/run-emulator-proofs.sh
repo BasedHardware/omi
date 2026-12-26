@@ -176,6 +176,8 @@ run_proof "conversation merge twice (own audio copied forward, then erased)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_merge_own_audio_firestore.py
 run_proof "merge, lease and empty-recording transactions (deletion and stale-worker races)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_refactor_integration_emulator.py
+run_proof "change journal and the pre-pairing mark (record, undo, redo)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_early_recording_undo_emulator.py
 run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
@@ -264,7 +266,7 @@ run_proof "summary task recovery, concurrency and expiry" \
   tests/integration/test_summary_task_promotion_emulator.py \
   tests/integration/test_candidate_accept_expiry_emulator.py -q
 run_proof "task rewrite (a person's changes, two workers, a stop at each commit)" \
-  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_task_rewrite_emulator.py
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_task_rewrite_emulator.py tests/integration/test_task_dates_emulator.py
 run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_enrichment_unreadable_transcript_firestore.py

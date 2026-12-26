@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, AsyncMock
 from fastapi import HTTPException, Response
 import pytest
 
+from database.conversation_merge_policy import source_has_merge_receipt
 from database import conversation_tombstones as tombstones
 from database import owner_data_registry, user_data_deletion
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
@@ -28,7 +29,9 @@ from database.legal_holds import (
 )
 from google.api_core.exceptions import Aborted, AlreadyExists, InvalidArgument
 from google.cloud.firestore_v1 import DELETE_FIELD
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from testing.import_isolation import stub_modules, AutoMockModule
+from utils.client_device import delete_was_tapped
 from utils.log_sanitizer import sanitize
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -71,14 +74,14 @@ class Transaction:
 
 class Batch:
     def __init__(self):
-        self.refs = []
+        self.writes = []
 
-    def delete(self, ref):
-        self.refs.append(ref)
+    def __getattr__(self, write):  # delete, create, update or set
+        return lambda ref, *data: self.writes.append((getattr(ref, write), data))
 
     def commit(self):
-        for ref in self.refs:
-            ref.delete()
+        for write, data in self.writes:
+            write(*data)
 
 
 class Ref:
@@ -98,6 +101,12 @@ class Ref:
     def create(self, data):
         if self.path in self.store.rows:
             raise AlreadyExists('exists')
+        self.store.rows[self.path] = data
+
+    def update(self, data):
+        self.store.rows[self.path].update(data)
+
+    def set(self, data):
         self.store.rows[self.path] = data
 
     def delete(self):
@@ -150,6 +159,8 @@ def function(path, name, namespace):
         namespace['nullcontext'] = nullcontext
         namespace['ExitStack'] = ExitStack
         namespace.setdefault('accepts_conversation_deletes', lambda: False)
+        namespace.setdefault('delete_was_tapped', delete_was_tapped)
+        namespace.setdefault('source_has_merge_receipt', source_has_merge_receipt)
         namespace.setdefault('settle_interrupted_delete', lambda *args: None)
         namespace.setdefault('destructive_operation_gate', lambda *args, **kwargs: nullcontext())
         namespace.setdefault('CONVERSATION_DELETE_GATE_WAIT_SECONDS', 0.0)
@@ -199,7 +210,8 @@ def store(monkeypatch):
 def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store):
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
-    assert set(row) == {'conversation_id', 'deleted_at', 'client_session_id', 'created_at', 'started_at'}
+    times = {'deleted_at', 'created_at', 'started_at'}
+    assert set(row) == {'conversation_id', 'client_session_id', 'erases_voice_samples', *times}
     assert row['started_at'] == 'original-start'
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
@@ -238,6 +250,48 @@ def test_recorded_delete_hides_a_row_at_the_size_ceiling(store, segments):
     row = store.rows['users/u/conversations/c']
     assert row['deleted'] is True and 'structured' not in row
     assert row.get('transcript_segments') == (segments if isinstance(segments, dict) else None)
+
+
+@pytest.mark.parametrize('with_row', [True, False])
+def test_only_a_delete_that_a_person_started_covers_the_voice_samples_and_a_retry_never_undoes_it(store, with_row):
+    if not with_row:
+        del store.rows['users/u/conversations/c']
+    tombstones.record_deletion('u', 'c')
+    marker = store.rows['users/u/deleted_conversations/c']
+    first = dict(marker)
+    assert not tombstones.erases_voice_samples('u', 'c') and tombstones.left_voice_samples('u', 'c')
+    tombstones.record_deletion('u', 'c', voice_samples_too=True)
+    tombstones.record_deletion('u', 'c')
+    marker = store.rows['users/u/deleted_conversations/c']
+    assert marker == {**first, 'erases_voice_samples': True}
+    assert tombstones.erases_voice_samples('u', 'c') and tombstones.erases_voice_samples('u', 'gone', 'c')
+    assert not tombstones.erases_voice_samples('u', 'gone') and not tombstones.erases_voice_samples('other-user', 'c')
+    assert not tombstones.left_voice_samples('u', 'c') and not tombstones.left_voice_samples('u', 'gone')
+    assert tombstones.erases_voice_samples('u', 'gone') is None
+    store.rows['users/u/deleted_conversations/left'] = {'erases_voice_samples': False}
+    assert tombstones.erases_voice_samples('u', 'left', 'c') and tombstones.erases_voice_samples('u', 'c', 'left')
+    marker['erases_voice_samples'] = 'yes'
+    assert tombstones.erases_voice_samples('u', 'c') is None
+
+
+def test_the_marker_of_a_merged_source_says_nothing_about_voice_samples(store):
+    tombstones.record_deletion('u', 'c', voice_samples_too=None)
+    assert 'erases_voice_samples' not in store.rows['users/u/deleted_conversations/c']
+    assert not tombstones.left_voice_samples('u', 'c') and not tombstones.erases_voice_samples('u', 'c')
+
+
+@pytest.mark.parametrize('in_transaction, go', [(True, False), (False, False), (False, True)])
+@pytest.mark.parametrize('voices_too', [True, False])
+def test_a_delete_of_a_source_that_a_merge_took_over_says_nothing_about_voice_samples(
+    store, in_transaction, go, voices_too
+):
+    """The developer API and scripts write this marker without asking the merge."""
+    store.rows['users/u/conversations/c'].update(
+        transcript_corrections_moved_to='merged', sync_batch_session_id='session' if go else None
+    )
+    for _ in range(2):  # The first writes the marker, a repeat finds it.
+        tombstones.record_deletion('u', 'c', expected_exists=in_transaction, voice_samples_too=voices_too)
+        assert 'erases_voice_samples' not in store.rows['users/u/deleted_conversations/c']
 
 
 @pytest.mark.parametrize('expected_exists', [True, False])
@@ -658,6 +712,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
         {
             'conversation_tombstones': tombstones,
             'HTTPException': HTTPException,
+            'is_pre_pairing_quarantined': is_pre_pairing_quarantined,
             'logger': MagicMock(),
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c', 'sync_merged_from': ['donor']}),
             'released_audio_purge_paused': lambda: True,
@@ -712,6 +767,7 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         {
             'conversation_tombstones': tombstones,
             'HTTPException': HTTPException,
+            'is_pre_pairing_quarantined': is_pre_pairing_quarantined,
             'logger': MagicMock(),
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c'}),
             'vector_db': SimpleNamespace(delete_vector=MagicMock(), delete_transcript_chunk_vectors=MagicMock()),

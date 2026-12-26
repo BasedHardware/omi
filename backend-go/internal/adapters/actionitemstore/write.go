@@ -162,7 +162,7 @@ func findByIdempotencyKey(tx *docstore.Tx, owner, key string, generation int64) 
 		if generation == 0 && stamped && stored != 0 {
 			continue
 		}
-		if !row.Fields.Deleted() {
+		if !row.Fields.Deleted() && !row.Fields.Hidden() {
 			return row, true, nil
 		}
 	}
@@ -283,8 +283,8 @@ func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (boo
 		if err != nil {
 			return false, err
 		}
-		if found {
-			rows[i] = fields
+		if found && !fields.Hidden() {
+			rows[i] = fields // A hidden task stays, and is screened like one that does not exist.
 		}
 	}
 	if screen != nil {

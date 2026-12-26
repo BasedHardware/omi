@@ -241,3 +241,38 @@ func TestAgeSampleReadsAndPlans(t *testing.T) {
 		}
 	}
 }
+
+func explain(t *testing.T, s *Store, sql string, args ...any) string {
+	t.Helper()
+	// Force the planner to price a large table: with 160 rows a sequential scan always wins.
+	conn, err := s.pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err = conn.Exec(t.Context(), "SET enable_seqscan=off"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, resetErr := conn.Exec(t.Context(), "RESET enable_seqscan"); resetErr != nil {
+			t.Error(resetErr)
+		}
+	}()
+	rows, err := conn.Query(t.Context(), "EXPLAIN "+sql, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		out.WriteString(line + "\n")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}

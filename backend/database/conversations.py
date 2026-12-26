@@ -14,6 +14,7 @@ from database import conversation_visibility_counts, processing_backlog, speaker
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
+from database import conversation_merge_policy
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
@@ -61,7 +62,7 @@ from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
@@ -888,6 +889,7 @@ def prepare_conversation_for_read(
             if current_portability_read() is not None:
                 raise
             data['transcript_segments'] = []
+    data.pop('action_item_refresh', None)  # Internal task identities and deletion fingerprints.
     data.pop('live_transcript_replay_receipt', None)
     _reveal_user_corrections_for_read(data, uid)
     if is_completed_rule_discard(data):
@@ -1968,6 +1970,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
 
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_data['id'])
+    summary_tx = None
     summary_receipt = None
     delivery_outcome = None
     summary_changed = False
@@ -1978,6 +1981,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     @track_queue_transaction(firestore.transactional)
     def _write_processing_result(transaction):
         nonlocal summary_receipt, summary_changed, delivery_outcome, ledger_stages, source_revision
+        nonlocal summary_tx
+        summary_tx = transaction
         summary_receipt = None
         delivery_outcome = None
         summary_changed = False
@@ -1993,6 +1998,9 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
+            merge_job = write_data.get(conversation_merge_policy.TARGET_JOB)
+            if merge_job is not None and existing.get(conversation_merge_policy.TARGET_JOB) != merge_job:
+                raise conversation_merge_policy.MergeTargetTaken()
             if existing.get('deleted'):
                 return
             if idle_automatic and not preserve_idle_processing_write(existing, write_data):
@@ -2103,6 +2111,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         transaction.set(conversation_ref, stamped)
 
     run_preloaded_transactional(db, _write_processing_result)
+    summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if ledger_stages:
         # After the real commit, in the ledger's own fenced transaction.
         pipeline_ledger.record_summary(
@@ -2230,6 +2239,7 @@ def persist_processing_result_with_lifecycle(
 
     stale_sync_revision = False
     first_completed = False
+    summary_tx = None
     summary_receipt = None
     delivery_outcome = None
     summary_changed = False
@@ -2244,11 +2254,12 @@ def persist_processing_result_with_lifecycle(
     @track_queue_transaction(firestore.transactional)
     def _persist(transaction) -> Literal['stored', 'fenced'] | conversations_v3_fence.PersistenceDecline:
         nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, ledger_stages, source_revision
-        nonlocal first_v3_summary
+        nonlocal first_v3_summary, summary_tx
         first_v3_summary = None
         repairs.clear()
         terminal_refusal = None
         summary_changed = False
+        summary_tx = transaction
         summary_receipt = None
         delivery_outcome = None
         stale_sync_revision = False
@@ -2628,6 +2639,8 @@ def persist_processing_result_with_lifecycle(
             outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
         )
     persisted = outcome == 'stored'
+    if persisted:
+        summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if persisted and first_v3_summary is not None:
         v3_metrics.safe_metric(
             lambda: v3_metrics.observe_server_to_summary(first_v3_summary, datetime.now(timezone.utc))
@@ -2887,7 +2900,7 @@ def discover_public_conversation_owner(conversation_id: str, cached_uid: str = '
     """
     from .firestore_read_metrics import FirestoreReadFamily, FirestoreReadMode, record_firestore_read
 
-    fields = ['id', 'owner_uid', 'visibility', 'deleted', 'is_locked', 'recording']
+    fields = ['id', 'owner_uid', 'visibility', 'deleted', 'is_locked', 'recording', *PAIRING_READ_FIELDS]
     if cached_uid:
         snapshot = (
             db.collection('users')
@@ -2900,10 +2913,7 @@ def discover_public_conversation_owner(conversation_id: str, cached_uid: str = '
             FirestoreReadSite.PUBLIC_CONVERSATION_OWNER_CACHE,
             FirestoreReadOutcome.HIT if snapshot.exists else FirestoreReadOutcome.MISS,
         )
-        if snapshot.exists:
-            candidates = [snapshot]
-        else:
-            candidates = []
+        candidates = [snapshot] if snapshot.exists else []
     else:
         candidates = []
     if not candidates:
@@ -2929,6 +2939,7 @@ def discover_public_conversation_owner(conversation_id: str, cached_uid: str = '
         or raw.get('recording')
         or raw.get('visibility') not in {'shared', 'public'}
         or is_soft_deleted(raw)
+        or is_pre_pairing_quarantined(raw)
         or raw.get('is_locked', False)
     ):
         return ''
@@ -3184,15 +3195,15 @@ def count_conversations_with_geolocation(uid: str, *, firestore_client: Any = No
     Single-field ``geolocation.latitude != null`` aggregation, served by
     Firestore's automatic single-field index. Adding ``discarded == False``
     would combine an inequality with an equality and need a composite index
-    that is not declared, so discarded conversations (including redirect
-    tombstones, which are stamped ``discarded=True``) are included in this count.
+    that is not declared, so discarded conversations and redirect tombstones are included.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     conversations_ref = client.collection('users').document(uid).collection(conversations_collection)
     query = conversations_ref.where(filter=FieldFilter('geolocation.latitude', '!=', None))
     result = query.count().get()
     recording_count = query.where(filter=FieldFilter('recording', '==', True)).count().get()
-    return max(0, int(result[0][0].value or 0) - int(recording_count[0][0].value or 0))
+    hidden = conversation_visibility_counts.count_early_with_geolocation(conversations_ref)
+    return max(0, int(result[0][0].value or 0) - int(recording_count[0][0].value or 0) - hidden)
 
 
 @transcript_multipart.bounded_read_attempt
@@ -4637,12 +4648,12 @@ def get_conversations_to_migrate(uid: str, target_level: str) -> List[dict]:
     users with a very large number of documents.
     """
     conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
-    all_conversations = conversations_ref.select(['data_protection_level', 'visibility']).stream()
+    rows = conversations_ref.select(['data_protection_level', 'visibility', 'deleted', *PAIRING_READ_FIELDS]).stream()
 
     to_migrate = []
-    for doc in all_conversations:
+    for doc in rows:
         doc_data = doc.to_dict()
-        if doc_data.get('visibility') in ['public', 'shared']:
+        if not conversation_markers.changes_protection_level(doc_data):
             continue
 
         current_level = doc_data.get('data_protection_level', 'standard')
@@ -4688,6 +4699,7 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
             'data_protection_level',
             'deleted',
             'visibility',
+            *PAIRING_READ_FIELDS,
             'transcript_segments',
             'transcript_segments_compressed',
             'manual_speaker_assignments',
@@ -4704,7 +4716,7 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
         @firestore.transactional
         def _migrate(transaction):
             current = doc_snapshot.reference.get(transaction=transaction).to_dict()
-            if not current or current.get('deleted') or current.get('visibility') in ('public', 'shared'):
+            if not current or not conversation_markers.changes_protection_level(current):
                 return False
             # Priors can exist before a repair stamps the row. Collect IDs even on a same-target retry.
             prior_ids.add(doc_snapshot.id)
@@ -4764,8 +4776,7 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
             transaction.update(doc_snapshot.reference, prepared)
             return True
 
-        listed = doc_snapshot.to_dict() or {}
-        if not listed.get('deleted') and listed.get('visibility') not in ('public', 'shared'):
+        if conversation_markers.changes_protection_level(doc_snapshot.to_dict() or {}):
             _migrate_photos_level(uid, doc_snapshot.reference, target_level)
         if run_preloaded_transactional(db, _migrate):
             # Photos stored between the first pass and the conversation's change of level.
@@ -5287,7 +5298,7 @@ def set_task_completion_on_action_items(
     @firestore.transactional
     def _set(transaction) -> bool:
         raw = conversation_ref.get(transaction=transaction).to_dict() or {}
-        if not raw or raw.get('recording') or is_soft_deleted(raw):
+        if not raw or raw.get('recording') or is_soft_deleted(raw) or is_pre_pairing_quarantined(raw):
             return False
         stored = (raw.get('structured') or {}).get('action_items')
         rows = copy.deepcopy(stored) if isinstance(stored, list) else []
@@ -5636,7 +5647,7 @@ def assign_conversation_speaker(
             current_id = raw['sync_merged_into']
             if not (raw := collection.document(current_id).get(transaction=transaction).to_dict()):
                 raise LookupError('Conversation not found')
-        if raw.get('deleted'):
+        if raw.get('deleted') or is_pre_pairing_quarantined(raw):
             raise LookupError('Conversation not found')
         access.require_assignable(transaction, user_ref, current_id, raw, live_capture=live_capture)
         ref = collection.document(current_id)

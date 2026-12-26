@@ -469,8 +469,13 @@ async def run_conversation_batch_purge(
     if kind == 'erasure':
         # An accepted delete's cascade erasure; the eraser is the delete route's own cascade.
         from routers.conversations import erase_accepted_conversation
+        from utils.conversations.merge_conversations import hide_held_voice_samples
 
-        run = functools.partial(conversation_batch_purge_jobs.run_erasure_job, erase=erase_accepted_conversation)
+        run = functools.partial(
+            conversation_batch_purge_jobs.run_erasure_job,
+            erase=erase_accepted_conversation,
+            hide=hide_held_voice_samples,
+        )
     elif kind == 'partial_erasure':
         # A delete whose request did not finish and that keeps the tasks.
         from routers.conversations import erase_interrupted_delete
@@ -932,8 +937,9 @@ def get_memory_summary_rating(memory_id: str, uid: str = Depends(auth.get_curren
     rating = get_conversation_summary_rating_score(memory_id)
     if not rating or rating.get('uid') != uid:
         return {'has_rating': False}
-    owner_record = conversations_db.get_conversation_raw_snapshot(uid, memory_id, field_paths=['deleted'])
-    if owner_record is None or owner_record.get('deleted'):
+    fields = ['deleted', 'pre_pairing_quarantined', 'home_hidden_reason']
+    owner_record = conversations_db.get_conversation_raw_snapshot(uid, memory_id, field_paths=fields)
+    if owner_record is None or owner_record.get('deleted') or is_pre_pairing_quarantined(owner_record):
         return {'has_rating': False}
     return {'has_rating': rating.get('value', -1) != -1, 'rating': rating.get('value', -1)}
 

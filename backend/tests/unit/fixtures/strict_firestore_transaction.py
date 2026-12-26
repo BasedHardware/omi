@@ -40,6 +40,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter, Or
 from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, ArrayUnion, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, WITHHELD_FIELDS
+
 
 class ReadAfterWriteError(RuntimeError):
     """Raised when a transaction performs a read after staging a write."""
@@ -108,6 +110,14 @@ _CUT_FIELDS = [
     'v3_audio_purge_pending',
     'v3_audio_erased',
 ]
+
+# An undo reads the marks of what its change names (review_change_sources.without_marked);
+# test_early_recording_undo_emulator.py proves these reads.
+_EARLY_RECORDING_FIELDS = (
+    [*PAIRING_READ_FIELDS],
+    [*PAIRING_READ_FIELDS, 'conversation_id'],
+    [*WITHHELD_FIELDS],
+)
 
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
@@ -221,6 +231,7 @@ class StrictFirestoreDocument:
                 ['processing_tier'],
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
+                ['deleted', 'discarded', 'sync_merged_into'],
                 ['action_item_refresh', 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept'],
                 ['sync_merged_into'],
                 [
@@ -319,7 +330,9 @@ class StrictFirestoreDocument:
                     'sync_merged_from',
                     'sync_merged_into',
                     'unresolved_source_ids',
+                    'transcript_corrections_moved_to',
                     'status',
+                    'merge_target_job_id',
                     'sync_batch_session_id',
                     'finished_at',
                     'v3_derived',
@@ -439,6 +452,9 @@ class StrictFirestoreDocument:
                     'home_hidden_reason',
                     'finished_at',
                 ],
+                # speech_profile_deletion: whether a merge has taken its source over.
+                ['deleted', 'transcript_corrections_moved_to'],
+                *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(
                     "only privacy, folder membership, language, episode visibility and speaker-evidence projections "
@@ -893,6 +909,7 @@ class StrictFirestore:
             ['v3_pending', 'v3_pending_since'],
             ['id'],
             _CUT_FIELDS,
+            *_EARLY_RECORDING_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []

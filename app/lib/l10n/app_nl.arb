@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Over: {title}",
     "askAboutThisConversation": "Hiernaar vragen",
     "sendRawAudioToOmi": "Onbewerkte audio naar Omi sturen",
-    "sendRawAudioToOmiDescription": "Schakel uit om te voorkomen dat onbewerkte audio naar Omi wordt gestuurd. Transcripties en gegevens die cloudfuncties nodig hebben, kunnen nog steeds naar Omi worden gestuurd.",
+    "sendRawAudioToOmiDescription": "Als je dit uitschakelt, wordt er geen kopie van de live audio meer meegestuurd met het transcript van je provider. Gesproken vragen en andere functies kunnen nog steeds audio naar Omi sturen.",
     "findDevice": "Zoeken",
     "diagnosticsShareFailed": "Kon de diagnostiek niet delen. Probeer het opnieuw.",
     "appDisabledTitle": "Deze app is uitgeschakeld en kan niet worden geïnstalleerd.",
