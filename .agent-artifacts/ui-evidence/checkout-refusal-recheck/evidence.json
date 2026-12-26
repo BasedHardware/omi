@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-existing-plan-refusal.png",
+      "platform": "mobile-ios",
+      "description": "Widget render of the plans sheet in German after checkout is refused because a plan already exists. Before on the left shows the server's English text, after on the right shows the app's own text.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

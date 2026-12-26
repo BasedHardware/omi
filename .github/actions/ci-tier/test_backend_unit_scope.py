@@ -254,14 +254,14 @@ class Workflow(unittest.TestCase):
         pull_request = TEXT[TEXT.index("\n  pull_request:"):TEXT.index("\n  workflow_dispatch:")]
         self.assertIn("ready_for_review", pull_request)
         draft_guard = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
-        for job_name in ("ci-tier", "backend-unit-shard", "backend-unit-suite"):
+        for job_name in ("ci-tier", "backend-unit-shard-pr", "backend-unit-suite"):
             block = re.search(
                 rf"(?ms)^  {re.escape(job_name)}:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)",
                 TEXT,
             )
             self.assertIsNotNone(block, job_name)
             self.assertIn(draft_guard, block.group(1))
-        self.assertEqual(TEXT.count("needs.ci-tier.outputs.applies == 'true'"), 2)
+        self.assertEqual(TEXT.count("needs.ci-tier.outputs.applies == 'true'"), 3)
         gate = TEXT[TEXT.index("  backend-unit-suite:"):]
         self.assertIn("always() && !cancelled()", gate)
         self.assertIn('[ "$TIER_RESULT" = "success" ] && [ "$APPLIES" = "false" ]', gate)

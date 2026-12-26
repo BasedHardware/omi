@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
@@ -27,6 +28,7 @@ class _ButtonPendant extends ScriptedDeviceConnection {
 class _Asked extends NoopCaptureExternalActions {
   final sent = <({List<List<int>> frames, BleAudioCodec codec, bool spoken})>[];
   VoiceQuestionResult reply = const VoiceQuestionResult.answered('answer');
+  Completer<VoiceQuestionResult>? pending;
 
   @override
   Future<VoiceQuestionResult> sendVoiceMessageStreamToServer(
@@ -38,7 +40,7 @@ class _Asked extends NoopCaptureExternalActions {
     String? source,
   }) async {
     sent.add((frames: data, codec: codec, spoken: playResponseAudio));
-    return reply;
+    return pending == null ? reply : await pending!.future;
   }
 }
 
@@ -81,10 +83,17 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  File save(String name, {String peripheral = 'PENDANT-1', DateTime? createdAt, List<List<int>>? frames}) =>
+  File save(
+    String name, {
+    String? owner = 'owner',
+    String peripheral = 'PENDANT-1',
+    DateTime? createdAt,
+    List<List<int>>? frames,
+  }) =>
       File('${pending.path}/$name.json')
         ..writeAsStringSync(jsonEncode({
           'version': 1,
+          if (owner != null) 'owner_uid': owner,
           'peripheral_uuid': peripheral,
           'created_at_ms': (createdAt ?? world.clock.now()).millisecondsSinceEpoch,
           'frames': [
@@ -156,5 +165,94 @@ void main() {
     expect(stale.existsSync() || broken.existsSync(), isFalse);
     expect(other.existsSync(), isTrue);
     expect(await drops(), ['no_flutter_engine', 'no_flutter_engine']);
+  });
+
+  test('a question of another or an unnamed account is neither sent nor removed, however old', () async {
+    final yesterday = world.clock.now().subtract(const Duration(hours: 25));
+    final kept = [
+      save('1000-a', owner: 'someone-else'),
+      save('2000-b', owner: null),
+      save('3000-c', owner: 'someone-else', createdAt: yesterday),
+      save('4000-d', owner: null, createdAt: yesterday),
+      save('5000-e', owner: ''),
+    ];
+    final own = save('6000-f');
+    await connect();
+    expect(asked.sent, hasLength(1));
+    expect(own.existsSync(), isFalse);
+    expect(kept.every((file) => file.existsSync()), isTrue);
+    expect(await drops(), isEmpty);
+  });
+
+  test('a question of an account deleted from this phone is erased, not sent', () async {
+    await SharedPreferencesUtil().saveStringList('deletedAccountUids', ['gone', 'owner']);
+    final gone = save('1000-a', owner: 'gone');
+    final kept = save('2000-b', owner: 'someone-else');
+    final own = save('3000-c');
+    await connect();
+    expect(asked.sent, hasLength(1));
+    expect(gone.existsSync() || own.existsSync(), isFalse);
+    expect(kept.existsSync(), isTrue);
+    expect(await drops(), isEmpty);
+  });
+
+  test('an old question stays when the account changes while an earlier one is being answered', () async {
+    final answer = Completer<VoiceQuestionResult>();
+    asked.pending = answer;
+    save('1000-a');
+    final old = save('2000-b', createdAt: world.clock.now().subtract(const Duration(hours: 25)));
+    await connect();
+    expect(asked.sent, hasLength(1));
+    SharedPreferencesUtil().uid = 'someone-else';
+    answer.complete(const VoiceQuestionResult.answered('answer'));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await world.settle();
+    expect(old.existsSync(), isTrue);
+    expect(await drops(), isEmpty);
+  });
+
+  test('with nobody signed in every question stays', () async {
+    SharedPreferencesUtil().uid = '';
+    final kept = [save('1000-a'), save('2000-b', owner: null), save('3000-c', owner: '')];
+    await connect();
+    expect(asked.sent, isEmpty);
+    expect(kept.every((file) => file.existsSync()), isTrue);
+  });
+
+  for (final (outcome, reply, stays) in const [
+    ('a question that was asked is removed', VoiceQuestionResult.answered('answer'), false),
+    ('a question that was not asked stays', VoiceQuestionResult.failed(VoiceQuestionFailure.quota), true),
+  ]) {
+    test('$outcome when the account changes before the reply ends', () async {
+      final answer = Completer<VoiceQuestionResult>();
+      asked.pending = answer;
+      final question = save('1000-a');
+      await connect();
+      expect(asked.sent, hasLength(1));
+      SharedPreferencesUtil().uid = 'someone-else';
+      answer.complete(reply);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await world.settle();
+      expect(question.existsSync(), stays);
+    });
+  }
+
+  test('a question is not sent when the account changes while the pendant is being asked for its codec', () async {
+    final question = save('1000-a');
+    await connect();
+    expect(asked.sent, hasLength(1));
+    expect(question.existsSync(), isFalse);
+
+    final next = save('2000-b');
+    final codec = Completer<BleAudioCodec?>();
+    world.audioCodecRead = (_) => codec.future;
+    await world.controller.streamButton(pendant.id);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    SharedPreferencesUtil().uid = 'someone-else';
+    codec.complete(BleAudioCodec.opus);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await world.settle();
+    expect(asked.sent, hasLength(1));
+    expect(next.existsSync(), isTrue);
   });
 }

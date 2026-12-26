@@ -148,7 +148,14 @@ void main() {
   testWidgets('the carousel says its first title once', (tester) async {
     await _pump(tester);
     final carousel = find.byType(PageView);
-    expect(find.descendant(of: carousel, matching: find.text('Unlimited summaries, kept forever')), findsOneWidget);
+    expect(
+        find.descendant(of: carousel, matching: find.text('Unlimited summaries, always open on Pro')), findsOneWidget);
+  });
+
+  test('every language ties the summaries line to Pro', () {
+    for (final locale in AppLocalizations.supportedLocales) {
+      expect(lookupAppLocalizations(locale).paywallTrialSlideSummariesTitle, contains('Pro'), reason: '$locale');
+    }
   });
 
   testWidgets('at the default text size the header stays 44pt tall', (tester) async {

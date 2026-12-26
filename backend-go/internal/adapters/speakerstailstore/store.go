@@ -152,12 +152,19 @@ func get(tx *docstore.Tx, uid string, path ...string) (docstore.Ref, row, error)
 	return ref, m, nil
 }
 
+// conversation refuses what the owner cannot see. A raw recording can still hold deleted words.
+// Python admits one while it is live and trims the answer (speaker_assignment_access.py); port
+// that before these routes serve a phone.
 func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 	ref, m, err := get(tx, uid, "conversations", id)
 	if err != nil {
 		return ref, nil, err
 	}
-	if len(m) == 0 || m["deleted"] == true {
+	_, marker, err := get(tx, uid, "deleted_conversations", id)
+	if err != nil {
+		return ref, nil, err
+	}
+	if len(m) == 0 || m["deleted"] == true || m["recording"] == true || len(marker) > 0 {
 		return ref, nil, api.ErrMissing
 	}
 	if m["is_locked"] == true {
@@ -213,39 +220,17 @@ func (s *Store) Matches(ctx context.Context, c apix.Call, id string) ([]api.Matc
 	return matches[:min(len(matches), 5)], err
 }
 
-// clipRow reads the row of an unlocked conversation that still exists for its owner.
-func clipRow(tx *docstore.Tx, uid, id string) (time.Time, row, error) {
-	marker, err := docstore.Doc("users", uid, "deleted_conversations", id)
-	if err != nil {
-		return time.Time{}, nil, err
-	}
-	gone, err := tx.Get(marker, &struct{}{})
-	if err != nil {
-		return time.Time{}, nil, err
-	}
-	ref, err := docstore.Doc("users", uid, "conversations", id)
-	if err != nil {
-		return time.Time{}, nil, err
-	}
-	var m row
-	version, err := tx.GetVersion(ref, &m)
-	switch {
-	case err != nil:
-		return time.Time{}, nil, err
-	case gone || version.IsZero() || m["deleted"] == true:
-		return time.Time{}, nil, api.ErrMissing
-	case m["is_locked"] == true:
-		return time.Time{}, nil, api.ErrLocked
-	}
-	return version, m, nil
-}
-
 // Clip checks owner access before fetching verified audio.
 func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, error) {
 	uid := c.Tenant()
 	src := ClipSource{Window: w}
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		version, m, e := clipRow(tx, uid, w.ConversationID)
+		ref, _, e := conversation(tx, uid, w.ConversationID)
+		if e != nil {
+			return e
+		}
+		var m row
+		version, e := tx.GetVersion(ref, &m)
 		if e != nil {
 			return e
 		}
