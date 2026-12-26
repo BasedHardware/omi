@@ -27,6 +27,13 @@ vi.mock('../../../lib/memoryExtract', () => ({
   extractMemories: (...args: unknown[]) => extractMemories(...args)
 }))
 
+vi.mock('../../../lib/firebase', () => ({
+  auth: {
+    currentUser: { uid: 'u', getIdToken: async () => 'token' },
+    onAuthStateChanged: () => () => {}
+  }
+}))
+
 // Not under test here — avoid touching the real local-KG pipeline.
 vi.mock('../../../lib/kgSynthesis', () => ({ buildLocalGraph: vi.fn() }))
 
@@ -116,5 +123,77 @@ describe('AdvancedTab memory import batching (C8)', () => {
 
     await waitFor(() => expect(omiApiPost).toHaveBeenCalledTimes(1))
     expect(omiApiPost).not.toHaveBeenCalledWith('/v3/memories', expect.anything())
+  })
+})
+
+describe('AdvancedTab memory maintenance', () => {
+  const memory = (id: string, content: string, extra: object = {}): object => ({
+    id,
+    uid: 'u',
+    content,
+    tags: ['omi-app-index'],
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    ...extra
+  })
+  const apps = Array.from({ length: 12 }, (_, i) => memory(`app${i}`, `Uses App${i}`))
+  const own = [
+    memory('typed', 'Uses public transport', { tags: [], manually_added: true }),
+    memory('rewritten', 'My sister taught me Photoshop'),
+    memory('screen', 'Plans a trip', { tags: ['screen/rewind'] })
+  ]
+  const serve = (list: object[]): void => {
+    omiApiGet.mockImplementation(async (_path: string, o?: { params?: { offset?: number } }) => ({
+      data: o?.params?.offset ? [] : list
+    }))
+  }
+  const bulkDelete = vi.fn()
+
+  beforeEach(() => {
+    bulkDelete.mockReset().mockResolvedValue({ deleted: 0, failed: 0 })
+    Object.assign((globalThis as unknown as { window: { omi: object } }).window.omi, {
+      memoriesBulkDelete: bulkDelete,
+      onMemoriesDeleteProgress: () => () => {}
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+  })
+
+  it('shows every note it deletes, and deletes nothing the person wrote or the screen taught', async () => {
+    serve([...apps, ...own])
+    renderTab()
+    fireEvent.click(screen.getByText('Analyze memories'))
+    const button = await screen.findByText('Delete 12 app/file memories')
+    for (let i = 0; i < 12; i++) expect(screen.getByText(`• Uses App${i}`)).toBeTruthy()
+    expect(screen.queryByText('• Uses public transport')).toBeNull()
+    expect(screen.getByText('3 stay, by tag:')).toBeTruthy()
+    fireEvent.click(button)
+    await waitFor(() => expect(bulkDelete).toHaveBeenCalledTimes(1))
+    expect(bulkDelete.mock.calls[0][0].ids).toEqual(apps.map((m) => (m as { id: string }).id))
+  })
+
+  it('leaves a note alone that was changed after Analyze', async () => {
+    serve(apps.slice(0, 2))
+    renderTab()
+    fireEvent.click(screen.getByText('Analyze memories'))
+    const button = await screen.findByText('Delete 2 app/file memories')
+    serve([apps[0], memory('app1', 'Works on App1 with my team')])
+    fireEvent.click(button)
+    await waitFor(() => expect(bulkDelete).toHaveBeenCalledTimes(1))
+    expect(bulkDelete.mock.calls[0][0].ids).toEqual(['app0'])
+  })
+
+  it.each(['cancelled', 'list not readable'])('deletes nothing: %s', async (why) => {
+    serve(apps)
+    renderTab()
+    fireEvent.click(screen.getByText('Analyze memories'))
+    const button = await screen.findByText('Delete 12 app/file memories')
+    if (why === 'cancelled') vi.mocked(window.confirm).mockReturnValue(false)
+    else omiApiGet.mockRejectedValue(new Error('offline'))
+    const before = omiApiGet.mock.calls.length
+    fireEvent.click(button)
+    if (why !== 'cancelled')
+      await waitFor(() => expect(omiApiGet.mock.calls.length).toBeGreaterThan(before))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(bulkDelete).not.toHaveBeenCalled()
   })
 })

@@ -38,12 +38,13 @@ function isFileIndexMemory(content: string): boolean {
   return INDEX_SENTENCES.some((re) => re.test(content))
 }
 
-// A memory is app/file-index-derived (and safe to remove) when it carries the
-// provenance tag, matches the tight "Uses <App>" template, or is a local
-// file/project-index synthesis sentence. None of these is real user knowledge —
-// it's the on-disk index restated as memories, which the local KG already holds.
+// A memory is app/file-index-derived (and safe to remove) only when its text still
+// reads like one of the generated sentences above. The tag alone proves nothing: it
+// stays on a note the person rewrote. Memories the person typed or edited, and
+// memories learned from the screen, are never matched.
 export function isAppIndexMemory(m: Memory): boolean {
-  if (m.tags?.includes(APP_INDEX_TAG) || m.tags?.includes(SCREEN_TAG)) return true
+  if (m.manually_added || m.category === 'manual' || m.edited) return false
+  if (m.tags?.includes(SCREEN_TAG)) return false
   const c = (m.content ?? '').trim()
   return USES_TEMPLATE.test(c) || isFileIndexMemory(c)
 }
@@ -52,15 +53,22 @@ export function appIndexMemoryIds(memories: Memory[]): string[] {
   return memories.filter(isAppIndexMemory).map((m) => m.id)
 }
 
+// What may be deleted after the person confirmed: the notes they were shown, minus every
+// one that has been changed or removed since.
+export function stillAppIndexIds(shown: Memory[], fresh: Memory[]): string[] {
+  const now = new Map(fresh.filter(isAppIndexMemory).map((m) => [m.id, m.content]))
+  return shown.filter((m) => now.get(m.id) === m.content).map((m) => m.id)
+}
+
 export type MemoryGroup = { key: string; count: number; samples: string[] }
 export type MemoryBreakdown = {
   total: number
-  // Grouped by tag (or '(untagged)'), most common first — read-only context so
-  // the user can see what is and isn't matched before deleting anything.
-  groups: MemoryGroup[]
-  // The destructive target: memories isAppIndexMemory() would delete.
-  appIndexCount: number
-  appIndexSamples: string[]
+  // Exactly what the delete button removes, all of it, so the page can show every one.
+  appIndex: Memory[]
+  // Everything else stays: how many, and grouped by tag (or '(untagged)'), most common
+  // first. A memory with several tags is in several groups.
+  keptCount: number
+  keptGroups: MemoryGroup[]
 }
 
 function sample(content: string | undefined): string {
@@ -69,9 +77,11 @@ function sample(content: string | undefined): string {
 
 // Pure, read-only summary for the maintenance UI. No network, no mutation.
 export function summarizeMemories(memories: Memory[]): MemoryBreakdown {
+  const appIndex = memories.filter(isAppIndexMemory)
+  const kept = memories.filter((m) => !isAppIndexMemory(m))
   const counts = new Map<string, number>()
   const samples = new Map<string, string[]>()
-  for (const m of memories) {
+  for (const m of kept) {
     const keys = m.tags?.length ? m.tags : ['(untagged)']
     for (const k of keys) {
       counts.set(k, (counts.get(k) ?? 0) + 1)
@@ -80,15 +90,8 @@ export function summarizeMemories(memories: Memory[]): MemoryBreakdown {
       samples.set(k, s)
     }
   }
-  const groups = [...counts.entries()]
+  const keptGroups = [...counts.entries()]
     .sort((a, b) => b[1] - a[1])
     .map(([key, count]) => ({ key, count, samples: samples.get(key) ?? [] }))
-
-  const appIndex = memories.filter(isAppIndexMemory)
-  return {
-    total: memories.length,
-    groups,
-    appIndexCount: appIndex.length,
-    appIndexSamples: appIndex.slice(0, 8).map((m) => sample(m.content))
-  }
+  return { total: memories.length, appIndex, keptCount: kept.length, keptGroups }
 }
