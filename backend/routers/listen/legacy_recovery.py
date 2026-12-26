@@ -115,6 +115,8 @@ async def rebuild_stt_socket_locked(self: Any) -> bool:
     if not await owner.fallback_socket_is_serving(raw):
         return await legacy_replay.retry_failed_replacement(self, raw, epoch, hop, previous)
     self._pending_live_failover = hop
+    if owner.owner_is_refused(self):
+        replay = ()  # The replacement is a new recogniser: it gets nothing of a refused account.
     # Replay capture positions after the last emitted segment.
     rejected_sample = legacy_replay.replay_chunks(
         record_replay_sends(raw, epoch),
@@ -197,6 +199,8 @@ async def flush_stt_buffer(self: Any, buffer: bytearray, *, force: bool = False)
     # MAX_STT_FAILOVERS, so the bound here is a backstop, not the limit.
     background_stt = getattr(self, 'background_stt', None)
     for _ in range(MAX_STT_FAILOVERS + 2):
+        if owner.drop_refused_audio(self, buffer):
+            return  # Refused while a replacement was dialed.
         if background_stt is not None and background_stt.handle_paused_flush(buffer):
             return
         socket_dead = self.stt_socket is not None and owner.live_stt_socket_is_dead(self.stt_socket)

@@ -302,6 +302,19 @@ def _owner_refused(request: Any) -> bool:
     return refused is not None and refused.is_set() is True
 
 
+def owner_is_refused(receiver: Any) -> bool:
+    return _owner_refused(getattr(getattr(receiver, 'host', None), 'request', None))
+
+
+def drop_refused_audio(receiver: Any, buffer: bytearray) -> bool:
+    """A refused account's waiting sound goes to no recogniser. What was handed over before may finish."""
+    if not owner_is_refused(receiver):
+        return False
+    buffer.clear()
+    receiver._stt_buffer_start_sample = None
+    return True
+
+
 class ListenReceiver(ReplayFilterMixin):
     def __init__(self, host: Any, channel_configs: List[ChannelConfig], channel_id_to_index: Dict[int, int]):
         self.soniox_idle_budget = SonioxIdleBudget()
@@ -2101,6 +2114,8 @@ class ListenReceiver(ReplayFilterMixin):
             await hold.notice()
 
     async def _flush_stt_buffer(self, buffer: bytearray, *, force: bool = False) -> None:
+        if drop_refused_audio(self, buffer):
+            return
         if buffer:
             await claim_preview_batch_custody(self)
         if batch_only_live_path(getattr(self, 'host', None)):
@@ -2150,6 +2165,8 @@ class ListenReceiver(ReplayFilterMixin):
         if hold is not None and hold.paused:
             await hold.flush(force=True)
             await hold.notice(paused=False)
+        if drop_refused_audio(self, buffer):
+            return  # Refused while the stream opened or the allowance was asked for.
         if (background_stt := getattr(self, 'background_stt', None)) is not None:
             background_stt.kick()
             if background_stt.handle_paused_flush(buffer):
@@ -2223,6 +2240,8 @@ class ListenReceiver(ReplayFilterMixin):
         # may be a VAD-gated silence away. `_failover_stt_socket` enforces
         # MAX_RECOVERY_TARGETS, so the bound here is a backstop, not the limit.
         for _ in range(MAX_RECOVERY_TARGETS + 2):
+            if drop_refused_audio(self, buffer):
+                return  # Refused while a replacement was dialed.
             if background_stt is not None and background_stt.handle_paused_flush(buffer):
                 return
             socket_dead = self.stt_socket is not None and live_stt_socket_is_dead(self.stt_socket)
@@ -2433,7 +2452,7 @@ class ListenReceiver(ReplayFilterMixin):
             elif self.live_hold is not None and self.live_hold.paused:
                 await self.live_hold.flush(force=True)
                 await self.live_hold.notice(paused=False)
-            if should_send and not suppressed:
+            if should_send and not suppressed and not _owner_refused(request):
                 sent = await send_live_stt_audio(
                     request.websocket,
                     self.host.state,
