@@ -203,6 +203,90 @@
       "description": "The same, dark (widget render, invented data)",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "030-mobile-ios-firmware-devkit-before-light.png",
+      "platform": "mobile-ios",
+      "description": "Before: a DevKit 2 on the newest firmware reads \"Couldn't check for updates.\", light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "031-mobile-ios-firmware-devkit-after-light.png",
+      "platform": "mobile-ios",
+      "description": "After: the same DevKit 2 reads that it is on its newest supported firmware, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "032-mobile-ios-firmware-devkit-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After: the same DevKit 2 reads that it is on its newest supported firmware, dark (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "033-mobile-android-plans-code-entry-before-light.png",
+      "platform": "mobile-android",
+      "description": "Before: the code entry on the Google Play plans page, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "034-mobile-android-plans-code-entry-after-light.png",
+      "platform": "mobile-android",
+      "description": "After: the code entry on the Google Play plans page, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "035-mobile-android-plans-code-refused-before-light.png",
+      "platform": "mobile-android",
+      "description": "Before: a refused discount code on the Google Play plans page, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "036-mobile-android-plans-code-refused-after-light.png",
+      "platform": "mobile-android",
+      "description": "After: a refused discount code on the Google Play plans page, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "037-mobile-android-plans-code-refused-after-dark.png",
+      "platform": "mobile-android",
+      "description": "After: a refused discount code on the Google Play plans page, dark (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "038-mobile-android-trial-code-entry-before-light.png",
+      "platform": "mobile-android",
+      "description": "Before: the code entry on the Google Play trial page, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "039-mobile-android-trial-code-entry-after-light.png",
+      "platform": "mobile-android",
+      "description": "After: the code entry on the Google Play trial page, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "040-mobile-android-trial-code-refused-before-light.png",
+      "platform": "mobile-android",
+      "description": "Before: a refused discount code on the Google Play trial page, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "041-mobile-android-trial-code-refused-after-light.png",
+      "platform": "mobile-android",
+      "description": "After: a refused discount code on the Google Play trial page, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
