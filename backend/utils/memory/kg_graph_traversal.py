@@ -257,6 +257,8 @@ def traverse_knowledge_graph(
     # Re-walk only checked sources. Removing a bridge must also disconnect
     # second-hop facts. No additional documents are read for this walk.
     result.triples = triples if len(visible) == len(cited) else _walk(result, nodes, edges, set(visible))
+    if not result.triples:
+        result.seed_node_ids = []
     used = {node for t in result.triples for node in (t.source_id, t.target_id)}
     result.nodes = sorted((node for node in nodes if node.get("id") in used), key=lambda node: node["id"])
     for mid in dict.fromkeys(mid for t in result.triples for mid in t.memory_ids):
