@@ -2390,7 +2390,8 @@ def _set_aside_deleted(client, uid, ids):
         row = snapshot.to_dict() or {}
         if not _by_its_owner(marker) or not snapshot.exists or row.get(policy.OWNER_DELETED):
             return False
-        patch = {policy.OWNER_DELETED: True, **TERMINAL_PENDING_CLEAR}
+        # The mark takes the room of the queue time, so a row at the size limit can hold it.
+        patch = {policy.OWNER_DELETED: True, 'v3_pending': False, 'v3_pending_since': firestore.DELETE_FIELD}
         stage_conversation_flow(tx, row, patch)
         tx.update(recording.document(rid), patch)
         return True

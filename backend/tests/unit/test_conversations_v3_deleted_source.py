@@ -9,7 +9,7 @@ import pytest
 from google.api_core.exceptions import Aborted, InvalidArgument
 
 from database import conversations_v3 as store, memories
-from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, service
+from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, service
 from utils.observability import queue_flow_transaction
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
     AT,
@@ -244,6 +244,25 @@ def test_a_recording_that_cannot_be_set_aside_still_only_races(deleted, monkeypa
     assert counted.get() == before + 1
 
 
+def test_the_mark_does_not_make_a_recording_larger(deleted, monkeypatch):
+    """A row at Firestore's size limit has to take it, or every pass of its owner meets the recording again."""
+    deleted.rows[R]['v3_pending_since'] = AT
+    staged = Mock()
+    monkeypatch.setattr(store, 'stage_conversation_flow', staged)
+    store._set_aside_deleted(deleted, 'synthetic', ['r'])
+    assert staged.call_args.args[2]['v3_pending_since'] is store.firestore.DELETE_FIELD
+    assert deleted.rows[R][policy.OWNER_DELETED] is True and deleted.rows[R]['v3_pending'] is False
+
+
+def test_a_deleted_recording_waits_for_nothing():
+    """The wake of an open conversation goes to a recording that stays, and a deleted one keeps none of its own."""
+    due = AT + timedelta(minutes=5)
+    row = {'v3_recording_ids': ['r', 'stays'], '_v3_preview_due_at': due}
+    marked = {policy.OWNER_DELETED: True, '_v3_hold_until': due, '_v3_settle_until': due}
+    assert preview_wakes([row], {'r': marked, 'stays': {}}) == {'stays': due}
+    assert preview_wakes([row], {'r': marked}) == {}
+
+
 def test_a_deleted_recording_holds_no_earlier_one_open():
     raw = dict(
         recording=True,
@@ -296,7 +315,7 @@ def test_setting_aside_keeps_all_a_recording_holds_so_it_can_be_brought_back(del
     assert {key: deleted.rows[R][key] for key in held} == held
 
     del deleted.rows[MARKER]
-    deleted.rows[R].update(v3_pending=True)
+    deleted.rows[R].update(v3_pending=True, v3_pending_since=AT)
     assert not policy.builder_eligible(deleted.rows[R])  # The mark has to go with the marker.
     del deleted.rows[R][policy.OWNER_DELETED]
     assert policy.builder_eligible(deleted.rows[R])

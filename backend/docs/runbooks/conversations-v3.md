@@ -586,9 +586,9 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   `v3_blocked_head` does not advance holds an open window or an unlocked row, or is on the allowlist. One
   whose run is past five parks with nothing set aside has a head marked `pulled_back`, or one counted as
   `overlap` or `unproven`.
-- **A deleted recording.** `source_deleted` leaves `v3_owner_deleted` on the recording and changes nothing else in
-  it. No code takes a deletion marker back. Someone who removes one from a recording has to remove
-  `v3_owner_deleted` and set `v3_pending` in the same write, or the builder keeps passing over the recording.
+- **A deleted recording.** `source_deleted` leaves `v3_owner_deleted` on the recording, takes it off the queue and
+  changes nothing else in it. No code takes a deletion marker back. Someone who removes one from a recording has to
+  remove `v3_owner_deleted` and set `v3_pending` and `v3_pending_since` (now) in the same write, or no pass finds it.
 - **Rollback.** Set the switch off on live builders: ids named in `v3_set_aside_reason` stop being skipped
   at once and leave the list on the next size park. Size quarantine ids are unaffected.
 

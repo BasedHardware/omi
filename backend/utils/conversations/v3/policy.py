@@ -8,6 +8,7 @@ from config import historical_tier
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
+from utils.conversations.v3 import OWNER_DELETED
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
 from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -308,10 +309,6 @@ def created_eligible(row):
         and not row.get('v3_created_delivered_at')
         and not row.get('v3_created_withheld')
     )
-
-
-# Its owner deleted this recording, but the row is still stored. No new conversation takes its words in.
-OWNER_DELETED = 'v3_owner_deleted'
 
 
 def builder_eligible(row):
