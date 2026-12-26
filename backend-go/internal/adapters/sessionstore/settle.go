@@ -264,54 +264,42 @@ func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metere
 // yet, so they count in every month around now and in those of the decisions still current too:
 //   - a held one goes to the month of the decision that releases it, or to its own when the
 //     release is funded;
-//   - so does one whose hold ran out, while a covered release can still reopen it.
-//
-// Python charges what was over the cap, a whole hold at a time (Backfill): once every file of its
-// manifest is on a card or failed, all to the latest month one of them was held in. Until then,
-// and until settled_at is $3 or older for all of them, none of its files leaves the answer. The
-// manifest can name a file that an ordinary upload brought first. That one is charged on its own.
-const waitingSQL = `WITH held AS (
- SELECT r.content_id,max(c.metadata->>'hold_period') FILTER (WHERE c.metadata->>'hold_content'=r.content_id) AS period,
- max(COALESCE(r.purged_hold_seconds,0)) AS deleted_seconds
- FROM session_external_receipts r JOIN session_chunks c ON c.uid=r.uid AND c.chunk_key=ANY(r.keys)
- LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
- WHERE r.uid=$1 AND r.content_id IN (
-  SELECT metadata->>'hold_content' FROM session_chunks WHERE uid=$1 AND kind='external_upload' AND metadata ? 'hold_content')
- GROUP BY r.content_id
- HAVING bool_or(c.state IN ('pending','reserved') OR c.settled_at>=to_timestamp($3) OR (c.state='complete' AND c.result IS NOT NULL
-  AND NOT (s.deleted_at IS NULL AND s.conversation_id IS NOT NULL AND s.flushed>=COALESCE(c.backfill_revision,s.revision))))
- ), files AS (
- SELECT COALESCE(h.period,c.metadata->>'hold_period',c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')) AS period,
+//   - so does one whose hold ran out, while a covered release can still reopen it;
+//   - one that was over the cap is charged by Python, with its whole hold, to the latest month in it.
+const waitingSQL = `WITH files AS (
+ SELECT COALESCE(c.metadata->>'hold_period',c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')) AS period,
  CASE WHEN c.state='complete' THEN c.speech_seconds ELSE c.capture_end_s-c.capture_start_s END AS seconds,
- c.state='failed' OR (c.state='pending' AND ` + parkedChunk + ` AND NOT COALESCE(c.metadata ? 'hold_period',false)) AS open
- FROM session_chunks c LEFT JOIN held h ON h.content_id=c.metadata->>'hold_content'
- WHERE c.uid=$1 AND c.kind='external_upload' AND NOT ` + byokChunk + `
+ c.state='failed' OR c.metadata ? 'hold_content' OR (c.state='pending' AND ` + parkedChunk + `) AS open
+ FROM session_chunks c WHERE c.uid=$1 AND c.kind='external_upload' AND NOT ` + byokChunk + `
  AND (c.state IN ('pending','reserved') OR (` + expiredHold + ` AND ` + copyKept + `)
-  OR (c.state='complete' AND (c.metadata ? 'speech_due' OR h.content_id IS NOT NULL)))
+  OR (c.state='complete' AND (c.metadata ? 'speech_due' OR (c.metadata ? 'hold_content' AND c.settled_at>=to_timestamp($5)))))
  ), months AS (
  SELECT to_char(to_timestamp(at) AT TIME ZONE 'UTC','YYYY-MM') AS period FROM unnest(ARRAY[$3::float8,$4::float8]) AS at
  UNION SELECT period FROM session_audio_reservations WHERE uid=$1 AND request_key=$2||period AND seconds>=$3::float8)
  SELECT period,sum(seconds) FROM (SELECT period,seconds FROM files
- UNION ALL SELECT period,deleted_seconds FROM held WHERE deleted_seconds>0
  UNION ALL SELECT m.period,f.seconds FROM files f JOIN months m ON m.period<>f.period WHERE f.open) AS waiting GROUP BY period`
 
 const (
 	// waitingKept is how long a caller may use an answer: a month that begins meanwhile is in it.
 	waitingKept = 5 * time.Minute
 	// waitingLate is how much later than expected a charge may come. An upload can bring a decision
-	// for the month its request began in, a release can commit after its decision ran out, and
-	// Python charges its own files a few minutes after the last of them is transcribed.
+	// for the month its request began in, and a release can commit after its decision ran out.
 	waitingLate = time.Hour
+	// waitingHold is how long after its transcript a file that was over the cap stays in the answer.
+	// Python writes its reservation for the hold right after handing it over. When that fails, a
+	// later sweep does it.
+	waitingHold = 24 * time.Hour
 )
 
 // OwnerWaiting is the most the owner's files can still add to each month without a new file or a
-// failed one that is sent again. A hold Python charges is here until all its files are on a card, and
-// at least until waitingLate after the last was transcribed. From then on only its reservation has it.
-// A caller that needs both reads this before OwnerSpeech: a file that settles in between is
-// then in both, never in neither.
+// failed one that is sent again. A caller that needs both reads this before OwnerSpeech: a file that
+// settles in between is then in both, never in neither.
+//
+// What was over the cap is charged by Python. Its reservation has it until then, so a caller has to
+// look there too, after this. The answer has such a file only for the time before the reservation.
 func (s *Store) OwnerWaiting(ctx context.Context, uid string, now time.Time) (map[string]float64, error) {
 	since := float64(now.Add(-waitingLate).Unix())
-	rows, err := s.pool.Query(ctx, waitingSQL, uid, claimAtKey, since, float64(now.Add(waitingKept).Unix()))
+	rows, err := s.pool.Query(ctx, waitingSQL, uid, claimAtKey, since, float64(now.Add(waitingKept).Unix()), float64(now.Add(-waitingHold).Unix()))
 	if err != nil {
 		return nil, err
 	}

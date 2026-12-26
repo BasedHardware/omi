@@ -67,7 +67,7 @@ func TestAFailedFileWaitsForNothing(t *testing.T) {
 
 // What costs the owner nothing needs no room, held or not.
 func TestOnlyFilesThatCanStillBeChargedWait(t *testing.T) {
-	s := claimStore(t, map[string]map[string]any{"byok": {}, "record": {}, "cap": {}})
+	s := claimStore(t, map[string]map[string]any{"byok": {}, "record": {}})
 	s.Plans.Clock = clock.System{}
 	change := func(uid, set string) {
 		t.Helper()
@@ -82,11 +82,46 @@ func TestOnlyFilesThatCanStillBeChargedWait(t *testing.T) {
 		change(uid, "ready_at='infinity'")
 		waitingFor(t, s, uid, map[string]float64{})
 	}
-	// Python charges it to the month it was held in, also when it goes later.
-	admitWithMetadata(t, s, "cap", 1000, 100, `{"hold_content":"c","hold_period":"`+lastMonth()+`"}`, funded)
-	waitingFor(t, s, "cap", map[string]float64{lastMonth(): 100})
-	change("cap", "ready_at='infinity'")
-	waitingFor(t, s, "cap", map[string]float64{lastMonth(): 100})
+}
+
+// Python charges what was over the cap, with its whole hold. Until a day after the transcript it may
+// not have written that down, and only it knows the month: that of the file or a later one.
+func TestAFileThatWasOverTheCapWaitsUntilPythonHasIt(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"o": {}, "other": {}})
+	s.Plans.Clock = clock.System{}
+	last, month := lastMonth(), thisMonth()
+	meta := `{"hold_content":"c","hold_period":"` + last + `"}`
+	settled := func(ago time.Duration) {
+		t.Helper()
+		if tag, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET settled_at=$1 WHERE uid='o' AND settled_at IS NOT NULL`, awayFromTheEdge(time.Now()).Add(-ago)); err != nil || tag.RowsAffected() == 0 {
+			t.Fatalf("%d files moved: %v", tag.RowsAffected(), err)
+		}
+	}
+	admitWithMetadata(t, s, "o", 1000, 100, meta, funded)
+	waitingFor(t, s, "o", map[string]float64{last: 100, month: 100})
+	if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET ready_at='infinity'`); err != nil {
+		t.Fatal(err)
+	}
+	waitingFor(t, s, "o", map[string]float64{last: 100, month: 100})
+	if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET ready_at=clock_timestamp()`); err != nil {
+		t.Fatal(err)
+	}
+	settleNext(t, s, "o", session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
+	if got := speechOf(t, s, "o"); got != 0 {
+		t.Fatalf("receipt = %v, want 0: Python charges it", got)
+	}
+	settled(waitingHold - time.Minute)
+	waitingFor(t, s, "o", map[string]float64{last: 30, month: 30})
+	settled(waitingHold + time.Minute)
+	waitingFor(t, s, "o", map[string]float64{})
+	// An ordinary one is in the receipt as soon as it is transcribed, and a failed one costs nothing.
+	admitWithMetadata(t, s, "o", 5000, 100, `{}`, funded)
+	settleNext(t, s, "o", session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
+	admitWithMetadata(t, s, "o", 9000, 100, meta, funded)
+	settleNext(t, s, "o", session.Result{Failed: true})
+	waitingFor(t, s, "o", map[string]float64{})
+	admitWithMetadata(t, s, "other", 1000, 7, meta, funded)
+	waitingFor(t, s, "o", map[string]float64{})
 }
 
 // Any decision for this month may release a held file. One for another month only while it is current.
