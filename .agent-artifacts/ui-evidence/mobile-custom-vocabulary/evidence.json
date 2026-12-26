@@ -11,14 +11,14 @@
     {
       "file": "002-mobile-ios-after.png",
       "platform": "mobile-ios",
-      "description": "The same saved entry with its remove button visible.",
+      "description": "The full entry wraps above a short entry. The remove button is beside the last line.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "003-mobile-ios-arabic-large-text.png",
       "platform": "mobile-ios",
-      "description": "The remove button stays on the left in Arabic at the largest iOS text size.",
+      "description": "In Arabic with larger text, the remove button sits on the left by the end of the entry.",
       "captured_by": "agent",
       "source": "screencapture"
     }

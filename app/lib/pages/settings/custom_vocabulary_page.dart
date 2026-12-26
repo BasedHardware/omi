@@ -160,19 +160,21 @@ class _CustomVocabularyPageState extends State<CustomVocabularyPage> {
                   padding: const EdgeInsetsDirectional.only(start: 14),
                   decoration: BoxDecoration(
                     color: isPendingDelete ? OmiColors.surface1 : OmiColors.surface2,
-                    borderRadius: OmiRadius.pillAll,
+                    borderRadius: OmiRadius.xlAll,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Flexible(
-                        child: Text(
-                          word,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: OmiType.subhead.copyWith(
-                            color: isPendingDelete ? OmiColors.textTertiary : OmiColors.textPrimary,
-                            fontWeight: FontWeight.w500,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: OmiSpacing.sm),
+                          child: Text(
+                            word,
+                            style: OmiType.subhead.copyWith(
+                              color: isPendingDelete ? OmiColors.textTertiary : OmiColors.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ),
@@ -206,7 +208,7 @@ class _CustomVocabularyPageState extends State<CustomVocabularyPage> {
     final input = _vocabularyController.text;
     if (input.trim().isEmpty) return;
 
-    final words = input.split(RegExp(r'[,，、،;؛；\r\n]')).map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
+    final words = input.split(RegExp(r'[,，、\r\n]')).map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
 
     if (words.isEmpty) return;
 
