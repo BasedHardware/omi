@@ -429,16 +429,16 @@ def _load(
 
 def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
     """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
-    limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
+    timeout = BATCH_READ_SECONDS
     sources: dict[str, _Source] = {}
     for start in range(0, len(ids), 100):
         batch = ids[start : start + 100]
         for attempt in range(2):
             if budget is not None:
-                limits['timeout'] = min(BATCH_READ_SECONDS, budget.rpc_timeout())
+                timeout = min(BATCH_READ_SECONDS, budget.rpc_timeout())
                 budget.charge(2 * len(batch))
             try:
-                sources.update(_load(client, user, batch, **limits))
+                sources.update(_load(client, user, batch, retry=None, timeout=timeout))
                 break
             except READ_ERRORS:
                 if attempt:
