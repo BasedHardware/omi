@@ -70,6 +70,7 @@ def _search_with_reviews(monkeypatch, reviews):
 
     app_dict = _search_app_dict()
     monkeypatch.setattr(routers_apps, 'search_apps_db', lambda **kw: [dict(app_dict)])
+    monkeypatch.setattr(routers_apps, 'current_public_apps', lambda hits, uid: hits)
     monkeypatch.setattr(routers_apps, 'get_enabled_apps', lambda uid: set())
     monkeypatch.setattr(routers_apps, 'get_apps_installs_count', lambda ids: {})
     monkeypatch.setattr(routers_apps, 'get_apps_reviews', lambda ids: {'a1': reviews})

@@ -623,7 +623,7 @@ def update_action_item_tool(
     """
     logger.info(
         f"🔧 update_action_item_tool called - action_item_id: {action_item_id}, "
-        f"completed: {completed}, new description: {description is not None}, new due_at: {due_at is not None}"
+        f"completed: {completed}, has_description: {description is not None}, has_due_at: {due_at is not None}"
     )
 
     # Get config from parameter or context variable (like other tools do)

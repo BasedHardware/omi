@@ -6,7 +6,6 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-import database.apps as apps_db
 import database.conversations as conversations_db
 import utils.apps as apps_utils
 from utils.app_account_access import require_account_open_to_apps
@@ -115,7 +114,7 @@ async def create_conversation_via_integration(
     await run_blocking(critical_executor, check_rate_limit_inline, f"{app_id}:{uid}", "integration:conversations")
 
     # Verify if the app exists
-    app = await run_blocking(db_executor, apps_db.get_app_by_id_db, app_id)
+    app = await run_blocking(db_executor, apps_utils.get_available_app_by_id, app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -192,7 +191,7 @@ def create_memories_via_integration(
     check_rate_limit_inline(f"{app_id}:{uid}", "integration:memories")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -254,7 +253,7 @@ def get_memories_via_integration(
         raise HTTPException(status_code=403, detail="Invalid integrationAPI key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -331,7 +330,7 @@ def get_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -456,7 +455,7 @@ def search_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -662,7 +661,7 @@ def get_tasks_via_integration(
     if not verify_api_key(app_id, api_key):
         raise HTTPException(status_code=403, detail="Invalid API key")
 
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 

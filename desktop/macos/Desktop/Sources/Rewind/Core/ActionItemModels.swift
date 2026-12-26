@@ -3,6 +3,10 @@ import Foundation
 
 // MARK: - Action Item Record
 
+enum TaskEditField: String {
+  case description, dueAt, priority, recurrenceRule, metadata, completed
+}
+
 /// Database record for action items/tasks with bidirectional sync support
 /// Stores tasks from both local extraction (screenshots) and backend API
 struct ActionItemRecord: Codable, FetchableRecord, PersistableRecord, Identifiable {
@@ -65,6 +69,13 @@ struct ActionItemRecord: Codable, FetchableRecord, PersistableRecord, Identifiab
 
   // Chat session (local-only, not synced to backend)
   var chatSessionId: String?  // Firestore chat session ID for task-scoped chat
+
+  // User edits the server has not acknowledged (local-only), as `TaskEditField` names.
+  var pendingEditFields: String?
+  /// When the waiting `completed` change was made, in the server's order of changes to this task.
+  var completionChangedAt: Date?
+  /// Names the occurrence this task follows, so one finish makes one next task (local-only).
+  var repeatKey: String?
 
   // Promotion tracking
   var fromStaged: Bool  // Whether this task was promoted from staged_tasks
@@ -215,6 +226,144 @@ struct ActionItemRecord: Codable, FetchableRecord, PersistableRecord, Identifiab
       let sub = meta["source_subcategory"] as? String
     else { return nil }
     return TaskSourceClassification.from(category: cat, subcategory: sub)
+  }
+
+  /// Sent with every attempt to create this task, so a retry after a lost reply is not a second
+  /// task. Read it from the stored row: the database rounds `createdAt`.
+  var creationKey: String? {
+    repeatKey ?? id.map { "mac-task-\($0)-\(Int64((createdAt.timeIntervalSince1970 * 1000).rounded()))" }
+  }
+
+  /// Whether this unsent row may be the task the server lists as `item`, given equal text. Every
+  /// occurrence of a repeating task has the same text, so there the due date must match as well:
+  /// taking an earlier, finished occurrence for the next one would end the series.
+  func canBeServerCopy(_ item: TaskActionItem) -> Bool {
+    guard !(recurrenceRule ?? "").isEmpty else { return true }
+    guard let dueAt, let remote = item.dueAt else { return dueAt == item.dueAt }
+    return abs(dueAt.timeIntervalSince(remote)) < 1
+  }
+
+  // MARK: - Pending Edits
+
+  var pendingEdits: Set<TaskEditField> {
+    get { Set((pendingEditFields ?? "").split(separator: ",").compactMap { TaskEditField(rawValue: String($0)) }) }
+    set {
+      pendingEditFields = newValue.isEmpty ? nil : newValue.map(\.rawValue).sorted().joined(separator: ",")
+      if !newValue.contains(.completed) { completionChangedAt = nil }
+    }
+  }
+
+  /// The user finished or reopened the task here, and the server has not answered for it.
+  mutating func setCompletedHere(_ completed: Bool) {
+    self.completed = completed
+    pendingEdits.insert(.completed)
+    completionChangedAt = max(Date(), updatedAt)
+  }
+
+  /// The user-editable fields in which this row differs from what the server holds. Metadata is
+  /// compared as text, so an equal value written differently counts as an edit.
+  func edits(since server: TaskActionItem) -> Set<TaskEditField> {
+    var fields: Set<TaskEditField> = []
+    if description.trimmingCharacters(in: .whitespacesAndNewlines)
+      != server.description.trimmingCharacters(in: .whitespacesAndNewlines)
+    {
+      fields.insert(.description)
+    }
+    if completed != server.completed { fields.insert(.completed) }
+    if let priority, priority != server.priority { fields.insert(.priority) }
+    if (recurrenceRule ?? "") != (server.recurrenceRule ?? "") { fields.insert(.recurrenceRule) }
+    if metadataJson != server.metadata { fields.insert(.metadata) }
+    switch (dueAt, server.dueAt) {
+    case (nil, nil): break
+    case (let local?, let remote?) where abs(local.timeIntervalSince(remote)) < 1: break
+    default: fields.insert(.dueAt)
+    }
+    return fields
+  }
+
+  func hasSame(_ field: TaskEditField, as other: ActionItemRecord) -> Bool {
+    switch field {
+    case .description: return description == other.description
+    case .dueAt: return dueAt == other.dueAt
+    case .priority: return priority == other.priority
+    case .recurrenceRule: return recurrenceRule == other.recurrenceRule
+    case .metadata: return metadataJson == other.metadataJson
+    case .completed: return completed == other.completed
+    }
+  }
+
+  /// Take the server's finished state, unless one set here is waiting and nobody changed it since.
+  mutating func takeCompletion(from server: TaskActionItem) {
+    guard pendingEdits.contains(.completed) else {
+      completed = server.completed
+      return
+    }
+    guard completed != server.completed else { return }
+    if completionWasChangedLater(in: server) {
+      completed = server.completed
+      pendingEdits.remove(.completed)
+    } else {
+      keepCompletion(past: server)
+    }
+  }
+
+  /// The waiting finished state still stands after the change `server` reports. One millisecond is
+  /// added because the database stores no finer time than that, and drops the rest.
+  mutating func keepCompletion(past server: TaskActionItem) {
+    guard let changed = completionChangedAt, let updated = server.updatedAt else { return }
+    completionChangedAt = max(changed, updated.addingTimeInterval(0.001))
+  }
+
+  /// The server reports one time for all changes to a task. A finish carries its own time; a reopened
+  /// task is known by a later change that no other field accounts for.
+  private func completionWasChangedLater(in server: TaskActionItem) -> Bool {
+    guard let updated = server.updatedAt else { return false }
+    let changedHere = completionChangedAt ?? updatedAt
+    guard updated > changedHere else { return false }
+    if server.completed { return (server.completedAt ?? updated) > changedHere }
+    return edits(since: server).subtracting(pendingEdits).isEmpty
+      && goalId == server.goalId && workstreamId == server.workstreamId
+      && (server.sortOrder == nil || sortOrder == server.sortOrder)
+      && (server.indentLevel == nil || indentLevel == server.indentLevel)
+  }
+
+  /// Link this unsent row to the task the server made from it. What was changed here after it was
+  /// sent stays pending. Returns whether the server already has a finish made here.
+  mutating func bind(to created: TaskActionItem) -> Bool {
+    guard (backendId ?? "").isEmpty else { return false }
+    let marked = pendingEdits
+    let changedAt = completionChangedAt
+    pendingEdits = marked.intersection(edits(since: created))
+    if pendingEdits.contains(.completed) {
+      completionChangedAt = changedAt
+      keepCompletion(past: created)
+    } else {
+      completed = created.completed
+    }
+    backendId = created.id
+    backendSynced = true
+    return marked.contains(.completed) && completed && created.completed
+  }
+
+  /// The next occurrence of this finished repeating task. Its key comes from this task alone, so every
+  /// path and every Mac that settles the finish means the same next task, also when one moved the date.
+  /// Each occurrence is a task of its own; only finishing one again after reopening it meets its key twice.
+  func nextOccurrence(now: Date = Date(), calendar: Calendar = .current) -> ActionItemRecord? {
+    let backendId = self.backendId.flatMap { $0.isEmpty ? nil : $0 }
+    guard completed, !deleted, let parent = backendId ?? creationKey, let rule = recurrenceRule, !rule.isEmpty,
+      let due = TaskRecurrenceDatePolicy.nextDueDate(from: dueAt ?? now, rule: rule, now: now, calendar: calendar)
+    else { return nil }
+    var next = ActionItemRecord(
+      description: description,
+      source: "recurring",
+      priority: priority,
+      category: category,
+      dueAt: due,
+      recurrenceRule: rule,
+      recurrenceParentId: recurrenceParentId ?? backendId
+    )
+    next.repeatKey = "mac-repeat-\(parent)"
+    return next
   }
 
   // MARK: - Tag Helpers
@@ -373,10 +522,12 @@ extension ActionItemRecord {
   /// Note: Agent fields (agentStatus, agentSessionName, etc.) are NOT overwritten here.
   /// They are local-only state managed by TaskAgentManager and persisted separately.
   mutating func updateFrom(_ item: TaskActionItem) {
+    takeCompletion(from: item)
+    let beforeSync = self
+    defer { restorePendingEdits(from: beforeSync) }
     self.backendId = item.id
     self.backendSynced = true
     self.description = item.description
-    self.completed = item.completed
     self.deleted = item.isRetired
     // The backend has no `deleted_by` field, so a server row always reports nil here.
     // Retirement provenance ("user" / "ai_dedup" / "staged") is local-only state: taking
@@ -438,6 +589,16 @@ extension ActionItemRecord {
     if let apiIndentLevel = item.indentLevel {
       self.indentLevel = apiIndentLevel
     }
+  }
+
+  /// An edit still waiting to be sent outranks the server's older value for that field.
+  private mutating func restorePendingEdits(from local: ActionItemRecord) {
+    let pending = local.pendingEdits
+    if pending.contains(.description) { description = local.description }
+    if pending.contains(.dueAt) { dueAt = local.dueAt }
+    if pending.contains(.priority) { priority = local.priority }
+    if pending.contains(.recurrenceRule) { recurrenceRule = local.recurrenceRule }
+    if pending.contains(.metadata) { metadataJson = local.metadataJson }
   }
 
   /// Convert to ActionItem for UI display (simplified)

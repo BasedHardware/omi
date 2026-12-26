@@ -999,7 +999,7 @@ async def process_segments(
                     SimpleSessionStorage.reset_session(session_id)
                     return "❌ No task name found"
 
-            print(f"📤 Creating task '{task_name}' in {list_name}", flush=True)
+            print(f"📤 Creating task ({len(task_name)} chars) in {list_name}", flush=True)
 
             result = await clickup_client.create_task(
                 access_token=user["access_token"],
@@ -1099,7 +1099,7 @@ async def process_segments(
                 print(f"⚠️  No valid task name", flush=True)
                 return "❌ No valid task name"
 
-            print(f"📤 Creating task '{task_name}' in {list_name}", flush=True)
+            print(f"📤 Creating task ({len(task_name)} chars) in {list_name}", flush=True)
 
             result = await clickup_client.create_task(
                 access_token=user["access_token"],

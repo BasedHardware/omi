@@ -81,6 +81,7 @@ def marketplace(monkeypatch, app_doc):
     monkeypatch.setattr(apps_db, 'get_memory_cache', lambda: memory)
     monkeypatch.setattr(apps_utils, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
     monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', lambda: [copy.deepcopy(app_doc)])
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [copy.deepcopy(app_doc)] if ids else [])
     monkeypatch.setattr(apps_utils, 'get_popular_apps_db', lambda: [copy.deepcopy(app_doc)])
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
@@ -115,7 +116,7 @@ def test_marketplace_responses_and_cache_entries_exclude_credentials(marketplace
             data = data['data']
         _assert_projected(data[0] if isinstance(data, list) else data)
     _assert_projected(apps_utils.get_available_app_by_id('app-1', 'owner'))
-    assert len(redis) == 3
+    assert len(redis) == 2
     for payload in map(apps_catalog_cache.decode_zlib_json, redis.values()):
         _assert_projected(payload[0] if isinstance(payload, list) else payload)
     key = apps_db.PUBLIC_APPROVED_APPS_CACHE_KEY
@@ -160,7 +161,7 @@ def test_marketplace_bypasses_legacy_redis_app_projections(marketplace, app_doc,
 
     assert legacy_keys.isdisjoint(reads)
     new_keys = redis.keys() - legacy_keys
-    assert len(new_keys) == 3
+    assert len(new_keys) == 2
     for key in new_keys:
         payload = apps_catalog_cache.decode_zlib_json(redis[key])
         _assert_projected(payload[0] if isinstance(payload, list) else payload)
@@ -358,6 +359,8 @@ def test_mcp_creation_leaves_marketplace_approval_pending(marketplace, monkeypat
 @pytest.mark.asyncio
 async def test_owner_mcp_tool_uses_credentials_from_storage(app_doc, monkeypatch):
     app_doc.update(private=True, approved=False)
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
+    monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
     monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda uid: {'app-1'})
     monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
     monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda app_id: False)
@@ -390,6 +393,7 @@ async def test_owner_mcp_tool_uses_credentials_from_storage(app_doc, monkeypatch
 @pytest.mark.asyncio
 @pytest.mark.parametrize('owner_credentials', [True, False])
 async def test_non_owner_never_gets_tools_that_need_the_owner_credentials(app_doc, monkeypatch, owner_credentials):
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     if not owner_credentials:
         app_doc['external_integration'] = {'mcp_server_url': _SERVER}
     monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda uid: {'app-1'})
@@ -444,25 +448,27 @@ def test_mcp_refresh_sends_a_changed_public_tool_list_back_to_review(marketplace
     assert invalidate_popular.called is changed
 
 
-@pytest.mark.parametrize(
-    'current, tools, expected',
-    [
-        (
-            {'private': False, 'approved': True, 'status': 'approved'},
-            'changed',
-            {'approved': False, 'status': 'under-review'},
-        ),
-        ({'private': False, 'approved': True, 'status': 'approved'}, 'same', {}),
-        ({'private': True, 'approved': False, 'status': 'approved'}, 'changed', {}),
-        ({'private': False, 'approved': False, 'status': 'pending_mcp_auth'}, 'changed', {'status': 'under-review'}),
-        ({'private': True, 'approved': False, 'status': 'pending_mcp_auth'}, 'changed', {'status': 'approved'}),
-    ],
-)
-def test_oauth_reconnect_sends_a_changed_public_tool_list_back_to_review(app_doc, current, tools, expected):
-    stored = app_doc['chat_tools']
-    discovered = stored if tools == 'same' else [{**stored[0], 'description': 'Read upcoming events'}]
+@pytest.mark.parametrize('private', [None, False, True])
+@pytest.mark.parametrize('changed', [False, True])
+def test_oauth_reconnect_stages_only_changed_tools(app_doc, private, changed):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
-    assert apps_db._oauth_completion_status({**current, 'chat_tools': stored}, discovered) == expected
+    app_doc.update(private=private, status='approved')
+    path = ('plugins_data', 'app-1')
+    database = StrictFirestore({path: app_doc})
+    discovered = copy.deepcopy(app_doc['chat_tools'])
+    if changed:
+        discovered[0]['description'] = 'Read upcoming events'
+    assert apps_db.complete_mcp_oauth_authorization(
+        'app-1', 'owner', _CREDENTIALS, _SERVER, discovered, firestore_client=database
+    )
+    assert database.rows[path]['approved'] and database.rows[path]['chat_tools'] == app_doc['chat_tools']
+    draft = database.rows.get(('marketplace_drafts', 'app-1'))
+    if changed:
+        assert draft['fields']['chat_tools'] == discovered
+        assert draft['status'] == ('private' if private else 'under-review')
+    else:
+        assert draft is None
 
 
 @pytest.mark.parametrize('route', ['patch', 'refresh'])
@@ -893,19 +899,6 @@ def test_delete_popular_app_invalidates_popular_cache(marketplace, app_doc, monk
     approved.assert_called_once_with()
     popular.assert_called_once_with()
     detail.assert_called_once_with('app-1')
-
-
-def test_oauth_completion_re_reviews_legacy_public_app_with_private_none():
-    current = {
-        'id': 'app-1',
-        'uid': 'owner',
-        'approved': True,
-        'chat_tools': [{'name': 'old_tool', 'description': 'Old', 'endpoint': 'https://mcp.example.test/old'}],
-    }
-    new_tools = [{'name': 'new_tool', 'description': 'New', 'endpoint': 'https://mcp.example.test/new'}]
-
-    assert apps_db._oauth_completion_status(current, new_tools) == {'approved': False, 'status': 'under-review'}
-    assert apps_db._oauth_completion_status(current, current['chat_tools']) == {}
 
 
 def test_webhook_auto_disable_invalidates_catalog_caches(monkeypatch):
