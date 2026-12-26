@@ -6,6 +6,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from datetime import timedelta
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -70,7 +71,11 @@ def world(monkeypatch):
     app.dependency_overrides[api.auth.get_current_user_uid] = lambda: 'owner'
     user = dict(private_cloud_sync_enabled=True, data_protection_level='standard')
     db = StrictFirestore(
-        {CID: dict(status='in_progress', private_cloud_sync_enabled=True), CID[:2]: user}, require_begun=True
+        {
+            CID: dict(status='in_progress', private_cloud_sync_enabled=True, record_lane_owner='batch_live_v1'),
+            CID[:2]: user,
+        },
+        require_begun=True,
     )
     bucket, private = Bucket(), Bucket()
     bucket.name = 'omi-audio-canonical-uc1'
@@ -179,6 +184,17 @@ def test_unframed_listen_neighbour(world, change, status):
         assert not world.objects() and not world.jobs()
 
 
+@pytest.mark.parametrize('lane', [None, 'byok'])
+def test_only_batch_live_can_replace_provisional_words(world, lane):
+    if lane is None:
+        del world.db.rows[CID]['record_lane_owner']
+    else:
+        world.db.rows[CID]['record_lane_owner'] = lane
+    response = world.post()
+    assert response.status_code == 409 and response.json() == {'status': 'closed'}
+    assert not world.objects() and not world.jobs()
+
+
 def test_gap_proves_canonical_wal_packets(world):
     receipt = world.post().json()['receipt']
     media = world.bucket.blob(receipt['path'])
@@ -228,7 +244,9 @@ def test_event_and_piece_edges(world):
     second = world.post(first_frame=13).json()['receipt']
     assert second['start'] == receipt['start'] + 0.06 and second['path'] != receipt['path']
     assert not world.jobs()
-    assert world.db.rows[CID] == dict(status='in_progress', private_cloud_sync_enabled=True)
+    assert world.db.rows[CID] == dict(
+        status='in_progress', private_cloud_sync_enabled=True, record_lane_owner='batch_live_v1'
+    )
 
 
 @pytest.mark.parametrize('seconds,status', [(0.5, 200), (1, 200), (1.01, 422)])
@@ -491,7 +509,7 @@ def test_enhanced_and_manifest_limit(world, monkeypatch):
 
 @pytest.mark.parametrize('scope', ['recording', 'account'])
 @pytest.mark.parametrize('setting', [False, None])
-def test_first_purge_pass_erases_unpublished_gap_after_sync_off(world, monkeypatch, scope, setting):
+def test_first_purge_pass_respects_account_and_recording_sync(world, monkeypatch, scope, setting):
     job = crash(world, monkeypatch)
     row = world.db.rows[CID if scope == 'recording' else CID[:2]]
     if setting is None:
@@ -500,7 +518,9 @@ def test_first_purge_pass_erases_unpublished_gap_after_sync_off(world, monkeypat
         row['private_cloud_sync_enabled'] = setting
     world.db.rows[(jobs.SESSION_AUDIO_COLLECTION, job)]['armed_at'] -= jobs.PASSES[0]
     jobs.run(job, 0, erase=go_session_audio.erase_saved_audio)
-    assert not world.objects() and world.jobs() == [job]
+    keep = scope == 'account' and setting is None
+    assert len(world.objects()) == (2 if keep else 0)
+    assert world.jobs() == [job]
 
 
 def test_pending_route_is_retryable_without_upload(world):
@@ -530,10 +550,12 @@ def test_disjoint_pack_never_reads_manifest(world, indexed):
 
 
 @pytest.mark.parametrize('kind', ['reserved', 'unindexed', 'overlap', 'disjoint'])
-def test_ordinary_listen_pending(world, kind):
+@pytest.mark.parametrize('age', [299, 301])
+def test_ordinary_listen_pending(world, kind, age):
     path = f'raw-live/owner/cid/0/0/{"c"*32}/0/live.bin'
     ref = gaps.route_ref(world.db, 'owner', path)
     world.db.rows[ref.path] = dict(path=path, bucket=world.bucket.name, conversation_id='cid', pending_for='cid')
+    world.db.create_times[ref.path] = jobs._now() - timedelta(seconds=age)
     if kind != 'reserved':
         blob = world.bucket.blob(path)
         if kind != 'unindexed':
@@ -545,11 +567,22 @@ def test_ordinary_listen_pending(world, kind):
             )
         blob.upload_from_string(b'live', if_generation_match=0)
     response = world.post()
-    if kind == 'disjoint':
+    if kind == 'disjoint' or age > 300:
         assert response.status_code == 200
     else:
         assert response.status_code == 409 and response.json() == {'status': 'pending'}
         assert not world.objects() and not world.jobs()
+
+
+def test_stale_reservation_does_not_hide_next_fresh_reservation(world):
+    for i in range(65):
+        age = 301 if i < 64 else 30
+        ref = ('users', 'owner', 'raw_live_routes', f'{i:064x}')
+        world.db.rows[ref] = dict(pending_for='cid')
+        world.db.create_times[ref] = jobs._now() - timedelta(seconds=age)
+    response = world.post()
+    assert response.status_code == 409 and response.json() == {'status': 'pending'}
+    assert not world.objects() and not world.jobs()
 
 
 @pytest.mark.parametrize('change', ['clock', 'source', 'digest', 'generation'])

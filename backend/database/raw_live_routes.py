@@ -1,6 +1,7 @@
 """Read committed live-custody addresses without loading the write and purge paths."""
 
 import hashlib
+from datetime import datetime, timedelta, timezone
 
 from google.cloud import firestore
 
@@ -36,17 +37,29 @@ def committed_receipts(uid, cid, *, limit, timeout):
     ]
 
 
+def reservation_active(snapshot):
+    # Prefer Firestore's own clock. Missing creation metadata cannot prove a reservation stale.
+    created = snapshot.create_time
+    return created is None or (snapshot.read_time or datetime.now(timezone.utc)) - created <= timedelta(minutes=5)
+
+
 def pending_route_ids(uid, cid, *, limit, transaction=None, firestore_client=None):
-    """Listen reserves before uploading. Look up only the IDs of unpublished regional routes."""
+    """Return up to limit active Listen reservations, skipping stale ones without hiding fresh rows."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    return {
-        snapshot.id
-        for snapshot in route_collection(client, uid)
-        .where(filter=firestore.FieldFilter('pending_for', '==', cid))
-        .select(())
-        .limit(limit)
-        .stream(transaction=transaction, timeout=10, retry=FIRESTORE_NO_RETRY)
-    }
+    query = route_collection(client, uid).where(filter=firestore.FieldFilter('pending_for', '==', cid)).select(())
+    # Page past crashed writers in batches even when a single active reservation would block repair.
+    page_size = 64
+    active = set()
+    while True:
+        page = list(query.limit(page_size).stream(transaction=transaction, timeout=10, retry=FIRESTORE_NO_RETRY))
+        for snapshot in page:
+            if reservation_active(snapshot):
+                active.add(snapshot.id)
+                if len(active) == limit:
+                    return active
+        if len(page) < page_size:
+            return active
+        query = query.start_after(page[-1])
 
 
 def committed_and_pending_routes(uid, cid, *, limit, timeout):

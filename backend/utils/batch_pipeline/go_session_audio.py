@@ -16,6 +16,7 @@ from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 from prometheus_client import Counter
 
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.batch_conversation_speakers import batch_unit_scope
 from config.go_audio_saver import saver_chunks_only
 from config.refactor_modes import default_on
@@ -598,7 +599,7 @@ def _erase_unpublished_gap(uid: str, cid: str, path: str, *, expired: bool) -> N
             and not _tombstoned(client, uid, cid)
         ):
             owner = client.collection('users').document(uid).get(field_paths=['private_cloud_sync_enabled'])
-            if (owner.to_dict() or {}).get('private_cloud_sync_enabled') is True:
+            if owner.exists and account_cloud_sync_setting(owner.to_dict() or {}) is True:
                 return
     for name in (path.replace('raw-live/', 'audio-outbox/', 1), path):
         blob = bucket.get_blob(name, timeout=10, retry=None)

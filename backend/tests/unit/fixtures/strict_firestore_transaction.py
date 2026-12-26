@@ -419,7 +419,9 @@ class StrictFirestoreDocument:
                     "are supported"
                 )
             data = _field_mask(data, field_paths)
-        return StrictFirestoreSnapshot(data)
+        snapshot = StrictFirestoreSnapshot(data)
+        snapshot.create_time = self._database.create_times.get(self.path)
+        return snapshot
 
     def create(self, data: dict[str, Any]) -> None:
         _assert_storable(data)
@@ -551,12 +553,14 @@ class StrictFirestoreIdQuery:
         self._filters: tuple[tuple[str, str, Any], ...] = ()
         self._projection: tuple[str, ...] | None = None
         self._limit: int | None = None
+        self._after: tuple[str, ...] = ()
 
     def _copy(self) -> StrictFirestoreIdQuery:
         result = StrictFirestoreIdQuery(self._database, self._path)
         result._filters = self._filters
         result._projection = self._projection
         result._limit = self._limit
+        result._after = self._after
         return result
 
     def where(self, *, filter: Any) -> StrictFirestoreIdQuery:
@@ -581,6 +585,13 @@ class StrictFirestoreIdQuery:
         result._limit = count
         return result
 
+    def start_after(self, snapshot: StrictFirestoreSnapshot) -> StrictFirestoreIdQuery:
+        if self._path[-1] != 'raw_live_routes' or snapshot.reference.path[:-1] != self._path:
+            raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        result = self._copy()
+        result._after = snapshot.reference.path
+        return result
+
     def stream(self, *, transaction: StrictFirestoreTransaction | None = None, timeout=None, retry=None):
         if not self._filters or self._projection is None or self._limit is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
@@ -592,14 +603,19 @@ class StrictFirestoreIdQuery:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         rows = []
         for path, value in sorted(self._database.rows.items()):
-            if path[:-1] == self._path and all(
-                field in value and (value[field] == expected if op == '==' else value[field] in expected)
-                for field, op, expected in self._filters
+            if (
+                path > self._after
+                and path[:-1] == self._path
+                and all(
+                    field in value and (value[field] == expected if op == '==' else value[field] in expected)
+                    for field, op, expected in self._filters
+                )
             ):
                 snapshot = StrictFirestoreSnapshot(
                     {field: value[field] for field in self._projection if field in value}
                 )
                 snapshot.reference = StrictFirestoreDocument(self._database, path)
+                snapshot.create_time = self._database.create_times.get(path)
                 rows.append(snapshot)
         return iter(rows[: self._limit])
 
@@ -764,6 +780,7 @@ class StrictFirestore:
         require_begun: bool = False,
     ):
         self.rows = deepcopy(rows or {})
+        self.create_times: dict[tuple[str, ...], datetime] = {}
         self._require_begun = require_begun
         self.lock = RLock()
         self._allow_reads_after_writes = allow_reads_after_writes

@@ -1,0 +1,6 @@
+[
+  {"word": "we", "timestamp": [0.0, 0.5], "speaker": "SPEAKER_00"},
+  {"word": "found", "timestamp": [0.5, 1.0], "speaker": "SPEAKER_00"},
+  {"word": "the", "timestamp": [1.0, 1.5], "speaker": "SPEAKER_00"},
+  {"word": "keys", "timestamp": [1.5, 2.0], "speaker": "SPEAKER_00"}
+]

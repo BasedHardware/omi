@@ -1,5 +1,3 @@
-//go:build cgo && libopus
-
 // Package opusdectest supplies the native decoder to tests of other adapters.
 package opusdectest
 

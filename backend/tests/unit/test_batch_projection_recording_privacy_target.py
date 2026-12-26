@@ -891,6 +891,9 @@ def test_non_fenced_callers_preserve_base_candidate_and_coverage_behavior(monkey
 def _seed_e2e_projector_case(
     monkeypatch,
     *,
+    uid: str = 'synthetic-owner',
+    duration_seconds: float = 10.0,
+    private_cloud_sync_enabled: bool = False,
     user_sync_enabled: bool = False,
     record_origin: bool = False,
     native_record: bool = False,
@@ -900,7 +903,6 @@ def _seed_e2e_projector_case(
     recording_session_target: tuple[str, str] | None = None,
     extra_conversations: dict[str, dict] | None = None,
 ):
-    uid = 'synthetic-owner'
     client = QueryCapableStrictFirestore()
     client.rows[('users', uid)] = {
         'data_protection_level': 'standard',
@@ -917,7 +919,7 @@ def _seed_e2e_projector_case(
         segment_ids=('seg-1',),
         source='omi',
         client_device_id='pendant',
-        private_cloud_sync_enabled=False,
+        private_cloud_sync_enabled=private_cloud_sync_enabled,
         data_protection_level='standard',
         target_conversation_id=binding_target_id,
         record_origin=record_origin,
@@ -930,7 +932,7 @@ def _seed_e2e_projector_case(
         owner_id=uid,
         capture_at=1000.0,
         audio_uri='gs://synthetic/audio-1',
-        duration_seconds=10.0,
+        duration_seconds=duration_seconds,
         priority=Priority.FRESH,
         conversation_id=binding_target_id or ('denied-live' if record_origin else 'seg-1-anchor'),
         privacy_generation=0,

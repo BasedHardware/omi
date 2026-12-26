@@ -21,7 +21,7 @@ from config.record_wal_storage import raw_live_regional_bucket
 from database import conversation_tombstones, legal_holds, session_audio_purge_jobs, users
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
-from database.raw_live_routes import pending_route_ids, route_ref
+from database.raw_live_routes import pending_route_ids, reservation_active, route_ref
 from utils import encryption
 from utils.capture.shared_receipts import ID, ROOT, pack_index
 from utils.other import storage
@@ -145,12 +145,18 @@ def _pack(body, start):
 
 
 def _published(client, uid, cid, bucket, path):
-    row = route_ref(client, uid, path).get().to_dict() or {}
+    snapshot = route_ref(client, uid, path).get()
+    row = snapshot.to_dict() or {}
     if not row:
         return None
     if row.get('bucket') != bucket.name:
         raise HTTPException(409, 'private_bucket_unsupported')
-    if row.get('pending_for') == cid and row.get('path') == path and not row.get('receipt'):
+    if (
+        row.get('pending_for') == cid
+        and row.get('path') == path
+        and not row.get('receipt')
+        and reservation_active(snapshot)
+    ):
         raise Pending
     receipt = row.get('receipt') or {}
     if (
@@ -361,8 +367,10 @@ def _lookup(client, uid, body, bucket, path, start, end, frames):
 
 def _open(user, cid, tx=None):
     row = user.collection('conversations').document(cid).get(transaction=tx).to_dict() or {}
-    if row.get('status') != 'in_progress' or any(
-        row.get(k) for k in ('server_batch_audio_closed', 'deleted', 'discarded', 'is_locked')
+    if (
+        row.get('record_lane_owner') != 'batch_live_v1'
+        or row.get('status') != 'in_progress'
+        or any(row.get(k) for k in ('server_batch_audio_closed', 'deleted', 'discarded', 'is_locked'))
     ):
         raise Closed
     if row.get('private_cloud_sync_enabled') is not True:
@@ -455,11 +463,12 @@ def _publish(client, uid, bucket, receipt, privacy, protection, disjoint, body):
             ):
                 raise BatchPrivacyBlocked('recording_privacy_changed')
             _open(user, cid, tx)
-            row = ref.get(transaction=tx).to_dict()
+            snapshot = ref.get(transaction=tx)
+            row = snapshot.to_dict()
             if row is not None:
                 if row.get('published_for') == cid and row.get('receipt') == receipt:
                     return
-                if row.get('pending_for') == cid and not row.get('receipt'):
+                if row.get('pending_for') == cid and not row.get('receipt') and reservation_active(snapshot):
                     raise Pending
                 raise HTTPException(409, 'route_conflict')
             _check_listen_reservations(client, uid, cid, disjoint, tx)

@@ -1066,6 +1066,8 @@ even without a frame schema marker. A published pack matching every source ordin
 returns its full `audio_custody` event even after close. Listen and phone clocks can differ. HTTP 409
 with `detail.status` set to `partial` includes the stored events in `detail.events`. Retry only the
 uncovered frames. HTTP 409 with top-level `status` set to `pending` means another upload is underway.
-Retry later without consuming a piece attempt. Conflicting published bytes return HTTP 409 with
-`detail` set to `frame_conflict`. New pieces require an open recording through publication.
+Retry later without consuming a piece attempt. An unpublished Listen reservation stops blocking repair
+five minutes after Firestore created it. Conflicting published bytes return HTTP 409 with
+`detail` set to `frame_conflict`. New pieces require an open `batch_live_v1` recording through publication.
+Other lanes return HTTP 409 with `status` set to `closed` so the phone can keep the audio for ordinary sync.
 The account limits are 60 requests per minute and 500 per 24 hours.
