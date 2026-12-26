@@ -100,7 +100,49 @@ void main() {
 
   group('existing install confirmed retention', () {
     const now = 1794873600;
-    Wal eligible(int i) => _row(i, status: WalStatus.synced)..syncedAt = now - 8 * 86400;
+    Wal eligible(int i) => _row(i, status: WalStatus.synced)
+      ..syncedAt = now - 8 * 86400
+      ..audioEvidence = WalAudioEvidence.serverAudio;
+
+    test('cold rows preserve local audio and reclaim only the oldest upload below the reserve', () async {
+      const floor = 768 << 20;
+      int? free;
+      writeIndex('wals.json', []);
+      await boot();
+      final sync = LocalWalSyncImpl(_Listener(),
+          freeDiskBytes: () async => free,
+          existingRetentionOff: () async => false,
+          now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+      sync.start();
+      addTearDown(sync.stop);
+      await sync.walReady;
+      final oldest = eligible(4);
+      final kept = [
+        eligible(5),
+        eligible(3)..capturedOnDeviceOnly = true,
+        eligible(2)..onDeviceOnly = true,
+        eligible(1)..audioEvidence = WalAudioEvidence.transcriptOnly,
+        eligible(0)..audioEvidence = null,
+      ];
+      final rows = [...kept, oldest];
+      for (final row in rows) {
+        row.syncedAt = now - 90 * 86400;
+        file(row.filePath!).writeAsBytesSync([1, 2]);
+      }
+      store((s) => s.applyDelta(changed: [for (final row in rows) (original: null, row: row.toJson())]));
+      expect(sync.testWals, isEmpty);
+      expect(await sync.applySyncedCopyRetention(), 0);
+      free = floor;
+      expect(await sync.applySyncedCopyRetention(), 0);
+      free = floor - 1;
+      expect(await sync.applySyncedCopyRetention(), 1);
+      expect(file(oldest.filePath!).existsSync(), isFalse);
+      for (final row in kept) {
+        expect(file(row.filePath!).readAsBytesSync(), [1, 2]);
+      }
+      final persisted = await WalFileManager.loadWals();
+      expect(persisted.singleWhere((wal) => wal.audioReclaimed).id, oldest.id);
+    });
 
     test('indexed selection includes unloaded rows, excludes shared paths and preserves metadata', () async {
       final ready = eligible(1), shared = eligible(2), held = eligible(3)..holdForUser = true;
@@ -111,7 +153,9 @@ void main() {
         file(row.filePath!).writeAsBytesSync([1, 2, 3]);
       }
       final sync = LocalWalSyncImpl(_Listener(),
-          existingRetentionOff: () async => false, now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+          freeDiskBytes: () async => 600 << 20,
+          existingRetentionOff: () async => false,
+          now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
       sync.start();
       addTearDown(sync.stop);
       await sync.walReady;
@@ -143,7 +187,9 @@ void main() {
       var enabled = false;
       SharedPreferencesUtil().autoRemoveSyncedCopies = false;
       final sync = LocalWalSyncImpl(_Listener(),
-          existingRetentionOff: () async => !enabled, now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+          freeDiskBytes: () async => 600 << 20,
+          existingRetentionOff: () async => !enabled,
+          now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
       sync.start();
       addTearDown(sync.stop);
       await sync.walReady;
@@ -165,6 +211,7 @@ void main() {
       file(ready.filePath!).writeAsBytesSync([3]);
       var reads = 0;
       final sync = LocalWalSyncImpl(_Listener(),
+          freeDiskBytes: () async => 600 << 20,
           existingRetentionOff: () async {
             if (++reads == 2) {
               final before = ready.toJson();

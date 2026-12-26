@@ -2827,6 +2827,57 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return result.removed;
   }
 
+  // These releases also wrote serverAudio for a completed job without a storage
+  // receipt. Age and quota alone cannot justify deleting it. A transcript is not audio.
+  static bool _pressureCopy(Wal wal) =>
+      wal.audioEvidence == WalAudioEvidence.serverAudio && !wal.onDeviceOnly && wal.capturedOnDeviceOnly != true;
+
+  // Only narrow the old plan. Count playback cache first and stop at the first
+  // whole file that restores the reserve. Unknown free space protects originals.
+  Future<Set<Wal>> _limitRetainedCopies(Iterable<Wal> plan, int generation) async {
+    const floor = 768 * 1024 * 1024;
+    final selected = LinkedHashSet<Wal>.identity();
+    final uploads = <Wal>[];
+    for (final wal in plan) {
+      if (wal.playbackCopy) {
+        selected.add(wal);
+      } else if (_pressureCopy(wal)) {
+        uploads.add(wal);
+      }
+    }
+    if (uploads.isEmpty) return selected;
+    final free = await _freeDiskBytes();
+    if (free == null || free >= floor || free < 0 || !_isCurrent(generation)) return selected;
+    uploads.sort((a, b) => a.timerStart.compareTo(b.timerStart));
+    final ordered = [...selected, ...uploads];
+    final lengths = _workerCleanup && _walFileLengthOverride == null ? await _probeCopies(ordered, generation) : null;
+    var remaining = floor - free;
+    final chosen = <(Wal, int)>[];
+    for (final wal in ordered) {
+      int? bytes;
+      try {
+        bytes = lengths == null ? await (_walFileLengthOverride ?? _walFileLength)(wal) : lengths[wal];
+      } catch (_) {
+        break;
+      }
+      if (!_isCurrent(generation) || bytes == null || bytes < 0) break;
+      chosen.add((wal, bytes));
+      remaining -= bytes;
+      if (remaining <= 0) break;
+    }
+    // Reading the files may have taken time. A recovery of free space can
+    // shrink this pass but never add another file.
+    final current = await _freeDiskBytes();
+    if (current == null || current < 0 || !_isCurrent(generation)) return selected;
+    remaining = floor - current;
+    for (final (wal, bytes) in chosen) {
+      if (remaining <= 0) break;
+      if (!wal.playbackCopy && bytes > 0) selected.add(wal);
+      remaining -= bytes;
+    }
+    return selected;
+  }
+
   /// Deletes retained recordings in one pass: one reference count, one list rebuild, one index
   /// save. Each row is re-checked with [stillDeletable] at delete time. A file another row still
   /// names is kept, and the last row naming it unlinks it; a file already gone counts as deleted.
@@ -2841,6 +2892,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final documents = (await getApplicationDocumentsDirectory()).path;
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     await _refreshWatchCoverageFor(doomed);
+    final allowed = await _limitRetainedCopies(doomed, generation);
+    doomed = allowed.toList();
+    if (doomed.isEmpty) return (removed: 0, bytes: 0);
+    final priorCheck = stillDeletable;
+    stillDeletable = (wal) => (wal.playbackCopy || _pressureCopy(wal)) && priorCheck(wal);
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     if (_workerCleanup) {
       final removed = await _cleanupRows(doomed, generation, eligible: stillDeletable);
@@ -3100,7 +3156,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       memory[name] = memory.containsKey(name) ? null : wal;
     }
     bool eligible(Wal wal) =>
-        LocalAudioRetention.existingInstallEligible(wal, now) && !_playbackLeases.containsKey(wal.id);
+        _pressureCopy(wal) &&
+        LocalAudioRetention.existingInstallEligible(wal, now) &&
+        !_playbackLeases.containsKey(wal.id);
     final candidates = <(Wal, Map<String, dynamic>?)>[];
     if (selection == null) {
       for (final wal in memory.values.whereType<Wal>().where(eligible)) {
@@ -3138,6 +3196,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (candidates.isEmpty) return 0;
     var revision = _retentionRevision;
     await _refreshWatchCoverageFor(candidates.map((c) => c.$1));
+    final limited = await _limitRetainedCopies(candidates.map((c) => c.$1), generation);
+    candidates.removeWhere((c) => !limited.contains(c.$1));
+    candidates.sort((a, b) => a.$1.timerStart.compareTo(b.$1.timerStart));
+    if (candidates.isEmpty || !allowed() || revision != _retentionRevision) return 0;
     final cold = <int, Map<String, dynamic>>{}, originals = <int, Map<String, dynamic>>{};
     var removed = 0;
     try {
