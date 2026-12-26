@@ -328,8 +328,17 @@ async def sweep() -> dict:
     try:
         limit = max(store.MIN_AUDIO_RECHECK_PAGE, store.HANDOFF_PAGE - len(fresh))
         waiting = await run_blocking(db_executor, store.discover, 'awaiting_audio', limit=limit)
-        visited = await _finish_rows(waiting, counts, deadline=time.monotonic() + 30)
-        if visited < len(waiting):
+        page_started = time.monotonic()
+        visited = await _finish_rows(waiting, counts, deadline=page_started + 30)
+        budget_exit = visited < len(waiting)
+        logger.info(
+            'event=cap_hold_redrive outcome=audio_page fetched=%d visited=%d duration_seconds=%.3f budget_exit=%s',
+            len(waiting),
+            visited,
+            time.monotonic() - page_started,
+            int(budget_exit),
+        )
+        if budget_exit:
             await run_blocking(db_executor, store.resume_audio_after, waiting[visited - 1])
     except Exception as error:
         logger.warning('event=cap_hold_redrive outcome=audio_page_deferred exception_type=%s', type(error).__name__)

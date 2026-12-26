@@ -617,7 +617,8 @@ async def test_go_handoff_owner_policy_and_late_hold(monkeypatch, artifacts, aut
 
 
 @pytest.mark.asyncio
-async def test_owner_purge_wins_while_go_save_receipt_is_in_flight(monkeypatch, authority):
+async def test_owner_purge_wins_while_go_save_receipt_is_in_flight(monkeypatch, authority, caplog):
+    caplog.set_level('INFO', logger=recovery.cap_hold_reservations.__name__)
     from database import batch_pipeline_backfill_usage
     from utils.batch_pipeline import go_session
 
@@ -660,6 +661,9 @@ async def test_owner_purge_wins_while_go_save_receipt_is_in_flight(monkeypatch, 
     saved = True
     assert not await recovery.finish_handoff('synthetic', ref.get())
     assert authority.rows[ref.path] == {'state': 'purged'}
+    assert [m for m in caplog.messages if 'outcome=awaiting_audio' in m] == [
+        'event=cap_hold_redrive outcome=awaiting_audio'
+    ]
     steps.assert_called_once()
     erase.assert_not_called()
 
