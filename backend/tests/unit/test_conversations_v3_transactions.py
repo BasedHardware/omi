@@ -1753,11 +1753,13 @@ async def test_pending_worker_after_refused_open_never_uses_original_words(opene
     assert frame.startswith('error: ')
     assert after['v3_process_pending']
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
-    for expected in (service.NOT_BEGUN, service.NOT_BEGUN, None):
+    for expected in (service.NOT_BEGUN, None):
         current = service._load_processing_row('synthetic', 'c')
         assert service._process('synthetic', current, token) == expected
     assert not strict.rows[path]['v3_process_pending']
     assert strict.rows[path]['structured']['overview'] == 'Earlier notes.'
+    assert strict.rows[path]['tile_state'] == 'done'
+    assert not strict.rows[path]['summary_retryable']
     assert not summary.fresh(strict.rows[path])
     process.assert_not_called()
     arm.assert_not_called()
@@ -1766,6 +1768,75 @@ async def test_pending_worker_after_refused_open_never_uses_original_words(opene
     retried, saved = await opened(lambda current: None)
     assert retried.startswith('done: ')
     assert saved['structured']['overview'] == 'Full notes.'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('prior', [True, False])
+@pytest.mark.parametrize('alternating', [True, False])
+async def test_ten_deliveries_share_one_worker_budget_during_edit_outages(
+    opened, strict, monkeypatch, prior, alternating
+):
+    from database import conversations_v3_fence as fence, conversations_v3_row_codec, review_store
+    from google.api_core.exceptions import ServiceUnavailable
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+
+    path = ('users', 'synthetic', 'conversations', 'c')
+    edits = ('users', 'synthetic', 'transcript_corrections', 'c')
+    row = strict.rows[path]
+    row['transcript_segments'][0]['is_user'] = False
+    # A valid correction hides stale translations. A fallback read can still contain them.
+    row['transcript_segments'][0]['translations'] = [{'lang': 'es', 'text': 'anterior'}]
+    row.update(has_transcript_corrections=True, v3_notes_written=prior)
+    if prior:
+        row.update(summary_covers_through=AT, tile_state='done', status='completed')
+        row['structured']['overview'] = 'Earlier notes.'
+    strict.rows[edits] = {
+        'source': [
+            dict(
+                kind='transcript',
+                segment_id='s',
+                segment_index=0,
+                start=0,
+                before='private words',
+                after='new words',
+                undone=False,
+            )
+        ]
+    }
+    monkeypatch.setattr(store, 'decode_row', conversations_v3_row_codec.decode_row)
+    monkeypatch.setattr(review_store, 'client', lambda: strict)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'id', property(lambda s: 'c'), raising=False)
+    monkeypatch.setattr(service.live_tail, 'for_conversation', lambda *a: (None, None, None))
+    original = deepcopy(row['structured'])
+    get = StrictFirestoreDocument.get
+
+    def read(doc, *args, **kwargs):
+        if doc.path == edits and (fallback or kwargs.get('transaction') is not None):
+            raise ServiceUnavailable('synthetic')
+        return get(doc, *args, **kwargs)
+
+    def generate(*args, **kwargs):
+        assert args[2].transcript_segments[0].text == 'new words'
+        fence.permits(strict.transaction(), strict, 'synthetic', 'c', strict.rows[path])
+        pytest.fail('The edit must be read again at persistence')
+
+    model, arm = Mock(side_effect=generate), Mock()
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    monkeypatch.setattr('utils.conversations.process_conversation.process_conversation', model)
+    monkeypatch.setattr(writers.summary_auto_retry_arm, 'arm_after_commit', arm)
+    for delivery in range(10):
+        fallback = alternating and delivery % 2 == 1
+        result = await service.summarise('synthetic', 'c')
+        assert result == ('deferred' if delivery == 0 else 'done')
+        assert strict.rows[path]['structured'] == original
+        assert model.call_count <= 2
+    saved = strict.rows[path]
+    assert saved['v3_process_attempts'] == 2 and not saved['v3_process_pending']
+    assert saved['tile_state'] == ('done' if prior else 'failed')
+    assert saved['summary_retryable'] is not prior
+    assert summary.fresh(saved) is prior
+    arm.assert_not_called()
+    assert model.call_count == (1 if alternating else 2)
 
 
 def test_worker_rechecks_edit_at_persistence_even_when_only_separate_document_changes(opened, strict):
@@ -1788,7 +1859,7 @@ def test_worker_rechecks_edit_at_persistence_even_when_only_separate_document_ch
     strict.rows[('users', 'synthetic', 'transcript_corrections', 'c')] = {'source': entries}
     before = dict(row, transcript_segments=apply_entries(row['transcript_segments'], entries))
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
-    with fence.writer('synthetic', 'c', token, summary_input=before):
+    with fence.writer('synthetic', 'c', token), fence.summary_source('synthetic', 'c', before):
         assert fence.permits(strict.transaction(), strict, 'synthetic', 'c', row)
         entries[0]['after'] = 'newer words'
         with pytest.raises(store.Conflict, match='summary_edit_changed'):

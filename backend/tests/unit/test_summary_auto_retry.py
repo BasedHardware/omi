@@ -134,6 +134,18 @@ def test_claim_reserves_budgets_marks_the_input_and_clears_the_due_clock(databas
     assert claim(database)[0] == 'skipped_not_due'
 
 
+def test_automatic_attempt_tracks_source_speech_across_an_edit_outage():
+    original = dict(PRODUCT, has_transcript_corrections=True, transcript_segments=[{'text': 'original'}])
+    projected = dict(original, transcript_segments=[{'text': 'edited', 'original_text': 'original'}])
+    replacement = dict(original, transcript_segments=[{'text': 'other source'}])
+    another_edit = dict(original, transcript_segments=[{'text': 'new edit', 'original_text': 'original'}])
+    assert sweep.attempt_key(another_edit) == sweep.attempt_key(projected) == sweep.attempt_key(original)
+    original['transcript_segments'][0]['translations'] = [{'lang': 'es', 'text': 'anterior'}]
+    projected['transcript_segments'][0]['translations'] = []
+    assert sweep.attempt_key(projected) == sweep.attempt_key(original)
+    assert sweep.attempt_key(replacement) != sweep.attempt_key(original)
+
+
 def test_one_automatic_attempt_per_input(database):
     dead_letter(database)
     outcome, operation, item_id = claim(database)

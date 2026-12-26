@@ -1102,6 +1102,21 @@ def finish_memory(uid, cid, attempt, content_hash, *, extracted, fenced=False, f
     return run_preloaded_transaction_with_contention_retry(client, finish, fenced)
 
 
+def attempt_hash(row):
+    # Display reads can alternate between projected words and originals during an outage.
+    # Keep the budget on the stored speech. Memory and coverage still use the projected input.
+    segments = row.get('transcript_segments') or []
+    if row.get('has_transcript_corrections') or any('translations' in segment for segment in segments):
+        from utils.agent_capabilities.transcripts import originals
+
+        # Applying a correction also filters stale translations. Neither form resets the budget.
+        source = originals(segments)
+        for segment in source:
+            segment.pop('translations', None)
+        return processing_hash({**row, 'transcript_segments': source})
+    return processing_hash(row)
+
+
 def processing_hash(row):
     return hashlib.sha256(
         json.dumps(
@@ -1122,7 +1137,7 @@ def processing_hash(row):
 
 
 class _Terminal:
-    """Falsy outcome: the row's processing obligation is already terminally failed.
+    """Falsy outcome: no more processing is owed on this input.
 
     Falsy so a caller that only asks "did this pass begin?" still stops, while the push path can
     tell a settled terminal row from an unavailable one and acknowledge it instead of raising.
@@ -1175,7 +1190,7 @@ def refund_processing_attempt(uid, row, token, *, firestore_client=None):
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(row['id'])
     held = leases.lease_ref(client, uid, 'summary-' + row['id'])
-    fingerprint = processing_hash(row)
+    fingerprint = attempt_hash(row)
 
     @firestore.transactional
     def refund(tx):
@@ -1200,7 +1215,7 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(row['id'])
     held = leases.lease_ref(client, uid, 'summary-' + row['id'])
-    fingerprint = processing_hash(row)
+    fingerprint = attempt_hash(row)
 
     repairs = []
     failed_row = {}
@@ -1288,7 +1303,9 @@ def failure_patch(*, retryable=True, reason='processing'):
     }
 
 
-def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=True, firestore_client=None):
+def fail_processing(
+    uid, cid, token, revision, *, content_hash=None, retryable=True, firestore_client=None, edit_refused=False
+):
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(cid)
     held = leases.lease_ref(client, uid, 'summary-' + cid)
@@ -1318,6 +1335,24 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
         if row.get('sync_content_revision') != revision:
             if not content_hash or processing_hash(store.decode_row(uid, snapshot)) != content_hash:
                 raise Conflict('processing_source_changed')
+        if edit_refused:
+            # A rejected edit must never replace a completed note with a new failure or arm the sweep.
+            pending = (row.get('v3_process_attempts') or 0) < 2
+            if row.get('v3_notes_written') or present(row.get('structured') or {}):
+                tx.update(
+                    ref,
+                    {
+                        'status': 'completed',
+                        'tile_state': 'done',
+                        'summary_retryable': False,
+                        'v3_process_pending': pending,
+                        'v3_process_failed': False,
+                        'v3_process_failure_reason': None,
+                    },
+                )
+            elif not pending:
+                tx.update(ref, failure_patch(reason='attempts_exhausted'))
+            return False if pending else TERMINAL
         patch = failure_patch(retryable=retryable)
         tx.update(ref, terminal_settled.stamp(row, patch, now=datetime.now(timezone.utc), enabled=settle_enabled))
         armed_row.update({'id': cid, 'backfilled': row.get('backfilled'), **patch})

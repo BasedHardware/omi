@@ -766,7 +766,8 @@ def test_retry_all_reaches_rows_behind_ones_that_keep_failing(database, http_cli
     assert reached == {f'f{n}' for n in range(5)}
 
 
-def test_automatic_retry_does_not_generate_from_fallback_speech(monkeypatch):
+@pytest.mark.parametrize('automatic', [True, False])
+def test_claimed_retry_does_not_generate_from_fallback_speech(automatic, monkeypatch):
     from routers import conversations as conversation_routes
 
     raw = {'id': 'c1', 'has_transcript_corrections': True, 'transcript_segments': [{'text': 'original'}]}
@@ -778,10 +779,61 @@ def test_automatic_retry_does_not_generate_from_fallback_speech(monkeypatch):
     monkeypatch.setattr(store, 'finish', finish)
     monkeypatch.setattr(conversation_routes, 'execute_reprocess', generate)
     operation = {'conversation_id': 'c1', 'generation': 1}
-    routes.run_claimed_retry(UID, 'i1', operation, Mock(), automatic=True)
+    if automatic:
+        routes.run_claimed_retry(UID, 'i1', operation, Mock(), automatic=True)
+        assert operation['state'] == 'failed'
+    else:
+        with pytest.raises(routes.HTTPException) as refusal:
+            routes.run_claimed_retry(UID, 'i1', operation, Mock())
+        assert refusal.value.status_code == 503
+        assert refusal.value.detail['code'] == 'conversation_processing_retryable'
+        assert refusal.value.headers['Retry-After'] == '2'
+    finish.assert_called_once_with(UID, operation, 'failed', 'i1')
+    generate.assert_not_called()
+
+
+@pytest.mark.parametrize('automatic', [True, False])
+def test_claimed_retry_rechecks_edit_at_the_write(automatic, monkeypatch):
+    from database import conversations_v3_fence as fence
+    from routers import conversations as conversation_routes
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from utils.agent_capabilities.transcripts import apply_entries
+
+    client = StrictFirestore()
+    edits = [dict(kind='transcript', segment_id='s', segment_index=0, start=0, before='one', after='two', undone=False)]
+    current = {
+        'id': 'c1',
+        'has_transcript_corrections': True,
+        'transcript_segments': [dict(id='s', text='one', start=0, end=1)],
+    }
+    monkeypatch.setattr('database.review_store.client', lambda: client)
+    client.rows[('users', UID, 'transcript_corrections', 'c1')] = {'source': edits}
+    raw = dict(current, transcript_segments=apply_entries(current['transcript_segments'], edits))
+    monkeypatch.setattr(routes, 'read_product_conversation', lambda *a: raw)
+    monkeypatch.setattr(store, 'generation', lambda row: 1)
+    monkeypatch.setattr(store, 'unresolved', lambda row: True)
+    monkeypatch.setattr(store, 'owns_live_claim', lambda *a: True)
+    monkeypatch.setattr('database.conversations.is_soft_deleted', lambda row: False)
+    monkeypatch.setattr(
+        'utils.conversations.factory.deserialize_conversation', lambda row: Mock(id='c1', language='en')
+    )
+    monkeypatch.setattr(conversation_routes, 'read_card', lambda *a: Mock(holds_deleted=False))
+
+    def reprocess(*args, **kwargs):
+        assert fence.permits(client.transaction(), client, UID, 'c1', current)
+        edits[0]['after'] = 'three'
+        fence.permits(client.transaction(), client, UID, 'c1', current)
+        pytest.fail('An edit made during a retry must refuse the write')
+
+    generate, finish = Mock(side_effect=reprocess), Mock()
+    monkeypatch.setattr(store, 'finish', finish)
+    monkeypatch.setattr(conversation_routes, 'execute_reprocess', generate)
+    operation = {'conversation_id': 'c1', 'generation': 1}
+    routes.run_claimed_retry(UID, 'i1', operation, Mock(), automatic=automatic)
+    generate.assert_called_once()
     finish.assert_called_once_with(UID, operation, 'failed', 'i1')
     assert operation['state'] == 'failed'
-    generate.assert_not_called()
+    assert fence.permits(client.transaction(), client, UID, 'c1', current)
 
 
 def test_claimed_retry_runs_under_the_reprocess_deadline(monkeypatch):
