@@ -50,13 +50,15 @@ def retire_terminal(doc, uid, cid, *, client, timeout):
     return run_transactional(client, commit, attempts=1, initial_transaction=client.transaction(max_attempts=1))
 
 
-def mark_due(uid, cid, *, firestore_client=None):
+def mark_due(uid, cid, *, firestore_client=None, transaction=None):
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    client.collection(COLLECTION).document(marker_id(uid, cid)).set(
-        {'kind': KIND, 'owner_id': uid, 'conversation_id': cid, 'requested_at': datetime.now(timezone.utc)},
-        timeout=5,
-        retry=None,
-    )
+    ref = marker_ref(client, uid, cid)
+    data = {'kind': KIND, 'owner_id': uid, 'conversation_id': cid}
+    if transaction is not None:
+        # Refresh even an existing marker. A consumer may still hold the previous update_time.
+        transaction.set(ref, {**data, 'requested_at': firestore.SERVER_TIMESTAMP})
+    else:
+        ref.set({**data, 'requested_at': datetime.now(timezone.utc)}, timeout=5, retry=None)
 
 
 def pending(uid, cid, *, firestore_client=None):
