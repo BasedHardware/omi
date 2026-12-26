@@ -114,11 +114,13 @@ const routeDepthSQL = `SELECT d.route,d.pending,d.reserved,d.live,
  WHERE p.n+open.n+paid.n>0) d`
 
 // computeRoutes are the routes a chunk can wait on.
-var computeRoutes = []string{string(session.GPU), string(session.Modulate), string(session.Soniox)}
+func computeRoutes() []string {
+	return []string{string(session.GPU), string(session.Modulate), string(session.Soniox)}
+}
 
 // RouteDepths returns one aggregate per active route, without owner or chunk identifiers.
 func (s *Store) RouteDepths(ctx context.Context, gpuAttempts int) ([]RouteDepth, error) {
-	rows, err := s.pool.Query(ctx, routeDepthSQL, gpuAttempts, DefaultMaxAttempts, computeRoutes)
+	rows, err := s.pool.Query(ctx, routeDepthSQL, gpuAttempts, DefaultMaxAttempts, computeRoutes())
 	if err != nil {
 		return nil, err
 	}

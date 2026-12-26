@@ -79,7 +79,7 @@ func TestSessionPollPlans(t *testing.T) {
 	}
 	pgtest.CheckPlan(t, s.pool, "vendor", claimSQL(false, 1, 0), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
 	pgtest.CheckPlan(t, s.pool, "agedVendor", claimSQL(false, 1, agedClassCount), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
-	pgtest.CheckPlan(t, s.pool, "routeDepth", routeDepthSQL, 5, DefaultMaxAttempts, computeRoutes)
+	pgtest.CheckPlan(t, s.pool, "routeDepth", routeDepthSQL, 5, DefaultMaxAttempts, computeRoutes())
 	pgtest.CheckPlan(t, s.pool, "receipt", replayReceiptSQL, session.Soniox)
 	pgtest.CheckPlan(t, s.pool, "recovery", replayReceiptSQL, "")
 	// Session 63 has an authorized Soniox reservation for owner 64.
@@ -98,7 +98,7 @@ func TestSessionPollPlans(t *testing.T) {
 	if _, err = s.pool.Exec(ctx, "VACUUM ANALYZE session_chunks"); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.pool.Query(ctx, "EXPLAIN "+routeDepthSQL, 5, DefaultMaxAttempts, computeRoutes)
+	rows, err := s.pool.Query(ctx, "EXPLAIN "+routeDepthSQL, 5, DefaultMaxAttempts, computeRoutes())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestSessionPollPlans(t *testing.T) {
 		}
 	}
 	// The counts read by state add up to one read of every outstanding chunk.
-	want := map[session.Route]RouteDepth{}
+	want := make(map[session.Route]RouteDepth)
 	rows, err = s.pool.Query(ctx, `SELECT route,count(*) FILTER (WHERE state='pending'),count(*) FILTER (WHERE state='reserved'),
 		count(*) FILTER (WHERE lease_until>statement_timestamp()),0::float8 FROM session_chunks
 		WHERE state IN ('pending','reserved') AND route IS NOT NULL GROUP BY route`)
