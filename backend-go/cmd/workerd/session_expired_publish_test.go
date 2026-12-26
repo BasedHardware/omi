@@ -13,6 +13,12 @@ import (
 
 // holdAndExpire uploads the wire while the owner is out of minutes and lets the hold run out.
 func (f *recordFixture) holdAndExpire(wire sessionAdmissionWire) {
+	f.t.Helper()
+	f.holdForAllowance(wire)
+	f.expireHeld()
+}
+
+func (f *recordFixture) holdForAllowance(wire sessionAdmissionWire) {
 	t := f.t
 	t.Helper()
 	f.store.SecondTranscriber = true
@@ -22,6 +28,11 @@ func (f *recordFixture) holdAndExpire(wire sessionAdmissionWire) {
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatalf("admit: %d", code)
 	}
+}
+
+func (f *recordFixture) expireHeld() {
+	t := f.t
+	t.Helper()
 	if _, err := f.pool.Exec(t.Context(), "UPDATE session_chunks SET allowance_deadline=now()-interval '1 second' WHERE state='pending'"); err != nil {
 		t.Fatal(err)
 	}
