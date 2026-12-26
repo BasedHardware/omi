@@ -107,13 +107,13 @@ func mixAudio(recent, oldest []AudioTarget) []AudioTarget {
 	return append(append(mixed, recent...), oldest...)
 }
 
-// claimAudio leases owed sessions published since then, in retry order.
+// claimAudio leases owed sessions published since then, in retry order. Each save says anew whether it waits.
 func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int) ([]AudioTarget, error) {
 	rows, err := s.pool.Query(ctx, `WITH due AS (
 			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND COALESCE(last_result_at,last_chunk_at)>=$4 AND deleted_at IS NULL
 			ORDER BY audio_retry_at LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
 		), claimed AS (
-			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval
+			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval,audio_wait=NULL
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published
 		)
@@ -179,10 +179,13 @@ func (s *Store) OwnsPieces(ctx context.Context, a queue.Admitting, id string, ke
 
 // SettleAudio records what one save did with each piece. A finished save frees
 // the session's slot; if pieces were published while it ran, the next save is
-// asked for at once. An unfinished one stays owed and is retried.
-func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, pieces map[string][]string, finished bool, now time.Time) error {
+// asked for at once. An unfinished one stays owed and is retried; wait says why it could not start, if it could not.
+func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, pieces map[string][]string, finished bool, wait AudioWait, now time.Time) error {
 	if err := a.Err(); err != nil {
 		return err
+	}
+	if wait != "" && (finished || !wait.Valid()) {
+		return session.ErrInvalid
 	}
 	for state := range pieces {
 		if !slices.Contains(AudioStates(), state) {
@@ -207,8 +210,11 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 				return err
 			}
 		}
-		if finished {
+		switch {
+		case finished:
 			offer, err = s.freeAudio(ctx, tx, target, now)
+		case wait != "":
+			err = waitAudio(ctx, tx, target.UID, id, wait)
 		}
 		return err
 	})
@@ -257,6 +263,6 @@ func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, no
 			next = nonzero(now.Add(AudioRetry))
 		}
 	}
-	_, err = tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=$3 WHERE uid=$1 AND session_id=$2", target.UID, target.ID, next)
+	_, err = tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=$3,audio_wait=NULL WHERE uid=$1 AND session_id=$2", target.UID, target.ID, next)
 	return offer, err
 }

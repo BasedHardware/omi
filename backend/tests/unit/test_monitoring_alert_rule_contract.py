@@ -2391,6 +2391,27 @@ def test_go_audio_long_wait_fires_for_one_recording_but_not_for_one_failed_read(
         assert nodes['C']['expression'] == '$A > 0' and rule['for'] == '90m'
 
 
+def test_go_audio_renewal_alerts_need_the_renewal_to_be_on():
+    worker = 'job="prod-omi-workerd"'
+    on = f'max(omi_go_batch_audio_renewal_on{{{worker}}}) * '
+    want = {
+        'omi-go-audio-renewal-stopped': (
+            f'{on}((sum(increase(omi_go_batch_audio_renewal_passes_total{{{worker},outcome="ok"}}[3h])) < bool 1) + '
+            f'(sum(increase(omi_go_batch_audio_renewal_files_total{{{worker},outcome="error"}}[3h])) > bool 5))',
+            '$A > 0',
+        ),
+        'omi-go-audio-renewal-list-old': (
+            f'{on}max(omi_go_batch_audio_renewal_list_age_seconds{{{worker}}})',
+            f'$A > {36 * 3600}',
+        ),
+        'omi-go-audio-renewal-ended': (f'max(omi_go_batch_audio_renewal_ended{{{worker}}})', '$A > 0'),
+    }
+    for rules in _all_rule_exports().values():
+        for uid, (expression, threshold) in want.items():
+            nodes = {node['refId']: node['model'] for node in rules[uid]['data']}
+            assert nodes['A']['expr'] == f'{expression} or vector(0)' and nodes['C']['expression'] == threshold
+
+
 def test_go_audio_age_does_not_need_a_task_and_share_covers_both_savers():
     for rules in _all_rule_exports().values():
         age = rules['omi-go-session-audio-overdue']['data']

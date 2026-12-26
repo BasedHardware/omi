@@ -147,7 +147,8 @@ line). The label says why an off stayed:
 
 `unplaced` counts saves that wait because the v3 builder has not placed the text of an undated recording yet: until then
 it may still be hidden. The recording stays owed and is asked for again after 15 minutes. One that waits for over a day
-needs the builder looked at (`v3_pending`), before staging deletes its audio: waiting does not extend the bucket rule.
+needs the builder looked at (`v3_pending`), before staging deletes its audio: waiting does not extend the bucket rule,
+only [the renewal](#renew-staged-audio-that-waits) does.
 After 7 days `omi-go-session-audio-long-wait` fires. It also keeps
 `omi-go-session-audio-overdue` firing. One that is hidden while its save runs loses what that save wrote; the staged
 copies stay. A copy that an earlier save stored is not touched.
@@ -161,6 +162,49 @@ a card is hidden or shown while the save runs, the save drops what it wrote and 
 
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
 nothing is stored there.
+
+### Renew staged audio that waits
+
+**Saving must not be switched on before the renewal is live.** Live means: this `workerd` serves, the Python services
+that save report why a save waits, and `max(omi_go_batch_audio_renewal_on)` is 1 with passes of outcome `ok`. Without it
+a recording that waits for longer than the bucket keeps staged audio loses its sound.
+
+The leading `workerd` replica rewrites a waiting staged copy onto its own name every ten minutes, so the bucket's age
+rule starts anew for it. The bucket rule itself is not changed. A copy is renewed only if all of this holds:
+
+- a save said why it waits, `unplaced` or `cards_unread`, and that is stored with the recording and with the piece. A
+  recording that is only owed because saving is off has no reason and is never renewed. No setting adds a reason;
+- it is still owed, no deletion, erasure or refusal applies, and the owner's cloud sync is on;
+- its account is not on the exclusion list, and the bucket does not keep the copy under a hold;
+- its copy is 11 days old. The last renewal is on day 30, so no copy is left 45 days after the sound arrived. Then
+  `omi-go-audio-renewal-ended` fires and a person decides.
+
+A deletion wins at any moment. It waits for a copy that is being written and then removes every version of the name.
+
+**Limit.** At most 10,000 copies a UTC day, fixed in the code; `daily_files` can only lower it. Each is one class A
+operation, so the limit costs $0.05 a day at list price, plus the storage of the copies. A piece is renewed at most three
+times.
+
+**The exclusion list** is two secrets that `workerd` reads itself, through its own identity, when it needs them and again
+every hour. Neither belongs in a Kubernetes Secret or in the shared secret sync. The list holds keyed digests, no user
+IDs. Without a whole list nothing is renewed: a missing, empty, changed or cut list, one with fewer than `least_entries`
+entries, one that is over 72 hours old, or a latest version that is disabled. Over 36 hours, `omi-go-audio-renewal-list-old`
+fires. After each publication compare `omi_go_batch_audio_renewal_list_entries` and the `check` label of
+`omi_go_batch_audio_renewal_list_info` with what was published; a new list is in use within about an hour. An account
+that is added after its copy was renewed keeps that copy until it expires.
+
+**Order.** The renewal stays off in this repository. Creating the secrets, giving `workerd` access to them and switching
+it on each need the Chief of Staff's yes, after Security has reviewed the publishing script and this code.
+
+1. Install `workerd` with the renewal off. An older one refuses a save that says why it waits, so it comes first.
+2. Roll `backend-sync`, then the playback saver.
+3. Create both secrets, let only `workerd` read them, and publish the list.
+4. Set `intake.audioRenewal` to the JSON object in `values-prod.yaml` and install.
+5. Watch `omi_go_batch_audio_renewal_passes_total`, `_files_total`, `_waiting` and `_ended` for a day. Compare
+   `sum(increase(omi_go_batch_audio_renewal_files_total{outcome="renewed"}[1d]))` with what was expected.
+
+To stop it, set `intake.audioRenewal: "off"` and install. Copies then expire 14 days after they were last written. A
+`workerd` from before this change ignores the stored reasons, and refuses a save that gives one: roll Python back first.
 
 ### Pull playback saves on spare Batch CPU
 

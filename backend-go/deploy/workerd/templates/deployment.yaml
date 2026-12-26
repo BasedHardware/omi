@@ -171,6 +171,10 @@ spec:
             {{- if and (eq . "pull") (not $.Values.intake.audioSaverSecret) }}{{ fail "pull requires intake.audioSaverSecret" }}{{ end }}
             - {name: GO_BATCH_SAVE_SESSION_AUDIO, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.audioRenewal }}
+            {{- if not (regexMatch "^(off|\\{.+\\})$" .) }}{{ fail "intake.audioRenewal must be off, a JSON object or empty" }}{{ end }}
+            - {name: GO_BATCH_AUDIO_RENEWAL, value: {{ . | quote }}}
+            {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}
               valueFrom:

@@ -42,7 +42,7 @@ from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.batch_pipeline.projection_errors import projection_exception_transient
 from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
-from utils.batch_pipeline.session_objects import fetch_session_audio
+from utils.batch_pipeline.session_objects import fetch_session_audio, renewed_copy
 from utils.conversations.final_pass_split import derived_piece_ids
 from utils.other import storage
 from utils.speakers import auto_enroll
@@ -422,7 +422,9 @@ def _would_store(save, item, parts, duration) -> str:
     }
     if 'stored' in results:
         name, _, generation = item.audio_uri.partition('#')
-        if not save.artifacts.bucket.blob(name.split('/', 3)[3], generation=int(generation)).exists():
+        name = name.split('/', 3)[3]
+        bucket = save.artifacts.bucket
+        if not bucket.blob(name, generation=int(generation)).exists() and not renewed_copy(bucket, name, generation):
             return 'staged_missing'
     return next(r for r in ('conflict', 'stored', 'present') if r in results)
 
@@ -635,6 +637,7 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
             except Exception:
                 if not dry_run:
                     _put_off(row, 'cards_unread')
+                    go_session.settle_audio(uid, session, {}, finished=False, waiting='cards_unread')
                 raise
             if shown is not None and not shown[0]:
                 outcome, kept = 'row_sync_off', 'before_pairing'  # Hidden whole, only not marked so.
@@ -674,6 +677,8 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
         PIECES.labels(name).inc(count)
     if outcome not in OWED:
         go_session.settle_audio(uid, session, states, finished=True)
+    elif outcome == 'unplaced':
+        go_session.settle_audio(uid, session, {}, finished=False, waiting=outcome)
     elif states:
         go_session.settle_audio(uid, session, states, finished=False)
     if outcome == 'handed_back':
