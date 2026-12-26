@@ -155,8 +155,7 @@ def get_action_items_tool(
     logger.info(f"🚀 get_action_items_tool START - limit: {limit}, offset: {offset}, completed: {completed}")
     logger.info(
         f"🔧 get_action_items_tool called - limit: {limit}, offset: {offset}, completed: {completed}, "
-        f"conversation_id: {conversation_id}, start_date: {start_date}, end_date: {end_date}, "
-        f"due_start_date: {due_start_date}, due_end_date: {due_end_date}"
+        f"conversation_id: {conversation_id}"
     )
 
     # Get config from parameter or context variable (like other tools do)
@@ -624,7 +623,7 @@ def update_action_item_tool(
     """
     logger.info(
         f"🔧 update_action_item_tool called - action_item_id: {action_item_id}, "
-        f"completed: {completed}, description: {description}, due_at: {due_at}"
+        f"completed: {completed}, new description: {description is not None}, new due_at: {due_at is not None}"
     )
 
     # Get config from parameter or context variable (like other tools do)

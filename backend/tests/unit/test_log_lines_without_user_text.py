@@ -11,6 +11,7 @@ import pytest
 from utils.conversations import process_conversation as pc
 from utils.llm import goals
 from utils.llm.action_item_normalization import normalize_action_item_due_dates
+from utils.retrieval.tools.action_item_tools import get_action_items_tool, update_action_item_tool
 
 WORDS = 'tangerine'
 NOW = datetime(2026, 12, 26, tzinfo=timezone.utc)
@@ -55,3 +56,11 @@ def test_past_due_task(log):
     normalize_action_item_due_dates([task], user_tz=timezone.utc, now=NOW, log_past_due_clears=True)
     assert task.due_at is None
     assert '2026-01-01' in log.text and WORDS not in log.text
+
+
+def test_task_tools(log):
+    config = {'configurable': {}}
+    update_action_item_tool.func('task-1', description=f'Buy {WORDS} jars', due_at=f'{WORDS} day', config=config)
+    dates = dict.fromkeys(('start_date', 'end_date', 'due_start_date', 'due_end_date'), f'{WORDS} day')
+    get_action_items_tool.func(conversation_id='conversation-1', **dates, config=config)
+    assert 'task-1' in log.text and 'conversation-1' in log.text and WORDS not in log.text
