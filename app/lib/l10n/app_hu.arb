@@ -5552,5 +5552,6 @@
     "processingLimitReached": "A havi korlát elérve",
     "processingConfirmTitle": "{count, plural, =1{Feldolgozol {count} felvételt?} other{Feldolgozol {count} felvételt?}}",
     "processingAboutMinutes": "{count, plural, =1{Kb. {count} perc} other{Kb. {count} perc}}",
-    "processingAboutHours": "{count, plural, =1{Kb. {hours} óra} other{Kb. {hours} óra}}"
+    "processingAboutHours": "{count, plural, =1{Kb. {hours} óra} other{Kb. {hours} óra}}",
+    "waitingForSound": "Várakozás a hangra"
 }

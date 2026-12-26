@@ -5459,5 +5459,6 @@
     "processingLimitReached": "이번 달 한도 도달",
     "processingConfirmTitle": "{count, plural, =1{녹음 {count}개를 처리할까요?} other{녹음 {count}개를 처리할까요?}}",
     "processingAboutMinutes": "{count, plural, =1{약 {count}분} other{약 {count}분}}",
-    "processingAboutHours": "{count, plural, =1{약 {hours}시간} other{약 {hours}시간}}"
+    "processingAboutHours": "{count, plural, =1{약 {hours}시간} other{약 {hours}시간}}",
+    "waitingForSound": "소리 대기 중"
 }

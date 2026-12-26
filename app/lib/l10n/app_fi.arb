@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Kuukausiraja täynnä",
     "processingConfirmTitle": "{count, plural, =1{Käsitelläänkö {count} tallenne?} other{Käsitelläänkö {count} tallennetta?}}",
     "processingAboutMinutes": "{count, plural, =1{Noin {count} minuutti} other{Noin {count} minuuttia}}",
-    "processingAboutHours": "{count, plural, =1{Noin {hours} tunti} other{Noin {hours} tuntia}}"
+    "processingAboutHours": "{count, plural, =1{Noin {hours} tunti} other{Noin {hours} tuntia}}",
+    "waitingForSound": "Odotetaan ääntä"
 }

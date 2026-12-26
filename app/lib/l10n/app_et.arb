@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Kuulimiit on täis",
     "processingConfirmTitle": "{count, plural, =1{Kas töödelda {count} salvestis?} other{Kas töödelda {count} salvestist?}}",
     "processingAboutMinutes": "{count, plural, =1{Umbes {count} minut} other{Umbes {count} minutit}}",
-    "processingAboutHours": "{count, plural, =1{Umbes {hours} tund} other{Umbes {hours} tundi}}"
+    "processingAboutHours": "{count, plural, =1{Umbes {hours} tund} other{Umbes {hours} tundi}}",
+    "waitingForSound": "Heli ootel"
 }

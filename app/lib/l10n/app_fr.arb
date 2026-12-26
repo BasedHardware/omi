@@ -5494,5 +5494,6 @@
     "processingLimitReached": "Limite mensuelle atteinte",
     "processingConfirmTitle": "{count, plural, =1{Traiter {count} enregistrement ?} other{Traiter {count} enregistrements ?}}",
     "processingAboutMinutes": "{count, plural, =1{Environ {count} minute} other{Environ {count} minutes}}",
-    "processingAboutHours": "{count, plural, =1{Environ {hours} heure} other{Environ {hours} heures}}"
+    "processingAboutHours": "{count, plural, =1{Environ {hours} heure} other{Environ {hours} heures}}",
+    "waitingForSound": "En attente du son"
 }

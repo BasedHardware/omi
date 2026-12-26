@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Pasiektas mėnesio limitas",
     "processingConfirmTitle": "{count, plural, =1{Apdoroti {count} įrašą?} other{Apdoroti {count} įrašus?}}",
     "processingAboutMinutes": "{count, plural, =1{Apie {count} minutę} other{Apie {count} minutes}}",
-    "processingAboutHours": "{count, plural, =1{Apie {hours} valandą} other{Apie {hours} valandas}}"
+    "processingAboutHours": "{count, plural, =1{Apie {hours} valandą} other{Apie {hours} valandas}}",
+    "waitingForSound": "Laukiama garso"
 }

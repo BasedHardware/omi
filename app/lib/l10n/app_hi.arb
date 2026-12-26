@@ -5459,5 +5459,6 @@
     "processingLimitReached": "मासिक सीमा पूरी हो गई",
     "processingConfirmTitle": "{count, plural, =1{क्या {count} रिकॉर्डिंग प्रोसेस करें?} other{क्या {count} रिकॉर्डिंग प्रोसेस करें?}}",
     "processingAboutMinutes": "{count, plural, =1{लगभग {count} मिनट} other{लगभग {count} मिनट}}",
-    "processingAboutHours": "{count, plural, =1{लगभग {hours} घंटा} other{लगभग {hours} घंटे}}"
+    "processingAboutHours": "{count, plural, =1{लगभग {hours} घंटा} other{लगभग {hours} घंटे}}",
+    "waitingForSound": "ऑडियो की प्रतीक्षा"
 }

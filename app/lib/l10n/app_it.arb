@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Limite mensile raggiunto",
     "processingConfirmTitle": "{count, plural, =1{Elaborare {count} registrazione?} other{Elaborare {count} registrazioni?}}",
     "processingAboutMinutes": "{count, plural, =1{Circa {count} minuto} other{Circa {count} minuti}}",
-    "processingAboutHours": "{count, plural, =1{Circa {hours} ora} other{Circa {hours} ore}}"
+    "processingAboutHours": "{count, plural, =1{Circa {hours} ora} other{Circa {hours} ore}}",
+    "waitingForSound": "In attesa dell'audio"
 }

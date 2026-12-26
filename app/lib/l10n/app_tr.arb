@@ -5494,5 +5494,6 @@
     "processingLimitReached": "Aylık sınıra ulaşıldı",
     "processingConfirmTitle": "{count, plural, =1{{count} kaydı işlensin mi?} other{{count} kaydı işlensin mi?}}",
     "processingAboutMinutes": "{count, plural, =1{Yaklaşık {count} dakika} other{Yaklaşık {count} dakika}}",
-    "processingAboutHours": "{count, plural, =1{Yaklaşık {hours} saat} other{Yaklaşık {hours} saat}}"
+    "processingAboutHours": "{count, plural, =1{Yaklaşık {hours} saat} other{Yaklaşık {hours} saat}}",
+    "waitingForSound": "Ses bekleniyor"
 }

@@ -18385,4 +18385,7 @@ class AppLocalizationsBg extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get waitingForSound => 'Изчакване на звук';
 }

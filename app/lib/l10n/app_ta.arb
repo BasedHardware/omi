@@ -12933,5 +12933,6 @@
     "processingLimitReached": "மாத வரம்பு எட்டப்பட்டது",
     "processingConfirmTitle": "{count, plural, =1{{count} ஒலிப்பதிவைச் செயலாக்கவா?} other{{count} ஒலிப்பதிவுகளைச் செயலாக்கவா?}}",
     "processingAboutMinutes": "{count, plural, =1{ஏறத்தாழ {count} நிமிடம்} other{ஏறத்தாழ {count} நிமிடங்கள்}}",
-    "processingAboutHours": "{count, plural, =1{ஏறத்தாழ {hours} மணிநேரம்} other{ஏறத்தாழ {hours} மணிநேரம்}}"
+    "processingAboutHours": "{count, plural, =1{ஏறத்தாழ {hours} மணிநேரம்} other{ஏறத்தாழ {hours} மணிநேரம்}}",
+    "waitingForSound": "ஒலிக்காகக் காத்திருக்கிறது"
 }

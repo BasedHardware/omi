@@ -18392,4 +18392,7 @@ class AppLocalizationsTe extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get waitingForSound => 'ధ్వని కోసం ఎదురుచూస్తోంది';
 }

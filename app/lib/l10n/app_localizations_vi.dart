@@ -18320,4 +18320,7 @@ class AppLocalizationsVi extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get waitingForSound => 'Đang chờ âm thanh';
 }

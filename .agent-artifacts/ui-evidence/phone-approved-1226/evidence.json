@@ -287,6 +287,34 @@
       "description": "After: a refused discount code on the Google Play trial page, light (widget render of the whole page with invented data, not a real phone)",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "042-mobile-ios-home-waiting-for-sound-before-light.png",
+      "platform": "mobile-ios",
+      "description": "Before: Home reads \"Checking recording…\" until the next sound after the pendant reconnects in a quiet room, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "043-mobile-ios-home-waiting-for-sound-after-light.png",
+      "platform": "mobile-ios",
+      "description": "After: Home reads \"Waiting for sound\" after the pendant reconnects in a quiet room, light (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "044-mobile-ios-home-waiting-for-sound-before-dark.png",
+      "platform": "mobile-ios",
+      "description": "Before: Home reads \"Checking recording…\" until the next sound after the pendant reconnects in a quiet room, dark (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "045-mobile-ios-home-waiting-for-sound-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After: Home reads \"Waiting for sound\" after the pendant reconnects in a quiet room, dark (widget render of the whole page with invented data, not a real phone)",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

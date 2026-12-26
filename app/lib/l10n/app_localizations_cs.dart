@@ -18313,4 +18313,7 @@ class AppLocalizationsCs extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get waitingForSound => 'Čekání na zvuk';
 }

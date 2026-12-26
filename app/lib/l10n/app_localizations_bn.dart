@@ -18306,4 +18306,7 @@ class AppLocalizationsBn extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get waitingForSound => 'শব্দের জন্য অপেক্ষা';
 }

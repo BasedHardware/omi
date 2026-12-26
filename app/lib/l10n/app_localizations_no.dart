@@ -18318,4 +18318,7 @@ class AppLocalizationsNo extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get waitingForSound => 'Venter på lyd';
 }

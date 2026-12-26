@@ -18476,4 +18476,7 @@ class AppLocalizationsTa extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get waitingForSound => 'ஒலிக்காகக் காத்திருக்கிறது';
 }

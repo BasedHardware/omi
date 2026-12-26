@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Månedsgrense nådd",
     "processingConfirmTitle": "{count, plural, =1{Behandle {count} opptak?} other{Behandle {count} opptak?}}",
     "processingAboutMinutes": "{count, plural, =1{Omtrent {count} minutt} other{Omtrent {count} minutter}}",
-    "processingAboutHours": "{count, plural, =1{Omtrent {hours} time} other{Omtrent {hours} timer}}"
+    "processingAboutHours": "{count, plural, =1{Omtrent {hours} time} other{Omtrent {hours} timer}}",
+    "waitingForSound": "Venter på lyd"
 }

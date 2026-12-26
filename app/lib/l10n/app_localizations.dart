@@ -31952,6 +31952,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, =1{About {hours} hour} other{About {hours} hours}}'**
   String processingAboutHours(num count, String hours);
+
+  /// Title of the live row on Home when the pendant is connected again but has not sent any sound yet, as in a quiet room. The line under it says Connected. It must not say that Omi is listening. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for sound'**
+  String get waitingForSound;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

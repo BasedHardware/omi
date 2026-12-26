@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Досягнуто місячного ліміту",
     "processingConfirmTitle": "{count, plural, =1{Обробити {count} запис?} other{Обробити {count} записів?}}",
     "processingAboutMinutes": "{count, plural, =1{Близько {count} хвилини} other{Близько {count} хвилин}}",
-    "processingAboutHours": "{count, plural, =1{Близько {hours} години} other{Близько {hours} годин}}"
+    "processingAboutHours": "{count, plural, =1{Близько {hours} години} other{Близько {hours} годин}}",
+    "waitingForSound": "Очікування звуку"
 }

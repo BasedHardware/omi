@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Mesačný limit dosiahnutý",
     "processingConfirmTitle": "{count, plural, =1{Spracovať {count} nahrávku?} other{Spracovať nahrávky ({count})?}}",
     "processingAboutMinutes": "{count, plural, =1{Približne {count} minúta} other{Približne {count} min}}",
-    "processingAboutHours": "{count, plural, =1{Približne {hours} hodina} other{Približne {hours} h}}"
+    "processingAboutHours": "{count, plural, =1{Približne {hours} hodina} other{Približne {hours} h}}",
+    "waitingForSound": "Čakanie na zvuk"
 }

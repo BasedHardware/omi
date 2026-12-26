@@ -12933,5 +12933,6 @@
     "processingLimitReached": "ಮಾಸಿಕ ಮಿತಿ ತಲುಪಿದೆ",
     "processingConfirmTitle": "{count, plural, =1{{count} ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಬೇಕಾ?} other{{count} ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಬೇಕಾ?}}",
     "processingAboutMinutes": "{count, plural, =1{ಸುಮಾರು {count} ನಿಮಿಷ} other{ಸುಮಾರು {count} ನಿಮಿಷಗಳು}}",
-    "processingAboutHours": "{count, plural, =1{ಸುಮಾರು {hours} ಗಂಟೆ} other{ಸುಮಾರು {hours} ಗಂಟೆಗಳು}}"
+    "processingAboutHours": "{count, plural, =1{ಸುಮಾರು {hours} ಗಂಟೆ} other{ಸುಮಾರು {hours} ಗಂಟೆಗಳು}}",
+    "waitingForSound": "ಧ್ವನಿಗಾಗಿ ಕಾಯುತ್ತಿದೆ"
 }

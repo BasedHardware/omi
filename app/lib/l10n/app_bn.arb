@@ -12933,5 +12933,6 @@
     "processingLimitReached": "মাসিক সীমা পূর্ণ হয়েছে",
     "processingConfirmTitle": "{count, plural, =1{{count}টি রেকর্ডিং প্রক্রিয়া করবেন?} other{{count}টি রেকর্ডিং প্রক্রিয়া করবেন?}}",
     "processingAboutMinutes": "{count, plural, =1{প্রায় {count} মিনিট} other{প্রায় {count} মিনিট}}",
-    "processingAboutHours": "{count, plural, =1{প্রায় {hours} ঘণ্টা} other{প্রায় {hours} ঘণ্টা}}"
+    "processingAboutHours": "{count, plural, =1{প্রায় {hours} ঘণ্টা} other{প্রায় {hours} ঘণ্টা}}",
+    "waitingForSound": "শব্দের জন্য অপেক্ষা"
 }

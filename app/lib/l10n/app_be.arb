@@ -12933,5 +12933,6 @@
     "processingLimitReached": "Месячны ліміт дасягнуты",
     "processingConfirmTitle": "{count, plural, =1{Апрацаваць {count} запіс?} other{Апрацаваць {count} запісаў?}}",
     "processingAboutMinutes": "{count, plural, =1{Каля {count} хвіліны} other{Каля {count} хвілін}}",
-    "processingAboutHours": "{count, plural, =1{Каля {hours} гадзіны} other{Каля {hours} гадзін}}"
+    "processingAboutHours": "{count, plural, =1{Каля {hours} гадзіны} other{Каля {hours} гадзін}}",
+    "waitingForSound": "Чаканне гуку"
 }

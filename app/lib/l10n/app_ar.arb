@@ -5459,5 +5459,6 @@
     "processingLimitReached": "تم الوصول إلى الحد الشهري",
     "processingConfirmTitle": "{count, plural, =1{معالجة {count} تسجيل؟} other{معالجة {count} تسجيلات؟}}",
     "processingAboutMinutes": "{count, plural, =1{حوالي {count} دقيقة} other{حوالي {count} دقائق}}",
-    "processingAboutHours": "{count, plural, =1{حوالي {hours} ساعة} other{حوالي {hours} ساعات}}"
+    "processingAboutHours": "{count, plural, =1{حوالي {hours} ساعة} other{حوالي {hours} ساعات}}",
+    "waitingForSound": "في انتظار الصوت"
 }

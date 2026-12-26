@@ -1555,6 +1555,10 @@ class CaptureController extends ChangeNotifier
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.verifiedAt(_now()) ?? false;
   }
 
+  /// Connected again and waiting for the first sound ([CaptureIngressHealth.awaitingFirstAudio]).
+  bool get pendantAwaitingFirstAudio =>
+      _usesNativeIngress && (_ingressPort!.ingressHealth(_recordingDevice!.id)?.awaitingFirstAudio ?? false);
+
   /// Native recovery is exhausted while the pendant still owes audio: the link
   /// is there but no confirmed subscription ever delivered sound, and no
   /// automatic repair is left. The one ingress state surfaces may present as a

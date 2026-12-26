@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Đã đạt giới hạn hàng tháng",
     "processingConfirmTitle": "{count, plural, =1{Xử lý {count} bản ghi âm?} other{Xử lý {count} bản ghi âm?}}",
     "processingAboutMinutes": "{count, plural, =1{Khoảng {count} phút} other{Khoảng {count} phút}}",
-    "processingAboutHours": "{count, plural, =1{Khoảng {hours} giờ} other{Khoảng {hours} giờ}}"
+    "processingAboutHours": "{count, plural, =1{Khoảng {hours} giờ} other{Khoảng {hours} giờ}}",
+    "waitingForSound": "Đang chờ âm thanh"
 }

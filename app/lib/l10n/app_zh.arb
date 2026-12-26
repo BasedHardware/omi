@@ -5459,5 +5459,6 @@
     "processingLimitReached": "已达到每月上限",
     "processingConfirmTitle": "{count, plural, =1{要处理 {count} 条录音吗？} other{要处理 {count} 条录音吗？}}",
     "processingAboutMinutes": "{count, plural, =1{约 {count} 分钟} other{约 {count} 分钟}}",
-    "processingAboutHours": "{count, plural, =1{约 {hours} 小时} other{约 {hours} 小时}}"
+    "processingAboutHours": "{count, plural, =1{约 {hours} 小时} other{约 {hours} 小时}}",
+    "waitingForSound": "正在等待声音"
 }

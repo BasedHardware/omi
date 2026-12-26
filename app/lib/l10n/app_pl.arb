@@ -5494,5 +5494,6 @@
     "processingLimitReached": "Osiągnięto miesięczny limit",
     "processingConfirmTitle": "{count, plural, =1{Przetworzyć {count} nagranie?} other{Przetworzyć nagrania ({count})?}}",
     "processingAboutMinutes": "{count, plural, =1{Około {count} minuty} other{Około {count} minut}}",
-    "processingAboutHours": "{count, plural, =1{Około {hours} godziny} other{Około {hours} godz.}}"
+    "processingAboutHours": "{count, plural, =1{Około {hours} godziny} other{Około {hours} godz.}}",
+    "waitingForSound": "Oczekiwanie na dźwięk"
 }

@@ -5494,5 +5494,6 @@
     "processingLimitReached": "Достигнут месячный лимит",
     "processingConfirmTitle": "{count, plural, =1{Обработать {count} запись?} other{Обработать записи ({count})?}}",
     "processingAboutMinutes": "{count, plural, =1{Около {count} минуты} other{Около {count} минут}}",
-    "processingAboutHours": "{count, plural, =1{Около {hours} часа} other{Около {hours} ч}}"
+    "processingAboutHours": "{count, plural, =1{Около {hours} часа} other{Около {hours} ч}}",
+    "waitingForSound": "Ожидание звука"
 }

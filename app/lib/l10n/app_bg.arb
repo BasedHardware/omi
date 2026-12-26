@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Достигнат е месечният лимит",
     "processingConfirmTitle": "{count, plural, =1{Обработка на {count} запис?} other{Обработка на {count} записа?}}",
     "processingAboutMinutes": "{count, plural, =1{Около {count} минута} other{Около {count} минути}}",
-    "processingAboutHours": "{count, plural, =1{Около {hours} час} other{Около {hours} часа}}"
+    "processingAboutHours": "{count, plural, =1{Около {hours} час} other{Около {hours} часа}}",
+    "waitingForSound": "Изчакване на звук"
 }

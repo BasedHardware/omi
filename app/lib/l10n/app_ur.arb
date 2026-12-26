@@ -12933,5 +12933,6 @@
     "processingLimitReached": "ماہانہ حد مکمل ہو گئی",
     "processingConfirmTitle": "{count, plural, =1{کیا {count} ریکارڈنگ پروسیس کریں؟} other{کیا {count} ریکارڈنگ پروسیس کریں؟}}",
     "processingAboutMinutes": "{count, plural, =1{تقریباً {count} منٹ} other{تقریباً {count} منٹ}}",
-    "processingAboutHours": "{count, plural, =1{تقریباً {hours} گھنٹے} other{تقریباً {hours} گھنٹے}}"
+    "processingAboutHours": "{count, plural, =1{تقریباً {hours} گھنٹے} other{تقریباً {hours} گھنٹے}}",
+    "waitingForSound": "آواز کا انتظار"
 }

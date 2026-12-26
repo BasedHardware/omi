@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Had bulanan dicapai",
     "processingConfirmTitle": "{count, plural, =1{Proses {count} rakaman?} other{Proses {count} rakaman?}}",
     "processingAboutMinutes": "{count, plural, =1{Kira-kira {count} minit} other{Kira-kira {count} minit}}",
-    "processingAboutHours": "{count, plural, =1{Kira-kira {hours} jam} other{Kira-kira {hours} jam}}"
+    "processingAboutHours": "{count, plural, =1{Kira-kira {hours} jam} other{Kira-kira {hours} jam}}",
+    "waitingForSound": "Menunggu bunyi"
 }

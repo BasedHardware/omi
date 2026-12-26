@@ -22860,5 +22860,9 @@
     },
     "@processingStored": {
         "description": "Message of the dialog titled 'Monthly limit reached': the waiting recordings are kept and can be processed later. Keep it short enough for one line."
+    },
+    "waitingForSound": "Waiting for sound",
+    "@waitingForSound": {
+        "description": "Title of the live row on Home when the pendant is connected again but has not sent any sound yet, as in a quiet room. The line under it says Connected. It must not say that Omi is listening. No full stop."
     }
 }

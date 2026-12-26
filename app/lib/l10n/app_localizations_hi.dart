@@ -18304,4 +18304,7 @@ class AppLocalizationsHi extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get waitingForSound => 'ऑडियो की प्रतीक्षा';
 }

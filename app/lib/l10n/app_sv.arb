@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Månadsgränsen är nådd",
     "processingConfirmTitle": "{count, plural, =1{Bearbeta {count} inspelning?} other{Bearbeta {count} inspelningar?}}",
     "processingAboutMinutes": "{count, plural, =1{Ungefär {count} minut} other{Ungefär {count} minuter}}",
-    "processingAboutHours": "{count, plural, =1{Ungefär {hours} timme} other{Ungefär {hours} timmar}}"
+    "processingAboutHours": "{count, plural, =1{Ungefär {hours} timme} other{Ungefär {hours} timmar}}",
+    "waitingForSound": "Väntar på ljud"
 }

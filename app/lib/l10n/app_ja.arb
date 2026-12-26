@@ -5459,5 +5459,6 @@
     "processingLimitReached": "月間上限に達しました",
     "processingConfirmTitle": "{count, plural, =1{{count}件の録音を処理しますか？} other{{count}件の録音を処理しますか？}}",
     "processingAboutMinutes": "{count, plural, =1{約{count}分} other{約{count}分}}",
-    "processingAboutHours": "{count, plural, =1{約{hours}時間} other{約{hours}時間}}"
+    "processingAboutHours": "{count, plural, =1{約{hours}時間} other{約{hours}時間}}",
+    "waitingForSound": "音声待ち"
 }

@@ -12933,5 +12933,6 @@
     "processingLimitReached": "Mjesečna granica dosegnuta",
     "processingConfirmTitle": "{count, plural, =1{Obraditi {count} snimku?} other{Obraditi {count} snimki?}}",
     "processingAboutMinutes": "{count, plural, =1{Oko {count} min} other{Oko {count} min}}",
-    "processingAboutHours": "{count, plural, =1{Oko {hours} h} other{Oko {hours} h}}"
+    "processingAboutHours": "{count, plural, =1{Oko {hours} h} other{Oko {hours} h}}",
+    "waitingForSound": "Čekanje na zvuk"
 }

@@ -12933,5 +12933,6 @@
     "processingLimitReached": "سقف ماهانه پر شده است",
     "processingConfirmTitle": "{count, plural, =1{پردازش {count} ضبط؟} other{پردازش {count} ضبط؟}}",
     "processingAboutMinutes": "{count, plural, =1{حدود {count} دقیقه} other{حدود {count} دقیقه}}",
-    "processingAboutHours": "{count, plural, =1{حدود {hours} ساعت} other{حدود {hours} ساعت}}"
+    "processingAboutHours": "{count, plural, =1{حدود {hours} ساعت} other{حدود {hours} ساعت}}",
+    "waitingForSound": "در انتظار صدا"
 }

@@ -18419,4 +18419,7 @@ class AppLocalizationsIt extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get waitingForSound => 'In attesa dell\'audio';
 }

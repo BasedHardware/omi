@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Límit mensual assolit",
     "processingConfirmTitle": "{count, plural, =1{Voleu processar {count} gravació?} other{Voleu processar {count} gravacions?}}",
     "processingAboutMinutes": "{count, plural, =1{Aproximadament {count} minut} other{Aproximadament {count} minuts}}",
-    "processingAboutHours": "{count, plural, =1{Aproximadament {hours} hora} other{Aproximadament {hours} hores}}"
+    "processingAboutHours": "{count, plural, =1{Aproximadament {hours} hora} other{Aproximadament {hours} hores}}",
+    "waitingForSound": "Esperant el so"
 }

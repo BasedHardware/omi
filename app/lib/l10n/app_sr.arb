@@ -12933,5 +12933,6 @@
     "processingLimitReached": "Месечни лимит је достигнут",
     "processingConfirmTitle": "{count, plural, =1{Обрадити {count} снимак?} other{Обрадити снимке ({count})?}}",
     "processingAboutMinutes": "{count, plural, =1{Око {count} минута} other{Око {count} минута}}",
-    "processingAboutHours": "{count, plural, =1{Око {hours} сата} other{Око {hours} h}}"
+    "processingAboutHours": "{count, plural, =1{Око {hours} сата} other{Око {hours} h}}",
+    "waitingForSound": "Чекање на звук"
 }

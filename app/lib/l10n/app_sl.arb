@@ -12933,5 +12933,6 @@
     "processingLimitReached": "Mesečna omejitev dosežena",
     "processingConfirmTitle": "{count, plural, =1{Obdelati {count} posnetek?} other{Obdelati posnetke ({count})?}}",
     "processingAboutMinutes": "{count, plural, =1{Približno {count} minuta} other{Približno {count} min}}",
-    "processingAboutHours": "{count, plural, =1{Približno {hours} ura} other{Približno {hours} h}}"
+    "processingAboutHours": "{count, plural, =1{Približno {hours} ura} other{Približno {hours} h}}",
+    "waitingForSound": "Čakanje na zvok"
 }

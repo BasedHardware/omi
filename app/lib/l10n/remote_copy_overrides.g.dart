@@ -4421,6 +4421,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'waitForReprocessing',
     'waitingForData',
     'waitingForDevice',
+    'waitingForSound',
     'waitingForTranscriptOrPhotos',
     'waitingForTranscriptionAllowance',
     'waitingRoomArrived',
@@ -23673,6 +23674,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get waitingForDevice => RemoteCopy.active?.text('waitingForDevice', localeName) ?? super.waitingForDevice;
+
+  @override
+  String get waitingForSound => RemoteCopy.active?.text('waitingForSound', localeName) ?? super.waitingForSound;
 
   @override
   String get waitingForTranscriptOrPhotos =>

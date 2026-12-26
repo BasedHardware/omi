@@ -5494,5 +5494,6 @@
     "processingLimitReached": "Batas bulanan tercapai",
     "processingConfirmTitle": "{count, plural, =1{Proses {count} rekaman?} other{Proses {count} rekaman?}}",
     "processingAboutMinutes": "{count, plural, =1{Sekitar {count} menit} other{Sekitar {count} menit}}",
-    "processingAboutHours": "{count, plural, =1{Sekitar {hours} jam} other{Sekitar {hours} jam}}"
+    "processingAboutHours": "{count, plural, =1{Sekitar {hours} jam} other{Sekitar {hours} jam}}",
+    "waitingForSound": "Menunggu audio"
 }

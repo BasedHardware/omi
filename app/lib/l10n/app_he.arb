@@ -12933,5 +12933,6 @@
     "processingLimitReached": "הגעת למגבלה החודשית",
     "processingConfirmTitle": "{count, plural, =1{לעבד {count} הקלטה?} other{לעבד {count} הקלטות?}}",
     "processingAboutMinutes": "{count, plural, =1{בערך {count} דקה} other{בערך {count} דקות}}",
-    "processingAboutHours": "{count, plural, =1{בערך {hours} שעה} other{בערך {hours} שעות}}"
+    "processingAboutHours": "{count, plural, =1{בערך {hours} שעה} other{בערך {hours} שעות}}",
+    "waitingForSound": "ממתין לצליל"
 }

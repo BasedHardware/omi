@@ -5459,5 +5459,6 @@
     "processingLimitReached": "Limită lunară atinsă",
     "processingConfirmTitle": "{count, plural, =1{Procesezi {count} înregistrare?} other{Procesezi {count} înregistrări?}}",
     "processingAboutMinutes": "{count, plural, =1{Aproximativ {count} minut} other{Aproximativ {count} minute}}",
-    "processingAboutHours": "{count, plural, =1{Aproximativ {hours} oră} other{Aproximativ {hours} ore}}"
+    "processingAboutHours": "{count, plural, =1{Aproximativ {hours} oră} other{Aproximativ {hours} ore}}",
+    "waitingForSound": "Se așteaptă sunet"
 }

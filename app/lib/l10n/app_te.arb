@@ -12933,5 +12933,6 @@
     "processingLimitReached": "నెలవారీ పరిమితి చేరుకుంది",
     "processingConfirmTitle": "{count, plural, =1{{count} రికార్డింగ్‌ను ప్రాసెస్ చేయాలా?} other{{count} రికార్డింగ్‌లను ప్రాసెస్ చేయాలా?}}",
     "processingAboutMinutes": "{count, plural, =1{సుమారు {count} నిమిషం} other{సుమారు {count} నిమిషాలు}}",
-    "processingAboutHours": "{count, plural, =1{సుమారు {hours} గంట} other{సుమారు {hours} గంటలు}}"
+    "processingAboutHours": "{count, plural, =1{సుమారు {hours} గంట} other{సుమారు {hours} గంటలు}}",
+    "waitingForSound": "ధ్వని కోసం ఎదురుచూస్తోంది"
 }

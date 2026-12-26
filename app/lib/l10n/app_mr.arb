@@ -12933,5 +12933,6 @@
     "processingLimitReached": "मासिक मर्यादा पूर्ण झाली",
     "processingConfirmTitle": "{count, plural, =1{{count} रेकॉर्डिंगवर प्रक्रिया करायची आहे का?} other{{count} रेकॉर्डिंगवर प्रक्रिया करायची आहे का?}}",
     "processingAboutMinutes": "{count, plural, =1{अंदाजे {count} मिनिट} other{अंदाजे {count} मिनिटे}}",
-    "processingAboutHours": "{count, plural, =1{अंदाजे {hours} तास} other{अंदाजे {hours} तास}}"
+    "processingAboutHours": "{count, plural, =1{अंदाजे {hours} तास} other{अंदाजे {hours} तास}}",
+    "waitingForSound": "आवाजाची प्रतीक्षा"
 }

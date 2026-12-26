@@ -12933,5 +12933,6 @@
     "processingLimitReached": "Naabot na ang buwanang limit",
     "processingConfirmTitle": "{count, plural, =1{I-process ang {count} recording?} other{I-process ang {count} recording?}}",
     "processingAboutMinutes": "{count, plural, =1{Humigit-kumulang {count} minuto} other{Humigit-kumulang {count} minuto}}",
-    "processingAboutHours": "{count, plural, =1{Humigit-kumulang {hours} oras} other{Humigit-kumulang {hours} oras}}"
+    "processingAboutHours": "{count, plural, =1{Humigit-kumulang {hours} oras} other{Humigit-kumulang {hours} oras}}",
+    "waitingForSound": "Naghihintay ng tunog"
 }

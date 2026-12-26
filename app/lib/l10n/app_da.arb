@@ -5501,5 +5501,6 @@
     "processingLimitReached": "Månedlig grænse nået",
     "processingConfirmTitle": "{count, plural, =1{Behandle {count} optagelse?} other{Behandle {count} optagelser?}}",
     "processingAboutMinutes": "{count, plural, =1{Ca. {count} minut} other{Ca. {count} minutter}}",
-    "processingAboutHours": "{count, plural, =1{Ca. {hours} time} other{Ca. {hours} timer}}"
+    "processingAboutHours": "{count, plural, =1{Ca. {hours} time} other{Ca. {hours} timer}}",
+    "waitingForSound": "Venter på lyd"
 }
