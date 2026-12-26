@@ -248,6 +248,15 @@ the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen tr
 
 `omi_listen_audio_hold_total{event}` counts `refused_gate`, `refused_storage`, `refused_other`, `recovered`, `deleted`,
 `merged`, `expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use.
+
+`omi_listen_audio_hold_after_close_oldest_seconds` starts at receiver handover and is zero
+once all pending work settles. A connected queue does not count. At 180 seconds Listen logs
+`waiting_after_close` and increments `close_wait_warning` once per queue. The Grafana warning
+`omi-listen-audio-after-close` goes to the two-lane lead on the agent tier. Human notifications
+are muted. Scraping and evaluation take time. The ordinary 300-second limit leaves up to two
+minutes, but shutdown or a full process can expire earlier. A storage receipt may already exist
+while metadata is pending. Check refusals by reason. Never unlock a deletion to unblock a save.
+
 A `limit` event while storage is healthy means the process limit is too low. When a session settles,
 `omi_listen_session_audio_seconds_total{client_platform,outcome,reason}` reports `received`, `committed` and
 `discarded`; the first always equals the sum of the other two. Seconds are per channel. Discard reasons:
