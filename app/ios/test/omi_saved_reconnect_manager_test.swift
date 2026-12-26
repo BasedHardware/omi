@@ -18,7 +18,9 @@ final class TestCentral {
     var startDelays: [Double] = []
     func connect(_ peripheral: TestPeripheral, options: [String: Any]?) {
         connects += 1
-        startDelays.append((options?[CBConnectPeripheralOptionStartDelayKey] as? NSNumber)?.doubleValue ?? 0)
+        let delay = options?[CBConnectPeripheralOptionStartDelayKey] as? NSNumber
+        precondition(delay.map { !CFNumberIsFloatType($0) } ?? true, "iOS refuses a start delay that is not an integer")
+        startDelays.append(delay?.doubleValue ?? 0)
     }
     func cancelPeripheralConnection(_ peripheral: TestPeripheral) {
         disconnects += 1
@@ -36,11 +38,15 @@ final class TestWorkItem {
 }
 final class TestQueue {
     var now: TimeInterval = 100
+    /// Time the phone slept: timers and system uptime stand still, the reconnect clock does not.
+    var slept: TimeInterval = 0
     var tasks: [(TimeInterval, TestWorkItem)] = []
     func asyncAfter(deadline: TimeInterval, execute: TestWorkItem) { tasks.append((deadline, execute)) }
     func asyncAfter(deadline: TimeInterval, execute: @escaping () -> Void) {
         asyncAfter(deadline: deadline, execute: TestWorkItem(block: execute))
     }
+    /// Runs in the next main-thread turn: here, the next `advance`.
+    func async(execute: @escaping () -> Void) { asyncAfter(deadline: now, execute: execute) }
     func advance(_ seconds: TimeInterval) {
         let end = now + seconds
         while let next = tasks.enumerated().filter({ $0.element.0 <= end }).min(by: { $0.element.0 < $1.element.0 }) {
@@ -113,7 +119,8 @@ struct TestApplication {
     static var began = 0
     static var ended = 0
     static var expirationHandler: (() -> Void)?
-    let applicationState = State.background
+    static var state = State.background
+    var applicationState: State { Self.state }
     func beginBackgroundTask(withName: String, expirationHandler: @escaping () -> Void) -> Task {
         Self.began += 1
         Self.expirationHandler = expirationHandler
@@ -180,6 +187,7 @@ final class ManagerHarness {
     var savedRetryTasks: [String: TestWorkItem] = [:]
     var savedSetupRetryAfter: [String: TimeInterval] = [:]
     var savedConnectRetryAfter: [String: TimeInterval] = [:]
+    var connectPacing = OmiConnectPacing()
     var savedOutageStarted: [String: Date] = [:]
     var failedReadyRequests: Set<String> = []
     var readyRequests: Set<String> = []
@@ -476,7 +484,16 @@ final class ManagerHarness {
                      "a headless relaunch can be suspended before Dart takes the pendant")
         manager.endAdoptionHold(adopted: UUID().uuidString)
         precondition(TestApplication.ended == 0, "another device released the pendant's hold")
+        let pendant = manager.peripherals[uuid]!
+        pendant.state = .disconnected
+        manager.centralManager(manager.testCentral, didDisconnectPeripheral: pendant, error: nil)
+        manager.dartConnectionTargets.insert(uuid)
         manager.endAdoptionHold(adopted: uuid)
+        // On 2026-12-25 iOS suspended the app 0.1 s after this, and Dart's connect was never sent.
+        precondition(TestApplication.ended == 0, "the runtime was given back before Dart's connect was sent")
+        manager.issueConnect(pendant, uuid: uuid, source: "manage_device")
+        precondition(manager.testCentral.startDelays == [0] && TestApplication.ended == 0)
+        manager.queue.advance(0)
         precondition(TestApplication.ended == 1, "the hold outlived Dart managing the pendant")
         manager.queue.advance(OmiHeadlessAdoptionHold.limit)
         precondition(TestApplication.ended == 1, "the limit released a finished hold again")
@@ -581,7 +598,306 @@ final class ManagerHarness {
         }
     }
 
+    /// iOS can end a connect that carries a start delay at once with "invalid parameters". Sending the
+    /// next one with a delay again made a loop without a pause, and no connect was ever attempted.
+    static func testRefusedStartDelays() {
+        typealias Sent = (at: TimeInterval, delay: Double)
+        let lost = CBError(.connectionFailed)
+        /// Answers every connect after the first `answered`: a delayed one fails with `refusal` after
+        /// 10 ms, an undelayed one with `plain` (nil: it stays pending).
+        func run(_ manager: ManagerHarness, _ peripheral: TestPeripheral, answered: Int, seconds: TimeInterval,
+                 refusal: CBError = CBError(.invalidParameters), plain: CBError? = nil) -> [Sent] {
+            let central = manager.testCentral
+            var sent: [Sent] = []
+            var answered = answered
+            let end = manager.queue.now + seconds
+            while manager.queue.now < end, sent.count < 500 {
+                let asked = central.connects > answered ? central.startDelays.last : nil
+                answered = central.connects
+                if let asked { sent.append((at: manager.queue.now, delay: asked)) }
+                manager.queue.advance(0.01)
+                if let asked, let error = asked > 0 ? refusal : plain {
+                    manager.centralManager(central, didFailToConnect: peripheral, error: error)
+                }
+            }
+            return sent
+        }
+
+        /// A background relaunch whose hold ended without Dart; the delayed wake is with the OS.
+        func missedByDart() -> (ManagerHarness, TestPeripheral, String) {
+            let (manager, peripheral, uuid) = fixture()
+            manager.dartConnectionTargets.removeAll()
+            peripheral.state = .connected
+            manager.centralManager(manager.testCentral, willRestoreState: [CBCentralManagerRestoredStatePeripheralsKey: [peripheral]])
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+            return (manager, peripheral, uuid)
+        }
+        /// What didConnect does for a link nobody may read (its wiring is checked by the Ruby runner).
+        func wakeConnects(_ manager: ManagerHarness, _ peripheral: TestPeripheral, _ uuid: String) {
+            manager.connectPacing.settled(uuid)
+            peripheral.state = .connected
+            manager.cancelConnectionWithoutCapture(peripheral, uuid: uuid)
+            manager.holdUntilDartAdopts(uuid)
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+        }
+
+        // One failure, then a refused delayed connect: a normal connect goes out within seconds.
+        do {
+            let (manager, peripheral, uuid) = fixture()
+            let start = manager.queue.now
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: lost)
+            let sent = run(manager, peripheral, answered: 0, seconds: 30)
+            precondition(sent.map(\.delay) == [1, 0], "no normal connect followed a refused one")
+            precondition(sent[1].at - start >= 1 && sent[1].at - start < 3, "the normal connect was not in time")
+            precondition(manager.connectPacing.refusesDelay == [uuid])
+        }
+        // Everything fails for minutes, whatever the error: no burst, and the retries go on.
+        for refusal in [CBError(.invalidParameters), lost] {
+            let (manager, peripheral, _) = fixture()
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: lost)
+            let sent = run(manager, peripheral, answered: 0, seconds: 300, refusal: refusal, plain: lost)
+            let normal = Array(sent.drop { $0.delay > 0 })
+            precondition(sent.count - normal.count <= 2, "delayed connects kept being sent")
+            precondition(normal.count > 30 && normal.allSatisfy { $0.delay == 0 }, "normal connects stopped")
+            let gaps = zip(normal.dropFirst(), normal).map { $0.at - $1.at }
+            precondition(gaps.min()! >= OmiConnectPacing.floor, "connects repeated within a second")
+            precondition(gaps.max()! < OmiConnectPacing.appHeldLimit + 0.1, "the app held a wait past its background runtime")
+            // A connection in between starts the pauses over, and they grow: 1, 2, 4, then 8 seconds.
+            manager.savedRetryAttempts.removeAll()
+            let again = manager.queue.now
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: lost)
+            let tries = run(manager, peripheral, answered: manager.testCentral.connects, seconds: 35, refusal: refusal, plain: lost)
+            precondition(tries.map { ($0.at - again).rounded() } == [1, 3, 7, 15, 23, 31], "the pause did not grow")
+        }
+        // Dart, the foreground and scans asking all the time neither skip the wait nor postpone it.
+        do {
+            let (manager, peripheral, uuid) = fixture()
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: lost)
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: CBError(.invalidParameters))
+            var sent: [TimeInterval] = []
+            var seen = manager.testCentral.connects
+            for step in 0..<3000 {
+                switch step % 3 {
+                case 0: manager.issueConnect(peripheral, uuid: uuid, source: "manage_device")
+                case 1: manager.issueConnect(peripheral, uuid: uuid, source: "foreground")
+                default: manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
+                }
+                manager.queue.advance(0.02)
+                guard manager.testCentral.connects > seen else { continue }
+                precondition(manager.testCentral.startDelays.last == 0)
+                sent.append(manager.queue.now)
+                manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: lost)
+                seen = manager.testCentral.connects
+            }
+            precondition(sent.count > 5, "requests kept postponing the connect")
+            precondition(zip(sent.dropFirst(), sent).allSatisfy { $0 - $1 > 0.95 }, "a request skipped the floor")
+        }
+        // A restarted app begins with a normal connect, and one refusal teaches it again.
+        do {
+            let (manager, peripheral, uuid) = fixture()
+            manager.reconcileSavedReconnect(uuid, source: "cold_start")
+            precondition(manager.testCentral.startDelays == [0], "a new process must start with a normal connect")
+            manager.queue.advance(5)
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: lost)
+            let sent = run(manager, peripheral, answered: 1, seconds: 60)
+            precondition(sent.map(\.delay) == [1, 0], "the restarted app did not get back to a normal connect")
+        }
+        // A Bee's 2 s pause and a failed setup's cooldown are start delays too; both waits still hold.
+        do {
+            let (manager, peripheral, uuid) = fixture()
+            manager.beeLinks.insert(uuid)
+            let dropped = manager.queue.now
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            let sent = run(manager, peripheral, answered: 0, seconds: 30)
+            precondition(sent.map(\.delay) == [2, 0] && sent[1].at - dropped >= 2 && sent[1].at - dropped < 3, "Bee did not recover")
+
+            peripheral.state = .connected
+            manager.reportDiscoveryFailure(peripheral: peripheral, uuid: uuid, reason: "timeout")
+            let cooldownEnds = manager.queue.now + 30
+            manager.savedSetupRetryAfter[uuid] = cooldownEnds
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            let retries = run(manager, peripheral, answered: manager.testCentral.connects, seconds: 60)
+            precondition(retries.map(\.delay) == [0] && retries[0].at >= cooldownEnds, "setup cooldown skipped")
+        }
+        // Background relaunch without Dart, and the wake's delay is refused. No timer runs in this case:
+        // the app may be suspended. The refusal itself leaves one connect without a delay with the OS.
+        do {
+            let (manager, peripheral, uuid) = missedByDart()
+            precondition(manager.testCentral.startDelays == [60])
+            manager.queue.slept += 0.05
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: CBError(.invalidParameters))
+            precondition(manager.testCentral.startDelays == [60, 0], "a refused wake left nothing with the OS")
+            // The pendant is away: that request stays, and is not asked again, whether timers run or not.
+            manager.centralManagerDidUpdateState(manager.testCentral)
+            manager.queue.advance(600)
+            precondition(manager.testCentral.connects == 2, "a pending wake was asked again")
+            // It comes back: Dart gets another hold, takes over, and connects at once.
+            wakeConnects(manager, peripheral, uuid)
+            precondition(manager.adoptionHold.waiting == [uuid], "the wake gave Dart no runtime")
+            manager.dartConnectionTargets.insert(uuid)
+            manager.endAdoptionHold(adopted: uuid)
+            manager.issueConnect(peripheral, uuid: uuid, source: "manage_device")
+            precondition(manager.testCentral.startDelays == [60, 0, 0], "Dart could not connect")
+        }
+        // The pendant is near and Dart never comes: three more holds, a hold's length apart, then nothing
+        // more until Dart returns, which connects within a second.
+        do {
+            let (manager, peripheral, uuid) = missedByDart()
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: CBError(.invalidParameters))
+            for wake in 1...OmiConnectPacing.undelayedWakeLimit {
+                precondition(manager.testCentral.connects == 1 + wake && manager.testCentral.startDelays.last == 0)
+                wakeConnects(manager, peripheral, uuid)
+                precondition(manager.testCentral.connects == 1 + wake, "a wake was armed while Dart still had time")
+                manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+            }
+            let spent = manager.testCentral.connects
+            precondition(spent == 1 + OmiConnectPacing.undelayedWakeLimit, "undelayed wakes never stopped")
+            manager.queue.advance(3600)
+            precondition(manager.testCentral.connects == spent, "wakes went on without Dart")
+            manager.savedConnectRetryAfter[uuid] = manager.queue.now + manager.queue.slept + 0.5
+            manager.dartConnectionTargets.insert(uuid)
+            manager.endAdoptionHold(adopted: uuid)
+            manager.issueConnect(peripheral, uuid: uuid, source: "manage_device")
+            manager.queue.advance(0.6)
+            precondition(manager.testCentral.connects == spent + 1 && manager.testCentral.startDelays.last == 0,
+                         "Dart could not connect after the last wake")
+        }
+        // Every wake fails, delayed or not: few requests, at least a second apart, then an end.
+        do {
+            let (manager, peripheral, _) = missedByDart()
+            let sent = run(manager, peripheral, answered: 0, seconds: 59, plain: lost)
+            precondition(sent.map(\.delay) == [60, 0, 0, 0], "a refused wake was asked again and again")
+            precondition(zip(sent.dropFirst(2), sent.dropFirst()).allSatisfy { $0.at - $1.at >= OmiConnectPacing.floor },
+                         "wakes repeated within a second")
+            precondition(run(manager, peripheral, answered: 4, seconds: 3600, plain: lost).isEmpty, "refused wakes never ended")
+        }
+        // An unsaved pendant keeps the floor too, in the app, and still gets its connect.
+        do {
+            let (manager, peripheral, uuid) = fixture()
+            manager.reconnectIntent.configure(uuid, enabled: false)
+            manager.issueConnect(peripheral, uuid: uuid, source: "manage_device")
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: lost)
+            manager.issueConnect(peripheral, uuid: uuid, source: "manage_device")
+            precondition(manager.testCentral.connects == 1, "an unsaved pendant skipped the floor")
+            manager.queue.advance(1.1)
+            precondition(manager.testCentral.startDelays == [0, 0], "an unsaved pendant was stranded")
+        }
+    }
+
+    /// iOS restores Bluetooth on a launch by the user too, and Dart can need longer than a hold to start, for
+    /// example on a network that answers nothing. On screen that is not a missed background relaunch.
+    static func testSlowStartOnScreen() {
+        defer { TestApplication.state = .background }
+        func opened() -> (ManagerHarness, TestPeripheral, String) {
+            let (manager, peripheral, uuid) = fixture()
+            manager.dartConnectionTargets.removeAll()
+            TestApplication.state = .active
+            TestApplication.began = 0
+            TestApplication.ended = 0
+            peripheral.state = .connected
+            manager.centralManager(manager.testCentral, willRestoreState: [CBCentralManagerRestoredStatePeripheralsKey: [peripheral]])
+            peripheral.state = .disconnected
+            manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: nil)
+            return (manager, peripheral, uuid)
+        }
+        func dartArrives(_ manager: ManagerHarness, _ peripheral: TestPeripheral, _ uuid: String) {
+            manager.dartConnectionTargets.insert(uuid)
+            manager.endAdoptionHold(adopted: uuid)
+            manager.issueConnect(peripheral, uuid: uuid, source: "manage_device")
+        }
+        // Ten minutes without Dart: native code asks for nothing. Then Dart's connect goes out at once.
+        do {
+            let (manager, peripheral, uuid) = opened()
+            manager.queue.advance(600)
+            manager.centralManagerDidUpdateState(manager.testCentral)
+            precondition(manager.testCentral.connects == 0, "a slow start on screen was treated as a background relaunch")
+            precondition(TestApplication.began == 1 && TestApplication.ended == 1, "the hold's runtime was not given back")
+            dartArrives(manager, peripheral, uuid)
+            precondition(manager.testCentral.startDelays == [0], "Dart did not connect at once")
+        }
+        // The user leaves before Dart is ready: Dart gets a full hold, then one wake is left with the OS.
+        do {
+            let (manager, _, _) = opened()
+            manager.queue.advance(600)
+            TestApplication.state = .background
+            manager.watchForDartInBackground()
+            precondition(TestApplication.began == 2 && manager.testCentral.connects == 0, "Dart got no hold after the user left")
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+            precondition(manager.testCentral.startDelays == [60] && TestApplication.ended == 2, "no wake was left with the OS")
+        }
+        // The user leaves while the first hold still runs: that one goes on, and is not taken twice.
+        do {
+            let (manager, _, _) = opened()
+            manager.queue.advance(10)
+            TestApplication.state = .background
+            manager.watchForDartInBackground()
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit - 10)
+            precondition(TestApplication.began == 1 && TestApplication.ended == 1 && manager.testCentral.startDelays == [60])
+        }
+        // A wake was armed in the background and the user opens the app. Refusals end there and then, leaving
+        // the app arms it again, and Dart connects within seconds.
+        for leaves in [false, true] {
+            let (manager, peripheral, uuid) = opened()
+            TestApplication.state = .background
+            manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+            precondition(manager.testCentral.startDelays == [60])
+            TestApplication.state = .active
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: CBError(.invalidParameters))
+            manager.queue.advance(10)
+            manager.centralManagerDidUpdateState(manager.testCentral)
+            precondition(manager.testCentral.connects == 1, "a wake was armed on screen")
+            if leaves {
+                TestApplication.state = .background
+                manager.watchForDartInBackground()
+                precondition(manager.testCentral.startDelays == [60, 0], "leaving the app did not arm the wake")
+            } else {
+                dartArrives(manager, peripheral, uuid)
+                manager.queue.advance(2)
+                precondition(manager.testCentral.startDelays == [60, 0], "Dart did not connect within seconds")
+            }
+        }
+    }
+
+    /// A pendant whose delayed connects iOS accepts: the wait stays with the OS at every step.
+    static func testAcceptedStartDelays() {
+        let (manager, peripheral, uuid) = fixture()
+        peripheral.state = .disconnected
+        manager.centralManager(manager.testCentral, didDisconnectPeripheral: peripheral, error: CBError(.connectionTimeout))
+        precondition(manager.testCentral.startDelays == [0], "a normal drop must reconnect at once")
+        for failure in 1...10 {
+            manager.queue.now += 5 // No app timer runs (suspended); the started connect takes a while to fail.
+            manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: CBError(.connectionTimeout))
+            let delay = OmiBleConnectionPolicy.savedRetryDelay(attempt: failure)
+            precondition(manager.testCentral.connects == failure + 1 && manager.testCentral.startDelays.last == delay)
+            manager.queue.now += delay
+        }
+        // The phone sleeps through the next delay. The connect iOS then started fails: not a refusal.
+        manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: CBError(.connectionTimeout))
+        manager.queue.slept += 300
+        manager.centralManager(manager.testCentral, didFailToConnect: peripheral, error: CBError(.connectionTimeout))
+        precondition(manager.connectPacing.refusesDelay.isEmpty, "sleep was taken for a refused delay")
+        precondition(manager.testCentral.startDelays.last == 60)
+        manager.queue.slept += 20
+        manager.issueConnect(peripheral, uuid: uuid, source: "foreground")
+        precondition(manager.testCentral.startDelays.last == 40, "sleep did not count towards the delay")
+        // A part of a second is rounded up, never down to an immediate connect.
+        manager.queue.slept += 39.6
+        manager.issueConnect(peripheral, uuid: uuid, source: "foreground")
+        precondition(manager.testCentral.startDelays.last == 1, "a part of a second must round up")
+        manager.queue.slept += 5
+        manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
+        precondition(manager.testCentral.startDelays.last == 0, "discovery must connect at once")
+        precondition(manager.connectPacing.refusesDelay.isEmpty && manager.savedRetryAttempts[uuid] == 12)
+    }
+
     static func main() {
+        testRefusedStartDelays()
+        testAcceptedStartDelays()
+        testSlowStartOnScreen()
         testColdRelaunchCustody()
         testHeadlessRelaunchHoldsRuntimeUntilDartAdopts()
         testMissedAdoptionLeavesAWakeWithTheOS()
@@ -692,13 +1008,13 @@ final class ManagerHarness {
                 precondition(manager.testCentral.startDelays.last == delay, "OS did not own setup cooldown")
                 manager.queue.now += delay / 2 // Timers deliberately remain suspended.
                 manager.issueConnect(peripheral, uuid: uuid, source: "transport_release")
-                precondition(manager.testCentral.startDelays.last == delay / 2)
+                precondition(manager.testCentral.startDelays.last == (delay / 2).rounded(.up))
                 manager.scheduleSavedRetry(peripheral, uuid: uuid)
                 let retry = manager.savedRetryTasks[uuid]!
                 manager.centralManager(manager.testCentral, didDiscover: peripheral, advertisementData: [:], rssi: -50)
                 precondition(retry.cancelled)
                 precondition(manager.savedRetryTasks[uuid] == nil)
-                precondition(manager.testCentral.startDelays.last == delay / 2)
+                precondition(manager.testCentral.startDelays.last == (delay / 2).rounded(.up))
                 precondition(manager.savedRetryAttempts[uuid] == failure)
                 precondition(delay <= 60)
                 manager.queue.now += delay / 2

@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
+from google.cloud.firestore_v1.base_query import FieldFilter, Or
 from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
@@ -118,6 +119,7 @@ class StrictFirestoreSnapshot:
         self._data = deepcopy(data)
         self.exists = data is not None
         self.read_time = None
+        self.create_time = None
         self.reference: Any = None
 
     @property
@@ -420,7 +422,8 @@ class StrictFirestoreDocument:
                 )
             data = _field_mask(data, field_paths)
         snapshot = StrictFirestoreSnapshot(data)
-        snapshot.create_time = self._database.create_times.get(self.path)
+        if self.path in self._database.create_times:
+            snapshot.create_time = self._database.create_times[self.path]
         return snapshot
 
     def create(self, data: dict[str, Any]) -> None:
@@ -454,6 +457,8 @@ class StrictFirestoreCollection:
     def where(self, *args: Any, filter: Any = None) -> StrictFirestoreIdQuery | StrictFirestoreKeyRangeProbe:
         if args or filter is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        if isinstance(filter, Or):
+            return StrictFirestoreIdQuery(self._database, self._path).where_any(filter)
         if filter.field_path == '__name__':
             return StrictFirestoreKeyRangeProbe(self._database, self._path).where(filter=filter)
         return StrictFirestoreIdQuery(self._database, self._path).where(filter=filter)
@@ -554,9 +559,11 @@ class StrictFirestoreIdQuery:
         self._projection: tuple[str, ...] | None = None
         self._limit: int | None = None
         self._after: tuple[str, ...] = ()
+        self._any: Or | None = None
 
     def _copy(self) -> StrictFirestoreIdQuery:
         result = StrictFirestoreIdQuery(self._database, self._path)
+        result._any = self._any
         result._filters = self._filters
         result._projection = self._projection
         result._limit = self._limit
@@ -571,8 +578,28 @@ class StrictFirestoreIdQuery:
         result._filters += ((filter.field_path, filter.op_string, filter.value),)
         return result
 
+    def where_any(self, filter: Or) -> StrictFirestoreIdQuery:
+        """Flat equality-only disjunction; test_early_session_conflict_emulator.py proves the shape."""
+        for leaf in filter.filters:
+            if not isinstance(leaf, FieldFilter) or leaf.op_string != '==':
+                raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+            if leaf.field_path == '__name__':
+                # Production refuses a document-name branch without a composite index.
+                raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        result = self._copy()
+        result._any = filter
+        return result
+
+    def _matches_any(self, value: dict[str, Any]) -> bool:
+        return self._any is None or any(
+            leaf.field_path in value and value[leaf.field_path] == leaf.value for leaf in self._any.filters
+        )
+
     def select(self, fields: tuple[str, ...]) -> StrictFirestoreIdQuery:
-        if fields and not (self._path[-1] == 'action_items' and fields == ('conversation_id',)):
+        if fields and not (
+            (self._path[-1] == 'action_items' and fields == ('conversation_id',))
+            or (self._any is not None and fields == ('status', 'engine'))
+        ):
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         result = self._copy()
         result._projection = fields
@@ -593,7 +620,7 @@ class StrictFirestoreIdQuery:
         return result
 
     def stream(self, *, transaction: StrictFirestoreTransaction | None = None, timeout=None, retry=None):
-        if not self._filters or self._projection is None or self._limit is None:
+        if not (self._filters or self._any) or self._projection is None or self._limit is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if transaction is not None:
             if transaction._database is not self._database:
@@ -606,6 +633,7 @@ class StrictFirestoreIdQuery:
             if (
                 path > self._after
                 and path[:-1] == self._path
+                and self._matches_any(value)
                 and all(
                     field in value and (value[field] == expected if op == '==' else value[field] in expected)
                     for field, op, expected in self._filters
@@ -615,7 +643,8 @@ class StrictFirestoreIdQuery:
                     {field: value[field] for field in self._projection if field in value}
                 )
                 snapshot.reference = StrictFirestoreDocument(self._database, path)
-                snapshot.create_time = self._database.create_times.get(path)
+                if path in self._database.create_times:
+                    snapshot.create_time = self._database.create_times[path]
                 rows.append(snapshot)
         return iter(rows[: self._limit])
 

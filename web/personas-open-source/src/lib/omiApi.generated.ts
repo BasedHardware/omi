@@ -235,6 +235,13 @@ export interface AdviceResponse {
   advice: string;
 }
 
+export interface After {
+  generation: string;
+  path: string;
+  start_frame: number;
+  start_ts: number;
+}
+
 export interface AgentProposalAnswer {
   decision: "accept" | "dismiss";
 }
@@ -837,6 +844,13 @@ export interface BatchUpdateActionItemEntry {
 
 export interface BatchUpdateActionItemsRequest {
   items: Array<BatchUpdateActionItemEntry>;
+}
+
+export interface Before {
+  end_frame: number;
+  end_ts: number;
+  generation: string;
+  path: string;
 }
 
 export interface Body_create_app_v1_apps_post {
@@ -3146,6 +3160,18 @@ export interface FullConversation {
   transcript_segments?: Array<SimpleTranscriptSegment>;
   truncated?: boolean;
   updated_at?: string | null;
+}
+
+export interface Gap {
+  after_receipt: After;
+  attempt: number;
+  before_receipt: Before;
+  capture_root: string;
+  clock_epoch: number;
+  conversation_id: string;
+  first_frame: number;
+  frames: Array<string>;
+  recording_session_id: string;
 }
 
 export interface GenerateAppIconRequest {
@@ -7287,6 +7313,7 @@ export interface OmiApiSchemas {
   "AdmitResult": AdmitResult;
   "AdviceAssistantSettings": AdviceAssistantSettings;
   "AdviceResponse": AdviceResponse;
+  "After": After;
   "AgentProposalAnswer": AgentProposalAnswer;
   "AgentProposalItem": AgentProposalItem;
   "AgentToolSchema": AgentToolSchema;
@@ -7367,6 +7394,7 @@ export interface OmiApiSchemas {
   "BatchMutationResponse": BatchMutationResponse;
   "BatchUpdateActionItemEntry": BatchUpdateActionItemEntry;
   "BatchUpdateActionItemsRequest": BatchUpdateActionItemsRequest;
+  "Before": Before;
   "Body_create_app_v1_apps_post": Body_create_app_v1_apps_post;
   "Body_create_voice_message_stream_v2_voice_messages_post": Body_create_voice_message_stream_v2_voice_messages_post;
   "Body_import_limitless_data_v1_import_limitless_post": Body_import_limitless_data_v1_import_limitless_post;
@@ -7653,6 +7681,7 @@ export interface OmiApiSchemas {
   "FrameRequestStateUpdate": FrameRequestStateUpdate;
   "FreeMinutesWarning": FreeMinutesWarning;
   "FullConversation": FullConversation;
+  "Gap": Gap;
   "GenerateAppIconRequest": GenerateAppIconRequest;
   "GenerateAppRequest": GenerateAppRequest;
   "GenerateDescriptionEmojiRequest": GenerateDescriptionEmojiRequest;
@@ -12186,6 +12215,16 @@ export interface OmiApiPaths {
       operationId: "stripe_webhook_v1_stripe_webhook_post";
       responses: {
         "200": PaymentMutationResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/sync/audio/journal-gaps": {
+    post: {
+      operationId: "journal_gaps_v1_sync_audio_journal_gaps_post";
+      responses: {
+        "200": unknown;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -21826,6 +21865,27 @@ export async function stripe_webhook_v1_stripe_webhook_post(header: { stripe_sig
       ...init?.headers,
       ...(header.stripe_signature !== undefined ? { "stripe-signature": String(header.stripe_signature) } : {}),
     },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function journal_gaps_v1_sync_audio_journal_gaps_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: Gap, init?: OmiApiClientInit): Promise<unknown> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/sync/audio/journal-gaps`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();
