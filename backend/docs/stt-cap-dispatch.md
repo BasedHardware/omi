@@ -114,6 +114,7 @@ sound itself is kept:
 A process in production that has not read the list yet holds every owner's sound until its first good read.
 Right before each request with sound, the sender checks the owner once more. `omi_server_text_unnamed_total` counts
 requests that name no owner; it must stay 0 before anyone is listed. Steps: [rollout cohorts](runbooks/rollout-cohorts.md#no-server-text).
+What changed where: [change note](listen_pusher_pipeline/changes/2026-12-26-no-server-text.md).
 
 ## Cohort and lane rollout (David 2026-10-18)
 
