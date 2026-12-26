@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,9 +30,14 @@ func TestVendorDeletionReasons(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	s.ObserveDeletion = newDeletionMetrics(reg)
 	var readErr error
-	s.ReadDeletion = func(_ context.Context, _ docstore.Live, _ []docstore.DeletionBinding) (bool, error) {
+	var wait bool
+	s.ReadDeletion = func(ctx context.Context, _ docstore.Live, _ []docstore.DeletionBinding) (bool, error) {
 		if pool.Stat().AcquiredConns() != 0 {
 			t.Fatal("connection still held during document read")
+		}
+		if wait {
+			<-ctx.Done()
+			return false, ctx.Err()
 		}
 		return false, readErr
 	}
@@ -51,13 +57,23 @@ func TestVendorDeletionReasons(t *testing.T) {
 			defer conn.Release()
 			check(context.DeadlineExceeded)
 		}()
-		for _, err := range []error{context.DeadlineExceeded, errors.New("synthetic document failure"), context.Canceled, docstore.ErrSpanOverlap, nil} {
+		if err := checkDeletionSQLDeadline(t, f.pool, s, a); err != nil {
+			return err
+		}
+		wait = true
+		check(context.DeadlineExceeded)
+		wait = false
+		for _, err := range []error{
+			context.DeadlineExceeded, errors.New("synthetic document failure"), context.Canceled,
+			&docstore.CallError{Code: "Aborted"}, &docstore.CallError{Code: "Unavailable"},
+			&docstore.CallError{Code: "PermissionDenied"}, &net.OpError{Op: "read", Err: errors.New("synthetic")},
+			docstore.ErrSpanOverlap, nil} {
 			readErr = err
 			check(err)
 		}
 		return nil
 	})
-	if got := audioMeter(t, reg, "omi_session_vendor_deletion_checks_total"); got["unavailable"] != 4 || got["allow"] != 1 || got["span_overlap"] != 1 {
+	if got := audioMeter(t, reg, "omi_session_vendor_deletion_checks_total"); got["unavailable"] != 10 || got["allow"] != 1 || got["span_overlap"] != 1 {
 		t.Fatalf("outcomes %v", got)
 	}
 	families, err := reg.Gather()
@@ -68,7 +84,7 @@ func TestVendorDeletionReasons(t *testing.T) {
 		if family.GetName() != "omi_session_vendor_deletion_unavailable_total" {
 			continue
 		}
-		if len(family.GetMetric()) != 12 {
+		if len(family.GetMetric()) != 30 {
 			t.Fatalf("series %d", len(family.GetMetric()))
 		}
 		for _, m := range family.GetMetric() {
@@ -85,4 +101,25 @@ func TestVendorDeletionReasons(t *testing.T) {
 		return
 	}
 	t.Fatal("missing unavailable counter")
+}
+
+func checkDeletionSQLDeadline(t *testing.T, pool *pgxpool.Pool, s *sessionstore.Store, a queue.Admitting) error {
+	t.Helper()
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if rollbackErr := tx.Rollback(t.Context()); rollbackErr != nil {
+			t.Error(rollbackErr)
+		}
+	}()
+	if _, err = tx.Exec(t.Context(), "LOCK TABLE session_chunks IN ACCESS EXCLUSIVE MODE"); err != nil {
+		return err
+	}
+	err = s.CheckVendorSend(t.Context(), a, handoverKey(), sessionstore.AfterReply)
+	if !errors.Is(err, session.ErrPrivacyPending) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("blocked query: %v", err)
+	}
+	return nil
 }

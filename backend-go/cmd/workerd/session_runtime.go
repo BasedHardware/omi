@@ -470,7 +470,7 @@ func newDeletionMetrics(registry *prometheus.Registry) func(string, string, stri
 	missing := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_unavailable_total",
 		Help: "Unavailable deletion checks by boundary and reason, one per failed check."}, []string{"stage", "reason"})
 	for _, stage := range []string{"before", "soniox_post", "after"} {
-		for _, reason := range []string{"postgres_wait", "firestore_timeout", "firestore_error", "other"} {
+		for _, reason := range sessionstore.DeletionFailureReasons() {
 			missing.WithLabelValues(stage, reason)
 		}
 	}

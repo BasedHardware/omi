@@ -44,14 +44,11 @@ func (s *Store) checkVendorDeletion(parent context.Context, a queue.Admitting, k
 	defer cancel()
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
-		if parent.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return "postgres_wait", err
-		}
-		return "other", err
+		return deletionFailure(parent, ctx, "postgres_wait", err), err
 	}
 	ids, fenced, err := deletionBindings(ctx, conn, a.Tenant(), key, handle)
 	if err != nil {
-		return "other", err
+		return deletionFailure(parent, ctx, "postgres_query_timeout", err), err
 	}
 	if len(ids) == 0 {
 		if fenced {
@@ -72,23 +69,12 @@ func (s *Store) checkVendorDeletion(parent context.Context, a queue.Admitting, k
 		return "", nil
 	}
 	if err != nil {
-		return documentFailure(parent, err), err
+		return deletionFailure(parent, ctx, "firestore_timeout", err), err
 	}
 	if gone {
 		return "", session.ErrDeleted
 	}
 	return "", nil
-}
-
-func documentFailure(parent context.Context, err error) string {
-	switch {
-	case parent.Err() != nil, errors.Is(err, context.Canceled):
-		return "other"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "firestore_timeout"
-	default:
-		return "firestore_error"
-	}
 }
 
 func deletionBindings(ctx context.Context, conn *pgxpool.Conn, uid string, key session.IdempotencyKey, handle string) (ids []docstore.DeletionBinding, fenced bool, err error) {
