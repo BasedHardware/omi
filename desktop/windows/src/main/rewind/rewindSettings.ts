@@ -75,8 +75,15 @@ export function getPersistedRewindSettings(): RewindSettings {
   }
 }
 
+let liveExclusions: string[] | undefined
+
+export function rewindQueryExclusions(): string[] {
+  return liveExclusions ?? getPersistedRewindSettings().excludedApps
+}
+
 export function persistRewindSettings(next: RewindSettings): RewindSettings {
   const value = sanitize(next)
+  liveExclusions = value.excludedApps
   try {
     writeFileSync(file(), JSON.stringify(value), 'utf-8')
   } catch (e) {

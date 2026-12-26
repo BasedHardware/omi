@@ -33,7 +33,7 @@ abstract final class PaywallRouter {
   /// could not be kept and nothing is shown. Openers without it count every open, as before.
   /// [onOfferPresented] (trial page): the page rendered an offer the reader can buy.
   /// [hold] (onboarding's hard arms, `PaywallHold`): while it is true the trial page, or Superwall's
-  /// paywall, has no close control and no back.
+  /// paywall, has no close control and no back. [onSignOut] is how its "Account" control signs out.
   static Future<bool> openVariant(
     BuildContext context, {
     required String source,
@@ -44,6 +44,7 @@ abstract final class PaywallRouter {
     Future<bool?> Function()? firstPresentation,
     VoidCallback? onOfferPresented,
     ValueListenable<bool>? hold,
+    Future<void> Function()? onSignOut,
   }) async {
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return false;
@@ -90,7 +91,12 @@ abstract final class PaywallRouter {
         testPage != null
             ? testPage(source: source, onOfferPresented: onOfferPresented, onPresented: onPresented)
             : SuperwallPaywallPage(
-                source: source, onOfferPresented: onOfferPresented, onPresented: onPresented, hold: hold),
+                source: source,
+                onOfferPresented: onOfferPresented,
+                onPresented: onPresented,
+                hold: hold,
+                onSignOut: onSignOut,
+              ),
         fullWindow: true,
       );
       if (result != SuperwallPaywallPage.notShown) {
@@ -118,7 +124,8 @@ abstract final class PaywallRouter {
       PaywallVariant.web when usage.playBilledPurchaser || usage.billingProviderUnknown =>
         OutlinePaywallPage(source: source),
       PaywallVariant.web => WebPaywallPage(source: source, url: resolved.webUrl!),
-      PaywallVariant.trial => TrialPaywallPage(source: source, onOfferPresented: onOfferPresented, hold: hold),
+      PaywallVariant.trial =>
+        TrialPaywallPage(source: source, onOfferPresented: onOfferPresented, hold: hold, onSignOut: onSignOut),
       PaywallVariant.control => null,
     };
     if (page == null) return false;

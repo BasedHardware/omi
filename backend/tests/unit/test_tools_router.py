@@ -113,6 +113,7 @@ _SYS_MODULE_NAMES = [
     "utils.conversations.search",
     "utils.conversations.mcp_transcript_search",
     "utils.conversations.transcript_chunks",
+    "utils.conversations.history_gate",
     "utils.conversations.transcript_for_llm",
     "utils.conversations.layer",
     "utils.observability",
@@ -133,6 +134,7 @@ _SYS_MODULE_NAMES = [
     "utils.other.endpoints",
     "utils.memory",
     "utils.memory.chat_memory_adapter",
+    "utils.memory.compatibility_reads",
     "utils.memory.default_read_rollout",
     "utils.memory.memory_system",
     "utils.memory.memory_service",
@@ -233,6 +235,7 @@ _stub_package("utils.memory")
 transcript_for_llm_stub = _stub_module("utils.conversations.transcript_for_llm")
 transcript_for_llm_stub.owner_safe_transcript_segments = lambda segments, **_kwargs: (list(segments), "")
 
+_stub_module("utils.memory.compatibility_reads").memory_sort_key = MagicMock(return_value=(0.0, ""))
 memory_service_stub = _stub_module("utils.memory.memory_service")
 
 
@@ -356,6 +359,13 @@ transcript_search_mod.merge_summary_and_transcript_ids = MagicMock(
 )
 transcript_search_mod.search_chat_transcript_chunks = MagicMock(return_value=_ChatTranscriptSearch([], False))
 transcript_chunks_mod = _stub_module("utils.conversations.transcript_chunks")
+# The free-history gate has its own suite; here it hides nothing.
+history_gate_mod = _stub_module("utils.conversations.history_gate")
+history_gate_mod.search_note = lambda _cutoff: ''
+history_gate_mod.apply = lambda _uid, rows: list(rows)
+history_gate_mod.HistoryGate = lambda _uid: MagicMock(
+    cutoff=lambda: None, floor_timestamp=lambda start: start, rows=list, row=lambda value: value
+)
 
 
 def _hydrate_chunk_texts(_uid, conversations, *, clock=None):

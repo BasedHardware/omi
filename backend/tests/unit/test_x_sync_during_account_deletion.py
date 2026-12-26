@@ -76,6 +76,15 @@ def test_a_failed_sync_is_not_left_marked_as_running(store, sync):
     assert store.rows[CONNECTION]['memory_count'] == 5
 
 
+def test_a_postponed_sync_is_not_left_marked_as_running(store, sync):
+    def postpone(*_, **__):
+        raise x_connector.PromotionFlexDeferred('later')
+
+    with pytest.raises(x_connector.PromotionFlexDeferred):
+        sync('pending_deletion', postpone)
+    assert store.rows[CONNECTION]['syncing'] is False
+
+
 def test_a_sync_writes_nothing_once_the_erasure_started(store, sync):
     with pytest.raises(AccountUnavailable):
         sync('running')

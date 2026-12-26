@@ -15,6 +15,8 @@ from utils.mcp_server.handlers import conversations
 from utils.mcp_server.helpers import conversation_card, select_card_fields
 from utils.mcp_server.payloads import tool_response_serialized_chars
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 NOW = datetime(2026, 11, 16, tzinfo=timezone.utc)
 OWNER = 'synthetic-owner'
 

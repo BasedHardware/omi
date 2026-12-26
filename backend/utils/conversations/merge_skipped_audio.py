@@ -3,13 +3,17 @@
 import hashlib
 import logging
 from collections.abc import Callable, Iterator
+from enum import StrEnum
 from itertools import groupby
 from typing import Any, NamedTuple
+
+from prometheus_client import Counter
 
 from config import audio_archive
 from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span, get_extension_for_path, span_valid
 from utils import encryption
-from utils.other.raw_audio_read import read_pack, uncovered_raw_packs
+from utils.observability.reasons import ReasonFamily, reason_label
+from utils.other.raw_audio_read import COVERED_BY_TIME, read_pack, uncovered_raw_packs
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +22,34 @@ logger = logging.getLogger(__name__)
 # needs a real copy.
 EDGE_TOLERANCE_SECONDS = 0.1
 EDGE_TOLERANCE_SHARE = 0.1
+
+
+class MergeAudioOutcome(StrEnum):
+    """What a merge did with stored audio that isn't in its sources' playback list, once per attempt."""
+
+    UNKNOWN = 'unknown'
+    HIDDEN = 'hidden'  # Time alone cannot prove identity. Ends as proven, carried or stopped.
+    PROVEN = 'proven'  # Another copy holds the same bytes.
+    CARRIED = 'carried'
+    STOPPED = 'stopped'
+
+
+AUDIO_OBJECTS = Counter('omi_conversation_merge_unlisted_audio_total', 'Unlisted audio a merge handled', ['outcome'])
+AUDIO_SECONDS = Counter(
+    'omi_conversation_merge_unlisted_audio_seconds_total', 'Seconds of unlisted audio a merge handled', ['outcome']
+)
+
+
+def count_audio(outcome: MergeAudioOutcome, objects: int, seconds: float) -> None:
+    for counter, amount in ((AUDIO_OBJECTS, objects), (AUDIO_SECONDS, max(0.0, seconds))):
+        counter.labels(outcome=reason_label(ReasonFamily.WORK_OUTCOME, outcome, MergeAudioOutcome)).inc(amount)
+
+
+def stored_seconds(item: dict[str, Any]) -> float:
+    if 'seconds' in item:
+        return item['seconds']
+    bounds = _bounds(item)
+    return bounds[1] - bounds[0] if bounds and span_valid(*bounds) else 0.0
 
 
 class SkippedAudioNotCovered(RuntimeError):
@@ -75,6 +107,10 @@ def _uncovered(start: float, end: float, chunks: list[dict[str, Any]]) -> tuple[
     return seconds, hole or seconds > min(EDGE_TOLERANCE_SECONDS, EDGE_TOLERANCE_SHARE * (end - start))
 
 
+def _identity(pack: dict[str, Any]) -> tuple[Any, ...]:
+    return pack.get('bucket'), pack['path'], pack['generation']
+
+
 class _CaptureRun(NamedTuple):
     keys: tuple[int, ...]
     samples: memoryview
@@ -85,12 +121,8 @@ class _CaptureRun(NamedTuple):
 def _capture_runs(packs, read_chunk) -> Iterator[_CaptureRun]:
     """Decode one immutable pack at a time. Frame offsets count samples, excluding clock gaps."""
 
-    def identity(item):
-        run = item['run']
-        return run.get('bucket'), run['path'], run['generation']
-
     ordered = sorted((p for p in packs if 'run' in p), key=lambda p: p['start'])
-    for _, group in groupby(ordered, identity):
+    for _, group in groupby(ordered, lambda item: _identity(item['run'])):
         items = list(group)
         first = items[0]['run']
         pcm = read_chunk(first)
@@ -223,7 +255,7 @@ def require_skipped_audio_covered(
     *,
     attempt: int,
     read_chunk: Callable[[dict[str, Any]], bytes | None],
-) -> None:
+) -> list[list[dict[str, Any]]]:
     """Raise unless the ``(chunks, skipped)`` of every source shows each skipped object is covered.
 
     A chunk without a recorded length proves nothing by its time, only by holding the same PCM. The
@@ -231,12 +263,19 @@ def require_skipped_audio_covered(
     valid times proves nothing either. Coverage never comes from another source: two devices
     recording at once hold different audio. Every attempt that met a skip logs one line without ids;
     ``attempt=1`` (0 for a merge without a job) counts merges rather than retries.
+
+    Returns, for every source, the stored audio that only its time covers. That is no proof of the same sound, so
+    the merge must keep each of these (``carry_audio``). Readable raw packs among them are ordinary and not logged.
     """
     skipped_seconds = uncovered = 0.0
     unmeasured = 0
     reasons: list[str] = []
     stop = False
+    carried: list[list[dict[str, Any]]] = []
     for chunks, skipped in listings:
+        # Time is no proof of the same sound, so nothing is left behind on its strength.
+        moved = {_identity(item['run']): item for item in skipped if item['reason'] == COVERED_BY_TIME}
+        skipped = [item for item in skipped if item['reason'] != COVERED_BY_TIME]
         measured = [chunk for chunk in chunks if chunk_span(chunk)]
         unplaced: list[tuple[dict, float]] = []
         for item in skipped:
@@ -245,6 +284,7 @@ def require_skipped_audio_covered(
             if bounds is None or not span_valid(*bounds):
                 unmeasured += 1
                 stop = True
+                count_audio(MergeAudioOutcome.STOPPED, 1, 0)
                 continue
             # An estimated clock says nothing about when its audio was recorded, so time never covers it.
             missing, lost = _uncovered(*bounds, [] if item['reason'] == 'arrival_clock' else measured)
@@ -253,14 +293,20 @@ def require_skipped_audio_covered(
                 unplaced.append((item, missing))
             else:
                 uncovered += missing
+                moved.setdefault(_identity(item.get('run', item)), item)
+        carried.append(list(moved.values()))
+        count_audio(MergeAudioOutcome.HIDDEN, len(moved), sum(map(stored_seconds, moved.values())))
         if unplaced:
             unlengthed = [chunk for chunk in chunks if not chunk_span(chunk)]
             held = _held_in_projections([item for item, _ in unplaced], unlengthed, read_chunk)
             left = [missing for item, missing in unplaced if id(item) not in held]
+            for item, _ in unplaced:
+                proven = MergeAudioOutcome.PROVEN if id(item) in held else MergeAudioOutcome.STOPPED
+                count_audio(proven, 1, stored_seconds(item))
             uncovered += sum(left)
             stop = stop or bool(left)
     if not reasons:
-        return
+        return carried
     logger.warning(
         'event=conversation_merge_skipped_audio outcome=%s attempt=%d objects=%d seconds=%.1f '
         'uncovered_seconds=%.1f unmeasured=%d reasons=%s',
@@ -274,3 +320,4 @@ def require_skipped_audio_covered(
     )
     if stop:
         raise SkippedAudioNotCovered('merge skipped stored audio that no other copy covers')
+    return carried

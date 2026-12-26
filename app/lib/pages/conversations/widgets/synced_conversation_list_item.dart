@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -142,7 +143,10 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
         case ReprocessSuccess():
           break;
         case ReprocessTranscriptionPending():
-          OmiFeedback.info(context, context.l10n.summaryTranscriptionPendingBody);
+          OmiFeedback.info(
+              context,
+              TranscriptionPendingConversations.body(context.l10n, conversation) ??
+                  TranscriptionPendingConversations.title(context.l10n, conversation));
         case ReprocessBusy():
           OmiFeedback.info(context, context.l10n.summaryBusyBody);
         case ReprocessRateLimited():

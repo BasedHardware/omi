@@ -5,6 +5,7 @@ deletion itself are stand-ins.
 """
 
 import hashlib
+import json
 import logging
 import struct
 import tracemalloc
@@ -22,6 +23,7 @@ from tests.unit.test_raw_live_gapped_packs import native_opus  # noqa: F401
 from utils.conversations import merge_conversations as merge
 from utils.conversations.merge_skipped_audio import SkippedAudioNotCovered, require_skipped_audio_covered
 from utils.other import audio_outbox, storage
+from utils.other.audio_chunks import iter_audio_chunk_pcm
 from utils.other.audio_framed_projection import upload_projection
 from utils.other.live_audio_archive import LiveAudioArchive
 
@@ -236,7 +238,7 @@ def tone(value, seconds=1.0):
     return struct.pack('<h', value) * round(RATE * seconds)
 
 
-def gapped_capture(bucket, parts, *, framed=True, start=START):
+def gapped_capture(bucket, parts, cid='a', *, framed=True, start=START, level='standard'):
     frames = []
     offset = 0
     for i, part in enumerate(parts):
@@ -245,13 +247,13 @@ def gapped_capture(bucket, parts, *, framed=True, start=START):
     receipt = audio_outbox.commit_pcm_window(
         UID,
         b''.join(parts),
-        'a',
+        cid,
         start,
         RATE,
         f'root-{start}',
         0,
         frames,
-        data_protection_level='standard',
+        data_protection_level=level,
         framed=framed,
     )
     media = bucket.blob(receipt.path)
@@ -350,6 +352,69 @@ def test_encoded_audio_the_listing_cannot_place_stops_the_merge(world, caplog):
     odd = world.blob(f'chunks/{UID}/a/not-a-time.bin')
     odd.upload_from_string(PCM, if_generation_match=0)
     assert_stopped(world, run_merge(world, caplog), 'name')
+
+
+def store_framed_projection(bucket, cid, start, level, first, second):
+    pcm = first + second
+    frames = [frame(first, start), frame(second, start + 5, 1, len(first), gap=True)]
+    receipt = audio_outbox.commit_pcm_window(
+        UID, pcm, cid, start, RATE, 'root', 0, frames, data_protection_level=level, framed=True
+    )
+    chunk = {'data': pcm, 'custody_receipt': receipt.to_dict()}
+    upload_projection(bucket, bucket, UID, cid, [chunk], level, RATE, storage.owner_storage_write_gate)
+    return receipt
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_framed_playback_survives_two_merges_and_source_deletion(world, level, monkeypatch):
+    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '0')
+
+    def delete_source(uid, cid, **kwargs):
+        for prefix in ('chunks', 'raw-live', 'audio-outbox'):
+            for blob in world.list_blobs(f'{prefix}/{uid}/{cid}/'):
+                blob.delete(if_generation_match=blob.generation)
+
+    world.delete_source.side_effect = delete_source
+    expected = []
+    windows = {}
+    for i, cid in enumerate(('a', 'b', 'c')):
+        start = START + 10 * i
+        first, second = tone(2 * i + 1), tone(2 * i + 2, 0.5)
+        store_framed_projection(world, cid, start, level, first, second)
+        windows[start] = first + second
+        expected.extend([(start, first), (start + 5, second)])
+
+    for i, (source, cid, target) in enumerate((('a', 'b', 'merged'), ('merged', 'c', 'again')), start=2):
+        assert merge.perform_merge_async(
+            UID, [source, cid], reprocess=False, merge_job_id=f'job-{i}', merge_lease_epoch=1, merge_target_id=target
+        )
+        for old in (source, cid):
+            for prefix in ('chunks', 'raw-live', 'audio-outbox'):
+                assert not world.list_blobs(f'{prefix}/{UID}/{old}/')
+        assert list(iter_audio_chunk_pcm(UID, target, lambda *args: True)) == expected[: 2 * i]
+        projections = world.list_blobs(f'chunks/{UID}/{target}/')
+        assert len(projections) == i
+        assert len(world.list_blobs(f'raw-live/{UID}/{target}/')) == i
+        assert len(world.list_blobs(f'audio-outbox/{UID}/{target}/')) == i
+        assert not world.list_blobs(f'audio-outbox/{UID}/{target}/set-aside/')
+        for blob in projections:
+            receipt = audio_outbox.AudioReceipt(**json.loads(blob.metadata['framed_receipt']))
+            assert receipt.conversation_id == target
+            assert receipt.path.startswith(f'raw-live/{UID}/{target}/')
+            assert receipt.manifest_path.startswith(f'audio-outbox/{UID}/{target}/')
+            assert all(
+                path.endswith('.enc') == (level == 'enhanced')
+                for path in (blob.name, receipt.path, receipt.manifest_path)
+            )
+            assert audio_outbox.read_pcm(UID, receipt) == windows[receipt.start]
+
+
+def test_framed_merge_keeps_sources_when_raw_bytes_fail_verification(world, caplog):
+    receipt = store_framed_projection(world, 'a', START, 'standard', tone(1), tone(2))
+    world.blob(receipt.path).data = b'corrupt'
+    assert run_merge(world, caplog)[0] is False
+    world.delete_source.assert_not_called()
+    assert not world.list_blobs(f'chunks/{UID}/merged/')
 
 
 def store_damaged_projection(bucket):

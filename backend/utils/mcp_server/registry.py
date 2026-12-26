@@ -825,10 +825,10 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         description=(
             "Search for a topic inside the user's conversations; put dates in start_date and end_date, not in query. "
             "Ranks titles and overviews by query words and common synonyms, not by meaning; match_basis says what "
-            "matched, unmatched_query_words what no result contains, and only match_snippets quote the transcript. If empty "
-            "or off-topic, retry with synonyms, a name, or the spoken language. Cards are Omi-written summaries; read "
-            "a few ids with get_conversation_by_id, from a snippet's segment_index as offset. For a detail said in passing, "
-            "use search_transcripts. Empty results do not establish absence: list a date window for unindexed content."
+            "matched, unmatched_query_words which words no result holds (named only when half or more are missing, or a "
+            "name is), and only match_snippets quote the transcript. If empty or off-topic, retry with synonyms, a name, or "
+            "the spoken language. Cards are Omi-written summaries; read a few ids with get_conversation_by_id, from a "
+            "snippet's segment_index as offset. For a detail said in passing, use search_transcripts. Empty results do not establish absence: list a date window for unindexed content."
         ),
         annotations=_read_annotations("Search conversations"),
         input_schema={
@@ -1512,8 +1512,6 @@ TOOL_REQUIRED_SCOPE: Dict[str, str] = {spec.name: spec.scope for spec in TOOL_SP
 # caching across requests).
 MCP_TOOLS: List[Dict[str, Any]] = [spec.list_entry() for spec in TOOL_SPECS]
 
-WRITE_OPERATION_NONE = _READ
-
 
 def spec_for_tool(tool_name: object) -> Optional[ToolSpec]:
     return TOOLS_BY_NAME.get(tool_name) if isinstance(tool_name, str) else None
@@ -1533,6 +1531,11 @@ def execute_tool(
         # REST pages this shared handler by offset and must keep whole pages;
         # only the hosted tool response is capped (its cursor resumes exactly).
         return other.get_daily_summaries(
+            user_id, arguments, auth_context, max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+        )
+    if spec.name == "get_chat_messages":
+        # Same split: REST clients page chat by offset.
+        return other.get_chat_messages(
             user_id, arguments, auth_context, max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
         )
     return spec.handler(user_id, arguments, auth_context)

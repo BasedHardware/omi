@@ -118,6 +118,7 @@ func TestConversationRoutesGateOnTheConversationThenReadAndCountItsItems(t *test
 	a.seed(t, "open", map[string]any{"description": "o", "completed": false, "conversation_id": "c1"})
 	a.seed(t, "done", map[string]any{"description": "d", "completed": true, "conversation_id": "c1"})
 	a.seed(t, "removed", map[string]any{"description": "r", "completed": true, "deleted": true, "conversation_id": "c1"})
+	a.seed(t, "marked", map[string]any{"description": "m", "completed": true, "pre_pairing_quarantined": true, "conversation_id": "c1"})
 	a.seed(t, "elsewhere", map[string]any{"description": "e", "conversation_id": "c2"})
 	items := a.ok(t, routes[0], c1)
 	if !slices.Equal(listed(items), []string{"open", "done"}) || items["conversation_id"] != "c1" {

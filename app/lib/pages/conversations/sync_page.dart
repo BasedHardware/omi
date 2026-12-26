@@ -681,7 +681,13 @@ class _SyncPageState extends State<SyncPage> {
     String title;
     String? subtitle;
     Color titleColor = OmiColors.textPrimary;
+    String? actionLabel;
     Widget? action;
+    Widget pill(String label, Color color, VoidCallback onTap) {
+      actionLabel = label;
+      return statusActionPill(label, color, onTap);
+    }
+
     final pipeline =
         syncProvider.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true, rows: pending);
 
@@ -696,9 +702,9 @@ class _SyncPageState extends State<SyncPage> {
       title = l.deviceUploadsWaitingOnServer;
       subtitle = syncCooldownHint(RateLimitReason.backendBusy, l, pending: pending);
       if (isActive) {
-        action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
+        action = pill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
       } else if (!paused) {
-        action = statusActionPill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
+        action = pill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
       }
     } else if (isActive) {
       final speed = syncProvider.syncSpeedKBps;
@@ -707,12 +713,12 @@ class _SyncPageState extends State<SyncPage> {
         case SyncPhase.downloadingFromDevice:
           title = l.syncCardDownloadingTitle;
           subtitle = _progressLine(step, speedStr);
-          action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
+          action = pill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
           break;
         case SyncPhase.uploadingToCloud:
           title = l.syncCardUploadingTitle;
           subtitle = _progressLine(step, null);
-          action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
+          action = pill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
           break;
         case SyncPhase.processingOnServer:
           title = l.syncCardProcessing;
@@ -725,7 +731,7 @@ class _SyncPageState extends State<SyncPage> {
           title = l.syncCardUploadingTitle;
           subtitle = _progressLine(step, speedStr);
           if (syncProvider.isSdCardSyncing) {
-            action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
+            action = pill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
           }
           break;
       }
@@ -735,7 +741,7 @@ class _SyncPageState extends State<SyncPage> {
       subtitle = syncCooldownHint(syncProvider.rateLimitReason, l, pending: pending);
       if (syncProvider.rateLimitReason == RateLimitReason.planRefused &&
           canUpgradePlan(context.read<UsageProvider?>())) {
-        action = statusActionPill(l.upgrade, OmiColors.accent, () => openHeldAudioPlans(context));
+        action = pill(l.upgrade, OmiColors.accent, () => openHeldAudioPlans(context));
       }
     } else if (audio.hasUploads && !heldOnly) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
@@ -751,7 +757,7 @@ class _SyncPageState extends State<SyncPage> {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
       subtitle = l.uploadsSafeOnPhone(_pending.phoneCount);
-      action = statusActionPill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
+      action = pill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
     } else if (audio.hasWaiting) {
       final seconds = audio.waitingSeconds;
       title = seconds > 0
@@ -760,7 +766,7 @@ class _SyncPageState extends State<SyncPage> {
       // Recordings kept for the owner are not in the ready amount; name them once, apart.
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
-      action = statusActionPill(l.sync, OmiColors.accent, () {
+      action = pill(l.sync, OmiColors.accent, () {
         if (context.read<ConnectivityProvider>().isConnected) {
           _handleSyncWals(context, syncProvider);
         } else {
@@ -781,33 +787,44 @@ class _SyncPageState extends State<SyncPage> {
       titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
 
+    final titleStyle = TextStyle(color: titleColor, fontSize: 15, fontWeight: FontWeight.w500, height: 1.25);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(16)),
-      child: Row(
-        children: [
-          if (showSpinner) ...[
-            const OmiSpinner(size: OmiSpinnerSize.small),
-            const SizedBox(width: 12),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(color: titleColor, fontSize: 15, fontWeight: FontWeight.w500, height: 1.25),
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 3),
-                  Text(subtitle, style: TextStyle(color: OmiColors.textTertiary, fontSize: 13)),
-                ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final titleWidth = constraints.maxWidth - (showSpinner ? 32 : 0) - 10;
+          final stacked =
+              actionLabel != null && !titleFitsBesideAction(context, title, titleStyle, actionLabel!, titleWidth);
+          final row = Row(
+            children: [
+              if (showSpinner) ...[
+                const OmiSpinner(size: OmiSpinnerSize.small),
+                const SizedBox(width: 12),
               ],
-            ),
-          ),
-          if (action != null) ...[const SizedBox(width: 10), action],
-        ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(title, style: titleStyle),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 3),
+                      Text(subtitle, style: TextStyle(color: OmiColors.textTertiary, fontSize: 13)),
+                    ],
+                  ],
+                ),
+              ),
+              if (action != null && !stacked) ...[const SizedBox(width: 10), action],
+            ],
+          );
+          if (action == null || !stacked) return row;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [row, const SizedBox(height: OmiSpacing.xs), action],
+          );
+        },
       ),
     );
   }

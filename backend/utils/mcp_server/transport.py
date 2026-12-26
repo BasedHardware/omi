@@ -143,9 +143,6 @@ def require_tool_scope(auth_context: MCPAuthContext, tool_name: str) -> None:
         raise ToolExecutionError(f"Insufficient scope: {required_scope}", code=-32003)
 
 
-_require_tool_scope = require_tool_scope
-
-
 def _tool_call_analytics(
     auth_context: MCPAuthContext,
     request: McpRequestContext,
@@ -238,11 +235,11 @@ def _handle_tool_call(
     result: Optional[Dict[str, Any]] = None
     daily: dict | None = None
     try:
-        require_tool_scope(auth_context, tool_name)
-        # Hosted tool calls share the daily request count. They do not draw
-        # the monthly usage budget.
-        daily = enforce_daily_cap(auth_context.uid)
-        result = execute_tool(auth_context.uid, tool_name, arguments, auth_context=auth_context.memory_context)
+        with tool_metrics.search_execution(tool_name, started_at) as admission:
+            with admission:
+                require_tool_scope(auth_context, tool_name)
+                daily = enforce_daily_cap(auth_context.uid)  # Daily requests only, no monthly usage charge.
+            result = execute_tool(auth_context.uid, tool_name, arguments, auth_context=auth_context.memory_context)
     except ToolExecutionError as e:
         tool_error = e
     except HTTPException as exc:

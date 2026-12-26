@@ -6,7 +6,7 @@ import logging
 import pytest
 
 from config.batch_pipeline import MERGE_STALE_HEAD_SECONDS, merge_stale_head_skip
-from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item, with_read_only
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkResult
 from utils.batch_pipeline.merge import STALE_HEAD_PAGE_ROWS, OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler
@@ -265,6 +265,7 @@ def test_a_refused_skip_of_a_backlog_held_unit_commits_and_holds_nothing(listed,
     # strict order and the refused skip, not promotion.
     monkeypatch.setenv('BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED', 'false')
     store, merge = world()
+    with_read_only(store)
     store.rows['jobs', 'first'].update(stt_route={'stt_route': 'provider'}, fresh_capture=False)
     ready(store, 'first', NOW)
     runs = []

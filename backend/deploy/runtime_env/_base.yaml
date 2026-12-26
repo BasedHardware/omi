@@ -258,9 +258,6 @@ environment_shared:
         OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION:
           value: 'false'
           category: rollout
-        DESKTOP_UPDATE_POINTERS_MODE:
-          value: primary
-          category: rollout
         OMI_LLM_GATEWAY_FEATURE_MODE:
           value: gateway
           category: rollout
@@ -322,9 +319,6 @@ environment_shared:
         PARAKEET_WINDOW_POST_TIMEOUT_SECONDS:
           value: '8'
           category: rollout
-        PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS:
-          value: '1.2'
-          category: reliability
         PARAKEET_WINDOW_PACE_SECONDS:
           value: '6'
           category: rollout
@@ -386,9 +380,6 @@ environment_shared:
           category: rollout
         ACCOUNT_CUTOVER_ENFORCEMENT:
           value: 'off'
-          category: rollout
-        DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE:
-          value: '0.01'
           category: rollout
         MODULATE_API_KEY:
           secret:
@@ -452,8 +443,6 @@ environment_shared:
           config_map:
             name: '{env}-omi-backend-config'
             key: MCP_RESOURCE_URL
-        REFERRAL_PUBLIC_BASE_URL:
-          category: service_discovery
         DREAM_AGENT_ELIGIBILITY:
           value: allowlist
           category: rollout
@@ -1224,9 +1213,6 @@ environment_shared:
           OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION:
             value: 'false'
             category: rollout
-          DESKTOP_UPDATE_POINTERS_MODE:
-            value: primary
-            category: rollout
           OMI_LLM_GATEWAY_FEATURE_MODE:
             value: gateway
             category: rollout
@@ -1265,9 +1251,6 @@ environment_shared:
           DIRECTORY_ROUTING_MODE:
             value: 'off'
             category: rollout
-          DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE:
-            value: '0.01'
-            category: rollout
           POSTHOG_HOST:
             category: telemetry
           GCP_LOCATION:
@@ -1281,9 +1264,6 @@ environment_shared:
             value: 'on'
           MEMORY_TYPESENSE_COLLECTION:
             value: canonical_memory_atoms
-            category: memory_rollout
-          MEMORY_V3_CURSOR_SECRET_VERSION:
-            value: '{env}-v1'
             category: memory_rollout
           DREAM_AGENT_ELIGIBILITY:
             value: allowlist
@@ -2368,9 +2348,6 @@ environment_shared:
             category: rollout
           MEMORY_TYPESENSE_COLLECTION:
             value: canonical_memory_atoms
-            category: memory_rollout
-          MEMORY_V3_CURSOR_SECRET_VERSION:
-            value: '{env}-v1'
             category: memory_rollout
           POSTHOG_HOST:
             category: telemetry

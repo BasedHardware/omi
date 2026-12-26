@@ -63,6 +63,8 @@ class ConversationDetailChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ink = color ?? ConversationDetailInk.words;
+    // At large text sizes one line held only the first word of the date.
+    final wraps = maxLines == null || isLargeText(context);
     return Container(
       constraints: const BoxConstraints(minHeight: 34),
       padding: EdgeInsetsDirectional.fromSTEB(startPadding, 6, 13, 6),
@@ -79,8 +81,8 @@ class ConversationDetailChip extends StatelessWidget {
             child: Text(
               label,
               style: OmiType.subhead.copyWith(color: ink, height: 1.2),
-              maxLines: maxLines,
-              overflow: maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
+              maxLines: wraps ? null : maxLines,
+              overflow: wraps ? TextOverflow.visible : TextOverflow.ellipsis,
             ),
           ),
         ],

@@ -51,7 +51,7 @@ class CaptureRecordingsChip extends StatelessWidget {
         // The header's outlined chip (Omi v8 `.chipm`), led by the recording devices.
         child: Container(
           constraints: const BoxConstraints(minHeight: 34),
-          padding: const EdgeInsets.only(left: 6, right: 10),
+          padding: const EdgeInsetsDirectional.only(start: 6, end: 10),
           decoration: BoxDecoration(
             borderRadius: OmiRadius.pillAll,
             border: Border.all(color: ConversationDetailInk.hairline),
@@ -61,7 +61,9 @@ class CaptureRecordingsChip extends StatelessWidget {
             children: [
               CaptureSourceStack(sources: recordings.map((recording) => recording.source).toList()),
               const SizedBox(width: 6),
-              Text(count, style: OmiType.subhead.copyWith(color: ConversationDetailInk.words, height: 1.2)),
+              Flexible(
+                child: Text(count, style: OmiType.subhead.copyWith(color: ConversationDetailInk.words, height: 1.2)),
+              ),
               const SizedBox(width: 2),
               Icon(Icons.keyboard_arrow_down, size: 16, color: ConversationDetailInk.words),
             ],
@@ -133,7 +135,8 @@ class CaptureRecordingsSheet extends StatelessWidget {
       child: ListenableBuilder(
         listenable: controller,
         builder: (context, _) {
-          return Column(
+          return SingleChildScrollView(
+              child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -148,16 +151,18 @@ class CaptureRecordingsSheet extends StatelessWidget {
                     children: [
                       Icon(Icons.error_outline, size: 16, color: OmiColors.warning),
                       const SizedBox(width: 6),
-                      Text(
-                        context.l10n.captureRecordingSeparateFailed,
-                        style: OmiType.footnote.copyWith(color: OmiColors.warning),
+                      Expanded(
+                        child: Text(
+                          context.l10n.captureRecordingSeparateFailed,
+                          style: OmiType.footnote.copyWith(color: OmiColors.warning),
+                        ),
                       ),
                     ],
                   ),
                 ),
               const SizedBox(height: 12),
             ],
-          );
+          ));
         },
       ),
     );
@@ -166,79 +171,76 @@ class CaptureRecordingsSheet extends StatelessWidget {
   Widget _row(BuildContext context, CaptureRecording recording) {
     final isSeparating = controller.isBusy && controller.recordingId == recording.id;
     final window = captureRecordingTimeWindow(context, recording);
-    return Row(
-      children: [
-        Expanded(
-          child: Semantics(
-            button: !recording.isCurrent,
-            selected: recording.isCurrent,
-            label: captureRecordingLabel(context, recording),
-            excludeSemantics: true,
-            child: InkWell(
-              key: Key('conversation_detail_recording_${recording.id}'),
-              onTap: recording.isCurrent || controller.isBusy ? null : () => onOpen(recording),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 8, 12),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 24,
-                      child: isSeparating
-                          ? const OmiSpinner(size: OmiSpinnerSize.small)
-                          : Icon(CaptureSources.icon(recording.source), size: 20, color: OmiColors.textTertiary),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            CaptureSources.label(context, recording.source),
-                            style: OmiType.callout.copyWith(
-                              fontWeight: recording.isCurrent ? FontWeight.w600 : FontWeight.w500,
-                            ),
-                          ),
-                          if (window != null)
-                            Text(
-                              window,
-                              style: OmiType.footnote.copyWith(
-                                color: OmiColors.textTertiary,
-                                fontFeatures: const [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (recording.isCurrent)
-                      Semantics(
-                        label: context.l10n.captureRecordingViewing,
-                        child: Icon(Icons.check, size: 18, color: OmiColors.textPrimary),
-                      ),
-                  ],
+    return OmiActionRow(
+      gap: 0,
+      action: Padding(
+        padding: const EdgeInsetsDirectional.only(end: 8),
+        child: OmiButton.tertiary(
+          key: Key('conversation_detail_recording_separate_${recording.id}'),
+          label: context.l10n.captureRecordingSeparate,
+          size: OmiButtonSize.compact,
+          // A block body, so the button does not spin through the confirm dialog and beside the
+          // row's own spinner once separation starts.
+          onPressed: controller.isBusy
+              ? null
+              : () {
+                  final label = context.l10n.captureRecordingSeparate;
+                  unawaited(onSeparate(recording).catchError((Object error, StackTrace stack) {
+                    OmiButton.reportOnPressedError(error, stack, label: label);
+                  }));
+                },
+        ),
+      ),
+      child: Semantics(
+        button: !recording.isCurrent,
+        selected: recording.isCurrent,
+        label: captureRecordingLabel(context, recording),
+        excludeSemantics: true,
+        child: InkWell(
+          key: Key('conversation_detail_recording_${recording.id}'),
+          onTap: recording.isCurrent || controller.isBusy ? null : () => onOpen(recording),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 8, 12),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 24,
+                  child: isSeparating
+                      ? const OmiSpinner(size: OmiSpinnerSize.small)
+                      : Icon(CaptureSources.icon(recording.source), size: 20, color: OmiColors.textTertiary),
                 ),
-              ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        CaptureSources.label(context, recording.source),
+                        style: OmiType.callout.copyWith(
+                          fontWeight: recording.isCurrent ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                      if (window != null)
+                        Text(
+                          window,
+                          style: OmiType.footnote.copyWith(
+                            color: OmiColors.textTertiary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (recording.isCurrent)
+                  Semantics(
+                    label: context.l10n.captureRecordingViewing,
+                    child: Icon(Icons.check, size: 18, color: OmiColors.textPrimary),
+                  ),
+              ],
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: OmiButton.tertiary(
-            key: Key('conversation_detail_recording_separate_${recording.id}'),
-            label: context.l10n.captureRecordingSeparate,
-            size: OmiButtonSize.compact,
-            // A block body, so the button does not spin through the confirm dialog and beside the
-            // row's own spinner once separation starts.
-            onPressed: controller.isBusy
-                ? null
-                : () {
-                    final label = context.l10n.captureRecordingSeparate;
-                    unawaited(onSeparate(recording).catchError((Object error, StackTrace stack) {
-                      OmiButton.reportOnPressedError(error, stack, label: label);
-                    }));
-                  },
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

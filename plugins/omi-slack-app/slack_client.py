@@ -414,7 +414,7 @@ class SlackClient:
                     has_date_filter = "after:" in query_lower or "before:" in query_lower
                     
                     if is_recent_query and not has_date_filter:
-                        print(f"📅 Using channel history for recent messages in #{channel_name} (query: '{query}')", flush=True)
+                        print(f"📅 Using channel history for recent messages in #{channel_name}", flush=True)
                         # Get messages from today (last 24 hours) or all recent if query is '*'
                         from datetime import datetime, timedelta
                         
@@ -464,7 +464,7 @@ class SlackClient:
                 # Reuse the resolved ID, including when channel history fails.
                 search_query = f"in:{channel_id} {query}"
             
-            print(f"🔍 Using search API with query: '{search_query}'", flush=True)
+            print(f"🔍 Using search API", flush=True)
             result = client.search_messages(query=search_query)
             
             if result.get("ok"):
@@ -517,7 +517,7 @@ class SlackClient:
             query_str = str(query).strip() if query is not None else ""
             # If query is empty or "all", return all channels
             if not query_str or query_str.lower() == "all":
-                print(f"🔍 Returning all {len(all_channels)} channels (query: '{query_str}')", flush=True)
+                print(f"🔍 Returning all {len(all_channels)} channels", flush=True)
                 return all_channels
             
             # Filter channels by query (case-insensitive)
@@ -530,7 +530,7 @@ class SlackClient:
                 if (target and target in channel_name) or target == channel_id or (cid and cid.lower() == channel_id):
                     matching_channels.append(channel)
             
-            print(f"🔍 Found {len(matching_channels)} channels matching '{query_str}'", flush=True)
+            print(f"🔍 Found {len(matching_channels)} matching channels", flush=True)
             return matching_channels
             
         except Exception as e:

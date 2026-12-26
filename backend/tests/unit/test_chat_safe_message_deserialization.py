@@ -1,7 +1,7 @@
 """One malformed stored chat message must not 500 the initial-message or voice paths.
 
-`utils/chat.py` built chat history with `[Message(**msg) for msg in ...]` at four call sites:
-`initial_message_util` (persona and standard branches), `process_voice_message_segment`, and
+`utils/chat.py` built chat history with `[Message(**msg) for msg in ...]` at its call sites:
+`initial_message_util` (persona and standard branches) and
 `process_voice_message_segment_stream`. One legacy or corrupt row selected by the last-N query
 raised `ValidationError` and took the whole endpoint down until the row aged out of the window.
 
