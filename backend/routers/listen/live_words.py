@@ -51,6 +51,7 @@ from database.redis_db import check_rate_limit, get_async_redis_client
 from database.users import get_user_private_cloud_sync_enabled, is_byok_active
 from routers.listen.local_preview import display_only_live_words_fallback_enabled
 from utils.byok import BYOK_HEADERS, get_byok_keys
+from utils.executors import db_executor, run_blocking
 from utils.observability.demand_cohort import DISPLAY_ONLY_CONNECTED
 from utils.subscription import has_transcription_credits
 from utils.async_tasks import create_named_task
@@ -647,7 +648,7 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
     await reliability_experiments.warm(uid)
     fallback_mode = not reliability_experiments.enabled(EXPERIMENT, uid)
     if fallback_mode:
-        await asyncio.to_thread(_admit_fallback, uid, websocket)
+        await run_blocking(db_executor, _admit_fallback, uid, websocket)
     if codec not in CODECS or sample_rate != SAMPLE_RATE or (codec == 'opus' and opuslib is None):
         raise WebSocketException(code=1008, reason='Unsupported audio format')
     device = device_key(websocket)
