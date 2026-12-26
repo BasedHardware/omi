@@ -23,13 +23,19 @@ const _captureAudioSilenceResubscribeLimit = 1;
 /// Uses the intent-based manageDevice/unmanageDevice API.
 /// Native owns the connection lifecycle (retry, reconnect, bonding).
 /// This transport is long-lived
-class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionErrors {
+class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionErrors, LinkLossReporter {
   /// Installed by capture. Counts audio notifications as they arrive so a
   /// silent GATT link is distinct from a socket that sent nothing.
   static void Function(String deviceId, int byteCount)? ingressByteObserver;
 
   bool savedReconnectEnabled = false;
   bool hasRetryableConnectFailure = false;
+
+  /// iOS's reasons for a link that dropped or never came up. A refused pairing ends with another reason.
+  static const _linkLossReasons = {'connection_timeout', 'connection_failed_instant_passed'};
+
+  @override
+  bool linkLost = false;
   Future<void>? _connectInFlight;
 
   final String _peripheralUuid;
@@ -110,6 +116,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
 
   Future<void> _connect() async {
     hasRetryableConnectFailure = true;
+    linkLost = false;
     if (_state == DeviceTransportState.connected && await isConnected()) return;
 
     if (!await BluetoothReadiness.instance.ensureReady(BluetoothUse.connection)) {
@@ -510,6 +517,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   void _handleConnectionState(bool connected, String? error) {
     if (!connected) {
       hasRetryableConnectFailure = error != 'pairing_lost' && error != 'unmanaged';
+      if (_linkLossReasons.contains(error)) linkLost = true;
       _newSubscriptionGeneration();
       // Guard against double-fire (didDisconnect + didFailToConnect both invoke this).
       // On the 2nd call _streamControllers is already empty; overwriting _activeSubscriptionKeys

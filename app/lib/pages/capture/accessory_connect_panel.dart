@@ -85,7 +85,8 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
       await context.read<OnboardingProvider>().cancelConnect(device);
     },
     connect: (device) =>
-        widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
+        widget.connect?.call(device) ??
+        context.read<OnboardingProvider>().connectAuthorizedDevice(device, onScreen: () => mounted),
     // Tests inject [connect]; only the real path gives a failed pick's access back.
     release: (device) async {
       if (widget.connect == null) await releaseAccessory(device, _onboarding!);

@@ -1,0 +1,4 @@
+{
+  "change": "Connecting a new Omi tries once more by itself when the first Bluetooth connection drops",
+  "platforms": ["ios"]
+}

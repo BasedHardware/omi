@@ -60,6 +60,16 @@ void main() {
     await transport.dispose();
   });
 
+  test('only a lost radio link counts as one, and the release after it does not clear it', () async {
+    for (final reason in ['pairing_lost', 'remote_device_terminated', 'gatt_error_15', 'clean_disconnect']) {
+      BleBridge.instance.onPeripheralDisconnected(uuid, reason);
+      expect(transport.linkLost, isFalse, reason: reason);
+    }
+    BleBridge.instance.onPeripheralDisconnected(uuid, 'connection_timeout');
+    BleBridge.instance.onPeripheralDisconnected(uuid, 'unmanaged');
+    expect(transport.linkLost, isTrue);
+  });
+
   test('failed button notifications recover on the same connection without a new ready', () {
     fakeAsync((async) {
       transport.dispose();

@@ -27,6 +27,12 @@ abstract class DeviceTransport {
 
 enum DeviceTransportState { disconnected, connecting, connected, disconnecting }
 
+/// A transport that can tell a radio link that dropped or never came up from any other failed connect,
+/// such as a pairing the person refused.
+abstract interface class LinkLossReporter {
+  bool get linkLost;
+}
+
 /// Observable subscription outcomes for transports that confirm notifications.
 abstract interface class CaptureSubscriptionErrors {
   Stream<Object> get audioSubscriptionErrors;

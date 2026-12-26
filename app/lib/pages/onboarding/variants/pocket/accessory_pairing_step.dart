@@ -83,7 +83,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       await context.read<OnboardingProvider>().cancelConnect(device);
     },
     connect: (device) =>
-        widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
+        widget.connect?.call(device) ??
+        context.read<OnboardingProvider>().connectAuthorizedDevice(device, onScreen: () => mounted),
     // A wrong pick gives the device back: the connect stops and the picker can list it again.
     // Tests that inject [connect] inject [release] too, or nothing is released.
     release: (device) =>

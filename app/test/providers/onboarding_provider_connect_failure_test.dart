@@ -20,9 +20,13 @@ import 'package:omi/services/services.dart';
 BtDevice _device({required String id, required String name, DeviceType type = DeviceType.omi, int rssi = -60}) =>
     BtDevice(id: id, name: name, type: type, rssi: rssi);
 
-/// A link that comes up, or one that Android ends at once.
-class _Link extends DeviceTransport {
-  _Link(this.deviceId, {required this.comesUp});
+/// A link that comes up, or one that ends at once; [lost] when iOS says the radio link was lost.
+class _Link extends DeviceTransport implements LinkLossReporter {
+  _Link(this.deviceId, {required this.comesUp, this.lost = false});
+
+  final bool lost;
+  @override
+  bool get linkLost => !comesUp && lost;
 
   @override
   final String deviceId;
@@ -226,7 +230,7 @@ void main() {
     });
   });
 
-  group('the link of a tapped device on Android', () {
+  group('the link of a tapped device', () {
     late List<_Link> links;
     // Friend stands in for any pendant: its connection sets nothing up on the link.
     final tapped = BtDevice(
@@ -251,18 +255,19 @@ void main() {
       messenger.setMockMessageHandler(unmanage, null);
     });
 
-    void giveLinks(List<bool> comeUp) {
+    void giveLinks(List<bool> comeUp, {bool lost = false}) {
       DeviceConnectionFactory.debugTransportOverride = (device) {
-        links.add(_Link(device.id, comesUp: comeUp[links.length]));
+        links.add(_Link(device.id, comesUp: comeUp[links.length], lost: lost));
         return links.last;
       };
     }
 
-    Future<DeviceConnection?> link({bool android = true, bool Function()? cancelled}) =>
+    Future<DeviceConnection?> link({bool android = true, bool Function()? cancelled, bool Function()? onScreen}) =>
         OnboardingProvider().linkTapped(
           tapped,
           android: android,
           cancelled: cancelled ?? () => false,
+          onScreen: onScreen,
           pause: Duration.zero,
         );
 
@@ -293,7 +298,7 @@ void main() {
       expect(links, hasLength(1));
     });
 
-    test('no second link after the reader stopped the attempt, or on iOS', () async {
+    test('no second link after the reader stopped the attempt, or for a failure on iOS that is no lost link', () async {
       giveLinks([false, true]);
       expect(await link(cancelled: () => links.isNotEmpty), isNull);
       expect(links, hasLength(1));
@@ -302,6 +307,37 @@ void main() {
       ServiceManager.instance().device.addAuthorizedDevice(tapped);
       expect(await link(android: false), isNull);
       expect(links, hasLength(1));
+    });
+
+    test('on iOS a lost first link is made again, once', () async {
+      ServiceManager.instance().device.addAuthorizedDevice(tapped);
+      giveLinks([false, true], lost: true);
+      expect((await link(android: false))?.status, DeviceConnectionState.connected);
+      expect(links, hasLength(2));
+
+      await ServiceManager.instance().device.disconnectDevice(tapped.id);
+      links = [];
+      ServiceManager.instance().device.addAuthorizedDevice(tapped);
+      giveLinks([false, false], lost: true);
+      expect((await link(android: false))?.status, isNot(DeviceConnectionState.connected));
+      expect(links, hasLength(2));
+    });
+
+    test('on iOS no second link after the reader stopped the attempt or left the screen', () async {
+      for (final stopped in [true, false]) {
+        links = [];
+        ServiceManager.instance().device.addAuthorizedDevice(tapped);
+        giveLinks([false, true], lost: true);
+        expect(
+          await link(
+            android: false,
+            cancelled: () => stopped && links.isNotEmpty,
+            onScreen: () => stopped || links.isEmpty,
+          ),
+          isNull,
+        );
+        expect(links, hasLength(1));
+      }
     });
   });
 }

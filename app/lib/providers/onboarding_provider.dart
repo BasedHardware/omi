@@ -438,19 +438,21 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// On Android the tapped device is kept in the service's list first: every scan replaces that list, and the
   /// one Android's own question cut short can end without it, which failed the connect while Android already
   /// held the link. Android also often drops a first link within seconds (GATT status 133) and makes the next
-  /// one, so a quick failure is tried once more before the reader sees it.
+  /// one, so a quick failure is tried once more before the reader sees it. An iPhone at the edge of range loses
+  /// the first link the same way; there only a lost link is tried again, never a pairing the reader refused.
   @visibleForTesting
   Future<DeviceConnection?> linkTapped(
     BtDevice device, {
     required bool Function() cancelled,
     required bool android,
+    bool Function()? onScreen,
     Duration pause = const Duration(seconds: 1),
   }) async {
     final service = ServiceManager.instance().device;
     if (android) service.addAuthorizedDevice(device);
     final tried = Stopwatch()..start();
     final first = await service.ensureConnection(device.id, force: true, cancelled: cancelled);
-    if (!android ||
+    if (!(android || service.lostLink(device.id)) ||
         first?.status == DeviceConnectionState.connected ||
         tried.elapsed > const Duration(seconds: 15) ||
         const {BluetoothAdapterState.off, BluetoothAdapterState.unauthorized}
@@ -459,13 +461,18 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     }
     await Future<void>.delayed(pause);
     // Forgetting the device meanwhile also ends the attempt: a second link would bring it back.
-    if (cancelled() || !service.canAutoReconnectDevice(device.id)) return null;
+    if (cancelled() || onScreen?.call() == false || !service.canAutoReconnectDevice(device.id)) return null;
     service.addAuthorizedDevice(device);
     return service.ensureConnection(device.id, force: true, cancelled: cancelled);
   }
 
   // Method to handle taps on devices
-  Future<void> handleTap({required BtDevice device, required bool isFromOnboarding, VoidCallback? goNext}) async {
+  Future<void> handleTap({
+    required BtDevice device,
+    required bool isFromOnboarding,
+    VoidCallback? goNext,
+    bool Function()? onScreen,
+  }) async {
     VoidCallback? finishFirstChargePreparation;
     final cancelKey = device.id.toUpperCase();
     int? epoch;
@@ -489,7 +496,8 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       final firstOmiPairing = resolvedDeviceType == DeviceType.omi &&
           !SharedPreferencesUtil().btDevices.any((saved) => saved.id.toUpperCase() == device.id.toUpperCase());
       if (firstOmiPairing) finishFirstChargePreparation = deviceProvider?.prepareFirstChargeCheck(device.id);
-      final connection = await linkTapped(device, cancelled: cancelled, android: Platform.isAndroid);
+      final connection =
+          await linkTapped(device, cancelled: cancelled, android: Platform.isAndroid, onScreen: onScreen);
       if (cancelled()) return _logConnectStep(device.id, 'cancelled');
       if (connection == null || connection.status != DeviceConnectionState.connected) {
         throw StateError('Device initialization did not complete');
@@ -573,10 +581,10 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// iOS 18+: connects a device Apple's accessory picker just authorized, by its identifier, through
   /// the same path as a tap in the list ([handleTap]: saving, settling and failure reasons behave the
   /// same). No scan and no Bluetooth permission are involved. True once connected and saved.
-  Future<bool> connectAuthorizedDevice(BtDevice device) async {
+  Future<bool> connectAuthorizedDevice(BtDevice device, {bool Function()? onScreen}) async {
     ServiceManager.instance().device.addAuthorizedDevice(device);
     var connected = false;
-    await handleTap(device: device, isFromOnboarding: true, goNext: () => connected = true);
+    await handleTap(device: device, isFromOnboarding: true, goNext: () => connected = true, onScreen: onScreen);
     return connected;
   }
 
