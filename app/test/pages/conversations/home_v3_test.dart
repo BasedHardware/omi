@@ -16,6 +16,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,6 +29,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_speakers.dart';
+import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/conversations_v3.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/episode.dart';
@@ -624,6 +626,9 @@ class _Home {
 
 /// The first page of a cold-start Home: held until released, then answered with [answer].
 class _PageGate {
+  _PageGate({this.api});
+
+  final ConversationApi? api;
   Completer<void>? held;
   ({List<ServerConversation> items, bool ok}) answer = (items: <ServerConversation>[], ok: true);
   int reads = 0;
@@ -746,6 +751,7 @@ class _Conversations extends ConversationProvider {
         super(
           isSignedIn: () => gate != null,
           conversationListFetcher: gate?.read,
+          conversationApi: gate?.api,
           conversationCacheLoader: cache,
           dailySummariesChecker: () async => false,
         ) {
@@ -2681,6 +2687,49 @@ void main() {
 
       await toTheEnd();
       expect(older, 2);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('scrolling loads older conversations after the server stops paging by index', (tester) async {
+    // Virtual time does not reach the isolate that parses a longer page.
+    final parseBytes = conversationListBackgroundParseBytes;
+    conversationListBackgroundParseBytes = 1 << 30;
+    addTearDown(() => conversationListBackgroundParseBytes = parseBytes);
+    await withClock(Clock.fixed(_now), () async {
+      final cursors = <String?>[];
+      var mode = 'indexed';
+      http.Response page(int from, String cursor) => http.Response(
+              jsonEncode([
+                for (var i = from; i < from + 50; i++)
+                  _conversation('p$i', _now.subtract(Duration(hours: 2 + i)), 'Row $i', v3: _done).toJson(),
+              ]),
+              200,
+              headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'x-omi-conversation-page-size': '50',
+                'x-omi-has-more': 'true',
+                'x-omi-next-cursor': cursor,
+                'x-omi-home-page-mode': mode,
+              });
+      final gate = _PageGate(
+          api: ConversationApi(
+              baseUrl: 'http://127.0.0.1:1/',
+              send: (request) async {
+                final cursor = Uri.parse(request.url).queryParameters['cursor'];
+                cursors.add(cursor);
+                return cursor == null ? page(0, '$mode-50') : page(50, '$mode-100');
+              }));
+      final home = await _pumpHome(tester, v3: true, page: gate, size: const Size(393, 852));
+      expect(cursors, [null]);
+
+      mode = 'legacy';
+      final position = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+      position.jumpTo(position.maxScrollExtent - 900);
+      await settleDetailTab(tester);
+
+      expect(cursors.take(4), [null, 'indexed-50', null, 'legacy-50']);
+      expect(home.conversations.conversations.map((c) => c.id), contains('p99'));
       await _dispose(tester, home);
     });
   });

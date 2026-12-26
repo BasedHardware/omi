@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +13,7 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 
@@ -40,9 +42,11 @@ List<ServerConversation> rows(int from, int to) => [for (var i = from; i < to; i
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {
+    Env.overrideApiBaseUrl('http://127.0.0.1:1/');
     SharedPreferences.setMockInitialValues({'uid': 'fixture-home'});
     await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
   });
+  tearDown(Env.clearApiBaseUrlOverrideForTesting);
 
   ConversationProvider providerFor(Future<http.Response> Function(Uri) serve, List<Uri> requests) {
     final api = ConversationApi(
@@ -187,6 +191,62 @@ void main() {
           requests.where((uri) => uri.queryParameters['starred'] == 'true').map((uri) => uri.queryParameters['cursor']),
           [null, null, if (!refreshFails) 'k1']);
     });
+  }
+
+  for (final change in <String, Future<void> Function(ConversationProvider)>{
+    'a confirmed delete': (provider) {
+      provider.conversationDeleteFetcherOverride = (_) async => true;
+      return provider.deleteConversationOnServer('c3');
+    },
+    'a finished merge': (provider) => provider.onMergeCompleted('c2', ['c3', 'c4'], merged: row(2)),
+  }.entries) {
+    for (final firstPage in [true, false]) {
+      test('${change.key} during ${firstPage ? 'the first read: Home reads it again' : 'a refresh: no extra read'}',
+          () {
+        // Virtual time does not reach the isolate that encodes a longer list for the cache.
+        final encodeThreshold = SharedPreferencesUtil.cachedConversationsBackgroundEncodeThreshold;
+        SharedPreferencesUtil.cachedConversationsBackgroundEncodeThreshold = 1000;
+        addTearDown(() => SharedPreferencesUtil.cachedConversationsBackgroundEncodeThreshold = encodeThreshold);
+        fakeAsync((async) {
+          final requests = <Uri>[];
+          final held = Completer<http.Response>();
+          var hold = firstPage;
+          final provider = ConversationProvider(
+              conversationApi: ConversationApi(
+                  baseUrl: 'http://127.0.0.1:1/',
+                  send: (request) {
+                    final uri = Uri.parse(request.url);
+                    requests.add(uri);
+                    return hold ? held.future : threePages(uri);
+                  }),
+              conversationCacheLoader: () async => [],
+              isSignedIn: () => true);
+          if (!firstPage) {
+            unawaited(provider.fetchConversations());
+            async.flushMicrotasks();
+            hold = true;
+          }
+          unawaited(provider.fetchConversations());
+          async.flushMicrotasks();
+          final before = requests.length;
+
+          unawaited(change.value(provider));
+          async.flushMicrotasks();
+          hold = false;
+          held.complete(page(rows(0, 50), cursor: 'dropped'));
+          async.elapse(const Duration(seconds: 2));
+
+          expect(requests, hasLength(firstPage ? before + 1 : before));
+          expect(provider.conversations.map((c) => c.id), isNot(contains('c3')));
+          expect(provider.isAwaitingInitialFetchRetry, isFalse);
+          unawaited(provider.getMoreConversationsFromServer());
+          async.flushMicrotasks();
+          expect(requests.last.queryParameters['cursor'], 'k1');
+          expect(provider.conversations.map((c) => c.id), contains('c99'));
+          provider.dispose();
+        });
+      });
+    }
   }
 
   test('a refresh waits for an older page in flight instead of throwing it away', () async {

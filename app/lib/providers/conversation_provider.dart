@@ -877,7 +877,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
     // A recent-only read cannot replace a first page in progress.
     if (since != null && _isLoadingConversationList) return;
-    final interruptedFirstPage = _isLoadingConversationList && _conversationPagingKey == null;
+    final interruptedFirstPage = _readingFirstPage;
     if (restoreMergeWatches) _restoreMergeWatches();
     loadMoreFailed = false;
     final generation = _sessionGeneration;
@@ -1178,6 +1178,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         _conversationServerMode = result.page.homeMode;
         _conversationPagingKey = pagingKey;
         _conversationPagedDeeper = false;
+        _conversationPagingRestarts++;
       }
 
       // The page replaces overlaps and covered rows; older cached pages remain
@@ -1999,6 +2000,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (wasLoadedFromServer && _conversationServerLoadedIds.remove(conversationId)) {
         if (_conversationServerOffset > 0) _conversationServerOffset--;
       }
+      if (_readingFirstPage) _scheduleFirstPageAgain();
       final invalidatedRevision = _conversationFetchRevision++;
       if (_conversationLoadingRevision == invalidatedRevision) {
         setLoadingConversations(false);
@@ -2669,6 +2671,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (!current() || _mergedAwayConversationIds.contains(target.id)) return;
       final cached = await _conversationCacheLoader();
       if (!current()) return;
+      if (_readingFirstPage) _scheduleFirstPageAgain();
       _conversationFetchRevision++;
       _searchRequestGeneration++;
       _mergedAwayConversationIds.addAll(removed);
