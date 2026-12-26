@@ -19,6 +19,7 @@ extension LocalMcpStore {
   /// flow when the server advertises one; otherwise stores a plain URL.
   static func addRemoteServer(name: String, url: String, apiKey: String?) async throws -> RemoteAddResult {
     let slug = LocalSkillsStore.slugify(name)
+    let file = fileURL
     guard !slug.isEmpty else {
       throw storeError("Server name must contain letters or numbers")
     }
@@ -34,12 +35,12 @@ extension LocalMcpStore {
     }
 
     guard let meta = await discoverOAuthMetadata(serverURL: serverURL) else {
-      try upsertServer(slug, entry: ["url": url])
+      try upsertServer(slug, entry: ["url": url], in: file)
       return .added
     }
 
     let auth = try await runOAuthFlow(meta: meta)
-    try upsertServer(slug, entry: ["url": url, "auth": auth])
+    try upsertServer(slug, entry: ["url": url, "auth": auth], in: file)
     return .oauthCompleted
   }
 
@@ -49,7 +50,8 @@ extension LocalMcpStore {
   /// installed from the marketplace, hand-written into mcp.json, or one whose refresh token has
   /// since been revoked — could report "Needs sign-in" with nothing anywhere to act on it.
   static func signIn(name: String) async throws {
-    guard let entry = readAllServers()[name] as? [String: Any] else {
+    let file = fileURL
+    guard let entry = readAllServers(in: file)[name] as? [String: Any] else {
       throw storeError("That server is no longer configured")
     }
     guard let url = entry["url"] as? String, let serverURL = URL(string: url) else {
@@ -59,7 +61,7 @@ extension LocalMcpStore {
       throw storeError("This server does not advertise OAuth. If it needs an API key, set one here instead.")
     }
     let auth = try await runOAuthFlow(meta: meta)
-    try upsertServer(name, entry: replacingOAuthCredentials(in: entry, with: auth))
+    try upsertServer(name, entry: replacingOAuthCredentials(in: entry, with: auth), in: file)
   }
 
   /// Called only after OAuth succeeds. Neither a top-level key nor a registry-declared
@@ -106,8 +108,8 @@ extension LocalMcpStore {
 
   /// Refresh OAuth tokens that are expired or expire within 5 minutes.
   /// Call at agent-runtime start and periodically while the app runs.
-  static func refreshExpiredTokens() async {
-    for (name, raw) in readAllServers() {
+  static func refreshExpiredTokens(in file: URL = fileURL) async {
+    for (name, raw) in readAllServers(in: file) {
       guard var entry = raw as? [String: Any],
         var auth = entry["auth"] as? [String: Any],
         let refreshToken = auth["refresh_token"] as? String,
@@ -130,7 +132,9 @@ extension LocalMcpStore {
           auth["expires_at"] = Date().timeIntervalSince1970 + expiresIn
         }
         entry["auth"] = auth
-        try upsertServer(name, entry: entry)
+        // Removed in the meantime, with its account or by hand: it stays removed.
+        guard readAllServers(in: file)[name] != nil else { continue }
+        try upsertServer(name, entry: entry, in: file)
       } catch {
         log("LocalMcpOAuth: token refresh failed for \(name): \(error)")
       }

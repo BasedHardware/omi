@@ -21,7 +21,10 @@ enum LocalMcpStore {
     var id: String { name }
   }
 
+  /// The signed-in account's file. Hold on to it for work that spans suspensions.
   static var fileURL: URL { LocalSkillsStore.rootURL.appendingPathComponent("mcp.json") }
+
+  static var displayPath: String { (fileURL.path as NSString).abbreviatingWithTildeInPath }
 
   static func listServers() -> [Entry] {
     let servers = readServers()
@@ -105,48 +108,50 @@ enum LocalMcpStore {
     try? writeServers(servers)
   }
 
-  static func upsertServer(_ name: String, entry: [String: Any]) throws {
-    var servers = readServers()
+  static func upsertServer(_ name: String, entry: [String: Any], in file: URL = fileURL) throws {
+    var servers = readServers(in: file)
     servers[name] = entry
-    try writeServers(servers)
+    try writeServers(servers, to: file)
   }
 
-  static func readAllServers() -> [String: Any] {
-    readServers()
+  static func readAllServers(in file: URL = fileURL) -> [String: Any] {
+    readServers(in: file)
   }
 
   // MARK: - Raw file access
 
-  private static func readServers() -> [String: Any] {
-    guard let data = try? Data(contentsOf: fileURL),
+  private static func readServers(in file: URL = fileURL) -> [String: Any] {
+    guard let data = try? Data(contentsOf: file),
       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else { return [:] }
     return json["mcpServers"] as? [String: Any] ?? [:]
   }
 
-  private static func writeServers(_ servers: [String: Any]) throws {
+  private static func writeServers(_ servers: [String: Any], to file: URL = fileURL) throws {
     var root: [String: Any] = [:]
-    if let data = try? Data(contentsOf: fileURL),
+    if let data = try? Data(contentsOf: file),
       let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     {
       root = existing
     }
     root["mcpServers"] = servers
     let fm = FileManager.default
+    let folder = file.deletingLastPathComponent()
     try fm.createDirectory(
-      at: LocalSkillsStore.rootURL, withIntermediateDirectories: true,
+      at: folder, withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
     // The directory also holds auth material (token-bearing mcp.json, skills),
     // so it must not be world-listable — a directory that predates this
     // hardening keeps its looser mode, so re-assert on every write.
-    try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: LocalSkillsStore.rootURL.path)
+    try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
     let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
     // The file carries OAuth access/refresh tokens and client secrets, so it
     // is user-only. The atomic rename replaces the file wholesale, so the
     // chmod must run on every write — it both sets the new file's mode and
     // tightens a file written by an older build.
-    try data.write(to: fileURL, options: .atomic)
-    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    try data.write(to: file, options: .atomic)
+    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    guard file == fileURL else { return }
     recordWriteFingerprint()
     notifyChanged()
   }

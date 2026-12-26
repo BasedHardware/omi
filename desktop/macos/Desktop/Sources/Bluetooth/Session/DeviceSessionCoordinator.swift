@@ -315,6 +315,15 @@ final class DeviceSessionCoordinator: DeviceConnectionDelegate {
     publishSnapshot()
   }
 
+  /// Make `device` the paired one. The session with the previous one ends, but
+  /// its pairing is kept.
+  func replacePairedDevice(_ device: BtDevice?) async {
+    snapshot.pairedDevice = device
+    stopReconnecting()
+    publishSnapshot()
+    await disconnect(reconnectAfter: nil)
+  }
+
   func startReconnecting() {
     scheduleReconnectIfNeeded(after: .zero)
   }

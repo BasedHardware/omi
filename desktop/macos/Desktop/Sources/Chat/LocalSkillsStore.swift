@@ -24,15 +24,28 @@ enum LocalSkillsStore {
   /// Test seam: real code always uses the default `~/.omi`.
   nonisolated(unsafe) static var rootURLOverride: URL?
 
-  /// `~/.omi` — also handed to pi as its agent dir, which looks for `<dir>/skills`.
-  static var rootURL: URL {
+  /// `~/.omi`, or the signed-in account's folder in it — also handed to pi as
+  /// its agent dir, which looks for `<dir>/skills`.
+  static var rootURL: URL { isolatedRootURL ?? AccountSettings.folder(in: homeRootURL) }
+
+  /// `~/.omi` itself, for what is set up for the whole Mac.
+  static var sharedRootURL: URL { isolatedRootURL ?? homeRootURL }
+
+  /// Tests never write to the folder that the apps on this Mac use.
+  private static var homeRootURL: URL {
+    let home =
+      NSClassFromString("XCTestCase") == nil
+      ? FileManager.default.homeDirectoryForCurrentUser : FileManager.default.temporaryDirectory
+    return home.appendingPathComponent(".omi", isDirectory: true)
+  }
+
+  private static var isolatedRootURL: URL? {
     rootURLOverride
       ?? LocalExtensionQAStorage.root(
         enabled: ProcessInfo.processInfo.environment["OMI_EXTENSION_QA_ISOLATION"] == "1",
         isNonProduction: AppBuild.isNonProduction,
         bundleIdentifier: AppBuild.bundleIdentifier,
         temporaryDirectory: FileManager.default.temporaryDirectory)
-      ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".omi", isDirectory: true)
   }
 
   static var skillsDirURL: URL { rootURL.appendingPathComponent("skills", isDirectory: true) }
@@ -118,7 +131,9 @@ enum LocalSkillsStore {
   /// partial write leaves instructions pointing at nothing. Files land in a fresh folder that
   /// replaces the old one only once every byte is on disk.
   @discardableResult
-  static func saveSkillBundle(title: String, markdown: String, files: [String: Data]) throws -> String {
+  static func saveSkillBundle(
+    title: String, markdown: String, files: [String: Data], in skillsDirURL: URL = skillsDirURL
+  ) throws -> String {
     let slug = slugify(title)
     guard !slug.isEmpty else {
       throw NSError(

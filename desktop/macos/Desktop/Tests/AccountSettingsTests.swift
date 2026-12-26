@@ -1,0 +1,293 @@
+import Foundation
+import XCTest
+
+@testable import Omi_Computer
+
+/// Preferences are kept per account: each one finds its own again.
+final class AccountSettingsTests: XCTestCase {
+  private var suite = ""
+  private var defaults = UserDefaults()
+  private var sharedFolder = URL(fileURLWithPath: "/")
+  private let apiKey = "dev_openai_api_key"
+  private let vaultPath = "memoryExportObsidianVaultPath"
+  private let appearance = "appearance"
+  private let prompt = "memoryAnalysisPrompt"
+  private let promptMarker = "assistantPrompt.unsyncedOversizedOwner.memory"
+
+  override func setUpWithError() throws {
+    suite = "AccountSettingsTests.\(UUID().uuidString)"
+    defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    sharedFolder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+    // Deleting an account also drops its token.
+    DesktopKeychainStore.backendOverride = .keychain
+    DesktopKeychainStore.keychainOperationsOverride = .init(
+      readString: { _, _ in .missing }, setString: { _, _, _ in true }, delete: { _, _ in })
+  }
+
+  override func tearDown() {
+    DesktopKeychainStore.resetTestHooks()
+    try? FileManager.default.removeItem(at: sharedFolder)
+    defaults.removePersistentDomain(forName: suite)
+  }
+
+  private func sourceCount(_ owner: String? = nil) -> String {
+    "appsImportConnectorSourceCount.\(owner.map { "user.\($0)." } ?? "")calendar"
+  }
+
+  private func erase(_ ownerID: String) {
+    AccountSettings.erase(ownerID, defaults: defaults, sharedFolder: sharedFolder)
+  }
+
+  /// Writes `mcp.json` and a skill to the folder of the account in place.
+  private func writeOwnFiles() throws -> (servers: URL, skill: URL) {
+    let folder = AccountSettings.folder(in: sharedFolder, defaults: defaults)
+    let skill = folder.appendingPathComponent("skills/one/SKILL.md")
+    try FileManager.default.createDirectory(
+      at: skill.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("skill".utf8).write(to: skill)
+    let servers = folder.appendingPathComponent("mcp.json")
+    try Data("{}".utf8).write(to: servers)
+    return (servers, skill)
+  }
+
+  private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+  @discardableResult
+  private func signIn(_ next: String?, after previous: String? = nil, accountsHere: [String] = []) -> Bool {
+    AccountSettings.handOver(
+      from: previous, to: next, sharedFolder: sharedFolder, defaults: defaults, domain: suite,
+      accountsHere: accountsHere)
+  }
+
+  func testEachAccountFindsItsOwnSettings() {
+    XCTAssertFalse(signIn("a"))
+    defaults.set("key-a", forKey: apiKey)
+    defaults.set("vault-a", forKey: vaultPath)
+    defaults.set("dark", forKey: appearance)
+
+    XCTAssertFalse(signIn(nil, after: "a"), "signing out leaves settings in place")
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key-a")
+
+    XCTAssertTrue(signIn("b"))
+    XCTAssertNil(defaults.string(forKey: apiKey))
+    XCTAssertNil(defaults.string(forKey: vaultPath))
+    XCTAssertEqual(defaults.string(forKey: appearance), "dark", "settings of the Mac stay")
+    defaults.set("key-b", forKey: apiKey)
+
+    XCTAssertTrue(signIn("a", after: "b"))
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key-a")
+    XCTAssertEqual(defaults.string(forKey: vaultPath), "vault-a")
+    XCTAssertFalse(signIn("a", after: "a"), "the same person again changes nothing")
+
+    XCTAssertTrue(signIn("b", after: "a"))
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key-b")
+  }
+
+  func testRetentionAndExcludedAppsStayForAnAccountWithoutSettings() {
+    signIn("a")
+    defaults.set(3, forKey: .rewindRetentionDays)
+    defaults.set(["Bank"], forKey: .rewindExcludedApps)
+
+    signIn("b", after: "a")
+    XCTAssertEqual(defaults.integer(forKey: .rewindRetentionDays), 3)
+    XCTAssertEqual(defaults.stringArray(forKey: .rewindExcludedApps), ["Bank"])
+
+    defaults.set(30, forKey: .rewindRetentionDays)
+    signIn("a", after: "b")
+    XCTAssertEqual(defaults.integer(forKey: .rewindRetentionDays), 3)
+    signIn("b", after: "a")
+    XCTAssertEqual(defaults.integer(forKey: .rewindRetentionDays), 30)
+  }
+
+  func testKeysThatNameTheirAccountStayInPlace() {
+    signIn("a", accountsHere: ["a"])
+    for owner in ["a", "b"] { defaults.set(3, forKey: sourceCount(owner)) }
+    defaults.set(4, forKey: sourceCount())
+
+    signIn("b", after: "a")
+    for owner in ["a", "b"] {
+      XCTAssertEqual(defaults.integer(forKey: sourceCount(owner)), 3)
+    }
+    XCTAssertNil(defaults.object(forKey: sourceCount()), "an earlier count has an account")
+  }
+
+  func testAPromptKeepsItsMarkers() {
+    signIn("a")
+    defaults.set("a long prompt", forKey: prompt)
+    defaults.set("a", forKey: promptMarker)
+    signIn("b", after: "a")
+    defaults.removeObject(forKey: promptMarker)
+    signIn("a", after: "b")
+    XCTAssertEqual(defaults.string(forKey: prompt), "a long prompt")
+    XCTAssertEqual(defaults.string(forKey: promptMarker), "a")
+  }
+
+  func testAnInterruptedExchangeStartsOver() {
+    signIn("a")
+    defaults.set("key-a", forKey: apiKey)
+    signIn("b", after: "a")
+    defaults.set("key-b", forKey: apiKey)
+    signIn("a", after: "b")
+    // Stopped after "a" was put aside and before "b" was complete.
+    defaults.set([apiKey: "key-a"], forKey: AccountSettings.savedKey(for: "a"))
+    defaults.set("", forKey: AccountSettings.holderKey)
+
+    XCTAssertTrue(signIn("b"))
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key-b")
+    XCTAssertTrue(signIn("a", after: "b"))
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key-a")
+  }
+
+  func testEarlierSettingsBelongToTheOnlyAccountOfThisMac() {
+    defaults.set("key", forKey: apiKey)
+    XCTAssertFalse(signIn("a", accountsHere: ["a"]))
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key")
+    XCTAssertEqual(defaults.string(forKey: AccountSettings.firstHolderKey), "a")
+  }
+
+  func testEarlierSettingsOfAnotherAccountAreKeptForIt() {
+    defaults.set("key", forKey: apiKey)
+    XCTAssertTrue(signIn("b", accountsHere: ["a"]))
+    XCTAssertNil(defaults.string(forKey: apiKey))
+    XCTAssertTrue(signIn("a", after: "b"))
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key")
+  }
+
+  func testEarlierSettingsOfUnknownOriginAreKeptButGivenToNobody() {
+    defaults.set("key", forKey: apiKey)
+    XCTAssertTrue(signIn("b", accountsHere: ["a", "b"]))
+    XCTAssertNil(defaults.string(forKey: apiKey))
+    XCTAssertEqual(
+      defaults.dictionary(forKey: AccountSettings.savedKey(for: "unknown"))?[apiKey] as? String, "key")
+    XCTAssertEqual(defaults.string(forKey: AccountSettings.firstHolderKey), "")
+  }
+
+  func testADeletedAccountLeavesNoSettings() {
+    signIn("a")
+    defaults.set("key-a", forKey: apiKey)
+    erase("a")
+    XCTAssertNil(defaults.string(forKey: apiKey))
+
+    signIn("b", after: "a")
+    defaults.set("key-b", forKey: apiKey)
+    signIn("c", after: "b")
+    erase("b")
+    signIn("b", after: "c")
+    XCTAssertNil(defaults.string(forKey: apiKey))
+  }
+
+  func testRetentionStaysWhenAnAccountIsDeleted() {
+    signIn("a")
+    defaults.set(0, forKey: .rewindRetentionDays)
+    defaults.set(["Bank"], forKey: .rewindExcludedApps)
+    erase("a")
+    signIn("b", after: nil)
+    XCTAssertEqual(defaults.object(forKey: .rewindRetentionDays) as? Int, 0)
+    XCTAssertEqual(defaults.stringArray(forKey: .rewindExcludedApps), ["Bank"])
+  }
+
+  func testADeletedAccountLeavesNoServers() throws {
+    signIn("a")
+    let first = try writeOwnFiles()
+    signIn("b", after: "a")
+    let second = try writeOwnFiles()
+    XCTAssertNotEqual(first.servers, second.servers)
+
+    erase("b")
+    XCTAssertFalse(exists(second.servers))
+    XCTAssertFalse(exists(second.skill))
+    XCTAssertTrue(exists(first.servers), "another account's servers stay")
+
+    signIn("a")
+    erase("a")
+    XCTAssertFalse(exists(first.servers))
+    XCTAssertTrue(exists(first.skill), "the shared folder also holds files that people put there themselves")
+  }
+
+  func testASharedFolderStaysWithItsFirstAccount() {
+    XCTAssertEqual(AccountSettings.folder(in: sharedFolder, defaults: defaults), sharedFolder)
+    signIn("a")
+    XCTAssertEqual(AccountSettings.folder(in: sharedFolder, defaults: defaults), sharedFolder)
+    signIn("b", after: "a")
+    XCTAssertEqual(
+      AccountSettings.folder(in: sharedFolder, defaults: defaults).path, sharedFolder.path + "/accounts/b")
+    signIn("a", after: "b")
+    XCTAssertEqual(AccountSettings.folder(in: sharedFolder, defaults: defaults), sharedFolder)
+  }
+
+  func testAnotherOmiAppLeavesTheSharedFolderToItsAccount() throws {
+    signIn("a")
+    let first = try writeOwnFiles()
+
+    let otherSuite = suite + ".other"
+    let otherApp = try XCTUnwrap(UserDefaults(suiteName: otherSuite))
+    defer { otherApp.removePersistentDomain(forName: otherSuite) }
+    AccountSettings.handOver(
+      from: nil, to: "b", sharedFolder: sharedFolder, defaults: otherApp, domain: otherSuite, accountsHere: [])
+    XCTAssertEqual(
+      AccountSettings.folder(in: sharedFolder, defaults: otherApp).path, sharedFolder.path + "/accounts/b")
+    AccountSettings.erase("b", defaults: otherApp, sharedFolder: sharedFolder)
+    XCTAssertTrue(exists(first.servers))
+    XCTAssertEqual(AccountSettings.folder(in: sharedFolder, defaults: defaults), sharedFolder)
+  }
+
+  func testADeletedAccountLeavesNoKeysThatNameIt() {
+    signIn("a")
+    for owner in ["a", "b"] { defaults.set(3, forKey: sourceCount(owner)) }
+    erase("a")
+    XCTAssertNil(defaults.object(forKey: sourceCount("a")))
+    XCTAssertEqual(defaults.integer(forKey: sourceCount("b")), 3)
+    XCTAssertEqual(defaults.string(forKey: AccountSettings.holderKey), "")
+  }
+
+  func testAccountsWithLocalDataLeavesOutTheAnonymousFolder() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    XCTAssertEqual(AccountSettings.accountsWithLocalData(root: root), [])
+    for name in ["anonymous", ".hidden", "a"] {
+      try FileManager.default.createDirectory(
+        at: root.appendingPathComponent("users/\(name)", isDirectory: true), withIntermediateDirectories: true)
+    }
+    XCTAssertEqual(AccountSettings.accountsWithLocalData(root: root), ["a"])
+  }
+
+  @MainActor
+  func testThePairedDeviceFollowsTheAccount() async {
+    let center = NotificationCenter()
+    signIn("a")
+    defaults.set("pendant-a", forKey: .pairedDeviceId)
+    let provider = DeviceProvider(
+      bluetoothManager: ReliabilityBluetoothManager(), userDefaults: defaults, notificationCenter: center,
+      connectionFactory: { device, generation in
+        SessionConnectionDouble(device: device, sessionGeneration: generation)
+      },
+      storageDataChecker: { nil }, autoReconnectEnabled: false)
+    let connect = Task { if let device = provider.pairedDevice { await provider.connect(to: device) } }
+    await waitForBluetoothReliabilityCondition { provider.isConnected }
+
+    signIn("b", after: "a")
+    center.post(name: .accountSettingsDidChange, object: nil)
+    await waitForBluetoothReliabilityCondition { provider.pairedDevice == nil && !provider.isConnected }
+    await connect.value
+    XCTAssertNil(defaults.string(forKey: .pairedDeviceId))
+    XCTAssertFalse(provider.hasScheduledDisconnectNotification)
+
+    signIn("a", after: "b")
+    center.post(name: .accountSettingsDidChange, object: nil)
+    await waitForBluetoothReliabilityCondition { provider.pairedDevice?.id == "pendant-a" }
+  }
+
+  @MainActor
+  func testChatReadsTheWorkspaceThatIsStoredNow() {
+    // omi-test-quality: shared-defaults -- integration: ChatProvider keeps the workspace in standard defaults
+    let standard = UserDefaults.standard
+    let original = standard.string(forKey: .aiChatWorkingDirectory)
+    defer { standard.set(original, forKey: .aiChatWorkingDirectory) }
+    let provider = ChatProvider()
+    provider.workingDirectory = "/tmp/a"
+    standard.set("/tmp/b", forKey: .aiChatWorkingDirectory)
+    NotificationCenter.default.post(name: .runtimeOwnerDidChange, object: nil)
+    XCTAssertNil(provider.workingDirectory, "the one that was in use ends with its session")
+    XCTAssertEqual(provider.aiChatWorkingDirectory, "/tmp/b")
+  }
+}

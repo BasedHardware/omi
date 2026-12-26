@@ -602,6 +602,7 @@ class MemoriesViewModel: ObservableObject {
       // A successful fetch (even if empty) is an authoritative keep-set for
       // pruning. Without this, stale SQLite rows remain visible after a
       // conversation cascade delete retracts all backend memories.
+      guard isCurrentScope(token) else { return }
       let pruned = try await MemoryStorage.shared.syncServerMemoriesAndPruneAbsent(
         allFetched,
         within: .defaultAccess

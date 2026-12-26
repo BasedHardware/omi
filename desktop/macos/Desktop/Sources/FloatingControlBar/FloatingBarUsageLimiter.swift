@@ -59,7 +59,10 @@ final class FloatingBarUsageLimiter: ObservableObject {
 
   /// Sync quota from the server, resetting the optimistic delta.
   func syncQuota() async {
-    if let quota = await APIClient.shared.fetchChatUsageQuota() {
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    if let quota = await APIClient.shared.fetchChatUsageQuota(),
+      session == RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    {
       applyQuota(quota)
     }
   }

@@ -12,22 +12,22 @@ class TaskAgentSettings: ObservableObject, @unchecked Sendable {
 
   /// Whether "Work on this with Omi" (the task chat thread) is available.
   @Published var isChatEnabled: Bool {
-    didSet { UserDefaults.standard.set(isChatEnabled, forKey: "taskChatAgentEnabled") }
+    didSet { save(isChatEnabled, forKey: .taskChatAgentEnabled) }
   }
 
   /// Working directory handed to the task chat thread.
   @Published var workingDirectory: String {
-    didSet { UserDefaults.standard.set(workingDirectory, forKey: "taskAgentWorkingDirectory") }
+    didSet { save(workingDirectory, forKey: .taskAgentWorkingDirectory) }
   }
 
   /// Optional user prefix prepended to the canonical task prompt.
   @Published var customPromptPrefix: String {
-    didSet { UserDefaults.standard.set(customPromptPrefix, forKey: "taskAgentPromptPrefix") }
+    didSet { save(customPromptPrefix, forKey: .taskAgentPromptPrefix) }
   }
 
   /// Instructions appended to the canonical task prompt.
   @Published var defaultPrompt: String {
-    didSet { UserDefaults.standard.set(defaultPrompt, forKey: "taskAgentDefaultPrompt") }
+    didSet { save(defaultPrompt, forKey: .taskAgentDefaultPrompt) }
   }
 
   static let defaultPromptTemplate = """
@@ -40,11 +40,41 @@ class TaskAgentSettings: ObservableObject, @unchecked Sendable {
     After creating the plan, wait for user approval before implementing.
     """
 
+  private struct Saved {
+    var isChatEnabled = UserDefaults.standard.bool(forKey: .taskChatAgentEnabled)
+    var workingDirectory = UserDefaults.standard.string(forKey: .taskAgentWorkingDirectory) ?? ""
+    var customPromptPrefix = UserDefaults.standard.string(forKey: .taskAgentPromptPrefix) ?? ""
+    var defaultPrompt =
+      UserDefaults.standard.string(forKey: .taskAgentDefaultPrompt) ?? TaskAgentSettings.defaultPromptTemplate
+  }
+
   private init() {
-    self.isChatEnabled = UserDefaults.standard.bool(forKey: "taskChatAgentEnabled")
-    self.workingDirectory = UserDefaults.standard.string(forKey: "taskAgentWorkingDirectory") ?? ""
-    self.customPromptPrefix = UserDefaults.standard.string(forKey: "taskAgentPromptPrefix") ?? ""
-    self.defaultPrompt = UserDefaults.standard.string(forKey: "taskAgentDefaultPrompt") ?? Self.defaultPromptTemplate
+    let saved = Saved()
+    self.isChatEnabled = saved.isChatEnabled
+    self.workingDirectory = saved.workingDirectory
+    self.customPromptPrefix = saved.customPromptPrefix
+    self.defaultPrompt = saved.defaultPrompt
+    // These settings belong to the signed-in account.
+    NotificationCenter.default.addObserver(
+      forName: .accountSettingsDidChange, object: nil, queue: nil
+    ) { [weak self] _ in self?.reload() }
+  }
+
+  /// Values that were just read are not stored again.
+  private var isReloading = false
+
+  private func save(_ value: Any, forKey key: DefaultsKey) {
+    if !isReloading { UserDefaults.standard.set(value, forKey: key) }
+  }
+
+  private func reload() {
+    isReloading = true
+    defer { isReloading = false }
+    let saved = Saved()
+    if saved.isChatEnabled != isChatEnabled { isChatEnabled = saved.isChatEnabled }
+    if saved.workingDirectory != workingDirectory { workingDirectory = saved.workingDirectory }
+    if saved.customPromptPrefix != customPromptPrefix { customPromptPrefix = saved.customPromptPrefix }
+    if saved.defaultPrompt != defaultPrompt { defaultPrompt = saved.defaultPrompt }
   }
 
   /// Build the bounded canonical prompt for the workstream-backed thread.

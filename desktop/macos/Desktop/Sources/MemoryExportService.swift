@@ -152,10 +152,12 @@ actor MemoryExportService {
   func refreshCloudGrantConnectionStatus(for destination: MemoryExportDestination) async -> MemoryExportStatus {
     let clientIDs = destination.cloudOAuthGrantClientIDs
     guard !clientIDs.isEmpty else { return status(for: destination) }
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     var observation = "authoritative_grant_check"
     do {
       let response: OAuthGrantsResponse = try await apiClient.get(
         "v1/mcp/oauth/grants", customBaseURL: MemoryExportDestination.mcpOAuthBaseURL, includeBYOK: false)
+      try Self.requireSession(session)
       let isAuthorized = response.grants.contains { clientIDs.contains($0.clientID) && $0.isActive }
 
       if isAuthorized {
@@ -535,6 +537,7 @@ actor MemoryExportService {
       throw MemoryExportError.invalidNotionConfiguration
     }
 
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     let memories = try await fetchMemories(limit: 250)
     guard !memories.isEmpty else { throw MemoryExportError.noMemories }
 
@@ -550,6 +553,7 @@ actor MemoryExportService {
       memories: memories
     )
 
+    try Self.requireSession(session)
     defaults.set(sanitizedToken, forKey: MemoryExportDestination.notion.notionTokenKey)
     defaults.set(sanitizedParentPageID, forKey: MemoryExportDestination.notion.notionParentPageKey)
 
@@ -574,6 +578,7 @@ actor MemoryExportService {
     let path = vaultURL.path.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !path.isEmpty else { throw MemoryExportError.invalidObsidianVault }
 
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     let memories = try await fetchMemories(limit: 400)
     guard !memories.isEmpty else { throw MemoryExportError.noMemories }
 
@@ -588,6 +593,7 @@ actor MemoryExportService {
     let markdown = buildMarkdownPack(memories: memories, destination: .obsidian)
     try markdown.write(to: exportFileURL, atomically: true, encoding: .utf8)
 
+    try Self.requireSession(session)
     defaults.set(path, forKey: MemoryExportDestination.obsidian.obsidianVaultPathKey)
 
     let detail = "Updated Obsidian vault"
@@ -613,6 +619,7 @@ actor MemoryExportService {
   {
     precondition(!destination.isAutomated, "prepareManualExport only supports manual destinations")
 
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     let memories = try await fetchMemories(limit: 400)
     guard !memories.isEmpty else { throw MemoryExportError.noMemories }
 
@@ -624,6 +631,7 @@ actor MemoryExportService {
     let markdown = buildMarkdownPack(memories: memories, destination: destination)
     try markdown.write(to: fileURL, atomically: true, encoding: .utf8)
 
+    try Self.requireSession(session)
     let detail = "Memory pack ready"
     persistStatus(
       destination: destination,
@@ -765,6 +773,11 @@ actor MemoryExportService {
       attributes: nil
     )
     return directory
+  }
+
+  /// What an export stores belongs to the account it was started for.
+  static func requireSession(_ session: RuntimeOwnerAuthorizationSnapshot?) throws {
+    guard session == RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { throw CancellationError() }
   }
 
   func persistStatus(

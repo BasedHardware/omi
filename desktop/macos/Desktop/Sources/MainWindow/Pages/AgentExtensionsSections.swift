@@ -538,7 +538,7 @@ struct AddMcpServerSheet: View {
       } else {
         labeledField(
           "Command", field: .command,
-          hint: "Runs on your Mac and is saved to ~/.omi/mcp.json."
+          hint: "Runs on your Mac and is saved to \(LocalMcpStore.displayPath)."
         ) {
           TextField("npx @playwright/mcp@latest", text: $commandLine)
         }
@@ -647,7 +647,7 @@ struct AddMcpServerSheet: View {
             .foregroundColor(Ink.primary)
             .frame(width: 20, height: 20)
         },
-        title: "Server saved to ~/.omi/mcp.json",
+        title: "Server saved to \(LocalMcpStore.displayPath)",
         detail: "Its tools reach chat automatically — right away, or from your next message if Omi is still replying."
       )
 
@@ -1080,7 +1080,7 @@ struct LocalMcpDetailSheet: View {
         }
 
         Text(
-          "Configured in ~/.omi/mcp.json. Changes reach chat automatically — right away, or from your next message if Omi is still replying."
+          "Configured in \(LocalMcpStore.displayPath). Changes reach chat automatically — right away, or from your next message if Omi is still replying."
         )
         .scaledFont(size: OmiType.caption)
         .foregroundColor(Ink.secondary)

@@ -37,6 +37,17 @@ final class LocalMcpStoreTests: XCTestCase {
     XCTAssertTrue(LocalMcpStore.listServers().isEmpty)
   }
 
+  func testASavedServerStaysInTheFileItWasReadFrom() throws {
+    try LocalMcpStore.upsertServer("example", entry: ["url": "https://example.com", "token": "old"])
+    let file = LocalMcpStore.fileURL
+    LocalSkillsStore.rootURLOverride = tempRoot.appendingPathComponent("accounts/other", isDirectory: true)
+
+    try LocalMcpStore.upsertServer("example", entry: ["url": "https://example.com", "token": "new"], in: file)
+
+    XCTAssertTrue(LocalMcpStore.readAllServers().isEmpty)
+    XCTAssertEqual((LocalMcpStore.readAllServers(in: file)["example"] as? [String: Any])?["token"] as? String, "new")
+  }
+
   func testHandEditedEntriesSurviveWritesAndListWithUrls() throws {
     try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
     let handWritten = """

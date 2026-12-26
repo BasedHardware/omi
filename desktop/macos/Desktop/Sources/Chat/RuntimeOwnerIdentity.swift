@@ -317,14 +317,9 @@ enum RuntimeOwnerIdentity {
         _ previousOwner: String, _ cleanupCapability: RuntimeOwnerTransitionCleanupCapability
       ) async -> Void
     )? = nil,
-    retargetLocalStorage:
-      @escaping @Sendable (
-        _ previousOwner: String?, _ nextOwner: String?
-      ) async -> Void = { previousOwner, nextOwner in
-        await RuntimeOwnerIdentity.retargetOwnerBoundLocalStorage(
-          previousOwner: previousOwner,
-          nextOwner: nextOwner)
-      },
+    retargetLocalStorage: (
+      @Sendable (_ previousOwner: String?, _ nextOwner: String?) async -> Void
+    )? = nil,
     prepareLocalStorageTransition:
       @escaping @Sendable (
         _ previousOwner: String?, _ plannedNextOwner: String?
@@ -400,11 +395,20 @@ enum RuntimeOwnerIdentity {
       prepareLocalStorageTransition: prepareLocalStorageTransition,
       finalizeLocalStorageTransition: {
         await RewindIndexer.shared.resumeAfterOwnerTransition()
+        LocalAgentAPIServer.shared.accountDidChange()
+        NotificationCenter.default.post(name: .omiUserSkillsDidChange, object: nil)
       },
       transition: {
         try await transition(defaultsReference.value)
       },
-      retargetLocalStorage: retargetLocalStorage,
+      retargetLocalStorage: { previousOwner, nextOwner in
+        if let retargetLocalStorage {
+          await retargetLocalStorage(previousOwner, nextOwner)
+        } else {
+          await retargetOwnerBoundLocalStorage(
+            previousOwner: previousOwner, nextOwner: nextOwner, defaults: defaultsReference.value)
+        }
+      },
       ownerDidChange: ownerDidChange)
   }
 
@@ -439,8 +443,14 @@ enum RuntimeOwnerIdentity {
 
   private static func retargetOwnerBoundLocalStorage(
     previousOwner: String?,
-    nextOwner: String?
+    nextOwner: String?,
+    defaults: UserDefaults
   ) async {
+    if AccountSettings.handOver(
+      from: previousOwner, to: nextOwner, sharedFolder: LocalSkillsStore.sharedRootURL, defaults: defaults)
+    {
+      await AccountSettings.clearSharedState()
+    }
     guard previousOwner != nextOwner else {
       await RewindDatabase.shared.retargetEffectiveOwner(to: nextOwner)
       return

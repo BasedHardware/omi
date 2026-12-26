@@ -29,6 +29,9 @@ final class AnalyticsIdentityTests: XCTestCase {
     }
     originalPhase = AuthState.shared.sessionPhase
     clearAuthDefaults()
+    // Deleting an account also removes its files here.
+    LocalSkillsStore.rootURLOverride = FileManager.default.temporaryDirectory
+      .appendingPathComponent("analytics-identity-\(UUID().uuidString)", isDirectory: true)
     auth = AuthService()
     auth.firebaseAuthAvailability = FirebaseAuthAvailability(configuredAuth: { nil })
     auth.tokenStorageHooks = AuthService.TokenStorageHooks(
@@ -50,6 +53,8 @@ final class AnalyticsIdentityTests: XCTestCase {
     _ = try? await auth.commitSignedOutSession(attempt: cleanupAttempt, phase: .signedOut)
     await RewindDatabase.shared.close()
     clearAuthDefaults()
+    LocalSkillsStore.rootURLOverride = nil
+    RuntimeOwnerAuthorityTestFixture.clearAccountSettings()
     for owner in owners {
       try? FileManager.default.removeItem(
         at: DesktopLocalProfile.applicationSupportURL().appendingPathComponent("users/\(owner)", isDirectory: true))

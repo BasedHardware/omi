@@ -155,6 +155,8 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
   private var client = APIClient()
 
   override func setUp() async throws {
+    // Rows of this test belong to this launch, also when it runs alone.
+    _ = CaptureLaunchContext.launchedAt
     ownerA = "recording-owner-a-\(UUID().uuidString)"
     ownerB = "recording-owner-b-\(UUID().uuidString)"
     UploadStub.reset()
@@ -181,10 +183,38 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     unsetenv("OMI_PYTHON_API_URL")
     await RewindDatabase.shared.close()
     await fixture.restore()
+    RuntimeOwnerAuthorityTestFixture.clearAccountSettings()
     RewindDatabase.currentUserId = nil
     for owner in [ownerA, ownerB] {
       try? FileManager.default.removeItem(at: RewindStorageTestIsolation.userDirectory(for: owner))
     }
+  }
+
+  // MARK: - Settings change with the account
+
+  func testLoadedSettingsFollowTheAccount() async throws {
+    // omi-test-quality: shared-defaults -- integration: these settings are kept in standard defaults
+    let defaults = UserDefaults.standard
+    let key = "taskAgentWorkingDirectory"
+    let settings = TaskAgentSettings.shared
+    let original = settings.workingDirectory
+    addTeardownBlock { @MainActor in settings.workingDirectory = original }
+    settings.workingDirectory = "/tmp/a"
+
+    try await changeOwner(to: ownerB)
+    XCTAssertEqual(settings.workingDirectory, "")
+    XCTAssertNil(defaults.object(forKey: key), "a default that was only read is not stored")
+    settings.workingDirectory = "/tmp/b"
+
+    // The app stopped after the account was changed and before its settings were in place.
+    defaults.set([key: "/tmp/b"], forKey: AccountSettings.savedKey(for: ownerB))
+    defaults.set("", forKey: AccountSettings.holderKey)
+    settings.workingDirectory = "/tmp/a"
+    try await changeOwner(to: ownerB)
+    XCTAssertEqual(settings.workingDirectory, "/tmp/b", "restoring the same account completes the exchange")
+
+    try await changeOwner(to: ownerA)
+    XCTAssertEqual(settings.workingDirectory, "/tmp/a")
   }
 
   // MARK: - The recording ends with its account
@@ -316,17 +346,17 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     // The recording ends, and the account changes before its row is marked finished.
     state.clearTranscriptionState(finalizationReason: .sessionEnded, runFinalizer: false, finishSession: false)
     state.isTranscribing = false
-    let tenMinutesLater = Date().addingTimeInterval(11 * 60)
+    let elevenMinutesLater = Date().addingTimeInterval(11 * 60)
 
     try await changeOwner(to: ownerB)
-    try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(now: tenMinutesLater)
+    try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(now: elevenMinutesLater)
     try await TranscriptionRetryService.shared.recoverOpenAccount()
     XCTAssertEqual(UploadStub.uploadCount, 0)
 
     try await changeOwner(to: ownerA)
     let left = try await TranscriptionStorage.shared.getSession(id: row)
     XCTAssertEqual(left?.status, .recording)
-    try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(now: tenMinutesLater)
+    try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(now: elevenMinutesLater)
     try await TranscriptionRetryService.shared.recoverOpenAccount()
 
     let stored = try await TranscriptionStorage.shared.getSession(id: row)
@@ -739,7 +769,7 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     }
   }
 
-  /// Recovery accepts only words that ended before it runs.
+  /// Recovery dates a recording's end from words that have already ended.
   private func startAMinuteAgo(row: Int64) async throws {
     let pool = await RewindDatabase.shared.getDatabaseQueue()
     let database = try XCTUnwrap(pool)

@@ -447,6 +447,13 @@ final class APIKeyService: ObservableObject {
 
   func reconcileBYOKActivation() async {
     let ownerUid = UserDefaults.standard.string(forKey: .authUserId)
+    // The outcome belongs to the account whose keys are being checked.
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    func isCurrent(_ generation: UInt64) -> Bool {
+      Self.isCurrentReconciliation(generation)
+        && UserDefaults.standard.string(forKey: .authUserId) == ownerUid
+        && session.map { RuntimeOwnerIdentity.isAuthorizationCurrent($0) } ?? true
+    }
     Self.bindBYOKOwner(ownerUid)
     presentPendingBYOKOwnerResetNotice(for: ownerUid)
     guard let selectedProvider = Self.selectedBYOKLLMProvider, Self.byokKey(selectedProvider) != nil else { return }
@@ -456,7 +463,7 @@ final class APIKeyService: ObservableObject {
       result[entry.key] = entry.value.key
     }
     let statuses = await BYOKValidator.validateAll(snapshot)
-    guard Self.isCurrentReconciliation(generation) else { return }
+    guard isCurrent(generation) else { return }
     guard statuses[selectedProvider] == .ok else {
       // A transient non-answer (transport failure, provider 5xx/429, offline)
       // says nothing about the key. Keep the existing enrollment so the user
@@ -465,8 +472,8 @@ final class APIKeyService: ObservableObject {
       if BYOKValidator.isTransient(statuses[selectedProvider] ?? .failed("missing")) {
         return
       }
-      try? await APIClient.shared.deactivateBYOK()
-      guard Self.isCurrentReconciliation(generation) else { return }
+      try? await APIClient.shared.deactivateBYOK(authorizationSnapshot: session)
+      guard isCurrent(generation) else { return }
       Self.persistEnrolledFingerprints([:])
       return
     }
@@ -479,8 +486,9 @@ final class APIKeyService: ObservableObject {
       }
     }
     do {
-      try await APIClient.shared.activateBYOK(fingerprints: fingerprints)
-      guard Self.isCurrentReconciliation(generation) else { return }
+      try await APIClient.shared.activateBYOK(
+        fingerprints: fingerprints, authorizationSnapshot: session)
+      guard isCurrent(generation) else { return }
       Self.persistEnrolledFingerprints(fingerprints)
     } catch {
       // Leave local capability inactive when the backend never enrolled.
