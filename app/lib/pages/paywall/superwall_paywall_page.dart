@@ -471,7 +471,8 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
                   ),
                 ),
               ),
-            if (_presented && _held && !_busy && widget.onSignOut != null)
+            // A paywall that opened soft keeps its own close control in this corner, even if the hold comes back.
+            if (_presented && _openedHard && _held && !_busy && widget.onSignOut != null)
               Positioned(
                 top: MediaQuery.paddingOf(context).top + 8,
                 right: 12,

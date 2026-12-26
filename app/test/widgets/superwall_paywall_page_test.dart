@@ -379,6 +379,14 @@ void main() {
         expect(releasedClose, findsOneWidget);
       });
 
+      testWidgets('never covers the close control of a paywall that opened soft and is held again', (tester) async {
+        final hold = ValueNotifier<bool>(false);
+        await _pump(tester, _Checkout(), hold: hold, onSignOut: () async {});
+        hold.value = true;
+        await tester.pump();
+        expect(account, findsNothing);
+      });
+
       testWidgets('its open sheet still signs out after the hold ends', (tester) async {
         final hold = ValueNotifier<bool>(true);
         var signOuts = 0;
