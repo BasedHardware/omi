@@ -111,9 +111,10 @@ func (v verdict) err() error {
 // claimRequest is one attempt to claim. An empty key asks the scheduler for the next job
 // among the supported kinds; a key resumes that gated job with the caller's secret.
 type claimRequest struct {
-	key    string
-	secret string
-	can    supported
+	key     string
+	secret  string
+	can     supported
+	ceiling float64
 }
 
 func (c claimRequest) direct() bool { return c.key != "" }
@@ -186,6 +187,9 @@ func (s *Store) claimTx(ctx context.Context, tx pgx.Tx, req claimRequest) (*Run,
 }
 
 func (s *Store) selectCandidate(ctx context.Context, tx pgx.Tx, req claimRequest) (Job, error) {
+	if req.ceiling > 0 {
+		return scan(tx.QueryRow(ctx, externalCandidate, req.can.kinds, req.can.formats, req.ceiling))
+	}
 	if !req.direct() {
 		return scan(tx.QueryRow(ctx, candidate, req.can.kinds, req.can.formats))
 	}

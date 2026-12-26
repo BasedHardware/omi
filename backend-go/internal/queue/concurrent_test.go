@@ -180,10 +180,9 @@ func (l *lostCommitReply) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d
 
 func (*lostCommitReply) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-func TestClaimLostCommitReplyRefundsAttempt(t *testing.T) {
-	t.Parallel()
-	ctx, s := testStore(t)
-	enqueue(t, ctx, s, gated(demo("job", "tenant")))
+func loseCommitReply(t *testing.T, s *Store, claim func(context.Context, *Store) error) {
+	t.Helper()
+	ctx := t.Context()
 	claimCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	trace := &lostCommitReply{cancel: cancel}
@@ -195,10 +194,33 @@ func TestClaimLostCommitReplyRefundsAttempt(t *testing.T) {
 	}
 	defer pool.Close()
 	local := &Store{pool: pool, kinds: s.kinds, cfg: s.cfg, clock: s.clock}
-	_, err = local.claim(claimCtx, claimRequest{key: "job", secret: "live-secret", can: everything(s)})
+	err = claim(claimCtx, local)
 	if !errors.Is(err, context.Canceled) || trace.err != nil {
 		t.Fatalf("claim error = %v, server commit = %v", err, trace.err)
 	}
+}
+
+func TestFilteredClaimLostCommitReplyRefundsAttempt(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	n := demo("job", "tenant")
+	n.AudioDuration = time.Second
+	enqueue(t, ctx, s, n)
+	loseCommitReply(t, s, func(ctx context.Context, local *Store) error {
+		_, err := local.LeaseExternalWithOptions(ctx, []string{kindDemo}, 1, ExternalLeaseOptions{MaxAudioSeconds: 1})
+		return err
+	})
+	assertExternalFilterJob(t, ctx, s, n.Key, StateReady, 0)
+}
+
+func TestClaimLostCommitReplyRefundsAttempt(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	enqueue(t, ctx, s, gated(demo("job", "tenant")))
+	loseCommitReply(t, s, func(ctx context.Context, local *Store) error {
+		_, err := local.claim(ctx, claimRequest{key: "job", secret: "live-secret", can: everything(s)})
+		return err
+	})
 	j, err := s.Get(ctx, "job")
 	if err != nil || j.State != StateBlocked || j.Attempts != 0 {
 		t.Fatalf("unlaunched claim was not refunded: %+v %v", j, err)
