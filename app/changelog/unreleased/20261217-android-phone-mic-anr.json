@@ -1,0 +1,4 @@
+{
+  "change": "Recording with the phone microphone no longer makes the app freeze or show \"not responding\".",
+  "platforms": ["android"]
+}

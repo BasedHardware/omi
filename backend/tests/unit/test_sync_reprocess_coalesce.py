@@ -449,6 +449,37 @@ def test_sweep_repairs_each_missing_binding_field(state, sweep_query, field):
     assert rows[reprocess.key('u', 'c')]['dispatch'] == reprocess.dispatch_binding()
 
 
+def test_sweep_rebinds_path_queue_once(state, sweep_query, monkeypatch):
+    rows, tasks = state
+    monkeypatch.setenv('SYNC_TASKS_QUEUE', 'enrichment')
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    old_token = rows[key]['task_token']
+    tasks.clear()
+    rows[key]['dispatch']['queue'] = 'projects/p/locations/l/queues/enrichment'
+    assert not reprocess.valid_dispatch_binding(rows[key]['dispatch'])
+    assert reprocess.sweep(now=600) == {'repaired': 1, 'error': 0}
+    assert rows[key]['dispatch']['queue'] == 'enrichment'
+    assert rows[key]['task_token'] != old_token
+    assert reprocess.sweep(now=601) == {'repaired': 0, 'error': 0}
+    assert tasks == [rows[key]]
+
+
+def test_effects_only_finalization_rejects_path_queue():
+    row = {
+        'effects_only': True,
+        'dispatch': {
+            'queue': 'projects/p/locations/l/queues/enrichment',
+            'handler': 'https://worker.invalid/v1/conversation-finalization-jobs/run',
+            'audience': 'https://worker.invalid',
+            'invoker_sa': 'worker@example.invalid',
+        },
+    }
+    assert not reprocess.valid_effects_binding(row)
+    row['dispatch']['queue'] = 'enrichment'
+    assert reprocess.valid_effects_binding(row)
+
+
 def test_unbound_host_leaves_claimable_obligation_without_error_storm(state, sweep_query, monkeypatch, caplog):
     rows, tasks = state
     monkeypatch.delenv('SYNC_TASKS_QUEUE')

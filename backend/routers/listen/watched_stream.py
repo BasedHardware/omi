@@ -353,13 +353,37 @@ class WatchedStream:
         while self.pending_bytes > limit and len(self.pending) > 1:
             self.pending_bytes -= len(self.pending.popleft()[0])
 
-    def _send(self, pcm: bytes, captured_at: float) -> bool:
+    async def _send(self, pcm: bytes, captured_at: float) -> bool:
+        """Send one chunk. An idle-closed stream only holds it: wait for the reopen before calling it sent."""
+        socket = self.socket
         if self.stream_wall is None:
             self.stream_wall = captured_at
-        return self.socket.send(pcm) is not False
+        if socket.send(pcm) is False:
+            return False
+        if getattr(socket, 'idle_close_enabled', False) is True:
+            try:
+                completed = await socket.complete_send()
+            except Exception:
+                completed = False
+            if not completed or live_stt_socket_is_dead(socket):
+                return False
+            socket.commit_send()
+        return True
+
+    def _lose_keeping(self, unsent_at: float, rest: list[tuple[bytes, float]]) -> None:
+        """Lose the stream but keep audio it never delivered for the next one; close() clears the deque."""
+        take = getattr(self.socket, 'take_unsent_audio', None)
+        unsent = take() if callable(take) else b''
+        unsent_bytes = bytes(unsent) if isinstance(unsent, (bytes, bytearray)) and unsent else b''
+        keep = ([(unsent_bytes, unsent_at)] if unsent_bytes else []) + list(self.pending) + rest
+        self._lost()
+        if not self.failed:
+            for pcm, at in keep:
+                self._hold(pcm, at, PRE_ROLL_SECONDS + DIAL_BUFFER_SECONDS)
 
     async def flush(self, buffer: bytearray) -> None:
-        """Called for every decoded buffer of a batch-only session. Never awaits a provider dial."""
+        """Called for every decoded buffer of a batch-only session. Never awaits a first dial; an
+        idle-closed stream's reopen is awaited like the main live send path, so no frame is dropped."""
         receiver = self.receiver
         try:
             captured_at = time.time() - len(buffer) / (2 * receiver.host.request.sample_rate)
@@ -386,14 +410,15 @@ class WatchedStream:
             if live_stt_socket_is_dead(self.socket):
                 self._lost()
                 return
+            # Each completed send leaves nothing held, so unsent audio is only the chunk that failed.
             while self.pending:
                 held, held_at = self.pending.popleft()
                 self.pending_bytes -= len(held)
-                if not self._send(held, held_at):
-                    self._lost()
+                if not await self._send(held, held_at):
+                    self._lose_keeping(held_at, [(bytes(buffer), captured_at)])
                     return
-            if not self._send(bytes(buffer), captured_at):
-                self._lost()
+            if not await self._send(bytes(buffer), captured_at):
+                self._lose_keeping(captured_at, [])
         except asyncio.CancelledError:
             raise
         except Exception as error:

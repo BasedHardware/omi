@@ -103,10 +103,6 @@ queueFlowGrafana:
   hmacSecretRef: projects/omi-paging-ops-prod/secrets/pager-grafana-queue-flow-hmac/versions/REVIEWED_VERSION
   target: prod-queue-flow
   instanceLabel: queue
-  ownerContact:
-    name: Omi - Goal Pipeline (Telegram)
-    type: telegram
-    disableResolveMessage: false
 redisProbe:
   cluster: prod-omi-gke
   namespace: prod-omi-backend

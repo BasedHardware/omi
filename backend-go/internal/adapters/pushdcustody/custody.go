@@ -1,5 +1,5 @@
 // Package pushdcustody commits a pusher's private-cloud PCM window to GCS as one immutable
-// media object and one content-addressed manifest, the unrouted path of Python's
+// media object and one content-addressed manifest, the PCM path of Python's
 // commit_pcm_window. A receipt is returned only after both objects commit and the owner
 // fence allowed each one before and after its write.
 package pushdcustody
@@ -20,6 +20,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
@@ -40,6 +41,8 @@ const callTimeout = 10 * time.Second
 
 // Fence is the owner's write fence, checked around every object.
 type Fence interface {
+	// WithWriteFence includes the same checks in each route transaction.
+	WithWriteFence(ctx context.Context, uid, conversationID string, write func(*docstore.Tx) error) error
 	// CheckWrite refuses a write for an owner being deleted, an account held by a running
 	// destructive operation, or a tombstoned conversation. An unreadable authority refuses.
 	CheckWrite(ctx context.Context, uid, conversationID string) error
@@ -48,27 +51,69 @@ type Fence interface {
 	CheckCommitted(ctx context.Context, uid, conversationID string) (bool, error)
 }
 
-// Writer commits custody windows to the private-cloud-sync bucket.
+// Writer commits custody windows to private or reserved regional storage.
 type Writer struct {
-	Objects *gcs.ObjectsService
-	Bucket  string
-	Codec   crypt.Codec
-	Fence   Fence
+	Objects         *gcs.ObjectsService
+	Bucket          string
+	RegionalBucket  string
+	RegionalPercent float64
+	Codec           crypt.Codec
+	Fence           Fence
 }
+
+// CommitError describes the actual reserved destination, without exposing its name.
+// A retry can fail verification after a previous attempt published a receipt.
+type CommitError struct {
+	Err                       error
+	Regional, Stored, Overlap bool
+}
+
+func (e *CommitError) Error() string { return e.Err.Error() }
+func (e *CommitError) Unwrap() error { return e.Err }
 
 // Commit writes the window's media, then its manifest, and returns the receipt listen
 // receives in opcode 203. encrypted is the owner's data protection level being 'enhanced'.
-func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, win pushd.Window) (pushd.Receipt, error) {
-	if err := win.Validate(); err != nil {
+// A window that is not the one pushd.Seal checked, or an invalid owner id, is refused
+// before the fence or any storage call.
+func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed pushd.SealedWindow) (result pushd.Receipt, commitErr error) {
+	if err := sealed.Verify(); err != nil {
 		return pushd.Receipt{}, err
 	}
 	if uid == "" || uid == "." || uid == ".." || strings.Contains(uid, "/") {
 		return pushd.Receipt{}, pushd.ErrCustodyWindow
 	}
+	win := sealed.Window()
 	capture := win.Capture()
 	name := win.ObjectName()
+	digest := win.PCMSHA256()
+	var r route
+	var manifestIdentity string
+	if w.RegionalBucket != "" && win.ConversationID != "" {
+		path := pushd.ArchivePath(pushd.CustodyMediaPrefix, uid, name, digest, encrypted)
+		var err error
+		r, err = w.reserve(ctx, uid, win.ConversationID, path)
+		if err != nil {
+			return pushd.Receipt{}, err
+		}
+	}
+	regional := r.bucket != "" && r.bucket == w.RegionalBucket
+	var overlap bool
+	defer func() {
+		if commitErr != nil {
+			commitErr = &CommitError{Err: commitErr, Regional: regional, Stored: r.manifestGeneration != "", Overlap: overlap}
+		}
+	}()
+	if regional {
+		var valid bool
+		valid, overlap = validTimeline(win)
+		if !valid {
+			return pushd.Receipt{}, pushd.ErrCustodyWindow
+		}
+		w.Bucket = r.bucket // Commit has its own copy of the writer.
+		manifestIdentity = digest
+	}
 	media, err := w.archive(ctx, object{
-		uid: uid, prefix: pushd.CustodyMediaPrefix, name: name, raw: win.PCM, supplied: capture,
+		uid: uid, prefix: pushd.CustodyMediaPrefix, name: name, raw: win.PCM, supplied: capture, pinned: r.mediaGeneration,
 		conversationID: win.ConversationID, encrypted: encrypted,
 	})
 	if err != nil {
@@ -82,22 +127,30 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, win push
 	}
 	stored, err := w.archive(ctx, object{
 		uid: uid, prefix: pushd.CustodyManifestPrefix, name: name, raw: manifest,
+		identity: manifestIdentity, pinned: r.manifestGeneration,
 		supplied: pushd.ManifestSupplied(win.ConversationID), conversationID: win.ConversationID, encrypted: encrypted,
 	})
 	if err != nil {
 		return pushd.Receipt{}, err
 	}
-	return pushd.Receipt{
+	receipt := pushd.Receipt{
 		Bucket: w.Bucket, Path: media.path, Generation: media.generation, SHA256: media.digest,
 		ManifestPath: stored.path, ManifestGeneration: stored.generation, ManifestSHA256: stored.digest,
-		PCMSHA256: win.PCMSHA256(), ConversationID: win.ConversationID, Start: win.Start,
+		PCMSHA256: digest, ConversationID: win.ConversationID, Start: win.Start,
 		Samples: win.Samples(), SampleRate: win.SampleRate,
-	}, nil
+	}
+	if manifestIdentity != "" {
+		if err := w.publish(ctx, uid, r, receipt); err != nil {
+			return pushd.Receipt{}, err
+		}
+	}
+	return receipt, nil
 }
 
 // object is one archive_capture_bytes call.
 type object struct {
 	uid, prefix, name string
+	identity, pinned  string
 	raw               []byte
 	supplied          []pushd.JSONMember
 	conversationID    string
@@ -112,7 +165,13 @@ type committed struct{ path, generation, digest string }
 func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 	sum := sha256.Sum256(o.raw)
 	digest := hex.EncodeToString(sum[:])
-	path := pushd.ArchivePath(o.prefix, o.uid, o.name, digest, o.encrypted)
+	if o.identity == "" {
+		o.identity = digest
+	}
+	path := pushd.ArchivePath(o.prefix, o.uid, o.name, o.identity, o.encrypted)
+	if o.pinned != "" {
+		return w.verifyPinned(ctx, path, digest, o.pinned, o.prefix == pushd.CustodyManifestPrefix)
+	}
 	metadata, err := pushd.Provenance(o.raw, o.supplied, o.encrypted)
 	if err != nil {
 		return committed{}, err
@@ -123,16 +182,24 @@ func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 			return committed{}, err
 		}
 	}
+	if w.Bucket == w.RegionalBucket && o.prefix == pushd.CustodyManifestPrefix && len(payload) > maxManifestBytes {
+		return committed{}, ErrCollision
+	}
 	if fenceErr := w.Fence.CheckWrite(ctx, o.uid, o.conversationID); fenceErr != nil {
 		return committed{}, fenceErr
 	}
-	generation, err := w.create(ctx, path, payload, metadata, digest)
+	generation, fresh, err := w.create(ctx, path, payload, metadata, digest, o.prefix == pushd.CustodyManifestPrefix)
 	if err != nil {
 		return committed{}, err
 	}
 	// A purge may list this prefix while the upload is in flight: re-check after the
 	// commit and never issue custody for data deleted during the write.
 	deleted, err := w.Fence.CheckCommitted(ctx, o.uid, o.conversationID)
+	if fresh && errors.Is(err, docstore.ErrOwnerDeleting) {
+		// The account purge may already have swept this prefix. Remove only what this call
+		// wrote: a reused generation has a receipt, and a cancelled deletion keeps it.
+		return committed{}, errors.Join(err, w.erase(context.WithoutCancel(ctx), path, generation))
+	}
 	if err != nil {
 		return committed{}, err
 	}
@@ -142,31 +209,53 @@ func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 	return committed{path: path, generation: strconv.FormatInt(generation, 10), digest: digest}, nil
 }
 
+const maxManifestBytes = 4 << 20
+
+// Published retries must not recreate a missing generation.
+func (w Writer) verifyPinned(ctx context.Context, path, digest, pinned string, manifest bool) (committed, error) {
+	generation, err := strconv.ParseInt(pinned, 10, 64)
+	if err != nil || generation <= 0 {
+		return committed{}, ErrCollision
+	}
+	call, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	obj, err := w.Objects.Get(w.Bucket, path).Generation(generation).IfGenerationMatch(generation).Context(call).Do()
+	if err != nil {
+		return committed{}, storageError(err)
+	}
+	if obj.Generation != generation || obj.Metadata["sha256"] != digest || (manifest && (obj.Size == 0 || obj.Size > maxManifestBytes)) {
+		return committed{}, ErrCollision
+	}
+	return committed{path: path, generation: pinned, digest: digest}, nil
+}
+
 // create uploads with ifGenerationMatch=0. An object already at the path is reused only
 // when its recorded digest matches: a retry never rotates ciphertext or adds a generation.
-func (w Writer) create(ctx context.Context, path string, payload []byte, metadata map[string]string, digest string) (int64, error) {
+// fresh reports that this call wrote the object.
+func (w Writer) create(ctx context.Context, path string, payload []byte, metadata map[string]string, digest string, manifest bool) (generation int64, fresh bool, err error) {
 	call, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	const contentType = "application/octet-stream"
 	created, err := w.Objects.Insert(w.Bucket, &gcs.Object{Name: path, Metadata: metadata, ContentType: contentType}).
 		IfGenerationMatch(0).Media(bytes.NewReader(payload), googleapi.ContentType(contentType)).Context(call).Do()
+	fresh = err == nil
 	if status(err) == http.StatusPreconditionFailed {
 		existing, getErr := w.Objects.Get(w.Bucket, path).Context(call).Do()
 		if getErr != nil {
-			return 0, storageError(getErr)
+			return 0, false, storageError(getErr)
 		}
 		created, err = existing, nil
 	}
 	if err != nil {
-		return 0, storageError(err)
+		return 0, false, storageError(err)
 	}
-	if created.Metadata["sha256"] != digest {
-		return 0, ErrCollision
+	if created.Metadata["sha256"] != digest || (manifest && w.Bucket == w.RegionalBucket && (created.Size == 0 || created.Size > maxManifestBytes)) {
+		return 0, false, ErrCollision
 	}
 	if created.Generation <= 0 {
-		return 0, fmt.Errorf("%w: no immutable generation", ErrStorage)
+		return 0, false, fmt.Errorf("%w: no immutable generation", ErrStorage)
 	}
-	return created.Generation, nil
+	return created.Generation, fresh, nil
 }
 
 // erase deletes exactly the generation this writer saw; a concurrent purge that already

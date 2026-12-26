@@ -17,14 +17,17 @@ def test_checked_in_manifest_matches_sources():
     assert COMPOSER['compose_manifest']() == manifest
 
 
-@pytest.mark.parametrize('name', ['dev', 'prod'])
-def test_live_stt_background_pause_ships_dark_on_listen(name):
+@pytest.mark.parametrize('name, percent', [('dev', '0'), ('prod', '0')])
+def test_live_stt_background_pause_on_listen(name, percent):
     key = 'LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT'
     environment = COMPOSER['compose_manifest']()['environments'][name]
-    assert environment['gke']['backend-listen']['env'][key] == {'value': '0', 'category': 'rollout'}
+    env = environment['gke']['backend-listen']['env']
+    assert env[key] == {'value': percent, 'category': 'rollout'}
+    assert env['STT_LIVE_DEMAND_PERCENT']['value'] == '0'
     chart = ROOT / f'backend/charts/backend-listen/{name}_omi_backend_listen_values.yaml'
     values = yaml.load(chart.read_text(), Loader=SAFE_LOADER)
-    assert [item for item in values['env'] if item['name'] == key] == [{'name': key, 'value': '0'}]
+    assert [item for item in values['env'] if item['name'] == key] == [{'name': key, 'value': percent}]
+    assert [item['value'] for item in values['env'] if item['name'] == 'STT_LIVE_DEMAND_PERCENT'] == ['0']
 
 
 def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inherited_forbidden():
@@ -211,3 +214,37 @@ def test_batch_step0_bindings_are_prod_only():
         for key in ('GO_BATCH_SESSION_EDGE_KEY', 'GO_BATCH_SESSION_UID_ALLOWLIST'):
             assert key not in staged['secrets']
             assert key not in local['secrets']
+
+
+def test_every_prod_service_that_exports_tasks_can_renew_task_app_sign_ins():
+    """Any main.py service can run utils.task_sync; without these the export stops and the task never leaves Omi.
+
+    Pusher and backend-listen can also finalize a conversation and do not bind these yet.
+    """
+    services = COMPOSER['compose_manifest']()['environments']['prod']['cloud_run']['services']
+    needed = {'GOOGLE_TASKS_CLIENT_ID', 'GOOGLE_TASKS_CLIENT_SECRET', 'ASANA_CLIENT_ID', 'ASANA_CLIENT_SECRET'}
+    missing = {name: sorted(needed - set(service.get('secrets') or {})) for name, service in services.items()}
+    assert {name: keys for name, keys in missing.items() if keys} == {}
+
+
+def test_record_repair_hold_requires_matching_serving_and_producer_pins(monkeypatch):
+    services = COMPOSER['compose_manifest']()['environments']['prod']['cloud_run']['services']
+    manifest = 'RECORD_REPAIR_HOLD_MANIFEST_JSON'
+    assert all(manifest not in service['secrets'] for service in services.values())
+    for service in services.values():
+        service['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = '7'
+    services['backend-integration']['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = ''
+    with pytest.raises(ValueError, match='revisions differ'):
+        COMPOSER['_bind_repair_hold'](services)
+    services['backend-integration']['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = '7'
+    assert COMPOSER['_bind_repair_hold'](services) == '7'
+    for service in services.values():
+        assert service['secrets'][manifest] == {'secret': 'record-repair-hold', 'version': '7'}
+    check = COMPOSER['_check_repair_charts']
+    values = {'recordRepairHold': {'enabled': True, 'revision': '7', 'secretName': 'record-repair-hold-7'}}
+    monkeypatch.setitem(check.__globals__, '_load_yaml', lambda path: values)
+    check('7')
+    with pytest.raises(ValueError, match='Cloud Run'):
+        check('')
+    with pytest.raises(ValueError, match='Cloud Run'):
+        check('8')

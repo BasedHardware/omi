@@ -74,6 +74,10 @@ def sa():
             "utils.user_clock",
             os.path.join(str(_BACKEND), "utils", "user_clock.py"),
         )
+        load_module_fresh(
+            "utils.retrieval.chat_scope",
+            os.path.join(str(_BACKEND), "utils", "retrieval", "chat_scope.py"),
+        )
         yield load_module_fresh(
             "utils.retrieval.tools.screen_activity_tools",
             os.path.join(str(_BACKEND), "utils", "retrieval", "tools", "screen_activity_tools.py"),
@@ -176,3 +180,29 @@ def test_screen_summary_converts_offsets_and_reads_naive_times_in_the_user_zone(
 def test_screen_search_rejects_an_unreadable_date_instead_of_searching_unfiltered(sa):
     result = sa.search_screen_activity_tool.invoke({"query": "budget", "start_date": "last tuesday"}, config=_CONFIG)
     assert result.startswith("Error: start_date 'last tuesday' is not a time.")
+
+
+# ---------------------------------------------------------------- conversation hard-scope (#4515)
+
+_CONVERSATION_SCOPED = {"configurable": {"user_id": "u1", "chat_scope": {"conversation_id": "c1"}}}
+
+
+def test_screen_summary_fails_closed_under_conversation_scope(sa, monkeypatch):
+    summary = MagicMock()
+    monkeypatch.setattr(sa.screen_activity_db, "get_screen_activity_summary", summary)
+
+    result = sa.get_screen_activity_tool.invoke({}, config=_CONVERSATION_SCOPED)
+
+    assert result == sa.conversation_scope_block(_CONVERSATION_SCOPED)
+    assert result.startswith("Error: Chat is scoped to a single conversation.")
+    summary.assert_not_called()
+
+
+def test_screen_search_fails_closed_under_conversation_scope(sa, monkeypatch):
+    search = MagicMock()
+    monkeypatch.setattr(sa.vector_db, "search_screen_activity_vectors", search, raising=False)
+
+    result = sa.search_screen_activity_tool.invoke({"query": "budget"}, config=_CONVERSATION_SCOPED)
+
+    assert result.startswith("Error: Chat is scoped to a single conversation.")
+    search.assert_not_called()

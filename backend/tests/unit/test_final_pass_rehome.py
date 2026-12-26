@@ -19,7 +19,6 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, St
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import live_upload
 from utils.batch_pipeline.live_upload import RecordUploadRoute
-from utils.conversations import transcription_shadow as shadow
 from utils.sync import final_pass_rehome, legacy_dark
 from utils.sync.final_pass_rehome import RehomeOutcome, rehome_final_pass_owner, upload_rehome
 from utils.sync.legacy_dark import LegacySyncMode
@@ -307,30 +306,6 @@ async def test_an_ownerless_upload_for_a_narrowed_uid_still_takes_legacy_at_on(m
     monkeypatch.setattr(legacy_dark, 'current_mode', forbidden)  # the caller's mode is used, never a read
     assert await _route(None, legacy_mode=LegacySyncMode.ON, policy=_narrowed_policy()) is RecordUploadRoute.LEGACY
     assert claimed == ['legacy_final_pass_v1']
-
-
-@pytest.mark.parametrize('mode', [LegacySyncMode.DRAINING, LegacySyncMode.DARK])
-@pytest.mark.parametrize('live_admission', ['true', 'false'])
-def test_the_shadow_final_pass_takes_no_new_owner_outside_on(monkeypatch, mode, live_admission):
-    """transcription_shadow._claim_shadow_owner claimed legacy_final_pass_v1 without reading the
-    mode. Outside ``on`` an unowned conversation gets no claim and no pass (it stays unowned for
-    batch admission); an owner that already exists keeps its pass until the next upload re-homes it."""
-    monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', live_admission)
-    monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: mode)
-    monkeypatch.setattr(shadow.conversations_db, 'claim_record_lane_owner', forbidden)
-    monkeypatch.setattr(shadow.conversations_db, 'get_conversation', forbidden)
-    assert shadow._claim_shadow_owner(UID, CID, {'id': CID, 'updated_at': 1}) is None
-    owned = {'id': CID, 'record_lane_owner': 'legacy_final_pass_v1', 'updated_at': 1}
-    assert shadow._claim_shadow_owner(UID, CID, owned) is owned
-
-
-def test_the_shadow_final_pass_claims_as_before_at_on(monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'true')
-    monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: LegacySyncMode.ON)
-    claim = Mock(return_value=2)
-    monkeypatch.setattr(shadow.conversations_db, 'claim_record_lane_owner', claim)
-    result = shadow._claim_shadow_owner(UID, CID, {'id': CID, 'updated_at': 1})
-    assert result['record_lane_owner'] == 'legacy_final_pass_v1' and claim.call_count == 1
 
 
 # --- the operator sweep --------------------------------------------------------------------------

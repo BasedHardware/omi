@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -76,7 +75,7 @@ func (u unit) firmware(ctx context.Context, call apix.Call, req firmwareRequest)
 	}
 	list, err := u.ports.Releases.Load(ctx, call, FeedFirmware)
 	if err != nil {
-		return rules.Offer{}, releasesError(err)
+		return rules.Offer{}, err // the request's own end (cancelled, past its deadline)
 	}
 	if len(list.Releases) == 0 {
 		return rules.Offer{}, notFound(ReasonNoReleases, "No releases found for the repository")
@@ -130,15 +129,6 @@ func offerOf(device rules.Device, release rules.Release) (rules.Offer, error) {
 	return rules.Offer{}, &apix.Error{
 		Status: 500, Reason: ReasonAssetURLMissing, Detail: "Essential release information (download URL) missing",
 	}
-}
-
-// releasesError maps a release-list failure. Only "unavailable" is known; anything else is
-// the request's own end (cancelled, past its deadline) and is left to the shell.
-func releasesError(err error) error {
-	if errors.Is(err, ErrReleasesUnavailable) {
-		return unavailable()
-	}
-	return err
 }
 
 // firmwareWire is FirmwareVersionResponse.

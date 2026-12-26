@@ -61,6 +61,8 @@ export HTTP_PROXY=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127
 export REDIS_DB_HOST=127.0.0.1 REDIS_DB_PORT="${REDIS_TEST_ADDR##*:}" REDIS_DB_PASSWORD="$REDIS_TEST_PASSWORD"
 export APID_DATABASE_URL="$TEST_DATABASE_URL" APID_FIREBASE_JWKS_FILE="$out/jwks"
 export ENCRYPTION_SECRET=synthetic-fallback-secret-0123456789abcdef
+# Production serves the conversation list cursor at lever 100 (SCA-9191 capture-poll parity).
+export FIRESTORE_READ_LEVERS='{"conversation_list_cursor": 100}'
 export GATEWAYD_LOG_SALT=0123456789abcdef LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT=demo-parity
 export LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT=local OMI_LLM_GATEWAY_SERVICE_TOKEN=fake-parity-token
 export LLM_GATEWAY_ACCOUNTING_ENABLED=false

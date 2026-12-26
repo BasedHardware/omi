@@ -6,6 +6,22 @@ import 'package:omi/backend/http/api/pending_work.dart' as api;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/pending_work.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
+
+/// The failed recordings on this phone that [owner] can retry. The same instance comes back until
+/// the list changes, so what was read from it can be kept.
+@immutable
+class FailedRecordings {
+  const FailedRecordings(this.owner, this.ids);
+
+  static const none = FailedRecordings('', []);
+
+  final String owner;
+
+  /// One id per file, safe to store: no path, device or time.
+  final List<String> ids;
+}
 
 /// The server's view of pending work and of work it gave up on, for the device catch-up card and the
 /// bell. One shared instance; tests build their own with fakes.
@@ -79,6 +95,9 @@ class PendingWorkStore extends ChangeNotifier {
     // The next read loads the signed-in account's own list; nothing of the old one is kept or re-saved.
     _dismissedOwner = null;
     _dismissedSet = {};
+    _seenRecordingsOwner = null;
+    _seenRecordingsSet = {};
+    _unseenRecordings = null;
     failedConversationsSeen.value++;
     _pendingAnswered = false;
     notifyListeners();
@@ -147,8 +166,8 @@ class PendingWorkStore extends ChangeNotifier {
   /// once per failure (X5). Local: v3 failures have no server attention item yet.
   final Set<String> _seenFailedConversations = {};
 
-  /// Bumps when [markFailedConversationsSeen] adds an id or a dismiss changes the hidden set, so the
-  /// bell re-reads.
+  /// Bumps when [markFailedConversationsSeen] or [markFailedRecordingsSeen] adds an id, or a dismiss
+  /// changes the hidden set, so the bell re-reads.
   final ValueNotifier<int> failedConversationsSeen = ValueNotifier(0);
 
   bool hasUnseenFailedConversation(Iterable<String> failedIds) =>
@@ -158,6 +177,57 @@ class PendingWorkStore extends ChangeNotifier {
     final before = _seenFailedConversations.length;
     _seenFailedConversations.addAll(ids);
     if (_seenFailedConversations.length != before) failedConversationsSeen.value++;
+  }
+
+  /// Failed recordings on this phone that Activity has shown. Every launch retries failed files, so
+  /// this is kept per account: one that fails again after a relaunch is not news. Newest last.
+  String? _seenRecordingsOwner;
+  Set<String> _seenRecordingsSet = {};
+  static const _maxSeenRecordings = 500;
+  static const _seenRecordingsKey = 'seenFailedRecordings';
+
+  /// Whose failed recordings may show and be marked seen: the cached uid alone outlives a sign-out.
+  AuthSessionSnapshot? get session => AuthService.instance.cachedAccountSession;
+
+  Set<String> _seenRecordings(String owner) {
+    if (owner != _seenRecordingsOwner) {
+      _seenRecordingsOwner = owner;
+      _seenRecordingsSet = {...SharedPreferencesUtil().getStringList('$_seenRecordingsKey.$owner')};
+    }
+    return _seenRecordingsSet;
+  }
+
+  /// The last answer, for the list and the seen set it was read from.
+  (FailedRecordings, Set<String>, bool)? _unseenRecordings;
+
+  /// Test-only: ids compared with the seen set. Sync notifies far more often than the list changes.
+  @visibleForTesting
+  static int recordingIdsCheckedForTesting = 0;
+
+  bool hasUnseenFailedRecording(FailedRecordings failed) {
+    if (failed.ids.isEmpty || session?.ownerUid != failed.owner) return false;
+    final seen = _seenRecordings(failed.owner);
+    final last = _unseenRecordings;
+    if (last != null && identical(last.$1, failed) && identical(last.$2, seen)) return last.$3;
+    final unseen = failed.ids.any((id) {
+      recordingIdsCheckedForTesting++;
+      return !seen.contains(id);
+    });
+    _unseenRecordings = (failed, seen, unseen);
+    return unseen;
+  }
+
+  /// [listed] is every failed recording Activity shows now: all of them are kept, and older ids
+  /// only up to the cap, so a long list cannot light the dot again after a relaunch. Shown in an
+  /// earlier [session], or to another account, it is dropped.
+  void markFailedRecordingsSeen(FailedRecordings listed, {required AuthSessionSnapshot? session}) {
+    if (session == null || session.generation != this.session?.generation) return;
+    if (!hasUnseenFailedRecording(listed)) return;
+    final older = _seenRecordings(listed.owner).difference(listed.ids.toSet()).toList();
+    final dropped = older.length - _maxSeenRecordings;
+    _seenRecordingsSet = {...older.skip(dropped > 0 ? dropped : 0), ...listed.ids};
+    SharedPreferencesUtil().saveStringList('$_seenRecordingsKey.${listed.owner}', _seenRecordingsSet.toList());
+    failedConversationsSeen.value++;
   }
 
   /// One key per item per failed attempt, so a double tap or a lost response replays the same claim.

@@ -17,7 +17,11 @@ from unittest.mock import patch
 
 import pytest
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
-from tests.support.account_deletion_import_stubs import account_deletion_holds_stub, account_deletion_policy_stub
+from tests.support.account_deletion_import_stubs import (
+    account_deletion_holds_stub,
+    account_deletion_plugin_holdback_stub,
+    account_deletion_policy_stub,
+)
 
 _BACKEND = Path(__file__).resolve().parents[2]
 
@@ -50,6 +54,7 @@ def users_service():
         "database.messaging": AutoMockModule("database.messaging"),
         "database.account_deletion_policy": account_deletion_policy_stub(),
         "database.account_deletion_operational_holds": account_deletion_holds_stub(),
+        "database.account_deletion_plugin_holdback": account_deletion_plugin_holdback_stub(),
         "database.guarded_scan": AutoMockModule("database.guarded_scan"),
         "services.users.account_deletion_recheck": AutoMockModule("services.users.account_deletion_recheck"),
         "services.users.agent_vm_account_cleanup": AutoMockModule("services.users.agent_vm_account_cleanup"),
@@ -148,13 +153,13 @@ def test_purge_runs_all_backends_before_firestore_wipe(users_service):
         _stop(patchers)
 
     # Pinecone: one batched call per namespace (no per-item loop to abandon on a transient failure)
-    m["delete_conversation_vectors_batch"].assert_called_once_with("uid1", ["c1", "c2"])
-    m["delete_memory_vectors_batch"].assert_called_once_with("uid1", ["m1"])
-    m["delete_action_item_vectors_batch"].assert_called_once_with("uid1", ["a1", "a2"])
-    m["delete_screen_activity_vectors"].assert_called_once_with("uid1", ["s1"])
+    m["delete_conversation_vectors_batch"].assert_called_once_with("uid1", ["c1", "c2"], bypass_kill_switch=True)
+    m["delete_memory_vectors_batch"].assert_called_once_with("uid1", ["m1"], bypass_kill_switch=True)
+    m["delete_action_item_vectors_batch"].assert_called_once_with("uid1", ["a1", "a2"], bypass_kill_switch=True)
+    m["delete_screen_activity_vectors"].assert_called_once_with("uid1", ["s1"], bypass_kill_switch=True)
     # GCS + Firestore
     m["delete_all_conversation_recordings"].assert_called_once_with("uid1")
-    m["delete_user_data"].assert_called_once_with("uid1")
+    m["delete_user_data"].assert_called_once_with("uid1", preserved_plugin_app_ids=frozenset())
     m['purge_user_conversation_index'].assert_called_once_with('uid1')
     m['cancel_subscription_for_account_deletion'].assert_called_once_with('uid1')
 
@@ -181,7 +186,7 @@ def test_typesense_failure_keeps_wipe_incomplete_and_retryable(users_service):
         _stop(patchers)
 
     assert result is False
-    m['delete_user_data'].assert_called_once_with('uid1')
+    m['delete_user_data'].assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
     users_service.users_db.mark_user_deletion_wipe_completed.assert_not_called()
     users_service.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
 
@@ -215,7 +220,7 @@ def test_id_enumeration_happens_before_firestore_wipe(users_service):
     patchers, m = _purge_patches(
         users_service,
         get_conversation_ids={"side_effect": lambda uid: order.append("enumerate") or ["c1"]},
-        delete_user_data={"side_effect": lambda uid: order.append("wipe")},
+        delete_user_data={"side_effect": lambda uid, **_kw: order.append("wipe")},
     )
     try:
         users_service.background_wipe_user_data("uid1")
@@ -253,6 +258,33 @@ def test_gcs_failure_blocks_firestore_wipe(users_service):
     m["delete_user_data"].assert_not_called()
 
 
+def test_speech_profile_duration_failure_blocks_wipe_completion(users_service):
+    patchers, collaborators = _purge_patches(users_service)
+    try:
+        with patch.object(
+            users_service.redis_db, 'delete_speech_profile_duration', side_effect=RuntimeError('cache unavailable')
+        ) as delete_duration:
+            assert users_service.background_wipe_user_data('uid1') is False
+            delete_duration.assert_called_once_with('uid1')
+        collaborators['delete_user_data'].assert_not_called()
+        collaborators['mark_user_deletion_wipe_completed'].assert_not_called()
+    finally:
+        _stop(patchers)
+
+
+def test_account_redis_key_failure_blocks_wipe_completion(users_service):
+    patchers, collaborators = _purge_patches(users_service)
+    try:
+        with patch.object(
+            users_service.account_redis_keys, 'delete_account_keys', side_effect=RuntimeError('cache unavailable')
+        ) as delete_keys:
+            assert users_service.background_wipe_user_data('uid1') is False
+            delete_keys.assert_called_once()
+        collaborators['delete_user_data'].assert_not_called()
+    finally:
+        _stop(patchers)
+
+
 def test_enumeration_failure_is_isolated(users_service):
     patchers, m = _purge_patches(users_service, get_conversation_ids={"side_effect": Exception("firestore read error")})
     try:
@@ -260,6 +292,6 @@ def test_enumeration_failure_is_isolated(users_service):
     finally:
         _stop(patchers)
     # conversation enumeration is a required purge input, so it blocks the irreversible wipe.
-    m["delete_memory_vectors_batch"].assert_called_once_with("uid1", ["m1"])
+    m["delete_memory_vectors_batch"].assert_called_once_with("uid1", ["m1"], bypass_kill_switch=True)
     m["delete_all_conversation_recordings"].assert_called_once_with("uid1")
     m["delete_user_data"].assert_not_called()

@@ -68,6 +68,42 @@ def test_pages_posted_utc_debits_deduplication_and_privacy(mercury, monkeypatch,
     assert sum(Decimal(r['amount_usd']) for r in rows) == Decimal('1943.25')
 
 
+def test_unmatched_saas_warning_per_merchant_across_pages_is_private(mercury, monkeypatch, capsys):
+    def debit(ident, name, amount, day='2026-10-31'):
+        return dict(
+            id=ident,
+            counterpartyName=name,
+            amount=str(-amount),
+            status='sent',
+            kind='cardPayment',
+            postedAt=day + 'T00:00:00Z',
+            mercuryCategory='Software',
+        )
+
+    first = debit('a', 'PRIVATE ONE', 150, '2026-10-02')
+    pages = [
+        dict(transactions=[first, debit('b', 'PRIVATE TWO', 200)], page={'nextPage': 'next'}),
+        dict(
+            transactions=[
+                first,
+                debit('c', 'private-one', 51),
+                debit('d', 'PRIVATE THREE', 202),
+                debit('e', 'Sample Saas A', 999),
+                debit('f', 'PRIVATE TWO', 100, '2026-10-01'),
+            ],
+            page={},
+        ),
+    ]
+    monkeypatch.setattr(mercury, 'get_page', lambda *_: pages.pop(0))
+    rows = mercury.fetch_aggregates('2026-10-01', '2026-10-31', 'token', mercury.load_map())
+    warnings = capsys.readouterr().err.splitlines()
+    assert 'private' not in (str(warnings) + str(rows)).lower()
+    assert [json.loads(line.removeprefix('WARNING: ')) for line in warnings] == [
+        dict(event='mercury_unmatched_saas', end='2026-10-31', merchant_rank=1, usd_30d='202'),
+        dict(event='mercury_unmatched_saas', end='2026-10-31', merchant_rank=2, usd_30d='201'),
+    ]
+
+
 def test_missing_secret_and_default_off_skip_without_network(mercury, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(mercury, 'get_page', lambda *a: pytest.fail('network forbidden'))
     path = tmp_path / mercury.FILENAME

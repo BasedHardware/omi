@@ -22,10 +22,9 @@ var now = time.Date(2026, 12, 10, 21, 0, 0, 0, time.UTC)
 // calls; it decides nothing.
 type world struct {
 	updates.Registry
-	lists       map[updates.Feed][]rules.Release
-	unavailable map[updates.Feed]bool
-	listErr     error
-	loads       map[updates.Feed]int
+	lists   map[updates.Feed][]rules.Release
+	listErr error
+	loads   map[updates.Feed]int
 
 	pointers map[rules.Channel]updates.PointerLookup
 	resolves int
@@ -40,6 +39,10 @@ type world struct {
 	notice       *rules.Notice
 
 	mode updates.PointerMode
+
+	bridge       rules.SparkleBridge
+	byTag        map[string]rules.Release
+	bridgeMisses []string
 }
 
 func (w *world) Load(_ context.Context, call apix.Call, feed updates.Feed) (updates.ReleaseList, error) {
@@ -53,14 +56,16 @@ func (w *world) Load(_ context.Context, call apix.Call, feed updates.Feed) (upda
 	if w.listErr != nil {
 		return updates.ReleaseList{}, w.listErr
 	}
-	if w.unavailable[feed] {
-		return updates.ReleaseList{}, updates.ErrReleasesUnavailable
-	}
 	source := rules.ListFresh
 	if len(w.lists[feed]) == 0 {
 		source = rules.ListEmpty
 	}
 	return updates.ReleaseList{Releases: w.lists[feed], Source: source}, nil
+}
+
+func (w *world) ByTag(_ context.Context, _ apix.Call, tag string) (rules.Release, bool) {
+	release, ok := w.byTag[tag]
+	return release, ok
 }
 
 func (w *world) Resolve(_ context.Context, _ apix.Call, channel rules.Channel) updates.PointerLookup {
@@ -101,6 +106,7 @@ func (w *world) unit(t *testing.T) apix.Unit {
 	}
 	unit, err := updates.Unit(updates.Ports{
 		Registry: w, Releases: w, Pointers: w, Previews: w, Policies: w, Notices: w.notices(), Clock: clock.Fixed{T: now}, Mode: mode,
+		Bridge: w.bridge, BridgeMissed: func(tag string) { w.bridgeMisses = append(w.bridgeMisses, tag) },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +200,7 @@ func respond(ctx context.Context, t *testing.T, out apix.Output, err error) resp
 			got.detail = text
 			return got
 		}
+		got.body = map[string]any{"detail": refused.Detail}
 		data, marshalErr := json.Marshal(refused.Detail)
 		if marshalErr != nil {
 			t.Fatal(marshalErr)

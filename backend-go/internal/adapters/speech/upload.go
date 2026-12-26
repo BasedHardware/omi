@@ -30,6 +30,11 @@ func newUpload(ctx context.Context, endpoint, key string, in Request) (*http.Req
 	if err := form.WriteField("speaker_diarization", strconv.FormatBool(!in.DisableDiarization)); err != nil {
 		return nil, err
 	}
+	if hint := ModulateLanguageHint(in.LanguageHint); hint != "" {
+		if err := form.WriteField("language", hint); err != nil {
+			return nil, err
+		}
+	}
 	filename, contentType := "audio.wav", "audio/wav"
 	if bytes.HasPrefix(in.Audio, []byte("fLaC")) {
 		filename, contentType = "audio.flac", "audio/flac"

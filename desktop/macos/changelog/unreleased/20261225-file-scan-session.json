@@ -1,0 +1,3 @@
+{
+  "change": "Fixed signing out taking minutes while files were being scanned or the Siri index was being cleared"
+}

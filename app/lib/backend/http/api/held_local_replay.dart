@@ -132,7 +132,8 @@ class HeldLocalReplayApi {
 
   static String _normalizeBase(String raw) => raw.isEmpty || raw.endsWith('/') ? raw : '$raw/';
 
-  Future<ApiResult<HeldLocalListPage>> listHeldUnits({String? cursor, int limit = 50}) {
+  Future<ApiResult<HeldLocalListPage>> listHeldUnits(
+      {String? cursor, int limit = 50, Map<String, int> failures = const {}}) {
     final query = <String>['limit=${limit.clamp(1, 100)}'];
     if (cursor != null && cursor.isNotEmpty) {
       query.add('cursor=${Uri.encodeQueryComponent(cursor)}');
@@ -141,6 +142,13 @@ class HeldLocalReplayApi {
       request: ApiRequest(
         url: '${baseUrl}v2/sync-local-files/held-audio?${query.join('&')}',
         method: 'GET',
+        headers: {
+          if (cursor == null && failures.isNotEmpty)
+            'X-Omi-Held-Failures': [
+              for (final reason in const ['empty', 'invalid', 'quarantined', 'interrupted'])
+                (failures[reason] ?? 0).clamp(0, 9999),
+            ].join(','),
+        },
       ),
       decode: HeldLocalListPage.decode,
       send: send,
@@ -155,13 +163,15 @@ class HeldLocalReplayApi {
         url: '${baseUrl}v2/sync-local-files/held-audio/${Uri.encodeComponent(segmentId)}/audio',
         method: 'GET',
       ),
+      // The pool shares one deadline across the server's 60s WAV preparation and the full body transfer.
+      timeout: const Duration(minutes: 2),
       send: send,
       canSend: canSend,
       now: _now,
     );
   }
 
-  Future<ApiResult<HeldLocalCommitResult>> commitHeldTranscript({
+  static String encodeCommit({
     required List<String> segmentIds,
     required List<TranscriptSegment> segments,
     required String clientSessionId,
@@ -193,12 +203,16 @@ class HeldLocalReplayApi {
       if (startedAt != null) 'started_at': startedAt.toUtc().toIso8601String(),
       if (finishedAt != null) 'finished_at': finishedAt.toUtc().toIso8601String(),
     };
+    return jsonEncode(payload);
+  }
+
+  Future<ApiResult<HeldLocalCommitResult>> commitHeldTranscript(String frozenBody) {
     return executeApi<HeldLocalCommitResult>(
       request: ApiRequest(
         url: '${baseUrl}v2/sync-local-files/held-audio/commit',
         method: 'POST',
         headers: const {'Content-Type': 'application/json'},
-        body: jsonEncode(payload),
+        body: frozenBody,
       ),
       decode: HeldLocalCommitResult.decode,
       send: send,

@@ -19,7 +19,11 @@ import redis as redis_pkg
 from database.redis_db import check_rate_limit, try_acquire_listen_lock
 from database import users as users_db
 from database.firestore_tier_context import bind_request_owner
-from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS, account_deletion_blocks_access
+from database.account_deletion_policy import (
+    ACCOUNT_DELETION_GRACE_STATUS,
+    account_deletion_blocks_access,
+    account_deletion_refusal,
+)
 from database.users import record_client_device, record_user_platform
 from utils.account_cutover.access import (
     cutover_enforcement_enabled,
@@ -27,6 +31,7 @@ from utils.account_cutover.access import (
     enforce_account_cutover_ws_access,
     is_cutover_control_path,
 )
+from utils.admin_key import log_admin_key_use
 from utils.api_key_families import FIREBASE_FAMILY, wrong_key_family_detail
 from utils.client_device import resolve_client_device
 from utils.byok import (
@@ -124,14 +129,7 @@ def enforce_account_deletion_http_access(uid: str, *, allow_grace_erase_now: boo
     if allow_grace_erase_now and status == ACCOUNT_DELETION_GRACE_STATUS:
         return
     if account_deletion_blocks_access(status):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                'code': 'account_pending_deletion' if status == 'pending_deletion' else 'account_deletion_in_progress',
-                'status': status,
-                'retryable': False,
-            },
-        )
+        raise HTTPException(status_code=403, detail=account_deletion_refusal(status))
 
 
 def enforce_account_deletion_ws_access(uid: str) -> None:
@@ -154,12 +152,14 @@ def get_user(uid: str) -> Any:
     return auth.get_user(uid)  # type: ignore[reportUnknownVariableType,reportUnknownMemberType]  # firebase_admin auth untyped
 
 
-def verify_token(token: str) -> str:
+def verify_token(token: str, *, request: Any = None) -> str:
     """
     Verify a Firebase token or ADMIN_KEY and return the uid.
 
     Args:
         token: The token to verify (Firebase ID token or ADMIN_KEY format)
+        request: The FastAPI Request or WebSocket, when there is one, for the
+            ADMIN_KEY audit record's caller attribution
 
     Returns:
         The user's uid
@@ -185,7 +185,13 @@ def verify_token(token: str) -> str:
         candidate = token[: len(admin_key)].encode()
         if hmac.compare_digest(candidate, admin_key.encode()) and len(token) > len(admin_key):
             impersonated_uid = token[len(admin_key) :]
-            logger.warning('ADMIN_KEY auth used to impersonate uid=%s', impersonated_uid)
+            log_admin_key_use(
+                admin_key,
+                auth_surface='bearer_token',
+                request=request,
+                impersonated_uid=impersonated_uid,
+                audit_logger=logger,
+            )
             return impersonated_uid
 
     # Verify Firebase token
@@ -219,6 +225,7 @@ def get_current_user_uid_for_deletion_status(
     _x_device_id_hash: str = Header(None, alias='X-Device-Id-Hash'),
     _x_app_version: str = Header(None, alias='X-App-Version'),
     _read_scope: Any = Depends(request_read_scope),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ) -> str:
     """Authenticate the owner without opening ordinary account access.
 
@@ -237,7 +244,7 @@ def get_current_user_uid_for_deletion_status(
     if key_family_mismatch:
         raise HTTPException(status_code=401, detail=key_family_mismatch)
     try:
-        return verify_token(token)
+        return verify_token(token, request=request)
     except InvalidIdTokenError as error:
         logger.error(error)
         raise HTTPException(status_code=401, detail='Invalid authorization token') from error
@@ -301,7 +308,9 @@ def get_current_user_uid_readonly(
     _read_scope: Any = Depends(request_read_scope),
 ) -> str:
     """Verify owner and security fences without device/platform/recovery writes."""
-    uid = get_current_user_uid_for_deletion_status(authorization=authorization, _read_scope=_read_scope)
+    uid = get_current_user_uid_for_deletion_status(
+        authorization=authorization, _read_scope=_read_scope, request=request
+    )
     enforce_account_deletion_http_access(uid)
     _enforce_cutover_http_if_request(uid, request)
     _resolve_request_plane_or_503(uid, request=request)
@@ -354,7 +363,7 @@ def _resolve_current_user_uid(
         raise HTTPException(status_code=401, detail=key_family_mismatch)
 
     try:
-        uid = verify_token(token)
+        uid = verify_token(token, request=request)
     except InvalidIdTokenError as e:
         logger.error(e)
         raise HTTPException(status_code=401, detail="Invalid authorization token")
@@ -434,7 +443,7 @@ def get_current_user_uid_no_byok_validation(
         raise HTTPException(status_code=401, detail=key_family_mismatch)
 
     try:
-        uid = verify_token(token)
+        uid = verify_token(token, request=request)
     except InvalidIdTokenError as e:
         logger.error(e)
         raise HTTPException(status_code=401, detail="Invalid authorization token")
@@ -469,7 +478,7 @@ class _WebSocketTokenRejected(WebSocketException):
     """The auth boundary rejected the supplied credentials."""
 
 
-def _verify_ws_auth(authorization: str) -> str:
+def _verify_ws_auth(authorization: str, websocket: WebSocket | None = None) -> str:
     """Common WebSocket auth — verifies token, returns uid.
 
     Raises WebSocketException instead of HTTPException(401) so the ASGI server
@@ -484,7 +493,7 @@ def _verify_ws_auth(authorization: str) -> str:
 
     try:
         token = authorization.split(' ')[1]
-        uid = verify_token(token)
+        uid = verify_token(token, request=websocket)
         return uid
     except (InvalidIdTokenError, CertificateFetchError) as e:
         close_code, reason = _get_ws_auth_close(e)
@@ -569,7 +578,7 @@ async def get_current_user_uid_ws_listen(
 
         bind_websocket_telemetry_context(websocket.headers)
     try:
-        uid = await run_critical_ws(_verify_ws_auth, authorization)
+        uid = await run_critical_ws(_verify_ws_auth, authorization, websocket)
     except _WebSocketTokenRejected as error:
         if (
             websocket is not None  # pyright: ignore[reportUnnecessaryComparison]
@@ -612,7 +621,7 @@ def get_current_user_uid_ws(
 
     Use for WebSocket endpoints that need retry-storm protection.
     """
-    uid = _verify_ws_auth(authorization)
+    uid = _verify_ws_auth(authorization, websocket)
     enforce_account_deletion_ws_access(uid)
     if cutover_enforcement_enabled() and websocket is not None:  # pyright: ignore[reportUnnecessaryComparison]
         enforce_account_cutover_ws_access(
@@ -636,7 +645,7 @@ def get_current_user_uid_ws(
     return uid
 
 
-def _verify_user_uid_from_ws_message(message: Dict[str, Any]) -> str:
+def _verify_user_uid_from_ws_message(message: Dict[str, Any], websocket: WebSocket | None = None) -> str:
     """
     Get user uid from WebSocket first-message auth.
 
@@ -670,7 +679,7 @@ def _verify_user_uid_from_ws_message(message: Dict[str, Any]) -> str:
     if not token:
         raise ValueError("Missing token")
 
-    uid = verify_token(token)
+    uid = verify_token(token, request=websocket)
     return uid
 
 
@@ -684,7 +693,7 @@ async def get_current_user_uid_from_ws_message(
     Pass ``websocket`` so account-cutover enforcement can fence product surfaces
     such as ``/v4/web/listen`` the same way header-auth listen does.
     """
-    uid = await run_critical_ws(_verify_user_uid_from_ws_message, message)
+    uid = await run_critical_ws(_verify_user_uid_from_ws_message, message, websocket)
     await run_blocking(db_executor, enforce_account_deletion_ws_access, uid)
     if cutover_enforcement_enabled() and websocket is not None:
         await run_blocking(

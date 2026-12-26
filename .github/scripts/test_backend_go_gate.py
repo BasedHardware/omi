@@ -64,6 +64,96 @@ class GateVerdict(unittest.TestCase):
                     self.assertIn("Go scope is unknown", result.stdout)
 
 
+class NightlyRunsMakeCheck(unittest.TestCase):
+    def test_check_runs_on_the_nightly_call_and_alone_seeds_the_go_cache(self):
+        # A reusable workflow sees its caller's event name (schedule), so a test
+        # for 'workflow_call' skipped this job every night.
+        check = DOC["jobs"]["check"]
+        self.assertIn("inputs.nightly_main_sha != ''", check["if"])
+        self.assertNotIn("'workflow_call'", check["if"])
+        saves = [step for step in check["steps"] if step.get("uses", "").startswith("actions/cache/save@")]
+        self.assertEqual(
+            ["inputs.nightly_main_sha != '' && github.ref == 'refs/heads/main'"], [step["if"] for step in saves]
+        )
+        setup = next(step for step in check["steps"] if step.get("uses", "").startswith("actions/setup-go@"))
+        self.assertEqual("false", setup["with"]["cache"])
+
+
+class TestResultCache(unittest.TestCase):
+    """What a pull request may replay from the nightly run, and when it may not."""
+
+    CHECK = DOC["jobs"]["check"]
+    STEPS = {step["name"]: step for step in CHECK["steps"] if "name" in step}
+
+    def count(self, nightly="", go_uncached="", kill_switch=""):
+        """Evaluate the GO_TEST_COUNT expression; && and || short-circuit as Python's do."""
+        text = self.STEPS["make check"]["env"]["GO_TEST_COUNT"].removeprefix("${{").removesuffix("}}")
+        for name, value in (
+            ("vars.GO_TEST_COUNT", kill_switch),
+            ("inputs.nightly_main_sha", nightly),
+            ("needs.port-task-tests.outputs.go_uncached", go_uncached),
+        ):
+            text = text.replace(name, repr(value))
+        return eval(text.replace("&&", " and ").replace("||", " or ").strip(), {"__builtins__": {}})
+
+    def test_only_a_decided_module_only_change_replays_cached_passes(self):
+        self.assertEqual("", self.count(go_uncached="false"))
+        self.assertEqual("-count=1", self.count(go_uncached="true"))
+        self.assertEqual("-count=1", self.count(go_uncached=""))  # the scope job wrote no verdict
+        self.assertEqual("-count=1", self.count(go_uncached="false", kill_switch="-count=1"))
+
+    def test_the_nightly_runs_every_test_and_keeps_the_passes(self):
+        # -count=1 would run them too, but the go command then stores nothing.
+        self.assertEqual("", self.count(nightly="a" * 40))
+        discard = self.STEPS["Discard cached test results before the nightly run"]
+        self.assertEqual("inputs.nightly_main_sha != ''", discard["if"])
+        self.assertEqual("go clean -testcache", discard["run"])
+
+    def test_steps_run_in_the_order_the_cache_and_fail_fast_need(self):
+        names = [step.get("name") or step["uses"].split("@")[0] for step in self.CHECK["steps"]]
+        order = [
+            "Restore Go build and lint caches",
+            "make lint",
+            "Install firebase-tools",
+            "Discard cached test results before the nightly run",
+            "Give the module's files content-derived mtimes",
+            "make check",
+            "Save Go build and lint caches from the nightly main run",
+        ]
+        self.assertEqual(order, [name for name in names if name in order])
+        self.assertEqual(names.index("make check"), names.index(order[4]) + 1)
+        self.assertEqual("python3 scripts/content_mtimes.py", self.STEPS[order[4]]["run"])
+        self.assertEqual("make lint", self.STEPS["make lint"]["run"])
+        self.assertEqual("make -o lint check", self.STEPS["make check"]["run"])
+
+    def test_both_scopes_publish_the_verdict(self):
+        job = DOC["jobs"]["port-task-tests"]
+        steps = {step.get("id"): step for step in job["steps"]}
+        for step_id in ("scope", "merge-group-scope"):
+            self.assertIn(f"steps.{step_id}.outputs.go_uncached", job["outputs"]["go_uncached"])
+            self.assertIn("--uncached-only", steps[step_id]["run"])
+            self.assertIn('echo "go_uncached=$go_uncached" >> "$GITHUB_OUTPUT"', steps[step_id]["run"])
+
+
+class CheckoutsReadOnlyWhatTheyOpen(unittest.TestCase):
+    # Both jobs run on every in-scope change and the scope job on every change;
+    # the full tree was about 50 s of each (SCA-9202).
+    CONES = {
+        "port-task-tests": [".github", "backend-go/docs", "backend-go/tools/replay", "scripts"],
+        "check": [".github", "backend", "backend-go", "contracts", "scripts"],
+    }
+
+    def test_both_checkouts_are_sparse_and_recover_the_same_cone(self):
+        for job_id, cone in self.CONES.items():
+            with self.subTest(job_id=job_id):
+                steps = DOC["jobs"][job_id]["steps"]
+                checkout = next(step for step in steps if step.get("id") == "checkout")
+                self.assertEqual(cone, checkout["with"]["sparse-checkout"].split())
+                self.assertEqual("0", checkout["with"]["fetch-depth"])  # both diff from the merge base
+                recovery = steps[steps.index(checkout) + 1]
+                self.assertEqual(" ".join(cone), recovery["env"]["SPARSE_PATTERNS"])
+
+
 class GateReportsEverywhere(unittest.TestCase):
     def test_pull_requests_and_merge_groups_start_the_workflow_unfiltered(self):
         triggers = DOC["on"]
@@ -89,6 +179,9 @@ class GateReportsEverywhere(unittest.TestCase):
         self.assertIn('scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA"', pull_request)
         self.assertIn('echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"', pull_request)
         self.assertNotIn("gh api", pull_request)  # every pull request runs this: no API quota
+        # The fetch-depth 0 checkout already fetched every branch head; a
+        # redundant live fetch on this hot path is a github.com outage timeout.
+        self.assertNotIn("git fetch", pull_request)
         self.assertIn('echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"', steps["merge-group-scope"]["run"])
 
     def test_make_check_runs_in_scope_and_skips_only_on_a_literal_verdict(self):

@@ -105,6 +105,20 @@ void main() {
     expect(buckets.peakIndex(UsageMetric.words), 1);
   });
 
+  testWidgets('a single count has only whole-number ticks', (tester) async {
+    await tester.pumpWidget(app(Scaffold(
+        body: UsageChart(
+      history: [point('2026-09-08', words: 1)],
+      period: 'monthly',
+      metric: UsageMetric.words,
+      now: DateTime(2026, 9, 26),
+      onMetricChanged: (_) {},
+    ))));
+    final data = tester.widget<BarChart>(find.byType(BarChart)).data;
+    expect(data.titlesData.leftTitles.sideTitles.interval, 1);
+    expect(data.gridData.horizontalInterval, 1);
+  });
+
   testWidgets('chart switches its only metric; future slots are faint nonzero outlines', (tester) async {
     final now = DateTime(2026, 9, 26, 21);
     final history = [point('2026-09-01', words: 100), point('2026-09-08', words: 9600)];

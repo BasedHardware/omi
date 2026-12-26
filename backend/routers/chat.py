@@ -59,6 +59,7 @@ from pydantic import BaseModel
 import database.chat as chat_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.notifications as notification_db
+from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
 import database.llm_usage as llm_usage_db
 from database.apps import record_app_usage
@@ -89,6 +90,7 @@ from utils.chat import (
     transcribe_voice_message_segment,
     transcribe_pcm_bytes,
 )
+from utils.voice_inbox import resolve_lead_agent
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
@@ -112,7 +114,7 @@ from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_rou
 from utils.subscription import enforce_chat_quota
 from utils import share_links
 from utils.other import chat_file_thumbnails, endpoints as auth, storage
-from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats
+from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats, stored_file_row
 from utils.multipart import (
     CHAT_FILE_MAX_PART_SIZE,
     MultipartMaxPartSizeRoute,
@@ -254,6 +256,7 @@ def send_message(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:send_message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
+    data.text = drop_screen_text(data.text)
     return run_chat_turn(
         uid,
         'app',
@@ -428,10 +431,14 @@ def get_messages(
 def create_voice_message_stream(
     files: List[UploadFile] = File(...),
     language: Optional[str] = Form(None),
+    source: Optional[str] = Form(None),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
-    enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
+    # A pendant prompt for the user's own Lead Agent calls no Omi model, so it uses no chat quota.
+    lead_agent = resolve_lead_agent(uid) if source == 'pendant' else None
+    if lead_agent is None:
+        enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
 
     resolved_language = resolve_voice_message_language(uid, language)
     stt_provider, _, _stt_model = get_prerecorded_service(resolved_language)
@@ -515,12 +522,13 @@ def create_voice_message_stream(
                     language=resolved_language,
                     platform=x_app_platform,
                     register_answer=delivery.register,
+                    lead_agent=lead_agent,
                 )
             ) as stream:
                 async for chunk in stream:
                     if chunk.startswith('message: '):
                         attempt.finish(TranscriptionOutcome.SUCCESS)
-                    if not quota_recorded and chunk.startswith('message: '):
+                    if lead_agent is None and not quota_recorded and chunk.startswith('message: '):
                         payload = chunk.removeprefix('message: ').strip()
                         try:
                             message_data = json.loads(base64.b64decode(payload).decode('utf-8'))
@@ -549,10 +557,10 @@ def create_voice_message_stream(
                 }
                 yield f"error: {json.dumps(no_speech, separators=(',', ':'))}\n\n"
         except Exception as error:
-            if attempt.finished:
-                raise
             failure = failure_from_exception(error, provider=stt_provider)
-            attempt.finish(failure.outcome)
+            # After a successful transcription the answer stage failed: keep that outcome, still end with error.
+            if not attempt.finished:
+                attempt.finish(failure.outcome)
             yield f"error: {json.dumps(failure.as_detail(), separators=(',', ':'))}\n\n"
         finally:
             if not attempt.finished:
@@ -1524,19 +1532,25 @@ async def transcribe_voice_message_stream(
         parity_capture.persist()
 
 
+def safe_upload_filename(filename: Optional[str]) -> str:
+    """Strip client directory components for both POSIX and Windows uploads."""
+    return Path(filename.replace("\\", "/")).name if filename else "upload"
+
+
 @router.post('/v2/files', response_model=List[FileChat], tags=['chat'])
 @max_part_size(CHAT_FILE_MAX_PART_SIZE)
 def upload_file_chat(
+    request: Request,
     files: List[UploadFile] = File(...),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "file:upload")),
 ):
     thumbs_name = []
     thumb_source_by_name = {}
     files_chat = []
+    results_by_id = {}
     stored_videos: dict[int, FileChat] = {}  # by upload position; answered in that order
     for file in files:
-        # Use a UUID-based temp file name to prevent path traversal via user-controlled filename
-        safe_suffix = Path(file.filename).name if file.filename else "upload"
+        safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
         try:
             with temp_file.open("wb") as buffer:
@@ -1569,6 +1583,11 @@ def upload_file_chat(
                 thumb_name=thumb_name,
             )
             files_chat.append(filechat)
+            if (request.headers.get('x-app-platform') or '').strip().lower() == 'macos':
+                # The Mac answers from its own copy and links no upload to a chat here, so nothing
+                # would ever read this text or remove it with the chat.
+                result.pop('document_text', None)
+            results_by_id[filechat.id] = result
         finally:
             if temp_file.exists():
                 temp_file.unlink()
@@ -1581,12 +1600,10 @@ def upload_file_chat(
             source_path = thumb_source_by_name.get(fc.thumb_name, "")
             thumb_path = thumbs_path.get(source_path, "")
             fc.thumbnail = thumb_path
-            # cleanup file thumb
             if source_path:
                 Path(source_path).unlink(missing_ok=True)
 
-    # save db
-    files_chat_dict = [fc.model_dump() for fc in files_chat]
+    files_chat_dict = [stored_file_row(fc, results_by_id[fc.id], uid) for fc in files_chat]
 
     chat_db.add_multi_files(uid, files_chat_dict)
 
@@ -1614,9 +1631,9 @@ def upload_file_chat_v1(
     thumbs_name = []
     thumb_source_by_name = {}
     files_chat = []
+    results_by_id = {}
     for file in files:
-        # Use a UUID-based temp file name to prevent path traversal via user-controlled filename
-        safe_suffix = Path(file.filename).name if file.filename else "upload"
+        safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
         try:
             with temp_file.open("wb") as buffer:
@@ -1643,6 +1660,7 @@ def upload_file_chat_v1(
                 thumb_name=thumb_name,
             )
             files_chat.append(filechat)
+            results_by_id[filechat.id] = result
         finally:
             if temp_file.exists():
                 temp_file.unlink()
@@ -1655,12 +1673,10 @@ def upload_file_chat_v1(
             source_path = thumb_source_by_name.get(fc.thumb_name, "")
             thumb_path = thumbs_path.get(source_path, "")
             fc.thumbnail = thumb_path
-            # cleanup file thumb
             if source_path:
                 Path(source_path).unlink(missing_ok=True)
 
-    # save db
-    files_chat_dict = [fc.model_dump() for fc in files_chat]
+    files_chat_dict = [stored_file_row(fc, results_by_id[fc.id], uid) for fc in files_chat]
 
     chat_db.add_multi_files(uid, files_chat_dict)
 
@@ -1849,14 +1865,18 @@ def get_shared_chat_messages(token: str):
     try:
         if account_deletion_blocks_user_work(sender_uid):
             raise HTTPException(status_code=404, detail='Share link expired or not found')
+        found = [chat_db.get_message(sender_uid, mid, public=True) for mid in message_ids]
     except HTTPException:
         raise
+    except chat_db.SourceRemoved as exc:
+        # Hide the whole share: the messages around that answer can repeat what it said.
+        raise HTTPException(status_code=404, detail='Share link expired or not found') from exc
     except Exception as exc:
+        logger.warning('shared chat unavailable error_type=%s', type(exc).__name__)
         raise HTTPException(status_code=503, detail='Shared chat unavailable') from exc
 
     messages = []
-    for mid in message_ids:
-        msg_result = chat_db.get_message(sender_uid, mid)
+    for msg_result in found:
         if msg_result:
             message, _ = msg_result
             messages.append(

@@ -1,20 +1,25 @@
 """Partial finish and serial continuation; no complete-seal authority."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from google.cloud import firestore
 from prometheus_client import Counter
 
+from config.capture_retention import RETAINED_AT
 from config import record_partial as config
 from config import record_seal_repair as repair_config
 from config.record_audio import record_identity, require_record_audio_barrier
+from database import mobile_late_metrics, record_pause_custody as custody
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
+from database import record_repair_hold as repair_hold
 from database.record_producer_marker import pushd_marker_patch
+from database.sync_content_documents import LEDGER_RETENTION_DAYS
 from utils.batch_pipeline.record_producer_proof import producer_tokens_dead, leases_would_release
 from database import record_token_lease_metrics as lease_metrics
 from config import record_seal_rules as lease
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 PAYER_REFUSALS = Counter('omi_record_audio_partial_byok_refusals_total', 'Partial finishes refused for BYOK')
 
@@ -25,6 +30,8 @@ def continuation_refusal(store, pending):
     def read(tx):
         row = tx.get('conversations', f"{pending['owner_id']}/{pending['conversation_id']}")
         job = tx.get('jobs', pending['segment_id'])
+        if RETAINED_AT in row:
+            return 'state_changed'
         if row.get('discarded'):
             return 'discarded_refused'
         if (job.get('policy') or {}).get('provider_reason') == 'byok':
@@ -49,6 +56,20 @@ def continuation_refusal(store, pending):
     return store.run(read)
 
 
+def renew_page_receipt(store, uid, content, now):
+    """Keep the receipt of an unfinished page. Delivery of the page's units needs it, so it may not expire first."""
+
+    def commit(tx):
+        ledger = tx.get('content', f'{uid}/{content}')
+        if not ledger or ledger.get('status') == 'completed' or not config.receipt_expiring(ledger, now):
+            return False
+        ledger['expires_at'] = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS)
+        tx.put('content', f'{uid}/{content}', ledger)
+        return True
+
+    return store.run(commit)
+
+
 def finish_partial(store, path, *, reason, proof, now, register=None, preview=False, retry_aged=False):
     """Fresh transactional fence, including producer completion during planning.
 
@@ -68,6 +89,8 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
         observation.clear()
         tx = FirestoreTransaction(store.client, store.namespace, raw)
         row = tx.get('conversations', f'{uid}/{cid}')
+        if RETAINED_AT in row:
+            return 'state_changed'
         selected_segment = segment
         job = tx.get('jobs', segment)
         if row.get('record_audio_partial') and not job.get('partial_coordinator'):
@@ -109,9 +132,13 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             if register is None or row.get('record_lane_owner') != 'batch_live_v1':
                 return 'not_pending'
             job = register(tx, uid, cid, row)
+            # The registration plan uses zero for deterministic comparison. Only a new reservation starts here.
+            job['enqueued_at'] = now
         if (job.get('policy') or {}).get('provider_reason') == 'byok':
             return 'byok_refused'
         tx.check_privacy(uid, (cid,), expected_generation=job['privacy_generation'])
+        if repair_hold.is_held(uid, cid):
+            return 'repair_hold'
         mark = row.get('record_audio_partial') or {}
         aged_retry = retry_aged and repair_config.jobs_enabled()
         if config.partial_barrier(row) and job.get('partial_coordinator'):
@@ -130,6 +157,8 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             'applied_generation': mark.get('applied_generation', 0),
             'finished_partial_at': mark.get('finished_partial_at', datetime.fromtimestamp(now, timezone.utc)),
         }
+        if applied_at := (row.get('record_audio_partial') or {}).get('applied_at'):
+            mark['applied_at'] = applied_at
         if aged_retry:
             mark['repair_attempted_at'] = datetime.fromtimestamp(now, timezone.utc)
         # A changed upload revision or proof-gated aged retry reopens the
@@ -149,6 +178,7 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             row=row,
             job=job,
         )
+        observation['paused'] = custody.seal_fields(row)
         tx.put('jobs', selected_segment, job)
         tx.flush()
         raw.update(
@@ -156,6 +186,7 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             {
                 'record_audio_closed': False,
                 'record_audio_partial': mark,
+                **observation['paused'],
                 'record_upload_sessions': {},
                 **pushd_marker_patch(row, {}),
             },
@@ -164,6 +195,8 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
 
     try:
         result = run_transactional(store.client, commit, transient=True)
+        if result == 'partial_finished' and observation.get('paused'):
+            custody.observe(custody.SEALS)
         if result == 'partial_finished' and observation.get('expired'):
             lease_metrics.EXPIRED_SEALED.inc()
         if result == 'upload_pending' and observation.get('would'):
@@ -175,40 +208,59 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
         return 'privacy_refused'
 
 
-def update_run(store, pending, barrier, expected_run, run, *, now, applied=False):
+def update_run(store, pending, barrier, expected_run, run, *, now, applied=False, completed_page=None):
     """CAS the coordinator and marker in one transaction; never overwrite text."""
     uid, cid, segment = pending['owner_id'], pending['conversation_id'], pending['segment_id']
     row_ref = store.client.collection('users').document(uid).collection('conversations').document(cid)
 
+    committed_row = None
+
     @firestore.transactional
     def commit(raw):
+        nonlocal committed_row
+        committed_row = None
         tx = FirestoreTransaction(store.client, store.namespace, raw)
         row = tx.get('conversations', f'{uid}/{cid}')
         job = tx.get('jobs', segment)
         if (
-            not config.enabled()
+            RETAINED_AT in row
+            or not config.enabled()
             or job.get('state') != 'record_pending'
             or not job.get('partial_coordinator')
             or job.get('partial_run') != expected_run
         ):
             return False
-        if row.get('discarded') or (job.get('policy') or {}).get('provider_reason') == 'byok':
+        if row.get('deleted') or row.get('discarded') or (job.get('policy') or {}).get('provider_reason') == 'byok':
             return False
         require_record_audio_barrier(row, expected=barrier)
         tx.check_privacy(uid, (cid,), expected_generation=pending['privacy_generation'])
+        if repair_hold.is_held(uid, cid):
+            return False
         mark = dict(row['record_audio_partial'])
+        waited_for = int(mark.get('generation') or 0)
+        held = waited_for == 0 or int(mark.get('applied_generation') or 0) < waited_for
         mark['generation'] = run['generation']
-        if applied:
+        if applied and mark.get('applied_generation') != run['generation']:
             mark['applied_generation'] = run['generation']
+            if held:
+                # The repair that held the card ends here: the text is whole (utils/conversations/v3/quiet_late.py).
+                # One that starts and ends with this write, for audio sent twice, never held it.
+                mark['applied_at'] = datetime.fromtimestamp(now, timezone.utc)
         job.update(partial_run=run, available_at=run['next_inventory_at'] if run.get('complete') else now + 60)
         if run.get('retired_at'):
             job['state'] = 'partial_retired'
         # Attach the encrypted plan to the coordinator's normal audio outbox.
         if run.get('plan_uri'):
             job['audio_uri'] = run['plan_uri']
+        sync_input_age_deleted(job)
         tx.put('jobs', segment, job)
         tx.flush()
         raw.update(row_ref, {'record_audio_closed': False, 'record_audio_partial': mark})
+        if completed_page and row.get('record_retry_partial'):
+            committed_row = row
         return True
 
-    return run_transactional(store.client, commit, transient=True)
+    changed = run_transactional(store.client, commit, transient=True)
+    if changed and committed_row is not None and completed_page:
+        mobile_late_metrics.observe_page(store.client, pending, committed_row, *completed_page)
+    return changed

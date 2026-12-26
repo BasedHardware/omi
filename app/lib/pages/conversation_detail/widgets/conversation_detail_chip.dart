@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
+import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 
 /// The conversation page's inks (Omi v8 `--i80`, `--i55`, `--i14`): words at 80 % of the primary
 /// ink, labels in the tertiary ink (55 %), hairlines at 14 %.
@@ -22,6 +25,28 @@ class ConversationDetailChip extends StatelessWidget {
     this.startPadding = 13,
     this.maxLines = 1,
   });
+
+  static Widget liveStatus(BuildContext context, {required Key key, required bool paused, String length = ''}) {
+    final waiting = paused && LiveConversationPauseButton.pendingIn(context);
+    final label = waiting
+        ? context.l10n.waitingForDevice
+        : paused
+            ? context.l10n.paused
+            : [context.l10n.live, if (length.isNotEmpty) length].join(' · ');
+    return Semantics(
+      label: label,
+      excludeSemantics: true,
+      child: ConversationDetailChip(
+        key: key,
+        icon: waiting
+            ? const QuietSpinner(size: OmiSpinnerSize.small)
+            : paused
+                ? const Icon(Icons.pause_rounded)
+                : const OmiBreathingDot(),
+        label: label,
+      ),
+    );
+  }
 
   final Widget icon;
   final String label;

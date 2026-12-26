@@ -65,13 +65,9 @@ typical-cohort receipt. Roll back new-admission isolation with `=off`; accepted
 work retains its saved policy. The workspace preflight vendors the pure source
 and verifies its bytes against the serving release before applying exclusion.
 
-On production `backend-integration` and `backend-sync`,
-`BATCH_PIPELINE_SERVING_ENABLED=true` starts a supervised 20-second
-reconciliation loop. Sync has CPU allocated between requests and, under its
-two-worker profile, starts the loops only in its elected local maintenance
-process. Backfill stays off because it has request-based CPU and a zero minimum.
-The loop recovers leases/retries, drains ordered log entries, projects C's durable
-outbox and refreshes queue-age metrics. Configure
+On the selected always-CPU backend host, `BATCH_PIPELINE_SERVING_ENABLED=true` starts a supervised
+20-second reconciliation loop. It recovers leases/retries, drains ordered log
+entries, projects C's durable outbox and refreshes queue-age metrics. Configure
 an explicit prod/dev runtime stage, customer data-plane project, shared encryption
 secret and `BUCKET_BATCH_PIPELINE` durable artifact bucket. This bucket must not
 inherit the legacy syncing bucket's one-day lifecycle for pending objects.
@@ -81,7 +77,14 @@ With several serving instances, the periodic ticks (the supervisor and metrics
 scrapes) run maintenance (staging reap, artifact cleanup, enrichment sweep,
 quarantine discovery, lease recovery and the result-ready drain) on one instance
 per 60-second Firestore lease in `{namespace}_leases`. Projection sweeps and
-local samplers stay per instance. Fleet queue gauges use an independent
+local samplers stay per instance, except under `BATCH_PIPELINE_SWEEP_LEADER_ONLY`
+(default on; kill switch `false`): a periodic pass runs the
+projection sweep only on the holder of its own 60-second `serving_sweep` lease,
+apart from maintenance so a slow maintenance pass never sets the sweep's
+cadence. Commit and owner wakes, follow-up discovery and attempts (the fleet's
+capacity for rows no wake names), the held-owner drain and Record admission stay
+on every instance. Non-holders count `outcome=leader_skip` on
+`omi_batch_projection_stock_passes_total`. Fleet queue gauges use an independent
 20-second `queue_metrics` lease in the same store (default sample cadence 40s,
 60s export freshness bound). GPU queue queries use the 60s per-pod fallback
 because autoscaling also consumes per-pod freshness. Set
@@ -168,7 +171,12 @@ RPC gates, so already accepted work drains after rollback.
   retry_after:{segment_id:seconds}}`. Rechecks current fresh restrictions or
   reserves the full-content audio upper bound with the existing stable-content
   backfill quota guard, immediately before GPU compute. The seal is lease-token
-  fenced and required for completion.
+  fenced and required for completion. A worker with Parakeet phrase boosting armed
+  sends `X-Omi-Phrase-Vocabulary: 1` and may also get
+  `vocabularies:{owner_id:{hash,phrases[<=100]}}` for owners with an allowed lease
+  (SCA-9157). It is a hint, never part of the receipt: loads run off the admission
+  executor, wait at most 0.25 s after every decision is final, and a miss omits the
+  owner. Without the header the response and its reads are unchanged.
 - `POST /complete`: `{stage,token,result:{segment_id,result_uri,outcome}}`;
   returns `{accepted:bool}`. Exact duplicate completion is idempotent.
 - `POST /redrive-dead`: `{stage,segment_id}`; redrives historical pending dead
@@ -246,8 +254,13 @@ Inside the cohort, selection reads `BATCH_VENDOR_ROUTE_TABLE` (schema in
 (`config/stt_provider_policy.py`), skips unhealthy vendors, sends the GPU floor share
 (`gpu_floor_percent`, a stable owner bucket independent of the ramp) to GPU wherever GPU is
 capable, then takes the cheapest (or, for an ordered table, the first) remaining route that is not
-failover-only. `failover_only` is a per-table choice; since 2026-11-27 the prod table starts languages
-Parakeet cannot serve on Soniox. If no capable route is healthy, the unit still takes its first capable vendor
+failover-only. `failover_only` is a per-table choice. Since 2026-12-25 (`he-soniox-1225`) Hebrew (`he`) starts on
+Soniox too, for uploads and for native recordings (`record_provider.TABLE_ROUTED_LANGUAGES`; other native
+recordings Parakeet cannot serve still start on Modulate, whatever their row says). Since 2026-12-18 (SCA-3656) the
+prod table starts CJK and code-switched audio (`und`, which is how `multi`/unknown units reach vendor selection,
+plus `zh`, `ko`, `yue`, `vi`, `th`) on Soniox, while Japanese (`ja`) joins every other language Parakeet cannot
+serve on Modulate (the provider stage's strict-VAD speech floor applies to both vendors). Until then
+`cjk-soniox-1214` started `ja` on Soniox as well. If no capable route is healthy, the unit still takes its first capable vendor
 route and the provider stage holds it with its audio. Selection never mints a vendor intent.
 
 | Lever | Effect |
@@ -255,6 +268,7 @@ route and the provider stage holds it with its audio. Selection never mints a ve
 | `BATCH_VENDOR_ROUTING_ENABLED=false` | Kill switch: every new admission takes today's routing. In-flight units finish on the route stamped at admission. |
 | `batch-vendor-routing` ramp percent (env fallback `BATCH_VENDOR_ROUTING_PERCENT`) | Owner share routed from the table. It uses the batch bucket and is clamped to the batch percent at read, and refused above it at write. |
 | `BATCH_VENDOR_ROUTE_TABLE` | The table. Invalid JSON or schema serves the last valid table in that process, else today's routing (`..._vendor_route_table_loads_total{outcome}`). |
+| `BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED=false` | Serves `BATCH_VENDOR_ROUTE_TABLE_PREVIOUS` (`soniox-unsupported-1127`: every language Parakeet cannot serve on Soniox) instead of the table; unset previous keeps the table. |
 
 **Ramp-name caveat.** A `_ramp` reader older than the `batch-vendor-routing` name rejects the
 whole document and serves last-known-good (legacy mode `on` on a cold start). Write that ramp
@@ -338,7 +352,7 @@ Merging config is not a deployment or a successful production E2E receipt.
 | Consumer | Deployed host / setting |
 | --- | --- |
 | `routers/sync.py` → `intake.accept_upload` → `database.batch_pipeline_intake.admit` → `config.batch_pipeline.enabled_for` | Cloud Run `backend`, `backend-sync`, `backend-sync-backfill`, `backend-integration`, and the same backend image on GKE `backend-listen`; identical David-only gate on each |
-| `main.py` → `start_serving_from_env` → recovery/projection/cleanup | Cloud Run `backend-integration` (minimum three, CPU throttling disabled) and prod `backend-sync` (minimum zero, CPU throttling disabled); Sync's two-worker profile starts loops only in its elected local maintenance process. `backend-sync-backfill` stays off with request-based CPU and minimum zero |
+| `main.py` → `start_serving_from_env` → recovery/projection/cleanup | Only Cloud Run `backend-integration`; existing deployment has minimum three instances and CPU throttling disabled. Other CPU hosts keep the pump off |
 | `compute_client.from_env` | Dedicated GPU worker; HTTPS base `https://backend-sync-hhibjajaja-uc.a.run.app`, exact same OIDC audience |
 | `routers/batch_pipeline.verify_worker` → spend admission | Only Cloud Run `backend-sync` is configured to accept `batch-pipeline-worker@based-hardware.iam.gserviceaccount.com` with that audience |
 | `diarizer.batch_pipeline_runtime` | Separate prod worker chart, fixed4 with scaler off until qualification. The prepared OD/Spot cutover has each HPA1–12 on fresh admissible queued-unit counts (total2–24), requiring a measured target and approval; worker's own upload-admission gate stays false. |
@@ -1048,6 +1062,11 @@ daily audio ceiling) and never draw on the backfill speech budget.
 
 ### Recovery dispatch loop
 
+`BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED` defaults on. Only explicit
+`false` skips the inline quarantine scan while the dedicated interval is
+positive. Restore `true` to resume both scans. Stock observation, explicit
+reconcile and the inline fallback with dispatch disabled remain active.
+
 `BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS` (default `5`; `off` or
 `<= 0` dispatches only from the serving pass): the serving runtime runs the
 quarantine recovery sweep on its own loop beside the serving pass, on the
@@ -1335,9 +1354,11 @@ the kill switch; negative, NaN or above 3600 keeps 900):
   once the cursor is strictly past the mark. Desync requires keyset pagination:
   with `BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED=false` every page is the
   head, so offset, backoff and pass bounds stay off.
-- **Offset.** A process's first discovery page starts at a hashed point between
-  the oldest persisted/ready commit and now. The hash covers host, pid and
-  start time, and the seed costs one 1-row read. The page still
+- **Offset.** A process's first discovery page starts at the commit time of a
+  random persisted/ready row (one 1-row read in key order), so every open row is
+  equally likely to be read however many rows its day committed
+  ([why](listen_pusher_pipeline/changes/2026-12-22-followup-random-row-start.md)). A store without
+  that read uses a hashed point between the oldest commit and now. The page still
   wraps to the head at its end, and every pass also wraps as soon as its cursor
   reaches rows committed after that pass began (a high-water mark, re-armed
   on each wrap). Arrivals that keep every page full can therefore neither

@@ -109,7 +109,24 @@ PINNED: dict[str, dict[str, str]] = {
         # notes-17 applies normalized output-language instructions to every notes writer.
         # SCA-9051 re-pins notes-17 for agent packet source coverage and aligned
         # post-generation language filtering. Existing checkpoints stay reusable.
-        'notes-17': 'b42113b70df072cac813bc946335a2d37ed3bb47bcf2b4e8aec156211678cf0f',
+        # #28583 re-pins notes-17 in place: held-summary mode binds max_tokens/max_retries=0
+        # without changing ordinary notes prompt text or output, so existing checkpoints stay reusable.
+        # Re-pinned in place (CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION): voice-work cards stop receiving the
+        # follow-ups rule in their volatile quality_rules. Those cards get a distinct input fingerprint; identical
+        # inputs keep identical prompts and output, so notes-17 checkpoints stay reusable.
+        # SCA-9633 / SCA-4247 re-pins notes-17 in place. agent_window and background_flex scope Flex
+        # transport budgets for notes/action-items/app-results without changing notes prompt inputs,
+        # turn budget, or output schema, so completed notes-17 checkpoints remain reusable.
+        # Removing unused app selection and learnings code also leaves notes inputs and output unchanged.
+        'notes-17': '1aa328875ac1cda2ab7bdabede041af5272f3d5c8bc9ab095ba6165a1cec0e9a',
+        # notes-18 adds the task ownership and implicit-commitment rules (SCA-10325).
+        # Re-pinned in place (from-segments durable handoff): a dependency deadline in the notes step now always
+        # raises TimeoutError. Prompt inputs and output are unchanged, so notes-18 checkpoints stay reusable.
+        # SCA-5350 re-pins notes-18 in place: deleting the unserved notes-packet-v2 arm edits these files
+        # without changing what any account sends, so notes-18 checkpoints stay reusable.
+        # SCA-6637 re-pins notes-18 in place: notes_agent_tools.py keeps the agent's memory and task lookups to the
+        # newest rows, as they were. The prompt and output schema are unchanged, so checkpoints stay reusable.
+        'notes-18': 'a1ef92131c13508bbb3a4b960e357d98df17e394e53d306645e804244f6afa07',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
@@ -117,7 +134,19 @@ PINNED: dict[str, dict[str, str]] = {
     # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
     # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
     # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
-    'l1': {'l1-1': '38995173b2461faf48563b59647ed0353fcf49b78ea2d22913805146c12d04d5'},
+    # Removed unused model classes, learnings extractor and prompt. L1 prompt inputs and output schema are unchanged.
+    # The background Flex scope extends only the gateway request timeout in extract_memories_from_text.
+    # It leaves the prompt and output schema unchanged, so existing l1-1 checkpoints remain reusable.
+    'l1': {
+        'l1-1': '84d962a4d0ab218e59050764774a595d4b4b930125f8a608800e6c2d005c5164',
+        # l1-2 adds the joke, self-introduction, insurance and name rules (SCA-10325).
+        # SCA-10324 adds internal `Evidence.source_usable` (`exclude=True`) in models/memories.py for AI user-profile
+        # read gating; L1 prompt inputs and output schema are unchanged, so existing l1-2 checkpoints remain reusable.
+        'l1-2': '19633fc8713c7a0ff2e24d1fc6926219668b738c19c9f0f59fe4df31a053f339',
+        # l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on); the labelled prompt
+        # is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
+        'l1-3': 'de6ad27e977725c1899f9ce74a44929f0db9d0f86b6b80d7932dfe8b34912e0b',
+    },
 }
 
 

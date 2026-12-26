@@ -36,11 +36,22 @@ class PlaudDeviceConnection extends DeviceConnection {
 
   @override
   Future<void> disconnect() async {
-    if (_sessionId != null) {
+    final sessionId = _sessionId;
+    if (sessionId != null) {
+      // Stop the recording even if stopping the sync fails, or the NotePin
+      // keeps recording and draining its battery after we disconnect.
       try {
         await _stopSync();
-        await _stopRecord(_sessionId!);
-      } catch (_) {}
+      } catch (e) {
+        Logger.debug('[PLAUD] Stop sync failed on disconnect: $e');
+      }
+      try {
+        await _stopRecord(sessionId);
+      } catch (e) {
+        Logger.debug('[PLAUD] Stop record failed on disconnect: $e');
+      } finally {
+        _sessionId = null;
+      }
     }
 
     await _notificationSub?.cancel();
@@ -248,7 +259,9 @@ class PlaudDeviceConnection extends DeviceConnection {
           await Future.delayed(Duration(seconds: attempt)); // Exponential backoff: 0s, 1s, 2s
         }
 
-        await _stopRecord(0);
+        // Stop the session a failed attempt left recording, else any stale one.
+        await _stopRecord(_sessionId ?? 0);
+        _sessionId = null;
         await Future.delayed(const Duration(milliseconds: 500));
 
         final recordInfo = await _startRecord();
@@ -268,6 +281,17 @@ class PlaudDeviceConnection extends DeviceConnection {
       }
     }
 
+    // Setup failed after a recording started: stop it rather than leave it running.
+    final orphan = _sessionId;
+    if (orphan != null) {
+      try {
+        await _stopRecord(orphan);
+      } catch (e) {
+        Logger.debug('[PLAUD] Stop record failed after setup failure: $e');
+      } finally {
+        _sessionId = null;
+      }
+    }
     return false;
   }
 

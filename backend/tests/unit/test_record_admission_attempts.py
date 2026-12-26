@@ -1,6 +1,8 @@
 """Count claimed drain attempts once, even when the transaction body repeats."""
 
 import asyncio
+import inspect
+import time
 from copy import deepcopy
 from unittest.mock import AsyncMock, Mock
 
@@ -11,6 +13,7 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
 from tests.unit.test_record_drain_pacing import _store
 from utils.batch_pipeline import live
 from utils.batch_pipeline.metrics import QueueMetrics
+from utils.other import private_sync_get_metrics as usage
 
 
 def counts(metrics):
@@ -62,7 +65,7 @@ async def test_count_once_per_claim_despite_replayed_transactions(monkeypatch, e
 async def test_claim_lost_before_admission_is_not_an_attempt(monkeypatch):
     store = _store(1)
     metrics = QueueMetrics(registry=CollectorRegistry())
-    monkeypatch.setattr(store, 'due', lambda *_: ['s0'])
+    monkeypatch.setattr(store, 'due_records', lambda *_, **__: [('s0', 1.0)])
     store.rows['jobs', 's0']['available_at'] = float('inf')
     await live.drain_recordings(store, metrics=metrics)
     assert counts(metrics) == []
@@ -176,9 +179,50 @@ async def test_real_admission_attributes_barrier_and_discovery_separately(monkey
     monkeypatch.setattr(live.go_native_record, 'resume', AsyncMock(return_value=None))
     monkeypatch.setattr(live, 'create_storage_client', Mock())
     monkeypatch.setattr(live, 'create_artifact_store', Mock())
-    listing = Mock(side_effect=TimeoutError('raw capture manifest index budget exhausted'))
+    callers = []
+    monkeypatch.setattr(usage, '_callers', set())
+
+    def refused_inventory(*args, **kwargs):
+        callers.append(usage._first_party_caller(inspect.currentframe().f_back))
+        raise TimeoutError('raw capture manifest index budget exhausted')
+
+    listing = Mock(side_effect=refused_inventory)
     monkeypatch.setattr(live, 'list_audio_chunks', listing)
     await live.drain_recordings(store, metrics=metrics)
     assert listing.call_count == int(closed)
+    assert callers == (['utils.batch_pipeline.live:list_admission_chunks'] if closed else [])
     stage, reason = ('discovery', 'inventory_limit') if closed else ('barrier', 'barrier_open')
     assert counts(metrics) == [({'stage': stage, 'outcome': 'retry', 'reason': reason}, 1)]
+
+
+@pytest.mark.asyncio
+async def test_admission_listing_is_strict_and_missing_manifest_stays_pending(monkeypatch):
+    # LC-4: admission lists raw packs strictly, and a missing custody manifest can still
+    # arrive later, so it retries instead of being dead-lettered.
+    store = _store(1)
+    # A young row: the manifest can still land within the grace window.
+    store.rows['jobs', 's0'].update(
+        conversation_id='conversation', record_snapshot={}, record_content_id='synthetic', enqueued_at=time.time()
+    )
+    store.client = Mock()
+    store.client.collection().document().collection().document().get().to_dict.return_value = {
+        'record_lane_owner': 'batch_live_v1',
+        'status': 'completed',
+        'record_audio_closed': True,
+        'finished_at': 'finish',
+        'record_upload_revision': 2,
+    }
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'true')
+    monkeypatch.setattr(live.go_native_record, 'resume', AsyncMock(return_value=None))
+    monkeypatch.setattr(live, 'create_storage_client', Mock())
+    monkeypatch.setattr(live, 'create_artifact_store', Mock())
+    listing = Mock(side_effect=ValueError('raw capture has no unique custody manifest'))
+    monkeypatch.setattr(live, 'list_audio_chunks', listing)
+    await live.drain_recordings(store)
+    assert listing.call_count == 1
+    assert listing.call_args.kwargs['strict_raw'] is True
+    assert listing.call_args.kwargs['require_archive'] is True
+    job = store.rows['jobs', 's0']
+    assert job['state'] == 'record_pending'
+    assert 'dead_letter_reason' not in job

@@ -589,6 +589,15 @@ abstract class DeviceConnection {
 
   RingInfo? get lastRingInfo => null;
 
+  /// Whether the pendant's RTC was valid when this physical connection was
+  /// established, captured before time sync updates the device clock.
+  /// `null` when unknown, unsupported, or not yet probed.
+  bool? get rtcValidAtConnect => null;
+
+  /// Whether this device was already locally paired on this phone before this
+  /// connection ran `_markDevicePaired`. `null` when unknown.
+  bool? get wasLocallyPairedBeforeConnect => null;
+
   int get ringEffectiveCaps => lastRingInfo?.effectiveCaps ?? 0;
 
   bool get ringLivePersistEnabled => false;

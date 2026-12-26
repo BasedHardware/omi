@@ -1,19 +1,20 @@
 # Pre-registration: cancel-flow offers for trial and yearly cancellers (`cancel-flow-offer`)
 
-**Status: enrolling since 2026-12-12 07:39 UTC.** The Omi flag store rule is active at 100% (version 246), switched
-on at Nik's order; half of each group stays control by the server hash. PostHog experiment 708673 started at the
-same time. Only app builds from 1.0.608 show the offer, so the first readers arrive when that version is in a
-store. Off switch: set the rule inactive. Approved by Nik on 2026-12-09: set C, the offer depends
-on the cancel reason; a yearly price is shown per month, with the yearly charge stated right under it. No new
-price: US$199 is the first-year price Nik approved for test 4.
+**Stopped early on 2026-12-15 at 20:30 UTC.** Enrollment began on Dec 12 at 07:39 UTC (v246).
+At Nik's request, the backend rule was disabled (v272) and PostHog experiment 708673 ended.
+The day-30 outcome was still pending. Offers already applied in Stripe remain in effect.
+
+## Original protocol
+
+Nik approved set C on 2026-12-09. The offer depends on the cancellation reason. The screen shows the
+monthly equivalent above the annual charge. The US$199 first year uses the price approved for test 4.
+Clients support the offer starting with 1.0.608.
 
 **Question.** On the last cancel step, do trial cancellers and paid yearly cancellers keep their plan more
 often when they get an offer that answers their reason than with today's screen?
 
-**Why.** Stripe, cancel requests Dec 9 back 14 days, all channels: 685. Trials 430 (yearly trial 288, monthly
-trial 142) and paid yearly 89 get no offer today; paid monthly (160) gets the live 50%-off-3-months stay offer
-(`utils/retention_offer.py`, 54 redemptions since Oct 25). In-app, 227 of 530 stated reasons were "too
-expensive".
+**Why.** Trials and paid yearly get no offer today; paid monthly gets the live 50%-off-3-months stay offer
+(`utils/retention_offer.py`). "Too expensive" is the most common stated reason in-app. The counts are private.
 
 **Enrollment.** Omi flag store rule `cancel-flow-offer`, read only by the backend at
 `GET /v1/payments/cancel-flow-offer?reason=…`, which the app calls when the last cancel step opens. The
@@ -72,9 +73,8 @@ Read separately for three groups: trial too expensive, trial other reasons, paid
 **Secondary / guardrails.** Revenue at day 60 per exposed account (paid invoices net of refunds); refunds and
 disputes on accepted offers; first-charge failures after an extension.
 
-**Sample size.** About 21 eligible cancel flows a day (registry, Nov 25 to Dec 9), most of them trials. Trial
-groups reach about 300 per arm in roughly 4 weeks at 100%; paid yearly too expensive is small (about 45 paid
-yearly cancels a week, of which a share say too expensive) and reads only large effects.
+**Sample size.** Most eligible cancel flows are trials; plan for about 300 per arm in each trial group. Paid
+yearly too expensive is small and reads only large effects. Expected volume is private.
 
 **Decision rule.** Ship an offer for a group when its day-30 plans kept beats control by at least 10 points
 with both arms at 300+ exposed accounts and day-60 revenue per exposed account is not lower; otherwise keep

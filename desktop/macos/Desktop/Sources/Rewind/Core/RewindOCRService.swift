@@ -407,12 +407,15 @@ actor RewindOCRService {
       request.usesLanguageCorrection = Self.usesLanguageCorrection()
       request.recognitionLanguages = Self.recognitionLanguages
 
-      let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-
-      do {
-        try handler.perform([request])
-      } catch {
-        throw RewindError.ocrFailed(error.localizedDescription)
+      // Drain Vision's per-frame intermediate buffers now: this runs on the cooperative pool,
+      // which has no per-job autorelease pool, so they would otherwise pile up across frames.
+      try autoreleasepool {
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+          try handler.perform([request])
+        } catch {
+          throw RewindError.ocrFailed(error.localizedDescription)
+        }
       }
     }
   }

@@ -28,6 +28,7 @@ from datetime import date, datetime, timezone
 from typing import Literal
 from collections.abc import Mapping
 
+from config.flag_evaluations import record as record_evaluation
 from config.policy.batch import cohort_bucket
 from config.shadow_expiry import SHADOW_EXPIRES
 
@@ -41,10 +42,8 @@ _MODES: frozenset[str] = frozenset(('off', 'shadow', 'serve'))
 # its family is bound in env, ramped to serve or retired; never add one.
 _LEGACY_SHADOW_DEFAULT: frozenset[str] = frozenset(
     {
-        'CALLS_RECAP_MODE',
         'CAPTURE_COVERAGE_MODE',
         'LIFECYCLE_V2_MODE',
-        'NOTES_PACKET_V2_MODE',
         'SPEAKER_EVIDENCE_MODE',
     }
 )
@@ -60,9 +59,7 @@ WAVE2_MODES = frozenset(
         'SPEAKER_EVIDENCE',
         'MEDIA_NOISE',
         'CAPTURE_COVERAGE',
-        'NOTES_PACKET_V2',
         'LIFECYCLE_V2',
-        'CALLS_RECAP',
     )
 )
 WAVE2_COHORT_SALT = 'capture-speaker-notes:wave2'
@@ -76,25 +73,15 @@ PUSHER_RECORD_CLOSE_NOTIFY_SERVE_UID_SHA256S_ENV = 'PUSHER_RECORD_CLOSE_NOTIFY_E
 RECORD_TOKEN_LEASE_MODE_ENV = 'RECORD_TOKEN_LEASE_MODE'
 RECORD_TOKEN_LEASE_SERVE_PERCENT_ENV = 'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT'
 RECORD_TOKEN_LEASE_SERVE_UID_SHA256S_ENV = 'RECORD_TOKEN_LEASE_MODE_SERVE_UID_SHA256S'
-FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV = 'FROM_SEGMENTS_CONTINUED_PROCESSING_MODE'
-FROM_SEGMENTS_CONTINUED_PROCESSING_SERVE_PERCENT_ENV = 'FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT'
-FROM_SEGMENTS_CONTINUED_PROCESSING_SERVE_UID_SHA256S_ENV = 'FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_UID_SHA256S'
 CAPTURE_COVERAGE_MODE_ENV = 'CAPTURE_COVERAGE_MODE'
 CAPTURE_COVERAGE_SERVE_PERCENT_ENV = 'CAPTURE_COVERAGE_MODE_SERVE_PERCENT'
 CAPTURE_COVERAGE_SERVE_UID_SHA256S_ENV = 'CAPTURE_COVERAGE_MODE_SERVE_UID_SHA256S'
-CALLS_RECAP_SERVE_PERCENT_ENV = 'CALLS_RECAP_MODE_SERVE_PERCENT'
-CALLS_RECAP_SERVE_UID_SHA256S_ENV = 'CALLS_RECAP_MODE_SERVE_UID_SHA256S'
 _COHORT_ENVS = {
     PUSHER_RECORD_CLOSE_NOTIFY_ENV: (
         PUSHER_RECORD_CLOSE_NOTIFY_SERVE_PERCENT_ENV,
         PUSHER_RECORD_CLOSE_NOTIFY_SERVE_UID_SHA256S_ENV,
     ),
-    FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV: (
-        FROM_SEGMENTS_CONTINUED_PROCESSING_SERVE_PERCENT_ENV,
-        FROM_SEGMENTS_CONTINUED_PROCESSING_SERVE_UID_SHA256S_ENV,
-    ),
     RECORD_TOKEN_LEASE_MODE_ENV: (RECORD_TOKEN_LEASE_SERVE_PERCENT_ENV, RECORD_TOKEN_LEASE_SERVE_UID_SHA256S_ENV),
-    'CALLS_RECAP_MODE': (CALLS_RECAP_SERVE_PERCENT_ENV, CALLS_RECAP_SERVE_UID_SHA256S_ENV),
     CAPTURE_COVERAGE_MODE_ENV: (CAPTURE_COVERAGE_SERVE_PERCENT_ENV, CAPTURE_COVERAGE_SERVE_UID_SHA256S_ENV),
 }
 CAPTURE_COVERAGE_SHADOW_PERCENT_ENV = 'CAPTURE_COVERAGE_MODE_SHADOW_PERCENT'
@@ -122,7 +109,7 @@ _expired_logged: set[str] = set()
 
 
 def _shadow_expired(name: str, today: date | None = None) -> bool:
-    """True once a registry shadow row is past readout_by + grace (config/shadow_expiry.py)."""
+    """True once a registry shadow row is at its settlement deadline (config/shadow_expiry.py)."""
     expires = SHADOW_EXPIRES.get(name)
     if expires is None:
         return False
@@ -135,6 +122,13 @@ def _shadow_expired(name: str, today: date | None = None) -> bool:
 
 
 def mode(name: str, default: Mode | None = None, *, environ: Mapping[str, str] | None = None) -> Mode:
+    resolved = _mode(name, default, environ)
+    record_evaluation(name, resolved == 'serve')
+    return resolved
+
+
+def _mode(name: str, default: Mode | None, environ: Mapping[str, str] | None) -> Mode:
+    """mode() without counting, for helpers that record their own single evaluation."""
     resolved = _parse_mode(name, default, environ)
     if resolved == 'shadow' and _shadow_expired(name):
         return 'off'
@@ -160,21 +154,21 @@ def _parse_mode(name: str, default: Mode | None, environ: Mapping[str, str] | No
 def default_on(name: str, *, environ: Mapping[str, str] | None = None) -> bool:
     """A kill switch: on unless explicitly set to a false word. Unknown values stay on."""
     raw = (os.environ if environ is None else environ).get(name, '').strip().lower()
-    if raw in _FALSE:
-        return False
-    if raw and raw not in _TRUE:
+    enabled = raw not in _FALSE
+    if raw and enabled and raw not in _TRUE:
         _warn_once(name, raw)
-    return True
+    record_evaluation(name, enabled)
+    return enabled
 
 
 def default_off(name: str, *, environ: Mapping[str, str] | None = None) -> bool:
     """An opt-in switch: off unless explicitly set to a true word. Unknown values stay off."""
     raw = (os.environ if environ is None else environ).get(name, '').strip().lower()
-    if raw in _TRUE:
-        return True
-    if raw and raw not in _FALSE:
+    enabled = raw in _TRUE
+    if raw and not enabled and raw not in _FALSE:
         _warn_once(name, raw)
-    return False
+    record_evaluation(name, enabled)
+    return enabled
 
 
 def quiet_empty_exit_enabled() -> bool:
@@ -210,6 +204,38 @@ def raw_live_gapped_packs_enabled() -> bool:
     return default_on('RAW_LIVE_GAPPED_PACKS_ENABLED')
 
 
+def partial_playback_conflict_skip_enabled() -> bool:
+    """Partial batch playback writes the chunks after one that conflicts with stored bytes; off stops there."""
+    return default_on('PARTIAL_PLAYBACK_CONFLICT_SKIP_ENABLED')
+
+
+def go_late_notes_rebuild_enabled() -> bool:
+    """Off settles Go's request for new notes after late words without a model call."""
+    return default_on('GO_LATE_NOTES_REBUILD_ENABLED')
+
+
+# Rebuilds of notes that were already finished once, for the whole fleet per UTC day. 0 stops them all.
+# First-time notes neither wait for it nor use it up (utils/enrichment/late_words.py).
+GO_LATE_NOTES_DAILY_LIMIT = 1600
+
+
+def live_audio_hold_enabled() -> bool:
+    """Keep live audio in memory and retry while a deletion gate refuses storage.
+
+    Off restores the previous behavior: a second refusal ends the socket and teardown tries once.
+    """
+    return default_on('LIVE_AUDIO_HOLD_ENABLED')
+
+
+def repeat_audio_trim_enabled() -> bool:
+    """Leave out of a Go upload the samples proven identical to audio Go already holds (SCA-10803).
+
+    Off sends every new upload whole, as before: resent audio is transcribed a second time. A retry of an upload
+    already trimmed is still cut by its receipt.
+    """
+    return default_on('BATCH_REPEAT_AUDIO_TRIM_ENABLED')
+
+
 def inventory_manifest_body_cache_enabled() -> bool:
     return default_on('PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED')
 
@@ -232,7 +258,13 @@ def serving_for(
     name: str, uid: str | None, default: Mode | None = None, *, environ: Mapping[str, str] | None = None
 ) -> bool:
     """Whether the new path serves this uid. ``off`` and ``shadow`` serve only the cohort."""
-    env = os.environ if environ is None else environ
+    serving = _serving(name, uid, default, os.environ if environ is None else environ)
+    record_evaluation(name, serving)
+    return serving
+
+
+def _serving(name: str, uid: str | None, default: Mode | None, env: Mapping[str, str]) -> bool:
+    """serving_for() without counting, so a composite helper records one evaluation per call."""
     # Not mode(): shadow expiry stops the shadow run, never a configured serve cohort.
     current = _parse_mode(name, default, env)
     if current == 'off':
@@ -297,9 +329,20 @@ def shadow_sampled(name: str, uid: str | None, default_percent: float, default: 
     Shadow exists to measure; paying a database write for every user is not needed for that.
     ``<NAME>_SHADOW_PERCENT`` overrides ``default_percent`` (0 to 100).
     """
-    if serving_for(name, uid, default):
+    serving = _serving(name, uid, default, os.environ)
+    sampled = True if serving else _shadow_sampled(name, uid, default_percent, default, serving=False)
+    record_evaluation(name, serving)
+    return sampled
+
+
+def _shadow_sampled(
+    name: str, uid: str | None, default_percent: float, default: Mode | None, *, serving: bool | None = None
+) -> bool:
+    if serving is None:
+        serving = _serving(name, uid, default, os.environ)
+    if serving:
         return True
-    if mode(name, default) != 'shadow' or not uid:
+    if _mode(name, default, None) != 'shadow' or not uid:
         return False
     env = _SHADOW_PERCENT_ENVS.get(name, f'{name}_SHADOW_PERCENT')
     raw = os.getenv(env, '').strip()

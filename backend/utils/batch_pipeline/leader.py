@@ -41,6 +41,9 @@ TABLE = 'leases'
 PUMP_RECOVERY = 'pump_recovery'
 SERVING_MAINTENANCE = 'serving_maintenance'
 SERVING_LEGACY_METRICS = 'serving_legacy_metrics'
+# BATCH_PIPELINE_SWEEP_LEADER_ONLY: the projection sweep. Apart from maintenance, whose slow pass would
+# otherwise set the sweep's cadence.
+SERVING_SWEEP = 'serving_sweep'
 QUEUE_METRICS = 'queue_metrics'
 WORKER_QUEUE_METRICS = 'worker_queue_metrics'
 TIMELINESS_METRICS = 'timeliness_metrics'
@@ -58,6 +61,7 @@ ROLES = STRICT_ROLES | {
     PUMP_RECOVERY,
     SERVING_MAINTENANCE,
     SERVING_LEGACY_METRICS,
+    SERVING_SWEEP,
     QUEUE_METRICS,
     WORKER_QUEUE_METRICS,
     TIMELINESS_METRICS,

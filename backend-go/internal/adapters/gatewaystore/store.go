@@ -30,16 +30,18 @@ const (
 type Config struct {
 	Secret, Secondary string
 	// Plans is the plan catalog the ledger attributes cost to.
-	Plans rules.Plans
+	Plans             rules.Plans
+	DisableAttemptTTL bool
 }
 
 // Store implements the gateway's Operations and Ledger ports.
 type Store struct {
-	db    *docstore.Store
-	keys  keyRing
-	plans rules.Plans
-	clock clock.Clock
-	rand  io.Reader
+	db                *docstore.Store
+	keys              keyRing
+	plans             rules.Plans
+	disableAttemptTTL bool
+	clock             clock.Clock
+	rand              io.Reader
 }
 
 var (
@@ -53,7 +55,7 @@ func New(db *docstore.Store, cfg Config, clk clock.Clock, random io.Reader) (*St
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, keys: keys, plans: cfg.Plans, clock: clk, rand: random}, nil
+	return &Store{db: db, keys: keys, plans: cfg.Plans, disableAttemptTTL: cfg.DisableAttemptTTL, clock: clk, rand: random}, nil
 }
 
 type claimDoc struct {

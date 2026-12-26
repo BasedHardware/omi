@@ -17,11 +17,11 @@ from fastapi.websockets import WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
 from config.ladder_v1 import enabled as ladder_enabled
+from config.refactor_modes import default_on
 from database import conversation_tombstones
 from database.privacy_check_metrics import with_session_census, flush_session_census, reset_session_census
 from database.firestore_read_metrics import FirestoreReadSite
 from database.live_language_profile import get_live_language_sessions
-from config.rollout_cohorts import warm_rollout_cohorts
 from models.capture_coverage import CaptureCommittedEvent
 from models.message_event import (
     FREEMIUM_ACTION_SETUP_ON_DEVICE_STT,
@@ -29,23 +29,22 @@ from models.message_event import (
     MessageEvent,
     MessageServiceStatusEvent,
 )
-from models.users import PlanType, WebhookType
-from database.redis_db import user_webhook_status_db
+from models.users import PlanType
 from utils.analytics import billable_transcription_seconds, billable_transcription_window_seconds, record_usage
 from utils.usage_provenance import live_usage_metadata
-from utils.apps import is_audio_bytes_app_enabled, get_enabled_apps
-from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled, mobile_standard_batch_rollout_enabled
+from utils.apps import is_audio_bytes_app_enabled
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
+from routers.listen.edge import EDGE_SESSIONS
+from routers.listen.producer_wait import early_packets_pending
 from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
 from utils.observability.background_transport import record_teardown as record_background_transport_teardown
-from utils.observability.fallback import record_fallback
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
 from utils.byok import get_byok_keys
 from utils.client_device import resolve_client_device_from_headers
 from utils.journey_metrics_contract import resolve_client_kind_from_headers
-from config.listen_finalization import pushd_endpoint
+from config.listen_finalization import pushd_endpoint, pushd_mirror_endpoint
 from utils.cloud_tasks import is_listen_finalization_dispatch_enabled
 from utils.executors import db_executor, run_blocking, start_background_task, storage_executor
 from utils.fair_use import (
@@ -108,6 +107,7 @@ from utils.observability.demand_cohort import (
 )
 from utils.stt.live_rollout import WindowSelection, managed_chain_enabled, window_allocation, window_selection_kwargs
 from utils.stt.live_metrics import (
+    current_listen_edge,
     COST_CANARY_OUTCOME,
     LIVE_SESSION_TERMINAL_AFTER_TEXT,
     WINDOW_CANARY_OUTCOME,
@@ -179,6 +179,22 @@ def _normalize_client_conversation_id(value: Optional[str]) -> Optional[str]:
         return None
 
 
+def _desktop_idle_heartbeat_mode(request: ListenRequest, *, batch_only: bool) -> str:
+    """Negotiate only after admission. Both direct and LEP1 relay text in order."""
+    if (
+        request.source != 'desktop'
+        or not request.uid
+        or request.codec != 'pcm16'
+        or request.channels != 1
+        or request.sample_rate != 16000
+        or batch_only
+    ):
+        return 'other'
+    if request.websocket.headers.get('x-listen-idle') != 'v1':
+        return 'legacy'
+    return 'text' if default_on('LISTEN_IDLE_HEARTBEAT_ENABLED') else 'control'
+
+
 class ListenSessionRuntime:
     """Stateful session coordinator; subcomponents only communicate through this surface."""
 
@@ -203,6 +219,7 @@ class ListenSessionRuntime:
         self.client_conversation_id = _normalize_client_conversation_id(request.client_conversation_id)
         self.rollout_socket = rollout_socket_for(request.websocket)
         if self.rollout_socket is not None:
+            self.rollout_socket.listen_edge = getattr(request, 'listen_edge', False)
             self.rollout_socket.bind_capture(request.uid, self.client_conversation_id)
         self.recording_session_id = self.client_conversation_id or str(uuid.uuid4())
         self.recording_session_ids_by_conversation: Dict[str, str] = {}
@@ -231,6 +248,7 @@ class ListenSessionRuntime:
         self.server_batch_initialized = False
         self.has_speech_profile = False
         self.conversation_creation_timeout = request.conversation_timeout
+        self.opened_at = time.time()
         self.lc3_frame_duration_us: Optional[int] = None
         self.task_supervisor = WebSocketTaskSupervisor(
             uid=request.uid, label='listen', gauge=BACKEND_LISTEN_ACTIVE_WS_CONNECTIONS
@@ -281,15 +299,20 @@ class ListenSessionRuntime:
             await self.request.websocket.send_json(event.to_json())
             return True
         except WebSocketDisconnect:
-            self.state.active = False
+            self._phone_gone()
         except RuntimeError as error:
             # The ASGI server refuses a send after close: the socket is gone, so stop
             # queueing events for it instead of failing once per remaining event.
-            self.state.active = False
+            self._phone_gone()
             logger.warning('Listen event delivery after close type=%s', type(error).__name__)
         except Exception as error:
             logger.error('Listen event delivery failed type=%s', type(error).__name__)
         return False
+
+    def _phone_gone(self) -> None:
+        # Sound the phone sent while it waited for its recording is stored first; the hang-up is read after it.
+        if not early_packets_pending(self):
+            self.state.active = False
 
     def send_event(self, event: MessageEvent | CaptureCommittedEvent) -> None:
         if self.state.active:
@@ -460,29 +483,22 @@ class ListenSessionRuntime:
             self._routing_cohort = RoutingCohort(arm)
 
     def _record_session_transcript_outcome(self) -> None:
-        """Emit omi_live_session_transcript_outcome_total exactly once per session.
-
-        Session-end seam: _teardown_components reaches this on every disconnect
-        path after STT initialization (the run() finally). Limitations, on
-        purpose: (1) sessions that fail admission/_bootstrap or crash before
-        the supervisor starts never tear down and are not counted — the same
-        seam the existing LiveSTTAttempt terminal uses; (2) the unit is one
-        accepted backend-STT WebSocket, so a client that reconnects mid
-        conversation counts once per socket: the runtime cannot see the prior
-        socket's transcripts without cross-connection state, and each
-        transcript-less reconnect is itself a user-felt failure. Custom-STT
-        sessions are skipped: their transcripts are the client's own.
-        """
-
+        """Count each supervised socket once, including reconnects. Custom STT is client owned."""
         if getattr(self, '_session_transcript_outcome_recorded', False):
             return
         self._session_transcript_outcome_recorded = True
-        # getattr: harness-constructed runtimes may predate this field; a real
-        # session always sets it in __init__ and defaults to counting.
-        if getattr(self, 'use_custom_stt', False) or getattr(self, 'server_batch_only', False):
+        if getattr(self, 'use_custom_stt', False):
+            return
+        edge = getattr(self.request, 'listen_edge', False)
+        if getattr(self, 'server_batch_only', False):
+            if edge:
+                # A batch socket owes no live text. Only a terminal server error is a fault.
+                EDGE_SESSIONS.labels('batch_failed' if self.state.close_code == 1011 else 'batch_closed').inc()
             return
         try:
             outcome = self._session_transcript_outcome()
+            if edge and outcome in ('transcribed', 'no_transcript'):
+                EDGE_SESSIONS.labels(outcome).inc()
             rollout = getattr(self, 'rollout_socket', None)
             if rollout is not None:
                 if rollout.terminal == 'other' and self.state.stt_terminal_failure:
@@ -786,11 +802,11 @@ class ListenSessionRuntime:
             await self.request.websocket.send_text('ping')
             return True
         except WebSocketDisconnect:
-            self.state.active = False
+            self._phone_gone()
         except RuntimeError as error:
-            self.state.active = False
+            self._phone_gone()
             logger.warning('Listen heartbeat send after close type=%s', type(error).__name__)
-        return False
+        return self.state.active
 
     async def _heartbeat(self) -> None:
         while self.state.active:
@@ -1058,60 +1074,16 @@ class ListenSessionRuntime:
                 await scope.reserve_async(scope.provider, customer_funded=scope.customer_funded)
         return seconds
 
-    async def refresh_mobile_batch_admission(self) -> None:
+    def refresh_mobile_batch_admission(self) -> bool:
+        """Renew the pinned local-preview grant and restore routing on revocation."""
         was_local_preview = bool(getattr(self, 'local_preview_batch', False))
-        if renew_local_preview(self):
-            # Local-preview admission is pinned; integrations degrade by ruling.
-            self.mobile_standard_batch = True
-            return
-        if was_local_preview:
+        admitted = renew_local_preview(self)
+        if was_local_preview and not admitted:
             restore_non_preview_path(self.receiver)
-        if getattr(self, 'first_run_live_words', False) is True:
-            # The phone-file lane takes pendant audio off this socket; the first-run voice step needs it here.
-            self.mobile_standard_batch = False
-            return
-        if mobile_standard_batch_rollout_enabled():
-            await warm_rollout_cohorts(self.request.uid)
-        # Keep live delivery for any enabled integration; inventory errors retain live.
-        checked = getattr(self, '_mobile_batch_checked_at', -float('inf'))
-        now = time.monotonic()
-        if now - checked < 30:
-            if not mobile_standard_batch_enabled(self.request.uid):
-                self.mobile_standard_batch = False
-            return
-        self._mobile_batch_checked_at = now
-        self.mobile_standard_batch = False
-        if mobile_standard_batch_enabled(self.request.uid) and self.private_cloud_sync_enabled:
-            try:
-                private_enabled = bool(
-                    await self.persistence.call(user_db.get_user_private_cloud_sync_enabled, self.request.uid)
-                )
-                has_apps = bool(await self.persistence.call(get_enabled_apps, self.request.uid))
-                has_webhook = bool(await self.persistence.call(get_audio_bytes_webhook_seconds, self.request.uid))
-                transcript_webhook = bool(
-                    await self.persistence.call(
-                        user_webhook_status_db, self.request.uid, WebhookType.realtime_transcript
-                    )
-                )
-                self.mobile_standard_batch = (
-                    private_enabled
-                    and not has_apps
-                    and not has_webhook
-                    and not transcript_webhook
-                    and not self.use_custom_stt
-                )
-            except Exception:
-                record_fallback(
-                    component='stt_selection',
-                    from_mode='batch',
-                    to_mode='live',
-                    reason='other',
-                    outcome='recovered',
-                    log=logger,
-                )
+        return admitted
 
     async def _start_pusher(self) -> None:
-        await self.refresh_mobile_batch_admission()
+        self.refresh_mobile_batch_admission()
         if not PUSHER_ENABLED:
             return
         audio_bytes_enabled = (
@@ -1137,6 +1109,7 @@ class ListenSessionRuntime:
                 # persistence admission AND a pusher capability acknowledgment.
                 audio_timeline_v2=bool(getattr(self.state, 'capture_timeline_v2', False)),
                 audio_timeline_spans=bool(getattr(self.state, 'capture_timeline_spans', False)),
+                mirror_url=pushd_mirror_endpoint(self.request.uid, private_cloud=self.private_cloud_sync_enabled),
                 pushd_url=pushd_endpoint(
                     self.request.uid,
                     cloud_tasks=is_listen_finalization_dispatch_enabled(),
@@ -1197,12 +1170,22 @@ class ListenSessionRuntime:
         if self.use_custom_stt:
             # Custom-STT clients produce their own transcripts; no backend provider serves.
             return MessageServiceStatusEvent(status='ready')
+        idle_heartbeat = None
+        platform = getattr(getattr(self, 'client_device_context', None), 'platform', None)
+        if platform == 'windows':
+            self.state.idle_heartbeat_mode = _desktop_idle_heartbeat_mode(
+                self.request, batch_only=getattr(self, 'server_batch_only', False)
+            )
+            if self.state.idle_heartbeat_mode == 'text':
+                idle_heartbeat = 'v1'
+        local_preview = bool(getattr(self, 'local_preview_batch', False))
         if getattr(self.receiver, 'cloud_live_suppressed', False):
             # Deferred stream: nothing serves yet, so name no provider.
             return MessageServiceStatusEvent(
                 status='ready',
-                mobile_standard_batch=getattr(self, 'mobile_standard_batch', False),
-                local_preview=True if getattr(self, 'local_preview_batch', False) else None,
+                idle_heartbeat=idle_heartbeat,
+                mobile_standard_batch=local_preview,
+                local_preview=True if local_preview else None,
                 server_batch_only=True if getattr(self, 'server_batch_only', False) else None,
             )
         serving = self.receiver._serving_provider()
@@ -1210,8 +1193,10 @@ class ListenSessionRuntime:
         fell_back = bool(serving) and bool(selected) and serving != selected
         return MessageServiceStatusEvent(
             status='ready',
+            idle_heartbeat=idle_heartbeat,
             provider=serving,
-            mobile_standard_batch=getattr(self, 'mobile_standard_batch', False),
+            mobile_standard_batch=local_preview,
+            local_preview=True if local_preview else None,
             reason=f'fallback_from_{selected}' if fell_back else None,
         )
 
@@ -1221,17 +1206,26 @@ class ListenSessionRuntime:
             self.recovery_enabled = session_recovery_enabled(self)
         token = current_recovery_enabled.set(self.recovery_enabled)
         cohort_token = current_routing_cohort.set(None)
+        edge_token = current_listen_edge.set(getattr(self.request, 'listen_edge', False))
         demand_token = current_demand.set(None)
         policy_token = current_listen_policy.set(None)
+        self._receive_scheduled = False
         try:
             await self._run()
         finally:
+            if (early := getattr(self, 'early_packets', None)) is not None:
+                await early.close()
             # Also a session that ended before _teardown (prepare's 1013 refusal): the registry is process-wide.
             unregister_listen_session(self)
             current_listen_policy.reset(policy_token)
             current_demand.reset(demand_token)
+            current_listen_edge.reset(edge_token)
             current_routing_cohort.reset(cohort_token)
             current_recovery_enabled.reset(token)
+            if not self._receive_scheduled:
+                archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
+                if archive is not None and getattr(archive, 'durable', False) is True:
+                    archive.finish_idle_writers()
 
     async def _run(self) -> None:
         if not await self._admit() or not await self._bootstrap():
@@ -1281,8 +1275,21 @@ class ListenSessionRuntime:
             )
             if not self.use_custom_stt:
                 self._no_audio_observation = ListenNoAudioObservation()
+            # Do not advertise phone-file routing until empty cleanup is fenced.
+            if self.local_preview_batch:
+                cid = self.state.current_conversation_id
+                if not cid or not await self.persistence.call(
+                    quiet_finalization.arm,
+                    self.request.uid,
+                    cid,
+                    self.conversation_creation_timeout,
+                    mobile_preview=True,
+                ):
+                    self.local_preview_batch = False
+                    restore_non_preview_path(self.receiver)
             await self._start_pusher()
             receive_task = self.task_supervisor.create_task(self.receiver.receive_data(), name='receive')
+            self._receive_scheduled = True
             background.extend(
                 [
                     self.task_supervisor.create_lifetime_task(self._heartbeat(), name='heartbeat'),
@@ -1504,6 +1511,12 @@ class ListenSessionRuntime:
             await self.conversations.drain_rotations()  # per-row errors are contained; leftovers keep their quiet check
         conversation_id = self.state.current_conversation_id
         if conversation_id and not owner_persistence_blocked:
+            archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
+            if archive is not None and getattr(archive, 'hold', False) is True:
+                # An error close cancels the receiver before its audio is stored.
+                closing = self.receiver.shutdown_deadline
+                bound = None if closing is None else closing + receiver_module.SHUTDOWN_CLEANUP_SECONDS
+                await archive.leave(within=None if bound is None else bound - replay_delivery.clock())
             try:
                 if self.is_multi_channel:
                     await self.persistence.call(redis_db.remove_in_progress_conversation_id, self.request.uid)
@@ -1525,6 +1538,7 @@ class ListenSessionRuntime:
                                 conversation_id,
                                 self.conversation_creation_timeout,
                                 requires_byok=bool(get_byok_keys()),
+                                **({'mobile_preview': True} if getattr(self, 'local_preview_batch', False) else {}),
                             )
                         except Exception as error:
                             logger.error('Quiet disconnect check persistence failed type=%s', type(error).__name__)

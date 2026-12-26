@@ -292,7 +292,7 @@ class TestOmniRelayGate:
         ws.url.path = '/v1/omni/relay'
         monkeypatch.setattr(relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _: None)
         monkeypatch.setattr(endpoints, 'run_blocking', _passthrough_run_blocking)
-        monkeypatch.setattr(endpoints, '_verify_ws_auth', lambda authz: 'u1')
+        monkeypatch.setattr(endpoints, '_verify_ws_auth', lambda authz, *_: 'u1')
         monkeypatch.setattr(
             endpoints, 'get_user_deletion_wipe_status', lambda uid: 'pending_deletion' if fence == 'deletion' else None
         )

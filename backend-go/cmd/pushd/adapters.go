@@ -29,9 +29,7 @@ const (
 // start while it is non-empty, the way Python's _validate_static_capabilities refuses a
 // revision that cannot finalize. README.md says what each one needs.
 func unported() []string {
-	return []string{
-		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
-	}
+	return nil
 }
 
 // adapterConfig selects the production adapters and says how to reach their stores.
@@ -49,7 +47,11 @@ type adapterConfig struct {
 	firestore               docstore.Config
 	// privateBucket and encryptionSecret are read only when PUSHD_CUSTODY=live.
 	privateBucket    string
+	regionalBucket   string
+	regionalPercent  float64
 	encryptionSecret string
+	// record is the C2 producer-token configuration, read only when PUSHD_CUSTODY=live.
+	record recordSettings
 }
 
 var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
@@ -228,7 +230,7 @@ func (a *adapterConfig) checkFCM() error {
 	}
 }
 
-// readStores reads Python's Redis variables (REDIS_DB_HOST/PORT/PASSWORD, user "default")
+// readStores reads Python's Redis variables (REDIS_DB_HOST/PORT/PASSWORD/TLS, user "default")
 // and the Firestore project and database workerd uses.
 func (a *adapterConfig) readStores(lookup lookupEnv) error {
 	host, _ := lookup("REDIS_DB_HOST")
@@ -244,9 +246,13 @@ func (a *adapterConfig) readStores(lookup lookupEnv) error {
 		port = n
 	}
 	password, _ := lookup("REDIS_DB_PASSWORD")
+	tlsOn, tlsCA, err := redisx.TLSFromEnv(func(k string) string { v, _ := lookup(k); return v })
+	if err != nil {
+		return err
+	}
 	a.redis = redisx.Config{
 		Addr: net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(port)), Username: "default", Password: password,
-		DialTimeout: 2 * time.Second, CallTimeout: 5 * time.Second,
+		DialTimeout: 2 * time.Second, CallTimeout: 5 * time.Second, TLS: tlsOn, TLSCA: tlsCA,
 	}
 	project, _ := lookup("FIRESTORE_PROJECT")
 	if !projectID.MatchString(project) {
@@ -280,5 +286,13 @@ func (a *adapterConfig) readCustody(lookup lookupEnv) error {
 	if err := crypt.Check(a.encryptionSecret); err != nil {
 		return fmt.Errorf("PUSHD_CUSTODY=live needs ENCRYPTION_SECRET: %w", err)
 	}
-	return checkCustodyGates(lookup)
+	if err := a.checkCustodyGates(lookup); err != nil {
+		return err
+	}
+	record, err := readRecordSettings(lookup)
+	if err != nil {
+		return err
+	}
+	a.record = record
+	return nil
 }

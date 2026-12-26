@@ -112,8 +112,21 @@ def _default_to_no_legal_hold(monkeypatch):
     monkeypatch.setattr(account_deletion, 'destroy_owner_lake_keys', MagicMock())
     monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'false')
     monkeypatch.setattr(account_deletion.deletion_grace_db, 'promote_grace_to_immediate', lambda _uid: None)
+
+    class _PluginHoldbackReadError(RuntimeError):
+        pass
+
+    class _PluginHoldbackMarkerMissingError(_PluginHoldbackReadError):
+        pass
+
     monkeypatch.setattr(account_deletion, 'acquire_destructive_operation', MagicMock())
     monkeypatch.setattr(account_deletion, 'finish_destructive_operation', MagicMock())
+    monkeypatch.setattr(account_deletion, 'PluginHoldbackReadError', _PluginHoldbackReadError)
+    monkeypatch.setattr(account_deletion, 'PluginHoldbackMarkerMissingError', _PluginHoldbackMarkerMissingError)
+    monkeypatch.setattr(
+        account_deletion, 'resolve_preserved_plugin_app_ids_for_account', MagicMock(return_value=frozenset())
+    )
+    monkeypatch.setattr(account_deletion, 'log_plugin_holdback_unavailable', MagicMock())
     # A previously collected test may have imported the real users module
     # before this suite installs its stub finder. Never let a default worker
     # path perform a real Firestore subscription read; billing-specific tests
@@ -1542,7 +1555,7 @@ def test_background_wipe_user_data_preserves_order(monkeypatch, routing_on):
     monkeypatch.setattr(
         account_deletion,
         'purge_derived_user_data',
-        lambda uid: calls.append(('purge', uid))
+        lambda uid, **_kw: calls.append(('purge', uid))
         or {
             'required_failures': [],
             'best_effort_failures': [],
@@ -1554,7 +1567,7 @@ def test_background_wipe_user_data_preserves_order(monkeypatch, routing_on):
     monkeypatch.setattr(
         account_deletion.users_db,
         'delete_user_data',
-        lambda uid: calls.append(('firestore', uid)) or {'status': 'ok'},
+        lambda uid, **_kw: calls.append(('firestore', uid)) or {'status': 'ok'},
     )
     monkeypatch.setattr(
         account_deletion,
@@ -1652,7 +1665,7 @@ def test_background_wipe_proceeds_when_subscription_is_already_canceled(monkeypa
     assert account_deletion.background_wipe_user_data('uid1') is True
 
     account_deletion.stripe_utils.cancel_subscription_for_account_deletion.assert_called_once_with('sub_123')
-    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1')
+    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
     account_deletion.users_db.mark_user_deletion_billing_failed.assert_not_called()
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
 
@@ -1672,14 +1685,16 @@ def test_background_wipe_purges_conversation_typesense_index_after_firestore_wip
 
     purge = MagicMock(return_value=7)
     calls = []
-    account_deletion.users_db.delete_user_data.side_effect = lambda uid: calls.append('firestore') or {'status': 'ok'}
+    account_deletion.users_db.delete_user_data.side_effect = lambda uid, **_kw: calls.append('firestore') or {
+        'status': 'ok'
+    }
     purge.side_effect = lambda uid: calls.append('typesense') or 7
     monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', purge)
     assert account_deletion.background_wipe_user_data('uid1') is True
 
     purge.assert_called_once_with('uid1')
     assert calls == ['firestore', 'typesense']
-    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1')
+    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
 
 
@@ -1699,7 +1714,7 @@ def test_background_wipe_retries_after_conversation_typesense_purge_failure(monk
     monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', purge)
     assert account_deletion.background_wipe_user_data('uid1') is False
 
-    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1')
+    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
     purge.assert_called_once_with('uid1')
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
     account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
@@ -1994,7 +2009,7 @@ def test_purge_derived_user_data_isolates_backends_and_reloads_conversation_ids(
     monkeypatch.setattr(
         account_deletion,
         'delete_conversation_vectors_batch',
-        lambda uid, ids: calls.append(('delete_conversation_vectors', uid, ids)),
+        lambda uid, ids, **kwargs: calls.append(('delete_conversation_vectors', uid, ids)),
     )
     monkeypatch.setattr(
         account_deletion,
@@ -2004,17 +2019,17 @@ def test_purge_derived_user_data_isolates_backends_and_reloads_conversation_ids(
     monkeypatch.setattr(
         account_deletion,
         'delete_memory_vectors_batch',
-        lambda uid, ids: calls.append(('delete_memory_vectors', uid, ids)) or 1,
+        lambda uid, ids, **kwargs: calls.append(('delete_memory_vectors', uid, ids)) or 1,
     )
     monkeypatch.setattr(
         account_deletion,
         'delete_action_item_vectors_batch',
-        lambda uid, ids: calls.append(('delete_action_vectors', uid, ids)),
+        lambda uid, ids, **kwargs: calls.append(('delete_action_vectors', uid, ids)),
     )
     monkeypatch.setattr(
         account_deletion,
         'delete_screen_activity_vectors',
-        lambda uid, ids: calls.append(('delete_screen_vectors', uid, ids)),
+        lambda uid, ids, **kwargs: calls.append(('delete_screen_vectors', uid, ids)),
     )
     monkeypatch.setattr(
         account_deletion, 'delete_all_conversation_recordings', lambda uid: calls.append(('recordings', uid)) or 3
@@ -2041,13 +2056,13 @@ def test_purge_derived_user_data_isolates_backends_and_reloads_conversation_ids(
     delete_frame_pixels = MagicMock()
     monkeypatch.setattr(account_deletion, 'delete_frame_request_pixels_for_user', delete_frame_pixels)
 
-    result = account_deletion.purge_derived_user_data('uid1')
+    result = account_deletion.purge_derived_user_data('uid1', before_storage_page=MagicMock())
 
     assert calls == [
         ('get_conversations', 'uid1'),
         ('delete_conversation_vectors', 'uid1', ['c1']),
         ('get_conversations', 'uid1'),
-        ('delete_transcript_vectors', 'uid1', ['c2'], {'raise_on_failure': True}),
+        ('delete_transcript_vectors', 'uid1', ['c2'], {'raise_on_failure': True, 'bypass_kill_switch': True}),
         ('get_memories', 'uid1'),
         ('delete_memory_vectors', 'uid1', ['m1']),
         ('get_actions', 'uid1'),
@@ -2085,14 +2100,14 @@ def test_purge_derived_user_data_continues_after_each_failure(monkeypatch):
         account_deletion, 'purge_canonical_derived_user_data', MagicMock(side_effect=Exception('canonical down'))
     )
 
-    result = account_deletion.purge_derived_user_data('uid1')
+    result = account_deletion.purge_derived_user_data('uid1', before_storage_page=MagicMock())
 
     assert account_deletion.get_conversation_ids.call_count == 3
     account_deletion.delete_conversation_vectors_batch.assert_not_called()
     account_deletion.delete_transcript_chunk_vectors_batch.assert_not_called()
-    account_deletion.delete_memory_vectors_batch.assert_called_once_with('uid1', ['m1'])
-    account_deletion.delete_action_item_vectors_batch.assert_called_once_with('uid1', ['a1'])
-    account_deletion.delete_screen_activity_vectors.assert_called_once_with('uid1', ['s1'])
+    account_deletion.delete_memory_vectors_batch.assert_called_once_with('uid1', ['m1'], bypass_kill_switch=True)
+    account_deletion.delete_action_item_vectors_batch.assert_called_once_with('uid1', ['a1'], bypass_kill_switch=True)
+    account_deletion.delete_screen_activity_vectors.assert_called_once_with('uid1', ['s1'], bypass_kill_switch=True)
     account_deletion.delete_all_conversation_recordings.assert_called_once_with('uid1')
     account_deletion.purge_canonical_derived_user_data.assert_called_once()
     purge_args, purge_kwargs = account_deletion.purge_canonical_derived_user_data.call_args
@@ -2109,8 +2124,75 @@ def test_purge_derived_user_data_continues_after_each_failure(monkeypatch):
     assert result['best_effort_failures'] == []
 
 
+def test_purge_derived_user_data_skips_vectors_when_switch_off_and_pinecone_unconfigured(monkeypatch):
+    """OMI_PINECONE_ENABLED=false with no Pinecone key: no ID enumeration, no provider delete, no required failure."""
+    monkeypatch.setenv('OMI_PINECONE_ENABLED', 'false')
+    monkeypatch.setattr(account_deletion.vector_db, 'pinecone_configured', MagicMock(return_value=False))
+    for name in (
+        'get_action_item_ids',
+        'get_screen_activity_ids',
+        '_historical_memory_ids',
+        'delete_conversation_vectors_batch',
+        'delete_transcript_chunk_vectors_batch',
+        'delete_memory_vectors_batch',
+        'delete_action_item_vectors_batch',
+        'delete_screen_activity_vectors',
+    ):
+        monkeypatch.setattr(account_deletion, name, MagicMock(side_effect=AssertionError(name)))
+    monkeypatch.setattr(
+        account_deletion.vector_db,
+        'delete_all_user_vector_copies',
+        MagicMock(side_effect=AssertionError('delete_all_user_vector_copies')),
+    )
+    # The only remaining conversation-id read is the frame-pixel inventory.
+    monkeypatch.setattr(account_deletion, 'get_conversation_ids', MagicMock(return_value=[]))
+    monkeypatch.setattr(account_deletion, 'delete_all_conversation_recordings', MagicMock(return_value=0))
+    monkeypatch.setattr(account_deletion, 'purge_canonical_derived_user_data', MagicMock(return_value={}))
+
+    result = account_deletion.purge_derived_user_data('uid1', before_storage_page=MagicMock())
+
+    assert result['required_failures'] == []
+    assert result['vectors_deleted'] == 0
+    assert account_deletion.get_conversation_ids.call_count == 1
+
+
+def test_purge_derived_user_data_still_purges_vectors_when_switch_off_and_pinecone_configured(monkeypatch):
+    """OMI_PINECONE_ENABLED=false with PINECONE_API_KEY set: the account wipe still purges every
+    pre-flip vector, passing bypass_kill_switch=True to each purge helper (exercised for real in
+    tests/unit/test_pinecone_exit_vector_db_gate.py)."""
+    monkeypatch.setenv('OMI_PINECONE_ENABLED', 'false')
+    vdb = account_deletion.vector_db
+    monkeypatch.setattr(vdb, 'pinecone_configured', MagicMock(return_value=True))
+    monkeypatch.setattr(vdb, 'ensure_account_purge_index', MagicMock(return_value=object()))
+    monkeypatch.setattr(vdb, 'delete_all_user_vector_copies', MagicMock())
+    monkeypatch.setattr(account_deletion, 'get_conversation_ids', MagicMock(return_value=['c1']))
+    monkeypatch.setattr(account_deletion, '_historical_memory_ids', MagicMock(return_value=['m1']))
+    monkeypatch.setattr(account_deletion, 'get_action_item_ids', MagicMock(return_value=['a1']))
+    monkeypatch.setattr(account_deletion, 'get_screen_activity_ids', MagicMock(return_value=['s1']))
+    monkeypatch.setattr(account_deletion, 'delete_conversation_vectors_batch', MagicMock())
+    monkeypatch.setattr(account_deletion, 'delete_transcript_chunk_vectors_batch', MagicMock(return_value=1))
+    monkeypatch.setattr(account_deletion, 'delete_memory_vectors_batch', MagicMock(return_value=1))
+    monkeypatch.setattr(account_deletion, 'delete_action_item_vectors_batch', MagicMock())
+    monkeypatch.setattr(account_deletion, 'delete_screen_activity_vectors', MagicMock())
+    monkeypatch.setattr(account_deletion, 'delete_all_conversation_recordings', MagicMock(return_value=0))
+    monkeypatch.setattr(account_deletion, 'purge_canonical_derived_user_data', MagicMock(return_value={}))
+
+    result = account_deletion.purge_derived_user_data('uid1', before_storage_page=MagicMock())
+
+    assert [f for f in result['required_failures'] if 'vector' in f['operation']] == []
+    assert result['vectors_deleted'] == 5
+    account_deletion.delete_conversation_vectors_batch.assert_called_once_with('uid1', ['c1'], bypass_kill_switch=True)
+    account_deletion.delete_transcript_chunk_vectors_batch.assert_called_once_with(
+        'uid1', ['c1'], raise_on_failure=True, bypass_kill_switch=True
+    )
+    account_deletion.delete_memory_vectors_batch.assert_called_once_with('uid1', ['m1'], bypass_kill_switch=True)
+    account_deletion.delete_action_item_vectors_batch.assert_called_once_with('uid1', ['a1'], bypass_kill_switch=True)
+    account_deletion.delete_screen_activity_vectors.assert_called_once_with('uid1', ['s1'], bypass_kill_switch=True)
+    vdb.delete_all_user_vector_copies.assert_called_once_with('uid1', bypass_kill_switch=True)
+
+
 def test_purge_derived_user_data_fails_required_vectors_when_index_missing(monkeypatch):
-    monkeypatch.setattr(account_deletion.vector_db, 'index', None)
+    monkeypatch.setattr(account_deletion.vector_db, 'ensure_account_purge_index', MagicMock(return_value=None))
     monkeypatch.setattr(account_deletion, 'get_conversation_ids', MagicMock(return_value=['c1']))
     monkeypatch.setattr(account_deletion, '_historical_memory_ids', MagicMock(return_value=['m1']))
     monkeypatch.setattr(account_deletion, 'get_action_item_ids', MagicMock(return_value=['a1']))
@@ -2123,7 +2205,7 @@ def test_purge_derived_user_data_fails_required_vectors_when_index_missing(monke
     monkeypatch.setattr(account_deletion, 'delete_all_conversation_recordings', MagicMock())
     monkeypatch.setattr(account_deletion, 'purge_canonical_derived_user_data', MagicMock())
 
-    result = account_deletion.purge_derived_user_data('uid1')
+    result = account_deletion.purge_derived_user_data('uid1', before_storage_page=MagicMock())
 
     assert [failure['operation'] for failure in result['required_failures']] == [
         'conversation_vectors',
@@ -2556,10 +2638,12 @@ def test_worker_heartbeats_at_major_operation_boundaries(monkeypatch):
         ('delete_account_credentials', 'credentials'),
         ('purge_derived_user_data', 'derived'),
     ):
-        monkeypatch.setattr(account_deletion, name, lambda uid, operation=operation: calls.append(operation) or {})
+        monkeypatch.setattr(
+            account_deletion, name, lambda uid, operation=operation, **_kw: calls.append(operation) or {}
+        )
     monkeypatch.setattr(account_deletion.auth, 'delete_account', lambda uid: calls.append('auth'))
     monkeypatch.setattr(
-        account_deletion.users_db, 'delete_user_data', lambda uid: calls.append('firestore') or {'status': 'ok'}
+        account_deletion.users_db, 'delete_user_data', lambda uid, **_kw: calls.append('firestore') or {'status': 'ok'}
     )
     assert account_deletion.background_wipe_user_data('uid1') is True
     for operation in ('billing', 'agent_vm', 'credentials', 'auth', 'derived', 'firestore'):
@@ -2639,13 +2723,84 @@ def test_worker_stops_at_boundary_after_run_lock_is_lost(monkeypatch):
     account_deletion.auth.delete_account.assert_not_called()
 
 
+def _wipe_with_one_storage_page(monkeypatch, *, renew=lambda *_: True):
+    """Run a real derived purge whose storage sweep asks for one page; returns the outcome and what was erased."""
+    derived = account_deletion.purge_derived_user_data
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setattr(account_deletion, 'purge_derived_user_data', derived)
+    erased = []
+
+    def sweep(_uid, *, before_page):
+        before_page()
+        erased.append('storage')
+
+    monkeypatch.setattr(account_deletion, 'delete_all_user_storage_objects', sweep)
+    monkeypatch.setattr(
+        account_deletion.account_redis_keys, 'delete_account_keys', lambda *_a, **_kw: erased.append('redis')
+    )
+    monkeypatch.setattr(account_deletion, 'get_conversation_ids', MagicMock(return_value=[]))
+    monkeypatch.setattr(
+        account_deletion, 'purge_canonical_derived_user_data', lambda *_a, **_kw: erased.append('canonical') or {}
+    )
+    monkeypatch.setattr(account_deletion, 'renew_job_run_lock', renew)
+    monkeypatch.setattr(account_deletion, 'require_committed_erase', MagicMock())
+    monkeypatch.setattr(account_deletion, 'OperationalStorageHoldBlocked', type('Blocked', (RuntimeError,), {}))
+    return account_deletion.background_wipe_user_data('uid1', erase_claim=('job-1', 'token')), erased
+
+
+@pytest.mark.parametrize('refusal', ['assert_account_deletion_permitted', 'assert_destructive_gate_still_ours'])
+def test_a_refusal_between_storage_pages_ends_the_whole_wipe(monkeypatch, refusal):
+    """A hold placed, or a gate taken over, while files are being deleted: nothing after that page is erased."""
+    monkeypatch.setattr(account_deletion, 'assert_destructive_gate_still_ours', MagicMock())
+    monkeypatch.setattr(account_deletion, refusal, MagicMock(side_effect=RuntimeError('refused')))
+
+    outcome, erased = _wipe_with_one_storage_page(monkeypatch)
+
+    assert outcome is False and erased == []
+    account_deletion.users_db.delete_user_data.assert_not_called()
+    account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
+    account_deletion.finish_destructive_operation.assert_called_once()
+    assert account_deletion.finish_destructive_operation.call_args.kwargs['outcome'] == 'failed'
+    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
+
+
+def test_a_storage_page_without_the_run_lock_leaves_the_wipe_to_its_new_owner(monkeypatch):
+    monkeypatch.setattr(account_deletion, 'assert_destructive_gate_still_ours', MagicMock())
+    renewals = iter([True])  # The claim is ours when the wipe starts and somebody else's at the first page.
+
+    outcome, erased = _wipe_with_one_storage_page(monkeypatch, renew=lambda *_: next(renewals, False))
+
+    assert outcome is False and erased == []
+    account_deletion.finish_destructive_operation.assert_not_called()
+    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
+    account_deletion.users_db.delete_user_data.assert_not_called()
+
+
+def test_a_storage_page_that_may_continue_lets_the_wipe_finish(monkeypatch):
+    permitted = account_deletion.assert_account_deletion_permitted
+    steps = []
+
+    def step(name):
+        return lambda *_args, **_kwargs: steps.append(name) or True
+
+    monkeypatch.setattr(account_deletion.users_db, 'heartbeat_user_deletion_wipe', step('heartbeat'))
+    monkeypatch.setattr(account_deletion, 'assert_destructive_gate_still_ours', step('gate'))
+
+    outcome, erased = _wipe_with_one_storage_page(monkeypatch, renew=step('renew'))
+
+    assert outcome is True and erased == ['storage', 'redis', 'canonical']
+    permitted.assert_called_once_with('uid1')
+    page = steps.index('gate')
+    assert steps[page - 2 : page] == ['renew', 'heartbeat']
+
+
 def test_account_wipe_requires_all_retained_vector_copies_to_be_removed(monkeypatch):
     purge = MagicMock(side_effect=RuntimeError('retained partition still contains data'))
     monkeypatch.setattr(account_deletion.vector_db, 'delete_all_user_vector_copies', purge)
 
-    result = account_deletion.purge_derived_user_data('uid1')
+    result = account_deletion.purge_derived_user_data('uid1', before_storage_page=MagicMock())
 
-    purge.assert_called_once_with('uid1')
+    purge.assert_called_once_with('uid1', bypass_kill_switch=True)
     assert any(failure['operation'] == 'all_vector_copies' for failure in result['required_failures'])
     assert result['best_effort_failures'] == []
 
@@ -2672,9 +2827,9 @@ def test_off_wipe_never_enters_cell_step(monkeypatch):
     monkeypatch.setattr(
         account_deletion.users_db, 'heartbeat_user_deletion_wipe', lambda uid: events.append('heartbeat')
     )
-    monkeypatch.setattr(account_deletion, 'purge_derived_user_data', lambda uid: events.append('derived') or {})
+    monkeypatch.setattr(account_deletion, 'purge_derived_user_data', lambda uid, **_kw: events.append('derived') or {})
     monkeypatch.setattr(
-        account_deletion.users_db, 'delete_user_data', lambda uid: events.append('firestore') or {'status': 'ok'}
+        account_deletion.users_db, 'delete_user_data', lambda uid, **_kw: events.append('firestore') or {'status': 'ok'}
     )
     purge = MagicMock(side_effect=AssertionError('off-mode cell wipe'))
     monkeypatch.setattr(account_deletion, 'purge_owner_planes', purge)
@@ -2692,7 +2847,7 @@ def test_configured_purge_precedes_firestore_in_every_mode(monkeypatch, routing_
     events = []
     monkeypatch.setattr(account_deletion, 'purge_owner_planes', lambda uid: events.append('cell'))
     monkeypatch.setattr(
-        account_deletion.users_db, 'delete_user_data', lambda uid: events.append('firestore') or {'status': 'ok'}
+        account_deletion.users_db, 'delete_user_data', lambda uid, **_kw: events.append('firestore') or {'status': 'ok'}
     )
     assert account_deletion.background_wipe_user_data('uid1') is True
     assert events == ['cell', 'firestore']

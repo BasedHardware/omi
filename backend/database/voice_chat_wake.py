@@ -2,10 +2,10 @@
 
 import asyncio
 import hashlib
+from time import monotonic
 
 from redis.exceptions import RedisError
 
-from config.backend_sync_workers import worker_budget
 from database.redis_db import get_async_redis_client
 from utils.observability.fallback import record_fallback
 
@@ -25,11 +25,25 @@ def _stream(uid: str) -> str:
     return 'chat:voice-wake:' + hashlib.sha256(uid.encode()).hexdigest()
 
 
+def _inbox_stream(uid: str, key_id: str) -> str:
+    return 'chat:voice-inbox:' + hashlib.sha256(f'{uid}:{key_id}'.encode()).hexdigest()
+
+
 async def publish_voice_message(uid: str, message_id: str) -> None:
+    await _publish(_stream(uid), message_id)
+
+
+async def publish_voice_inbox_message(uid: str, key_id: str, message_id: str) -> bool:
+    """Wake only the agent holding ``key_id``. False when Redis did not take the notice."""
+    return await _publish(_inbox_stream(uid, key_id), message_id)
+
+
+async def _publish(stream: str, message_id: str) -> bool:
     try:
         async with asyncio.timeout(0.25):
             redis = await get_async_redis_client()
-            await redis.xadd(_stream(uid), {'id': message_id}, maxlen=64, approximate=False, nomkstream=True)
+            await redis.xadd(stream, {'id': message_id}, maxlen=64, approximate=False, nomkstream=True)
+        return True
     except (RedisError, TimeoutError):
         record_fallback(
             component='sync_dispatch',
@@ -38,23 +52,56 @@ async def publish_voice_message(uid: str, message_id: str) -> None:
             reason='enqueue_failed',
             outcome='degraded',
         )
+        return False
 
 
 class WaitUnavailable(Exception):
     pass
 
 
+def _is_closed_transport(error: RuntimeError) -> bool:
+    message = str(error)
+    return message.startswith('unable to perform operation on <TCPTransport closed=True ') and message.endswith(
+        '; the handler is closed'
+    )
+
+
 async def wait_for_voice(uid: str, after: str, seconds: int) -> tuple[str, list[str]]:
+    return await _wait(_stream(uid), after, seconds)
+
+
+async def wait_for_voice_inbox(uid: str, key_id: str, after: str, seconds: int) -> tuple[str, list[str]]:
+    return await _wait(_inbox_stream(uid, key_id), after, seconds)
+
+
+async def _wait(key: str, after: str, seconds: int) -> tuple[str, list[str]]:
     # Reserve only a fraction of the existing shared async Redis connection pool.
-    if uid in _waiting or len(_waiting) >= worker_budget(4):
+    if key in _waiting or len(_waiting) >= 4:
         raise WaitUnavailable
-    _waiting.add(uid)
+    _waiting.add(key)
     try:
-        key = _stream(uid)
+        deadline = monotonic() + seconds
         redis = await get_async_redis_client()
         async with asyncio.timeout(seconds + 2):
-            await redis.eval(_OPEN, 1, key)
-            batches = await redis.xread({key: after}, count=64, block=seconds * 1000)
+            retried = False
+            while True:
+                async with redis.client() as client:
+                    try:
+                        await client.eval(_OPEN, 1, key)
+                        block_ms = int((deadline - monotonic()) * 1000)
+                        if block_ms <= 0:
+                            raise TimeoutError  # Redis BLOCK 0 waits forever.
+                        batches = await client.xread({key: after}, count=64, block=block_ms)
+                        break
+                    except RuntimeError as exc:
+                        if not _is_closed_transport(exc):
+                            raise
+                        # Evict before returning this slot to the shared pool, even on the last attempt.
+                        if client.connection is not None:
+                            await client.connection.disconnect(nowait=True)
+                        if retried or monotonic() >= deadline:
+                            raise
+                        retried = True
         ids = []
         for _, rows in batches:
             for cursor, fields in rows:
@@ -62,7 +109,11 @@ async def wait_for_voice(uid: str, after: str, seconds: int) -> tuple[str, list[
                 if 'id' in fields:
                     ids.append(fields['id'])
         return after, ids
+    except RuntimeError as exc:
+        if not _is_closed_transport(exc):
+            raise
+        raise WaitUnavailable from exc
     except (RedisError, TimeoutError) as exc:
         raise WaitUnavailable from exc
     finally:
-        _waiting.remove(uid)
+        _waiting.remove(key)

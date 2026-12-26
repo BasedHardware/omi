@@ -41,6 +41,8 @@ def source(cid='r', **updates):
 @pytest.fixture
 def builder(monkeypatch):
     committed, messages = [], []
+    # Keep the real outline language selection, with no stored owner preference or Firestore read.
+    monkeypatch.setattr(service.owner_language, 'cached_language_preference', lambda uid: '')
     monkeypatch.setattr(service.context, 'outline_sources', lambda *a: ({}, [], []))
 
     async def blocking(pool, fn, *args, **kwargs):
@@ -95,12 +97,12 @@ async def test_on_open_scopes_load_and_queues_processing(builder, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('open_suffix', ['', '/summary/stream'], ids=['detail', 'summary-stream'])
 @pytest.mark.parametrize('busy', [False, True], ids=['free', 'busy'])
+@pytest.mark.parametrize('unopened', [False, True])
 async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off(
-    builder, monkeypatch, open_suffix, busy
+    builder, monkeypatch, open_suffix, busy, unopened
 ):
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')
     commits, standard_prompts = builder
     end = datetime.now(timezone.utc) - timedelta(minutes=20)
@@ -112,6 +114,9 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
 
     def load(*args, **kwargs):
         rows = {row['id']: row for row in commits[-1][4]} if commits else {}
+        # The builder can read a deferred revision newer than the route's failed-outline snapshot.
+        if unopened and len(commits) == 1:
+            rows = {cid: dict(row, v3_unopened=True) for cid, row in rows.items()}
         return {'r': recording}, rows, commits[-1][5] if commits else []
 
     monkeypatch.setattr(store, 'load', load)
@@ -214,6 +219,7 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
         assert recovered['status'] == 'processing'
         assert recovered['tile_state'] == 'writing'
         assert recovered['v3_process_pending'] is True
+        assert not recovered.get('v3_unopened')
         assert recovered.get('v3_process_failure_reason') is None
         kept, cached = recovery[5]
         assert kept == unrelated
@@ -301,8 +307,7 @@ async def test_preceding_outline_context_is_title_and_line(builder, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_malformed_outline_uses_cached_deterministic_fallback(builder, monkeypatch):
-    monkeypatch.delenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', raising=False)
-    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', raising=False)
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
     committed, _ = builder
     recording = source()
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {}, []))
@@ -327,7 +332,6 @@ async def test_malformed_outline_uses_cached_deterministic_fallback(builder, mon
 
 @pytest.mark.asyncio
 async def test_malformed_outline_is_published_but_not_cached_and_open_retries(builder, monkeypatch):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
 
     committed, _ = builder
     recording = source()
@@ -340,7 +344,7 @@ async def test_malformed_outline_is_published_but_not_cached_and_open_retries(bu
     (row,) = committed[0][4]
     assert not committed[0][5]
     assert row['v3_process_failure_reason'] == 'outline'
-    assert service.policy.needs_open_reconcile(row)
+    assert service.policy.needs_open_reconcile(row, promote_llm=True)
     old_cache = [{'fingerprint': 'fingerprint', 'entries': [{'first_line': 1, '_outline_failed': True}]}]
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {row['id']: row}, old_cache))
     await service.reconcile('u', on_open=True, promote_llm=True, conversation_id=row['id'])
@@ -354,7 +358,6 @@ async def test_malformed_outline_is_published_but_not_cached_and_open_retries(bu
 async def test_failed_scoped_open_outline_leaves_other_cached_outlines(builder, monkeypatch):
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')
     committed, _ = builder
     recording = source()
@@ -380,7 +383,6 @@ async def test_failed_scoped_open_outline_leaves_other_cached_outlines(builder, 
     [('v3_lease_lifetime_exhausted', 200), ('v3_lease_lifetime_exhausted unexpectedly', 500)],
 )
 def test_reconcile_route_falls_back_only_for_exact_lease_exhaustion(builder, monkeypatch, error, status):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers import conversations_v3_tasks as routes
@@ -389,6 +391,8 @@ def test_reconcile_route_falls_back_only_for_exact_lease_exhaustion(builder, mon
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
     paid_work = AsyncMock(side_effect=RuntimeError(error))
     monkeypatch.setattr(service, 'leased_work', paid_work)
+    # Outline Flex is on by default: a refused Flex claim falls through to the Standard leased call.
+    monkeypatch.setattr(service.models, 'background_outline', AsyncMock(return_value=None))
     fallback = service.metrics.RECONCILES.labels('outline_fallback')
     before = fallback._value.get()
     app = FastAPI()
@@ -626,6 +630,8 @@ async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
 
 @pytest.mark.parametrize('surface', ['mcp_list', 'developer_list', 'mcp_by_id', 'entity_page'])
 def test_projected_product_surfaces_exclude_recordings(monkeypatch, surface):
+    monkeypatch.setattr(conversations_db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     rows = {
         '/users/u/conversations/'
         + cid: dict(
@@ -649,8 +655,9 @@ def test_projected_product_surfaces_exclude_recordings(monkeypatch, surface):
             'u', ['recording', 'hidden-talk'], include_transcript=False, firestore_client=client
         )
     elif surface == 'entity_page':
+        monkeypatch.setattr(entity_pages.store, 'client', lambda: client)
         monkeypatch.setattr(entity_pages.store, 'user', lambda uid: client.collection('users').document(uid))
-        result = list(entity_pages._entity_page_conversation_page('u').values())
+        result = list(entity_pages._entity_page_conversation_page('u')[0].values())
     else:
         result, _ = mcp_handlers.conversation_cards_page_core('u', limit=10, cursor_kind=surface)
     assert [r['id'] for r in result] == ['hidden-talk']
@@ -730,7 +737,7 @@ async def test_uncertain_visibility_counter_counts_committed_first_exposure(buil
         lambda *a, **kw: (
             {
                 'r': source(
-                    transcript_segments=[{'id': 's', 'text': 'speech ' * 300, 'start': 0, 'end': 10, 'is_user': False}]
+                    transcript_segments=[{'id': 's', 'text': 'speech ' * 300, 'start': 0, 'end': 90, 'is_user': False}]
                 )
             },
             {},
@@ -754,7 +761,7 @@ async def test_uncertain_visibility_counter_counts_committed_first_exposure(buil
         lambda *a, **kw: (
             {
                 'r': source(
-                    transcript_segments=[{'id': 's', 'text': 'speech ' * 300, 'start': 0, 'end': 10, 'is_user': False}]
+                    transcript_segments=[{'id': 's', 'text': 'speech ' * 300, 'start': 0, 'end': 90, 'is_user': False}]
                 )
             },
             {prior['id']: prior},
@@ -892,6 +899,7 @@ def test_merge_stub_preserves_manual_intent_even_without_requested_reprocess(mon
     }
     monkeypatch.setattr(merger.conversations_db, 'get_conversation', lambda uid, cid: rows[cid])
     monkeypatch.setattr(merger, '_collect_all_photos', lambda *a: [])
+    monkeypatch.setattr(merger, '_copy_audio_chunks_for_merge', lambda *a, **kw: [])
     captured = []
 
     def stub(uid, payload):

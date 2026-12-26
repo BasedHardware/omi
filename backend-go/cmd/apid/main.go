@@ -13,10 +13,12 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // conversation reads render owners' time zones; never depend on the image's zoneinfo
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
@@ -54,7 +56,9 @@ type options struct {
 	addr, ops string
 	mode      SelectionMode
 	names     []string
+	writes    map[RouteKey]bool // --routes, for --mode=routes only
 	dump      bool
+	boost     float64
 }
 
 func (opt *options) setMode(value string) error {
@@ -66,15 +70,43 @@ func (opt *options) setMode(value string) error {
 		opt.mode = ModeReadOnly
 	case "all":
 		opt.mode = ModeFull
+	case "routes":
+		opt.mode = ModeRoutes
 	default:
 		return errors.New("invalid mode")
 	}
 	return nil
 }
 
-// podListener is the one non-loopback API address: the IPv4 wildcard on a fixed port,
-// for the dark apid canary's NEG. Only read-only serving may bind it; probes and
-// metrics stay on loopback.
+// parseRoutes reads the --routes file: one exact "METHOD pattern" per line, as the unit
+// declares it. Blank lines and lines starting with # are skipped.
+func parseRoutes(text string) (map[RouteKey]bool, error) {
+	routes := make(map[RouteKey]bool)
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 2 || strings.ToUpper(fields[0]) != fields[0] || !strings.HasPrefix(fields[1], "/") {
+			return nil, fmt.Errorf("invalid route line %q", line)
+		}
+		key := RouteKey{fields[0], fields[1]}
+		if routes[key] {
+			return nil, fmt.Errorf("repeated route %s %s", key.Method, key.Pattern)
+		}
+		routes[key] = true
+	}
+	if len(routes) == 0 {
+		return nil, errors.New("empty route list")
+	}
+	return routes, nil
+}
+
+// podListener is the one non-loopback address: the IPv4 wildcard on a fixed port, for the
+// apid canary's NEG (--listen) and for Managed Prometheus to scrape /metrics (--ops-listen;
+// the ops mux serves only /healthz, /readyz and /metrics). Only read-only and route-scoped
+// serving may bind it, never --mode=all.
 func podListener(addr string) bool {
 	endpoint, err := netip.ParseAddrPort(addr)
 	return err == nil && endpoint.Addr() == netip.IPv4Unspecified() && endpoint.Port() != 0
@@ -102,7 +134,18 @@ func parseArgs(args []string) (options, error) {
 		opt.dump = true
 		return nil
 	})
-	flags.Func("mode", "read-only or all", opt.setMode)
+	flags.Func("mode", "read-only, routes or all", opt.setMode)
+	flags.Func("routes", "file of METHOD pattern lines served writable in --mode=routes", func(path string) error {
+		if opt.writes != nil {
+			return errors.New("duplicate routes")
+		}
+		data, err := os.ReadFile(filepath.Clean(path))
+		if err != nil {
+			return err
+		}
+		opt.writes, err = parseRoutes(string(data))
+		return err
+	})
 	flags.Func("allowlist", "comma-separated unit names", func(value string) error {
 		if opt.names != nil || value == "" {
 			return errors.New("invalid allowlist")
@@ -110,15 +153,34 @@ func parseArgs(args []string) (options, error) {
 		opt.names = strings.Split(value, ",")
 		return nil
 	})
-	flags.Func("listen", "loopback host:port, or 0.0.0.0:port in read-only mode", listenerFlag(&opt.addr, true))
-	flags.Func("ops-listen", "loopback host:port for probes and metrics", listenerFlag(&opt.ops, false))
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+	flags.Func("listen", "loopback host:port, or 0.0.0.0:port in read-only or routes mode", listenerFlag(&opt.addr, true))
+	flags.Func("ops-listen", "loopback host:port for probes and metrics, or 0.0.0.0:port in read-only or routes mode", listenerFlag(&opt.ops, true))
+	// Only the boost's own refusal is reported: it names a parsed number, never argv text.
+	var boostErr error
+	setBoost := boostFlag(&opt.boost)
+	flags.Func("rate-limit-boost", "the incumbent's RATE_LIMIT_BOOST (default 1)", func(value string) error {
+		boostErr = setBoost(value)
+		return boostErr
+	})
+	if err := flags.Parse(args); err != nil {
+		if boostErr != nil {
+			return options{}, fmt.Errorf("invalid apid flags: %w", boostErr)
+		}
+		return options{}, errors.New("invalid apid flags")
+	}
+	if flags.NArg() != 0 {
 		return options{}, errors.New("invalid apid flags")
 	}
 	return validateOptions(opt)
 }
 
 func validateOptions(opt options) (options, error) {
+	if (opt.mode == ModeRoutes) != (opt.writes != nil) {
+		return options{}, errors.New("--mode=routes requires --routes, and --routes requires --mode=routes")
+	}
+	if opt.mode == ModeRoutes && opt.names == nil {
+		return options{}, errors.New("--mode=routes requires --allowlist")
+	}
 	if opt.dump {
 		if opt.addr != "" || opt.ops != "" {
 			return options{}, errors.New("dump cannot listen")
@@ -131,8 +193,8 @@ func validateOptions(opt options) (options, error) {
 	if opt.mode == 0 && (len(opt.names) != 1 || opt.names[0] != candidateUnit) {
 		return options{}, errors.New("specify --mode and --allowlist, or --allowlist candidatescontrol")
 	}
-	if podListener(opt.addr) && opt.mode != ModeReadOnly {
-		return options{}, errors.New("only read-only serving may listen beyond loopback")
+	if (podListener(opt.addr) || podListener(opt.ops)) && opt.mode != ModeReadOnly && opt.mode != ModeRoutes {
+		return options{}, errors.New("only read-only or route-scoped serving may listen beyond loopback")
 	}
 	if opt.mode == 0 && opt.ops != "" {
 		return options{}, errors.New("candidate proof has no separate ops listener")
@@ -155,7 +217,7 @@ func run(ctx context.Context, args []string, stdout io.Writer, reg registry) err
 		return err
 	}
 	if opt.dump {
-		return reg.dumpRoutes(stdout, opt.mode, opt.names)
+		return reg.dumpRoutes(stdout, opt.mode, opt.names, opt.writes)
 	}
 	if opt.mode == 0 {
 		return runCandidate(ctx, opt.addr, stdout)

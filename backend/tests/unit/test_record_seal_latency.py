@@ -66,8 +66,9 @@ def test_recent_record_end_has_a_bounded_trusted_clock(end, expected):
         (700, True, False, True, True),
         (1800, True, False, True, True),
         (1801, True, False, True, False),
-        (700, False, False, True, False),
-        (900, None, False, True, False),
+        (700, False, False, True, True),
+        (900, None, False, True, True),
+        (700, False, False, False, False),
         (700, False, True, True, True),
         (700, False, True, False, False),
         (1801, False, True, True, False),
@@ -297,7 +298,7 @@ def test_image_only_process_without_fresh_merge_env_is_inert(monkeypatch, proces
     assert record_latency.record_fresh_merge_enabled() is False
 
 
-@pytest.mark.parametrize('fresh_merge', [True])
+@pytest.mark.parametrize('fresh_merge', [True, False])
 @pytest.mark.parametrize('fresh_class', [False, True])
 def test_recovering_record_sibling_does_not_block_an_independent_record(monkeypatch, fresh_merge, fresh_class):
     from dataclasses import asdict
@@ -371,7 +372,7 @@ def test_sibling_probe_advances_full_held_pages_across_merge_instances(monkeypat
 
 @pytest.mark.parametrize('switch', [None, 'false'])
 @pytest.mark.parametrize('recovery', ['running', 'failed_held', 'normal'])
-def test_fresh_merge_off_preserves_main_selection_without_sibling_reads(monkeypatch, switch, recovery):
+def test_fresh_merge_off_preserves_legacy_selection_for_late_recordings(monkeypatch, switch, recovery):
     from dataclasses import asdict
 
     if switch is None:
@@ -382,7 +383,7 @@ def test_fresh_merge_off_preserves_main_selection_without_sibling_reads(monkeypa
     queue = Scheduler(store)
     binding = ProjectionBinding('owner', 'x', 'x-content', ('x1', 'x2'), native_record=True)
     for i, sid in enumerate(('x1', 'x2', 'y')):
-        queue.enqueue(item(sid, owner='owner', capture=NOW - 100 + i), NOW)
+        queue.enqueue(item(sid, owner='owner', capture=NOW - 1000 + i), NOW)
     for sid in ('x1', 'x2'):
         store.rows['jobs', sid]['projection_binding'] = asdict(binding)
     store.rows['jobs', 'x1'].update(state='quarantined', merge_pending=False, recovery_state=recovery)

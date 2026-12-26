@@ -530,6 +530,7 @@ def test_recovery_minimum_structure_raises_before_persist_or_fanout(capsys, monk
         try:
             with (
                 patch.object(pc, 'is_release_probe_uid', MagicMock(return_value=False)),
+                patch.object(pc, 'deleted_ids', MagicMock(return_value=set())),
                 patch.object(pc, 'should_skip_omi_paid_postprocessing', MagicMock(return_value=False)),
                 patch.object(pc, '_enrich_meeting_context', MagicMock()),
                 patch.object(pc, 'resolve_speakers_for_processing', return_value=False),
@@ -565,6 +566,7 @@ def test_recovery_minimum_structure_raises_before_persist_or_fanout(capsys, monk
             persisted = MagicMock(return_value=True)
             with (
                 patch.object(pc, 'is_release_probe_uid', return_value=False),
+                patch.object(pc, 'deleted_ids', return_value=set()),
                 patch.object(pc, 'should_skip_omi_paid_postprocessing', return_value=False),
                 patch.object(pc, '_enrich_meeting_context'),
                 patch.object(pc, 'resolve_speakers_for_processing'),
@@ -615,3 +617,13 @@ def test_recovery_discard_requires_current_explicit_decision():
     assert not verified_recovery_discard(True, {'trigger': 'capture_end', 'verdict': 'discard'})
     assert not verified_recovery_discard(True, {'trigger': 'server_recovery', 'verdict': 'keep'})
     assert not verified_recovery_discard(True, None)
+
+
+@pytest.mark.parametrize('marker', [NOW, None])
+def test_retention_precedes_content_and_prevents_all_admission_writes(marker, monkeypatch):
+    conversation = _recovery_conversation({jobs.RETAINED_AT: marker})
+    monkeypatch.setattr(jobs.conversations_db, 'raw_conversation_has_content', MagicMock(side_effect=AssertionError))
+    assert jobs.recovery_admission_refusal('uid-1', conversation.data, CUTOFF) == 'retained_without_transcription'
+    transaction, intent = _recover(conversation)
+    assert intent['status'] == 'refused_retained_without_transcription'
+    assert not transaction.sets and not transaction.updates

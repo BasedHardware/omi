@@ -245,28 +245,40 @@ class GeneratedPhoneCallQuota {
 
 class GeneratedTranscriptionAllowanceSnapshot {
   final String mode;
+  final bool monthlyCloudMinutes;
+  final int? pairingCloudWindowEndsAt;
   final String reason;
   final int? remainingSeconds;
+  final bool uploadsUseCloudMinutes;
 
   const GeneratedTranscriptionAllowanceSnapshot({
     required this.mode,
+    this.monthlyCloudMinutes = true,
+    this.pairingCloudWindowEndsAt,
     this.reason = "",
     this.remainingSeconds,
+    this.uploadsUseCloudMinutes = true,
   });
 
   factory GeneratedTranscriptionAllowanceSnapshot.fromJson(Map<String, dynamic> json) {
     return GeneratedTranscriptionAllowanceSnapshot(
       mode: _required(_readFieldValue<String>(_readField(json, const ["mode"]), "mode", _readString, requiredField: true, nullable: false), "mode"),
+      monthlyCloudMinutes: _required(_readFieldValue<bool>(_readField(json, const ["monthly_cloud_minutes"]), "monthly_cloud_minutes", _readBool, requiredField: false, nullable: false, defaultValue: true), "monthly_cloud_minutes"),
+      pairingCloudWindowEndsAt: _readFieldValue<int>(_readField(json, const ["pairing_cloud_window_ends_at"]), "pairing_cloud_window_ends_at", _readInt, requiredField: false, nullable: true),
       reason: _required(_readFieldValue<String>(_readField(json, const ["reason"]), "reason", _readString, requiredField: false, nullable: false, defaultValue: ""), "reason"),
       remainingSeconds: _readFieldValue<int>(_readField(json, const ["remaining_seconds"]), "remaining_seconds", _readInt, requiredField: false, nullable: true),
+      uploadsUseCloudMinutes: _required(_readFieldValue<bool>(_readField(json, const ["uploads_use_cloud_minutes"]), "uploads_use_cloud_minutes", _readBool, requiredField: false, nullable: false, defaultValue: true), "uploads_use_cloud_minutes"),
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
       'mode': mode,
+      'monthly_cloud_minutes': monthlyCloudMinutes,
+      'pairing_cloud_window_ends_at': pairingCloudWindowEndsAt,
       'reason': reason,
       'remaining_seconds': remainingSeconds,
+      'uploads_use_cloud_minutes': uploadsUseCloudMinutes,
     };
   }
 }
@@ -778,6 +790,38 @@ class GeneratedRedeemPrepaidCodeResponse {
 
   factory GeneratedRedeemPrepaidCodeResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedRedeemPrepaidCodeResponse(
+      endsAt: _required(_readFieldValue<int>(_readField(json, const ["ends_at"]), "ends_at", _readInt, requiredField: true, nullable: false), "ends_at"),
+      months: _required(_readFieldValue<int>(_readField(json, const ["months"]), "months", _readInt, requiredField: true, nullable: false), "months"),
+      plan: _required(_readFieldValue<String>(_readField(json, const ["plan"]), "plan", _readString, requiredField: true, nullable: false), "plan"),
+      status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: true, nullable: false), "status"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'ends_at': endsAt,
+      'months': months,
+      'plan': plan,
+      'status': status,
+    };
+  }
+}
+
+class GeneratedShopifyGrantClaimResponse {
+  final int endsAt;
+  final int months;
+  final String plan;
+  final String status;
+
+  const GeneratedShopifyGrantClaimResponse({
+    required this.endsAt,
+    required this.months,
+    required this.plan,
+    required this.status,
+  });
+
+  factory GeneratedShopifyGrantClaimResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedShopifyGrantClaimResponse(
       endsAt: _required(_readFieldValue<int>(_readField(json, const ["ends_at"]), "ends_at", _readInt, requiredField: true, nullable: false), "ends_at"),
       months: _required(_readFieldValue<int>(_readField(json, const ["months"]), "months", _readInt, requiredField: true, nullable: false), "months"),
       plan: _required(_readFieldValue<String>(_readField(json, const ["plan"]), "plan", _readString, requiredField: true, nullable: false), "plan"),

@@ -22,6 +22,8 @@ from utils.audio import AudioRingBuffer
 from utils.metrics import OMI_SPEAKER_ID_MATCH_EXITS_TOTAL
 
 RATE = 16000
+# Snapshot at collection, before other matcher tests increment the shared counter.
+INITIAL_EXIT_METRICS = OMI_SPEAKER_ID_MATCH_EXITS_TOTAL.collect()
 
 
 @pytest.fixture
@@ -99,7 +101,7 @@ async def test_exit_reasons_are_enumerated():
     )
     assert any(
         sample.name.endswith('_total') and sample.labels == {'reason': 'authority_unavailable'} and sample.value == 0
-        for metric in OMI_SPEAKER_ID_MATCH_EXITS_TOTAL.collect()
+        for metric in INITIAL_EXIT_METRICS
         for sample in metric.samples
     ), 'the authority-unavailable exit must be exported even before the first attempt'
 

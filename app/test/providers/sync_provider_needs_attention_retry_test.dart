@@ -171,6 +171,31 @@ void main() {
     expect(private.onDeviceOnly, isTrue);
   });
 
+  test('linked recordings wait for an upgrade; this month’s minutes ignore how long unlinked ones are', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    // The server charges speech, not length, so a balance shorter than the recordings holds none back.
+    TranscriptionAllowanceCache.replace(
+        const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'plan_allowance', remainingSeconds: 60));
+    addTearDown(TranscriptionAllowanceCache.clear);
+    final [linked, ...unlinked] = [
+      for (final (name, age) in [('linked.bin', 90000), ('one.bin', 900), ('two.bin', 40000)])
+        (await diskWal(name, timerStart: now - age))
+          ..capturedOnDeviceOnly = false
+          ..onDeviceOnly = true
+          ..keptForAllowance = true
+    ];
+    linked.conversationId = 'conversation';
+    final syncProvider = await start([linked, ...unlinked]);
+    expect(syncProvider.derivedWals.phoneKeptSeconds, 120, reason: 'the card shows what its button sends');
+    expect(await syncProvider.uploadPhoneKeptAudio(), 2);
+    expect(linked.isLinkedAudioKept, isTrue);
+    uploads.clear();
+    await syncProvider.uploadLinkedAudioAfterUpgrade(null);
+    expect(uploads, [
+      ['linked.bin']
+    ]);
+  });
+
   test('the provider skips a phone-only backlog and sends only the reviewed historical files', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     SharedPreferencesUtil().uid = 'owner';
@@ -192,8 +217,10 @@ void main() {
     await syncProvider.drainForTesting();
     expect(uploads, isEmpty);
     expect(stores.passes, 0, reason: 'no eligible files means no empty sync pass');
-    expect(syncProvider.phoneOnlyPendingSeconds, 120);
-    final review = syncProvider.reviewPhoneRecordings()!;
+    // The linked copy is a backup of a saved conversation, never audio waiting on the phone.
+    expect(syncProvider.phoneOnlyPendingSeconds, 60);
+    expect(syncProvider.derivedWals.phoneBackupSeconds, 60);
+    final review = syncProvider.reviewPhoneRecordings(syncProvider.phoneReviewCandidates)!;
     expect(review.seconds, 60);
     expect(await syncProvider.confirmPhoneRecordings(review), isTrue);
     expect(uploads, [

@@ -552,39 +552,3 @@ struct TaskSearchResult: Codable, Sendable {
     case relevanceScore = "relevance_score"
   }
 }
-
-// MARK: - Task Event (for Flutter communication)
-
-struct TaskEvent {
-  let eventType: TaskEventType
-  let task: ExtractedTask?
-  let contextSummary: String?
-  let timestamp: Date
-
-  enum TaskEventType: String {
-    case taskExtracted = "taskExtracted"
-    case taskUpdated = "taskUpdated"
-    case taskCompleted = "taskCompleted"
-    case activityChanged = "activityChanged"
-  }
-
-  init(eventType: TaskEventType, result: TaskExtractionResult) {
-    self.eventType = eventType
-    self.task = result.task
-    self.contextSummary = result.contextSummary
-    self.timestamp = Date()
-  }
-
-  /// Convert to dictionary for Flutter EventChannel
-  func toDictionary() -> [String: Any] {
-    var dict: [String: Any] = [
-      "eventType": eventType.rawValue,
-      "contextSummary": contextSummary ?? "",
-      "timestamp": ISO8601DateFormatter().string(from: timestamp),
-    ]
-    if let task = task {
-      dict["task"] = task.toDictionary()
-    }
-    return dict
-  }
-}

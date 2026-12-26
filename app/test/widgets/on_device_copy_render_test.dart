@@ -484,7 +484,7 @@ void main() {
   }
 
   testWidgets('android speech model chooser', (tester) async {
-    final value = await sherpaController(tester, const AsrDevice(arm64: true, ramMiB: 7600));
+    final value = await sherpaController(tester, const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 7600));
     await shoot(tester, '26-android-model-chooser.png',
         platform: TargetPlatform.android, home: OnDeviceModelChoicePage(controller: value));
     expect(find.text('Auto'), findsOneWidget);
@@ -495,7 +495,8 @@ void main() {
   });
 
   testWidgets('android speech model chooser on a small-memory phone', (tester) async {
-    final value = await sherpaController(tester, const AsrDevice(arm64: true, ramMiB: 3700), language: 'de');
+    final value =
+        await sherpaController(tester, const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 3700), language: 'de');
     await shoot(tester, '27-android-model-chooser-low-memory.png',
         platform: TargetPlatform.android, home: OnDeviceModelChoicePage(controller: value));
     expect(find.textContaining('less than 6 GB'), findsOneWidget);
@@ -503,7 +504,8 @@ void main() {
   });
 
   testWidgets('android setup with the model row and charging-only download', (tester) async {
-    final value = await sherpaController(tester, const AsrDevice(arm64: true, ramMiB: 7600), language: 'ja');
+    final value =
+        await sherpaController(tester, const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 7600), language: 'ja');
     await shoot(tester, '28-android-setup-model-choice.png',
         platform: TargetPlatform.android, home: OnDeviceSetupPage(controller: value));
     expect(find.text('Auto (SenseVoice)'), findsOneWidget);

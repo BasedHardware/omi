@@ -11,6 +11,7 @@ generated_route_overrides:
   - feature: conversation_v3_summary
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
+    request_timeout_ms: 147000
   - feature: conversation_v3_summary_open
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}

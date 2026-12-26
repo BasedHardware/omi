@@ -190,6 +190,10 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   @override
   String? get liveCaptureSource => 'omi';
   @override
+  bool get isPaused => false;
+  @override
+  bool get pausePending => false;
+  @override
   String? get activeRecordingId => null;
   @override
   bool get pendantCaptureVerified => true;
@@ -336,7 +340,12 @@ void main() {
         capture.updateRecordingProof('raw-1');
         await _settle(tester);
         expect(text, findsOneWidget);
-        detail.setCachedConversation(row(withLines: true));
+        void publish(ServerConversation updated) {
+          detail.conversationProvider?.updateConversation(updated);
+          detail.setCachedConversation(updated);
+        }
+
+        publish(row(withLines: true));
         await _settle(tester);
         final list = find.descendant(of: find.byType(TranscriptWidget), matching: find.byType(Scrollable)).first;
         await tester.drag(list, const Offset(0, -500));
@@ -344,10 +353,10 @@ void main() {
         final position = tester.state<ScrollableState>(list).position;
         final before = position.pixels;
         expect(before, greaterThan(100));
-        detail.setCachedConversation(row(withLines: true));
+        publish(row(withLines: true));
         await _settle(tester);
         expect(tester.state<ScrollableState>(list).position.pixels, closeTo(before, 2));
-        detail.setCachedConversation(row());
+        publish(row());
         SharedPreferencesUtil().uid = 'another-account';
         capture.updateRecordingProof('raw-1');
         await _settle(tester);

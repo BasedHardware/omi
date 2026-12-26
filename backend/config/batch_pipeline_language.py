@@ -156,6 +156,17 @@ def declared_language(target: dict, user: dict, keep_unsupported: bool = False) 
     return normalized_stt_language(target.get('language') or user.get('language'))
 
 
+def go_session_language(target: dict, user: dict) -> str:
+    """The language an upload carries into Go Batch, whose GPU worker runs no language check of its own.
+
+    Go trusts this value: a language Parakeet supports is transcribed on the GPU as declared, and 'multi' is
+    refused by the worker and handed to a vendor. So a supported pin of a multilingual-profile user becomes
+    'multi'. Every other declaration passes through unchanged, including one Parakeet cannot serve, which
+    already starts on a vendor. Pure: reads only the two documents the caller already loaded."""
+    language = target.get('language') or user.get('language') or 'multi'
+    return 'multi' if language_class(language) == 'supported' and pin_untrusted(user) else language
+
+
 def profile_inherited_language(target: dict, user: dict, inherit: bool, keep_unsupported: bool = False) -> str | None:
     """``inherited_language`` when inheritance is on, except a multilingual-profile user's pin is never inherited.
 

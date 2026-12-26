@@ -83,6 +83,8 @@ class _Backend {
         },
         deleteStatus: (key) async {
           deleted.add(key);
+          connected.remove(key);
+          if (key == 'google_calendar') connected.remove('gmail');
           return true;
         },
         persistPref: (key, value) => SharedPreferencesUtil().saveBool(key, value),
@@ -142,9 +144,10 @@ void main() {
     }
   }
 
-  testWidgets('Integrations lists Apple Calendar on iOS', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    final backend = _Backend()..connected['google_calendar'] = true;
+  testWidgets('Integrations puts Apple Calendar first and lets a linked Google user disconnect', (tester) async {
+    final backend = _Backend()
+      ..connected['google_calendar'] = true
+      ..connected['gmail'] = true;
     await pumpRenderApp(
       tester,
       const IntegrationsPage(),
@@ -158,21 +161,26 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
     await settleRenderFrames(tester);
 
-    expect(find.text('Apple Calendar'), findsOneWidget);
-    expect(find.text('Google Calendar'), findsOneWidget);
+    final nativeCalendar = find.text('Apple Calendar');
+    final googleCalendar = find.text('Google Calendar');
+    final googleSettings = find.byKey(const ValueKey('google_calendar_selection_entry'));
+    expect(tester.getTopLeft(nativeCalendar).dy, lessThan(tester.getTopLeft(googleSettings).dy));
+    expect(tester.getTopLeft(nativeCalendar).dy, lessThan(tester.getTopLeft(googleCalendar).dy));
+    expect(find.text('Gmail'), findsNothing);
     await captureRenderFrame(tester, '001-mobile-ios-integrations-device-calendar');
-    debugDefaultTargetPlatformOverride = null;
-  });
 
-  testWidgets('Integrations hides the device calendar row on desktop', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    expect(IntegrationApp.deviceCalendar.isListed, isFalse);
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    expect(IntegrationApp.deviceCalendar.isListed, isTrue);
-    expect(IntegrationApp.deviceCalendar.displayName, 'Device Calendar');
-    expect(IntegrationApp.deviceCalendar.key, DeviceCalendarService.integrationKey);
-    debugDefaultTargetPlatformOverride = null;
-  });
+    await tester.tap(googleCalendar);
+    await settleRenderFrames(tester);
+    expect(find.text('Disconnect Gmail and Google Calendar?'), findsOneWidget);
+    await tester.tap(find.text('Disconnect').last);
+    await settleRenderFrames(tester);
+
+    expect(backend.deleted, ['google_calendar']);
+    expect(googleCalendar, findsNothing);
+    expect(googleSettings, findsNothing);
+    expect(nativeCalendar, findsOneWidget);
+    await drainToasts(tester);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 
   testWidgets('disconnected: one line and Connect; connecting selects calendars and syncs', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

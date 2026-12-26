@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import { getDb } from "@/lib/firebase/admin";
 import { hasScope } from "@/lib/admin-access";
+import { auditUserDataRead } from "@/lib/audit-user-read";
+import { openAccounts } from "@/lib/deletion-marks";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +62,17 @@ function inferContextType(text: string): ContextType {
   return "conversations";
 }
 
+/**
+ * A user's own message in plain text. Enhanced data protection stores
+ * message text encrypted (backend/database/chat.py); this dashboard holds no
+ * key, so those messages are skipped rather than sampled as ciphertext.
+ */
+function isSampleable(message: FirebaseFirestore.DocumentData) {
+  return (
+    message.sender === "human" && message.data_protection_level !== "enhanced"
+  );
+}
+
 function extractTopQuestions(
   messages: { text: string }[],
   source: string,
@@ -97,13 +110,20 @@ export async function GET(request: NextRequest) {
   try {
     const db = getDb();
 
-    // Sampling real users' messages is user-data access, not content
-    // curation: without users:read no user message is read or returned,
-    // and the caller gets the curated questions only.
-    const canSampleUsers = hasScope(authResult.access, "users:read");
+    // Sampling real users' messages is user-content access, not content
+    // curation: without users:content:read no user message is read or
+    // returned, and the caller gets the curated questions only.
+    const canSampleUsers = hasScope(authResult.access, "users:content:read");
     let yourQuestions: QuestionEntry[] = [];
     let allUsersQuestions: QuestionEntry[] = [];
     if (canSampleUsers) {
+      const auditFailure = await auditUserDataRead(request, authResult, {
+        route: "GET /api/omi/chat-lab/questions",
+        targetUid: null,
+        fieldsAccessed: ["messages"],
+      });
+      if (auditFailure) return auditFailure;
+
       // 1. Fetch messages from the known user (no compound index needed)
       const knownUserSnapshot = await db
         .collection("users")
@@ -112,11 +132,6 @@ export async function GET(request: NextRequest) {
         .orderBy("created_at", "desc")
         .limit(500)
         .get();
-
-      const knownUserMessages = knownUserSnapshot.docs
-        .map((doc) => doc.data())
-        .filter((m) => m.sender === "human") as { text: string }[];
-      yourQuestions = extractTopQuestions(knownUserMessages, KNOWN_USER_UID);
 
       // 2. Sample from a few other active users (avoid collection group index requirements)
       const usersSnap = await db.collection("users").limit(30).get();
@@ -137,13 +152,21 @@ export async function GET(request: NextRequest) {
         )
       );
 
+      // Read last, so an account that is deleted meanwhile is left out too.
+      const open = await openAccounts(db, [KNOWN_USER_UID, ...otherUids]);
+      const knownUserMessages = knownUserSnapshot.docs
+        .filter(() => open.has(KNOWN_USER_UID))
+        .map((doc) => doc.data())
+        .filter(isSampleable) as { text: string }[];
+      yourQuestions = extractTopQuestions(knownUserMessages, KNOWN_USER_UID);
+
       const otherMessages = otherResults
-        .filter(
-          (r): r is PromiseFulfilledResult<FirebaseFirestore.QuerySnapshot> =>
-            r.status === "fulfilled"
+        .flatMap((result, i) =>
+          result.status === "fulfilled" && open.has(otherUids[i])
+            ? result.value.docs.map((doc) => doc.data())
+            : []
         )
-        .flatMap((r) => r.value.docs.map((doc) => doc.data()))
-        .filter((m) => m.sender === "human") as { text: string }[];
+        .filter(isSampleable) as { text: string }[];
 
       allUsersQuestions = extractTopQuestions(otherMessages, "all_users");
     }

@@ -2,6 +2,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeAll, afterAll, describe, it, expect, vi } from 'vitest';
 import { ChatMarkdown } from '../ChatMarkdown';
 
+import { getConversation } from '@/lib/api';
+vi.mock('@/lib/api', async (load) => ({
+  ...(await load<typeof import('@/lib/api')>()),
+  getConversation: vi.fn(async () => ({})),
+}));
+
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('@tschk/moonshine-next/navigation', () => ({ useRouter: () => ({ push }) }));
 const memories = [
@@ -44,6 +50,7 @@ describe('message-local chat citations', () => {
       '/conversations?id=meeting-b',
     ]);
     fireEvent.click(links[1]);
+    expect(getConversation).toHaveBeenCalledWith('meeting-b', 'open');
     expect(push).toHaveBeenCalledWith('/conversations?id=meeting-b');
     expect(screen.getByText(/Unknown/).textContent).not.toMatch(/\[(?:3|0)\]/);
   });

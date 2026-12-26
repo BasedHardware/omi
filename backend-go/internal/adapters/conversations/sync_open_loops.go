@@ -18,6 +18,10 @@ func (s Store) stageSyncFields(owner string, fields, row map[string]any, patch F
 	if err := s.stageUserCorrections(owner, fields, row); err != nil {
 		return err
 	}
+	return s.stageOpenLoops(owner, fields, row, patch)
+}
+
+func (s Store) stageOpenLoops(owner string, fields, row map[string]any, patch Finalization) error {
 	loops := patch.SyncOpenLoops
 	if loops == nil {
 		return nil

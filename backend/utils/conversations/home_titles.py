@@ -234,6 +234,22 @@ def project_home(
 ) -> dict[str, Any]:
     """Neutral Home titles precede the shared transcript-capability projection."""
     from utils.agent_capabilities.transcripts import project
+    from utils.conversations.v3 import policy
+
+    # Legacy live-tail notes can outlive the last builder pass. Mask them on every
+    # read, even if no recording ever arrives to wake the builder.
+    if row.get('status') == 'completed' and policy.awaiting_end_transcript(row):
+        user_title = row.get('user_title')
+        row = dict(
+            row,
+            status='processing',
+            tile_state='transcribing',
+            home_step='transcribing',
+            structured={'title': user_title if isinstance(user_title, str) else '', 'overview': ''},
+            summary_output_present=False,
+            summary_covers_through=None,
+            v3_notes_written=False,
+        )
 
     # A correction changes the transcript used to recognize a minimum title.
     # Keep that path's title projection ahead of transcript correction.

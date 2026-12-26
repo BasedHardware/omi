@@ -27,8 +27,11 @@ class Cluster:
             self.objects[target] = obj
         self.denied = set()
         self.mutate = set()
+        self.canaries = []
 
     def execute(self, args):
+        if tuple(args) == worker.PB_LIST:
+            return {"items": copy.deepcopy(self.canaries)}
         method, target = args[:2]
         obj = copy.deepcopy(self.objects[target])
         if method == "get":
@@ -114,6 +117,17 @@ class RehearsalTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "baseline differs"):
             self.rehearsal()
         self.assertFalse(self.cluster.patch_calls)
+
+    def test_active_phrase_boost_canary_refuses_before_any_patch(self):
+        # SCA-9157: Helm copies the primary's live env onto <target>-pb; this rehearsal never covers it.
+        canary = fixtures.deployment(fixtures.worker.PB_TARGET)
+        canary["spec"]["replicas"] = 1
+        self.cluster.canaries = [canary]
+        with self.assertRaisesRegex(ValueError, "active phrase-boost canary"):
+            self.rehearsal()
+        self.assertFalse(self.cluster.patch_calls)
+        canary["spec"]["replicas"] = 0
+        self.assertEqual(self.rehearsal()[0], 0)
 
     def test_extra_target_is_rejected_at_api_boundary(self):
         with self.assertRaisesRegex(ValueError, "unexpected patch target"):

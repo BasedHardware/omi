@@ -130,19 +130,10 @@ def test_serve_terminal_funnel_labels_the_trip_cause(monkeypatch):
     streaming._parakeet_circuit.reset()
 
 
-def test_trip_counter_zero_children_exist_from_import():
-    metric = next(iter(OMI_STT_PROVIDER_CIRCUIT_TRIP_TOTAL.collect()))
-    samples = {(s.labels['provider'], s.labels['kind'], s.labels['error_class']) for s in metric.samples}
-    for probe in (
-        ('parakeet', 'selection', 'connection_lost'),
-        ('parakeet', 'selection', 'send_failed'),
-        ('parakeet', 'selection', 'untyped'),
-        ('parakeet', 'selection', 'config_incomplete'),
-        ('deepgram', 'selection', 'auth'),
-        ('soniox', 'selection', 'capacity_full'),
-        ('parakeet', 'account', 'quota'),
-    ):
-        assert probe in samples, probe
+def test_trip_counter_has_no_idle_children():
+    # Files share a process, so real trips from another test may already be counted. An idle child reads 0.
+    samples = [s for family in OMI_STT_PROVIDER_CIRCUIT_TRIP_TOTAL.collect() for s in family.samples]
+    assert not [s for s in samples if s.name.endswith('_total') and s.value == 0]
 
 
 @pytest.mark.parametrize(
@@ -171,11 +162,3 @@ def test_trip_reason_is_bounded_and_preserves_detailed_cause(monkeypatch, error_
     assert labels['reason'] == reason
     assert labels['error_class'] == ('untyped' if reason == 'unknown' else error_class)
     assert count == 1.0
-
-
-def test_zero_baselines_include_the_normalized_reason():
-    metric = next(iter(OMI_STT_PROVIDER_CIRCUIT_TRIP_TOTAL.collect()))
-    labels = [sample.labels for sample in metric.samples]
-    assert any(row['error_class'] == 'provider_5xx' and row['reason'] == '5xx' for row in labels)
-    assert any(row['error_class'] == 'empty_streak' and row['reason'] == 'no_text' for row in labels)
-    assert any(row['error_class'] == 'untyped' and row['reason'] == 'unknown' for row in labels)

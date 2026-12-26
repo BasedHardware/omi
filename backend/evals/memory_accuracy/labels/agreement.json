@@ -1,0 +1,17 @@
+{
+  "days": 10,
+  "keep_agreement": 0.8357,
+  "second_keep_conflicts": 0,
+  "second_only_keep": 2,
+  "action_item_agreement": 0.9483,
+  "counts": {
+    "author_keep": 140,
+    "author_keep_found": 117,
+    "second_keep": 120,
+    "second_keep_conflicting": 0,
+    "second_keep_unlabeled": 2,
+    "author_actions": 58,
+    "author_actions_found": 55
+  },
+  "disagreements": 25
+}

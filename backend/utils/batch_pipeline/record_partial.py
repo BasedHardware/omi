@@ -11,7 +11,8 @@ from config.record_audio import require_record_audio_barrier
 from utils.batch_pipeline import live_receipt_overlap
 from utils.batch_pipeline.record_provider import admit_record_units
 from database.batch_pipeline_policy import load_job_policy
-from database.record_partial import update_run, continuation_refusal
+from database.record_partial import continuation_refusal, renew_page_receipt, update_run
+from database import record_repair_hold as repair_hold
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.record_partial_audio import digest, inventory_digest, missing_units, union
 from utils.batch_pipeline.scheduler import owner_key
@@ -34,6 +35,7 @@ class PartialRerunOutcome(StrEnum):
     UNCHANGED = 'unchanged'
     NO_NEW_AUDIO = 'no_new_audio'
     WAITING = 'waiting'
+    RECEIPT_EXPIRED = 'receipt_expired'
     STATE_CHANGED = 'state_changed'
     BOUNDED = 'bounded'
     RETRY = 'retry'
@@ -92,6 +94,11 @@ def page_content(run):
     return digest([run['fingerprint'], run['generation'], run['page'], run['plan_digest']])
 
 
+def page_admitted(store, content, count):
+    """Whether any unit of this page already exists. Unit identities derive from the page content."""
+    return store.run(lambda tx: any(tx.get('jobs', digest([content, i])) for i in range(count)))
+
+
 def unit_coverage(units):
     return [
         [round(start * 16000) + ref['start_frame'], round(start * 16000) + ref['start_frame'] + ref['frames']]
@@ -102,14 +109,18 @@ def unit_coverage(units):
 
 async def prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now):
     previous = pending.get('partial_run')
-    chunks = await run_blocking(
-        storage_executor,
-        list_audio_chunks,
-        pending['owner_id'],
-        pending['conversation_id'],
-        max_count=config.MAX_SOURCES,
-        require_archive=True,
-    )
+
+    def list_partial_chunks():
+        return list_audio_chunks(
+            pending['owner_id'],
+            pending['conversation_id'],
+            max_count=config.MAX_SOURCES,
+            require_archive=True,
+            source_metadata=True,
+            strict_raw=True,
+        )
+
+    chunks = await run_blocking(storage_executor, list_partial_chunks)
     fingerprint = inventory_digest(chunks)
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)
     if refusal:
@@ -193,11 +204,18 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     if current.get('discarded'):
         event('discarded_refused', late=late)
         return {'outcome': 'partial'}
+    if await run_blocking(db_executor, repair_hold.is_held, pending['owner_id'], pending['conversation_id']):
+        event('state_changed', late=late)
+        return {'outcome': 'held'}
     _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])
     if policy is None or policy.provider_reason == 'byok':
         event('byok_refused' if policy is not None else 'state_changed', late=late)
         return {'outcome': 'partial'}
     barrier = require_record_audio_barrier(current)
+    # An expired upload lease allows another verified upload, never a blind
+    # inventory scan. Even an aged repair can only rearm the poll time.
+    if run and 'retry_nonce' in run:
+        return {'outcome': 'partial'}
     if pending.get('state') == 'partial_retired' or (
         run and run.get('complete') and now < run.get('next_inventory_at', 0)
     ):
@@ -217,12 +235,21 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
         db_executor, store.run, lambda tx: tx.get('content', f"{pending['owner_id']}/{content}")
     )
     if ledger and ledger.get('status') != 'completed':
+        if config.receipt_expiring(ledger, now):
+            await run_blocking(db_executor, renew_page_receipt, store, pending['owner_id'], content, now)
         event('waiting', late=run['generation'] > 1)
         return {'outcome': 'partial'}
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)
     if refusal:
         event(refusal, late=run['generation'] > 1)
         return {'outcome': 'partial'}
+    if not ledger:
+        # The content ledger expires before the units it admitted. Admission would refuse those units again,
+        # but only after every manifest of the page was staged, so look before staging.
+        count = min(config.PAGE_UNITS, run['units'] - run['page'] * config.PAGE_UNITS)
+        if await run_blocking(db_executor, page_admitted, store, content, count):
+            event('receipt_expired', late=run['generation'] > 1)
+            return {'outcome': 'partial', 'page_receipt_expired': True}
     seed = seed_for(pending)
     plan = await run_blocking(storage_executor, artifacts.load_record_plan, seed, run['plan_uri'])
     if digest(plan) != run['plan_digest'] or plan['fingerprint'] != run['fingerprint']:
@@ -249,6 +276,7 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
             updated,
             now=now,
             applied=bool(updated['complete']),
+            completed_page=(ledger, content),
         )
         event('completed' if changed else 'state_changed', late=run['generation'] > 1)
         return {'outcome': 'partial'}

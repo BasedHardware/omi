@@ -5,6 +5,7 @@ part of 'capture_controller.dart';
 extension _CaptureTranscriptionRoute on CaptureController {
   Future<void> _sealSttRoute() async {
     if (_captureControllerDisposed) return;
+    _lockedPark.unpark('route_changed');
     if (_microphone != null || _bleBytesStream != null || _captureInstance?.state.active != null) {
       await _mobileStandardBatch?.finishRecording();
       final phone = _wal.getSyncs().phone;

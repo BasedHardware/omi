@@ -14,6 +14,8 @@ import 'package:omi/env/environment_profile.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/chunk_diagnostics_gate.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/foreground_poll.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -142,7 +144,10 @@ class ChunkDiagnostics with WidgetsBindingObserver {
       }
     }
     if (revision != _revision || !AuthService.instance.isSessionSnapshotCurrent(session)) return false;
-    return _prefs.saveInt('${base}_since', value ? requestedAt : 0);
+    final saved = await _prefs.saveInt('${base}_since', value ? requestedAt : 0);
+    if (saved && !value) await _prefs.remove('${base}_capture');
+    if (saved && value && _phone != null && !_busy) unawaited(sendIfDue());
+    return saved;
   }
 
   void start(LocalWalSyncImpl phone) {
@@ -150,6 +155,11 @@ class ChunkDiagnostics with WidgetsBindingObserver {
     if (!Platform.isIOS && !Platform.isAndroid) return;
     PhoneResourceObservations.instance.start();
     _phone = phone;
+    unawaited(phone.walReady.then((_) {
+      if (identical(_phone, phone) && !ForegroundPoll.suppressed(WidgetsBinding.instance.lifecycleState)) {
+        unawaited(sendIfDue());
+      }
+    }));
     WidgetsBinding.instance.addObserver(this);
     AnalyticsManager.trackingConsent.addListener(_cancel);
     AnalyticsManager.settledIdentity.addListener(_identityChanged);
@@ -162,8 +172,12 @@ class ChunkDiagnostics with WidgetsBindingObserver {
   void _identityChanged() {
     final owner = _openOwner;
     _cancel();
-    if (owner != null && AnalyticsManager.settledIdentity.value == owner) {
-      _openOwner = owner;
+    final uid = AnalyticsManager.settledIdentity.value;
+    if (uid == null) return;
+    if (uid == owner) _openOwner = owner;
+    if (_busy) {
+      _runAgain = true;
+    } else if (!ForegroundPoll.suppressed(WidgetsBinding.instance.lifecycleState)) {
       unawaited(sendIfDue());
     }
   }
@@ -183,6 +197,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
   void _cancel() {
     _runAgain = false;
     _openOwner = null;
+    CaptureIntervals.active = null;
     _revision++;
     _pending = null;
     _client?.close();
@@ -191,6 +206,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
 
   void stop() {
     if (!_poll.active) return;
+    CaptureIntervals.active?.checkpoint(boundary: true);
     _poll.stop();
     WidgetsBinding.instance.removeObserver(this);
     AnalyticsManager.trackingConsent.removeListener(_cancel);
@@ -203,6 +219,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!_poll.active) return;
+    CaptureIntervals.active?.checkpoint(boundary: true);
     _poll.onLifecycle(state);
     if (state == AppLifecycleState.resumed) unawaited(sendIfDue());
   }
@@ -212,7 +229,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
       unawaited(PhoneResourceObservations.instance.sample());
     }
     final phone = _phone;
-    if (_busy || phone == null || !phone.fleetInventoryReady || !AnalyticsManager.trackingEnabled) return;
+    if (_busy || phone == null || !AnalyticsManager.trackingEnabled) return;
     _busy = true;
     try {
       final auth = AuthService.instance;
@@ -230,6 +247,34 @@ class ChunkDiagnostics with WidgetsBindingObserver {
       final enabled = await ensureEnrollment(uid);
       if (enabled <= 0) return;
       final prefix = _prefix(uid);
+      if (!auth.isSessionSnapshotCurrent(session) ||
+          !identical(_phone, phone) ||
+          AnalyticsManager.settledIdentity.value != uid ||
+          !AnalyticsManager.trackingEnabled ||
+          enabledSince(uid) != enabled) {
+        return;
+      }
+      final previous = CaptureIntervals.active;
+      final firstWake = previous == null || previous.owner != uid || previous.consent != enabled;
+      if (firstWake) {
+        final storageKey = '${prefix}_capture';
+        late final CaptureIntervals intervals;
+        intervals = CaptureIntervals(
+          owner: uid,
+          consent: enabled,
+          saved: _prefs.getString(storageKey),
+          now: () => DateTime.now().millisecondsSinceEpoch,
+          eligible: () =>
+              AnalyticsManager.trackingEnabled &&
+              AnalyticsManager.settledIdentity.value == uid &&
+              enabledSince(uid) == enabled &&
+              AnalyticsManager().isBooleanFeatureEnabledCached(ChunkDiagnosticsGate.enabledFlag),
+          pendingRanges: () => PendantJournal.instance.pendingRanges(uid),
+          pendingWals: () => phone.pendingPendantWals(intervals),
+          save: (data) => _prefs.saveString(storageKey, data),
+        );
+        CaptureIntervals.active = intervals;
+      }
       final last = _prefs.getInt('${prefix}_last');
       final now = DateTime.now().toUtc();
       final observed = now.millisecondsSinceEpoch;
@@ -238,7 +283,15 @@ class ChunkDiagnostics with WidgetsBindingObserver {
       final requested = _openOwner == uid;
       final open = requested && cadence.screen;
       if (requested && !open) _openOwner = null;
-      if (!open && (!cadence.scheduled && _pending == null || now.isBefore(_nextAttempt ?? DateTime(1970)))) return;
+      if (!phone.fleetInventoryReady ||
+          (!open && (!cadence.scheduled && _pending == null || now.isBefore(_nextAttempt ?? DateTime(1970))))) {
+        // Identity settlement clears the flag cache. Start observation before
+        // the first 12-hour report even if no other feature reloads flags.
+        if (firstWake && !AnalyticsManager().isBooleanFeatureEnabledCached(ChunkDiagnosticsGate.enabledFlag)) {
+          unawaited(ChunkDiagnosticsGate.refresh());
+        }
+        return;
+      }
       final generation = phone.sessionGeneration;
       final revision = _revision;
       bool current() =>
@@ -251,6 +304,8 @@ class ChunkDiagnostics with WidgetsBindingObserver {
           auth.isSessionSnapshotCurrent(session) &&
           enabledSince(uid) == enabled;
       if (!current()) return;
+      final capture = CaptureIntervals.active;
+      capture?.checkpoint(at: observed, boundary: true);
       final device = _prefs.btDevice;
       if (open) {
         _openOwner = null;
@@ -277,6 +332,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
         final key = Hmac(sha256, base64Decode(salt));
         final rows = await phone.getAllWals();
         final since = cadence.since(full: open);
+        final captureRows = capture?.intervals(since, observed) ?? [];
         final chunks = <Map<String, Object>>[];
         var omitted = 0;
         for (var i = 0; i < rows.length; i++) {
@@ -327,6 +383,13 @@ class ChunkDiagnostics with WidgetsBindingObserver {
             if (storage.isNotEmpty) body['phone_storage'] = storage;
             // Preserve the parent's page body bound even for a dense 200-chunk page.
             var budget = 128 * 1024 - utf8.encode(jsonEncode(body)).length - 64;
+            final counts = <Map<String, int>>[];
+            for (final row in captureRows.reversed) {
+              budget -= jsonEncode(row).length + 1;
+              if (budget < 0) break;
+              counts.add(row);
+            }
+            if (counts.isNotEmpty) body['capture_intervals'] = counts.reversed.toList();
             final included = <Map<String, Object>>[];
             for (final row in resourceRows.reversed) {
               final interval = {

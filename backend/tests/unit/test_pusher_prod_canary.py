@@ -5,9 +5,66 @@ import json
 import pytest
 
 from scripts import pusher_prod_canary
-from scripts.listen_canary_routes import HOST, INCUMBENT, PATHS, SECOND_SLOT, URL_MAP
+from scripts.listen_canary_routes import BACKEND_ROOT, HOST, INCUMBENT, PATHS, RULE_PATHS, SECOND_SLOT, URL_MAP
 
 NAMESPACE = 'prod-omi-backend'
+LISTEND_BACKEND = BACKEND_ROOT + 'custom-domains-api-omi-me-listend-49a4-be'
+LISTEN_IMAGE = 'us-central1-docker.pkg.dev/project/repo/listen@sha256:' + 'a' * 64
+
+
+def listen_pod(*, name='ready', ready=True, terminating=False):
+    metadata = {'name': name}
+    if terminating:
+        metadata['deletionTimestamp'] = '2026-12-21T01:57:00Z'
+    return {
+        'metadata': metadata,
+        'status': {
+            'containerStatuses': [
+                {
+                    'name': 'backend-listen',
+                    'ready': ready,
+                    'imageID': 'docker-pullable://' + LISTEN_IMAGE,
+                }
+            ]
+        },
+    }
+
+
+def test_runtime_digest_image_skips_terminating_not_ready_pods():
+    pods = {
+        'items': [
+            listen_pod(name='ready-1'),
+            listen_pod(name='ready-2'),
+            listen_pod(name='old', ready=False, terminating=True),
+        ]
+    }
+
+    assert pusher_prod_canary._runtime_digest_image(pods, 'backend-listen') == LISTEN_IMAGE
+
+
+def test_runtime_digest_image_refuses_live_not_ready_pod():
+    pods = {'items': [listen_pod(name='ready'), listen_pod(name='live-unready', ready=False)]}
+
+    with pytest.raises(pusher_prod_canary.CanaryError, match='non-ready or unidentified'):
+        pusher_prod_canary._runtime_digest_image(pods, 'backend-listen')
+
+
+def route_rules_with_listend(listen_service=INCUMBENT, *, v3_override=None):
+    rules = []
+    for priority, path in enumerate(sorted(RULE_PATHS), start=10):
+        if path == '/v4/listen':
+            target = {'service': LISTEND_BACKEND}
+        elif path == '/v3/listen' and v3_override is not None:
+            target = v3_override
+        else:
+            target = {'service': listen_service}
+        rules.append({'priority': priority, 'matchRules': [{'fullPathMatch': path}], **target})
+    return {
+        'name': URL_MAP,
+        'fingerprint': 'live',
+        'hostRules': [{'hosts': [HOST], 'pathMatcher': 'api'}],
+        'pathMatchers': [{'name': 'api', 'routeRules': rules}],
+    }
 
 
 def listen_route(**target):
@@ -187,3 +244,26 @@ def test_record_canary_rechecks_listener_source_before_writing(monkeypatch, tmp_
     else:
         assert result == 0
         assert json.loads(output.read_text(encoding='utf-8'))['status'] == 'PASS'
+
+
+@pytest.mark.parametrize(
+    'backend,release', [(INCUMBENT, 'prod-omi-backend-listen'), (SECOND_SLOT, 'prod-omi-backend-listen-slot-b')]
+)
+def test_preflight_resolves_active_slot_when_v4_listen_uses_listend(monkeypatch, backend, release):
+    calls = mock_reads(monkeypatch, route_rules_with_listend(backend))
+
+    assert pusher_prod_canary.main(['preflight-listener', '--namespace', NAMESPACE]) == 0
+    assert [command[4:7] for command in calls[1:]] == [
+        ['deployment', release, '-o'],
+        ['service', release, '-o'],
+        ['pods', '-l', f'release={release}'],
+    ]
+
+
+def test_preflight_still_refuses_split_listen_rules_when_v4_listen_uses_listend(monkeypatch, capsys):
+    drifted = route_rules_with_listend(INCUMBENT, v3_override={'service': SECOND_SLOT})
+    calls = mock_reads(monkeypatch, drifted)
+
+    assert pusher_prod_canary.main(['preflight-listener', '--namespace', NAMESPACE]) == 1
+    assert len(calls) == 1
+    assert 'Listen route rules are not routed alike' in capsys.readouterr().out

@@ -11,7 +11,15 @@ import time
 
 from prometheus_client.parser import text_string_to_metric_families
 
-from scripts.listen_canary_routes import BACKEND_ROOT, INCUMBENT, SECOND_SLOT, URL_MAP, active_backend, listen_rule
+from scripts.listen_canary_routes import (
+    BACKEND_ROOT,
+    INCUMBENT,
+    SECOND_SLOT,
+    URL_MAP,
+    active_backend,
+    listen_rules,
+    listen_tests,
+)
 
 PATH = '/v4/listen'
 
@@ -48,35 +56,67 @@ def install(before: dict, route: dict, receiver: dict) -> dict:
         raise ValueError('receiver does not admit exactly the relay pod networks')
     incumbent = active_backend(before)
     matchers = deepcopy(before['pathMatchers'])
-    rule = listen_rule(before, matchers)
-    if rule['paths'].count(PATH) != 1:
-        raise ValueError('ambiguous listen route')
-    rules = next(matcher['pathRules'] for matcher in matchers if any(r is rule for r in matcher.get('pathRules', [])))
-    relay = deepcopy(rule)
-    rule['paths'].remove(PATH)
-    relay['paths'] = [PATH]
-    del relay['service']
-    relay.setdefault('routeAction', {})['weightedBackendServices'] = [
-        {'backendService': incumbent, 'weight': 100 - share},
-        {'backendService': BACKEND_ROOT + backend, 'weight': share},
-    ]
-    rules.append(relay)
-    return {'fingerprint': before['fingerprint'], 'pathMatchers': matchers}
+    listen = listen_rules(before, matchers)
+    # A route-rule matcher (SCA-9172) already gives /v4/listen a rule of its own.
+    relays = [rule for rule in listen if rule.get('matchRules') == [{'fullPathMatch': PATH}]]
+    if relays:
+        (relay,) = relays
+    else:
+        rule = listen[0]
+        if rule['paths'].count(PATH) != 1:
+            raise ValueError('ambiguous listen route')
+        rules = next(
+            matcher['pathRules'] for matcher in matchers if any(r is rule for r in matcher.get('pathRules', []))
+        )
+        relay = deepcopy(rule)
+        rule['paths'].remove(PATH)
+        relay['paths'] = [PATH]
+        rules.append(relay)
+    if share == 100:
+        # As in the Listen planner, restore a single-service route and its URL-map test.
+        relay['service'] = BACKEND_ROOT + backend
+    else:
+        del relay['service']
+        relay.setdefault('routeAction', {})['weightedBackendServices'] = [
+            {'backendService': incumbent, 'weight': 100 - share},
+            {'backendService': BACKEND_ROOT + backend, 'weight': share},
+        ]
+    patch = {'fingerprint': before['fingerprint'], 'pathMatchers': matchers}
+    if 'tests' in before:
+        patch['tests'] = listen_tests(before, matchers)
+    return patch
 
 
-def inverse(before: dict, route: dict, receiver: dict, live: dict) -> dict:
+def verify_live(before: dict, route: dict, receiver: dict, live: dict) -> None:
     """Recompute from the saved admission inputs. Never overwrite a concurrent route change."""
     expected = install(before, route, receiver)
     if (
         live['name'] != before['name']
         or live['hostRules'] != before['hostRules']
         or live['pathMatchers'] != expected['pathMatchers']
+        or live.get('tests') != expected.get('tests')
         or not isinstance(live['fingerprint'], str)
         or not live['fingerprint']
         or live['fingerprint'] == before['fingerprint']
     ):
         raise ValueError('live URL map does not match the admitted relay route')
-    return {'fingerprint': live['fingerprint'], 'pathMatchers': before['pathMatchers']}
+
+
+def advance(before: dict, route: dict, receiver: dict, live: dict) -> dict:
+    """Plan one promotion using the target chart intent and the original unsplit map."""
+    previous = {25: 1, 100: 25}.get(route['canaryPercent'])
+    if previous is None:
+        raise ValueError('expected a relay promotion to 25 or 100 percent')
+    verify_live(before, {**route, 'canaryPercent': previous}, receiver, live)
+    return {**install(before, route, receiver), 'fingerprint': live['fingerprint']}
+
+
+def inverse(before: dict, route: dict, receiver: dict, live: dict) -> dict:
+    verify_live(before, route, receiver, live)
+    patch = {'fingerprint': live['fingerprint'], 'pathMatchers': before['pathMatchers']}
+    if 'tests' in before:
+        patch['tests'] = before['tests']
+    return patch
 
 
 def drained(before: dict, evidence: dict, now: int) -> dict:
@@ -202,6 +242,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('admission', type=Path, help='saved JSON with before, route and receiver')
     operation = parser.add_mutually_exclusive_group()
+    operation.add_argument('--advance', type=Path, help='fresh URL map at the preceding relay share')
     operation.add_argument('--inverse', type=Path, help='fresh post-install URL map snapshot')
     operation.add_argument('--drained', action='store_true', help='read production URL map, relay pods and gauges')
     args = parser.parse_args()
@@ -210,9 +251,13 @@ def main() -> None:
         inputs = saved['before'], saved['route'], saved['receiver']
         if args.drained:
             patch = check_drain(saved['before'])
+        elif args.advance:
+            patch = advance(*inputs, json.loads(args.advance.read_text()))
         elif args.inverse:
             patch = inverse(*inputs, json.loads(args.inverse.read_text()))
         else:
+            if saved['route']['canaryPercent'] != 1:
+                raise ValueError('start at 1 percent or supply --advance with the current map')
             patch = install(*inputs)
     except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         parser.error(str(error))

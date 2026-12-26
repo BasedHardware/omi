@@ -2,7 +2,6 @@ package developer
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -12,6 +11,29 @@ import (
 )
 
 const userPath = "/v1/dev/user/"
+
+// CardsPath is the only Developer path mounted in the card wave.
+const CardsPath = userPath + "conversations"
+
+// CardPage reads only transcript-free keyset pages.
+type CardPage func(context.Context, apix.Call, PageQuery) (Page, error)
+
+// Cards exposes one route without constructing the other Developer ports.
+// The auth stamp remains a mutation, so the exact GET must be explicitly listed.
+func Cards(read CardPage, limits RateBucket, fences Fences) apix.Unit {
+	p := Ports{Limits: limits, Fences: fences}
+	route := readRoute(p, CardsPath, conversationPolicy(false), decodeCards, conversationPage(p, read))
+	return apix.Unit{Name: "developer-cards", Reasons: Reasons(), Routes: []apix.Route{route}}
+}
+
+func decodeCards(in apix.Input) (PageQuery, *apix.Error) {
+	for _, key := range []string{"include_transcript", "folder_id", "starred", "offset"} {
+		if len(in.Query(key)) != 0 {
+			return PageQuery{}, &apix.Error{Status: 503, Reason: ReasonUnavailable, Detail: "Conversation request requires the full reader"}
+		}
+	}
+	return decodeConversations(in)
+}
 
 func contentRoutes(p Ports) []apix.Route {
 	return slices.Concat([]apix.Route{
@@ -24,7 +46,7 @@ func contentRoutes(p Ports) []apix.Route {
 				rows, err := p.Folders.Folders(ctx, call)
 				return fromRead(projected(rows, folder), err)
 			}),
-		readRoute(p, userPath+"conversations", conversationPolicy(false), decodeConversations, conversationPage(p)),
+		readRoute(p, userPath+"conversations", conversationPolicy(false), decodeConversations, conversationPage(p, p.Conversations.ConversationPage)),
 		readRoute(p, userPath+"conversations/{conversation_id}", conversationPolicy(true), decodeConversation, conversationDetail(p)),
 	}, summaryRoutes(p), goalRoutes(p), profileRoutes(p))
 }
@@ -210,7 +232,7 @@ func validCategories(categories, allowed []string) bool {
 	return true
 }
 
-func conversationPage(p Ports) func(context.Context, apix.Call, PageQuery) (apix.Output, error) {
+func conversationPage(p Ports, read CardPage) func(context.Context, apix.Call, PageQuery) (apix.Output, error) {
 	return func(ctx context.Context, call apix.Call, q PageQuery) (apix.Output, error) {
 		if q.Start != nil && q.End != nil && q.Start.After(*q.End) {
 			return apix.Output{}, badRequest("start_date must be on or before end_date")
@@ -226,7 +248,7 @@ func conversationPage(p Ports) func(context.Context, apix.Call, PageQuery) (apix
 		if q.Cursor != nil && *q.Cursor != "" && (q.IncludeText || q.FolderID != "" || q.Starred != nil) {
 			return apix.Output{}, badRequest("cursor requires include_transcript=false and no folder/starred filter")
 		}
-		page, err := p.Conversations.ConversationPage(ctx, call, q)
+		page, err := read(ctx, call, q)
 		if err != nil {
 			return apix.Output{}, err
 		}
@@ -281,27 +303,6 @@ func conversationDetail(p Ports) func(context.Context, apix.Call, conversationQu
 		}
 		return fromRead(out, err)
 	}
-}
-
-// MapStagedConversationMissing maps the sibling adapter's missing-row error to
-// the Developer detail contract at the mount boundary.
-func MapStagedConversationMissing(unit apix.Unit, missing error) apix.Unit {
-	for i := range unit.Routes {
-		route := &unit.Routes[i]
-		if route.Pattern != userPath+"conversations/{conversation_id}" {
-			continue
-		}
-		read := route.Handle
-		route.Handle = func(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
-			out, err := read(ctx, call, in)
-			if errors.Is(err, missing) {
-				return apix.Output{}, conversationMissing()
-			}
-			return out, err
-		}
-		break
-	}
-	return unit
 }
 
 func conversationMissing() *apix.Error {

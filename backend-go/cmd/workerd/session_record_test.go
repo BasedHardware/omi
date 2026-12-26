@@ -82,6 +82,11 @@ func (m *memoryObjects) Stage(_ context.Context, a queue.Admitting, key session.
 	return session.ObjectRef{URI: "gs://memory/" + string(key), Generation: 1}, nil
 }
 
+func (m *memoryObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, _ session.ObjectRef, audio []byte) (session.ObjectRef, bool, error) {
+	ref, err := m.Stage(ctx, a, key, audio)
+	return ref, false, err
+}
+
 func (m *memoryObjects) Open(_ context.Context, _ queue.Admitting, key session.IdempotencyKey, _ session.ObjectRef) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -128,7 +133,7 @@ type recordBench struct {
 func openRecordBench(t *testing.T, enabled bool) recordBench {
 	t.Helper()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
-	edge := sessionHTTP{queue: q, store: store, admitUpload: privacy.Admit, nativeRecord: enabled,
+	edge := sessionHTTP{queue: q, store: store, admitUpload: privacy.AdmitPrepared, nativeRecord: enabled,
 		intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}}}
 	return recordBench{t: t, store: store, privacy: privacy, pool: pool, queue: q, edge: edge}
 }
@@ -226,6 +231,10 @@ func TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads(t *te
 
 func TestPythonNativeRecordAdmission(t *testing.T) {
 	b := openRecordBench(t, true)
+	if _, err := b.pool.Exec(t.Context(), `INSERT INTO queue_tenants(uid) VALUES ('owner') ON CONFLICT DO NOTHING;
+ INSERT INTO session_record_retention(uid,conversation_id,blocked) VALUES ('owner','recording',false)`); err != nil {
+		t.Fatal(err)
+	}
 	audio := speechSessionWAV(1)
 	key := session.Key("owner", recordCapture, sha256.Sum256(audio))
 	// Keep the field names independent of the Go wire tags, as in go_session.Upload.submit.

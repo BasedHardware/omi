@@ -86,9 +86,6 @@ overlay:
           value: http://diarizer.omiapi.com:80
         PUBLIC_SHARED_CONVERSATION_CHAT_MODE:
           value: gateway
-        HOSTED_TRANSLATION_API_URL:
-          category: service_discovery
-          value: http://nllb.omiapi.com
         REFERRAL_PUBLIC_BASE_URL:
           value: https://api.omiapi.com
         OMI_SHAPED_AGENT_MODE:
@@ -102,21 +99,6 @@ overlay:
           value: 'projects/based-hardware-dev/locations/us-central1/keyRings/object-lake/cryptoKeys/space-deks'
         BUCKET_SCREEN_FRAMES:
           value: based-hardware-prod-screen-frames
-        TRANSCRIPTION_SHADOW_ENABLED:
-          value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_KILL_SWITCH:
-          value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
-        TRANSCRIPTION_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-          value: '0'
-          category: rollout
         OMI_CUSTOMER_DATA_PROJECT:
           value: based-hardware
         OMI_FIRESTORE_DATA_PLANE_PROJECT:
@@ -173,21 +155,6 @@ overlay:
           value: 'projects/based-hardware-dev/locations/us-central1/keyRings/object-lake/cryptoKeys/space-deks'
         BUCKET_SCREEN_FRAMES:
           value: based-hardware-prod-screen-frames
-        TRANSCRIPTION_SHADOW_ENABLED:
-          value: 'true'
-          category: rollout
-        TRANSCRIPTION_SHADOW_KILL_SWITCH:
-          value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_UID_ALLOWLIST:
-          value: omi-release-probe
-          category: rollout
-        TRANSCRIPTION_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-          value: '1'
-          category: rollout
         OMI_LLM_GATEWAY_URL:
           value: http://dev-omi-llm-gateway.dev-omi-backend.svc.cluster.local:8080
           category: service_discovery
@@ -389,11 +356,15 @@ overlay:
         # Repeat-work switches resolve from code defaults since 2026-11-01; deploy
         # removes live leftovers so the env never restates the default.
         - REPEAT_WORK_REVISION_ENABLED
+        # Development OAuth routes through api.omi.me (prod); dev services verify
+        # Firebase ID tokens directly without minting custom tokens.
+        - FIREBASE_SIGNER_SERVICE_ACCOUNT
         secrets:
           POSTHOG_PROJECT_API_KEY:
             secret: POSTHOG_PROJECT_API_KEY
             version: latest
         env:
+          STRIPE_DUNNING_GRACE_ENABLED: {value: 'true', category: rollout}
           # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
           OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           PREPAID_CODE_REDEEM: {value: 'off', category: rollout}
@@ -421,6 +392,7 @@ overlay:
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_API_URL:
             value: ''
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: ''
           BUCKET_TEMPORAL_SYNC_LOCAL:
@@ -446,8 +418,6 @@ overlay:
             value: based-hardware-prod-screen-frames
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
-          FIREBASE_SIGNER_SERVICE_ACCOUNT:
-            value: dev-auth-token-signer@based-hardware.iam.gserviceaccount.com
           GOOGLE_CLOUD_PROJECT:
             value: based-hardware
           OMI_PARITY_PACK_CAPTURE:
@@ -476,6 +446,8 @@ overlay:
         - DEEPGRAM_SELF_HOSTED_URL
         - DEEPGRAM_API_KEY
         - HOSTED_PUSHER_API_URL
+        - HOSTED_VAD_API_URL
+        - HOSTED_SPEECH_PROFILE_API_URL
         - BASIC_TIER_MINUTES_LIMIT_PER_MONTH
         - BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH
         - BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH
@@ -490,6 +462,7 @@ overlay:
         env:
           # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
           OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          STT_GPU_FLEET_OFF: {value: 'true', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -518,6 +491,7 @@ overlay:
             value: ''
           BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT:
             value: ''
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: ''
           AUDIO_ARCHIVE_PERCENT:
@@ -547,18 +521,6 @@ overlay:
             value: ''
           BUCKET_OMIGLASS:
             value: ''
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '0'
-            category: rollout
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
           GOOGLE_CLOUD_PROJECT:
@@ -586,6 +548,8 @@ overlay:
         - DEEPGRAM_SELF_HOSTED_URL
         - DEEPGRAM_API_KEY
         - HOSTED_PUSHER_API_URL
+        - HOSTED_VAD_API_URL
+        - HOSTED_SPEECH_PROFILE_API_URL
         - BASIC_TIER_MINUTES_LIMIT_PER_MONTH
         - BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH
         - BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH
@@ -600,6 +564,7 @@ overlay:
         env:
           # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
           OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          STT_GPU_FLEET_OFF: {value: 'true', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -624,6 +589,7 @@ overlay:
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_API_URL:
             value: ''
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: ''
           AUDIO_ARCHIVE_PERCENT:
@@ -668,6 +634,8 @@ overlay:
         - DEEPGRAM_SELF_HOSTED_URL
         - DEEPGRAM_API_KEY
         - HOSTED_PUSHER_API_URL
+        - HOSTED_VAD_API_URL
+        - HOSTED_SPEECH_PROFILE_API_URL
         - BASIC_TIER_MINUTES_LIMIT_PER_MONTH
         - BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH
         - BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH
@@ -682,6 +650,7 @@ overlay:
         env:
           # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
           OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          STT_GPU_FLEET_OFF: {value: 'true', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -715,6 +684,7 @@ overlay:
             value: 'false'
           BATCH_PIPELINE_API_URL:
             value: ''
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: ''
           AUDIO_ARCHIVE_PERCENT:
@@ -758,6 +728,7 @@ overlay:
         env:
           # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
           OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          STT_GPU_FLEET_OFF: {value: 'true', category: ops_kill}
           PINECONE_INDEX_NAME:
             value: memories-backend-dev
           OMI_CUSTOMER_DATA_PROJECT:
@@ -766,6 +737,17 @@ overlay:
             value: based-hardware
         forbidden_env:
         - HOSTED_PUSHER_API_URL
+        - HOSTED_VAD_API_URL
+        - HOSTED_SPEECH_PROFILE_API_URL
+        - ADMIN_KEY
+        - DEEPGRAM_API_KEY
+        - FAL_KEY
+        - GITHUB_TOKEN
+        - GROQ_API_KEY
+        - SONIOX_API_KEY
+        - STRIPE_API_KEY
+        - STRIPE_WEBHOOK_SECRET
+        - WORKFLOW_API_KEY
       x-connector-sync-job:
         flags:
           --service-account: dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com

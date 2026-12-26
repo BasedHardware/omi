@@ -42,6 +42,7 @@ import 'package:omi/services/integrations/google_tasks_service.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/integrations/todoist_service.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -60,19 +61,28 @@ class _AppShellState extends State<AppShell> {
   StreamSubscription<Uri>? _linkSubscription;
   Future<void>? _subscriptionReady;
   final Completer<void> _disposed = Completer<void>();
+  bool _deepLinksStarted = false;
+
+  /// The account this shell already loaded. Someone can sign in after the shell opened, so the account
+  /// gate asks for the setup again when it lets them in.
+  String? _setUpOwner;
+
   Future<void> initDeepLinks() async {
     _appLinks = AppLinks();
 
     // Handle initial link (cold start — app launched by deep link)
     final initialUri = await _appLinks.getInitialLink();
-    if (initialUri != null) {
-      Logger.debug('onInitialAppLink: $initialUri');
+    // Android and iOS also emit the initial link on the stream. Submit a claim only there.
+    if (initialUri != null && initialUri.path != '/claim-pro') {
+      Logger.debug('onInitialAppLink');
       openAppLink(initialUri);
     }
 
     // Handle subsequent links (warm start — app already running)
-    _linkSubscription = _appLinks.uriLinkStream.distinct(isRepeatedAppLink).listen((uri) {
-      Logger.debug('onAppLink: $uri');
+    _linkSubscription = _appLinks.uriLinkStream
+        .distinct((previous, next) => next.path != '/claim-pro' && isRepeatedAppLink(previous, next))
+        .listen((uri) {
+      Logger.debug('onAppLink');
       openAppLink(uri);
     });
   }
@@ -82,18 +92,21 @@ class _AppShellState extends State<AppShell> {
 
   void openAppLink(Uri uri) async {
     final auth = context.read<AuthenticationProvider>();
-    if (auth.isSignedIn()) {
-      final owner = SharedPreferencesUtil().uid;
+    final signedInOwner = auth.isSignedIn() ? SharedPreferencesUtil().uid : null;
+    if (signedInOwner != null) {
       final deletion = await auth.checkAccountDeletion();
-      if (!mounted || SharedPreferencesUtil().uid != owner) return;
+      if (!mounted || SharedPreferencesUtil().uid != signedInOwner) return;
       if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return;
     }
     final externalHapticResult = await runExternalHapticTrigger(
       uri,
       deviceId: SharedPreferencesUtil().btDevice.id,
+      // Any web page can open this link: only a signed-in owner's link may buzz, and only a pendant
+      // that is already connected. A link never starts a connection or overrides a manual disconnect.
+      trusted: signedInOwner != null,
       playHaptic: (deviceId, level) async {
         try {
-          final connection = await ServiceManager.instance().device.ensureConnection(deviceId, force: true);
+          final connection = await ServiceManager.instance().device.ensureConnection(deviceId);
           if (connection == null) return false;
           final transport = connection.transport;
           // Watch and Ray-Ban transports implement writeCharacteristic as a
@@ -126,11 +139,17 @@ class _AppShellState extends State<AppShell> {
     // h.omi.me item links (chat edit receipts, messaging channels) open the item in Home.
     final itemRoute = HomeDeepLink.itemRouteFromAppLink(uri);
     if (itemRoute != null) {
+      if (uri.path == '/claim-pro') {
+        await HomeNavigation.openClaim(itemRoute,
+            canOpen: () =>
+                auth.isSignedIn() && (signedInOwner == null || SharedPreferencesUtil().uid == signedInOwner));
+        return;
+      }
       await HomeNavigation.openRoute(itemRoute);
       return;
     }
     if (uri.pathSegments.isEmpty) {
-      Logger.debug('No path segments in URI: $uri');
+      Logger.debug('No path segments in URI');
       return;
     }
 
@@ -157,7 +176,8 @@ class _AppShellState extends State<AppShell> {
     } else if (uri.pathSegments.first == 'tasks' && uri.pathSegments.length > 1) {
       if (mounted) {
         final token = uri.pathSegments[1];
-        PlatformManager.instance.analytics.track('Shared Tasks Opened From DeepLink', properties: {'token': token});
+        // The token is a capability: anyone holding it can read and accept the tasks. Never send it.
+        PlatformManager.instance.analytics.track('Shared Tasks Opened From DeepLink');
         _handleSharedTasksDeepLink(token);
       }
     } else if (uri.pathSegments.first == 'unlimited') {
@@ -240,7 +260,7 @@ class _AppShellState extends State<AppShell> {
     } else if (uri.host == 'google_calendar' && uri.pathSegments.isNotEmpty && uri.pathSegments.first == 'callback') {
       await _handleOAuthCallback(uri, 'Google', 'Google Calendar', _handleGoogleCalendarCallback);
     } else {
-      Logger.debug('Unknown link: $uri');
+      Logger.debug('Unknown link');
     }
   }
 
@@ -275,10 +295,10 @@ class _AppShellState extends State<AppShell> {
       return;
     }
 
-    showModalBottomSheet(
+    showOmiSurfaceSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      surface: () => Colors.transparent,
+      showDragHandle: false,
       builder: (ctx) => AcceptSharedTasksSheet(
         token: token,
         senderName: data['sender_name'] ?? context.l10n.sharedTasksUnknownSender,
@@ -416,14 +436,17 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     // Not a frame callback: a background relaunch draws no frame to run one on.
     unawaited(_connectSavedPendantAtLaunch());
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final ready = await _initializeProviders();
-      // Start deep link handling AFTER providers are ready,
-      // so getInitialLink() doesn't race against cache loading (#4763)
-      if (mounted && ready) {
-        initDeepLinks();
-      }
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+  }
+
+  Future<void> _start({bool admitted = false}) async {
+    final ready = await _initializeProviders(admitted: admitted);
+    // Start deep link handling AFTER providers are ready,
+    // so getInitialLink() doesn't race against cache loading (#4763)
+    if (mounted && ready && !_deepLinksStarted) {
+      _deepLinksStarted = true;
+      initDeepLinks();
+    }
   }
 
   Future<void> _connectSavedPendantAtLaunch() async {
@@ -446,15 +469,18 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  Future<bool> _initializeProviders() async {
+  Future<bool> _initializeProviders({required bool admitted}) async {
     if (!mounted) return false;
     final isSignedIn = context.read<AuthenticationProvider>().isSignedIn();
     if (isSignedIn) {
-      final auth = context.read<AuthenticationProvider>();
       final owner = SharedPreferencesUtil().uid;
-      final deletion = await auth.checkAccountDeletion();
-      if (!mounted || SharedPreferencesUtil().uid != owner) return false;
-      if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return false;
+      if (!admitted) {
+        final deletion = await context.read<AuthenticationProvider>().checkAccountDeletion();
+        if (!mounted || SharedPreferencesUtil().uid != owner) return false;
+        if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return false;
+      }
+      if (_setUpOwner == owner) return false;
+      _setUpOwner = owner;
       final homeProvider = context.read<HomeProvider>();
       homeProvider.setupHasSpeakerProfile();
       // Not awaited: the picker must not open on the bundled list while the
@@ -499,6 +525,6 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    return const MobileApp();
+    return MobileApp(onAdmitted: () => _start(admitted: true));
   }
 }

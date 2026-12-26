@@ -1,5 +1,6 @@
 """Homegate phase 1: API presentation cannot become lifecycle authority."""
 
+import asyncio
 import time
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -186,7 +187,8 @@ def test_conditional_list_fetch_keeps_transcribing_presentation(api):
 
 
 @pytest.mark.parametrize('include_transcript', [False, True])
-def test_developer_detail_projects_before_transcript_omission(include_transcript):
+def test_developer_detail_projects_before_transcript_omission(include_transcript, monkeypatch):
+    monkeypatch.setattr('utils.developer_item_reads.deleted_ids', lambda uid, ids: set())
     row = capture()
     wire = read_conversation_item(
         'capture',
@@ -209,6 +211,7 @@ def test_indexed_list_carries_clock_and_honors_transcript_receipt(monkeypatch, r
     row = capture(record_projection_revision=revision, updated_at=NOW, memory_id='capture')
     db = Db([row])
     monkeypatch.setattr(conversations, 'db', db)
+    monkeypatch.setattr(conversations.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     monkeypatch.delenv(conversations.list_transcript.CERTIFIED_OWNERS_ENV, raising=False)
     monkeypatch.setattr(conversations, 'indexed_list_reads_enabled', lambda: True)
     rows = conversations.get_conversations_without_photos('u', list_fields_only=True)
@@ -240,6 +243,7 @@ def test_shared_detail_uses_same_wire_projection(api, monkeypatch):
     row['visibility'] = 'shared'
     monkeypatch.setattr(routes.redis_db, 'get_conversation_uid', lambda cid: 'u')
     monkeypatch.setattr(routes, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     result = client.get('/v1/conversations/capture/shared')
     assert result.status_code == 200, result.text
     assert result.headers['cache-control'] == 'no-store, private'
@@ -251,8 +255,8 @@ def test_mcp_rest_detail_uses_same_title(monkeypatch):
     from routers import mcp
 
     monkeypatch.setattr(mcp.mcp_conversation_handlers, 'fetch_conversation_for_detail', lambda *a, **k: capture())
-    monkeypatch.setattr(mcp, 'populate_speaker_names', lambda *a: None)
-    result = mcp.get_conversation_by_id('capture', uid='u')
+    monkeypatch.setattr(mcp, 'populate_speaker_names', lambda *a, **k: None)
+    result = asyncio.run(mcp.get_conversation_by_id('capture', uid='u'))
     assert result.structured.title == 'Transcribing…'
     assert set(transcribing_hold.READ_FIELDS) <= set(mcp._REST_CONVERSATION_DETAIL_EXTRA_FIELD_PATHS)
 
@@ -302,7 +306,7 @@ def test_mcp_list_requests_presentation_receipts_and_projects_title(monkeypatch)
     monkeypatch.setattr(mcp.mcp_conversation_handlers, 'conversation_cards_page_core', page)
     monkeypatch.setattr(mcp, 'rest_datetime_window', lambda *a: (None, None, None))
     monkeypatch.setattr(mcp, 'localize_timestamps', lambda row, zone: row)
-    result = mcp.get_conversations(Response(), uid='u')
+    result = asyncio.run(mcp.get_conversations(Response(), uid='u'))
     assert result[0].structured.title == 'Transcribing…'
     assert set(transcribing_hold.READ_FIELDS) <= set(fields)
 
@@ -352,6 +356,7 @@ def test_stale_processing_list_projection_preserves_stored_state(monkeypatch, in
     raw = capture(status='processing', finished_at=NOW - timedelta(hours=7), updated_at=NOW, memory_id='capture')
     db = Db([raw])
     monkeypatch.setattr(conversations, 'db', db)
+    monkeypatch.setattr(conversations.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     monkeypatch.delenv(conversations.list_transcript.CERTIFIED_OWNERS_ENV, raising=False)
     monkeypatch.setattr(conversations, 'indexed_list_reads_enabled', lambda: indexed)
     rows = conversations.get_conversations_without_photos('u', list_fields_only=True)

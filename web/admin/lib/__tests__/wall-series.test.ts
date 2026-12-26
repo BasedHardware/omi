@@ -41,7 +41,11 @@ import {
   STT_MONTHLY_USD,
   VARIABLE_MARGIN_TARGET,
 } from "../wall-cost";
-import { HEALTH_COST_DAYS, parseMeterTile } from "../wall-finops";
+import {
+  carryBookGaps,
+  HEALTH_COST_DAYS,
+  parseMeterTile,
+} from "../wall-finops";
 import { WallSourceError } from "../wall-source-error";
 
 const now = new Date("2026-10-15T12:00Z");
@@ -540,6 +544,47 @@ describe("v3 series agree with the v2 snapshot", () => {
     expect(at(f.health.cost, day)?.revenuePerDay).toBeCloseTo(book / 30.4375);
     const point = at(f.revenue.arpmau, day)!;
     expect(point.finopsArpmau).toBeCloseTo(book / (point.mau as number), 1);
+  });
+
+  it("bridges a failed-run book day with the prior book, marked, and keeps the stat on a real snapshot", async () => {
+    const s = sources();
+    const hole = isoDay(shiftDay(end, -6));
+    const before = isoDay(shiftDay(end, -7));
+    const yesterday = isoDay(shiftDay(end, -1));
+    const today = isoDay(end);
+    s.finops = vi.fn(async () =>
+      carryBookGaps({
+        ...finopsHistory,
+        // A failed run yesterday and a book already written today: yesterday is
+        // carried, so the stat must fall back to the real snapshot before it.
+        mrr: {
+          ...Object.fromEntries(
+            Object.entries(finopsMrr).filter(
+              ([day]) => day !== hole && day !== yesterday
+            )
+          ),
+          [today]: finopsMrr[yesterday],
+        },
+      })
+    );
+    const wall = await computeWall(s, now);
+    const f = await all(wall, s);
+    const at = (rows: Row[], day: string) =>
+      rows.find((r) => String(r.date).slice(0, 10) === day);
+    expect(at(f.revenue.mrr, hole)).toMatchObject({
+      unlimited: finopsMrr[before].unlimited,
+      carriedFrom: Date.parse(`${before}T00:00:00Z`),
+    });
+    expect(at(f.revenue.mrr, before)?.carriedFrom).toBeUndefined();
+    expect(at(f.health.cost, hole)?.revenuePerDay).toBeCloseTo(
+      (finopsMrr[before].unlimited + finopsMrr[before].plus) / 30.4375
+    );
+    const twoBack = isoDay(shiftDay(end, -2));
+    // Same dollars as the carried day, but dated and labelled as the real book.
+    expect(value(wall, "revenue.mrr").value).toBe(
+      finopsMrr[twoBack].unlimited + finopsMrr[twoBack].plus
+    );
+    expect(value(wall, "revenue.mrr").dataThrough).toBe(`${twoBack}T00:00:00Z`);
   });
 
   it("shades the maturing span from each cohort line's last point to now", async () => {

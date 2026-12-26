@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 func build(raw string) int {
@@ -17,22 +19,22 @@ func build(raw string) int {
 	return n
 }
 
-func (p Ports) minimums(in input) ([]object, bool) {
+func minimums(floors map[string]int, in input) ([]object, bool) {
 	client := build(in.Header("X-App-Build"))
 	if client < 0 {
 		client = build(in.Header("X-App-Version"))
 	}
 	platforms := []string{"android", "ios", "linux", "macos", "web", "windows"}
-	var floors []object
+	var builds []object
 	upgrade := false
 	for _, k := range platforms {
-		floor := max(0, p.Floors[k])
-		floors = append(floors, object{"platform": k, "minimum_supported_build": floor})
+		floor := max(0, floors[k])
+		builds = append(builds, object{"platform": k, "minimum_supported_build": floor})
 		if strings.EqualFold(strings.TrimSpace(in.Header("X-App-Platform")), k) && floor > 0 && client < floor {
 			upgrade = true
 		}
 	}
-	return floors, upgrade
+	return builds, upgrade
 }
 
 func validField(k string, v any) bool {
@@ -67,7 +69,16 @@ func validField(k string, v any) bool {
 }
 
 func (p Ports) control(ctx context.Context, c call, in input) (output, error) {
-	d, err := p.Data.Control(ctx, c)
+	return cutover(ctx, c, in, p.Data, p.Floors)
+}
+
+// ControlReader returns the owner's raw cutover document, or nil when it is absent.
+type ControlReader interface {
+	Control(context.Context, apix.Call) (object, error)
+}
+
+func cutover(ctx context.Context, c call, in input, read ControlReader, floors map[string]int) (output, error) {
+	d, err := read.Control(ctx, c)
 	if err != nil {
 		return output{}, err
 	}
@@ -82,7 +93,7 @@ func (p Ports) control(ctx context.Context, c call, in input) (output, error) {
 		}
 		v[k] = x
 	}
-	floors, upgrade := p.minimums(in)
+	builds, upgrade := minimums(floors, in)
 	action := "none"
 	switch v["state"] {
 	case "legacy":
@@ -102,5 +113,5 @@ func (p Ports) control(ctx context.Context, c call, in input) (output, error) {
 	for _, k := range []string{"manifest_id", "checkpoint_phase", "checkpoint_token", "destination_backend_bound", "stranded_new_data"} {
 		manifest[k] = v[k]
 	}
-	return output{Body: object{"schema_version": 1, "state": v["state"], "account_generation": v["account_generation"], "ui_generation": v["ui_generation"], "api_generation": v["api_generation"], "client_action": action, "offline_queue_instruction": v["offline_queue_instruction"], "stranded_new_data": v["stranded_new_data"], "legacy_writes_allowed": action == "none", "product_traffic_allowed": action == "none", "auth_bootstrap_reachable": true, "minimum_supported_builds": floors, "migration": manifest}}, nil
+	return output{Body: object{"schema_version": 1, "state": v["state"], "account_generation": v["account_generation"], "ui_generation": v["ui_generation"], "api_generation": v["api_generation"], "client_action": action, "offline_queue_instruction": v["offline_queue_instruction"], "stranded_new_data": v["stranded_new_data"], "legacy_writes_allowed": action == "none", "product_traffic_allowed": action == "none", "auth_bootstrap_reachable": true, "minimum_supported_builds": builds, "migration": manifest}}, nil
 }

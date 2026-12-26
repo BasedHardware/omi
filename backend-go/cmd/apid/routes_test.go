@@ -3,11 +3,22 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
+
+// routesFile pins every registered route, one dump row per line, so units added on
+// separate branches touch separate lines. `-update` rewrites it from the registry.
+const routesFile = "testdata/routes.jsonl"
+
+var updateRoutes = flag.Bool("update", false, "rewrite "+routesFile+" from the registry")
 
 func TestDumpRoutesWithActivity(t *testing.T) {
 	var builds int
@@ -17,7 +28,7 @@ func TestDumpRoutesWithActivity(t *testing.T) {
 	p.AuthActivity = apix.AuthWithActivityHooks
 	reg := registry{d}
 	var out bytes.Buffer
-	if err := reg.dumpRoutes(&out, ModeReadOnly, nil); err != nil {
+	if err := reg.dumpRoutes(&out, ModeReadOnly, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	const want = `[{"unit":"owner","method":"GET","path":"/sample/owner","effect":"pure_read","auth_activity":"with_activity_hooks","mountable_in_mode":false}]`
@@ -91,16 +102,16 @@ func TestCombinedInventory(t *testing.T) {
 			}
 		}
 	}
-	if len(names) != 25 || len(effects) != 3 || effects[apix.EffectPureRead] != 116 || effects[apix.EffectReadWithCache] != 27 || effects[apix.EffectMutation] != 126 {
-		t.Fatalf("units %v effects %v", names, effects)
+	if len(effects) != 3 || effects[apix.EffectUnclassified] != 0 {
+		t.Fatalf("effects %v", effects)
 	}
 	for _, mode := range []SelectionMode{ModeFull, ModeReadOnly} {
 		var a, b bytes.Buffer
-		if err := reg.dumpRoutes(&a, mode, nil); err != nil {
+		if err := reg.dumpRoutes(&a, mode, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		slices.Reverse(names)
-		if err := reg.dumpRoutes(&b, mode, names); err != nil {
+		if err := reg.dumpRoutes(&b, mode, names, nil); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(a.Bytes(), b.Bytes()) {
@@ -116,7 +127,8 @@ func TestCombinedInventory(t *testing.T) {
 		for _, row := range rows {
 			key := RouteKey{row.Method, row.Path}
 			order := row.Unit + " " + row.Method + " " + row.Path
-			if seen[key] || order <= prev || row.Mountable != (mode == ModeFull || row.Effect != "mutation" && row.AuthActivity == "read_only") {
+			if seen[key] || order <= prev || row.Mountable != (mode == ModeFull || row.Effect != "mutation" && row.AuthActivity == "read_only") ||
+				row.PythonActivity == "" {
 				t.Fatalf("invalid row: %+v", row)
 			}
 			seen[key] = true
@@ -125,8 +137,98 @@ func TestCombinedInventory(t *testing.T) {
 				count++
 			}
 		}
-		if len(rows) != 269 || mode == ModeReadOnly && count != 110 {
-			t.Fatalf("%d routes, %d mountable", len(rows), count)
+		if mode == ModeReadOnly {
+			checkRoutesFile(t, a.Bytes())
+			checkUnitTable(t, rows)
 		}
+	}
+}
+
+// TestRegistrySorted keeps registeredUnits in unit-name order. Order has no meaning to
+// serving (selection follows --allowlist; the dump sorts its rows), so a new unit sorts into place.
+func TestRegistrySorted(t *testing.T) {
+	var names []string
+	for _, d := range registeredUnits() {
+		names = append(names, d.Declaration.Name)
+	}
+	if !slices.IsSorted(names) {
+		t.Fatalf("registeredUnits is not sorted by unit name: %v", names)
+	}
+}
+
+// checkRoutesFile compares the read-only dump with routesFile, line by line.
+func checkRoutesFile(t *testing.T, dump []byte) {
+	t.Helper()
+	var raw []json.RawMessage
+	if err := json.Unmarshal(dump, &raw); err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for _, row := range raw {
+		got.Write(row)
+		got.WriteByte('\n')
+	}
+	if *updateRoutes {
+		if err := os.WriteFile(routesFile, []byte(got.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(routesFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(want) == got.String() {
+		return
+	}
+	gotLines, wantLines := strings.Split(got.String(), "\n"), strings.Split(string(want), "\n")
+	for _, line := range gotLines {
+		if !slices.Contains(wantLines, line) {
+			t.Errorf("registered, not in %s: %s", routesFile, line)
+		}
+	}
+	for _, line := range wantLines {
+		if !slices.Contains(gotLines, line) {
+			t.Errorf("in %s, not registered: %s", routesFile, line)
+		}
+	}
+	t.Fatalf("%s differs from the registry; rerun with: go test ./cmd/apid -run TestCombinedInventory -update", routesFile)
+}
+
+// checkUnitTable requires README.md's unit table to match the dump, one row per unit.
+func checkUnitTable(t *testing.T, rows []manifestRoute) {
+	t.Helper()
+	var want []string
+	for i := 0; i < len(rows); {
+		unit := rows[i].Unit
+		var n [5]int
+		for ; i < len(rows) && rows[i].Unit == unit; i++ {
+			r := rows[i]
+			read := r.Effect == "pure_read" || r.Effect == "read_with_cache"
+			n[0]++
+			if read {
+				n[1]++
+				if r.Method == http.MethodGet {
+					n[2]++
+				}
+			}
+			if r.Mountable {
+				n[3]++
+				if r.Method == http.MethodGet {
+					n[4]++
+				}
+			}
+		}
+		want = append(want, fmt.Sprintf("| %s | %d | %d | %d | %d | %d |", unit, n[0], n[1], n[2], n[3], n[4]))
+	}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const header = "| Unit | Routes | Read handlers | Read GETs | Mountable reads | Mountable GETs |\n| --- | ---: | ---: | ---: | ---: | ---: |\n"
+	_, table, found := strings.Cut(string(readme), header)
+	table, _, _ = strings.Cut(table, "\n\n")
+	if !found || table != strings.Join(want, "\n") {
+		t.Fatalf("README.md unit table differs from the registry; want:\n%s", strings.Join(want, "\n"))
 	}
 }

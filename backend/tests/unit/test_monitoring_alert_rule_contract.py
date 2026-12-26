@@ -1341,6 +1341,7 @@ EXTERNAL_ALERT_METRICS = {
     "kube_pod_container_resource_limits": "kube-state-metrics",
     "kube_pod_container_status_restarts_total": "kube-state-metrics",
     "kube_pod_info": "kube-state-metrics",
+    "kube_pod_status_phase": "kube-state-metrics",
     "kube_pod_status_ready": "kube-state-metrics",
     "namespace_workload_pod:kube_pod_owner:relabel": "kube-state-metrics relabeling rule",
     # cAdvisor
@@ -1362,6 +1363,11 @@ EXTERNAL_ALERT_METRICS = {
     # node_exporter textfile; it is not a backend process.
     "omi_pipeline_ledger_gate_receipt_generated_at_seconds": "workspace census gate textfile",
     "omi_pipeline_ledger_gate_verdict": "workspace census gate textfile",
+    "omi:batch_gpu_auto_floor_peak": "kube-prometheus-stack/prod_omi_monitoring_values.yaml",
+    "omi_go_batch_gpu_handover_total": "backend-go/internal/adapters/sessionstore/routes.go",
+    "omi_go_batch_route_chunks_total": "backend-go/internal/adapters/sessionstore/routes.go",
+    "omi_go_batch_route_oldest_runnable_age_seconds": "backend-go/cmd/workerd/session_routes.go",
+    "omi_go_batch_session_audio_oldest_owed_seconds": "backend-go/cmd/workerd/session_audio.go",
     # Cloud Logging declarations, queried directly through GMP (never the local exporter).
     "logging_googleapis_com:user_omi_pipeline_upload_admission_503": "batch-projection/log-metrics.json",
     "logging_googleapis_com:user_omi_pipeline_firestore_contention_exhausted": "batch-projection/log-metrics.json",
@@ -1436,6 +1442,8 @@ _PROMQL_KEYWORDS = frozenset(
         "log10",
         "sqrt",
         "time",
+        "day_of_week",
+        "hour",
         "timestamp",
     }
 )
@@ -1856,7 +1864,7 @@ def test_inherited_datasource_targets_join_the_promql_gate():
     skipped, so the extra ``}`` that broke two shipped panels passed this gate
     everywhere the datasource lived on the panel.
     """
-    panel = {
+    panel: dict = {
         "datasource": {"type": "prometheus", "uid": "prometheus"},
         "targets": [
             {"expr": 'sum(rate(omi_x_total{outcome="failure"}}[$__rate_interval]))', "refId": "A"},
@@ -2328,14 +2336,21 @@ def test_pusher_pcm_refusals_are_sustained_agent_only_pressure():
 
 def test_paid_hold_pages_through_the_queue_publisher():
     from paging.publisher import QUEUE_ROUTES
+    from paging.queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_SILENT_UIDS
 
     uid = 'omi-flow-cap-paid-hold-age'
     for rules in _all_rule_exports().values():
         rule = rules[uid]
-        assert rule['labels']['tier'] == 'page'
-        assert (uid, rule['labels']['queue']) in QUEUE_ROUTES
-        assert rule['notification_settings']['receiver'] == 'Omi - Queue flow phone wake'
-        assert not rule['notification_settings']['mute_time_intervals']
+        queue = rule['labels']['queue']
+        assert uid in QUEUE_SILENT_UIDS
+        assert queue in QUEUE_PAGE_INSTANCES[uid]
+        assert (uid, queue) not in QUEUE_ROUTES
+        assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
+        assert rule['labels']['severity'] == 'warning'
+        assert rule['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
+        assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
+        assert rule['annotations']['owner'] == 'Pipeline'
+        assert rule['annotations']['review_by'] == '2026-12-23'
         expr = rule['data'][0]['model']['expr']
         assert 'omi_held_content_paid_oldest_age_seconds' in expr and '> 86400' in expr
         assert 'omi_held_content_paid_observed_at_seconds' in expr
@@ -2349,3 +2364,28 @@ def test_recovery_rules_require_repeated_failures_with_demand():
         retry = rules['omi-summary-auto-retry-failing']['data'][0]['model']['expr']
         assert 'omi_summary_auto_retry_total' in retry and 'failed|error' in retry
         assert 'omi_recovery_attempted_total' in retry and '>= 3' in retry
+
+
+def test_go_audio_conflict_needs_no_minimum_volume():
+    for rules in _all_rule_exports().values():
+        rule = rules['omi-go-session-audio-conflict']
+        nodes = {node['refId']: node['model'] for node in rule['data']}
+        assert (
+            nodes['A']['expr']
+            == 'sum(increase(omi_go_session_audio_chunks_total{cluster="__run__",outcome="conflict"}[30m]) '
+            'or increase(omi_go_session_audio_chunks_total{namespace="prod-omi-backend",job="go-playback-saver",'
+            'outcome="conflict"}[30m])) or vector(0)'
+        )
+        assert nodes['C']['expression'] == '$A > 0'
+
+
+def test_go_audio_age_does_not_need_a_task_and_share_covers_both_savers():
+    for rules in _all_rule_exports().values():
+        age = rules['omi-go-session-audio-overdue']['data']
+        assert age[0]['model']['expr'] == (
+            'max(omi_go_batch_session_audio_oldest_owed_seconds{job="prod-omi-workerd"}) or vector(0)'
+        )
+        assert age[1]['model']['expression'] == '$A > 86400'
+        share = rules['omi-go-session-audio-unsaved-share']['data'][0]['model']['expr']
+        assert share.count('job="go-playback-saver"') == share.count('cluster="__run__"') == 3
+        assert '>= 100' in share

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Prove production serves the Windows electron-updater feed resolver.
+"""Prove the selected backend serves the Windows electron-updater feed resolver.
 
 Windows clients since #10610 call ``/v2/desktop/update-feed/windows`` before every
 update check and fail closed when that route is missing. Shipping another
-Windows build while production still 404s the route (OpenAPI/route absence, not
+Windows build while its backend still 404s the route (OpenAPI/route absence, not
 an empty channel) permanently breaks auto-update for that cohort.
 
 This probe is the release-lane guard for that contract. It validates the same
@@ -20,9 +20,14 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any, Callable
 
 DEFAULT_API_BASE = "https://api.omi.me"
+RELEASE_PROFILES = {
+    ".env.example": DEFAULT_API_BASE,
+    ".env.beta.example": "https://api.omiapi.com",
+}
 DEFAULT_TIMEOUT_SECONDS = 20
 CHANNELS = ("beta", "stable")
 WINDOWS_FEED_PATH = re.compile(
@@ -32,7 +37,24 @@ Fetcher = Callable[[str], tuple[int, object]]
 
 
 class ProbeError(RuntimeError):
-    """Production Windows update-feed probe failed."""
+    """Windows update-feed probe failed."""
+
+
+def release_origins() -> tuple[str, ...]:
+    """Require a single canonical setting per profile. Only probe the approved constants."""
+    root = Path(__file__).resolve().parents[2] / "desktop/windows"
+    for profile, origin in RELEASE_PROFILES.items():
+        try:
+            lines = (root / profile).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError) as exc:
+            raise ProbeError(f"Cannot read Windows profile {profile}") from exc
+        settings = [
+            line.strip() for line in lines
+            if re.match(r"^\s*(?:export\s+)?VITE_OMI_API_BASE\b", line)
+        ]
+        if settings != [f"VITE_OMI_API_BASE={origin}"]:
+            raise ProbeError(f"{profile} must set VITE_OMI_API_BASE exactly once to {origin}")
+    return tuple(RELEASE_PROFILES.values())
 
 
 def _require_object(payload: object, *, stage: str) -> dict[str, Any]:
@@ -101,7 +123,7 @@ def classify_http_failure(status: int, payload: object) -> str:
 
     if status == 404 and detail in (None, "Not Found"):
         return (
-            "production is missing /v2/desktop/update-feed/windows "
+            "backend is missing /v2/desktop/update-feed/windows "
             "(deploy backend commit that includes #10610 before cutting a Windows release)"
         )
     if status == 404:
@@ -117,7 +139,7 @@ def _default_fetch(url: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> tup
         headers={"Accept": "application/json", "User-Agent": "omi-windows-update-feed-probe"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed api.omi.me root
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - release origins are fixed
             body = response.read()
             status = int(getattr(response, "status", 200) or 200)
     except urllib.error.HTTPError as exc:
@@ -159,7 +181,10 @@ def probe(
         raise ProbeError("at least one channel is required")
     results: list[dict[str, str]] = []
     for channel in channels:
-        results.append(probe_channel(api_base, channel, fetch=fetch))
+        try:
+            results.append(probe_channel(api_base, channel, fetch=fetch))
+        except ProbeError as exc:
+            raise ProbeError(f"{api_base} channel={channel}: {exc}") from exc
     return results
 
 
@@ -167,7 +192,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--api-base",
-        default=DEFAULT_API_BASE,
         help=f"Backend origin (default: {DEFAULT_API_BASE})",
     )
     parser.add_argument(
@@ -177,22 +201,33 @@ def main(argv: list[str] | None = None) -> int:
         dest="channels",
         help="Channel to probe (repeatable). Default: beta only — the auto-cut release channel.",
     )
+    parser.add_argument(
+        "--release-profiles",
+        action="store_true",
+        help="Check both channels on the approved stable and Beta profile origins.",
+    )
     args = parser.parse_args(argv)
-    channels = tuple(args.channels) if args.channels else ("beta",)
+    if args.release_profiles and (args.api_base is not None or args.channels):
+        parser.error("--release-profiles cannot be combined with --api-base or --channel")
     try:
-        results = probe(args.api_base, channels=channels)
+        if args.release_profiles:
+            origins, channels = release_origins(), CHANNELS
+        else:
+            origins = (DEFAULT_API_BASE if args.api_base is None else args.api_base,)
+            channels = tuple(args.channels or ["beta"])
+        for origin in origins:
+            for result in probe(origin, channels=channels):
+                print(
+                    f"Windows update-feed probe OK: origin={origin} "
+                    f"requested={result['requested_channel']} "
+                    f"served={result['served_channel']} "
+                    f"version={result['version']} "
+                    f"feed_url={result['feed_url']}"
+                )
     except ProbeError as exc:
         print(f"Windows update-feed probe FAILED: {exc}", file=sys.stderr)
         return 1
 
-    for result in results:
-        print(
-            "Windows update-feed probe OK: "
-            f"requested={result['requested_channel']} "
-            f"served={result['served_channel']} "
-            f"version={result['version']} "
-            f"feed_url={result['feed_url']}"
-        )
     return 0
 
 

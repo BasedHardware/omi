@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/upload_trace.dart';
@@ -38,6 +39,13 @@ enum WakeTrigger {
   /// back while the uplink is parked uploads in this same radio window.
   parkedUplinkBurst,
 
+  /// A park ended while the app is still backgrounded; resume the held backlog.
+  parkedUplinkUnparked,
+
+  /// The phone started charging while backgrounded. Uploads the backlog that pacing and a parked
+  /// uplink hold back, without the burst budget, for as long as the phone charges.
+  chargingStarted,
+
   /// Periodic in-process wake while recordings wait to upload. Wake sources
   /// are all event-driven otherwise, and a missed event stranded rows for hours.
   watchdog,
@@ -67,6 +75,16 @@ class RecordingTransferDrainResult {
         needsReconciliation = false,
         contended = false,
         heldOnly = false,
+        refreshed = false;
+
+  /// The parked uplink held the drain at its dispatch edge; the next burst or unpark uploads it.
+  /// Not a retry or failure signal.
+  const RecordingTransferDrainResult.held()
+      : attempted = false,
+        failed = false,
+        needsReconciliation = false,
+        contended = false,
+        heldOnly = true,
         refreshed = false;
 
   /// Drain could not run because another sync owned the seam. Retry later.
@@ -226,6 +244,7 @@ class RecordingTransferCoordinator {
   Timer? _liveTailTimer;
   bool _liveTailDeferred = false;
   int _liveTailGeneration = 0;
+  WakeTrigger? _activeWakeTrigger;
   void Function({String? deviceId, bool fromBle})? onRingWake;
 
   /// True while the live uplink is parked (`locked_uplink_park`: locked,
@@ -234,6 +253,32 @@ class RecordingTransferCoordinator {
   /// the next [WakeTrigger.parkedUplinkBurst] or the unpark, so the radio can
   /// sleep between bursts. Null (experiment off, no capture) changes nothing.
   bool Function()? holdsBacklogForParkedUplink;
+
+  /// Whether the phone is charging now. Unplugging ends the exemption of a [WakeTrigger.chargingStarted]
+  /// pass at its next dispatch. Null counts as charging: only that wake asks.
+  bool Function()? charging;
+
+  /// Passes the park held instead of uploading (diagnostic; park interval telemetry reports the delta).
+  int get heldDispatches => _heldDispatches;
+  int _heldDispatches = 0;
+
+  bool Function() _parkHoldFor(WakeTrigger trigger) => () => !_foreground && _holdsBacklogForParkedUplink(trigger);
+
+  /// Bind the wake's authorization once, but recheck foreground and parking before each status GET.
+  bool Function()? get activeParkHold {
+    final trigger = _activeWakeTrigger;
+    return trigger == null ? null : _parkHoldFor(trigger);
+  }
+
+  /// For the drain seam, immediately before it dispatches uploads: true (and counted) when the park holds
+  /// the pass that owns it. Parking can begin across any await of the pass, so the drain asks at its edge.
+  bool holdActiveDispatch() {
+    if (activeParkHold?.call() != true) return false;
+    _heldDispatches++;
+    UploadTrace.instance.noteGate('background');
+    return true;
+  }
+
   Future<bool> Function()? onManualRingWake;
   Future<void>? _manualRingSync;
   int _manualRingGeneration = 0;
@@ -311,6 +356,21 @@ class RecordingTransferCoordinator {
   /// Cooldown timers start that pass with [unawaited]; observers must use
   /// [waitUntilIdle] rather than a wall-clock sleep.
   bool get hasInFlight => _inFlight != null;
+
+  /// True while an automatic background pass that can drain historical phone WALs is active.
+  bool get hasActiveBackgroundBacklogPass {
+    if (_foreground || _inFlight == null) return false;
+    return switch (_activeWakeTrigger) {
+      WakeTrigger.periodic ||
+      WakeTrigger.deviceConnected ||
+      WakeTrigger.ringChunkDurable ||
+      WakeTrigger.watchdog ||
+      WakeTrigger.chargingStarted ||
+      WakeTrigger.parkedUplinkUnparked =>
+        true,
+      _ => false,
+    };
+  }
 
   /// Completes when no recovery pass is running, including wakes chained from
   /// [_pendingWake]. Bounded: a stuck pass fails instead of hanging teardown.
@@ -402,13 +462,16 @@ class RecordingTransferCoordinator {
   }
 
   /// Wakes a pass while work is pending and none is running. A pass that
-  /// overruns is ended by its own time limit, never by this tick.
+  /// overruns is ended by its own time limit, never by this tick. While parked the pass would be held,
+  /// so the inventory is not even read, unless the phone is charging: that drain resumes here after a failure.
   @visibleForTesting
   void watchdogTick() {
     if (_inFlight != null || !_autoUploadEnabled()) return;
+    final parked = !_foreground && _holdsBacklogForParkedUplink(WakeTrigger.watchdog);
+    if (parked && charging?.call() != true) return;
     final pending = _hasPendingWork;
     if (pending == null || !pending()) return;
-    unawaited(wake(WakeTrigger.watchdog));
+    unawaited(wake(parked ? WakeTrigger.chargingStarted : WakeTrigger.watchdog));
   }
 
   /// Records the foreground state. Retries and the cooldown-end wake keep
@@ -552,12 +615,14 @@ class RecordingTransferCoordinator {
     return pass;
   }
 
-  /// The wakes for one phone file that has just become uploadable. Nothing wakes the coordinator for that
-  /// file again, so a pending one outlives the background pass limit; its pass drains phone audio only.
+  /// The wakes for one phone file that has just become uploadable, and the other one-time events. Nothing
+  /// repeats them, so a pending one outlives the background pass limit; its pass drains phone audio only.
   static bool _announcesReadyPhoneFile(WakeTrigger? trigger) =>
       trigger == WakeTrigger.mobileBatchReady ||
       trigger == WakeTrigger.liveTailDurable ||
-      trigger == WakeTrigger.parkedUplinkBurst;
+      trigger == WakeTrigger.parkedUplinkBurst ||
+      trigger == WakeTrigger.chargingStarted ||
+      trigger == WakeTrigger.parkedUplinkUnparked;
 
   WakeTrigger? _readyPhoneWake(WakeTrigger? pending) {
     if (_announcesReadyPhoneFile(pending)) return pending;
@@ -571,6 +636,8 @@ class RecordingTransferCoordinator {
       trigger == WakeTrigger.periodic ||
       trigger == WakeTrigger.mobileBatchReady ||
       trigger == WakeTrigger.parkedUplinkBurst ||
+      trigger == WakeTrigger.parkedUplinkUnparked ||
+      trigger == WakeTrigger.chargingStarted ||
       trigger == WakeTrigger.ringChunkDurable ||
       trigger == WakeTrigger.liveTailDurable ||
       trigger == WakeTrigger.manualRingUpload ||
@@ -583,13 +650,22 @@ class RecordingTransferCoordinator {
 
   WakeTrigger _preferWake(WakeTrigger? existing, WakeTrigger incoming) {
     if (existing == null) return incoming;
+    // Both drain everything a burst drains, without its budget.
+    if (existing == WakeTrigger.parkedUplinkBurst &&
+        (incoming == WakeTrigger.parkedUplinkUnparked || incoming == WakeTrigger.chargingStarted)) {
+      return incoming;
+    }
     return _wakePriority(incoming) > _wakePriority(existing) ? incoming : existing;
   }
 
   int _wakePriority(WakeTrigger trigger) => switch (trigger) {
         WakeTrigger.userRetry || WakeTrigger.manualRingUpload => 4,
         // Above mobileBatchReady: a coalesced burst must keep its backlog window.
-        WakeTrigger.parkedUplinkBurst || WakeTrigger.phoneBacklogReady => 4,
+        WakeTrigger.parkedUplinkBurst ||
+        WakeTrigger.phoneBacklogReady ||
+        WakeTrigger.parkedUplinkUnparked ||
+        WakeTrigger.chargingStarted =>
+          4,
         WakeTrigger.mobileBatchReady => 3,
         WakeTrigger.periodic ||
         WakeTrigger.deviceConnected ||
@@ -604,6 +680,13 @@ class RecordingTransferCoordinator {
 
   Future<void> _run(WakeTrigger firstWake) async {
     _backgroundLeaseLost = false;
+    if (_heldWithoutWork(firstWake)) {
+      // Nothing for this wake to do until the burst or unpark: no transfer lease, no keep-alive service.
+      // The ready-file signal stays pending for that pass.
+      _heldDispatches++;
+      UploadTrace.instance.noteGate('background');
+      return;
+    }
     final manualRingGeneration = _manualRingGeneration;
     // Bind the account before native acquisition can yield. Holding an
     // abandoned pass's native lease below is not admission of another account.
@@ -623,7 +706,12 @@ class RecordingTransferCoordinator {
       var passes = 0;
       do {
         _pendingWake = null;
-        await _runPass(wake, manualRingGeneration);
+        _activeWakeTrigger = wake;
+        try {
+          await _runPass(wake, manualRingGeneration);
+        } finally {
+          _activeWakeTrigger = null;
+        }
         if (_backgroundLeaseLost) return;
         passes++;
         // A superseding manual pass can exit before claiming any phone WALs.
@@ -740,6 +828,27 @@ class RecordingTransferCoordinator {
   /// cancelled on timeout and every BLE/HTTP await below it is bounded.
   bool get _abandonedPassRunning => _abandonedPass != null;
 
+  static bool _isBacklogWake(WakeTrigger trigger) =>
+      trigger == WakeTrigger.periodic ||
+      trigger == WakeTrigger.phoneBacklogReady ||
+      trigger == WakeTrigger.deviceConnected ||
+      trigger == WakeTrigger.ringChunkDurable ||
+      trigger == WakeTrigger.manualRingUpload ||
+      trigger == WakeTrigger.parkedUplinkBurst ||
+      trigger == WakeTrigger.parkedUplinkUnparked ||
+      trigger == WakeTrigger.chargingStarted ||
+      trigger == WakeTrigger.watchdog;
+
+  /// A background wake the park holds that would run no local work either: no device discovery (not a
+  /// backlog wake), no connectivity recovery and no user request. It needs no transfer lease.
+  bool _heldWithoutWork(WakeTrigger trigger) =>
+      !_foreground &&
+      !_isBacklogWake(trigger) &&
+      trigger != WakeTrigger.connectivityRestored &&
+      trigger != WakeTrigger.userRetry &&
+      !_abandonedPassRunning &&
+      _holdsBacklogForParkedUplink(trigger);
+
   Future<void> _runPassBody(WakeTrigger trigger, int generation, int manualRingGeneration) async {
     final periodicGeneration = _periodicGeneration;
     bool expired() =>
@@ -751,59 +860,63 @@ class RecordingTransferCoordinator {
       _scheduleRetry('an abandoned pass has not exited yet');
       return;
     }
-    final backlogWake = trigger == WakeTrigger.periodic ||
-        trigger == WakeTrigger.phoneBacklogReady ||
-        trigger == WakeTrigger.deviceConnected ||
-        trigger == WakeTrigger.ringChunkDurable ||
-        trigger == WakeTrigger.manualRingUpload ||
-        trigger == WakeTrigger.parkedUplinkBurst ||
-        trigger == WakeTrigger.watchdog;
+    final backlogWake = _isBacklogWake(trigger);
     // A newly ready phone WAL can wake us while the pendant is still
     // capturing. Only drain phone audio on those wakes.
     bool canDrainBacklog() =>
         trigger != WakeTrigger.mobileBatchReady &&
         trigger != WakeTrigger.liveTailDurable &&
         (_foreground || backlogWake);
+    // The live uplink is parked so Wi-Fi can sleep across the 150 s interval. Parking can begin across any
+    // await below, so every stage boundary asks again; a held pass never starts HTTP it has not started yet.
+    final heldNow = _parkHoldFor(trigger);
+    var discovered = false;
+    // Skip HTTP reconcile and all background uploads (both historical and newly sealed live-capture WALs);
+    // local connectivity recovery and device custody discovery still run, and all audio uploads together
+    // on the next parkedUplinkBurst or unpark.
+    Future<void> hold() async {
+      _heldDispatches++;
+      if (!discovered && canDrainBacklog()) {
+        await _discover();
+        if (expired()) return;
+        await _refreshPending();
+        if (expired()) return;
+      }
+      UploadTrace.instance.noteGate('background');
+    }
+
     try {
       if (trigger == WakeTrigger.connectivityRestored) {
         await _onConnectivityRestored?.call();
         if (expired()) return;
       }
-      final heldForPark = !_foreground && _holdsBacklogForParkedUplink(trigger);
-      if (heldForPark) {
-        // The live uplink is parked so Wi-Fi can sleep across the 150 s interval.
-        // Skip HTTP reconcile and all background uploads (both historical and newly
-        // sealed live-capture WALs); local connectivity recovery and device custody
-        // discovery still run, and all audio uploads together on the next
-        // parkedUplinkBurst or unpark.
-        if (canDrainBacklog()) {
-          await _discover();
-          if (expired()) return;
-          await _refreshPending();
-          if (expired()) return;
-        }
-        UploadTrace.instance.noteGate('background');
-        return;
-      }
+      if (heldNow()) return await hold();
       // Uploaded jobs are resolved before a whole-WAL drain can offer any
       // retryable bytes. `syncAll` only uploads `miss`, preserving job ids.
       // Reconciling only resolves work already on the server, so a failure here
       // must not stop new recordings from uploading — it is retried instead.
       var reconcileFailed = !await _tryReconcile();
       if (expired()) return;
+      if (heldNow()) return await hold();
       // A parked burst only uploads what is already on the phone; device discovery keeps its own wakes.
-      if (canDrainBacklog() && trigger != WakeTrigger.parkedUplinkBurst) {
+      if (canDrainBacklog() &&
+          trigger != WakeTrigger.parkedUplinkBurst &&
+          trigger != WakeTrigger.chargingStarted &&
+          trigger != WakeTrigger.parkedUplinkUnparked) {
         await _discover();
+        discovered = true;
       }
       if (expired()) return;
+      if (heldNow()) return await hold();
       final readyPhoneWake = _pendingReadyPhoneWake;
       await _refreshPending();
       if (expired()) return;
+      if (heldNow()) return await hold();
 
-      final mayUpload =
+      bool permitted() =>
           trigger == WakeTrigger.userRetry || trigger == WakeTrigger.manualRingUpload || _autoUploadEnabled();
-      if (!mayUpload) UploadTrace.instance.noteGate('auto_upload_off');
-      if (!mayUpload) {
+      if (!permitted()) {
+        UploadTrace.instance.noteGate('auto_upload_off');
         if (reconcileFailed) _scheduleRetry('reconcile pass failed');
         return;
       }
@@ -811,15 +924,23 @@ class RecordingTransferCoordinator {
       var backlog = canDrainBacklog();
       final backlogPaced = _backlogPaced;
       if (backlog && !_foreground && backlogPaced != null) {
-        // Hot or unplugged in Low Power Mode: upload only recent phone audio; the backlog waits for a
-        // cooler, charging or foreground moment (backlog_pacing.dart bounds the wait).
+        // Unplugged: upload only the audio of this background stretch; the backlog waits for a charging
+        // or foreground moment (backlog_pacing.dart).
         final paced = await _tryBacklogPaced(backlogPaced);
         if (expired()) return;
+        if (LockedParkV2.enabled && !permitted()) {
+          UploadTrace.instance.noteGate('auto_upload_off');
+          if (reconcileFailed) _scheduleRetry('reconcile pass failed');
+          return;
+        }
         if (paced) {
           UploadTrace.instance.noteGate('thermal_paced');
           backlog = false;
         }
       }
+      // Parking can begin while the asynchronous pacing read is in flight. A held pass uploads nothing,
+      // not even the live tail: it waits for the next burst or unpark.
+      if (heldNow()) return await hold();
       final drain = backlog
           ? (trigger == WakeTrigger.parkedUplinkBurst && !_foreground ? (_drainParkedBurst ?? _drain) : _drain)
           : _drainLiveCapture;
@@ -836,7 +957,7 @@ class RecordingTransferCoordinator {
             timer.cancel();
             return;
           }
-          if (readingReceipts != null || !hasAcceptedJobs()) return;
+          if (readingReceipts != null || heldNow() || !hasAcceptedJobs()) return;
           receiptsReadDuringDrain = true;
           readingReceipts = _tryReconcile().then((ok) {
             if (!ok) reconcileFailed = true;
@@ -845,6 +966,7 @@ class RecordingTransferCoordinator {
         });
       }
       _periodicDrainInFlight = trigger == WakeTrigger.periodic;
+      final heldBeforeDrain = _heldDispatches;
       try {
         // The drain uses the pending snapshot. A WAL that became ready after
         // refresh began still owns its follow-up wake.
@@ -858,10 +980,20 @@ class RecordingTransferCoordinator {
         if (reading != null) await reading;
       }
       if (expired()) return;
+      // The park began inside the drain or the refresh after it: the upload gate held its requests.
+      // No receipt read either.
+      bool heldAfterDrain() {
+        if (!heldNow()) return false;
+        if (_heldDispatches == heldBeforeDrain) _heldDispatches++;
+        UploadTrace.instance.noteGate('background');
+        return true;
+      }
+
+      if (heldAfterDrain()) return;
       // A receipt read during the drain can land after the drain's own refresh.
       if (!result.refreshed || receiptsReadDuringDrain) {
         await _refreshPending();
-        if (expired()) return;
+        if (expired() || heldAfterDrain()) return;
       }
 
       // Partial upload success still leaves `uploaded` WALs that need the
@@ -893,9 +1025,11 @@ class RecordingTransferCoordinator {
     }
   }
 
-  /// The user's own ring upload and the parked burst itself are never held.
+  /// The user's own ring upload and the parked burst itself are never held, nor is a charging drain
+  /// until the phone is unplugged.
   bool _holdsBacklogForParkedUplink(WakeTrigger trigger) {
     if (trigger == WakeTrigger.manualRingUpload || trigger == WakeTrigger.parkedUplinkBurst) return false;
+    if (trigger == WakeTrigger.chargingStarted && charging?.call() != false) return false;
     final holds = holdsBacklogForParkedUplink;
     if (holds == null) return false;
     try {

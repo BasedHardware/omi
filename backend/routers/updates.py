@@ -1,7 +1,4 @@
-from html import escape as html_escape
 import hmac
-import hashlib
-import json
 import logging
 import os
 import random
@@ -15,24 +12,26 @@ from fastapi.responses import Response, HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from desktop_download_page import download_landing_html
-from database.desktop_previews import delist_preview, get_current_preview, get_preview_manifest, publish_preview
+from database.desktop_previews import delist_preview, publish_preview
 from database.desktop_update_channels import (
     admit_qualified_beta_manifest,
     capture_beta_admission,
-    get_release_manifest,
     promote_channel,
     register_release_manifest,
     reserve_beta_candidate,
     set_beta_admission_enabled,
 )
 from database.desktop_beta_breakglass import emergency_rollout_beta, rollback_beta
-from database.desktop_update_policy import default_desktop_update_policy, get_desktop_update_policy
 from utils.admin_key import has_valid_admin_key
-from utils.maintenance_notice import overlay_desktop_policy
 from database.redis_db import delete_generic_cache
-from utils.desktop_update_resolver import live_cache_key, resolve_pointer_release
+from database.desktop_update_cache import BetaCacheUnavailable
+from utils.desktop_update_resolver import live_cache_key, publish_beta_pointer_release, resolve_pointer_release
 from utils.executors import db_executor, run_blocking
-from utils.github_releases import get_omi_github_releases, extract_key_value_pairs
+from utils.github_releases import (
+    extract_key_value_pairs,
+    get_omi_github_release_by_tag,
+    get_omi_github_releases,
+)
 from utils.beta_candidate_evidence import BetaCandidateAdmissionError
 from utils.beta_breakglass_evidence import build_emergency_beta_manifest, build_signed_beta_manifest
 from utils.log_sanitizer import sanitize
@@ -64,24 +63,6 @@ def _sanitize_update_error(exc: ValueError) -> str:
     if "missing" in msg or "does not exist" in msg or "unavailable" in msg or "disabled" in msg:
         return "invalid_update_precondition"
     return "invalid_update_state"
-
-
-class DesktopUpdatePolicyResponse(BaseModel):
-    """Server-controlled desktop update banner policy."""
-
-    id: str = Field(description='Policy document identifier.')
-    active: bool = Field(description='Whether the update banner is active.')
-    severity: str = Field(description='Banner severity (none|banner|required).')
-    maximum_build_number: Optional[int] = Field(default=None, description='Max build unaffected by this policy.')
-    latest_build_number: Optional[int] = Field(default=None, description='Latest available build number.')
-    title: Optional[str] = Field(default=None, description='Banner title.')
-    message: Optional[str] = Field(default=None, description='Banner message body.')
-    cta_text: str = Field(default='Download latest', description='Call-to-action button text.')
-    download_url: str = Field(description='Download URL for the latest release.')
-    can_dismiss: bool = Field(default=True, description='Whether the user can dismiss the banner.')
-    platforms: Optional[List[str]] = Field(
-        default=None, description='Platforms this policy applies to (empty/None = all).'
-    )
 
 
 class DesktopWindowsUpdateFeedResponse(BaseModel):
@@ -543,7 +524,7 @@ def _pointer_release_to_entry(release: Dict[str, Any], channel: str, source: str
         "source": source,
         "release": {
             "tag_name": manifest["release_id"],
-            "published_at": manifest["published_at"],
+            "published_at": manifest.get("published_at") or manifest["created_at"],
             "body": "",
             "assets": assets,
         },
@@ -634,7 +615,10 @@ async def _get_live_desktop_releases(platform: str) -> List[Dict]:
     for channel in ("stable", "beta"):
         release, source, reason = await run_blocking(db_executor, resolve_pointer_release, platform, channel)
         if release is None:
-            missing[channel] = reason or "pointer_missing"
+            # A Redis outage can hide a pending rollback. Only an authoritative
+            # miss permits legacy macOS Beta when no validated cache remains.
+            if (platform, channel) != ("macos", "beta") or reason == "pointer_missing":
+                missing[channel] = reason or "pointer_missing"
             continue
         pointer_entries.append(_pointer_release_to_entry(release, channel, source))
 
@@ -691,60 +675,6 @@ def _pick_windows_update_feed_entry(entries: List[Dict], channel: str) -> Option
         if feed_url:
             return entry, feed_url
     return None
-
-
-def _preview_download_landing_html(manifest: Dict[str, Any]) -> str:
-    """Render a public preview landing page from already-validated metadata.
-
-    The registry still treats notes and app identity as untrusted text because
-    they originate with a CI payload. Escape every dynamic HTML value rather
-    than relying on the publisher's credentials as an XSS boundary.
-    """
-    app_name = html_escape(str(manifest["app_name"]), quote=True)
-    slug = html_escape(str(manifest["slug"]), quote=True)
-    source_sha = html_escape(str(manifest["source_sha"]), quote=True)
-    built_at = html_escape(str(manifest["built_at"]), quote=True)
-    notes = html_escape(str(manifest.get("notes") or ""), quote=True)
-    dmg_url = html_escape(str(manifest["dmg_url"]), quote=True)
-    notes_html = f'<p class="notes">{notes}</p>' if notes else ""
-
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="refresh" content="2;url={dmg_url}">
-    <title>Download {app_name} for macOS</title>
-    <style>
-        * {{ box-sizing: border-box; }}
-        body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a0a0a;
-               color: #f5f5f5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
-        main {{ width: min(620px, calc(100% - 48px)); padding: 40px; border: 1px solid #2a2a2a; border-radius: 16px;
-               background: #121212; text-align: center; }}
-        h1 {{ margin: 0 0 12px; font-size: 28px; }}
-        p {{ color: #b6b6b6; line-height: 1.5; }}
-        code {{ display: block; overflow-wrap: anywhere; padding: 12px; border-radius: 8px; background: #1c1c1c;
-               color: #e8e8e8; font-size: 13px; }}
-        a {{ color: #ffffff; }}
-        .notes {{ white-space: pre-wrap; }}
-        .meta {{ margin-top: 24px; text-align: left; font-size: 13px; color: #909090; }}
-    </style>
-</head>
-<body>
-    <main>
-        <h1>Downloading {app_name}</h1>
-        <p>Your macOS preview download should start automatically.</p>
-        <p><a href="{dmg_url}">Download the preview DMG</a></p>
-        {notes_html}
-        <div class="meta">
-            <p>Preview branch: <strong>{slug}</strong></p>
-            <p>Approved source commit:</p>
-            <code>{source_sha}</code>
-            <p>Build time: {built_at}</p>
-        </div>
-    </main>
-</body>
-</html>"""
 
 
 def _format_changelog_html(changes: List[Dict[str, str]]) -> str:
@@ -822,10 +752,146 @@ def _generate_appcast_xml(items: List[Dict], platform: str) -> str:
     return '\n'.join(lines)
 
 
+async def _appcast_items(entries: List[Dict], platform: str, identity: str) -> List[Dict]:
+    """The appcast items one app identity is offered from newest-first entries."""
+    # Deduplicate: latest release per channel
+    seen_channels = set()
+    items: List[Dict] = []
+
+    for entry in entries:
+        channel = entry["channel"]
+        wanted_channel = "beta" if identity == "beta" else "stable"
+        if channel != wanted_channel:
+            continue
+        if channel in seen_channels:
+            continue
+        seen_channels.add(channel)
+
+        release = entry["release"]
+        version_info = entry["version_info"]
+        kv = entry["metadata"]
+
+        changelog = kv.get("changelog") or []
+        mandatory = str(kv.get("mandatory") or "false").lower() == "true"
+        ed_signature = kv.get("edSignature") or ""
+
+        changes = _parse_changelog_to_changes(changelog, release.get("body") or "")
+        if identity == "beta":
+            beta_enclosure = await _resolve_beta_identity_enclosure(entry)
+            if beta_enclosure is None:
+                seen_channels.discard(channel)
+                continue
+            download_url, ed_signature = beta_enclosure
+        else:
+            download_url = _get_sparkle_zip_download_url(release)
+
+        if not download_url:
+            seen_channels.discard(channel)
+            continue
+
+        items.append(
+            {
+                "version": version_info["version"],
+                "shortVersion": version_info["build"],
+                "changes": changes,
+                "date": release.get("published_at"),
+                "mandatory": mandatory,
+                "url": download_url,
+                "platform": platform,
+                "edSignature": ed_signature,
+                "channel": channel,
+            }
+        )
+    return items
+
+
+# Sparkle's User-Agent is "<app name>/<CFBundleShortVersionString> Sparkle/<version>", e.g.
+# "Omi Beta/0.12.585 Sparkle/2.9.4": it carries the marketing version, not CFBundleVersion.
+_SPARKLE_USER_AGENT = re.compile(r'/(\d{1,9}(?:\.\d{1,9}){0,2}) Sparkle/\d', re.ASCII)
+
+
+def _sparkle_client_build(user_agent: Optional[str]) -> Optional[int]:
+    """CFBundleVersion of the calling Sparkle app, or None when the caller is not Sparkle.
+
+    desktop_auto_release.yml derives the build by folding the version's components in base
+    1000 (0.12.585 -> 12585). The same fold leaves a bare build number unchanged.
+    """
+    match = _SPARKLE_USER_AGENT.search(user_agent or '')
+    if not match:
+        return None
+    build = 0
+    for component in match.group(1).split('.'):
+        build = build * 1000 + int(component)
+    return build
+
+
+def _sparkle_bridge() -> Optional[Tuple[int, str]]:
+    """(build, tag) of the EdDSA key-rotation bridge release, or None when it is not configured."""
+    build = os.getenv('OMI_DESKTOP_SPARKLE_BRIDGE_BUILD', '').strip()
+    tag = os.getenv('OMI_DESKTOP_SPARKLE_BRIDGE_TAG', '').strip()
+    if not build and not tag:
+        return None
+    version = _parse_desktop_version(tag)
+    # A build above the tag's own would offer clients already on the bridge that same release forever.
+    if not version or not tag.endswith('-macos') or version['build'] != build:
+        logger.warning('desktop_sparkle_bridge_misconfigured build=%s tag=%s', sanitize(build), sanitize(tag))
+        return None
+    return int(build), tag
+
+
+async def _sparkle_bridge_items(
+    platform: str, identity: str, user_agent: Optional[str], latest: List[Dict]
+) -> List[Dict]:
+    """The bridge release for a macOS client older than it; empty means serve `latest`.
+
+    Only a channel whose latest is past the bridge offers it: until then that latest is signed
+    with the previous key, and a bridge still on Beta must not reach Stable.
+
+    The bridge is the last release signed with the previous Sparkle key and the first to embed
+    the current one, so an app that trusts only the previous key can always install it.
+    """
+    bridge = _sparkle_bridge() if platform == 'macos' else None
+    if bridge is None:
+        return []
+    bridge_build, tag = bridge
+    client_build = _sparkle_client_build(user_agent)
+    if client_build is None or client_build >= bridge_build:
+        return []
+    if not latest or int(latest[0]['shortVersion']) <= bridge_build:
+        return []
+
+    items: List[Dict] = []
+    try:
+        release = await _find_desktop_release_by_tag(tag) or await get_omi_github_release_by_tag(tag)
+        if release and not release.get('draft'):
+            version = _parse_desktop_version(tag) or {}
+            entry = {
+                'channel': identity,
+                'release': release,
+                # Shown to the user, so without "+build", as a pointer entry shows it.
+                'version_info': {**version, 'version': version['version'].partition('+')[0]},
+                'metadata': extract_key_value_pairs(release.get('body') or ''),
+            }
+            items = [item for item in await _appcast_items([entry], platform, identity) if item['edSignature']]
+    except Exception as exc:
+        logger.warning('desktop_sparkle_bridge_error tag=%s error=%s', tag, sanitize(str(exc)))
+    if not items:
+        record_fallback(
+            component='other',
+            from_mode='desktop_sparkle_bridge',
+            to_mode='desktop_update_latest',
+            reason='config_incomplete',
+            outcome='degraded',
+            log=logger,
+        )
+    return items
+
+
 @router.get("/v2/desktop/appcast.xml")
 async def get_desktop_appcast_xml(
     platform: str = Query(default="macos", pattern="^(macos|windows|linux)$"),
     identity: str = Query(default="stable", pattern="^(stable|beta)$"),
+    user_agent: Optional[str] = Header(default=None, include_in_schema=False),
 ):
     """
     Sparkle appcast XML endpoint for desktop auto-updates.
@@ -840,6 +906,10 @@ async def get_desktop_appcast_xml(
     the same bundle on production APIs with newer Swift. Old Stable clients that
     still request Sparkle channel=beta therefore freeze until macos-stable
     surpasses their build.
+
+    While OMI_DESKTOP_SPARKLE_BRIDGE_BUILD and _TAG are set and the channel's latest is past
+    the bridge release, a macOS Sparkle client older than the bridge is offered it first (see
+    _sparkle_bridge_items).
     """
     try:
         desktop_releases = await _get_live_desktop_releases(platform)
@@ -847,54 +917,8 @@ async def get_desktop_appcast_xml(
         if not desktop_releases:
             raise HTTPException(status_code=404, detail=f"No desktop releases found for platform: {platform}")
 
-        # Deduplicate: latest release per channel
-        seen_channels = set()
-        items = []
-
-        for entry in desktop_releases:
-            channel = entry["channel"]
-            wanted_channel = "beta" if identity == "beta" else "stable"
-            if channel != wanted_channel:
-                continue
-            if channel in seen_channels:
-                continue
-            seen_channels.add(channel)
-
-            release = entry["release"]
-            version_info = entry["version_info"]
-            kv = entry["metadata"]
-
-            changelog = kv.get("changelog") or []
-            mandatory = str(kv.get("mandatory") or "false").lower() == "true"
-            ed_signature = kv.get("edSignature") or ""
-
-            changes = _parse_changelog_to_changes(changelog, release.get("body") or "")
-            if identity == "beta":
-                beta_enclosure = await _resolve_beta_identity_enclosure(entry)
-                if beta_enclosure is None:
-                    seen_channels.discard(channel)
-                    continue
-                download_url, ed_signature = beta_enclosure
-            else:
-                download_url = _get_sparkle_zip_download_url(release)
-
-            if not download_url:
-                seen_channels.discard(channel)
-                continue
-
-            items.append(
-                {
-                    "version": version_info["version"],
-                    "shortVersion": version_info["build"],
-                    "changes": changes,
-                    "date": release.get("published_at"),
-                    "mandatory": mandatory,
-                    "url": download_url,
-                    "platform": platform,
-                    "edSignature": ed_signature,
-                    "channel": channel,
-                }
-            )
+        latest = await _appcast_items(desktop_releases, platform, identity)
+        items = await _sparkle_bridge_items(platform, identity, user_agent, latest) or latest
 
         xml_content = _generate_appcast_xml(items, platform)
 
@@ -1083,37 +1107,6 @@ async def download_windows_desktop_release(
     )
 
 
-def _preview_landing_response(result: Dict[str, Any]) -> HTMLResponse:
-    return HTMLResponse(
-        content=_preview_download_landing_html(result["manifest"]),
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-@router.get("/v2/desktop/previews/{slug}")
-async def download_current_desktop_preview(slug: str):
-    """Serve a public landing page for the current approved preview of one slug."""
-    try:
-        preview = await run_blocking(db_executor, get_current_preview, slug)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Preview not found") from None
-    if preview is None:
-        raise HTTPException(status_code=404, detail="Preview not found")
-    return _preview_landing_response(preview)
-
-
-@router.get("/v2/desktop/previews/{slug}/{source_sha}")
-async def download_immutable_desktop_preview(slug: str, source_sha: str):
-    """Serve a public landing page for one immutable approved preview artifact."""
-    try:
-        manifest = await run_blocking(db_executor, get_preview_manifest, slug, source_sha)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Preview not found") from None
-    if manifest is None:
-        raise HTTPException(status_code=404, detail="Preview not found")
-    return _preview_landing_response({"manifest": manifest})
-
-
 def _verify_admin_key(secret_key: str | None) -> None:
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
@@ -1169,37 +1162,6 @@ async def delist_desktop_preview(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=_sanitize_update_error(exc)) from exc
     return {"success": True, **result}
-
-
-@router.get("/v2/desktop/update-policy", response_model=DesktopUpdatePolicyResponse)
-def get_desktop_update_policy_endpoint(
-    platform: str = Query(default="macos", pattern="^(macos|windows|linux)$"),
-    current_build: Optional[int] = Query(default=None, ge=0),
-):
-    """
-    Server-controlled desktop update banner policy.
-
-    Defaults to inactive when the Firestore document is missing. Configure
-    ``desktop_update_policy/current`` to show a dismissible banner or a required
-    manual-update prompt to future desktop clients.
-    """
-    try:
-        policy = get_desktop_update_policy(current_build=current_build, platform=platform)
-    except Exception as exc:
-        # The policy only accelerates manual recovery; clients still have the
-        # Sparkle appcast and stable manual download path when Firestore is unavailable.
-        logger.warning("desktop_update_policy_unavailable error_type=%s", type(exc).__name__)
-        record_fallback(
-            component="other",
-            from_mode="desktop_update_policy",
-            to_mode="desktop_update_appcast",
-            reason="other",
-            outcome="recovered",
-            log=logger,
-        )
-        policy = default_desktop_update_policy()
-    # The maintenance notice does not depend on the customer database (utils/maintenance_notice.py).
-    return overlay_desktop_policy(policy, platform)
 
 
 @router.post("/v2/desktop/clear-cache", response_model=ClearCacheResponse)
@@ -1273,6 +1235,9 @@ async def mutate_broken_beta(
     secret_key: str = Header(...),
 ):
     """Rollback or emergency-roll-forward only the hard-coded macOS Beta pointer."""
+    # After an ambiguous rollback failure, retry the identical request (including
+    # request_id). An uncommitted fence expires after five minutes. A committed
+    # rollback is replayed from its audit and republishes the target.
     _verify_admin_key(secret_key)
     try:
         if request.operation == "rollback":
@@ -1284,13 +1249,22 @@ async def mutate_broken_beta(
                 )
             manifest = await build_emergency_beta_manifest(request.target_release_id)
             receipt = await run_blocking(db_executor, emergency_rollout_beta, request.model_dump(), manifest)
+    except BetaCacheUnavailable:
+        raise HTTPException(status_code=503, detail="Beta cache unavailable. Retry the same request.") from None
     except BetaCandidateAdmissionError:
         logger.info("beta_breakglass operation=rollout result=evidence_rejected")
         raise HTTPException(status_code=422, detail="Emergency Beta candidate rejected") from None
     except ValueError as exc:
         logger.info("beta_breakglass operation=%s result=conflict", request.operation)
         raise HTTPException(status_code=409, detail=_sanitize_update_error(exc)) from None
-    await run_blocking(db_executor, delete_generic_cache, live_cache_key("macos", "beta"))
+    if request.operation == "rollback":
+        release = {"pointer": receipt["pointer"], "manifest": receipt["manifest"]}
+        if await run_blocking(db_executor, publish_beta_pointer_release, release) is None:
+            raise HTTPException(
+                status_code=503, detail="Beta pointer committed. Retry the same request to refresh the feed."
+            )
+    else:
+        await run_blocking(db_executor, delete_generic_cache, live_cache_key("macos", "beta"))
     logger.warning(
         "beta_breakglass operation=%s request_id=%s actor=%s", request.operation, request.request_id, request.actor
     )
@@ -1336,17 +1310,6 @@ async def set_beta_admission(
         control["control_generation"],
     )
     return {"promotion_enabled": control["promotion_enabled"], "generation": control["control_generation"]}
-
-
-@router.get("/v2/desktop/releases/{release_id}")
-async def get_desktop_release_manifest(release_id: str, secret_key: str = Header(...)):
-    """Return the retained manifest used for a pointer transition, not GitHub metadata."""
-    _verify_admin_key(secret_key)
-    manifest = await run_blocking(db_executor, get_release_manifest, release_id)
-    if manifest is None:
-        raise HTTPException(status_code=404, detail='desktop release manifest not found')
-    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return {"success": True, "manifest": manifest, "manifest_sha256": hashlib.sha256(canonical).hexdigest()}
 
 
 @router.post("/v2/desktop/channels/promote")

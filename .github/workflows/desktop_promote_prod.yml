@@ -38,8 +38,25 @@ jobs:
       - name: Checkout promotion controls
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.release_tag }}
+          # Run only the dispatching workflow's own controls; release_tag stays a
+          # string that is never checked out or executed (GH-1).
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
           fetch-depth: 0
+
+      - name: Validate stable promotion request
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          [[ "$CONFIRM" == promote-stable ]] || { echo 'confirm must be exactly: promote-stable' >&2; exit 1; }
+          # Full-string match: a multi-line input must not pass on one matching line.
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?\+[0-9]+-macos$ ]] || {
+            echo "Invalid macOS release tag: $RELEASE_TAG" >&2; exit 1;
+          }
+          git fetch --force origin "+refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          git rev-parse "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null
 
       - name: Verify live desktop-backend chat compatibility
         run: |
@@ -65,21 +82,6 @@ jobs:
             --api-backend-health /tmp/api-backend-health.json \
             --base origin/main \
             --summary-file "$GITHUB_STEP_SUMMARY"
-
-      - name: Validate stable promotion request
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          CONFIRM: ${{ inputs.confirm }}
-        run: |
-          set -euo pipefail
-          test "$CONFIRM" = promote-stable || { echo 'confirm must be exactly: promote-stable' >&2; exit 1; }
-          printf '%s\n' "$RELEASE_TAG" | grep -qE '^v[0-9]+\.[0-9]+(\.[0-9]+)?\+[0-9]+-macos$' || {
-            echo "Invalid macOS release tag: $RELEASE_TAG" >&2; exit 1;
-          }
-          git fetch --force origin "+refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
-          test "$(git rev-list -n1 "$RELEASE_TAG")" = "$(git rev-parse HEAD)" || {
-            echo "Checked-out promotion controls do not match $RELEASE_TAG" >&2; exit 1;
-          }
 
       - name: Generate Omi Bot token
         id: app-token

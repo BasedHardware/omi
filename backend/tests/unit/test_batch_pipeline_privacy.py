@@ -12,6 +12,13 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from database.user_data_deletion import purge_user_subtree
 from scripts.batch_pipeline_ttl import ttl_resources
 from utils.batch_pipeline.retention import delete_batch_object, purge_batch_storage_owner
+from database import owner_data_registry
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 def test_pending_privacy_artifact_repairs_identity_only_after_object_erasure(monkeypatch):
@@ -95,6 +102,9 @@ def test_tombstone_precedes_batch_cleanup_and_failure_is_retryable(monkeypatch, 
 
 def test_account_purge_stops_before_recursive_wipe_if_batch_erasure_fails(monkeypatch):
     client, recursive = MagicMock(), MagicMock()
+    monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr('database.user_data_deletion._creator_owned_apps', lambda _uid, _client: [])
+    monkeypatch.setattr('database.user_data_deletion.read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', MagicMock(side_effect=RuntimeError('retry')))
     with pytest.raises(RuntimeError, match='retry'):
         purge_user_subtree('synthetic', client, recursive)
@@ -145,6 +155,46 @@ def test_owner_orphan_sweep_stays_inside_owner_namespace_and_checks_versions(mon
     blob.delete.assert_called_once_with(if_generation_match=42)
 
 
+@pytest.mark.parametrize('reason', ['deleted', 'data_protection'])
+def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
+    # Erasing the owner's Go queue drops the rows that name these objects, so the wipe lists the prefix itself.
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic-batch')
+    key = privacy_owner_key('synthetic-owner')
+    stored = {
+        f'batch-pipeline/{namespace}/{root}/{owner}/chunk/audio'
+        for namespace in purge.NAMESPACES
+        for root in ('owners', 'session-staging/owners')
+        for owner in (key, privacy_owner_key('other-owner'))
+    }
+
+    def list_blobs(prefix, versions, max_results=None):
+        assert versions is True
+        return [
+            SimpleNamespace(generation='7', delete=lambda if_generation_match, name=name: stored.remove(name))
+            for name in sorted(stored)
+            if name.startswith(prefix)
+        ]
+
+    client = MagicMock()
+    client.bucket.return_value.list_blobs.side_effect = list_blobs
+    monkeypatch.setattr('utils.other.local_storage.create_storage_client', lambda: client)
+    monkeypatch.setattr('database.pendant_journal_erasure.erase_owner', lambda *a, **k: None)
+    monkeypatch.setattr(purge, 'purge_record_wal_owner', lambda *a: None)
+    monkeypatch.setattr(purge.queries, 'owner_documents', lambda *a, **k: [])
+    monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
+    monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, None))
+    monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
+    monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
+    monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)
+
+    purge.purge_batch_owner('synthetic-owner', firestore_client=MagicMock(), reason=reason)
+
+    left = {name for name in stored if key in name}
+    assert all('/session-staging/' in name for name in left)
+    assert bool(left) is (reason != 'deleted')
+    assert sum(key not in name for name in stored) == 2 * len(purge.NAMESPACES)
+
+
 def test_completion_ttl_targets_the_production_database(monkeypatch):
     monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
     assert all('/databases/omi-uc1/' in resource for resource in ttl_resources('based-hardware'))
@@ -179,9 +229,13 @@ def test_completion_ttl_manifest_is_stage_bounded_and_has_no_privacy_authorities
 def test_account_purge_erases_cohort_membership_and_retries_failures(monkeypatch):
     client, recursive = MagicMock(), MagicMock()
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda uid: None)
-    monkeypatch.setattr('database.user_data_deletion.search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr('database.user_data_deletion._creator_owned_apps', lambda _uid, _client: [])
     data_plane = MagicMock(name='data_plane_client')
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
+    monkeypatch.setattr('database.user_data_deletion.read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
+    monkeypatch.setattr(
+        'database.user_data_deletion.read_global_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset()
+    )
     monkeypatch.setattr('database.user_data_deletion.purge_plugin_user_state', lambda *_a: None)
     client.collection.return_value.document.return_value.get.return_value.exists = False
     audit = MagicMock(name='go_finalization_audit')
@@ -220,10 +274,14 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     delete_app_cache = MagicMock()
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
     monkeypatch.setattr(
-        'database.user_data_deletion.search_apps_db',
-        lambda uid, my_apps: [{'id': 'creator-app'}] if uid == 'creator' and my_apps else [],
+        'database.user_data_deletion._creator_owned_apps',
+        lambda uid, _client: [('creator-app', {'id': 'creator-app'})] if uid == 'creator' else [],
     )
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
+    monkeypatch.setattr('database.user_data_deletion.read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
+    monkeypatch.setattr(
+        'database.user_data_deletion.read_global_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset()
+    )
     monkeypatch.setattr('database.user_data_deletion.purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr('database.user_data_deletion.delete_generic_cache', delete_generic_cache)
     monkeypatch.setattr('database.user_data_deletion.delete_app_cache_by_id', delete_app_cache)
@@ -348,3 +406,75 @@ def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypa
         assert erased == 2 and remaining('synthetic-owner') == sorted((ns, 'c2') for ns in purge.NAMESPACES)
     # Another owner's decision for a same-named conversation is never touched.
     assert remaining('other-owner') == sorted((ns, 'c1') for ns in purge.NAMESPACES)
+
+
+@pytest.mark.parametrize(
+    'target,lever',
+    [
+        ('/v2/sync-local-files', 'sync_upload_transaction_reads'),
+        ('/v2/sync-local-files/{job_id}', 'sync_status_transaction_reads'),
+    ],
+)
+def test_sync_store_reuses_only_the_current_transaction_snapshots(monkeypatch, target, lever):
+    import json
+    from collections import Counter
+    from database import batch_pipeline_store as store
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from database.firestore_read_origin import bind_read_scope, reset_read_scope
+
+    class CountingRef:
+        def __init__(self, client, path):
+            self._client, self.path = client, path
+
+        def collection(self, key):
+            return CountingRef(self._client, f'{self.path}/{key}')
+
+        document = collection
+
+        def get(self, *, transaction):
+            reads[self.path] += 1
+            doc = data.get(self.path)
+            return SimpleNamespace(exists=doc is not None, to_dict=lambda: dict(doc or {}))
+
+    uid, cid = 'u', 'c'
+    conversation = f'users/{uid}/conversations/{cid}'
+    tombstone = f'users/{uid}/deleted_conversations/{cid}'
+    data = {f'users/{uid}': {'data_protection_level': 'enhanced'}, conversation: {'deleted': False}}
+    reads = Counter()
+    raw_transaction = object()
+    client = SimpleNamespace(transaction=lambda: raw_transaction)
+    client.collection = lambda key: CountingRef(client, key)
+    monkeypatch.setattr(store.firestore, 'transactional', lambda function: function)
+    monkeypatch.setattr(store, 'contention_retry_enabled', lambda: False)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    batch_store = store.FirestoreStore('batch_pipeline_prod', firestore_client=client)
+
+    def body(tx):
+        assert tx.get('conversations', f'{uid}/{cid}') == {'deleted': False}
+        assert tx.check_privacy(uid, [cid], expected_generation=0) == 0
+        return tx.check_privacy(uid, [cid], expected_generation=0)
+
+    scope = bind_read_scope({'type': 'http', 'route': SimpleNamespace(path=target)})
+    try:
+        # Each privacy check reads afresh when killed. Shadow also reads an independent candidate.
+        for overrides, expected in (({lever: 0}, (3, 2)), ({'privacy_checks_shadow': 100}, (5, 4))):
+            reads.clear()
+            monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps(overrides))
+            assert batch_store.run(body) == 0
+            assert (reads[conversation], reads[tombstone]) == expected
+
+        reads.clear()
+        monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+        assert batch_store.run(body) == 0
+        assert reads[conversation] == reads[tombstone] == 1
+        assert reads[f'batch_pipeline_privacy/{privacy_owner_key(uid)}'] == 2
+        assert reads[f'account_deletions/{uid}'] == 2
+
+        # Even if the SDK reuses its Transaction object for a callback retry,
+        # the old negative snapshot cannot authorize the next attempt.
+        data[tombstone] = {'deleted': True}
+        with pytest.raises(BatchPrivacyBlocked, match='conversation_deleted'):
+            batch_store.run(body)
+        assert reads[tombstone] == 2
+    finally:
+        reset_read_scope(scope)

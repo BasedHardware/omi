@@ -8,6 +8,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 
 /// SCA-6157 C, contract §3-§5: held cloud audio from the subscription, Process with this month's
 /// minutes (idempotent), and the pre-emptive keep when a free account is known to be out of minutes.
@@ -171,12 +172,53 @@ void main() {
     });
   });
 
+  group('an upload pause for the plan', () {
+    final limiter = SyncRateLimiter.instance;
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({'uid': 'owner-a'});
+      await SharedPreferencesUtil.init();
+      limiter.markLimited(retryAfterSeconds: 86400, reason: RateLimitReason.planRefused);
+    });
+    tearDown(limiter.clear);
+
+    Future<void> read(UserSubscriptionResponse? answer) async {
+      final usage = UsageProvider(subscriptionRequest: () async => answer);
+      addTearDown(usage.dispose);
+      await usage.fetchSubscription();
+    }
+
+    test('ends with the plan read after an upgrade, before linked recordings are sent', () async {
+      final usage =
+          UsageProvider(subscriptionRequest: () async => subscription(remaining: null, plan: PlanType.unlimited));
+      addTearDown(usage.dispose);
+      bool? pausedAtRelease;
+      usage.onUpgradeMinutes = (_) async => pausedAtRelease = limiter.isLimited;
+      await usage.fetchSubscription();
+      expect(limiter.isLimited, isFalse);
+      expect(pausedAtRelease, isFalse);
+    });
+
+    test('stays while the plan still cannot take uploads, or the read failed', () async {
+      await read(subscription(remaining: 0));
+      await read(null);
+      expect(limiter.reason, RateLimitReason.planRefused);
+    });
+
+    test('ends at sign-out: the next account is not paused for this plan', () {
+      final usage = UsageProvider(subscriptionRequest: () async => null);
+      addTearDown(usage.dispose);
+      usage.clearUserData();
+      expect(limiter.isLimited, isFalse);
+    });
+  });
+
   group('pre-emptive keep (David 2026-12-01)', () {
     final now = DateTime.utc(2026, 12, 14, 10);
 
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
       await SharedPreferencesUtil.init();
+      SharedPreferencesUtil().uid = 'owner-a';
       PhoneFirst.debugReset();
       PhoneFirst.update(active: true, capable: true);
     });
@@ -260,15 +302,70 @@ void main() {
       expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
     });
 
+    group('what an upgrade may send of the linked recordings kept on this phone', () {
+      Future<List<int?>> grants(List<UserSubscriptionResponse> reads, {bool lateCallback = false}) async {
+        final grants = <int?>[];
+        var next = 0;
+        final usage = UsageProvider(subscriptionRequest: () async => reads[next++], now: () => now);
+        addTearDown(usage.dispose);
+        void listen() => usage.onUpgradeMinutes = (seconds) async => grants.add(seconds);
+        if (!lateCallback) listen();
+        for (var i = 0; i < reads.length; i++) {
+          await usage.fetchSubscription(fresh: true);
+          await Future<void>.delayed(Duration.zero);
+        }
+        if (lateCallback) listen();
+        return grants;
+      }
+
+      final out = subscription(remaining: 0);
+      final unlimited = subscription(remaining: null, plan: PlanType.unlimited);
+
+      test('nothing for a new month on the free plan', () async {
+        expect(await grants([out, subscription(remaining: 18000)]), isEmpty);
+      });
+      test('everything on a plan without a monthly limit, also when it was bought before this version', () async {
+        expect(await grants([unlimited]), [null]);
+        expect(await grants([out, unlimited], lateCallback: true), [null]);
+      });
+      test('what fits on Plus, only on the read that finds the upgrade', () async {
+        final plus = subscription(remaining: 90000, plan: PlanType.plus);
+        expect(await grants([out, plus, plus]), [90000]);
+        expect(await grants([plus]), isEmpty);
+      });
+      test('nothing from an unknown plan or an allowance that could not be read', () async {
+        expect(await grants([out, subscription(remaining: null, plan: PlanType.unknown('enterprise_x'))]), isEmpty);
+        expect(await grants([out, subscription(remaining: 0, plan: PlanType.unlimited)]), isEmpty);
+      });
+    });
+
+    test('only the current account and session can supply an allowance', () async {
+      final original = PhoneFirst.captureAllowanceOwner()!;
+      await PhoneFirst.recordAllowance(owner: original, freeOutOfMinutes: true, at: now);
+      expect(PhoneFirst.knownOutOfMinutes(now), isTrue);
+
+      SharedPreferencesUtil().uid = 'owner-b';
+      expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
+      await PhoneFirst.resetSession(clearAllowance: true);
+      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
+      expect(PhoneFirst.headers(), isEmpty);
+
+      SharedPreferencesUtil().uid = original.uid;
+      PhoneFirst.update(active: true, capable: true);
+      await PhoneFirst.recordAllowance(owner: original, freeOutOfMinutes: true, at: now);
+      expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
+    });
+
     test('unsure means upload: stale, next month, no read, or a phone that cannot transcribe', () async {
       expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
-      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: now);
+      await PhoneFirst.recordAllowance(owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: now);
       expect(PhoneFirst.knownOutOfMinutes(now.add(const Duration(minutes: 15))), isTrue);
       expect(PhoneFirst.knownOutOfMinutes(now.add(const Duration(minutes: 16))), isFalse);
       expect(PhoneFirst.knownOutOfMinutes(now.subtract(const Duration(minutes: 1))), isFalse);
-      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: DateTime.utc(2026, 11, 30, 23, 55));
+      await PhoneFirst.recordAllowance(
+          owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: DateTime.utc(2026, 11, 30, 23, 55));
       expect(PhoneFirst.knownOutOfMinutes(DateTime.utc(2026, 12, 1, 0, 1)), isFalse);
-      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: now);
+      await PhoneFirst.recordAllowance(owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: now);
       PhoneFirst.update(active: true, capable: false);
       expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
     });

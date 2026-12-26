@@ -3,15 +3,26 @@
 import logging
 import math
 import random
+import time
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from threading import Lock
 from typing import TypeGuard, cast
 
+from cachetools import TTLCache, cached
 from google.api_core.exceptions import Aborted
 from prometheus_client import Counter, Gauge
 
-from config.batch_pipeline import provider_backlog_release_closed
-from config.batch_pipeline_backlog_release import MIN_REACH_SECONDS, valid_owner_keys
+from config import historical_tier
+from config.batch_pipeline import Priority, provider_backlog_release_closed
+from config.batch_pipeline_backlog_release import MIN_REACH_SECONDS, pause_on_fresh, valid_owner_keys
+from config.plan_catalog import PAID_PLAN_TYPES
+from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
+from database._client import get_data_plane_firestore_client
+from models.users import Subscription
+from utils.marketplace_reviewers import is_marketplace_reviewer
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -30,7 +41,46 @@ WINDOW = Gauge('omi_batch_pipeline_backlog_token_window', 'Epoch hour of observe
 # refills a worker only spends previously debited credit on one small document.
 BLOCK = 16
 TOKEN_KEYS = tuple(f'prepaid-{index:02d}' for index in range(16))
+HEARTBEAT_SECONDS = 180  # A gate document older than this has no live writer.
+# Shortest and longest poll interval of a transcribed upload that waits for the release. Behind a closed release it
+# changes only when an operator opens it; an open one takes days to reach every upload. Phones obey any hint and
+# forget it at a restart; they already ask only every six hours about an upload held on the server.
+HELD_POLL_MS = {
+    'closed': (4 * 60 * 60 * 1000, 6 * 60 * 60 * 1000),
+    'open': (60 * 60 * 1000, 120 * 60 * 1000),
+}
+OBSERVED_SECONDS = 60
+OBSERVE_TIMEOUT_SECONDS = 2
+_observed: dict[str, tuple[float, str | None]] = {}  # Namespace -> (monotonic read time, gate state).
 TOKENS_PER_DOCUMENT_MIN = 60  # One release a minute does not contend, so a small rate keeps one exact count.
+PLAN_TTL_SECONDS = 300  # One users/{uid} read per owner per process in this window; a downgrade holds after it.
+
+
+@cached(TTLCache(maxsize=10_000, ttl=PLAN_TTL_SECONDS), lock=Lock())
+def paid_owner(owner_id: str) -> bool:
+    """Only a paid plan releases; free, trial, unknown or a failed lookup stays held."""
+    try:
+        if not owner_id or owner_id == 'omi-release-probe' or is_marketplace_reviewer(owner_id):
+            return False
+        # CPU intake's upload_entitlement imports account deletion and Cloud Tasks. The GPU
+        # committer only needs the stored subscription and its promotional floor, never provisioning.
+        user = get_data_plane_firestore_client().collection('users').document(owner_id)
+        fields = user.get(field_paths=['subscription', PROMO_FIELD]).to_dict() or {}
+        stored = fields.get('subscription', {})
+        if stored.get('status') == 'trialing':
+            return False
+        if stored.get('plan') == 'free':
+            stored = {**stored, 'plan': 'basic'}
+        subscription = Subscription.model_validate(stored)
+        now = datetime.now(timezone.utc)
+        if subscription.trial_end and subscription.trial_end > now.timestamp():
+            return False
+        effective = effective_promo_subscription_payload(subscription.model_dump(), fields.get(PROMO_FIELD), now=now)
+        # A cancellation retains paid access through the end of the purchased period.
+        return effective['plan'] in PAID_PLAN_TYPES and (effective.get('current_period_end') or 0) >= now.timestamp()
+    except Exception as error:
+        logger.warning('event=batch_merge outcome=backlog_plan_unavailable exception_type=%s', type(error).__name__)
+        return False
 
 
 def _number(value: object) -> TypeGuard[float]:
@@ -94,7 +144,7 @@ class Gate:
     def refusal(self, job: dict, now: float) -> str | None:
         if self.state != 'open':
             return 'closed'
-        if not 0 <= now - self.updated_at < 180:
+        if not 0 <= now - self.updated_at < HEARTBEAT_SECONDS:
             return 'stale'
         if self.mode == 'allowlist_only' and job.get('owner_key') not in self.owner_keys:
             return 'allowlist'
@@ -115,7 +165,7 @@ class Gate:
         return self.tokens_used if self.window == self.hour() else 0
 
 
-def read(tx, job: dict, now: Callable[[], float], source: str) -> tuple[Gate | None, str | None]:
+def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tuple[Gate | None, str | None]:
     """Return the open gate, or a bounded refusal. Never refresh the operator heartbeat."""
     if provider_backlog_release_closed():
         return None, 'closed'
@@ -148,7 +198,65 @@ def read(tx, job: dict, now: Callable[[], float], source: str) -> tuple[Gate | N
     reason = gate.refusal(job, observed_at)
     if reason:
         return None, reason
+    if pause_on_fresh():
+        # Never cache a quiet sample across commits or transaction retries.
+        # Check even when the debit comes from a prepaid token document.
+        try:
+            waiting = store.ready_for_capacity(int(Priority.FRESH), observed_at, cap=1)
+        except Aborted:
+            raise
+        except Exception as error:
+            logger.warning('event=batch_merge outcome=fresh_count_unavailable exception_type=%s', type(error).__name__)
+            return None, 'error'
+        if type(waiting) is not int or waiting < 0:
+            return None, 'error'
+        if waiting:
+            return None, 'fresh'
+        reason = gate.refusal(job, now())
+        if reason:
+            return None, reason
+    if not _transcript_only(job, observed_at):
+        return None, 'recent'  # A release does no model work, so this waits until the age rule covers it.
+    if not paid_owner(job.get('owner_id', '')):
+        return None, 'unpaid'
     return gate, None
+
+
+def observed_state(store) -> str | None:
+    """``open`` or ``closed`` right now, for a poll hint only: never authority to hold or commit a row.
+
+    The services that answer polls do not carry the release configuration, so this reads the document the
+    heartbeat refreshes. One read serves a process for a minute, and it is a snapshot outside the poll's
+    transaction because a lock there would contend with the heartbeat and every token refill. A gate that is
+    stale, missing or unreadable answers None, which keeps the ordinary poll interval.
+    """
+    checked = _observed.get(store.namespace)
+    if checked is not None and 0 <= time.monotonic() - checked[0] < OBSERVED_SECONDS:
+        return checked[1]
+    try:
+        row = store.run_read_only(
+            lambda tx: tx.get('backlog_release', 'gate'), deadline=time.monotonic() + OBSERVE_TIMEOUT_SECONDS
+        )
+        gate = Gate.parse(row) if row else None
+        state = gate.state if gate and 0 <= time.time() - gate.updated_at < HEARTBEAT_SECONDS else None
+    except Exception:
+        record_fallback(
+            component='firestore_read',
+            from_mode='backlog_gate',
+            to_mode='default_poll_interval',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        state = None
+    _observed[store.namespace] = (time.monotonic(), state)
+    return state
+
+
+def held_poll_ms(state: str, job_id: str) -> int:
+    """Fixed per upload within the state's range, so neither phones nor one phone's uploads come back together."""
+    shortest, longest = HELD_POLL_MS[state]
+    return shortest + zlib.crc32(job_id.encode()) % (longest - shortest)
 
 
 def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str | None:
@@ -213,6 +321,32 @@ def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str 
         },
     )
     return None
+
+
+def _transcript_only(job: dict, now: float) -> bool:
+    """An untrusted clock proves no age, so it needs an explicit non-fresh admission stamp."""
+    if job.get('capture_time_trust') == historical_tier.UNTRUSTED:
+        return job.get('fresh_capture') is False
+    return historical_tier.applies(job.get('capture_at'), None, now)
+
+
+def mark(entry: dict, owner: dict, job: dict, gate: Gate | None, now: float) -> None:
+    """Stamp speech the closed gate held, which gets a transcript and no model work.
+
+    Everything the gate releases is marked: ``read`` refused the rest. Of the pieces that commit without a
+    token behind a released head, only those queued before the owner's release first started are, and a
+    recent one keeps its summary.
+    """
+    if gate is not None:
+        owner.setdefault('backlog_release_started_at', now)
+        entry['backlog_release'] = True
+        return
+    if job.get('idle_backlog'):  # Parked by the allowance, not by this gate.
+        return
+    if job.get('enqueued_at', 0) >= owner.get('backlog_release_started_at', 0):
+        return
+    if _transcript_only(job, now):
+        entry['backlog_release'] = True
 
 
 def projection_refusal(tx, owner: dict, depth: int, *, owner_key: str, owner_id: str) -> str | None:

@@ -5,16 +5,22 @@ so ``modulate_batch_async`` holds a socket for the transcription, never an execu
 2xx body is parsed by ``utils.stt.pre_recorded.modulate_batch_words``, as the sync client does.
 """
 
+import asyncio
 from io import BytesIO
 import logging
 import os
 import wave
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
 import httpx
 
 from config.prerecorded_stt import PrerecordedSTTService, require_provider_environment
 from config.prerecorded_vendor import vendor_fail_fast_enabled
+from config.stt_provider_policy import modulate_language_hint
+from utils.observability.fallback import record_fallback
+from utils.observability.reasons import FallbackReason
+from utils.stt.connect_timing import ConnectTimer
+from utils.stt.modulate_terms import modulate_config
 from utils.stt.stream_close import MODULATE_BUDGET_MARKERS
 from utils.stt.vendor_guard import (
     ENDPOINT_STT,
@@ -73,7 +79,16 @@ def modulate_budget_refusal(status_code: int, body: str) -> bool:
 
 MODULATE_BATCH_URL = 'https://modulate-developer-apis.com/api/velma-2-stt-batch'
 MODULATE_BATCH_ERROR_KINDS = frozenset(
-    {'error', 'breaker_open', 'credit_refusal', 'rate_limited', 'error_5xx', 'timeout', 'invalid_response'}
+    {
+        'admission_refused',
+        'error',
+        'breaker_open',
+        'credit_refusal',
+        'rate_limited',
+        'error_5xx',
+        'timeout',
+        'invalid_response',
+    }
 )
 
 
@@ -94,11 +109,13 @@ async def modulate_batch_async(
     audio_bytes: bytes,
     *,
     language: Optional[str] = None,
+    language_hint: Optional[str] = None,
     diarize: bool = True,
     client: Any = None,
     mark_fallback: bool = False,
     filename: str = 'audio.wav',
     content_type: str = 'audio/wav',
+    custom_terms: Optional[Sequence[str]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
     """One Velma batch POST awaited on the event loop: no executor thread held, no client retry.
 
@@ -120,16 +137,34 @@ async def modulate_batch_async(
     from utils.stt.allowance_watch import observe_async
     from utils.byok import get_byok_uid
 
+    from utils.batch_pipeline.vendor_admission import AdmissionRefused, before_post_async, AudioDispatch
+
+    try:
+        await before_post_async('modulate', burn_seconds)
+    except AdmissionRefused:
+        raise ModulateBatchError('admission_refused') from None
     await observe_async(get_byok_uid(), 'prerecorded', 'modulate', burn_seconds)
+    data = {'speaker_diarization': str(diarize).lower()}
+    hint = modulate_language_hint(language_hint)
+    if hint:
+        data['language'] = hint
+    config = modulate_config(custom_terms)
+    if config:
+        data['config'] = config
+    guard = AudioDispatch()
     try:
         response = await client.post(
             MODULATE_BATCH_URL,
             headers={'X-API-Key': api_key},
             files={'upload_file': (filename, BytesIO(audio_bytes), content_type)},
-            data={'speaker_diarization': str(diarize).lower()},
+            data=data,
             timeout=MODULATE_TIMEOUT,
+            extensions={'trace': ConnectTimer('modulate').awaited},
+            **guard.options(),
         )
     except Exception as error:
+        if guard.refused(error):
+            raise ModulateBatchError('admission_refused') from None
         record_vendor_burn(ENDPOINT_STT, 'error', burn_seconds)
         if fail_fast:
             record_breaker_other_failure(ENDPOINT_STT)
@@ -168,12 +203,100 @@ async def modulate_batch_async(
     try:
         body = response.json()
         words, detected = cast(Tuple[List[Dict[str, Any]], str], modulate_batch_words(body, True, language))
-        if mark_fallback and any(
-            str(utt.get('text') or '').strip() and not (type(utt.get('speaker')) is int and utt['speaker'] >= 1)
-            for utt in body['utterances']
-        ):
-            # The shared parser defaults a missing speaker to SPEAKER_00; that is not diarization.
-            words = [{**word, 'speaker_fallback': True} for word in words]
+        if mark_fallback:
+            # The shared parser keeps exactly the utterances with text, in order.
+            spoken = [utt for utt in body['utterances'] if str(utt.get('text') or '').strip()]
+            # ``detected`` falls back to the requested language; only this says what Velma reported.
+            words = [{**word, 'language': utt.get('language')} for word, utt in zip(words, spoken, strict=True)]
+            if any(not (type(utt.get('speaker')) is int and utt['speaker'] >= 1) for utt in spoken):
+                # The shared parser defaults a missing speaker to SPEAKER_00; that is not diarization.
+                words = [{**word, 'speaker_fallback': True} for word in words]
         return words, detected
     except Exception:
         raise ModulateBatchError('invalid_response', posted=True) from None
+
+
+SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS = 0.75
+
+
+def single_language_hint_for_user(
+    uid: str | None,
+    language: str | None,
+    *,
+    component: str,
+    timeout: float | None = SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS,
+) -> str | None:
+    """Gate a Modulate batch language hint on the owner's cached single_language_mode preference.
+
+    Velma-2 treats ``language`` as a hard instruction (dropping other languages in mixed audio), so
+    hints require both a non-Parakeet hintable code and explicit ``single_language_mode=True``.
+    Reads the existing 120s-TTL preference cache with a bounded timeout and fails open to auto-detect.
+    """
+    hint = modulate_language_hint(language)
+    if not uid or hint is None:
+        return None
+    try:
+        from database.users import get_user_transcription_preferences
+        from utils.executors import db_executor
+
+        if timeout is not None and timeout <= 0:
+            raise TimeoutError()
+        future = db_executor.submit(get_user_transcription_preferences, uid)
+        try:
+            prefs = future.result(timeout=timeout)
+        except TimeoutError:
+            future.cancel()
+            raise
+        return hint if prefs.get('single_language_mode') is True else None
+    except TimeoutError:
+        record_fallback(
+            component=component,
+            from_mode='language_hint',
+            to_mode='auto_detect',
+            reason=FallbackReason.TIMEOUT.value,
+            outcome='degraded',
+        )
+        return None
+    except Exception:
+        record_fallback(
+            component=component,
+            from_mode='language_hint',
+            to_mode='auto_detect',
+            reason=FallbackReason.UNAVAILABLE.value,
+            outcome='degraded',
+        )
+        return None
+
+
+async def single_language_hint_for_user_async(uid: str | None, language: str | None, *, component: str) -> str | None:
+    """Async variant of ``single_language_hint_for_user`` off the event loop with a bounded timeout."""
+    hint = modulate_language_hint(language)
+    if not uid or hint is None:
+        return None
+    try:
+        from database.users import get_user_transcription_preferences
+        from utils.executors import db_executor, run_blocking
+
+        prefs = await asyncio.wait_for(
+            run_blocking(db_executor, get_user_transcription_preferences, uid),
+            timeout=SINGLE_LANGUAGE_PREFS_TIMEOUT_SECONDS,
+        )
+        return hint if prefs.get('single_language_mode') is True else None
+    except asyncio.TimeoutError:
+        record_fallback(
+            component=component,
+            from_mode='language_hint',
+            to_mode='auto_detect',
+            reason=FallbackReason.TIMEOUT.value,
+            outcome='degraded',
+        )
+        return None
+    except Exception:
+        record_fallback(
+            component=component,
+            from_mode='language_hint',
+            to_mode='auto_detect',
+            reason=FallbackReason.UNAVAILABLE.value,
+            outcome='degraded',
+        )
+        return None

@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,7 +37,65 @@ func linked(tx *docstore.Tx, parent docstore.Ref, id string) (bool, error) {
 	}
 }
 
-// Presence checks parent visibility and linked action items in one snapshot.
+// linkedBatch marks each id in batch (at most 30) that has a live action item, paging the
+// `in` query by document name until every id is found, as linked_task_presence does in
+// backend/database/conversation_task_links.py. Firestore bills one read per page at least.
+func linkedBatch(tx *docstore.Tx, parent docstore.Ref, batch []string, out map[string]bool) error {
+	scan := docstore.GroupScan{Collection: "action_items", Fields: []string{"conversation_id", "deleted"}, Filters: []docstore.Filter{{Field: "conversation_id", Operator: "in", Value: batch}}, Limit: 100}
+	for slices.ContainsFunc(batch, func(id string) bool { return !out[id] }) {
+		docs, err := tx.ScanChildren(parent, scan)
+		if err != nil {
+			return err
+		}
+		for _, doc := range docs {
+			if id := text(doc.Fields["conversation_id"]); slices.Contains(batch, id) && doc.Fields["deleted"] != true {
+				out[id] = true
+			}
+		}
+		if len(docs) < scan.Limit {
+			return nil
+		}
+		scan.AfterPath = docs[len(docs)-1].Path
+	}
+	return nil
+}
+
+// visibleParents marks every id absent and returns, sorted, the ids whose conversation
+// exists and is neither deleted nor locked.
+func visibleParents(tx *docstore.Tx, uid string, ids []string, out map[string]bool) ([]string, error) {
+	var visible []string
+	for _, id := range ids {
+		out[id] = false
+		ref, err := docstore.Doc("users", uid, "conversations", id)
+		if err != nil {
+			return nil, err
+		}
+		var data row
+		ok, err := tx.Get(ref, &data)
+		if err != nil {
+			return nil, err
+		}
+		if ok && data["deleted"] != true && data["is_locked"] != true {
+			visible = append(visible, id)
+		}
+	}
+	slices.Sort(visible)
+	return visible, nil
+}
+
+// presenceCall is one Presence request's cache state: the entry it pinned, and whether
+// the answer came from it.
+type presenceCall struct {
+	visible   []string
+	key       string
+	version   int64
+	versioned bool
+	cached    bool
+}
+
+// Presence reads parent visibility, then linked action items for the visible parents in
+// sorted batches of 30, in one snapshot. The linked answer comes from Python's 15-second
+// cache entry when one exists, and a computed answer is stored there (presence_cache.go).
 func (s Store) Presence(ctx context.Context, c apix.Call, ids []string) (map[string]bool, error) {
 	uid := c.Tenant()
 	root, err := docstore.Doc("users", uid)
@@ -43,29 +103,35 @@ func (s Store) Presence(ctx context.Context, c apix.Call, ids []string) (map[str
 		return nil, err
 	}
 	out := map[string]bool{}
+	var call presenceCall
 	err = s.DB.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		for _, id := range ids {
-			out[id] = false
-			ref, e := docstore.Doc("users", uid, "conversations", id)
-			if e != nil {
+		call = presenceCall{}
+		visible, e := visibleParents(tx, uid, ids, out)
+		if e != nil || len(visible) == 0 {
+			return e
+		}
+		call.visible = visible
+		if call.version, call.versioned = s.presenceVersion(ctx, uid); call.versioned {
+			call.key = presenceKey(uid, call.version, visible)
+			var hit map[string]bool
+			if hit, call.cached = s.cachedPresence(ctx, call.key, visible); call.cached {
+				maps.Copy(out, hit)
+				return nil
+			}
+		}
+		for batch := range slices.Chunk(visible, 30) {
+			if e := linkedBatch(tx, root, batch, out); e != nil {
 				return e
 			}
-			var data row
-			ok, e := tx.Get(ref, &data)
-			if e != nil {
-				return e
-			}
-			if !ok || data["deleted"] == true || data["is_locked"] == true {
-				continue
-			}
-			found, e := linked(tx, root, id)
-			if e != nil {
-				return e
-			}
-			out[id] = found
 		}
 		return nil
 	})
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		err = errors.Join(err, pipelinehttp.ErrDeleting)
+	}
+	if err == nil && call.versioned && !call.cached {
+		s.storePresence(ctx, uid, call.version, call.key, call.visible, out)
+	}
 	return out, err
 }
 

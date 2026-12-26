@@ -104,7 +104,6 @@ tests/unit/test_diarizer_embedding_decoder_bypass.py::test_embedding_endpoint_pa
 tests/unit/test_experience_summary_date_grounding.py::test_summarize_experience_falls_back_to_utc_on_invalid_timezone
 tests/unit/test_fair_use_classifier.py::TestPrepareConversationSummaries::test_extracts_metadata_correctly
 tests/unit/test_google_calendar_auth_recovery.py::test_refresh_google_token_marks_missing_refresh_token_reauth_required
-tests/unit/test_high_priority_usage_tracking.py::TestExternalIntegrationsTracking::test_get_conversation_summary_sets_context
 tests/unit/test_high_priority_usage_tracking.py::TestKnowledgeGraphTracking::test_extract_knowledge_sets_context
 tests/unit/test_llm_gateway_client_config.py::test_gateway_langchain_client_uses_internal_gateway_base_url_and_auth
 tests/unit/test_llm_gateway_dependencies.py::test_provider_registry_is_cached_and_closed
@@ -460,3 +459,8 @@ tests/unit/test_conversations_v3_end_requests.py::test_the_stamps_are_written_on
 tests/unit/test_batch_go_engine.py::test_two_hour_capture_uses_bounded_posts_with_one_upload_handle
 # Scans every backend source file for producer-proof call sites and pods readers (~0.7s CPU), as the image probe does.
 tests/unit/test_producer_proof_contract_probe.py::test_probe_static_scan_passes_on_current_tree
+# Parses every backend source file to prove each subcollection is declared for the data export (~20s CPU).
+tests/unit/test_data_export_registry.py::test_every_subcollection_in_the_backend_is_declared
+# Each case writes both storage paths for two 16 kHz hours and verifies the full merge (~2.9 s CPU).
+tests/unit/test_merge_keeps_skipped_audio.py::test_two_hour_long_phone_recordings_merge_only_with_exact_copies[False]
+tests/unit/test_merge_keeps_skipped_audio.py::test_two_hour_long_phone_recordings_merge_only_with_exact_copies[True]

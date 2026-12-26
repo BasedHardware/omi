@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Start one Codemagic `mobile-rollout-advance` run on main.
 
-Dispatched every ~4 hours by `.github/workflows/mobile_rollout_watch.yml`.
+Dispatched every ~2 hours by `.github/workflows/mobile_rollout_watch.yml`.
 The advance mode of `app/scripts/mobile_daily_train.py` (`TRAIN_ADVANCE_ROLLOUTS=true`)
 never submits or stages a new candidate: on every tick it evaluates the unified
 health gate (Play Vitals crash/ANR + Crashlytics BQ + reweighted capture health)
@@ -11,9 +11,8 @@ for any live rollout on iOS and Android independently:
 - Healthy & observation window elapsed -> advance one ladder hop (Android 10%->50%->100%
   every 4h; iOS phased -> 100% after 6h).
 
-Because the production train runs 2x/week (Tue/Thu) and each advance tick runs
-the deterministic health gate directly, there is no global 26-hour cross-platform
-ladder freeze.
+Each advance tick runs the health gate independently of the regular
+production train. There is no global 26-hour cross-platform ladder freeze.
 """
 
 from __future__ import annotations

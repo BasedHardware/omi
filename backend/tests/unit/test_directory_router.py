@@ -238,7 +238,7 @@ def test_config_validates_and_clamps(monkeypatch):
 @pytest.mark.parametrize('name', ['get_current_user_uid', 'get_current_user_uid_no_byok_validation'])
 def test_http_enrollment_precedes_platform_record(monkeypatch, name):
     calls = []
-    monkeypatch.setattr(endpoints, 'verify_token', lambda token: 'owner')
+    monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'owner')
     monkeypatch.setattr(endpoints, 'enforce_account_deletion_http_access', lambda uid: None)
     monkeypatch.setattr(endpoints, '_enforce_cutover_http_if_request', lambda *args: None)
     monkeypatch.setattr(endpoints, '_resolve_request_plane_or_503', lambda *args, **kwargs: calls.append('resolve'))
@@ -489,7 +489,7 @@ def test_partial_directory_binding_requires_erasure(monkeypatch, suffix):
     ],
 )
 def test_cutover_exempt_auth_does_not_resolve_product_plane(monkeypatch, name, path):
-    monkeypatch.setattr(endpoints, 'verify_token', lambda token: 'owner')
+    monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'owner')
     monkeypatch.setattr(endpoints, 'enforce_account_deletion_http_access', lambda uid: None)
     monkeypatch.setattr(endpoints, '_enforce_cutover_http_if_request', lambda *args: None)
     monkeypatch.setattr(endpoints, 'record_user_platform', lambda *args: None)

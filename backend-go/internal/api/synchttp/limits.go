@@ -13,7 +13,9 @@ type budget struct {
 	seconds            float64
 }
 
-func codec(name string) (rate, width, samples int) {
+// WALFormat is the filename contract shared by the budget probe and decoder.
+// A positive samples count denotes Opus, zero with a valid rate denotes PCM.
+func WALFormat(name string) (rate, width, samples int) {
 	if strings.Contains(name, "_pcm8_") || strings.Contains(name, "_pcm16_") {
 		rate, width = 16000, 2
 		if strings.Contains(name, "_pcm8_") {
@@ -37,7 +39,7 @@ func codec(name string) (rate, width, samples int) {
 // Count a complete length prefix even when its body is torn. The decoder
 // retains the usable prefix and stops at the first malformed frame.
 func (b *budget) add(f clip) bool {
-	rate, width, opus := codec(f.Name)
+	rate, width, opus := WALFormat(f.Name)
 	b.raw += len(f.data)
 	if rate < 8000 || rate > 48000 || b.raw > 64<<20 {
 		return false

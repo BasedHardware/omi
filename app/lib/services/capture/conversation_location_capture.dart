@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:geolocator/geolocator.dart';
 
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -36,6 +37,7 @@ class ConversationLocationCapture {
     this.currentPositionTimeout = const Duration(seconds: 2),
     this.totalTimeout = const Duration(seconds: 3),
     this.lastKnownMaxAge = const Duration(minutes: 5),
+    this.permissionRequestTimeout = const Duration(minutes: 2),
   })  : _isLocationServiceEnabled = isLocationServiceEnabled ?? Geolocator.isLocationServiceEnabled,
         _checkPermission = checkPermission ?? Geolocator.checkPermission,
         _requestPermission = requestPermission ?? Geolocator.requestPermission,
@@ -58,6 +60,7 @@ class ConversationLocationCapture {
   final Duration currentPositionTimeout;
   final Duration totalTimeout;
   final Duration lastKnownMaxAge;
+  final Duration permissionRequestTimeout;
 
   // Future.timeout does not cancel the underlying HTTP request. Keep
   // compatibility writes ordered so an older timed-out request cannot finish
@@ -80,6 +83,28 @@ class ConversationLocationCapture {
     return !age.isNegative && age <= lastKnownMaxAge;
   }
 
+  // Android reports even permanent refusals as denied on later checks.
+  // The OS grant belongs to this app installation, across accounts and sessions.
+  static const _refusalKey = 'conversationLocationPermissionRefused';
+  static Future<bool>? _pendingRequest;
+
+  static bool _granted(LocationPermission permission) =>
+      permission == LocationPermission.whileInUse || permission == LocationPermission.always;
+
+  Future<bool> _requestOnce() async {
+    final permission = await _requestPermission().timeout(permissionRequestTimeout);
+    if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+      await SharedPreferencesUtil().saveBool(_refusalKey, true);
+    }
+    if (!_granted(permission)) return false;
+    try {
+      await _onNewlyGranted?.call();
+    } catch (e) {
+      Logger.log('Post-grant location hook failed: $e');
+    }
+    return true;
+  }
+
   /// Returns the recording-owned snapshot without writing the compatibility
   /// user cache. Permission prompting is outside the capture deadline so a
   /// human response cannot consume the location-fix budget.
@@ -90,26 +115,21 @@ class ConversationLocationCapture {
         return null;
       }
 
-      var permission = await _checkPermission();
-      var newlyGranted = false;
-      if (permission == LocationPermission.denied) {
-        if (!promptIfDenied) {
-          Logger.log('Location permission not granted, skipping conversation location');
-          return null;
+      final permission = await _checkPermission();
+      final refused = SharedPreferencesUtil().getBool(_refusalKey);
+      if (_granted(permission)) {
+        if (refused) await SharedPreferencesUtil().saveBool(_refusalKey, false);
+      } else {
+        if (permission != LocationPermission.denied || !promptIfDenied || refused) return null;
+        var request = _pendingRequest;
+        if (request == null) {
+          late final Future<bool> created;
+          created = _requestOnce().whenComplete(() {
+            if (identical(_pendingRequest, created)) _pendingRequest = null;
+          });
+          _pendingRequest = request = created;
         }
-        permission = await _requestPermission();
-        newlyGranted = permission == LocationPermission.whileInUse || permission == LocationPermission.always;
-      }
-      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
-        Logger.log('Location permission not granted, skipping conversation location');
-        return null;
-      }
-      if (newlyGranted) {
-        try {
-          await _onNewlyGranted?.call();
-        } catch (e) {
-          Logger.log('Post-grant location hook failed: $e');
-        }
+        if (!await request) return null;
       }
 
       return await _capturePosition();

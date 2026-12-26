@@ -13,6 +13,7 @@ once a time_zone or preference write has run (and after the one-time backfill).
 Those two fields are the write-time form of the Python defaults True / 22.
 """
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.time_zone_admission import is_schedulable_time_zone
 
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -22,16 +23,24 @@ from config.daily_summary_depth import VALID_DAILY_SUMMARY_DEPTHS, normalize_dai
 from config.plan_catalog import PAID_PLAN_IDS
 from ._client import db, get_firestore_client
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.conversation_effect_fence import require_active_account
+from database.live_account_writes import merge_user_row, set_for_account
 from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
 logger = logging.getLogger(__name__)
+
+# FCM can answer "not registered" for a valid token during its first seconds.
+# The Admin SDK reports that answer as NOT_FOUND.
+_NOT_REGISTERED_CODES = frozenset({'UNREGISTERED', 'NOT_FOUND'})
+FRESH_TOKEN_GRACE = timedelta(minutes=10)
+_PLATFORMS = frozenset({'ios', 'android', 'web', 'macos', 'windows'})
 
 
 def _typed_doc(doc: Any) -> Dict[str, Any]:
@@ -61,6 +70,7 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
 
         @firestore.transactional
         def save_ordered(transaction):
+            require_active_account(transaction, client, uid)
             token_snapshot = token_ref.get(transaction=transaction)
             current = _typed_doc(token_snapshot) if token_snapshot.exists else {}
             previous = current.get('registration_order')
@@ -98,12 +108,15 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
 
             if legacy_token not in existing_tokens and (registration_order is None or device_key != 'unknown_default'):
                 # Migrate to unknown_default
-                user_ref.collection('fcm_tokens').document('unknown_default').set(
+                set_for_account(
+                    uid,
+                    user_ref.collection('fcm_tokens').document('unknown_default'),
                     {
                         'token': legacy_token,
                         'time_zone': user_data.get('time_zone'),
                         'created_at': firestore.SERVER_TIMESTAMP,
                     },
+                    client=client,
                     merge=True,
                 )
 
@@ -123,7 +136,7 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
     if registration_order is None:
         # Released clients still use the unversioned request. Read schedule
         # defaults transactionally so migration cannot undo a concurrent opt-out.
-        token_ref.set(token_patch, merge=True)
+        set_for_account(uid, token_ref, token_patch, client=client, merge=True)
         _update_summary_schedule(uid, schedule_patch, firestore_client=client)
     return True
 
@@ -276,6 +289,7 @@ def _update_summary_schedule(
 
     @firestore.transactional
     def update(transaction):
+        require_active_account(transaction, client, uid)
         snapshot = user_ref.get(transaction=transaction)
         current = _typed_doc(snapshot) if snapshot.exists else {}
         if only_if_timezone_missing and current.get('time_zone'):
@@ -386,8 +400,7 @@ def set_mentor_notification_frequency(uid: str, frequency: int) -> bool:
     if not (0 <= frequency <= 5):
         raise ValueError(f"Invalid frequency: {frequency}. Must be 0-5.")
 
-    user_ref = db.collection('users').document(uid)
-    user_ref.set({'mentor_notification_frequency': frequency}, merge=True)
+    merge_user_row(uid, {'mentor_notification_frequency': frequency}, client=db)
     # Invalidate local cache so this instance sees the update immediately
     get_memory_cache().delete(f"mentor_frequency:{uid}")
     return True
@@ -432,10 +445,18 @@ def remove_invalid_token(token: str) -> None:
         return
 
 
-def remove_bulk_tokens(tokens: list[str]) -> None:
-    """Remove multiple invalid tokens efficiently using IN queries and batch deletes"""
-    if not tokens:
-        return
+def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
+    """Remove tokens FCM refused, given with its error code. Returns how many were removed.
+
+    A token its account registered within FRESH_TOKEN_GRACE survives "not registered":
+    FCM may not know it yet, and a dead one is removed by a later send.
+    """
+    if not refused:
+        return 0
+
+    tokens = list(refused)
+    removed = 0
+    fresh_since = datetime.now(timezone.utc) - FRESH_TOKEN_GRACE
 
     # Firestore IN queries support up to 30 items
     chunk_size = 30
@@ -450,8 +471,15 @@ def remove_bulk_tokens(tokens: list[str]) -> None:
         count = 0
 
         for doc in query.stream():
+            data = _typed_doc(doc)
+            created_at = data.get('created_at')
+            if refused[data['token']] in _NOT_REGISTERED_CODES and created_at and created_at > fresh_since:
+                platform = doc.id.split('_', 1)[0]
+                logger.warning('fresh push token kept platform=%s', platform if platform in _PLATFORMS else 'other')
+                continue
             batch.delete(doc.reference)
             count += 1
+            removed += 1
 
             # Firestore batch limit is 500 operations
             if count >= 500:
@@ -462,6 +490,8 @@ def remove_bulk_tokens(tokens: list[str]) -> None:
         # Commit remaining deletes
         if count > 0:
             batch.commit()
+
+    return removed
 
 
 def get_users_token_in_timezones(timezones: list[str]) -> List[str]:
@@ -524,9 +554,66 @@ def get_users_for_daily_summary_indexed(
         )
 
 
+def _daily_summary_recipient(user_doc: Any) -> Optional[Tuple[str, DeferredTokens, Any]]:
+    uid = str(user_doc.id)
+    if account_deletion_blocks_user_work(uid):
+        return None
+    user_data = _typed_doc(user_doc)
+    legacy_value = user_data.get('fcm_token')
+    return uid, DeferredTokens(str(legacy_value) if legacy_value else None), user_data.get('time_zone')
+
+
+def get_daily_summary_recipients_page(
+    timezones: list[str], target_local_hour: int, start_uid: Optional[str], limit: int, *, firestore_client: Any = None
+) -> Tuple[List[Tuple[str, DeferredTokens, Any]], Optional[str]]:
+    """One uid-ordered page of a partition (at most 30 zones), from ``start_uid`` inclusive.
+
+    Returns ``(rows, next_uid)``: ``next_uid`` is the first uid of the next page, read as one
+    extra document, or None once the partition is walked. Same index as the full read.
+    """
+    if not timezones or len(timezones) > 30:
+        raise ValueError('daily summary page needs 1-30 time zones')
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = DAILY_SUMMARY_RECIPIENTS_QUERY.build(
+        client.collection('users'),
+        {'enabled': True, 'hour_local': target_local_hour, 'time_zones': timezones},
+        field_filter_factory=FieldFilter,
+    ).order_by('__name__')
+    if start_uid:
+        query = query.start_at({'__name__': start_uid})
+    docs = list(query.limit(limit + 1).stream())
+    next_uid = str(docs[limit].id) if len(docs) > limit else None
+    rows = [row for row in map(_daily_summary_recipient, docs[:limit]) if row is not None]
+    logger.info('daily_summary_recipient_reads user_docs_read=%d token_docs_read=0 queries=1 paged=true', len(docs))
+    return rows, next_uid
+
+
+def get_daily_summary_recipients_by_uid(
+    uids: list[str], timezones: list[str], target_local_hour: int, *, firestore_client: Any = None
+) -> List[Tuple[str, DeferredTokens, Any]]:
+    """Owed retries by id; a recipient who opted out or left the partition is no longer due."""
+    if not uids:
+        return []
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    users = client.collection('users')
+    rows = []
+    for doc in client.get_all([users.document(uid) for uid in uids]):
+        data = _typed_doc(doc) if doc.exists else {}
+        if (
+            data.get('daily_summary_enabled') is True
+            and data.get('daily_summary_hour_local') == target_local_hour
+            and data.get('time_zone') in timezones
+        ):
+            row = _daily_summary_recipient(doc)
+            if row is not None:
+                rows.append(row)
+    return sorted(rows, key=lambda row: row[0])
+
+
 # The silent-device push (utils/other/silent_device_push.py). Its reads are served by automatic
 # single-field indexes, and none of them writes.
-_SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enabled', 'fcm_token']
+# ``language``: the account's language, for a push whose rule carries text in it.
+_SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enabled', 'fcm_token', 'language']
 
 # Conversation sources an Omi pendant writes ('friend' is its earlier name).
 OMI_DEVICE_SOURCES = ('omi', 'friend')
@@ -587,11 +674,15 @@ _CONVERSATION_MARK_FIELDS = [
     'client_platform',
     'recording_pieces',
     'v3_recording_ids',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
 ]
 
 
 def _newest_conversation(fields: Dict[str, Any]) -> Optional[NewestConversation]:
     """One conversation row as the silence pushes read it; None when it has no creation time."""
+    if is_pre_pairing_quarantined(fields):
+        return None
     created_at = fields.get('created_at')
     if not isinstance(created_at, datetime):
         return None

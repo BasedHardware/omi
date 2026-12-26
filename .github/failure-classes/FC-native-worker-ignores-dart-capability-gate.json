@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-native-worker-ignores-dart-capability-gate",
+  "family": "duplicated-implementation",
+  "violated_contract": "A native component that starts Dart work on its own (a WorkManager or BGTask worker, a service that boots a headless FlutterEngine) must refuse the devices the Dart capability gate refuses. When Dart learns a platform exclusion and the native scheduler does not, the native side keeps paying the full cost of starting an engine for work Dart will never do. #28872 made Dart's AsrDevice.supportsSherpa refuse Android 17, but OnDeviceBackgroundWorker kept scheduling and starting a headless engine there every charging period, in the main process that also hosts BLE and mic capture; 1.0.614 aborted at that engine's isolate start with Dart heap exhaustion (Crashlytics 85c581ed).",
+  "canonical_prevention": "Keep the exclusion in one named native predicate that both scheduling and the worker body consult before any engine or loader starts, and have a native unit test read the Dart gate's source and compare the exclusion sets, so changing either side without the other fails a test. Prove the worker body with a real WorkManager run: on an excluded device an already-queued job is cancelled by one run and the Flutter loader is never initialised.",
+  "canonical_prevention_artifact": [
+    "app/android/app/src/test/kotlin/com/friend/ios/ondevice/OnDeviceBackgroundWorkerTest.kt"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/android/app/src/main/kotlin/com/friend/ios/ondevice/",
+    "app/lib/services/on_device/"
+  ],
+  "status": "open"
+}

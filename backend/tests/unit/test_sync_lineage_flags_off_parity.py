@@ -302,6 +302,14 @@ def test_resolver_read_calls_results_and_logs_match_main(frozen, monkeypatch, ca
     assert result[0] == result[1]
 
 
+def _serving_message(record):
+    message = record.getMessage()
+    if record.name == 'utils.memory.read_resilience' and getattr(record, 'event', None) == 'memory_store_read':
+        # Independent reads take different wall times. Preserve every other byte of the serving event.
+        return message.replace(f'"elapsed_ms": {record.elapsed_ms}', '"elapsed_ms": 0', 1)
+    return message
+
+
 @pytest.mark.parametrize('capture_enabled', [True])
 @pytest.mark.parametrize('texts', [helpers.NEW, [helpers.reworded(text) for text in helpers.LIVE]])
 def test_process_segment_saved_rows_results_finish_and_log_bytes_match_main(
@@ -347,7 +355,7 @@ def test_process_segment_saved_rows_results_finish_and_log_bytes_match_main(
                         # read) is likewise new additive telemetry, not a sync
                         # serving change.
                         'logs': [
-                            record.getMessage()
+                            _serving_message(record)
                             for record in caplog.records
                             if not record.getMessage().startswith(
                                 (

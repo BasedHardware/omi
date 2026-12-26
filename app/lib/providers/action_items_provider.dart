@@ -67,7 +67,9 @@ class ActionItemsProvider extends ChangeNotifier {
     AutomaticAppleRemindersExport? automaticAppleRemindersExport,
     Future<ExportResult> Function(ActionItemWithMetadata, TaskIntegrationApp)? exportActionItem,
     void Function(ActionItemWithMetadata item)? deleteLinkedReminder,
+    TaskReminders? taskReminders,
   })  : _deleteLinkedReminder = deleteLinkedReminder,
+        _reminders = taskReminders ?? TaskReminders(),
         _getActionItems = getActionItems ?? api.tryGetActionItems,
         _deleteActionItemRequest = deleteActionItemRequest ?? api.deleteActionItem,
         _updateActionItemRequest = updateActionItemRequest ?? api.updateActionItem,
@@ -90,6 +92,7 @@ class ActionItemsProvider extends ChangeNotifier {
   /// Tests observe the linked Apple Reminder delete; production deletes it on Apple platforms.
   final void Function(ActionItemWithMetadata item)? _deleteLinkedReminder;
 
+  final TaskReminders _reminders;
   final ActionItemsFetcher _getActionItems;
   final DeleteActionItemRequest _deleteActionItemRequest;
   final UpdateActionItemRequest _updateActionItemRequest;
@@ -143,6 +146,7 @@ class ActionItemsProvider extends ChangeNotifier {
   // Multi-selection state
   bool _isSelectionMode = false;
   Set<String> _selectedItems = {};
+  int? _exportingGeneration;
 
   // IDs of action items that have been optimistically deleted but whose server
   // delete may still be in flight. Guarded against re-insertion by fetch/load.
@@ -215,6 +219,13 @@ class ActionItemsProvider extends ChangeNotifier {
   Set<String> get selectedItems => _selectedItems;
   int get selectedCount => _selectedItems.length;
   bool get hasSelection => _selectedItems.isNotEmpty;
+
+  /// Whether [bulkExportSelected] has something to write: every selected task is loaded and at least
+  /// one is not exported yet.
+  bool get canExportSelection {
+    final selected = _actionItems.where((item) => _selectedItems.contains(item.id));
+    return selected.length == _selectedItems.length && selected.any((item) => !item.exported);
+  }
 
   // Search getters
   String get searchQuery => _searchQuery;
@@ -551,6 +562,7 @@ class ActionItemsProvider extends ChangeNotifier {
       SiriIntegration.current.queueUpsertTasks(_actionItems);
     }
 
+    _reminders.sync(_actionItems);
     _revealNewIncompleteTasks();
     if (!_showCompletedView && shouldAutoRevealCompleted(_actionItems)) {
       _showCompletedView = true;
@@ -613,6 +625,7 @@ class ActionItemsProvider extends ChangeNotifier {
             .where((item) => !_pendingDeletionIds.contains(item.id) && seenIds.add(item.id))
             .toList();
         _actionItems.addAll(filtered);
+        _reminders.sync(filtered);
         _revealNewIncompleteTasks();
         _hasMore = response.hasMore;
         if (!_hasMore &&
@@ -662,14 +675,7 @@ class ActionItemsProvider extends ChangeNotifier {
         return false;
       }
       SiriIntegration.current.queueUpsertTasks([success]);
-      // Cancel notification if the action item is marked as completed
-      if (newState == true) {
-        await ActionItemNotificationHandler.cancelNotification(item.id);
-      }
-      if (generation != _sessionGeneration) {
-        attempt.complete(ProductOutcome.cancelled);
-        return false;
-      }
+      _reminders.sync([success]);
       _pushUpdateToAppleReminder(item, completed: newState);
       attempt.complete(ProductOutcome.success);
       if (newState) {
@@ -746,6 +752,7 @@ class ActionItemsProvider extends ChangeNotifier {
         notifyListeners();
       }
       SiriIntegration.current.queueUpsertTasks([updatedItem]);
+      _reminders.sync([updatedItem]);
       _pushUpdateToAppleReminder(item, title: newDescription);
       return true;
     } catch (e) {
@@ -795,6 +802,7 @@ class ActionItemsProvider extends ChangeNotifier {
           notifyListeners();
         }
         SiriIntegration.current.queueUpsertTasks([updatedItem]);
+        _reminders.sync([updatedItem]);
         _pushUpdateToAppleReminder(item, dueDate: dueDate);
         return true;
       } else {
@@ -860,6 +868,7 @@ class ActionItemsProvider extends ChangeNotifier {
             _actionItems[index] = updatedItem;
           }
           SiriIntegration.current.queueUpsertTasks([updatedItem]);
+          _reminders.sync([updatedItem]);
           successCount++;
         } else if (index != -1) {
           final originalItem = originalItemsById[item.id];
@@ -909,6 +918,7 @@ class ActionItemsProvider extends ChangeNotifier {
         // The linked Apple Reminder goes only once the server confirmed (T4): a failed delete
         // brings the task back, and its Reminder must still be there.
         _deleteAppleReminderIfLinked(item);
+        _reminders.cancel(item.id);
         _deletionAcknowledgedAtRead[item.id] = _listReadOrdinal;
         SiriIntegration.current.queueDelete('task', item.id);
       }
@@ -982,11 +992,15 @@ class ActionItemsProvider extends ChangeNotifier {
       }
     } else {
       _deleteAppleReminderIfLinked(staged.item);
+      _reminders.cancel(id);
       _deletionAcknowledgedAtRead[id] = _listReadOrdinal;
       SiriIntegration.current.queueDelete('task', id);
     }
     return success;
   }
+
+  /// A deleted task can still be undone.
+  bool get hasStagedDeletes => _stagedDeletes.isNotEmpty;
 
   @visibleForTesting
   bool isDeleteStaged(String id) => _stagedDeletes.containsKey(id);
@@ -1041,14 +1055,24 @@ class ActionItemsProvider extends ChangeNotifier {
   Future<void> loadProjects() => _projectLoad ??= _loadProjects();
   Future<void> _loadProjects() async {
     final read = ++_projectRead;
-    final result = await review.getProjectEntities(send: projectsApi.send);
-    if (_disposed || read != _projectRead) return;
-    _projectLoad = null;
-    projectsFailed = result is! ApiSuccess<List<EntityRef>>;
-    if (result case ApiSuccess(:final data)) {
-      projects = {for (final project in data) project.entityId: project};
+    try {
+      final result = await review.getProjectEntities(send: projectsApi.send);
+      if (_disposed || read != _projectRead) return;
+      projectsFailed = result is! ApiSuccess<List<EntityRef>>;
+      if (result case ApiSuccess(:final data)) {
+        projects = {for (final project in data) project.entityId: project};
+      }
+      notifyListeners();
+    } catch (e) {
+      // An unclassified throw must surface as a retryable failure, never a forever spinner.
+      Logger.debug('Failed to load projects: $e');
+      if (_disposed || read != _projectRead) return;
+      projectsFailed = true;
+      notifyListeners();
+    } finally {
+      // Only the current read owns the single-flight slot; a failed one must release it.
+      if (read == _projectRead) _projectLoad = null;
     }
-    notifyListeners();
   }
 
   void recordProject(ProjectDetail detail) {
@@ -1185,6 +1209,7 @@ class ActionItemsProvider extends ChangeNotifier {
     if (filterTodayTasks([item], now: DateTime.now()).isNotEmpty) _homeDayItems.insert(0, item);
     _listViewState = ApiViewState(phase: ApiViewPhase.data, data: _actionItems);
     SiriIntegration.current.queueUpsertTasks([item]);
+    _reminders.sync([item]);
     notifyListeners();
   }
 
@@ -1350,7 +1375,7 @@ class ActionItemsProvider extends ChangeNotifier {
   // Selection methods
   void startSelection() {
     _isSelectionMode = true;
-    _selectedItems.clear();
+    _selectedItems = {};
     notifyListeners();
   }
 
@@ -1424,6 +1449,7 @@ class ActionItemsProvider extends ChangeNotifier {
   void clearUserData() {
     _taskWriteRevision++;
     _sessionGeneration++;
+    _reminders.cancelAll(); // the next account must not get this account's reminders
     projects = const {};
     archivedProjects.clear();
     _projectRead++;
@@ -1517,7 +1543,9 @@ class ActionItemsProvider extends ChangeNotifier {
     // that come back.
     final confirmedSet = confirmed.toSet();
     for (final item in itemsToDelete) {
-      if (confirmedSet.contains(item.id)) _deleteAppleReminderIfLinked(item);
+      if (!confirmedSet.contains(item.id)) continue;
+      _deleteAppleReminderIfLinked(item);
+      _reminders.cancel(item.id);
     }
     if (generation != _sessionGeneration) return (deleted: null, stale: true);
     final List<String>? deleted = failed && confirmed.isEmpty ? null : confirmed;
@@ -1620,19 +1648,22 @@ class ActionItemsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Fan-out export of every currently selected item to [platform].
-  /// Snackbar feedback is posted via [context]; selection mode exits when done.
-  Future<void> bulkExportSelected(BuildContext context, TaskIntegrationApp platform) async {
-    if (_selectedItems.isEmpty) return;
+  /// Leave only unfinished cloud exports selected so the ordinary Export
+  /// action rechecks the saved destination before retrying.
+  Future<void> bulkExportSelected(BuildContext context, TaskIntegrationApp platform, {VoidCallback? onRetry}) async {
+    if (_selectedItems.isEmpty || _exportingGeneration == _sessionGeneration) return;
 
-    final ids = _selectedItems.toList(growable: false);
+    final generation = _sessionGeneration;
+    final selection = _selectedItems;
+    final ids = selection.toSet();
     final selected = _actionItems.where((i) => ids.contains(i.id)).toList(growable: false);
-    // Exported items can now be selected (Delete shares the bar), but Export
-    // itself silently no-ops on them so the user doesn't double-create on the
-    // integration side.
     final items = selected.where((i) => !i.exported).toList(growable: false);
     final total = items.length;
 
+    if (selected.length != ids.length) {
+      OmiFeedback.error(context, context.l10n.exportFailedTryAgain);
+      return;
+    }
     if (total == 0) {
       OmiFeedback.info(context, context.l10n.bulkExportAlreadyExported);
       endSelection();
@@ -1640,22 +1671,74 @@ class ActionItemsProvider extends ChangeNotifier {
     }
 
     OmiFeedback.progress(context, context.l10n.bulkExportInProgress);
+    _exportingGeneration = generation;
+    final List<ExportResult> results;
+    try {
+      results = await Future.wait(items.map((i) => _exportActionItem(i, platform)));
+    } finally {
+      if (_exportingGeneration == generation) _exportingGeneration = null;
+    }
+    if (_disposed || generation != _sessionGeneration) return;
 
-    final results = await Future.wait(items.map((i) => _exportActionItem(i, platform)));
-    final successCount = results.where((r) => r == ExportResult.success).length;
+    final successful = <String>{
+      for (var i = 0; i < total; i++)
+        if (results[i] == ExportResult.success) items[i].id,
+    };
+    final pending = results.where((r) => r == ExportResult.createdPendingSync).length;
+    final apple = platform == TaskIntegrationApp.appleReminders;
+    if (apple) {
+      // Keep EventKit's linked-reminder refresh and selection behavior.
+      await fetchActionItems();
+      if (_disposed || generation != _sessionGeneration) return;
+    } else if (successful.isNotEmpty) {
+      // A first-page reload can drop selected rows from later pages. Apply
+      // just the acknowledged fields and invalidate older list reads.
+      _taskWriteRevision++;
+      for (var i = 0; i < _actionItems.length; i++) {
+        final row = _actionItems[i];
+        if (successful.contains(row.id)) {
+          _actionItems[i] = row.copyWith(exported: true, exportPlatform: platform.key);
+        }
+      }
+    }
 
-    // Refresh from server so newly-flipped `exported`/`exportPlatform` fields surface.
-    await fetchActionItems();
-    endSelection();
+    final unfinished = {
+      for (final item in items)
+        if (!apple && !successful.contains(item.id)) item.id
+    };
+    if (identical(selection, _selectedItems) && _isSelectionMode) {
+      _selectedItems.removeAll(ids.difference(unfinished));
+      if (_selectedItems.isEmpty) _isSelectionMode = false;
+    }
+    notifyListeners();
 
-    if (!context.mounted) {
+    if (!context.mounted) return;
+    final l10n = context.l10n;
+    if (successful.length == total) {
+      OmiFeedback.confirm(context, l10n.bulkExportSuccess(total, platform.displayName));
       return;
     }
-    if (successCount == total) {
-      OmiFeedback.confirm(context, context.l10n.bulkExportSuccess(successCount, platform.displayName));
-    } else {
-      OmiFeedback.error(context, context.l10n.bulkExportPartial(successCount, total, platform.displayName));
-    }
+
+    // The remote count includes confirmed creations, even when their Omi
+    // status is pending. Never turn that count into a success confirmation.
+    final created = l10n.bulkExportPartial(successful.length + pending, total, platform.displayName);
+    bool canRetry() =>
+        !_disposed &&
+        generation == _sessionGeneration &&
+        _isSelectionMode &&
+        identical(selection, _selectedItems) &&
+        _selectedItems.length == unfinished.length &&
+        _selectedItems.containsAll(unfinished);
+    OmiFeedback.error(
+      context,
+      pending == 0 ? created : '$created\nOmi · ${l10n.syncFailed}',
+      actionLabel: l10n.tryAgain,
+      onAction: apple || onRetry == null || !canRetry()
+          ? null
+          : () {
+              if (context.mounted && canRetry()) onRetry();
+            },
+    );
   }
 
   @override

@@ -24,6 +24,7 @@ class PullRequestMetadata:
     updated_at: str
     labels: tuple[str, ...]
     source: str
+    title: str = ""
 
 
 class TransientPRMetadataError(RuntimeError):
@@ -48,6 +49,7 @@ def _parse_metadata(data: dict, source: str) -> PullRequestMetadata:
         updated_at=str(data.get("updated_at") or data.get("updatedAt") or "unknown"),
         labels=label_names,
         source=source,
+        title=str(data.get("title") or ""),
     )
 
 
@@ -121,7 +123,7 @@ def load_from_api(
 def load_from_gh(root: Path) -> PullRequestMetadata:
     try:
         result = subprocess.run(
-            ["gh", "pr", "view", "--json", "number,body,updatedAt,labels"],
+            ["gh", "pr", "view", "--json", "number,title,body,updatedAt,labels"],
             cwd=root,
             check=True,
             stdout=subprocess.PIPE,

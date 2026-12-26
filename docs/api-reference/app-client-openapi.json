@@ -4994,6 +4994,14 @@
               }
             ]
           },
+          "original_file_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Original File Ids",
+            "type": "array"
+          },
           "poll_after_ms": {
             "anyOf": [
               {
@@ -5454,6 +5462,17 @@
               }
             ],
             "title": "Language"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
           }
         },
         "required": [
@@ -7825,6 +7844,89 @@
         "title": "CaptureGroupMember",
         "type": "object"
       },
+      "CaptureInterval": {
+        "additionalProperties": false,
+        "properties": {
+          "ble_frames": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ble Frames"
+          },
+          "end_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "pending_ranges": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Ranges"
+          },
+          "pending_wals": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Wals"
+          },
+          "persisted_frames": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Persisted Frames",
+            "type": "integer"
+          },
+          "receipts": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Receipts",
+            "type": "integer"
+          },
+          "start_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "upload_attempts": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Upload Attempts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms",
+          "persisted_frames",
+          "upload_attempts",
+          "receipts"
+        ],
+        "title": "CaptureInterval",
+        "type": "object"
+      },
       "CaptureKey": {
         "description": "Identifies one capture stream; the same fields as S1 ``CaptureEvidenceMetadata``.",
         "properties": {
@@ -9156,6 +9258,21 @@
               }
             ],
             "title": "Build"
+          },
+          "capture_intervals": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CaptureInterval"
+                },
+                "maxItems": 192,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Intervals"
           },
           "chunks": {
             "items": {
@@ -12914,6 +13031,17 @@
             ],
             "title": "Promotion Code"
           },
+          "superwall_paywall": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superwall Paywall"
+          },
           "trial_days": {
             "anyOf": [
               {
@@ -16358,6 +16486,107 @@
         "title": "DeveloperTranscriptSegment",
         "type": "object"
       },
+      "DevicePairingStateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "device_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Device Key",
+            "type": "string"
+          },
+          "firmware_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firmware Version"
+          },
+          "mark_paired": {
+            "default": false,
+            "title": "Mark Paired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device_key"
+        ],
+        "title": "DevicePairingStateRequest",
+        "type": "object"
+      },
+      "DevicePairingStateResponse": {
+        "properties": {
+          "account_created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Created At"
+          },
+          "first_device_paired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Device Paired At"
+          },
+          "first_paired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Paired At"
+          },
+          "first_pairing_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Pairing Seen At"
+          },
+          "is_first_time_buyer": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is First Time Buyer"
+          },
+          "previously_paired": {
+            "title": "Previously Paired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "previously_paired"
+        ],
+        "title": "DevicePairingStateResponse",
+        "type": "object"
+      },
       "DeviceToolResultRequest": {
         "description": "A client's result for one in-flight device tool call.",
         "properties": {
@@ -18096,6 +18325,71 @@
           }
         },
         "title": "ExecuteToolResponse",
+        "type": "object"
+      },
+      "ExperimentAssignment": {
+        "properties": {
+          "arm": {
+            "title": "Arm",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "payload_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "JSON-encoded payload of the arm, when it has one",
+            "title": "Payload Json"
+          }
+        },
+        "required": [
+          "key",
+          "arm"
+        ],
+        "title": "ExperimentAssignment",
+        "type": "object"
+      },
+      "ExperimentAssignmentsRequest": {
+        "properties": {
+          "keys": {
+            "description": "The experiment keys this build can show. Only these are assigned.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "ExperimentAssignmentsRequest",
+        "type": "object"
+      },
+      "ExperimentAssignmentsResponse": {
+        "properties": {
+          "assignments": {
+            "description": "Only experiments the caller is in. An absent key keeps the build's default.",
+            "items": {
+              "$ref": "#/components/schemas/ExperimentAssignment"
+            },
+            "title": "Assignments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "assignments"
+        ],
+        "title": "ExperimentAssignmentsResponse",
         "type": "object"
       },
       "ExternalIntegration": {
@@ -22036,6 +22330,12 @@
       },
       "ImportJobResponse": {
         "properties": {
+          "cancellation_pending": {
+            "default": false,
+            "description": "Cancellation accepted; worker has not yet acknowledged its final counters",
+            "title": "Cancellation Pending",
+            "type": "boolean"
+          },
           "conversations_created": {
             "anyOf": [
               {
@@ -22470,6 +22770,121 @@
           "edges"
         ],
         "title": "KnowledgeGraphResponse",
+        "type": "object"
+      },
+      "LeadAgentResponse": {
+        "properties": {
+          "lead_agent_key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Agent Key Id"
+          }
+        },
+        "title": "LeadAgentResponse",
+        "type": "object"
+      },
+      "LeadAgentTestResponse": {
+        "description": "``latency_ms`` and ``test_id`` are null when nothing was sent (``not_configured``).",
+        "properties": {
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "long_poll"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Id"
+          }
+        },
+        "required": [
+          "ok",
+          "agent_name"
+        ],
+        "title": "LeadAgentTestResponse",
+        "type": "object"
+      },
+      "LeadAgentUpdate": {
+        "properties": {
+          "key_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[^/]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          }
+        },
+        "title": "LeadAgentUpdate",
         "type": "object"
       },
       "LearnedMemoryRef": {
@@ -23432,6 +23847,16 @@
               }
             ],
             "title": "Scopes"
+          },
+          "voice_inbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceInboxStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -23532,6 +23957,16 @@
               }
             ],
             "title": "Scopes"
+          },
+          "voice_inbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceInboxStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -25554,6 +25989,29 @@
             ],
             "title": "Data Protection Level"
           },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "delivery_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Status"
+          },
           "evidence": {
             "anyOf": [
               {
@@ -25708,6 +26166,28 @@
             "default": false,
             "title": "Reported",
             "type": "boolean"
+          },
+          "routed_to_agent_key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routed To Agent Key Id"
+          },
+          "routed_to_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routed To Agent Name"
           },
           "sender": {
             "$ref": "#/components/schemas/MessageSender"
@@ -26516,6 +26996,39 @@
       "OnboardingPaywallTestsResponse": {
         "description": "Each test's arm; an absent arm means the reader is not in that test (the shipped paywall, no exposure).",
         "properties": {
+          "hard_position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hard Position"
+          },
+          "paywall_dismissible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paywall Dismissible"
+          },
+          "paywall_position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paywall Position"
+          },
           "placement": {
             "anyOf": [
               {
@@ -28145,6 +28658,81 @@
           "name"
         ],
         "title": "PersonRef",
+        "type": "object"
+      },
+      "PersonaSources": {
+        "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "private": {
+            "title": "Private",
+            "type": "boolean"
+          },
+          "private_sources": {
+            "anyOf": [
+              {
+                "enum": [
+                  "allowed",
+                  "public_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Private Sources"
+          },
+          "prompt_locked": {
+            "default": false,
+            "title": "Prompt Locked",
+            "type": "boolean"
+          },
+          "prompt_locked_if_public": {
+            "default": false,
+            "title": "Prompt Locked If Public",
+            "type": "boolean"
+          },
+          "rebuilding": {
+            "title": "Rebuilding",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "private",
+          "answered",
+          "rebuilding"
+        ],
+        "title": "PersonaSources",
+        "type": "object"
+      },
+      "PersonaSourcesUpdate": {
+        "properties": {
+          "private_sources": {
+            "enum": [
+              "allowed",
+              "public_only"
+            ],
+            "title": "Private Sources",
+            "type": "string"
+          }
+        },
+        "required": [
+          "private_sources"
+        ],
+        "title": "PersonaSourcesUpdate",
         "type": "object"
       },
       "PhoneCallQuota": {
@@ -31056,6 +31644,16 @@
             "title": "Selections",
             "type": "array"
           },
+          "tapped_line": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordingTappedLine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "use_for_speech_training": {
             "default": true,
             "title": "Use For Speech Training",
@@ -31138,6 +31736,29 @@
           "message"
         ],
         "title": "RecordingStaleDetail",
+        "type": "object"
+      },
+      "RecordingTappedLine": {
+        "description": "The line the user opened the naming sheet on; one of the selected lines.",
+        "properties": {
+          "conversation_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "segment_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Segment Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "segment_id"
+        ],
+        "title": "RecordingTappedLine",
         "type": "object"
       },
       "RecordingTranscriptMember": {
@@ -31768,6 +32389,29 @@
             ],
             "title": "Data Protection Level"
           },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "delivery_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Status"
+          },
           "evidence": {
             "anyOf": [
               {
@@ -31923,6 +32567,28 @@
             "title": "Reported",
             "type": "boolean"
           },
+          "routed_to_agent_key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routed To Agent Key Id"
+          },
+          "routed_to_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routed To Agent Name"
+          },
           "sender": {
             "$ref": "#/components/schemas/MessageSender"
           },
@@ -31996,6 +32662,30 @@
           }
         },
         "title": "RestoreLegacyConversationItemsResponse",
+        "type": "object"
+      },
+      "ResumeCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "no_stored_reason": {
+            "default": false,
+            "title": "No Stored Reason",
+            "type": "boolean"
+          },
+          "recording_session_id": {
+            "title": "Recording Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "recording_session_id"
+        ],
+        "title": "ResumeCheck",
         "type": "object"
       },
       "RetentionOfferResponse": {
@@ -35170,6 +35860,49 @@
         "title": "SharedTranscriptSegment",
         "type": "object"
       },
+      "ShopifyGrantClaimRequest": {
+        "properties": {
+          "token": {
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "ShopifyGrantClaimRequest",
+        "type": "object"
+      },
+      "ShopifyGrantClaimResponse": {
+        "properties": {
+          "ends_at": {
+            "title": "Ends At",
+            "type": "integer"
+          },
+          "months": {
+            "title": "Months",
+            "type": "integer"
+          },
+          "plan": {
+            "title": "Plan",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "plan",
+          "ends_at",
+          "months"
+        ],
+        "title": "ShopifyGrantClaimResponse",
+        "type": "object"
+      },
       "ShortlistEligibility": {
         "additionalProperties": false,
         "properties": {
@@ -35276,6 +36009,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
           },
           "source": {
             "anyOf": [
@@ -37765,6 +38509,51 @@
           "expected_description"
         ],
         "title": "SummaryTaskReference",
+        "type": "object"
+      },
+      "SuperwallTransactionRequest": {
+        "properties": {
+          "custom_transaction_id": {
+            "title": "Custom Transaction Id",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          }
+        },
+        "required": [
+          "custom_transaction_id"
+        ],
+        "title": "SuperwallTransactionRequest",
+        "type": "object"
+      },
+      "SuperwallTransactionResponse": {
+        "properties": {
+          "status": {
+            "enum": [
+              "attached",
+              "already_attached",
+              "conflict",
+              "too_late",
+              "no_subscription",
+              "off"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SuperwallTransactionResponse",
         "type": "object"
       },
       "SurfaceStateRequest": {
@@ -40771,6 +41560,22 @@
             "title": "Mode",
             "type": "string"
           },
+          "monthly_cloud_minutes": {
+            "default": true,
+            "title": "Monthly Cloud Minutes",
+            "type": "boolean"
+          },
+          "pairing_cloud_window_ends_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairing Cloud Window Ends At"
+          },
           "reason": {
             "default": "",
             "title": "Reason",
@@ -40786,6 +41591,11 @@
               }
             ],
             "title": "Remaining Seconds"
+          },
+          "uploads_use_cloud_minutes": {
+            "default": true,
+            "title": "Uploads Use Cloud Minutes",
+            "type": "boolean"
           }
         },
         "required": [
@@ -42945,6 +43755,413 @@
           "message_ids"
         ],
         "title": "VoiceChatWake",
+        "type": "object"
+      },
+      "VoiceInboxAck": {
+        "properties": {
+          "delivery_status": {
+            "const": "delivered",
+            "default": "delivered",
+            "title": "Delivery Status",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "VoiceInboxAck",
+        "type": "object"
+      },
+      "VoiceInboxConfigResponse": {
+        "properties": {
+          "active_lead_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lead Agent Name"
+          },
+          "is_lead_agent": {
+            "title": "Is Lead Agent",
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "webhook",
+              "long_poll"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "webhook_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Secret"
+          },
+          "webhook_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Url"
+          }
+        },
+        "required": [
+          "mode",
+          "ready",
+          "is_lead_agent"
+        ],
+        "title": "VoiceInboxConfigResponse",
+        "type": "object"
+      },
+      "VoiceInboxConfigUpdate": {
+        "properties": {
+          "mode": {
+            "enum": [
+              "webhook",
+              "long_poll"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "webhook_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Url"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "VoiceInboxConfigUpdate",
+        "type": "object"
+      },
+      "VoiceInboxItem": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "delivery_status": {
+            "title": "Delivery Status",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "const": "pendant",
+            "default": "pendant",
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "created_at",
+          "delivery_status"
+        ],
+        "title": "VoiceInboxItem",
+        "type": "object"
+      },
+      "VoiceInboxResponse": {
+        "properties": {
+          "active_lead_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lead Agent Name"
+          },
+          "is_lead_agent": {
+            "title": "Is Lead Agent",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceInboxItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "is_lead_agent"
+        ],
+        "title": "VoiceInboxResponse",
+        "type": "object"
+      },
+      "VoiceInboxStatus": {
+        "description": "Whether this key's agent can receive pendant prompts. Never carries the webhook secret.",
+        "properties": {
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "listening": {
+            "default": false,
+            "title": "Listening",
+            "type": "boolean"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "long_poll"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "ready": {
+            "default": false,
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "title": "VoiceInboxStatus",
+        "type": "object"
+      },
+      "VoiceInboxStatusResponse": {
+        "description": "What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.",
+        "properties": {
+          "active_lead_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lead Agent Name"
+          },
+          "is_lead_agent": {
+            "title": "Is Lead Agent",
+            "type": "boolean"
+          },
+          "last_delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery Error"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "listening": {
+            "title": "Listening",
+            "type": "boolean"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "long_poll"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "webhook_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Url"
+          }
+        },
+        "required": [
+          "ready",
+          "listening",
+          "is_lead_agent",
+          "pending_count"
+        ],
+        "title": "VoiceInboxStatusResponse",
+        "type": "object"
+      },
+      "VoiceInboxTestResponse": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "mode": {
+            "enum": [
+              "webhook",
+              "long_poll"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Id"
+          }
+        },
+        "required": [
+          "ok",
+          "mode"
+        ],
+        "title": "VoiceInboxTestResponse",
+        "type": "object"
+      },
+      "VoiceInboxWake": {
+        "properties": {
+          "cursor": {
+            "title": "Cursor",
+            "type": "string"
+          },
+          "message_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Message Ids",
+            "type": "array"
+          },
+          "pending_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Count"
+          }
+        },
+        "required": [
+          "cursor",
+          "message_ids"
+        ],
+        "title": "VoiceInboxWake",
         "type": "object"
       },
       "VoiceMatch": {
@@ -45487,7 +46704,7 @@
     },
     "/v1/action-items/search": {
       "get": {
-        "description": "Semantic search across action items using vector similarity.",
+        "description": "Search action items: vector similarity, or term overlap when Pinecone is off.",
         "operationId": "search_action_items_v1_action_items_search_get",
         "parameters": [
           {
@@ -48599,6 +49816,88 @@
         ]
       }
     },
+    "/v1/apps/persona-sources": {
+      "get": {
+        "description": "The owner's personas that Omi builds from their data, and what each may use.",
+        "operationId": "get_persona_sources_v1_apps_persona_sources_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PersonaSources"
+                  },
+                  "title": "Response Get Persona Sources V1 Apps Persona Sources Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Persona Sources",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
     "/v1/apps/popular": {
       "get": {
         "operationId": "get_popular_apps_endpoint_v1_apps_popular_get",
@@ -49449,6 +50748,26 @@
             }
           },
           {
+            "in": "query",
+            "name": "private_sources",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "allowed",
+                    "public_only"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Private Sources"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -49968,6 +51287,103 @@
           }
         ],
         "summary": "Refresh Mcp Tools",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
+    "/v1/apps/{app_id}/persona-sources": {
+      "put": {
+        "description": "Store the owner's answer. It applies at once; any rebuild follows in the background.",
+        "operationId": "set_persona_sources_v1_apps__app_id__persona_sources_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonaSourcesUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonaSources"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Set Persona Sources",
         "tags": [
           "v1"
         ]
@@ -53588,7 +55004,7 @@
     },
     "/v1/conversations": {
       "get": {
-        "description": "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with home_list_transcript_evidence and no transcript_segments. Omitted transcript_segments means the transcript is unknown or unloaded. Large accounts can outrun the request budget; such responses return a partial newest-first array with the X-Omi-List-Truncated: true header instead of a 504 (#11831).",
+        "description": "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with home_list_transcript_evidence and no transcript_segments. Omitted transcript_segments means the transcript is unknown or unloaded. Pages up to 50 rows can return a partial newest-first array with X-Omi-List-Truncated: true. For larger pages, exhausting the read budget returns 429 with Retry-After. Retry the same offset or cursor.",
         "operationId": "get_conversations_v1_conversations_get",
         "parameters": [
           {
@@ -54165,7 +55581,7 @@
     },
     "/v1/conversations/from-segments": {
       "post": {
-        "description": "Create a conversation from already-transcribed segments (Firebase-authed).\n\nUsed by clients that transcribe ON-DEVICE (e.g. the macOS desktop app with Parakeet) and need\nthe conversation persisted, processed (memories/summaries), and synced across devices — exactly\nlike a cloud-transcribed conversation, but without the live `/v4/listen` websocket.",
+        "description": "Create a conversation from already-transcribed segments (Firebase-authed).\n\nUsed by clients that transcribe ON-DEVICE (e.g. the macOS desktop app with Parakeet). The\ntranscript is stored and handed to the durable finalization job, which writes the notes like\nfor a cloud-transcribed conversation. A 503 means stored or retryable: send it again.",
         "operationId": "create_conversation_from_segments_user_v1_conversations_from_segments_post",
         "parameters": [
           {
@@ -60621,7 +62037,7 @@
     },
     "/v1/dev/user/conversations/{conversation_id}": {
       "delete": {
-        "description": "Delete a conversation by ID.\n\nThis also deletes any associated photos in the conversation's subcollection.\n\n- **conversation_id**: The ID of the conversation to delete",
+        "description": "Delete a conversation by ID.\n\nThis also deletes any associated photos in the conversation's subcollection.\n\n- **conversation_id**: The ID of the conversation to delete\n- **cascade**: If True, also retract memories extracted from this conversation (defaults to False)",
         "operationId": "deleteConversation",
         "parameters": [
           {
@@ -60631,6 +62047,16 @@
             "schema": {
               "title": "Conversation Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cascade",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Cascade",
+              "type": "boolean"
             }
           }
         ],
@@ -61646,7 +63072,7 @@
     },
     "/v1/dev/user/memories/vector/search": {
       "get": {
-        "description": "Search developer-readable default memory memory through hydrated vector candidates.\n\nThis narrow developer API vector endpoint fails closed unless the authenticated\nDeveloper API app/key has a verified memories.read scope and a persisted app/key\ndefault-read grant. Vector hits are hydrated through the universal repository\nagainst authoritative\n`users/{uid}/memory_items` before returning results, so stale Short-term and\nArchive remain unavailable by default.",
+        "description": "Search developer-readable default memory memory through hydrated vector candidates.\n\nBy default, keyword search covers the 32 newest old-format memories and vector search skips old-format memories.\n\nThis narrow developer API vector endpoint fails closed unless the authenticated\nDeveloper API app/key has a verified memories.read scope and a persisted app/key\ndefault-read grant. Vector hits are hydrated through the universal repository\nagainst authoritative\n`users/{uid}/memory_items` before returning results, so stale Short-term and\nArchive remain unavailable by default.",
         "operationId": "search_memories_vector_v1_dev_user_memories_vector_search_get",
         "parameters": [
           {
@@ -62330,6 +63756,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "No correction writer is available (detail: entity_correction_writer_unavailable)."
           }
         },
         "security": [
@@ -63241,6 +64670,91 @@
         "tags": [
           "episodes"
         ]
+      }
+    },
+    "/v1/experiments/assignments": {
+      "post": {
+        "description": "Asked by a build for the experiments it can show. The first answer for an account assigns\nits arm, stores it and records the exposure; later answers return the stored arm.",
+        "operationId": "experiment_assignments_v1_experiments_assignments_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExperimentAssignmentsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentAssignmentsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Experiment Assignments"
       }
     },
     "/v1/fair-use/case/{case_ref}/status": {
@@ -69974,6 +71488,7 @@
     },
     "/v1/mcp/conversations": {
       "get": {
+        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor for the next position; an empty truncated page means the caller should retry the same position.",
         "operationId": "get_conversations_v1_mcp_conversations_get",
         "parameters": [
           {
@@ -71863,6 +73378,317 @@
         ]
       }
     },
+    "/v1/mcp/voice-inbox": {
+      "get": {
+        "description": "Prompts routed to this key only, newest first.",
+        "operationId": "list_voice_inbox_v1_mcp_voice_inbox_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "pending",
+              "enum": [
+                "pending",
+                "delivered",
+                "all"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceInboxResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "List Voice Inbox",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/voice-inbox/config": {
+      "get": {
+        "description": "This key's delivery setup, and whether it is the user's Lead Agent.",
+        "operationId": "get_voice_inbox_config_v1_mcp_voice_inbox_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceInboxStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Voice Inbox Config",
+        "tags": [
+          "mcp"
+        ]
+      },
+      "put": {
+        "operationId": "configure_voice_inbox_v1_mcp_voice_inbox_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceInboxConfigUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceInboxConfigResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Configure Voice Inbox",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/voice-inbox/guide": {
+      "get": {
+        "operationId": "get_voice_inbox_guide_v1_mcp_voice_inbox_guide_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Voice Inbox Guide",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/voice-inbox/test": {
+      "post": {
+        "description": "Send a synthetic prompt through the configured transport. Writes nothing to chat.",
+        "operationId": "test_voice_inbox_v1_mcp_voice_inbox_test_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceInboxTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Test Voice Inbox",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/voice-inbox/wait": {
+      "get": {
+        "description": "Return prompts that arrived after the cursor at once, or wait for the next one.",
+        "operationId": "wait_for_voice_prompts_v1_mcp_voice_inbox_wait_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": "0-1",
+              "pattern": "^[0-9]{1,19}-[0-9]{1,19}$",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait_seconds",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Wait Seconds",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceInboxWake"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Wait For Voice Prompts",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/voice-inbox/{message_id}/ack": {
+      "post": {
+        "operationId": "ack_voice_prompt_v1_mcp_voice_inbox__message_id__ack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceInboxAck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Ack Voice Prompt",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/v1/memories/extract": {
       "post": {
         "description": "Return-only memory-log extraction through the managed memories feature (OpenRouter Luna).\n\nDoes not write Firestore. Desktop onboarding/import should call this instead of inventing\nmemories via Anthropic Haiku chat completions, then persist via the normal memory write APIs.",
@@ -73421,6 +75247,18 @@
             }
           },
           {
+            "description": "True from a build that places and locks the onboarding paywall as told; only such a build is assigned to the hard/soft, start/end test.",
+            "in": "query",
+            "name": "paywall_plan",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "True from a build that places and locks the onboarding paywall as told; only such a build is assigned to the hard/soft, start/end test.",
+              "title": "Paywall Plan",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "X-App-Platform",
             "required": false,
@@ -73447,6 +75285,15 @@
           },
           {
             "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -73460,15 +75307,6 @@
             "required": false,
             "schema": {
               "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
               "type": "string"
             }
           }
@@ -74240,6 +76078,91 @@
         "summary": "Accept Retention Offer Endpoint"
       }
     },
+    "/v1/payments/shopify-grant/claim": {
+      "post": {
+        "description": "Claim a Shopify prepaid month of Omi Pro from its emailed link. Errors carry a reason code as ``detail``.",
+        "operationId": "claim_shopify_grant_endpoint_v1_payments_shopify_grant_claim_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShopifyGrantClaimRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShopifyGrantClaimResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Claim Shopify Grant Endpoint"
+      }
+    },
     "/v1/payments/subscription": {
       "delete": {
         "operationId": "cancel_subscription_endpoint_v1_payments_subscription_delete",
@@ -74369,6 +76292,91 @@
           }
         ],
         "summary": "Stripe Success"
+      }
+    },
+    "/v1/payments/superwall-transaction": {
+      "post": {
+        "description": "Hand over Superwall's transaction id for the purchase the caller just made (idempotent).\n\nOnly the caller's own newest Superwall-sold subscription is touched, and only while its first\nreport to Superwall can still carry the id. Never changes the subscription's billing.",
+        "operationId": "attach_superwall_transaction_v1_payments_superwall_transaction_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuperwallTransactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuperwallTransactionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Attach Superwall Transaction"
       }
     },
     "/v1/payments/upgrade-subscription": {
@@ -83168,6 +85176,94 @@
         ]
       }
     },
+    "/v1/users/devices/pairing-state": {
+      "post": {
+        "description": "Read or idempotently record server-side pairing state for a pendant device.",
+        "operationId": "device_pairing_state_v1_users_devices_pairing_state_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevicePairingStateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePairingStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Device Pairing State",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/v1/users/export": {
       "get": {
         "description": "Export all user data for GDPR/CCPA compliance.",
@@ -83590,6 +85686,246 @@
         "summary": "Set User Language",
         "tags": [
           "v1"
+        ]
+      }
+    },
+    "/v1/users/lead-agent": {
+      "get": {
+        "operationId": "get_lead_agent_v1_users_lead_agent_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Lead Agent",
+        "tags": [
+          "users"
+        ]
+      },
+      "put": {
+        "operationId": "set_lead_agent_v1_users_lead_agent_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeadAgentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Set Lead Agent",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/lead-agent/test": {
+      "post": {
+        "description": "Send a synthetic prompt to the user's Lead Agent and report whether it can be received.",
+        "operationId": "test_lead_agent_v1_users_lead_agent_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadAgentTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Test Lead Agent",
+        "tags": [
+          "users"
         ]
       }
     },
@@ -93916,6 +96252,94 @@
         "tags": [
           "v2"
         ]
+      }
+    },
+    "/v2/sync-local-files/privacy-check": {
+      "post": {
+        "operationId": "check_sync_resume_v2_sync_local_files_privacy_check_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Check Sync Resume V2 Sync Local Files Privacy Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Check Sync Resume"
       }
     },
     "/v2/sync-local-files/{job_id}": {

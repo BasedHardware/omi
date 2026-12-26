@@ -1,9 +1,12 @@
 package mcpoauthstore
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 )
 
 // Identity is a verified MCP credential. Key and App identify the persisted
@@ -13,17 +16,12 @@ type Identity struct {
 	Scopes        []string
 }
 
-func keyScopes(d Doc) []string {
-	defaults := []string{"memories.read", "memories.write", "conversations.read", "action_items.read", "action_items.write", "goals.read", "chat.read", "screen_activity.read", "people.read", "people.rename"}
-	if d["explicit_scopes"] == true {
-		values := list(d["scopes"])
-		defaults = slices.DeleteFunc(defaults, func(s string) bool { return !slices.Contains(values, s) })
+func keyScopes(doc Doc) []string {
+	var created time.Time
+	if ts, ok := doc["created_at"].(time.Time); ok {
+		created = ts
 	}
-	if slices.Contains(list(d["scopes"]), "people.cleanup") {
-		defaults = append(defaults, "people.cleanup")
-	}
-	slices.Sort(defaults)
-	return defaults
+	return rules.EffectiveKeyScopes(doc["scopes"], doc["explicit_scopes"] == true, created)
 }
 
 // Identify uses authoritative storage on every call. No positive Redis
@@ -36,7 +34,7 @@ func (s Store) Identify(token, audience string) (Identity, error) {
 		if strings.Trim(raw, "0123456789abcdef") != "" {
 			return Identity{}, nil
 		}
-		return s.identifyKey(digest(raw))
+		return s.IdentifyKeyHash(digest(raw))
 	}
 	if !strings.HasPrefix(token, "omi_oat_") || audience == "" {
 		return Identity{}, nil
@@ -47,7 +45,7 @@ func (s Store) Identify(token, audience string) (Identity, error) {
 	}
 	d := docs[0]
 	id, owner, app := text(d, "grant_id"), text(d, "uid"), text(d, "client_id")
-	if !valid(id) || !valid(owner) || app == "" || !active(d, s.Now) || resource(text(d, "resource")) != resource(audience) {
+	if !valid(id) || strings.TrimSpace(id) == "" || !valid(owner) || strings.TrimSpace(owner) == "" || strings.TrimSpace(app) == "" || !active(d, s.Now) || resource(text(d, "resource")) != resource(audience) {
 		return Identity{}, nil
 	}
 	rows, err := s.List("mcp_oauth_grants", "__name__", id)
@@ -69,7 +67,22 @@ func active(d Doc, now time.Time) bool {
 	_, present := d["revoked_at"]
 	return ok && expiry.After(now) && present && !revoked(d)
 }
+func validScopes(v any) bool {
+	scopes := list(v)
+	if raw, ok := v.([]any); ok && len(raw) != len(scopes) {
+		return false
+	}
+	for i, scope := range scopes {
+		if !slices.Contains(rules.SupportedScopes(), scope) || slices.Contains(scopes[:i], scope) {
+			return false
+		}
+	}
+	return len(scopes) > 0
+}
 func matches(g, d Doc, now time.Time) bool {
+	if !validScopes(g["scopes"]) || !validScopes(d["scopes"]) {
+		return false
+	}
 	_, present := g["revoked_at"]
 	if !present || revoked(g) || g["status"] != "active" || g["expires_at"] != nil && !active(g, now) {
 		return false
@@ -85,7 +98,12 @@ func matches(g, d Doc, now time.Time) bool {
 	}
 	return len(scopes) > 0
 }
-func (s Store) identifyKey(hash string) (Identity, error) {
+
+var appIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+var rawSecret = regexp.MustCompile(`omi_(mcp|dev)_[0-9a-f]{32}`)
+
+// IdentifyKeyHash rechecks the original credential after a wait without retaining the bearer.
+func (s Store) IdentifyKeyHash(hash string) (Identity, error) {
 	rows, err := s.List("mcp_api_keys", "hashed_key", hash)
 	if err != nil || len(rows) != 1 {
 		return Identity{}, err
@@ -95,7 +113,7 @@ func (s Store) identifyKey(hash string) (Identity, error) {
 	if _, ok := d["app_id"]; !ok {
 		app = "mcp-api"
 	}
-	if !valid(uid) || !valid(id) || !valid(app) || d["hashed_key"] != hash {
+	if revoked(d) || !valid(uid) || strings.TrimSpace(uid) != uid || rawSecret.MatchString(uid) || !valid(id) || !appIDPattern.MatchString(app) || rawSecret.MatchString(app) || d["hashed_key"] != hash {
 		return Identity{}, nil
 	}
 	_, blocked, err := s.Get("api_key:revoked:mcp:" + hash)
@@ -156,4 +174,16 @@ func (s Store) MemoryAccess(credentialID string, oauth, write bool) (bool, error
 		return e
 	})
 	return allowed, err
+}
+
+// AllowsMemoryRead checks the owner-scoped grant for an already verified MCP
+// credential. API keys and OAuth grants use the same per-app document.
+func AllowsMemoryRead(state Doc, who Identity) bool {
+	entry := grantEntry(state, who.App, who.Key)
+	scopes := list(entry["scopes"])
+	if raw, ok := entry["scopes"].([]any); ok && len(raw) != len(scopes) {
+		return false
+	}
+	return who.UID != "" && who.App != "" && who.Key != "" && slices.Contains(who.Scopes, "memories.read") &&
+		entry["enabled"] == true && entry["default_read"] == true && !slices.Contains(scopes, "") && slices.Contains(scopes, "memories.read")
 }

@@ -319,3 +319,27 @@ func grantActive(now time.Time, raw any) (bool, error) {
 func beforeNow(seconds int64, now time.Time) bool {
 	return seconds < now.Unix() || (seconds == now.Unix() && now.Nanosecond() != 0)
 }
+
+// AccountPlan is the owner's plan as audio admission reserves it.
+type AccountPlan struct {
+	ID        string
+	PaidUntil int64
+	NewFree   bool
+}
+
+// ObserveAccountPlan resolves a users document at now. A plan without a paid
+// period is Basic, and only then does the new-free grant apply.
+func ObserveAccountPlan(user map[string]any, now time.Time) (AccountPlan, error) {
+	sub, err := ParseSubscription(user, false)
+	if err != nil {
+		return AccountPlan{}, err
+	}
+	id, err := sub.ValidPlan(now, nil)
+	if err != nil {
+		return AccountPlan{}, err
+	}
+	if id != "" && id != Basic && sub.End != nil {
+		return AccountPlan{ID: id, PaidUntil: *sub.End}, nil
+	}
+	return AccountPlan{ID: Basic, NewFree: user["new_free_transcription_grant"] == true}, nil
+}

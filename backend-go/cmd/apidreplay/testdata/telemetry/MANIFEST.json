@@ -1,0 +1,68 @@
+{
+  "cases": [
+    {
+      "id": "telemetry-w1-csat-config-activity-free",
+      "sha256": "81b3b66b315a88ddd6cdb6f2658cfb0de9a515e029d7d43a6fe2d958c579edc8"
+    },
+    {
+      "id": "telemetry-w1-csat-config-owner-deleting",
+      "sha256": "b3add4cca8a838fc90e86c0d049b50af47b6fc5fbd3d5cf8d7bf0defe0d09ca7"
+    },
+    {
+      "id": "telemetry-w1-csat-config-stored-throttle-held",
+      "sha256": "7b7499f6b1898f2b4eedbcacec26b962c17a37906674d9f6fdd2b108fffa88de"
+    },
+    {
+      "id": "telemetry-w1-home-rows-activity-free",
+      "sha256": "94ba7d29b9df3075d7752a61f62c93ea20407bdacdcf254a371f67eba1104b9d"
+    },
+    {
+      "id": "telemetry-w1-home-rows-activity-new-user",
+      "sha256": "de1575f030511db090b8dffabd16961afc7fdff476b7f8b4df2837f554f8a5b2"
+    },
+    {
+      "id": "telemetry-w1-home-rows-not-an-object",
+      "sha256": "3a51c9802291cda8ddd6a77cac9f74eda70980211480ab93c90276aa40217922"
+    },
+    {
+      "id": "telemetry-w1-home-rows-owner-deleting",
+      "sha256": "50b82f50cd32a9f7785832807f20950952beb89d8df0dc48b634e01edd72fc44"
+    },
+    {
+      "id": "telemetry-w1-home-rows-throttle-held",
+      "sha256": "69838177b8a4cb136806a631b12bb07558651f9b75501352435ebdbdd1c75cc2"
+    },
+    {
+      "id": "telemetry-w1-pending-activity-free",
+      "sha256": "d21f2382a9fea8840d96c0012e3df36a1b8990824857eaffc710b6d9f0bee86d"
+    },
+    {
+      "id": "telemetry-w1-pending-locked-content-flag-off",
+      "sha256": "fb96300a5ee92e09cab98927c05682ea9b7f1c671983a300810475f06324ed00"
+    },
+    {
+      "id": "telemetry-w1-pending-owner-deleting",
+      "sha256": "17157e361d65a4ae6726f78c95af8db70be9db609330cd95a9f2196b4b91939a"
+    }
+  ],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/client_telemetry.py": "226dc9181f9be2ee08d8ee5f0ae87a0170b3aaee0ca9b82e2941f9ff414dddfa",
+    "backend/config/fleet_telemetry.py": "949144983228218c7f0adbcc7d5e3bbfd39e63fa32e8d0412d055c01bb8ffbe0",
+    "backend/database/announcements.py": "d4b05903c1dfbd55939bd7a7a6a9d7a52f16d2903723a639e19fb08a50c690f9",
+    "backend/database/client_telemetry.py": "25deffea53aaa6965d6523ed2dbc9a61a8b96926b6ebd319f88c2edae9633aec",
+    "backend/database/client_telemetry_ops.py": "a37fdd9799b9957dcb916e07050cc29d899d6d6ddd4122ffa696277304985014",
+    "backend/routers/announcements.py": "41e0e787ab5c1a84561f70e048d5e8f1dbd96ba15c199de0d58cad8ada2cc1db",
+    "backend/routers/client_telemetry.py": "4fca4f0a68feb13d9bc793ce3478f7765f46fc9a3e2e3692b2f45c3009658aba",
+    "backend/routers/csat.py": "fa0ff47632ab79f71bc6d4847ec0f49bfbbeb80048067e1aa237dfb43729712a",
+    "backend/routers/email_preferences.py": "8d18d8cff11a97c44f6d72aa250063d673c8db275d1f76586fd18bd2922de2eb",
+    "backend/routers/fleet_telemetry.py": "e6cf07a7a2ce839545e67cca36785c789f66a23bb60a94602d1ada481df0d86a",
+    "backend/routers/mobile_feedback.py": "c06d16a9df411b7e6feb08222eea38319535a24ba6b56babb994b13582721975",
+    "backend/utils/email/lifecycle.py": "050079db045df8f8164498e7ac5c29d893867e95306c0a670362587dfa556639"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "telemetry"
+}

@@ -128,10 +128,10 @@ func ParseSwitches(config rules.Config, lookup Lookup) (rules.Switches, error) {
 	if sw.BackgroundFlexRetry, err = onOff(lookup, EnvBackgroundFlexRetry, true, enabled, disabled); err != nil {
 		return rules.Switches{}, err
 	}
-	on, off := []string{"on", "true", "1", "yes"}, []string{"", "off", "false", "0", "no"}
-	if sw.BackgroundOutlineFlex, err = onOff(lookup, EnvBackgroundOutlineFlex, false, on, off); err != nil {
+	if sw.BackgroundOutlineFlex, err = onOff(lookup, EnvBackgroundOutlineFlex, true, enabled, disabled); err != nil {
 		return rules.Switches{}, err
 	}
+	on, off := []string{"on", "true", "1", "yes"}, []string{"", "off", "false", "0", "no"}
 	if sw.BackgroundSummaryFlex, err = onOff(lookup, EnvBackgroundSummaryFlex, false, on, off); err != nil {
 		return rules.Switches{}, err
 	}

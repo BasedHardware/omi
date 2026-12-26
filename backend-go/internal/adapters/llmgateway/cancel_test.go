@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -156,4 +157,24 @@ func TestAcknowledgedCompletionSurvivesCloseFailure(t *testing.T) {
 	if err != nil || text != "{\"title\":\"Example\"}" || !body.closed {
 		t.Fatalf("completion %q closed=%v err=%v", text, body.closed, err)
 	}
+}
+
+func TestRequestDeadlineWinsOverUnrelatedTransportError(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://gateway.test", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := client{http: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, errors.New("connection reset")
+		})}}
+		_, err = c.send(queuetest.Admitting(t, "owner"), req, "key", true, true)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("send = %v, want request deadline", err)
+		}
+	})
 }

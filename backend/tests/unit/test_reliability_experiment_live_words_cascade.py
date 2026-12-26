@@ -29,6 +29,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fakeredis import FakeAsyncRedis
 
 from config import reliability_experiments
 from database import conversations_v3_leases as leases
@@ -424,15 +425,7 @@ def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_r
     builders = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and (
-            getattr(node.func, 'id', None) == 'build_conversation_prompt_prefix'
-            or (
-                getattr(node.func, 'id', None) == 'call_from_segments_enrichment'
-                and node.args
-                and getattr(node.args[0], 'id', None) == 'build_conversation_prompt_prefix'
-            )
-        )
+        if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'build_conversation_prompt_prefix'
     ]
     prompt_arguments = [keyword.value for call in builders for keyword in call.keywords if keyword.arg == 'transcript']
     assert any(
@@ -731,6 +724,7 @@ class Phone:
 
 @pytest.fixture
 def provider(monkeypatch):
+    monkeypatch.setattr(stream, 'get_async_redis_client', AsyncMock(return_value=FakeAsyncRedis()))
     monkeypatch.setattr(stream, 'RECEIVE_POLL_SECONDS', 0.02)
     stream._sessions.clear()
     raw = SimpleNamespace(send=Mock(return_value=True), finish=Mock(), is_connection_dead=False)

@@ -25,7 +25,7 @@ Emitters:
 - Python: `utils.observability.fallback.record_fallback` → `omi_fallback_total`
 - Swift: `DesktopDiagnosticsManager.recordFallback` → `desktop_health_event`/`fallback_triggered`
 - Rust: `fallback::record_fallback` → fixed-field `tracing` (`event=fallback`)
-- Flutter: `recordFallback` (`app/lib/backend/http/api_fallback.dart`) → `fallback_triggered`; API paths send `other`, the daily device-health row sends `device_health`
+- Flutter: `recordFallback` (`app/lib/backend/http/api_fallback.dart`) → `fallback_triggered`; API paths send `other`, the daily device-health row sends `device_health`, a refused retention tuning payload sends `remote_tuning`
 
 Legacy metrics (`llm_gateway_*`, `pusher_sessions_degraded`) stay — do not copy their fat label sets onto new sites. Alert on rates with denominators or dwell gauges; never page on raw absolute counts or successful `recovered` heals.
 

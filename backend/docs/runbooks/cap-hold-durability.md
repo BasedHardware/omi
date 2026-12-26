@@ -111,7 +111,7 @@ calls choose, creates upgrade intent, extends cutoff or adopts a new month. It
 visits existing `state=processing` summaries, then awaits the existing worker
 with up to eight owners concurrently on existing executors. Each owner may
 consider up to ten candidates per round for at most 100 rounds (1,000
-candidates), in ten-row audio/text pages, with a monotonic 900-second budget
+candidates), in ten-row audio/text pages, with a monotonic 300-second budget
 checked before each next candidate and frozen audio piece. A reserved item
 resumes first and also obeys the piece budget. No new compute pool is added.
 Current reservations are retried before a new page;
@@ -137,12 +137,20 @@ current valid paid subscription using `get_user_valid_subscription(provision=Fal
 paid owners go first, then basic, missing, or unreadable subscriptions. This
 page-bounded lookup cannot provision or write a default subscription.
 `CAP_HOLD_REDRIVE_ITEMS_PER_OWNER` (default and ceiling 10) bounds one owner's
-candidates per rotation turn; turns still advance every visited owner equally
-before any peer gets another turn. Each stream wraps on a short/empty page. The
+candidates per turn. Each of the eight slots runs on its own: its owner keeps
+taking turns, and when that owner has no work left the slot goes to the next paid
+owner in the rotation, until the 300-second budget ends or the rotation has gone
+once around. The budget is short because sealing, cleanup, hand-off erasure, the
+pendant journal and the fleet gauge each run once per sweep, and the gauge alerts
+at 900 seconds. A slow owner holds one slot and never the other seven. The cursor
+moves one owner at a time, so owners the sweep did not reach start the next one.
+With the parallel drain off, all five owners wait for each other after every item
+and the budget is 900 seconds, as before. Each stream wraps on a short/empty page. The
 cursor advances before work,
 so a blocked owner cannot hide later existing users. A crash can defer that page
 until the next rotation; it cannot erase intent. For N queued owners, discovery
-latency is roughly `ceil(N/choices_page)` successful scheduler executions; blocked choices
+latency is one trip around the rotation: one sweep when few owners have long work,
+more when eight or more owners fill every slot for the whole budget; blocked choices
 also consume visits. A long request delays subsequent scheduler delivery.
 [Cloud Scheduler's Job.schedule contract](https://docs.cloud.google.com/scheduler/docs/reference/rpc/google.cloud.scheduler.v1#job)
 serializes regular executions of the same job: a later scheduled execution waits
@@ -150,7 +158,7 @@ for the current one to finish. This is bounded fair recovery, not a per-user
 two-minute SLA. The per-owner candidate budget is up to 1,000 per sweep instead
 of 100; an exact 1,000-item boundary can require a later no-op finish visit.
 Slow calls constrain this:
-900 seconds permits about three 300-second provider calls before the next-piece
+300 seconds permits about one 300-second provider call before the next-piece
 check stops the visit. The existing global recovery token bucket remains the
 capacity authority: 60 audio-seconds per wall second and 12,000 provider intents
 per hour by default. Fan-out and per-owner budgets do not raise that sustained
@@ -318,12 +326,19 @@ slot is 128 KiB + 128 bytes; the extra covers four fragments coexisting with the
 composed source. A writer cannot advance until that group's cleanup succeeds.
 Slots are consumed after durable stage/publication receipt, never before upload.
 Retries keep the same fragment and acquisition identities. An unresolved reply
-prevents refund; clean partial close refunds unused slots plus the overlap slot.
-A full block conservatively leaves one spare reserved. A killed writer strands
+prevents refund. Clean close and block rollover refund every reserved byte beyond
+the encrypted size of the fragments published on that block, so a 10 ms clip is
+charged about 215 bytes instead of a minute slot. A fragment without a known size,
+such as a journal write, stays charged as a full slot. The group count is not
+refunded for short clips. Rollover and a month change refund before they acquire. A
+refund that fails or takes over 5 seconds leaves the old charge and never stops
+capture. Settling adds one transaction per full block, which the operation counts
+below do not include. A full block whose only spare is the overlap slot skips it.
+A killed writer strands
 its whole block, covering bounded orphan objects even when killed between GCS
 upload and the transaction commit. Such unreachable orphans remain until account
 deletion; no unbounded retry identity/object creation is allowed. The **8 GiB /
-100,000 group quota per user/capture UTC month** remains hard, shared across
+300,000 group quota per user/capture UTC month** remains hard, shared across
 sessions/channels. It is cumulative reservation capacity, not replenished by STT.
 Old v3 sources keep their prior reservation rules. Retained months accumulate;
 there is no lifetime retention cap.

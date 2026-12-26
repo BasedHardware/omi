@@ -254,9 +254,10 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _retryFailedBillingRead();
-      // Load details first: a transport-backed app's home URL carries a one-use
-      // launch grant that only a fresh details response contains.
+      // Load details first: a transport-backed app's home and setup-status URLs carry
+      // grants that only a fresh details response contains.
       final loaded = await _refreshAppDetails();
+      if (mounted) unawaited(checkSetupCompleted());
       if (loaded &&
           mounted &&
           ModalRoute.of(context)?.isCurrent == true &&
@@ -266,10 +267,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
         widget.openAppHome(context, app);
       }
     });
-    if (app.worksExternally()) {
-      checkSetupCompleted();
-      _loadSetupInstructionsMarkdown();
-    }
+    if (app.worksExternally()) _loadSetupInstructionsMarkdown();
   }
 
   /// Opens the app's home page with a launch grant fetched for this open. A grant

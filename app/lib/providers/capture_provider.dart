@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/logger.dart';
 
 class CaptureProvider extends CaptureController {
@@ -9,6 +11,7 @@ class CaptureProvider extends CaptureController {
     super.externalActions,
     super.conversationLocationCapture,
     super.inProgressConversationLoader,
+    super.nativeTranscriptDrain,
     super.audioCodecLoader,
     super.recordingTelemetry,
     super.microphoneInput,
@@ -38,6 +41,7 @@ class CaptureProvider extends CaptureController {
     super.calendarGapMonitor,
     super.mobileStandardBatch,
     super.excludeSpeaker,
+    super.excludeLine,
     LocalSegmentStore? localSegmentStore,
   }) : localSegmentStore = localSegmentStore ?? LocalSegmentStore.disabled() {
     addListener(_persistLiveSegments);
@@ -99,6 +103,17 @@ class CaptureProvider extends CaptureController {
       Logger.debug('Error persisting live segments: $e');
     });
     unawaited(_liveSegmentWrite);
+  }
+}
+
+extension CaptureOwnership on CaptureController {
+  /// Whether a device's stream has the capture. A start during a phone recording or a call ends without: the
+  /// device waits until that is over.
+  bool get isStreamingDevice {
+    final source = liveCaptureSource;
+    return source != null &&
+        source != ConversationSource.phone.name &&
+        (recordingState == RecordingState.deviceRecord || recordingState == RecordingState.pause);
   }
 }
 

@@ -9,6 +9,7 @@ import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/services/retention_tuning.dart';
 
 final now = DateTime(2026, 11, 27, 14, 0);
 final today = DateTime(2026, 11, 27);
@@ -17,6 +18,7 @@ final yesterday = DateTime(2026, 11, 26);
 ServerConversation convo(String id, DateTime at,
         {ConversationTileState? tile,
         bool locked = false,
+        String? lockReason,
         bool homeHidden = false,
         bool recording = false,
         String? homeStep,
@@ -28,6 +30,7 @@ ServerConversation convo(String id, DateTime at,
       finishedAt: at.add(const Duration(minutes: 5)),
       structured: Structured('Title $id', '', emoji: '☕'),
       isLocked: locked,
+      lockReason: lockReason,
       status: status,
       homeStep: homeStep,
       v3: tile == null && !homeHidden && !recording
@@ -102,6 +105,18 @@ void main() {
     expect(keys(model), ['live']);
   });
 
+  test('show filtered restores hidden rows while keeping failed and recording rows out', () {
+    final listed = [
+      convo('failed', today, tile: ConversationTileState.failed),
+      convo('hidden', today, homeHidden: true),
+      convo('recording', today, recording: true),
+      convo('done', today),
+    ];
+    expect(keys(buildHome(HomeInputs(now: now, listed: listed))), ['done']);
+    expect(
+        keys(buildHome(HomeInputs(now: now, listed: listed, showFiltered: true))), unorderedEquals(['done', 'hidden']));
+  });
+
   test('failed conversations are in Activity, not Home; neither are hidden or recording documents', () {
     final model = buildHome(HomeInputs(now: now, listed: [
       convo('failed', today, tile: ConversationTileState.failed),
@@ -147,6 +162,26 @@ void main() {
     expect(keys(model), ['locked_${today.toIso8601String()}', 'a']);
     final locked = model.rows.first as HomeLockedRow;
     expect(locked.count, 5);
+  });
+
+  test('notes hidden for their age are a row of their own, never part of what is waiting', () {
+    final model = buildHome(HomeInputs(
+      now: now,
+      listed: [
+        convo('l', yesterday.add(const Duration(hours: 8)), locked: true),
+        convo('o1', yesterday.add(const Duration(hours: 9)), locked: true, lockReason: 'history'),
+        convo('o2', yesterday.add(const Duration(hours: 7)), locked: true, lockReason: 'history'),
+      ],
+    ));
+    expect(keys(model), ['older_${yesterday.toIso8601String()}', 'locked_${yesterday.toIso8601String()}']);
+    expect((model.rows.first as HomeOlderNotesRow).count, 2);
+    expect((model.rows.last as HomeLockedRow).count, 1);
+    final alone = buildHome(HomeInputs(
+      now: now,
+      listed: [convo('o', yesterday, locked: true, lockReason: 'history')],
+      heldMore: 2,
+    ));
+    expect(alone.days.first.date, today, reason: 'unlisted held recordings do not join a day of older notes');
   });
 
   test('held recordings the server counted but did not list still get a locked row', () {
@@ -214,6 +249,39 @@ void main() {
     expect(prompt(), isNull);
   });
 
+  test('a tuning order moves the listed prompts first and never drops or outranks a fixed one', () {
+    HomePrompt? prompt(List<String> order, {bool p = false, bool v = true, bool g = true, bool r = true}) => homePrompt(
+        paymentIssue: p,
+        voiceProfileMissing: v,
+        deviceGuideDue: g,
+        freeMinutesWarning: true,
+        newOwnerReminder: true,
+        lockedToday: true,
+        reviewWaiting: r,
+        order: order);
+    expect(prompt(const []), HomePrompt.voiceProfile);
+    expect(prompt(const ['review']), HomePrompt.review);
+    expect(prompt(const ['review', 'device_guide'], r: false), HomePrompt.deviceGuide);
+    // A listed prompt with nothing to say gives way to the shipped order of the rest.
+    expect(prompt(const ['review'], r: false), HomePrompt.voiceProfile);
+    expect(prompt(const ['review'], r: false, v: false, g: false), HomePrompt.newOwnerOffer);
+    // Money and audio at risk stay first whatever the list says, and an unknown id is no prompt.
+    expect(prompt(const ['review'], p: true), HomePrompt.payment);
+    expect(prompt(const ['payment', 'nonsense'], r: false), HomePrompt.voiceProfile);
+    expect(
+        homePrompt(
+            paymentIssue: false,
+            monthlyMove: true,
+            phoneOnlyAlert: true,
+            planChoice: true,
+            voiceProfileMissing: false,
+            reviewWaiting: true,
+            order: const ['review']),
+        HomePrompt.monthlyMove);
+    // The reorderable ids are exactly the tunable list, in shipped order.
+    expect(homePromptIds.keys.toList(), RetentionList.homePromptOrder.allowed);
+  });
+
   test('the confirmation of an automatic move to monthly waits for a declined charge and outranks the rest', () {
     HomePrompt? prompt({bool p = false, bool v = false}) => homePrompt(
         paymentIssue: p,
@@ -225,6 +293,19 @@ void main() {
     expect(prompt(p: true), HomePrompt.payment);
     expect(prompt(v: true), HomePrompt.monthlyMove);
     expect(prompt(), HomePrompt.monthlyMove);
+  });
+
+  test('the end of the cloud week waits for money and audio at risk, and outranks the plan choice', () {
+    HomePrompt? prompt({bool p = false, bool a = false}) => homePrompt(
+        paymentIssue: p,
+        phoneOnlyAlert: a,
+        cloudWindowEnding: true,
+        planChoice: true,
+        voiceProfileMissing: true,
+        reviewWaiting: true);
+    expect(prompt(p: true), HomePrompt.payment);
+    expect(prompt(a: true), HomePrompt.phoneOnly);
+    expect(prompt(), HomePrompt.cloudWindowEnding);
   });
 
   test('a locked row in Today outranks Review and the empty-slot rows, not money or setup prompts', () {

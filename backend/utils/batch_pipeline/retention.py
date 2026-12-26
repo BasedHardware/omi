@@ -39,6 +39,7 @@ from database.batch_pipeline_shadow_hook import mirror_refresh
 from database import guarded_scan
 from database.guarded_scan import MAX_ERROR_LINES_PER_PASS, GuardedScan, ScanPass, legacy
 from database.batch_pipeline_staging import (
+    observe_reservation,
     RESULT_RESERVATION_OUTCOMES,
     RESULT_RESERVATION_READS,
     ResultReservationUnavailable,
@@ -142,6 +143,8 @@ def _register_batch_artifact(
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
     result_reservation_id: str | None = None,
+    intake_silence: bool = False,
+    protection_out: dict | None = None,
 ) -> str:
     """Register BEFORE object upload; rejected late upload must delete its object.
 
@@ -223,9 +226,20 @@ def _register_batch_artifact(
             + projected_ids
             + list(getattr(item, 'source_conversation_ids', ()) or job.get('source_conversation_ids') or [])
         )
+        if protection_out is not None:
+            protection_out.clear()
         assert_batch_write_allowed(
-            client, transaction, uid, conversation_ids=conversation_ids, expected_generation=expected_generation
+            client,
+            transaction,
+            uid,
+            conversation_ids=conversation_ids,
+            expected_generation=expected_generation,
+            snapshots=protection_out,
         )
+        if protection_out is not None and 'user' not in protection_out:
+            protection_out['user'] = (
+                client.collection('users').document(uid).get(transaction=transaction).to_dict() or {}
+            )
         recovery = job.get('recovery') or {}
         recovery_write = (
             job.get('state') == 'quarantined'
@@ -300,6 +314,9 @@ def _register_batch_artifact(
                 FirestoreTransaction(client, namespace, transaction), item, time.time(), expected=item.source_alias_of
             )
             source_alias_write = candidate is not None
+        # This create-only reservation is attached only by the intake transaction.
+        # A concurrent winner leaves this unused reservation to the staging reaper.
+        silence_reservation = intake_silence and kind == 'results' and item is not None and not shadow
         if (
             kind != 'audio'
             and job.get('state') != 'leased'
@@ -310,11 +327,14 @@ def _register_batch_artifact(
             and not terminal_write
             and not voice_write
             and not source_alias_write
+            and not silence_reservation
         ):
             raise BatchPrivacyBlocked('result_lease_lost')
         if job and not shadow and job.get('owner_id') != uid:
             raise ValueError('artifact owner mismatch')
-        if not job and (item is None or item.owner_id != uid or kind != 'audio' and not source_alias_write):
+        if not job and (
+            item is None or item.owner_id != uid or kind != 'audio' and not (source_alias_write or silence_reservation)
+        ):
             raise ValueError('result requires an existing owner job')
         existing = reference.get(transaction=transaction)
         if journal is not None and kind == 'audio':
@@ -339,6 +359,7 @@ def _register_batch_artifact(
                     **({'record_lane_owner': lane} if lane is not None else {}),
                     'write_pending_until': datetime.now(timezone.utc) + timedelta(seconds=UPLOAD_PENDING_SECONDS),
                     **({'result_reservation_id': result_reservation_id} if result_reservation_id else {}),
+                    **({'intake_silence_result': True} if silence_reservation else {}),
                     **({'cleanup_after': voice_due} if voice_write else {}),
                     **(
                         {'shadow': True, 'cleanup_after': datetime.now(timezone.utc) + timedelta(hours=1)}
@@ -363,7 +384,10 @@ def _register_batch_artifact(
             if provenance:
                 transaction.update(reference, provenance)
 
-    register(client.transaction())
+        return not existing.exists
+
+    if register(client.transaction()):
+        observe_reservation(kind)
     mirror_refresh(namespace, [('artifacts', artifact_id)])  # A2 shadow: no-op unless shadow mode
     return artifact_id
 
@@ -413,47 +437,64 @@ def _expire_completed_segment(store: Any, uid: str, segment_id: str, now: float)
         if job.get('shadow'):
             return False
         result = result_ref.get(transaction=transaction).to_dict() or {}
-        artifacts = queries.segment_artifacts(client, namespace, segment_id, transaction)
-        intake_id = (job.get('projection_binding') or {}).get('job_id')
-        intake_ref = client.collection(f'{namespace}_intakes').document(intake_id) if intake_id else None
-        intake = intake_ref.get(transaction=transaction) if intake_ref is not None else None
-        if not result or result.get('projection_state') not in {'ready', 'projected', 'completed'}:
-            return False
-        if job.get('owner_id') != uid or result.get('owner_key') != privacy_owner_key(uid):
-            raise ValueError('completion owner mismatch')
-        if result.get('expires_at'):
-            return True
-        expires = completed_at + RECEIPT_RETENTION
-        transaction.update(job_ref, {'expires_at': expires})
-        transaction.update(result_ref, {'expires_at': expires})
-        touched.extend([('jobs', segment_id), ('results', segment_id)])
-        if intake_ref is not None and intake is not None and intake.exists:
-            transaction.update(intake_ref, {'expires_at': expires})
-            touched.append(('intakes', str(intake_id)))
-        touched.extend(('artifacts', artifact.id) for artifact in artifacts)
-        for artifact in artifacts:
-            metadata = artifact.to_dict() or {}
-            if metadata.get('kind') == 'voice_evidence':
-                if metadata.get('uri'):
-                    due = min(metadata['cleanup_after'], completed_at + timedelta(seconds=FINALIZED_TTL))
-                    transaction.update(artifact.reference, {'cleanup_after': due})
-                continue
-            # The native audio artifact is a small reference manifest. Keep its
-            # proof through the receipt window so a first late WAL can prove
-            # coverage without reprocessing retained audio. GPU results keep
-            # their existing 24h retention; privacy erasure remains immediate.
-            retention = (
-                RECEIPT_RETENTION
-                if (job.get('projection_binding') or {}).get('native_record') and metadata.get('kind') == 'audio'
-                else ARTIFACT_RETENTION
-            )
-            transaction.update(artifact.reference, {'cleanup_after': completed_at + retention})
-        return True
+        job_patch, result_patch = {}, {}
+        ready = stage_completion_expiry(
+            store, transaction, uid, segment_id, completed_at, job, result, job_patch, result_patch, touched
+        )
+        if job_patch:
+            transaction.update(job_ref, job_patch)
+            transaction.update(result_ref, result_patch)
+        return ready
 
     expired = run_retention_transaction(client, expire)
     if touched:
         mirror_refresh(namespace, list(touched))  # A2 shadow: no-op unless shadow mode; never raises
     return expired
+
+
+def stage_completion_expiry(
+    store, transaction, uid, segment_id, completed_at, job, result, job_patch, result_patch, touched
+):
+    """Stage artifact and intake expiry, merging TTLs into the caller's job and result writes."""
+    client, namespace = store.client, store.namespace
+    artifacts = queries.segment_artifacts(client, namespace, segment_id, transaction)
+    intake_id = (job.get('projection_binding') or {}).get('job_id')
+    intake_ref = client.collection(f'{namespace}_intakes').document(intake_id) if intake_id else None
+    intake = intake_ref.get(transaction=transaction) if intake_ref is not None else None
+    if not result or result.get('projection_state') not in {'ready', 'projected', 'completed'}:
+        return False
+    if job.get('owner_id') != uid or result.get('owner_key') != privacy_owner_key(uid):
+        raise ValueError('completion owner mismatch')
+    if result.get('expires_at'):
+        return True
+    expires = completed_at + RECEIPT_RETENTION
+    job_patch['expires_at'] = result_patch['expires_at'] = expires
+    touched.extend([('jobs', segment_id), ('results', segment_id)])
+    if intake_ref is not None and intake is not None and intake.exists:
+        transaction.update(intake_ref, {'expires_at': expires})
+        touched.append(('intakes', str(intake_id)))
+    touched.extend(('artifacts', artifact.id) for artifact in artifacts)
+    for artifact in artifacts:
+        metadata = artifact.to_dict() or {}
+        if metadata.get('intake_silence_audio'):
+            # Intake already set its deadline, including if cleanup has run.
+            continue
+        if metadata.get('kind') == 'voice_evidence':
+            if metadata.get('uri'):
+                due = min(metadata['cleanup_after'], completed_at + timedelta(seconds=FINALIZED_TTL))
+                transaction.update(artifact.reference, {'cleanup_after': due})
+            continue
+        # The native audio artifact is a small reference manifest. Keep its
+        # proof through the receipt window so a first late WAL can prove
+        # coverage without reprocessing retained audio. GPU results keep
+        # their existing 24h retention; privacy erasure remains immediate.
+        retention = (
+            RECEIPT_RETENTION
+            if (job.get('projection_binding') or {}).get('native_record') and metadata.get('kind') == 'audio'
+            else ARTIFACT_RETENTION
+        )
+        transaction.update(artifact.reference, {'cleanup_after': completed_at + retention})
+    return True
 
 
 def run_retention_transaction(client: Any, operation: Callable[[Any], Any]) -> Any:
@@ -557,6 +598,15 @@ CLEANUP_LATE_OWNERS_SECONDS = 600.0
 CLEANUP_LATE_OWNERS_CAP = 5000
 CLEANUP_LATE_OWNERS_SKEW = timedelta(seconds=60)
 CLEANUP_LATE_OWNERS_WAIT = 2 * CLEANUP_LATE_OWNERS_SKEW + timedelta(seconds=CLEANUP_LATE_OWNERS_SECONDS)
+# An account under an active legal hold (database/legal_holds.py) keeps every object and receipt: cleanup re-dates its
+# rows CLEANUP_LEGAL_HOLD_RECHECK on, marked ``cleanup_hold=legal_hold`` and counted ``held``, and sends GCS no delete
+# for them. Before this, only the GCS temporary hold that ``hold place`` sets protected them: GCS answered Forbidden
+# (counted as a failed delete), and objects staged after a placement had no hold at all. The holds (15 documents on
+# 2026-12-15) are read again after every page of rows is read and before any of its deletes start, so a hold placed
+# before that read stops every later delete of its owner; one placed while a page's deletes run reaches the next page.
+# A read that fails, or finds more than CLEANUP_LEGAL_HOLDS_CAP documents, deletes nothing and ends the pass.
+CLEANUP_LEGAL_HOLDS_CAP = 2000
+CLEANUP_LEGAL_HOLD_RECHECK = timedelta(days=1)
 
 CLEANUP_ROWS = Counter(
     'omi_batch_pipeline_cleanup_rows_total',
@@ -575,7 +625,7 @@ CLEANUP_READS = Counter(
     'Firestore document reads by artifact cleanup, by source',
     ['source'],
 )
-for _source in ('rows', 'jobs', 'late_sweeps', 'checkpoint'):
+for _source in ('rows', 'jobs', 'late_sweeps', 'checkpoint', 'legal_holds'):
     CLEANUP_READS.labels(source=_source)
 ROW_OUTCOMES = tuple(item.value for item in BatchCleanupRowOutcome if item is not BatchCleanupRowOutcome.UNKNOWN)
 OBJECT_OUTCOMES = tuple(
@@ -692,6 +742,53 @@ def _late_owners(
     return state.late_owners
 
 
+def _read_legal_holds(limit: int) -> list[dict]:
+    """The default when a caller passes no reader: it raises, so that caller's pass deletes nothing. Serving passes
+    the real one (serving._read_legal_holds); importing database.legal_holds here would put about 1,000 modules into
+    the batch worker's closure, which imports this module but never cleans."""
+    raise LookupError('no legal-hold reader')
+
+
+def _legal_held_owners(tally, read: Callable[[int], list[dict]]) -> frozenset[str] | None:
+    """Owners under an active legal hold, read now; None (unreadable, or over the cap) stops the pass."""
+    try:
+        holds = read(CLEANUP_LEGAL_HOLDS_CAP + 1)
+    except Exception as error:
+        tally['legal_holds_error'] += 1
+        logger.warning(
+            'event=batch_cleanup action=legal_holds outcome=delete_none exception_type=%s', type(error).__name__
+        )
+        return None
+    CLEANUP_READS.labels(source='legal_holds').inc(max(1, len(holds)))
+    if len(holds) > CLEANUP_LEGAL_HOLDS_CAP:
+        logger.warning('event=batch_cleanup action=legal_holds outcome=delete_none reason=over_cap')
+        return None
+    held = frozenset(
+        hold['uid'] for hold in holds if hold.get('active') is True and isinstance(hold.get('uid'), str) and hold['uid']
+    )
+    tally['legal_holds'] = len(held)
+    return held
+
+
+def _hold_for_legal_hold(artifact: Any, now: datetime) -> _Prepared:
+    """Keep a legally held account's row and object: re-date the row, and keep the receipt from its TTL."""
+    try:
+        artifact.reference.update(
+            {
+                'cleanup_hold': 'legal_hold',
+                'cleanup_after': now + CLEANUP_LEGAL_HOLD_RECHECK,
+                'expires_at': firestore.DELETE_FIELD,
+            },
+            option=firestore.LastUpdateOption(artifact.update_time),
+            timeout=CLEANUP_COMMIT_TIMEOUT_SECONDS,
+        )
+    except NotFound:
+        return _Prepared('held')  # Already purged: nothing is recreated.
+    except FailedPrecondition:
+        return _Prepared('stuck')  # A newer write changed the row since the read: read it again.
+    return _Prepared('held', touched=True)
+
+
 def _receipt_needed(owners: frozenset[str] | None, as_of: datetime | None, data: dict) -> bool | None:
     """Whether a late privacy sweep may still need this receipt (see CLEANUP_LATE_OWNERS_SECONDS). True keeps it,
     False lets it go: only when an owner read that started after its reservation window closed did not find its
@@ -776,8 +873,11 @@ def cleanup_completed_artifacts(
     pace: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     lease: Any = None,
+    read_legal_holds: Callable[[int], list[dict]] | None = None,
 ) -> int:
     """Delete due objects, then their receipts, at the rule's pace. Returns receipts deleted.
+
+    ``read_legal_holds(limit)`` returns ``legal_holds`` documents with their ``uid``; without it nothing is deleted.
 
     ``pace`` (rows per second) replaces the rule for a caller that sets its own; ``limit`` caps a page.
     ``lease`` is the strict ``artifact_cleanup`` LeaderLease the caller just acquired: the pass runs under its
@@ -787,13 +887,20 @@ def cleanup_completed_artifacts(
         return 0  # Another maintenance path of this process is already cleaning.
     try:
         return _cleanup_pass(
-            store, now, _delete_cleanup_object if delete_uri is None else delete_uri, limit, pace, clock, lease
+            store,
+            now,
+            _delete_cleanup_object if delete_uri is None else delete_uri,
+            limit,
+            pace,
+            clock,
+            lease,
+            _read_legal_holds if read_legal_holds is None else read_legal_holds,
         )
     finally:
         CLEANUP.lock.release()
 
 
-def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
+def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease, read_legal_holds) -> int:
     state = CLEANUP
     guard = None
     if lease is not None:
@@ -846,13 +953,23 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
     keep = functools.partial(_receipt_needed, late, state.late_as_of)
     touched: list[tuple[str, str]] = []
     stopped = (lambda: False) if lease is None else (lambda: not lease.is_current_holder())
+
+    def holds(rows) -> frozenset[str] | None:
+        # After the rows are read and before any of their deletes start (CLEANUP_LEGAL_HOLDS_CAP).
+        legal = _legal_held_owners(tally, read_legal_holds) if rows else frozenset()
+        if legal is None:
+            result.mode = 'legal_holds_unknown'
+        return legal
+
     try:
         if is_legacy:
             if not stopped():
                 rows = queries.due_artifacts(store.client, store.namespace, now, min(page, budget))
                 result.pages, result.read = 1, len(rows)
                 CLEANUP_READS.labels(source='rows').inc(max(1, len(rows)))
-                _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock, keep)
+                if (legal := holds(rows)) is None:
+                    return 0
+                _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock, keep, legal)
                 result.complete = len(rows) < min(page, budget)
             return tally['deleted']
         if not state.loaded:
@@ -869,8 +986,11 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
                 and isinstance((snapshot.to_dict() or {}).get('cleanup_after'), datetime)
                 and (snapshot.to_dict() or {})['cleanup_after'] <= now
             ]
+            if (legal := holds(due)) is None:
+                state.retry[:0] = keys  # Read again next pass, once the holds can be read.
+                return 0
             handed, started_rows = _clean_rows(
-                store, due, now, delete_uri, result, touched, state, deadline, clock, keep
+                store, due, now, delete_uri, result, touched, state, deadline, clock, keep, legal
             )
             # Not reached this pass: first next time, as long as the list has room; a row that does not fit is
             # read again by the scan, whose bound moves back to it.
@@ -890,8 +1010,10 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
             result.pages += 1
             result.read += len(rows)
             CLEANUP_READS.labels(source='rows').inc(max(1, len(rows)))  # an empty page is billed one read
+            if (legal := holds(rows)) is None:
+                break  # Nothing handed: the bound stays before this page.
             handed, started_rows = _clean_rows(
-                store, rows, now, delete_uri, result, touched, state, deadline, clock, keep
+                store, rows, now, delete_uri, result, touched, state, deadline, clock, keep, legal
             )
             budget -= started_rows  # every row whose cleanup started, also those past a late or overflow row
             if handed:
@@ -930,7 +1052,9 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
     return tally['deleted']
 
 
-def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock, keep) -> tuple[int, int]:
+def _clean_rows(
+    store, rows, now, delete_uri, result, touched, state, deadline, clock, keep, legal=frozenset()
+) -> tuple[int, int]:
     """Clean ``rows`` in order until the pass's start deadline. Returns ``(resume, started)``: the length of
     the prefix of ``rows`` the scan may move past (every row handed, or up to the first row that was late or that
     the full retry list could not take), and how many rows' cleanup started (what the pace is charged)."""
@@ -941,7 +1065,9 @@ def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, 
             break
         if len(pending) >= CLEANUP_CONCURRENCY:
             _done, pending = wait(pending, return_when=FIRST_COMPLETED)
-        future = storage_executor.submit(_prepare_cleanup, store, artifact, now, delete_uri, deadline, clock, keep)
+        future = storage_executor.submit(
+            _prepare_cleanup, store, artifact, now, delete_uri, deadline, clock, keep, legal
+        )
         futures.append(future)
         pending.add(future)
     handed = rows[: len(futures)]
@@ -1052,11 +1178,12 @@ def _prepare_cleanup(
     start_by: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     keep: Callable[[dict], bool | None] = lambda _data: False,
+    legal: frozenset[str] = frozenset(),
 ) -> _Prepared:
     if start_by is not None and clock() >= start_by:
         return _Prepared('late')
     try:
-        return _prepare_one(store, artifact, now, delete_uri, start_by, clock, keep)
+        return _prepare_one(store, artifact, now, delete_uri, start_by, clock, keep, legal)
     except Exception as error:
         # Keep the obligation but move it out of the scan for an hour (the hold recheck).
         return _Prepared(
@@ -1072,14 +1199,18 @@ def _prepare_one(
     start_by: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     keep: Callable[[dict], bool | None] = lambda _data: False,
+    legal: frozenset[str] = frozenset(),
 ) -> _Prepared:
     """Everything for one due receipt before its row delete; the row goes only once its object is gone.
     ``keep(data)`` (_receipt_needed): True, a late privacy sweep may still need the receipt, so it stays as a 45-day
-    receipt; None, the row and its object wait for a later owner read."""
+    receipt; None, the row and its object wait for a later owner read. ``legal``: owners under an active legal hold,
+    whose rows and objects stay (CLEANUP_LEGAL_HOLDS_CAP)."""
     data = artifact.to_dict() or {}
     erasure_requested = data.get('erasure_requested') is True
     uri = data.get('uri')
     uid = data.get('owner_id')
+    if isinstance(uid, str) and uid in legal:
+        return _hold_for_legal_hold(artifact, now)
     if not isinstance(uri, str) or not uri.strip():
         if erasure_requested and isinstance(uid, str) and uid and data.get('owner_key') == privacy_owner_key(uid):
             # Explicit privacy intent erases metadata too. No URI is
@@ -1176,7 +1307,9 @@ def _keep_receipt(artifact: Any, now: datetime, gone: str | None) -> _Prepared:
     return _Prepared('kept', object=gone, touched=True)
 
 
-def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = None, read_budget=None):
+def batch_artifact_authorize(
+    store: Any, item: Any, *, snapshots: dict | None = None, read_budget=None, allow_token_mint=True
+):
     """Authorize artifact IO with partial exports on owner-memo hits.
 
     The walk fills ``loaded`` whenever it walks live (identical reads and order
@@ -1221,6 +1354,7 @@ def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = 
             ),
             expected_generation=item.privacy_generation,
             snapshots=None if decision_only else loaded,
+            allow_token_mint=allow_token_mint,
             read_budget=read_budget,
         )
         if 'user' not in loaded:
@@ -1273,34 +1407,59 @@ def batch_artifact_register(
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
     result_reservation_id: str | None = None,
-) -> None:
+    intake_silence: bool = False,
+) -> Any:
     """B's register_artifact(item, uri, kind, context) callback (before upload)."""
+    protection = {} if context is None else None
     register_batch_artifact(
         store,
         item.owner_id,
         item.segment_id,
         uri,
         kind,
-        context.generation,
+        item.privacy_generation if context is None else context.generation,
+        **({'protection_out': protection} if protection is not None else {}),
         item=item,
         record_origin=record_origin,
         record_lane_owner=record_lane_owner,
         result_reservation_id=result_reservation_id,
+        intake_silence=intake_silence,
     )
+    if protection is not None:
+        from utils.batch_pipeline.artifacts import ProtectionContext
+
+        return ProtectionContext(protection['user'].get('data_protection_level', 'enhanced'), item.privacy_generation)
 
 
-def purge_batch_storage_owner(uid: str, namespace: str, *, wal_originals: bool = False) -> None:
-    """Sweep deterministic owner prefixes; privacy callers include WAL orphans."""
+def purge_batch_storage_owner(
+    uid: str, namespace: str, *, wal_originals: bool = False, go_staging: bool = False
+) -> None:
+    """Sweep deterministic owner prefixes; privacy callers include WAL orphans.
+
+    ``go_staging`` adds workerd's audio staging. Only an account wipe passes it: erasing the owner's Go
+    queue drops the rows that name those objects.
+    """
     if wal_originals:
         purge_record_wal_owner(uid)
+    _sweep_owner_prefix(uid, namespace, 'owners')
+    if go_staging:
+        purge_go_staging_owner(uid, namespace)
+
+
+def purge_go_staging_owner(uid: str, namespace: str, *, storage_client: Any = None) -> None:
+    """Sweep only workerd's audio staging; artifacts under ``owners/`` stay with their receipts."""
+    _sweep_owner_prefix(uid, namespace, 'session-staging/owners', storage_client)
+
+
+def _sweep_owner_prefix(uid: str, namespace: str, root: str, storage_client: Any = None) -> None:
     bucket_name = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     if not bucket_name:
         return  # No artifact store can be constructed without an explicit bucket.
     from utils.other.local_storage import create_storage_client
 
-    client: Any = create_storage_client()
+    client: Any = storage_client if storage_client is not None else create_storage_client()
     bucket = client.bucket(bucket_name)
-    prefix = f'batch-pipeline/{namespace}/owners/{privacy_owner_key(uid)}/'
+    prefix = f'batch-pipeline/{namespace}/{root}/{privacy_owner_key(uid)}/'
     for blob in bucket.list_blobs(prefix=prefix, versions=True):
         try:
             blob.delete(if_generation_match=int(blob.generation))
@@ -1322,6 +1481,8 @@ def register_batch_artifact(
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
     result_reservation_id: str | None = None,
+    intake_silence: bool = False,
+    protection_out: dict | None = None,
 ) -> str:
     """Scoped entry point (lever bpp_attempt_scope, key = uid); see _register_batch_artifact."""
     from database.batch_privacy_attempt import scoped_privacy_attempt
@@ -1338,6 +1499,8 @@ def register_batch_artifact(
             record_origin=record_origin,
             record_lane_owner=record_lane_owner,
             result_reservation_id=result_reservation_id,
+            intake_silence=intake_silence,
+            **({'protection_out': protection_out} if protection_out is not None else {}),
         )
 
 

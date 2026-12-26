@@ -67,6 +67,9 @@ def stale_head(h, capture_a=NOW - 500):
         h.customer.add_conversation(h.uid('owner'), f'conv-{segment}')
         assert queue.enqueue(work(h, segment, capture), NOW - 50)
     leases = {lease.item.segment_id: lease for lease in queue.pull(NOW, 2)}
+    if set(leases) == {'b'}:
+        # Idle-only policy leases an old head separately from fresh b.
+        leases.update({lease.item.segment_id: lease for lease in queue.pull(NOW, 2)})
     assert set(leases) == {'a', 'b'}
     assert queue.fail('a', leases['a'].token, NOW)
     assert queue.complete(WorkResult('b', 'gs://synthetic/results/b'), leases['b'].token, NOW)
@@ -119,7 +122,10 @@ def test_a_missing_job_is_a_no_op(h):
     assert row(h, 'a')['state'] == 'retry'
 
 
-def test_promoted_priority_drops_by_age_and_keeps_admission_identity(h):
+@pytest.mark.parametrize('expected', [Priority.DEEP, Priority.RECENT])
+def test_promoted_priority_drops_by_age_and_keeps_admission_identity(h, monkeypatch, expected):
+    if expected == Priority.RECENT:
+        monkeypatch.setenv('BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED', 'false')
     queue, due_at = stale_head(h, capture_a=NOW - 2 * 86400)
     merge = OrderedMerge(h.store, head_wait_seconds=W)
     # ``a`` is catch-up class: fresh ``b`` commits ahead first, then the blocked call promotes ``a``.
@@ -127,7 +133,7 @@ def test_promoted_priority_drops_by_age_and_keeps_admission_identity(h):
         pass
     promoted = row(h, 'a')
     assert promoted['state'] == 'ready'
-    assert promoted['priority'] == int(Priority.RECENT) and promoted['admitted_priority'] == int(Priority.FRESH)
-    queued = h.store.run(lambda tx: tx.get('queues', f'{int(Priority.RECENT)}_{owner_key(h.uid("owner"))}'))
+    assert promoted['priority'] == int(expected) and promoted['admitted_priority'] == int(Priority.FRESH)
+    queued = h.store.run(lambda tx: tx.get('queues', f'{int(expected)}_{owner_key(h.uid("owner"))}'))
     assert queued['head'] == 'a'
     assert queue.enqueue(work(h, 'a', NOW - 2 * 86400), due_at + 2) is False

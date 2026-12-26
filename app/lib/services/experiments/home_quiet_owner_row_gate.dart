@@ -1,8 +1,7 @@
-// Resolves the Omi store gate for the quiet-Omi Home row shown to owners who are not paying monthly,
-// and splits each enrolled account independently for PostHog. PostHog records exposures only.
+// Resolves the Omi store gate for the quiet-Omi Home row shown to owners who are not paying monthly.
+// The test is over and every enrolled account gets the row; the rule is its off switch.
 import 'package:flutter/foundation.dart';
 
-import 'package:omi/services/experiments/home_discovery_prompt_gate.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 abstract final class HomeQuietOwnerRowGate {
@@ -23,8 +22,4 @@ abstract final class HomeQuietOwnerRowGate {
       return null;
     }
   }
-
-  static String arm(String uid) => kDebugMode && _debugForced ? 'test' : HomeDiscoveryPromptGate.arm(enabledFlag, uid);
-
-  static void record(String arm) => AnalyticsManager().recordFeatureFlagExposure(enabledFlag, arm);
 }

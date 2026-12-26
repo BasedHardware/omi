@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -75,5 +76,32 @@ func TestSessionRetryAfterLostPublicationResponse(t *testing.T) {
 				t.Fatalf("stale session modified the conversation: %v", err)
 			}
 		})
+	}
+}
+
+func TestInitializeRefusalAfterTransactionRetry(t *testing.T) {
+	if err := initializationError(1, docstore.ErrOwnerDeleting); !errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, session.ErrInitializeRefused) {
+		t.Fatalf("owner fence after possible commit must keep the attempt: %v", err)
+	}
+	refused := errors.Join(ErrPrivacy, session.ErrInitializeRefused)
+	if err := initializationError(1, refused); !errors.Is(err, session.ErrInitializeRefused) || !errors.Is(err, ErrPrivacy) {
+		t.Fatalf("single precommit refusal: %v", err)
+	}
+	if err := initializationError(2, refused); !errors.Is(err, session.ErrMissingBinding) || errors.Is(err, session.ErrInitializeRefused) {
+		t.Fatalf("second callback cleared an ambiguous attempt: %v", err)
+	}
+}
+
+func TestAccountFenceOnEmptySession(t *testing.T) {
+	db := docstoretest.Open(t)
+	writer := testSessionWriter(t, db, map[string]int{})
+	a := queuetest.Admitting(t, testSessionOwner)
+	db.Mark(t, testSessionOwner, map[string]any{"wipe_status": "pending"})
+	row := session.Session{UID: testSessionOwner, ID: "session", ConversationID: "session"}
+	for _, kind := range []session.Kind{"", session.ExternalUpload, session.WAL} {
+		row.Kind = kind
+		if err := writer.DiscardEmpty(t.Context(), a, row); !errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, session.ErrDeleted) {
+			t.Fatalf("discard %q: %v", kind, err)
+		}
 	}
 }

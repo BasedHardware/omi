@@ -37,28 +37,63 @@ func (s Store) Paid(id string) (bool, error) {
 	return raw != "", err
 }
 
+// reviewScript merges one review into the TTL'd copy of plugins_data/{id}/reviews. A missing
+// key is never created: a blob holding only this reviewer would read as the whole set.
 const reviewScript = `
 local raw = redis.call('GET',KEYS[1])
+if not raw then return 0 end
 local reviews = {}
-if raw then
- local ok, decoded = pcall(cjson.decode,raw)
- if ok and type(decoded)=='table' then reviews=decoded end
-end
+local ok, decoded = pcall(cjson.decode,raw)
+if ok and type(decoded)=='table' then reviews=decoded end
 reviews[ARGV[1]]=cjson.decode(ARGV[2])
-redis.call('SET',KEYS[1],cjson.encode(reviews))
+redis.call('SET',KEYS[1],cjson.encode(reviews),'EX',ARGV[3])
 return 1`
+
+// ReviewsTTL bounds the review copy; Python's APP_REVIEWS_TTL_SECONDS is the same.
+const ReviewsTTL = "21600"
 
 func reviewKey(id string) string { return "plugins:" + id + ":reviews" }
 
-// Reviews reads the persistent JSON mirror, including score-only entries.
+// Reviews reads the cached review set, including score-only entries. A missing key is
+// unknown, not empty: it is rebuilt from Firestore and cached, an empty set included.
 func (s Store) Reviews(id string) (map[string]map[string]any, error) {
 	raw, _, err := s.Command("GET", reviewKey(id))
+	if err != nil {
+		return nil, err
+	}
+	if raw == "" {
+		all, _, err := s.fillReviews(id)
+		return all, err
+	}
 	var all map[string]record
-	if raw != "" && json.Unmarshal([]byte(raw), &all) != nil {
+	if json.Unmarshal([]byte(raw), &all) != nil {
 		all = nil
 	}
-	return all, err
+	return all, nil
 }
+
+// fillReviews reads Firestore and stores the snapshot unless a writer got there first;
+// stored reports whether this call stored it.
+func (s Store) fillReviews(id string) (all map[string]record, stored bool, err error) {
+	if all, err = s.FindReviews(id); err != nil {
+		return nil, false, err
+	}
+	b := []byte("{}")
+	if len(all) > 0 {
+		if b, err = json.Marshal(all); err != nil {
+			return nil, false, err
+		}
+	}
+	_, n, err := s.Command("EVAL", FillReviewsScript, "2", reviewKey(id), reviewKey(id)+":erasing", string(b), ReviewsTTL)
+	return all, n == 1, err
+}
+
+// FillReviewsScript is Python's _FILL_APP_REVIEWS_LUA: a rebuild stores its Firestore snapshot
+// only while no account-wipe fence is up and no writer filled the key first.
+const FillReviewsScript = `
+if redis.call('EXISTS',KEYS[2])==1 then return 0 end
+if redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[2],'NX') then return 1 end
+return 0`
 
 // SaveReview commits Firestore first and strictly propagates mirror errors.
 func (s Store) SaveReview(id, uid string, old, data record) error {
@@ -74,30 +109,60 @@ func (s Store) SaveReview(id, uid string, old, data record) error {
 	if err != nil {
 		return err
 	}
-	_, _, err = s.Command("EVAL", reviewScript, "1", reviewKey(id), uid, string(b))
+	merge := func() (int64, error) {
+		_, n, evalErr := s.Command("EVAL", reviewScript, "1", reviewKey(id), uid, string(b), ReviewsTTL)
+		return n, evalErr
+	}
+	n, err := merge()
+	if err != nil || n == 1 {
+		return err
+	}
+	// No cached set: rebuild it from Firestore, which already holds this row. A writer that
+	// filled it first wins the NX, and this review merges into theirs.
+	_, stored, err := s.fillReviews(id)
+	if err != nil || stored {
+		return err
+	}
+	_, err = merge()
 	return err
 }
 
+// usernameScript claims the 24h latch in front of the persona docs: it never overwrites
+// another account's claim. Python's claim_username_latch is the same script.
 const usernameScript = `
-if ARGV[3]=='1' and redis.call('EXISTS',KEYS[1])==1 then return 0 end
-redis.call('SET',KEYS[1],ARGV[1])
+local current = redis.call('GET',KEYS[1])
+if current and current ~= ARGV[1] then return 0 end
+redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[3])
 redis.call('SADD',KEYS[2],ARGV[2])
 return 1`
 
-// Username atomically reserves the next suffix for generated handles.
+// UsernameTTL matches Python's USERNAME_LATCH_TTL_SECONDS.
+const UsernameTTL = "86400"
+
+// Username claims base, or with generate the first free numbered suffix of it. A name a
+// persona of another account holds is taken even when its latch is missing; an explicit
+// name that is taken returns "" and claims nothing.
 func (s Store) Username(base string, generate bool) (string, error) {
-	flag := "0"
-	if generate {
-		flag = "1"
-	}
 	for i := 0; ; i++ {
 		name := base
 		if i > 0 {
 			name += strconv.Itoa(i)
 		}
-		_, n, err := s.Command("EVAL", usernameScript, "2", "username:"+name+":uid", "uid:"+s.UID+":usernames", s.UID, name, flag)
-		if err != nil || n == 1 {
-			return name, err
+		owner, err := s.FindUsernameOwner(name)
+		if err != nil {
+			return "", err
+		}
+		claimed := int64(0)
+		if owner == "" || owner == s.UID {
+			if _, claimed, err = s.Command("EVAL", usernameScript, "2", "username:"+name+":uid", "uid:"+s.UID+":usernames", s.UID, name, UsernameTTL); err != nil {
+				return "", err
+			}
+		}
+		if claimed == 1 {
+			return name, nil
+		}
+		if !generate {
+			return "", nil
 		}
 	}
 }

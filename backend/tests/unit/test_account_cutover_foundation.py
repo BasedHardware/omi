@@ -486,7 +486,7 @@ def test_control_endpoint_projects_legacy_default(monkeypatch):
 
 
 def test_direct_auth_call_api_preserved(monkeypatch):
-    monkeypatch.setattr(auth, 'verify_token', lambda _token: 'direct-uid')
+    monkeypatch.setattr(auth, 'verify_token', lambda _token, **_: 'direct-uid')
     monkeypatch.setattr(auth, 'get_user_deletion_wipe_status', lambda _uid: None)
     monkeypatch.setattr(auth, 'record_user_platform', lambda *args, **kwargs: None)
     monkeypatch.setattr(auth, 'record_client_device', lambda *args, **kwargs: None)

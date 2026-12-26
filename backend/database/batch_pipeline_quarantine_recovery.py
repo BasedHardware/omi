@@ -24,6 +24,7 @@ from database.batch_pipeline_policy import (
 )
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, normalized_binding
 from config.batch_language_recovery import MAX_AUDIO_SECONDS, SPEECH_FLOOR_SECONDS, below_speech_floor, language_guarded
+from config.batch_pipeline_empty_asr import parked_empty_asr_max_per_hour
 from config.batch_paid_attempt import attempted, renewed, retryable
 from utils.batch_pipeline.correctness_metrics import record as record_correctness, record_recovery_settlement
 from utils.batch_pipeline.contracts import (
@@ -42,10 +43,12 @@ from utils.batch_pipeline.input_retention import (
     staged_enqueue,
     TERMINAL_SECONDS,
 )
-from utils.batch_pipeline.held_terminal import RETAINED_DIGEST_CHANGED, retained_digest_changed_held
+from utils.batch_pipeline.held_terminal import AUDIO_DELETED, RETAINED_DIGEST_CHANGED, refused_for_good
 from database.batch_pipeline_allowance_hold import OWNERS as ALLOWANCE_OWNERS, STATE as ALLOWANCE_HELD
 from config.batch_pipeline import batch_held_dead_letter_enabled, HELD_DEAD_LETTER_SECONDS
+from utils.batch_pipeline.vendor_route_contracts import CUT_FIELD
 from utils.observability.fallback import record_fallback
+from utils.observability.reasons import DispatchRefusalReason
 
 # A receipt proves words existed, but deliberately contains no transcript.
 # Permit one replacement recognition only after the original intent's dwell.
@@ -156,6 +159,10 @@ def _decrement_allowance_hold(tx: Any, hold: dict[str, Any] | None, owner_key_va
 
 RECOVERY_WALK_CURSOR = 'quarantine_recovery_walk'
 RECOVERY_PARK_CURSOR = 'quarantine_recovery_park'
+RECOVERY_PARKED_EMPTY_ASR_CURSOR = 'quarantine_recovery_parked_empty_asr'
+RECOVERY_PARKED_LANGUAGE_CURSOR = 'quarantine_recovery_parked_language'
+# Most parked rows are never retried, so re-reading a finished walk at once would only buy reads.
+PARKED_EMPTY_ASR_WALK_INTERVAL_SECONDS = 86400
 
 
 def recovery_walk_cursor(store, key=RECOVERY_WALK_CURSOR):
@@ -168,6 +175,84 @@ def checkpoint_recovery_walk(store, previous, after, key=RECOVERY_WALK_CURSOR):
             tx.put('control', key, {'after': after, 'revision': previous.get('revision', 0) + 1})
 
     store.run(commit)
+
+
+def empty_asr_hour_count(cursor, hour_bucket: int) -> int | None:
+    """Never reset a newer bucket on clock skew or grant fresh capacity on a corrupt counter."""
+    if 'hour_bucket' not in cursor and 'hour_count' not in cursor:
+        return 0
+    bucket = cursor.get('hour_bucket')
+    if type(bucket) is not int or bucket > hour_bucket:
+        return None
+    if bucket < hour_bucket:
+        return 0
+    count = cursor.get('hour_count')
+    return count if type(count) is int and count >= 0 else None
+
+
+def empty_asr_walk_start(cursor, scope: str | None, now: float) -> float | None:
+    """Start time of the walk to carry on or begin; None while a finished one is under a day old.
+
+    Anything missing or unreadable begins a walk now, so it is recorded and cannot repeat at once.
+    """
+    started = cursor.get('walk_started_at')
+    usable = (
+        type(started) in (int, float)
+        and math.isfinite(started)
+        and started - now < PARKED_EMPTY_ASR_WALK_INTERVAL_SECONDS
+        and cursor.get('scope') == scope
+    )
+    if cursor.get('walk_complete') is not True:
+        return started if usable else now
+    return None if usable and now - started < PARKED_EMPTY_ASR_WALK_INTERVAL_SECONDS else now
+
+
+def checkpoint_empty_asr_parked_walk(store, previous, *, after, scope, walk_started_at, walk_complete):
+    """Only the walk advances revision. Preserve charges committed since this page was read."""
+
+    def commit(tx):
+        current = tx.get('control', RECOVERY_PARKED_EMPTY_ASR_CURSOR)
+        revision = current.get('revision', 0)
+        if revision == previous.get('revision', 0):
+            current.update(
+                after=after,
+                scope=scope,
+                walk_started_at=walk_started_at,
+                walk_complete=walk_complete,
+                revision=revision + 1,
+            )
+            tx.put('control', RECOVERY_PARKED_EMPTY_ASR_CURSOR, current)
+
+    store.run(commit)
+
+
+# Any of these on a recovery marker means a provider attempt was started or settled.
+RECOVERY_ATTEMPT_KEYS = (
+    'started_at',
+    'settled_at',
+    'recognizers',
+    'provider',
+    'paid_attempt',
+    'missing_result_history',
+)
+
+
+def empty_asr_recovery_unattempted(job, now):
+    """A never-attempted non-language empty_asr worker hold with usable staged input (#28410, #28519)."""
+    if not isinstance(job, dict) or job.get('quarantine_reason') != 'worker_failed':
+        return False
+    worker_failure = job.get('worker_failure')
+    if not isinstance(worker_failure, dict) or worker_failure.get('reason') != 'empty_asr':
+        return False
+    if language_guarded(job):
+        return False
+    marker = job.get('recovery') or {}
+    if not isinstance(marker, dict) or any(key in marker for key in RECOVERY_ATTEMPT_KEYS):
+        return False
+    if any(job.get(key) for key in ('silence_disposition', 'terminal_disposition', 'speech_redrive')):
+        return False
+    staged = staged_enqueue(job)
+    return staged is not None and not (age_deleted(job) and now - staged >= TERMINAL_SECONDS)
 
 
 def held_recovery_can_prepare(job):
@@ -188,9 +273,24 @@ def held_recovery_can_prepare(job):
         if 0 < settled <= redriven <= quarantined:
             return True
     # Never replace a provider attempt solely because a row says "held".
-    return not any(
-        key in marker
-        for key in ('started_at', 'settled_at', 'recognizers', 'provider', 'paid_attempt', 'missing_result_history')
+    return not any(key in marker for key in RECOVERY_ATTEMPT_KEYS)
+
+
+def language_recovery_unattempted(job, now):
+    """A language-guarded hold that no recovery, redrive or disposition has touched, whose staged
+    input still exists: ordinary language recovery is still its path (#28410). Age ends only
+    inputs the staging bucket still deletes by age (#27930)."""
+    if not isinstance(job, dict):
+        return False
+    marker = job.get('recovery') or {}
+    staged = staged_enqueue(job)
+    return (
+        language_guarded(job)
+        and isinstance(marker, dict)
+        and not any(key in marker for key in RECOVERY_ATTEMPT_KEYS)
+        and not any(job.get(key) for key in ('silence_disposition', 'terminal_disposition', 'speech_redrive'))
+        and staged is not None
+        and not (age_deleted(job) and now - staged >= TERMINAL_SECONDS)
     )
 
 
@@ -224,9 +324,18 @@ class RecoveryStore(RecoveryFence):
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             quarantined_at = job.get('quarantined_at', 0)
+            unparked_at = job.get('empty_asr_unparked_at')
             staged = staged_enqueue(job)
+            recently_unparked = (
+                job.get('recovery_state') == 'held'
+                and isinstance(unparked_at, (int, float))
+                and not isinstance(unparked_at, bool)
+                and math.isfinite(unparked_at)
+                and unparked_at >= before
+            )
             if (
-                type(quarantined_at) not in (float, int)
+                recently_unparked
+                or type(quarantined_at) not in (float, int)
                 or not 0 < quarantined_at < before
                 or staged is None
                 or (age_deleted(job) and now - staged >= TERMINAL_SECONDS)
@@ -234,6 +343,69 @@ class RecoveryStore(RecoveryFence):
             ):
                 return False
             job.update(state='quarantine_parked', recovery_state='parked', quarantine_parked_at=now)
+            tx.put('jobs', segment_id, job)
+            return True
+
+        return self._run(commit)
+
+    def unpark_empty_asr(self, segment_id, owner_id, *, clock):
+        """Return a parked, never-attempted non-language empty_asr hold to quarantined/held (#28410)."""
+
+        def commit(tx):
+            job, binding = self.checked(tx, segment_id)
+            cursor = tx.get('control', RECOVERY_PARKED_EMPTY_ASR_CURSOR)
+            # Sample on each transaction attempt, including a retry across a UTC hour boundary.
+            now = clock()
+            if (
+                binding.owner_id != owner_id
+                or job.get('state') != 'quarantine_parked'
+                or job.get('recovery_state') != 'parked'
+                or not empty_asr_recovery_unattempted(job, now)
+                or not Scheduler.held_requeue_eligible(tx, job, now)
+            ):
+                return 'refused'
+            hour_bucket = int(now // 3600)
+            count = empty_asr_hour_count(cursor, hour_bucket)
+            if count is None or count >= parked_empty_asr_max_per_hour():
+                return 'rate_limited'
+            cursor.update(hour_bucket=hour_bucket, hour_count=count + 1)
+            tx.put('control', RECOVERY_PARKED_EMPTY_ASR_CURSOR, cursor)
+            job.pop('quarantine_parked_at', None)
+            job.update(
+                state='quarantined',
+                recovery_state='held',
+                empty_asr_unparked_at=now,
+                held_deadline_at=now + HELD_DEAD_LETTER_SECONDS,
+            )
+            tx.put('jobs', segment_id, job)
+            return 'unparked'
+
+        return self._run(commit)
+
+    def unpark_language(self, segment_id, owner_id, now):
+        """Return a parked, never-attempted language hold to quarantined/held for ordinary recovery (#28410).
+
+        The content/privacy CAS and dormant-hold checks of requeue_quarantined, without the GPU ring that
+        refuses this audio. A fresh held deadline keeps the dead-letter tick off it while recovery prepares.
+        """
+
+        def commit(tx):
+            job, binding = self.checked(tx, segment_id)
+            if (
+                binding.owner_id != owner_id
+                or job.get('state') != 'quarantine_parked'
+                or job.get('recovery_state') != 'parked'
+                or not language_recovery_unattempted(job, now)
+                or not Scheduler.held_requeue_eligible(tx, job, now)
+            ):
+                return False
+            job.pop('quarantine_parked_at', None)
+            job.update(
+                state='quarantined',
+                recovery_state='held',
+                language_unparked_at=now,
+                held_deadline_at=now + HELD_DEAD_LETTER_SECONDS,
+            )
             tx.put('jobs', segment_id, job)
             return True
 
@@ -261,9 +433,9 @@ class RecoveryStore(RecoveryFence):
                     or expired_at >= dead_before
                 ):
                     return None
-            if dead_before is not None and retained_digest_changed_held(job):
-                # A repeatedly disagreeing pinned source can never satisfy its
-                # manifest; nightly maintenance must not spend a requeue on it.
+            if dead_before is not None and refused_for_good(job):
+                # Deleted audio, or a source that can never satisfy its
+                # manifest: nightly maintenance must not spend a requeue on it.
                 return None
             return Scheduler.requeue_quarantined_in_transaction(tx, job, now, account=expected_job is None)
 
@@ -402,10 +574,11 @@ class RecoveryStore(RecoveryFence):
 
         return self._run(commit)
 
-    def shorten_wake(self, segment_id, seq, now, rewake_seconds):
-        """Re-arm sooner after wake ``seq`` was delivered (or failed to enqueue)
-        and left the intent prepared. Only that same wake is shortened, so a stale
-        delivery never cuts the lease of a newer outstanding wake."""
+    def shorten_wake(self, segment_id, seq, now, rewake_seconds, *, outlast_lease=False):
+        """Re-arm after wake ``seq`` was delivered (or failed to enqueue) and left the
+        intent prepared. Only that same wake is re-armed, so a stale delivery never
+        cuts the lease of a newer outstanding wake. The pause only ever shortens the
+        lease unless ``outlast_lease``, for a unit held many times in a row."""
 
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
@@ -419,7 +592,7 @@ class RecoveryStore(RecoveryFence):
                 # Already re-armed at least as soon. An expired lease is re-armed
                 # too, so a custody probe racing this delivery cannot restore
                 # the full lease (extend_wake skips a live wake_until).
-                or now < wake.get('wake_until', 0) <= now + rewake_seconds
+                or (not outlast_lease and now < wake.get('wake_until', 0) <= now + rewake_seconds)
             ):
                 return False
             job['recovery_wake'] = {**wake, 'wake_until': now + rewake_seconds}
@@ -505,9 +678,48 @@ class RecoveryStore(RecoveryFence):
                 raise ValueError('speech-floor limit requires its measured VAD evidence')
             job['recovery']['provider'] = provider
             job['recovery']['started_at'] = now
+            job.pop(CUT_FIELD, None)
             if operator_paid_attempt:
                 attempted(job['recovery'], 'soniox', max_attempts=2)
             record_period(job, legacy_usage_period)
+            tx.put('jobs', segment_id, job)
+            return True
+
+        return self._run(commit)
+
+    def refuse_send(self, segment_id, token, now, refusal, *, started, spent=False):
+        """``started``: the caller won ``start``; else a running attempt is not its own. ``spent``: a request that may
+        cost money left, so the proof of it stays and only deleted audio can end here.
+
+        Deleted audio is held for good, so its recording goes on without it. (A card the store's own fence
+        calls deleted never gets here: ``checked`` raises.) Any other piece is prepared again, unspent; one
+        that waits on deleted time is marked, so later pieces pass it."""
+        deleted = refusal.outcome == DispatchRefusalReason.DELETED
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            recovery = job.get('recovery') or {}
+            if (
+                job.get('state') != 'quarantined'
+                or job.get('recovery_state') != ('running' if started else 'prepared')
+                or recovery.get('token') != token
+            ):
+                return False
+            if spent and not deleted:
+                raise ValueError('a spent intent is never prepared again')
+            if not spent:
+                recovery = {k: v for k, v in recovery.items() if k not in {'provider', 'started_at', 'recognizers'}}
+            job['recovery'] = recovery
+            if deleted:
+                job['recovery_state'] = 'failed_held'
+                if batch_held_dead_letter_enabled():
+                    job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
+                recovery.update(settled_at=now, refusal={'reason': AUDIO_DELETED})
+            else:
+                job['recovery_state'] = 'prepared'
+            job.pop(CUT_FIELD, None)
+            if not deleted and refusal.outcome != DispatchRefusalReason.UNAVAILABLE:
+                job[CUT_FIELD] = True
             tx.put('jobs', segment_id, job)
             return True
 
@@ -783,7 +995,9 @@ class RecoveryStore(RecoveryFence):
         independent_silence=False,
         speech_floor_limit_seconds=None,
         previous_token=None,
+        started_at=None,
     ):
+        """``started_at``: settle only this attempt. An intent given back unspent starts again with the same token."""
         retirement = bool(result_uri) and result_attach_retirement_enabled()
 
         def commit(tx):
@@ -824,6 +1038,7 @@ class RecoveryStore(RecoveryFence):
                 or (job.get('recovery_state') != 'running' and not previous_result)
                 or (previous_token is not None and not previous_result)
                 or marker.get('token') != token
+                or started_at not in (None, marker.get('started_at'))
                 or job.get('result')
                 or existing
             ):
@@ -1075,6 +1290,48 @@ def fresh_recovery_candidates(
     return rows
 
 
+PARKED_EMPTY_ASR_SELECT_FIELDS = (
+    'owner_id',
+    'recovery_state',
+    'quarantine_reason',
+    'worker_failure',
+    'stt_route',
+    'recovery',
+    'audio_uri',
+    'audio_staged_at',
+    'enqueued_at',
+    'silence_disposition',
+    'terminal_disposition',
+    'speech_redrive',
+)
+
+
+@read_origin('job:batch_pipeline_quarantine_recovery:parked_empty_asr_candidates')
+def parked_empty_asr_candidates(client, namespace: str, limit: int = 64, *, after_id: str | None = None):
+    """Parked rows in document order with minimal projected fields for empty_asr pre-filtering (#28410)."""
+    collection = client.collection(f'{namespace}_jobs')
+    query = collection.where('state', '==', 'quarantine_parked').order_by('__name__')
+    if after_id is not None:
+        query = query.start_after({'__name__': collection.document(after_id)})
+    rows = query.select(PARKED_EMPTY_ASR_SELECT_FIELDS).limit(max(1, min(limit, 64))).stream()
+    return [(doc.id, doc.to_dict() or {}) for doc in rows]
+
+
+@read_origin('job:batch_pipeline_quarantine_recovery:parked_language_candidates')
+def parked_language_candidates(client, namespace: str, owner_id: str | None, limit: int = 8, *, after_id=None):
+    """Parked rows in document order, of one owner or of all (None). The caller keeps only
+    never-attempted language holds; unparking moves a row out of this state (#28410)."""
+    collection = client.collection(f'{namespace}_jobs')
+    query = collection
+    if owner_id is not None:
+        query = query.where('owner_id', '==', owner_id)
+    query = query.where('state', '==', 'quarantine_parked').order_by('__name__')
+    if after_id is not None:
+        query = query.start_after({'__name__': collection.document(after_id)})
+    rows = query.select(['owner_id']).limit(max(1, min(limit, 64))).stream()
+    return [(doc.id, (doc.to_dict() or {}).get('owner_id')) for doc in rows]
+
+
 @read_origin('job:batch_pipeline_quarantine_recovery:held_candidates')
 def held_candidates(client, namespace: str, limit: int = 32, *, after_id: str | None = None):
     """Held/failed_held units in document order for the partial scan; eligibility is rechecked per upload."""
@@ -1185,7 +1442,11 @@ def cancel_fenced_recovery(store, segment_id):
     if hasattr(store, 'cancel_fenced_recovery'):
         return store.cancel_fenced_recovery(segment_id)
     from google.cloud import firestore
-    from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+    from database.batch_pipeline_privacy import (
+        STRUCTURAL_REASONS,
+        BatchPrivacyBlocked,
+        assert_batch_write_allowed,
+    )
 
     ref = store.client.collection(f'{store.namespace}_jobs').document(segment_id)
 
@@ -1210,7 +1471,9 @@ def cancel_fenced_recovery(store, segment_id):
                 from database.pendant_journal_intake import check_journal_generation
 
                 check_journal_generation(store.client, transaction, binding.owner_id, job['journal_generation'])
-        except BatchPrivacyBlocked:
+        except BatchPrivacyBlocked as error:
+            if error.reason in STRUCTURAL_REASONS:
+                return False
             transaction.update(ref, {'recovery_state': 'cancelled'})
             return True
         return False

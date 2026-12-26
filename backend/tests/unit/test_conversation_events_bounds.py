@@ -59,6 +59,10 @@ _request_deadline_spec = _importlib_util.spec_from_file_location(
 )
 request_deadline_real = _importlib_util.module_from_spec(_request_deadline_spec)
 _request_deadline_spec.loader.exec_module(request_deadline_real)
+_raise_site_path = _BACKEND / "utils" / "other" / "raise_site.py"
+_raise_site_spec = _importlib_util.spec_from_file_location("_omi_real_raise_site_events", str(_raise_site_path))
+raise_site_real = _importlib_util.module_from_spec(_raise_site_spec)
+_raise_site_spec.loader.exec_module(raise_site_real)
 
 
 def _pkg(name):
@@ -148,12 +152,19 @@ def router():
     deletion_marker = ModuleType("database.account_deletion_marker")
     deletion_marker.account_deletion_blocks_user_work = lambda _uid: False
 
+    conversation_markers = _pkg("database.conversation_markers")
+    conversation_markers.ConversationMarkersUnavailable = type("ConversationMarkersUnavailable", (RuntimeError,), {})
+
     v3_fence = ModuleType("database.conversations_v3_fence")
     v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
 
     gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
     gateway_error_contract.BYOK_INVALID_KEY_ERROR_DETAIL = {"code": "byok_invalid_key"}
     gateway_error_contract.BYOK_QUOTA_ERROR_DETAIL = {"code": "byok_quota"}
+    gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL = {
+        "code": "conversation_processing_retryable"
+    }
+    gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS = "2"
     gateway_error_contract.reprocess_not_completed_http_exception = lambda _error: HTTPException(status_code=503)
     gateway_error_contract.reprocess_request_budget_http_exception = lambda **kwargs: HTTPException(status_code=503)
 
@@ -178,6 +189,8 @@ def router():
         "database.legal_holds": legal_holds,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),
+        "database.conversation_markers": conversation_markers,
+        "database.conversation_disclosure": _pkg("database.conversation_disclosure"),
         "database.hidden_noise_counts": _pkg("database.hidden_noise_counts"),
         "database.screen_frames": _pkg("database.screen_frames"),
         "database.action_items": _pkg("database.action_items"),
@@ -224,6 +237,7 @@ def router():
         "utils.other.account_gate_http": _pkg("utils.other.account_gate_http"),
         "utils.other.list_budget": list_budget_real,
         "utils.other.request_deadline": request_deadline_real,
+        "utils.other.raise_site": raise_site_real,
         # These tests exercise event/speaker handlers, not list serving. Keep
         # the new router collaborator inside this fixture's existing isolation.
         "utils.cloud_tasks": cloud_tasks,
@@ -256,6 +270,11 @@ def router():
     fakes["utils.conversations.v3.end_requests"].TAPPED_AT_HEADER = "X-Omi-End-Tapped-At"
 
     with stub_modules(fakes):
+        # Teaching binds conversations_db at import. It must use this fixture's database too.
+        load_module_fresh(
+            "utils.speaker_assignment_teaching",
+            str(_BACKEND / "utils" / "speaker_assignment_teaching.py"),
+        )
         conv = load_module_fresh(
             "routers.conversations",
             os.path.join(str(_BACKEND), "routers", "conversations.py"),
@@ -361,7 +380,7 @@ def _segment_assign_handler(conv):
 def manual_command_seam(router, monkeypatch):
     """Route contract uses real selection policy; transaction coverage is separate."""
 
-    def assign(uid, cid, **kwargs):
+    def assign(uid, cid, *, live_capture, **kwargs):
         convo = router.conv.deserialize_conversation({})
         raw = dict(
             status=getattr(convo, 'status', None),

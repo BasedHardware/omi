@@ -1,3 +1,6 @@
+import type { AudioUrlsResponse } from './omiApi.generated';
+import { playbackFiles, type PlaybackFile } from './conversationPlayback';
+import type { User } from 'firebase/auth';
 import { getIdToken } from './firebase';
 import { version as webAppVersion } from '../../package.json';
 import { getWebDeviceIdHash } from './clientDevice';
@@ -8,10 +11,13 @@ import {
 } from './planStorefront';
 import {
   invalidateCache,
+  setCache,
   invalidationPatterns,
   fetchWithCache,
   cacheKeys,
   CACHE_TTL,
+  cacheSession,
+  getCacheOwner,
 } from './cache';
 import type {
   Conversation,
@@ -28,7 +34,6 @@ import type {
   MessageChunk,
   MessageChunkType,
   MessageFile,
-  AudioFileUrlInfo,
 } from '@/types/conversation';
 // Generated REST response envelopes (backend OpenAPI authority).
 import type {
@@ -40,6 +45,7 @@ import type {
   StoreRecordingPermissionResponse,
   ClientFlagsResponse,
   ConnectorAccess,
+  PersonaSources,
 } from './omiApi.generated';
 import {
   normalizeKnowledgeLedgerMemories,
@@ -93,14 +99,33 @@ interface AuthenticatedResponse<T> {
   response: Response;
 }
 
+/** The token of the current sign-in, or null if that sign-in ends while it loads. */
+async function getSessionToken(): Promise<string | null> {
+  const isCurrent = cacheSession();
+  const token = await getIdToken(getCacheOwner());
+  return isCurrent() ? token : null;
+}
+
+const SESSION_ENDED = 'The signed-in account changed';
+
+/** `fetch` that reports back only within the sign-in that sent the request. */
+async function sessionFetch(url: string, options: RequestInit): Promise<Response> {
+  const isCurrent = cacheSession();
+  const response = await fetch(url, options);
+  if (!isCurrent()) throw new Error(SESSION_ENDED);
+  return response;
+}
+
 async function fetchWithAuthResponse<T>(
   endpoint: string,
   options: RequestInit = {},
+  owner?: User,
 ): Promise<AuthenticatedResponse<T>> {
+  const isCurrent = owner ? () => true : cacheSession();
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await (owner ? owner.getIdToken() : getSessionToken());
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -126,9 +151,11 @@ async function fetchWithAuthResponse<T>(
   if (deviceIdHash) {
     headers.set('X-Device-Id-Hash', deviceIdHash);
   }
+  // Send only within the sign-in that started the request
+  if (!isCurrent()) throw new Error(SESSION_ENDED);
 
   try {
-    const response = await fetch(url, {
+    const response = await (owner ? fetch : sessionFetch)(url, {
       ...options,
       headers,
     });
@@ -166,7 +193,9 @@ async function fetchWithAuthResponse<T>(
       return { data: undefined as T, response };
     }
 
-    return { data: await response.json(), response };
+    const data = await response.json();
+    if (!isCurrent()) throw new Error(SESSION_ENDED);
+    return { data, response };
   } catch (fetchError) {
     if (fetchError instanceof TypeError && fetchError.message === 'Failed to fetch') {
       console.error('Network error - possible CORS issue or API unavailable');
@@ -178,8 +207,12 @@ async function fetchWithAuthResponse<T>(
   }
 }
 
-async function fetchWithAuth<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const { data } = await fetchWithAuthResponse<T>(endpoint, options);
+async function fetchWithAuth<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  owner?: User,
+): Promise<T> {
+  const { data } = await fetchWithAuthResponse<T>(endpoint, options, owner);
   return data;
 }
 
@@ -195,6 +228,11 @@ export interface GetConversationsParams {
   endDate?: Date;
   folderId?: string;
   starred?: boolean;
+  /**
+   * How far the server moved through stored rows, and whether more follow. It skips
+   * hidden rows, so the number of conversations returned says neither.
+   */
+  onPage?: (page: { storageRows: number; hasMore: boolean; truncated: boolean }) => void;
 }
 
 /** Flags owned by Omi's flag store for this account; unlisted keys keep reading PostHog. */
@@ -227,6 +265,11 @@ export async function getClientFlags(): Promise<ClientFlagsResponse> {
   return fetchWithAuth<ClientFlagsResponse>('/v1/flags?surface=web-app');
 }
 
+/** The server ran out of time and sent only the start of the page. */
+function isTruncated(response: Response): boolean {
+  return response.headers.get('X-Omi-List-Truncated')?.toLowerCase() === 'true';
+}
+
 export async function getConversations(
   params: GetConversationsParams = {},
 ): Promise<Conversation[]> {
@@ -239,6 +282,7 @@ export async function getConversations(
     endDate,
     folderId,
     starred,
+    onPage,
   } = params;
 
   const queryParams = new URLSearchParams({
@@ -264,14 +308,40 @@ export async function getConversations(
     queryParams.set('starred', starred.toString());
   }
 
-  return fetchWithAuth<Conversation[]>(`/v1/conversations?${queryParams}`);
+  const { data, response } = await fetchWithAuthResponse<Conversation[]>(
+    `/v1/conversations?${queryParams}`,
+  );
+  const storageRows = response.headers.get('X-Omi-Conversation-Page-Size');
+  const hasMore = response.headers.get('X-Omi-Has-More');
+  const truncated = isTruncated(response);
+  if ((storageRows !== null && hasMore !== null) || truncated)
+    onPage?.({
+      storageRows: Number(storageRows ?? data.length),
+      hasMore: truncated || hasMore === 'true',
+      truncated,
+    });
+  return data;
 }
 
 /**
  * Get a single conversation by ID
  * Uses centralized cache with request deduplication
  */
-export async function getConversation(id: string): Promise<Conversation> {
+export async function getConversation(
+  id: string,
+  mode: 'read' | 'open' | 'poll' = 'read',
+): Promise<Conversation> {
+  // Neither an auto-selected outline in cache nor an in-flight prefetch can satisfy a click.
+  if (mode !== 'read') {
+    const row = await fetchWithAuth<Conversation>(
+      `/v1/conversations/${encodeURIComponent(id)}${
+        mode === 'poll' ? '?status_poll=1' : ''
+      }`,
+      mode === 'open' ? { headers: { 'X-Omi-Recording-Detail': '1' } } : {},
+    );
+    setCache(cacheKeys.conversation(id), row, CACHE_TTL.SHORT);
+    return row;
+  }
   return fetchWithCache<Conversation>(
     cacheKeys.conversation(id),
     () => fetchWithAuth<Conversation>(`/v1/conversations/${id}`),
@@ -440,9 +510,11 @@ export async function processInProgressConversation(): Promise<CreateConversatio
  * Prefer this over processInProgressConversation when a socket owns a
  * conversation_id — the Redis in_progress pointer is shared across device +
  * web and must not steal a pendant session (#5388).
+ * `owner` sends it for the account that recorded, whoever is signed in by then.
  */
 export async function finalizeConversationById(
   conversationId: string,
+  owner?: User,
 ): Promise<CreateConversationResponse | null> {
   try {
     const result = await fetchWithAuth<CreateConversationResponse>(
@@ -451,6 +523,7 @@ export async function finalizeConversationById(
         method: 'POST',
         body: JSON.stringify({}),
       },
+      owner,
     );
     invalidateCache(invalidationPatterns.conversations);
     return result;
@@ -615,6 +688,8 @@ export interface GetMemoriesParams {
   offset?: number;
   categories?: MemoryCategory[];
   cursor?: string;
+  /** For the Memories list alone, which marks the `owner_only` rows this adds. */
+  includeOwnSensitive?: boolean;
 }
 
 export interface MemoriesPage {
@@ -627,13 +702,14 @@ export interface MemoriesPage {
 export async function getMemoriesPage(
   params: GetMemoriesParams = {},
 ): Promise<MemoriesPage> {
-  const { limit = 100, offset = 0, cursor } = params;
+  const { limit = 100, offset = 0, cursor, includeOwnSensitive } = params;
 
   const queryParams = new URLSearchParams({
     limit: limit.toString(),
     offset: cursor ? '0' : offset.toString(),
   });
   if (cursor) queryParams.set('cursor', cursor);
+  if (includeOwnSensitive) queryParams.set('include_own_sensitive', 'true');
 
   const { data: raw, response } = await fetchWithAuthResponse<unknown>(
     `/v3/memories?${queryParams}`,
@@ -641,7 +717,7 @@ export async function getMemoriesPage(
   return {
     memories: normalizeKnowledgeLedgerMemories(raw),
     nextCursor: response.headers.get('X-Omi-Memory-Next-Cursor'),
-    truncated: response.headers.get('X-Omi-List-Truncated')?.toLowerCase() === 'true',
+    truncated: isTruncated(response),
   };
 }
 
@@ -724,9 +800,9 @@ export async function createMemory(params: CreateMemoryParams): Promise<Memory> 
  * Update memory content
  */
 export async function updateMemoryContent(id: string, content: string): Promise<void> {
-  const encodedValue = encodeURIComponent(content);
-  await fetchWithAuth(`/v3/memories/${id}?value=${encodedValue}`, {
+  await fetchWithAuth(`/v3/memories/${id}`, {
     method: 'PATCH',
+    body: JSON.stringify({ value: content }),
   });
   invalidateCache(invalidationPatterns.memories);
 }
@@ -1139,10 +1215,11 @@ export async function sendMessageStream(
     } | null;
   },
 ): Promise<void> {
+  const isCurrent = cacheSession();
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1195,7 +1272,8 @@ export async function sendMessageStream(
       try {
         const pause = JSON.parse(errorText)?.detail?.chat_at_cap;
         if (pause?.state === 'paused' && pause.trigger === 'usage_budget') {
-          window.dispatchEvent(new CustomEvent('omi-chat-paused', { detail: pause }));
+          if (isCurrent())
+            window.dispatchEvent(new CustomEvent('omi-chat-paused', { detail: pause }));
           throw new Error(pause.title);
         }
       } catch (error) {
@@ -1278,7 +1356,7 @@ export async function uploadChatFiles(
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1303,7 +1381,7 @@ export async function uploadChatFiles(
     formData.append('files', file, file.name);
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1336,7 +1414,7 @@ export async function transcribeVoiceMessage(audioBlob: Blob): Promise<string> {
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1360,7 +1438,7 @@ export async function transcribeVoiceMessage(audioBlob: Blob): Promise<string> {
     headers['X-Device-Id-Hash'] = deviceIdHash;
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers,
     body: formData,
@@ -1442,6 +1520,10 @@ export async function getApp(appId: string): Promise<App> {
   return fetchWithAuth<App>(`/v1/apps/${appId}`);
 }
 
+export function getPersonaSources(signal: AbortSignal): Promise<PersonaSources[]> {
+  return fetchWithAuth<PersonaSources[]>('/v1/apps/persona-sources', { signal });
+}
+
 /**
  * Get app categories
  */
@@ -1510,7 +1592,7 @@ export async function createApp(
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1528,7 +1610,7 @@ export async function createApp(
     formData.append('file', imageFile, imageFile.name);
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1556,7 +1638,7 @@ export async function updateApp(
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1577,7 +1659,7 @@ export async function updateApp(
     formData.append('file', imageFile, imageFile.name);
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1588,7 +1670,19 @@ export async function updateApp(
   if (!response.ok) {
     const errorText = await response.text().catch(() => 'No error body');
     console.error('Update app error:', response.status, errorText);
-    throw new Error(`Failed to update app: ${response.status}`);
+    let detail: unknown = null;
+    if (response.status === 409) {
+      try {
+        detail = JSON.parse(errorText)?.detail;
+      } catch {
+        // Not JSON: the status below is all there is to show.
+      }
+    }
+    throw new Error(
+      typeof detail === 'string' && detail
+        ? detail
+        : `Failed to update app: ${response.status}`,
+    );
   }
 }
 
@@ -1601,7 +1695,7 @@ export async function updateApp(
  * with a specific reason, so that detail is surfaced instead of the status code.
  */
 export async function reEnableApp(appId: string): Promise<void> {
-  const token = await getIdToken();
+  const token = await getSessionToken();
   if (!token) {
     throw new Error('Not authenticated');
   }
@@ -1609,7 +1703,7 @@ export async function reEnableApp(appId: string): Promise<void> {
   const formData = new FormData();
   formData.append('app_data', JSON.stringify({ id: appId, disabled: false }));
 
-  const response = await fetch(`${API_BASE_URL}/v1/apps/${appId}`, {
+  const response = await sessionFetch(`${API_BASE_URL}/v1/apps/${appId}`, {
     method: 'PATCH',
     headers: { Authorization: `Bearer ${token}` },
     body: formData,
@@ -1640,7 +1734,7 @@ export async function uploadAppThumbnail(file: File): Promise<ThumbnailUploadRes
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1655,7 +1749,7 @@ export async function uploadAppThumbnail(file: File): Promise<ThumbnailUploadRes
   const formData = new FormData();
   formData.append('file', file, file.name);
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1697,6 +1791,7 @@ export async function generateAppDescriptionAndEmoji(
   name: string,
   prompt: string,
 ): Promise<{ description: string; emoji: string }> {
+  const isCurrent = cacheSession();
   try {
     const response = await fetchWithAuth<{
       description: string;
@@ -1709,59 +1804,22 @@ export async function generateAppDescriptionAndEmoji(
       description: response.description || '',
       emoji: response.emoji || '✨',
     };
-  } catch {
+  } catch (error) {
+    if (!isCurrent()) throw error;
     // Fallback: generate description only and use default emoji
     const description = await generateAppDescription(name, prompt);
     return { description, emoji: '✨' };
   }
 }
 
-/**
- * Get proactive notification scopes
- * Note: This endpoint may not exist in all API versions, returns empty array on 404
- */
+/** Get the notification scopes an app can ask for. */
 export async function getNotificationScopes(): Promise<NotificationScope[]> {
-  try {
-    const token = await getIdToken();
-    if (!token) return [];
-
-    const response = await fetch(`${API_BASE_URL}/v1/app/proactive-notification-scopes`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-App-Platform': 'web',
-      },
-    });
-
-    if (!response.ok) return [];
-    return response.json();
-  } catch {
-    return [];
-  }
+  return fetchWithAuth<NotificationScope[]>('/v1/app/proactive-notification-scopes');
 }
 
-/**
- * Get available payment plans
- * Note: This endpoint may not exist in all API versions, returns empty array on 404
- */
+/** Get available payment plans */
 export async function getPaymentPlans(): Promise<PaymentPlan[]> {
-  try {
-    const token = await getIdToken();
-    if (!token) return [];
-
-    const response = await fetch(`${API_BASE_URL}/v1/app/plans`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-App-Platform': 'web',
-      },
-    });
-
-    if (!response.ok) return [];
-    return response.json();
-  } catch {
-    return [];
-  }
+  return fetchWithAuth<PaymentPlan[]>('/v1/app/plans');
 }
 
 // ============================================================================
@@ -1898,11 +1956,24 @@ export async function getDeveloperWebhook(type: WebhookType): Promise<WebhookSet
 }
 
 /**
- * Set developer webhook URL
+ * Set developer webhook URL, which also turns the webhook on
  */
 export async function setDeveloperWebhook(type: WebhookType, url: string): Promise<void> {
   await fetchWithAuth(`/v1/users/developer/webhook/${type}`, {
     method: 'POST',
+    body: JSON.stringify({ url }),
+  });
+}
+
+/**
+ * Save a developer webhook URL without turning the webhook on
+ */
+export async function setDeveloperWebhookUrlOnly(
+  type: WebhookType,
+  url: string,
+): Promise<void> {
+  await fetchWithAuth(`/v1/users/developer/webhook/${type}`, {
+    method: 'PUT',
     body: JSON.stringify({ url }),
   });
 }
@@ -2073,13 +2144,17 @@ export async function getStorefront(params: {
  */
 export async function createCheckoutSession(
   priceId: string,
+  promotionCode?: string,
 ): Promise<CheckoutSessionResponse | null> {
   try {
     const response = await fetchWithAuth<CheckoutSessionResponse>(
       '/v1/payments/checkout-session',
       {
         method: 'POST',
-        body: JSON.stringify({ price_id: priceId }),
+        body: JSON.stringify({
+          price_id: priceId,
+          promotion_code: promotionCode?.trim() || undefined,
+        }),
       },
     );
     return response;
@@ -2428,7 +2503,9 @@ export async function createMcpApiKey(
   name: string,
   scopes?: readonly string[],
 ): Promise<McpApiKey> {
+  const isCurrent = cacheSession();
   const requestedScopes = scopes ?? (await getMcpDefaultScopes());
+  if (!isCurrent()) throw new Error(SESSION_ENDED);
   return fetchWithAuth<McpApiKey>('/v1/mcp/keys', {
     method: 'POST',
     body: JSON.stringify({ name, scopes: requestedScopes }),
@@ -2485,7 +2562,7 @@ function hasExportCompletionSuffix(chunks: readonly Uint8Array[]): boolean {
 export async function exportAllData(): Promise<Blob> {
   let status: number | undefined;
   try {
-    const token = await getIdToken();
+    const token = await getSessionToken();
     if (!token) throw new DataExportError('failed');
 
     const response = await fetch(`${API_BASE_URL}${EXPORT_ROUTE}?stream=true`, {
@@ -2790,46 +2867,40 @@ export function getAudioStreamUrl(
 export async function getConversationAudioUrls(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<AudioFileUrlInfo[]> {
-  try {
-    const response = await fetchWithAuth<{ audio_files: AudioFileUrlInfo[] }>(
-      `/v1/sync/audio/${conversationId}/urls`,
-      { signal },
-    );
-    return response.audio_files || [];
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      return []; // Silently return empty for aborted requests
-    }
-    console.error('Error fetching audio URLs:', error);
-    return [];
-  }
+  onOriginals?: (ids: string[]) => void,
+): Promise<PlaybackFile[]> {
+  const response = await fetchWithAuth<AudioUrlsResponse>(
+    `/v1/sync/audio/${conversationId}/urls`,
+    { signal },
+  );
+  if (!signal?.aborted) onOriginals?.(response.original_file_ids ?? []);
+  return playbackFiles(response);
 }
 
 /**
  * Get signed URLs plus the server's poll hint (poll_after_ms) while
- * playback artifacts are still being built.
+ * playback artifacts are still being built. `failed` means no answer was read.
  * @param conversationId - The conversation ID
  */
 export async function getConversationAudioUrlsWithPoll(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<{ files: AudioFileUrlInfo[]; pollAfterMs: number | null }> {
+): Promise<{ files: PlaybackFile[]; pollAfterMs: number | null; failed?: boolean }> {
   try {
-    const response = await fetchWithAuth<{
-      audio_files: AudioFileUrlInfo[];
-      poll_after_ms?: number | null;
-    }>(`/v1/sync/audio/${conversationId}/urls`, { signal });
+    const response = await fetchWithAuth<AudioUrlsResponse>(
+      `/v1/sync/audio/${conversationId}/urls`,
+      { signal },
+    );
     return {
-      files: response.audio_files || [],
+      files: playbackFiles(response),
       pollAfterMs: response.poll_after_ms ?? null,
     };
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      return { files: [], pollAfterMs: null };
+      return { files: [], pollAfterMs: null, failed: true };
     }
     console.error('Error fetching audio URLs:', error);
-    return { files: [], pollAfterMs: null };
+    return { files: [], pollAfterMs: null, failed: true };
   }
 }
 
@@ -2860,7 +2931,7 @@ export async function precacheConversationAudio(
  * Used when streaming audio directly from API (fallback when signed URLs unavailable)
  */
 export async function getAudioAuthHeaders(): Promise<Record<string, string>> {
-  const token = await getIdToken();
+  const token = await getSessionToken();
   if (!token) {
     throw new Error('Not authenticated');
   }
@@ -2879,11 +2950,12 @@ export async function getAudioAuthHeaders(): Promise<Record<string, string>> {
 export async function fetchAudioBlob(
   conversationId: string,
   audioFileId: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const headers = await getAudioAuthHeaders();
   const url = getAudioStreamUrl(conversationId, audioFileId);
 
-  const response = await fetch(url, { headers });
+  const response = await fetch(url, { headers, signal, cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`Failed to fetch audio: ${response.status} ${response.statusText}`);
   }
@@ -2917,12 +2989,8 @@ function mapFolderResponse(folder: Folder): Folder {
  * Get all folders for the current user
  */
 export async function getFolders(): Promise<Folder[]> {
-  try {
-    const folders = await fetchWithAuth<Folder[]>('/v1/folders');
-    return folders.map(mapFolderResponse);
-  } catch {
-    return [];
-  }
+  const folders = await fetchWithAuth<Folder[]>('/v1/folders');
+  return folders.map(mapFolderResponse);
 }
 
 /**
@@ -3004,31 +3072,6 @@ export async function registerFCMToken(fcmToken: string): Promise<void> {
       time_zone: timeZone,
     }),
   });
-}
-
-/**
- * Unregister FCM token (called on sign out)
- * @param fcmToken - The FCM registration token to remove
- */
-export async function unregisterFCMToken(fcmToken: string): Promise<void> {
-  try {
-    const deviceIdHash = await getWebDeviceIdHash();
-    if (!deviceIdHash) return;
-
-    await fetchWithAuth('/v1/users/fcm-token', {
-      method: 'DELETE',
-      headers: {
-        'X-App-Platform': 'web',
-        'X-Device-Id-Hash': deviceIdHash,
-      },
-      body: JSON.stringify({
-        fcm_token: fcmToken,
-      }),
-    });
-  } catch (error) {
-    // Silently fail on logout - token cleanup is best-effort
-    console.warn('Failed to unregister FCM token:', error);
-  }
 }
 
 // ============================================================================

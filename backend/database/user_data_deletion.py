@@ -1,10 +1,11 @@
 """Account-data erasure across top-level batch stores and recursive user data."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import nullcontext
 from itertools import islice
 
 from config.refactor_modes import default_on
+from config.selfheal_pilot import PILOT_ID
 from database.speaker_evidence_verification import record_checked_sweep
 from database.action_item_fence import fenced_action_item_commit
 from database.home_feed_writer import suppress_during_account_erasure
@@ -24,25 +25,52 @@ from database.enrichment_outbox_schema import (
     receipt_owner_key,
 )
 from database._client import get_data_plane_firestore_client, run_transactional
+from database.account_deletion_creator_apps import creator_owned_app_ids as creator_owned_app_ids, creator_owned_apps
+from database.account_deletion_plugin_holdback import (
+    PluginHoldbackReadError,
+    log_plugin_holdback_unavailable,
+    read_global_preserved_plugin_app_ids,
+    read_preserved_plugin_app_ids,
+    validate_preserved_plugin_app_ids,
+)
 from database.batch_account_authority import account_authority_writer_enabled, mutate_account_authority
+from database.batch_pipeline_privacy import privacy_owner_key
 from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
 from database.memory_collections import RELEASED_MEMORY_CHANGE_HEAD
 from database.people_generation import generation_ref
 from database.plugin_user_state import purge_plugin_user_state
+from database.owner_data_registry import erase_owner_records
 from database import transcript_multipart
 from database.staged_promote_cache import invalidate_around_write
 from database.apps import (
     apps_collection,
+    invalidate_popular_apps_cache_db,
     invalidate_public_approved_apps_cache,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
-    search_apps_db,
+    delete_reviews_by_uid,
+    reviewed_app_ids_by_uid,
 )
-from database.redis_db import delete_app_cache_by_id, delete_generic_cache
+from database.redis_db import delete_app_cache_by_id, delete_generic_cache, remove_app_review_uid
 from utils.observability import speaker_evidence_erasure as metrics
 
 SPEAKER_EVIDENCE_ERASURE_CHECK_ENV = 'SPEAKER_EVIDENCE_ERASURE_CHECK_ENABLED'
 
 logger = logging.getLogger(__name__)
+
+
+def purge_selfheal_pilot_rows(uid: str, client: Any) -> None:
+    """Leave a discoverable parent until all events are gone, even after a partial wipe."""
+    state = client.collection('selfheal_pilot_runs').document(PILOT_ID)
+    rows = state.collection('rows').where(filter=FieldFilter('uid', '==', uid)).limit(100)
+    while page := list(rows.stream()):
+        for snapshot in page:
+            ref = snapshot.reference
+            # Fence charging before enumerating children. An interrupted sweep
+            # can find this row on retry even when the user root is gone.
+            ref.set({'uid': uid})
+            for event in ref.collection('cost_events').list_documents():
+                event.delete()
+            ref.delete()
 
 
 def purge_finalization_jobs(uid: str, client: Any) -> None:
@@ -114,9 +142,83 @@ def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
         batch.commit()
 
 
+def _creator_owned_apps(uid: str, client: Any) -> list[tuple[str, dict[str, Any]]]:
+    """Enumerate creator-owned marketplace apps on ``client`` with authoritative document IDs."""
+    return creator_owned_apps(uid, client)
+
+
+def _resolve_subtree_preserved_ids(
+    uid: str,
+    *,
+    creator_apps: list[tuple[str, dict[str, Any]]],
+    data_plane: Any,
+    require_marker: bool,
+) -> frozenset[str]:
+    """Union per-marker and global holdback IDs, emitting the outage alert log on fail-closed errors."""
+    try:
+        marker_ids = read_preserved_plugin_app_ids(
+            uid,
+            firestore_client=data_plane,
+            require_marker=require_marker,
+        )
+        candidate_ids = [doc_id for doc_id, _ in creator_apps]
+        global_ids = (
+            read_global_preserved_plugin_app_ids(candidate_ids, firestore_client=data_plane)
+            if candidate_ids
+            else frozenset()
+        )
+        return marker_ids | global_ids
+    except PluginHoldbackReadError as exc:
+        log_plugin_holdback_unavailable(
+            reason=exc.reason,
+            source='wipe',
+            uid=uid,
+            error_type=type(exc).__name__,
+        )
+        raise
+
+
 @invalidate_around_write
 @suppress_during_account_erasure
-def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> dict:
+def purge_user_subtree(
+    uid: str,
+    client: Any,
+    delete_collection: Callable,
+    *,
+    preserved_plugin_app_ids: Collection[str] | None = None,
+    require_holdback_marker: bool = False,
+) -> dict:
+    # Read and validate held-back creator app IDs before any deletion (including
+    # top-level batch stores) so an unreadable or malformed preserve list fails closed.
+    data_plane = get_data_plane_firestore_client()
+    initial_preserved = (
+        validate_preserved_plugin_app_ids(preserved_plugin_app_ids)
+        if preserved_plugin_app_ids is not None
+        else frozenset()
+    )
+    require_marker = require_holdback_marker or preserved_plugin_app_ids is not None
+    try:
+        entry_creator_apps = _creator_owned_apps(uid, client)
+    except Exception as exc:
+        log_plugin_holdback_unavailable(
+            reason='creator_apps_read_failed',
+            source='wipe',
+            uid=uid,
+            error_type=type(exc).__name__,
+        )
+        raise PluginHoldbackReadError(
+            f'failed to list creator-owned apps: {type(exc).__name__}',
+            reason='creator_apps_read_failed',
+        ) from exc
+    fresh_preserved = _resolve_subtree_preserved_ids(
+        uid,
+        creator_apps=entry_creator_apps,
+        data_plane=data_plane,
+        require_marker=require_marker,
+    )
+    preserved_ids = initial_preserved | fresh_preserved
+    # ``session_audio_purge_jobs`` is left on purpose, plain uid included: a write can land after this wipe,
+    # and those rows erase it. Their runner drains them (config/storage_retention_registry.yaml).
     # Top-level batch stores are outside users/{uid}; fence and purge them
     # before deleting the last references needed for retryable object erasure.
     from database.batch_pipeline_purge import purge_batch_owner
@@ -126,7 +228,6 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     # lives in the customer data plane (which can differ from this compute
     # client's project). A failed delete must propagate so the account wipe
     # retries it.
-    data_plane = get_data_plane_firestore_client()
     user_ref = client.collection('users').document(uid)
     enrichment_outbox = data_plane.collection(ENRICHMENT_OUTBOX_COLLECTION)
     _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
@@ -139,17 +240,66 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     cohort_ref.delete()
     # Plugins-service credentials (Notion CRM, Zapier, Multion) live outside users/{uid}.
     purge_plugin_user_state(uid, data_plane)
+    # Re-read creator-owned apps and both holdback sources right before deleting so a
+    # holdback written while batch/outbox erasure ran is still honored.
+    try:
+        creator_apps = _creator_owned_apps(uid, client)
+    except Exception as exc:
+        log_plugin_holdback_unavailable(
+            reason='creator_apps_read_failed',
+            source='wipe',
+            uid=uid,
+            error_type=type(exc).__name__,
+        )
+        raise PluginHoldbackReadError(
+            f'failed to list creator-owned apps: {type(exc).__name__}',
+            reason='creator_apps_read_failed',
+        ) from exc
+    preserved_ids |= _resolve_subtree_preserved_ids(
+        uid,
+        creator_apps=creator_apps,
+        data_plane=data_plane,
+        require_marker=require_marker,
+    )
     # Creator-owned marketplace apps live outside users/{uid}; remove their
     # nested API keys/reviews too so final and immediate erasure share parity.
-    for app in search_apps_db(uid, my_apps=True):
-        app_id = app.get('id')
-        if not isinstance(app_id, str) or not app_id:
+    preserved_creator_app_ids: set[str] = set()
+    deleted_popular = False
+    for doc_id, app in creator_apps:
+        if not doc_id:
             raise ValueError('creator-owned app missing id during account deletion')
-        app_ref = client.collection(apps_collection).document(app_id)
+        if app.get('is_popular'):
+            deleted_popular = True
+        if doc_id in preserved_ids:
+            preserved_creator_app_ids.add(doc_id)
+            # Drop the volatile Redis serving projection so no cached copy lingers after
+            # account deletion, while keeping Firestore plugins_data/{doc_id} and all of its
+            # subcollections untouched as immutable evidence.
+            delete_app_cache_by_id(doc_id)
+            logger.info(
+                'Skipping preserved creator-owned app during account deletion owner_hash=%s',
+                privacy_owner_key(uid)[:12],
+            )
+            continue
+        app_ref = client.collection(apps_collection).document(doc_id)
         for subcollection in app_ref.collections():
             delete_collection(subcollection, client=client)
         app_ref.delete()
-        delete_app_cache_by_id(app_id)
+        delete_app_cache_by_id(doc_id)
+    # This user's reviews of other creators' apps (plugins_data/{app_id}/reviews/{uid}) and their
+    # entry in each app's cached review set. Redis goes first so a failure (which fails the wipe)
+    # retries while Firestore still lists the apps; it goes again after, for a reader that
+    # refilled the cache from Firestore in between.
+    reviewed_app_ids = [
+        reviewed_app_id
+        for reviewed_app_id in reviewed_app_ids_by_uid(uid, client)
+        if reviewed_app_id not in preserved_creator_app_ids
+    ]
+    for reviewed_app_id in reviewed_app_ids:
+        remove_app_review_uid(reviewed_app_id, uid)
+    delete_reviews_by_uid(uid, reviewed_app_ids, client)
+    for reviewed_app_id in reviewed_app_ids:
+        remove_app_review_uid(reviewed_app_id, uid)
     # After the deletes, so a concurrent reader cannot refill a catalog that still lists these apps.
     # The shared invalidator also drops process copies here and on every other instance; the legacy
     # key is for revisions that predate the compressed copy. Cache trouble never fails the wipe:
@@ -157,6 +307,8 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
     try:
         invalidate_public_approved_apps_cache()
+        if deleted_popular:
+            invalidate_popular_apps_cache_db()
     except Exception as e:
         logger.warning(f"Public app catalog invalidation failed during account deletion: {e}")
     atomic_root = account_authority_writer_enabled()
@@ -203,12 +355,17 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
         logger.info(f"Deleting user document: {uid}")
         user_ref.delete()
     _sweep_speaker_evidence(uid, data_plane, delete_collection)
+    purge_selfheal_pilot_rows(uid, data_plane)
     purge_finalization_jobs(uid, client)
     # Sweep again after the subtree. A receipt settled after the first UID
     # scan is still findable by its owner handle, even on a rootless retry.
     _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
     _purge_outbox_matches(enrichment_outbox, data_plane, RECEIPT_OWNER_FIELD, receipt_owner_key(uid))
     purge_keyed_notes_attempts(uid, data_plane)
+    # Everything else the storage registry declares outside users/{uid}. Both planes: they can
+    # be different projects, and these stores are reached through either.
+    for plane in (client,) if data_plane is client else (client, data_plane):
+        erase_owner_records(uid, plane, delete_collection)
     return {'status': 'ok', 'message': 'Account deleted successfully'}
 
 

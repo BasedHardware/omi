@@ -31,7 +31,12 @@ MCP_SUPPORTED_SCOPES = MCP_DEFAULT_API_KEY_SCOPES + MCP_OPT_IN_SCOPES
 # Connector product contract. OAuth required scopes are implied only by the
 # authorization server's existing first-party ChatGPT policy. API-key defaults
 # describe client minting, not the legacy key-repair/full-access policy above.
-_CONNECTOR_READ_SCOPES = ("memories.read", "conversations.read", "action_items.read", "goals.read")
+#
+# Every default ``*.read`` scope, derived rather than listed, so a read scope
+# added to MCP_DEFAULT_API_KEY_SCOPES joins read-only keys and connectors
+# without a second edit (David, 2026-12-14). Opt-in scopes are never read
+# defaults: they are outside MCP_DEFAULT_API_KEY_SCOPES by construction.
+_CONNECTOR_READ_SCOPES = tuple(scope for scope in MCP_DEFAULT_API_KEY_SCOPES if scope.endswith(".read"))
 
 CONNECTOR_ACCESS_REGISTRY = {
     "chatgpt": {

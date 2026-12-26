@@ -1,0 +1,4 @@
+{
+  "change": "Fixed a crash that could happen when recording sync retried after a timeout.",
+  "platforms": ["android"]
+}

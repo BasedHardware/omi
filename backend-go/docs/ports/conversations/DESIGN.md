@@ -95,7 +95,8 @@ Deferred fields need their own storage and wire review before projection. Transc
 | --- | --- | --- |
 | Detail | parent lookup, photo scan, optional parts or object read and finalization admission | up to three document reads for the initial inline slice, no writes |
 | List | index page, scan continuation, optional projections, bounded by time and document limits | bounded index scan and fence reads, quantify per case when ported |
-| Count | counts and bounded fallbacks across visibility classes | tenant-scoped metadata scan, capped at 2,000 candidates with a one-row overflow probe. Keep large counts on Python until tenant reads expose aggregation |
+| Count | `count()` with the list filters, less `count_hidden`: layer counts (or filtered layer streams of at most 10,001 rows, 503 past 10,000), deleted and duplicate streams, a one-row hold probe and a hold stream | the same queries, projections and limits in the request's one fenced snapshot, through `TenantReadTx.CountChildrenOrdered` and `StreamChildren`; no tombstone-marker or `sync_merged_into` checks, as Python has none. Python's 503 has its own reason, `conversation_count_scan_budget` |
+| Hidden-noise counts | one `discarded == true` stream by `created_at` descending, `limit(1001)`, row-field filters with Python truthiness | the same stream; no tombstone reads; `truncated` past 1,000 rows |
 | Transcripts | parent plus optional part reads or one object read | fenced parent plus named parts, or a validated object reader and revision recheck |
 | Folder page | folder equality, optional discarded equality, created_at descending and document name descending, offset + limit | same bounded index window plus tombstones and account gate |
 

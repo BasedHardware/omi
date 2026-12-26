@@ -26,6 +26,7 @@ import 'package:omi/utils/conversations/capture_groups.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/utils/folders/folder_icon_mapper.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
@@ -53,13 +54,16 @@ class ConversationDetailHeader extends StatelessWidget {
     final provider = context.watch<ConversationDetailProvider>();
     final conversation = provider.conversationOrNull;
     if (conversation == null) return const SizedBox.shrink();
+    final paused = !ended &&
+        conversation.v3?.tileState == ConversationTileState.live &&
+        LiveConversationPauseButton.pausedFor(context, conversation);
     final recordings = CaptureGroupPresentation.recordings(conversation);
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.md, OmiSpacing.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _titleRow(context, provider, conversation),
+          _titleRow(context, provider, conversation, paused: paused),
           const SizedBox(height: 14),
           Consumer<FolderProvider>(
             builder: (context, folderProvider, _) {
@@ -78,7 +82,7 @@ class ConversationDetailHeader extends StatelessWidget {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  _whenChip(context, conversation),
+                  _whenChip(context, conversation, paused: paused),
                   if (conversation.captureCoverage == 'incomplete')
                     ConversationDetailChip(
                       key: const Key('conversation_partial_recording'),
@@ -115,7 +119,8 @@ class ConversationDetailHeader extends StatelessWidget {
     );
   }
 
-  Widget _titleRow(BuildContext context, ConversationDetailProvider provider, ServerConversation conversation) {
+  Widget _titleRow(BuildContext context, ConversationDetailProvider provider, ServerConversation conversation,
+      {required bool paused}) {
     final v3 = context.watch<ConversationsV3Provider?>();
     final titleStyle = OmiType.title1.copyWith(height: 1.15, letterSpacing: -0.4);
     if (conversation.discarded) return Text(context.l10n.discardedConversation, style: titleStyle);
@@ -140,7 +145,7 @@ class ConversationDetailHeader extends StatelessWidget {
           // A hint shows only while the field is empty, so a live conversation's empty field reads
           // Listening even if the server named it during an edit that skipped the server title.
           hintText: conversation.v3?.tileState == ConversationTileState.live && !ended
-              ? context.l10n.listening
+              ? (paused ? context.l10n.conversationTab : context.l10n.listening)
               : transcriptFallbackTitle(conversation) ??
                   recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
         );
@@ -151,23 +156,14 @@ class ConversationDetailHeader extends StatelessWidget {
   /// "Today 12:40 PM · 14m": when it started and how long it ran, the list row's length rule. A
   /// linked calendar event shows its logo and opens the event. A v3 conversation still in progress
   /// shows "● Live · 11m": the running length its Home row shows.
-  Widget _whenChip(BuildContext context, ServerConversation conversation) {
+  Widget _whenChip(BuildContext context, ServerConversation conversation, {required bool paused}) {
     final live = !ended &&
         context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false) &&
         conversation.v3?.tileState == ConversationTileState.live;
     if (live) {
-      Widget tag(BuildContext context, String duration) {
-        final label = [context.l10n.live, if (duration.isNotEmpty) duration].join(' · ');
-        return Semantics(
-          label: label,
-          excludeSemantics: true,
-          child: ConversationDetailChip(
-            key: const Key('conversation_when_live'),
-            icon: const OmiBreathingDot(),
-            label: label,
-          ),
-        );
-      }
+      Widget tag(BuildContext context, String duration) => ConversationDetailChip.liveStatus(context,
+          key: const Key('conversation_when_live'), paused: paused, length: duration);
+      if (paused) return tag(context, '');
 
       if (ExperimentalDesign.of(context)) {
         return LiveRunningLength.forConversation(

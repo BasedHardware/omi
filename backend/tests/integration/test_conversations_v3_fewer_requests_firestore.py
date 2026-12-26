@@ -32,6 +32,7 @@ from testing.firestore_read_budget import delta_reads, snapshot_reads
 from utils.conversations.v3 import service
 from utils.encryption import decrypt, encrypt
 from utils.home_feed.projection import DISPLAY, VERSION, reveal_display
+from tests.unit.fixtures.card_cut import cut_card
 
 NEW = 'lean_builder_pass,outline_context_on_demand,tombstone_check_written_rows'
 RPCS = ('begin_transaction', 'commit', 'rollback', 'batch_get_documents', 'run_query', 'run_aggregation_query')
@@ -284,6 +285,8 @@ def pair(monkeypatch):
         pytest.skip('requires a loopback Firestore emulator')
     # Compare the legacy experiment arms through the outline policy kill switch.
     monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
+    # Outline Flex (default on) has its own coverage; these arms compare the Standard outline path.
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
     # As in the other builder proofs: production keeps the first-week guarantee off until its gates are met.
@@ -370,9 +373,11 @@ async def test_a_parked_or_busy_account_is_answered_the_same_without_a_lease_wri
         )
     pair.put(recording('morning', DAY, 10))
     # The one case that costs the new pass more: the back-off state is read inside the lease claim, a
-    # transaction (three round trips, one read) where the baseline makes a single read.
-    old, new = await pair.step('parked', cheaper=('reads', 'writes'))
+    # transaction (three round trips, two reads batched in one BatchGet with the account-deletion fence)
+    # where the baseline makes a single read.
+    old, new = await pair.step('parked', cheaper=('writes',))
     assert old['result'] == new['result'] == 'backoff'
+    assert new['reads'] == old['reads'] + 1
     assert (old['round_trips'], new['round_trips']) == (1, 3)
     assert new['lease_writes'] == old['lease_writes'] == 0
     assert not conversations(pair.new)
@@ -418,7 +423,7 @@ async def test_a_deleted_conversation_is_handled_the_same_once_the_delete_releas
     for arm in pair.arms:
         cid = arm.conversation_of('first')
         tombstone(arm, cid)
-        store.release_claims(arm.user.id, store.decode_row(arm.user.id, arm.coll.document(cid).get()))
+        cut_card(arm.user.id, store.decode_row(arm.user.id, arm.coll.document(cid).get()), firestore_client=arm.client)
     pair.patch('second', lambda doc: more_speech(doc, 4))
     old, new = await pair.step('late speech next to a deleted conversation')
     assert old['result'] == 'committed'

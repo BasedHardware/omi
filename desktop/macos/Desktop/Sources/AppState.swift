@@ -513,6 +513,9 @@ class AppState: ObservableObject {
   let preferredMicrophoneReconnectMonitor = PreferredMicrophoneReconnectMonitor()
   /// Session-owned recovery budget survives microphone driver replacement.
   var silentMicRecoveryAttempts = 0
+  /// Restarts of a microphone driver that died / a system tap that stalled (SCA-8953).
+  var microphoneCaptureDeathBudget = CaptureRestartBudget()
+  var systemAudioTapStallBudget = CaptureRestartBudget()
   /// No microphone signal after bounded recovery; system audio can still be live.
   @Published var isMicrophoneSignalMissing = false
   var armedMicrophoneTransitionInFlight = false
@@ -587,10 +590,6 @@ class AppState: ObservableObject {
     !UserDefaults.standard.bool(forKey: .disableSystemAudioCapture)
       && !UserDefaults.standard.bool(forKey: .onboardingSystemAudioSkipped)
   }
-  var vadGateService: VADGateService? {
-    get { servicesCoordinator.vadGateService }
-    set { servicesCoordinator.vadGateService = newValue }
-  }
   var localMicService: LocalTranscriptionService? {
     get { servicesCoordinator.localMicService }
     set { servicesCoordinator.localMicService = newValue }
@@ -639,6 +638,20 @@ class AppState: ObservableObject {
   /// Serializes segment persistence so a local duplicate replacement cannot race
   /// the original mic segment's upsert in SQLite.
   var transcriptPersistenceTail: Task<Void, Never>?
+  /// Row writes of recordings that have stopped but are not finished yet. An
+  /// account change waits for them (`quiesceCaptureForOwnerTransition`).
+  var stopWrites: Task<Void, Never>?
+  /// Segments that arrived before this recording's DB session existed. Local
+  /// capture starts before the session row is written (the row waits on an
+  /// off-main HAL lookup), so the opening words land here and are flushed to
+  /// the session when it is bound, or by the stop that adopts it.
+  var pendingSegmentsBeforeSession: [TranscriptionService.BackendSegment] = []
+  /// The recording's DB session creation. Resolves to the created row id (nil
+  /// when no row was written) so a stop can adopt a row that outlived it.
+  var sessionCreationTask: Task<Int64?, Never>?
+  /// Tests only: replaces the on-device re-arm (fresh Parakeet + CoreAudio
+  /// rebuild) during conversation rotation, so a stop can land in that await.
+  var localRotationRearmOverrideForTesting: (@MainActor () async -> Void)?
   /// True while a bridge-owned hermetic capture session is active (T2 E2E only).
   var automationCaptureTestSessionActive = false
   var currentBackendConversationId: String?
@@ -714,11 +727,10 @@ class AppState: ObservableObject {
   /// skip-while-non-empty reload guards would then pin the stale data).
   private(set) var ownerScopeGeneration: UInt64 = 0
 
-  /// Clear account-owned conversation UI state on an in-place account switch.
-  /// The .userDidSignOut handler in DesktopHomeView covers full sign-out (and
-  /// additionally resets onboarding and stops transcription); an in-place
-  /// switch posts only .runtimeOwnerDidChange, so without this the previous
-  /// account's folders, filters, counts, and people kept rendering.
+  /// Clear account-owned conversation UI state on every account change. Capture
+  /// has already been stopped by `quiesceCaptureForOwnerTransition` by the time
+  /// `.runtimeOwnerDidChange` is posted; what is left here is presentation and
+  /// the bookkeeping of recordings that belong to the previous account.
   func resetOwnerScopedContent() {
     ownerScopeGeneration &+= 1
     folders = []
@@ -732,6 +744,10 @@ class AppState: ObservableObject {
     isLoadingConversations = false
     isLoadingFolders = false
     people = []
+    isFinalizingCapture = false
+    pendingFinishedRecordings = []
+    lifecycleSequenceByRecordingSession = [:]
+    pendingSegmentsBeforeSession = []
   }
 
   init() {
@@ -897,6 +913,107 @@ class AppState: ObservableObject {
       }
   }
 
+  /// A long drain can age a row past the abandoned-recording cutoff.
+  static private(set) var pendingCaptureStops: Set<String> = []
+
+  /// Detach the session and any local decoders before stopAudioCapture allows a new
+  /// start. Only a stop that still owns the UI may feed the live transcript.
+  func drainCapture(
+    reason: TranscriptionFinalizationReason, stoppedAt: Date,
+    onCurrent: (@MainActor (Int64?) -> Void)? = nil
+  ) -> Task<Void, Never> {
+    let owner = RewindDatabase.currentUserId
+    let attempt = captureAttempt?.attemptId
+    if let attempt { Self.pendingCaptureStops.insert(attempt) }
+    let bound = currentSessionId
+    currentSessionId = nil
+    let creating = sessionCreationTask
+    sessionCreationTask = nil
+    let buffered = takeSegmentsBufferedBeforeSession()
+    let previousWrites = transcriptPersistenceTail
+    let local = sttSession.useLocalSTT
+    let source: TranscriptionStorage.StopTail.Source =
+      local ? .local : .cloud(clientId: currentClientConversationId, backendId: matchingBackendConversationId)
+    let previousSegments = speakerSegments
+    let assignments = liveManualSpeakerPersonMap
+    let playback = FloatingBarVoicePlaybackService.shared.recentlySpokenWords
+    let mic = local ? localMicService?.retireForStop(waitForModel: reason == .systemSleep) : nil
+    let system =
+      local ? localSystemService?.retireForStop(waitForModel: reason == .systemSleep, recheckAfter: mic) : nil
+    if local {
+      localMicService = nil
+      localSystemService = nil
+    }
+    let drain = RecordingOwnerScope.task {
+      defer { if let attempt { Self.pendingCaptureStops.remove(attempt) } }
+      var session = bound
+      if session == nil { session = await creating?.value }
+      await previousWrites?.value
+      let micSegments = await mic?.value ?? []
+      let systemSegments = await system?.value ?? []
+      guard owner == RewindDatabase.currentUserId else {
+        if self.captureAttempt?.attemptId == attempt { onCurrent?(nil) }
+        return
+      }
+      let incoming = micSegments + systemSegments
+      var remaining: [TranscriptionService.BackendSegment]
+      if let onCurrent, self.captureAttempt?.attemptId == attempt {
+        if !incoming.isEmpty { self.handleBackendSegments(incoming) }
+        _ = await self.adoptStoppedRecordingSession(
+          sessionAtStop: session, bufferedSegments: buffered + self.takeSegmentsBufferedBeforeSession(), creation: nil)
+        await self.flushTranscriptPersistence()
+        if self.captureAttempt?.attemptId == attempt {
+          // Do not yield between the identity check and clearing the old UI.
+          onCurrent(owner == RewindDatabase.currentUserId ? session : nil)
+          return
+        }
+        // The restart happened during persistence. Only the row transition remains.
+        remaining = []
+      } else if incoming.isEmpty {
+        remaining = buffered
+      } else {
+        remaining =
+          buffered
+          + self.localStopSegments(
+            incoming.sorted { $0.start < $1.start }, previous: previousSegments,
+            assignments: assignments, playback: playback)
+      }
+      guard let session, let attempt, owner == RewindDatabase.currentUserId else { return }
+      let tail = TranscriptionStorage.StopTail(owner: owner, attempt: attempt, segments: remaining, source: source)
+      _ = await Self.finishStoppedSession(
+        id: session, reason: reason, finishedAt: stoppedAt,
+        finish: { id, reason, end in
+          try await TranscriptionStorage.shared.finishSession(
+            id: id, reason: reason, finishedAt: end, stopTail: tail)
+        })
+    }
+    return trackStopWrites(drain)
+  }
+
+  @discardableResult
+  func stopCaptureForSleep() async -> Task<Void, Never>? {
+    stopCaptureWithoutFinalizing(reason: .systemSleep)
+  }
+
+  /// Stop now and leave the row queued in its own account's database; the retry
+  /// service uploads it later.
+  @discardableResult
+  func stopCaptureWithoutFinalizing(reason: TranscriptionFinalizationReason) -> Task<Void, Never>? {
+    guard isTranscribing else { return nil }
+    // No suspension until the live state is clear. Wake can start a new
+    // recording while the old row is still being created or written.
+    recordingGeneration &+= 1
+    let drain = drainCapture(reason: reason, stoppedAt: Date())
+    // Unsent cloud PCM is dropped here, never handed to the wake restart (WS-1).
+    let unsent = stopAudioCapture()
+    if !unsent.isEmpty {
+      log("Transcription: audio_unsent_on_terminal_stop bytes=\(unsent.count)")
+    }
+    clearTranscriptionState(
+      finalizationReason: reason, runFinalizer: false, allowCloudForceProcess: false, finishSession: false)
+    return drain
+  }
+
   /// Setup observers for app quit and system sleep to finalize conversations
   private func setupLifecycleObservers() {
     ClientTelemetryFlags.installProductionRefresh()
@@ -912,7 +1029,11 @@ class AppState: ObservableObject {
         if self.isTranscribing {
           log("App terminating - stopping transcription (backend handles conversation)")
           let sessionId = self.currentSessionId
-          self.stopAudioCapture()
+          // Unsent cloud PCM is dropped here, never handed to the wake restart (WS-1).
+          let unsent = self.stopAudioCapture()
+          if !unsent.isEmpty {
+            log("Transcription: audio_unsent_on_terminal_stop bytes=\(unsent.count)")
+          }
           if let sessionId {
             try? await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .appTerminated)
           }
@@ -939,17 +1060,7 @@ class AppState: ObservableObject {
         if self.isTranscribing {
           log("Computer sleeping - stopping transcription (backend handles conversation)")
           self.conversationRoleBeforeSleep = self.currentConversationRole
-          let sessionId = self.currentSessionId
-          self.stopAudioCapture()
-          if let sessionId {
-            try? await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .systemSleep)
-          }
-          self.clearTranscriptionState(
-            finalizationReason: .systemSleep,
-            runFinalizer: false,
-            allowCloudForceProcess: false,
-            finishSession: false
-          )
+          await self.stopCaptureForSleep()
         }
         self.armDarkWakeCaptureRearm()
       }

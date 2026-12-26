@@ -496,10 +496,13 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
     import hashlib
     import json
     import threading
-    import time
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setattr(summary, 'BATCH_HELD_PAGE_LIMIT', 2)
+    # Deterministic monotonic clock: page 1 advances it past max_wait_seconds so worker-thread
+    # startup jitter under CI load cannot skip page 1 and trip an unrelated empty-page assertion.
+    clock = {'now': 1000.0}
+    monkeypatch.setattr(summary, 'time', SimpleNamespace(monotonic=lambda: clock['now']))
 
     # Atomic in-memory Redis fake backing get_generic_cache, SET NX EX, and Lua compare+set+del.
     kv: dict[str, str] = {}
@@ -538,7 +541,7 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
     fake_redis = FakeAtomicRedis()
     monkeypatch.setattr(summary.redis_db, 'request_deadline_redis_client', lambda: fake_redis)
 
-    # 1. Real slow synchronous read (not asyncio.sleep): blocks page 1 past max_wait_seconds.
+    # 1. Slow synchronous read: page 1 advances the monotonic clock past max_wait_seconds.
     # The worker must NOT issue page 2 after the shared deadline passes and must publish nothing.
     recorded = []
     monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
@@ -557,7 +560,7 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
 
     def slow_sync_page(store, owner_key, *, limit, timeout, after=None):
         page_calls.append((len(page_calls) + 1, timeout))
-        time.sleep(0.06)
+        clock['now'] += 0.06
         return [
             {'segment_id': 's1', 'capture_at': 100.0, 'duration_seconds': 30.0},
             {'segment_id': 's2', 'capture_at': 130.0, 'duration_seconds': 30.0},
@@ -598,7 +601,7 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
         },
     )
     stale_result = summary._refresh_batch_held_audio(
-        'synthetic', deadline_mono=time.monotonic() + 5.0, lease_token='token-stale'
+        'synthetic', deadline_mono=clock['now'] + 5.0, lease_token='token-stale'
     )
     assert stale_result is None
     assert kv[lease_key] == 'token-newer'

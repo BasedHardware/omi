@@ -7,9 +7,18 @@ import os
 import re
 from dataclasses import dataclass
 
+from config import batch_pipeline_ambient as ambient
+
 PREFIX = 'BATCH_PIPELINE_BACKLOG_RELEASE_'
 MIN_REACH_SECONDS = 30 * 86400
 MAX_OWNER_KEYS = 100
+
+
+def pause_on_fresh() -> bool:
+    return (
+        ambient.idle_only()
+        and os.getenv('BATCH_PIPELINE_BACKLOG_RELEASE_PAUSE_ON_FRESH', 'true').strip().lower() != 'false'
+    )
 
 
 def valid_owner_keys(keys: object) -> bool:

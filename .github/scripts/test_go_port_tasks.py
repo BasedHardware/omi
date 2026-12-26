@@ -16,6 +16,7 @@ from go_port_tasks import (
     load_oracle_reports,
     load_port_map,
     needs_go_check,
+    needs_uncached_go_tests,
     port_tasks,
     publish_tasks,
     unexplained_delta,
@@ -32,11 +33,17 @@ class PortTaskTests(unittest.TestCase):
         self.families = load_port_map(PORT_MAP)
 
     def test_every_mapped_python_path_exists(self):
-        root = PORT_MAP.parents[2]
+        # Read the index, not the working tree: CI's scope job checks out only
+        # the directories it opens, and backend/ is not one of them.
+        listed = subprocess.run(
+            ["git", "-C", str(PORT_MAP.parent), "ls-files", "-z", "--full-name", ":/backend"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        tracked = set(listed.split("\0"))
         for family, paths in self.families.items():
             for path in paths:
                 with self.subTest(family=family, path=path):
-                    self.assertTrue((root / path).is_file(), f"missing mapped Python file: {path}")
+                    self.assertIn(path, tracked, f"missing mapped Python file: {path}")
 
     def test_batch_map_covers_contract_runtime_sources(self):
         contract = PORT_MAP.with_name("contracts") / "batch.md"
@@ -69,9 +76,11 @@ class PortTaskTests(unittest.TestCase):
             ]
         )
         tasks = port_tasks(42, self.families, paths, "a" * 40, "Change mapped behavior", self.empty_delta(), "b" * 40)
-        self.assertEqual([task["family"] for task in tasks], ["batch", "finalization"])
+        # The fresh listen producer mirrors lifecycle admission alongside finalization.
+        self.assertEqual([task["family"] for task in tasks], ["batch", "finalization", "listen-edge"])
         self.assertEqual(tasks[0]["matched_paths"], [BATCH_SCHEDULER])
         self.assertEqual(tasks[1]["matched_paths"], [FINALIZER, LIFECYCLE])
+        self.assertEqual(tasks[2]["matched_paths"], [LIFECYCLE])
 
     def test_renames_match_both_old_and_new_paths(self):
         paths = changed_paths([{"filename": BATCH_SCHEDULER, "previous_filename": FINALIZER, "status": "renamed"}])
@@ -85,6 +94,13 @@ class PortTaskTests(unittest.TestCase):
         self.assertTrue(needs_go_check({"backend-go/internal/finalization/run.go"}, self.families))
         self.assertTrue(needs_go_check({".github/workflows/backend-go-checks.yml"}, self.families))
         self.assertFalse(needs_go_check({"backend/tests/unit/test_finalizer.py"}, self.families))
+
+    def test_an_in_scope_change_outside_the_module_forbids_cached_test_results(self):
+        module = "backend-go/internal/finalization/run.go"
+        self.assertFalse(needs_uncached_go_tests({module}, self.families))
+        self.assertFalse(needs_uncached_go_tests({module, "backend/tests/unit/test_finalizer.py"}, self.families))
+        self.assertTrue(needs_uncached_go_tests({module, FINALIZER}, self.families))
+        self.assertTrue(needs_uncached_go_tests({".github/workflows/backend-go-checks.yml"}, self.families))
 
     def test_drift_opens_a_port_task_with_value_free_difference_report(self):
         report = self.drift_report()

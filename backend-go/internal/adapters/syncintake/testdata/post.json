@@ -1,0 +1,94 @@
+{
+  "cases": {
+    "covered": {
+      "status": 200,
+      "body": "{\"new_memories\":[],\"updated_memories\":[],\"failed_segments\":0,\"total_segments\":0,\"errors\":[],\"outcome\":\"success\"}",
+      "headers": {
+        "content-length": "112",
+        "content-type": "application/json"
+      }
+    },
+    "alias": {
+      "status": 202,
+      "body": "{\"job_id\":\"bp_b445da5d6087830100df83f27da7e1871952b5135a1f01043197be544caa3fde\",\"status\":\"completed\",\"total_files\":1,\"total_segments\":1,\"poll_after_ms\":0,\"lane\":\"fresh\"}",
+      "headers": {
+        "content-length": "169",
+        "content-type": "application/json"
+      }
+    },
+    "memo": {
+      "status": 503,
+      "body": "{\"code\":\"record_capture_pending\",\"detail\":\"Retain local audio until the registered record is complete\",\"retry_after_seconds\":30}",
+      "headers": {
+        "content-length": "128",
+        "content-type": "application/json"
+      }
+    },
+    "miss": {
+      "status": 503,
+      "body": "{\"code\":\"record_capture_pending\",\"detail\":\"Retain local audio until the registered record is complete\",\"retry_after_seconds\":30}",
+      "headers": {
+        "content-length": "128",
+        "content-type": "application/json"
+      }
+    },
+    "hit": {
+      "status": 503,
+      "body": "{\"code\":\"record_capture_pending\",\"detail\":\"Retain local audio until the registered record is complete\",\"retry_after_seconds\":1800}",
+      "headers": {
+        "content-length": "130",
+        "content-type": "application/json"
+      }
+    },
+    "record_jobs_missing": {
+      "status": 503,
+      "body": "{\"code\":\"record_capture_pending\",\"detail\":\"Retain local audio until the registered record is complete\",\"retry_after_seconds\":30}",
+      "headers": {
+        "content-length": "128",
+        "content-type": "application/json"
+      }
+    },
+    "owner_context_mismatch": {
+      "status": 503,
+      "body": "{\"code\":\"record_capture_pending\",\"detail\":\"Retain local audio until the registered record is complete\",\"retry_after_seconds\":30}",
+      "headers": {
+        "content-length": "128",
+        "content-type": "application/json"
+      }
+    },
+    "audio_coverage_unproven": {
+      "status": 503,
+      "body": "{\"code\":\"record_capture_pending\",\"detail\":\"Retain local audio until the registered record is complete\",\"retry_after_seconds\":30}",
+      "headers": {
+        "content-length": "128",
+        "content-type": "application/json"
+      }
+    },
+    "coverage_check_failed": {
+      "status": 503,
+      "body": "{\"code\":\"record_capture_pending\",\"detail\":\"Retain local audio until the registered record is complete\",\"retry_after_seconds\":30}",
+      "headers": {
+        "content-length": "128",
+        "content-type": "application/json"
+      }
+    },
+    "receipt_status_missing": {
+      "status": 503,
+      "body": "{\"code\":\"record_capture_pending\",\"detail\":\"Retain local audio until the registered record is complete\",\"retry_after_seconds\":30}",
+      "headers": {
+        "content-length": "128",
+        "content-type": "application/json"
+      }
+    }
+  },
+  "key": "a73881d21ab91db0fd103db7505972c9035f55f810b95a19e18c89441bc9a5a1",
+  "content": "f388ce8259782148b774f79abf4bc8774fa98786122bc3ba01328797400663f9",
+  "record": "b445da5d6087830100df83f27da7e1871952b5135a1f01043197be544caa3fde",
+  "segment": "37556d2481fca63d681a19ecedd3fe6f3429c8c4e28ba68cc7cb879d460048e2",
+  "uri": "gs://fixture/batch-pipeline/batch_pipeline_prod/owners/1cf0f734c4a7588fd03209bb66eb497e18d5e4214be032a81cb9a2a4538e21db/audio/37556d2481fca63d681a19ecedd3fe6f3429c8c4e28ba68cc7cb879d460048e2/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.enc#7",
+  "name": "audio_omi_pcm16_16000_1_fs160_1800000000.bin",
+  "raw": "CAAAANwAZADs/0YA",
+  "sealed": "T01JQlAxAAAAAAAAAAAAAAAA9uLTuwYvXvY2MyFNHfJ+5TVIXBic+S6tcaNp0ioq1Y8H/HSwD0lyMj9j68uiDngcuyANCNscFtzxvMO+SL1hxUc6Ogs=",
+  "bundle": "bp_wh_6997acacca9e5f8027e17c5523b185d912e2fceaf188c944d773529f4389940c",
+  "file": "678efb7548e8f04b806c8f4017a7de3789fe9cf124e16dbfe6c3ab578d17539a"
+}

@@ -242,3 +242,9 @@ func (s Snapshot) load(cache map[string]Row, collection, id string) error {
 	}
 	return nil
 }
+
+// MCPMessages reads the main app's visible history without selecting a
+// current session or joining attachments and conversation references.
+func (s Snapshot) MCPMessages(limit, offset int) ([]Row, error) {
+	return s.visible(Query{Collection: "messages", Field: "plugin_id", Newest: true}, limit, offset)
+}

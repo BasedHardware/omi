@@ -46,7 +46,9 @@ func TestPodListenerOnlyForReadOnly(t *testing.T) {
 		{"--mode=read-only", units, "--listen=0.0.0.0:0"},
 		{"--mode=read-only", units, "--listen=[::]:8080"},
 		{"--mode=read-only", units, "--listen=10.0.0.1:8080"},
-		{"--mode=read-only", units, "--ops-listen=0.0.0.0:9090"},
+		{"--mode=all", units, "--ops-listen=0.0.0.0:9090"},
+		{"--mode=read-only", units, "--ops-listen=10.0.0.1:9090"},
+		{"--mode=read-only", units, "--ops-listen=0.0.0.0:0"},
 		{"--dump-routes", "--listen=0.0.0.0:8080"}} {
 		if _, err := parseArgs(args); err == nil {
 			t.Errorf("accepted %v", args)
@@ -55,6 +57,11 @@ func TestPodListenerOnlyForReadOnly(t *testing.T) {
 	opt, err := parseArgs([]string{"--mode=read-only", units, "--listen=0.0.0.0:8080"})
 	if err != nil || opt.addr != "0.0.0.0:8080" || opt.ops != "127.0.0.1:9090" {
 		t.Fatalf("pod listener %+v, %v", opt, err)
+	}
+	// Managed Prometheus scrapes the ops port from the pod address.
+	opt, err = parseArgs([]string{"--mode=read-only", units, "--listen=0.0.0.0:8080", "--ops-listen=0.0.0.0:9090"})
+	if err != nil || opt.ops != "0.0.0.0:9090" {
+		t.Fatalf("pod ops listener %+v, %v", opt, err)
 	}
 }
 

@@ -82,8 +82,7 @@ final class OmiBleManager {
 }
 
 // AccessorySetupKit, which the host does not have.
-let ASErrorDomain = "ASErrorDomain"
-
+// Leave the SDK domain symbol undefined to catch any new strong imports in the pick paths.
 enum ASError {
     enum Code: Int { case userCancelled = 700 }
 }
@@ -104,7 +103,11 @@ final class ASDiscoveryDescriptor {
 }
 
 struct ASPickerDisplayItem {
-    init(name: String, productImage: Int, descriptor: ASDiscoveryDescriptor) {}
+    let name: String
+
+    init(name: String, productImage: Int, descriptor: ASDiscoveryDescriptor) {
+        self.name = name
+    }
 }
 
 final class ASPickerDisplaySettings {
@@ -119,8 +122,10 @@ final class TestAccessorySession {
     var pickerDisplaySettings: ASPickerDisplaySettings?
     /// One entry per sheet the app asked for.
     var asks: [(Error?) -> Void] = []
+    var offeredItems: [ASPickerDisplayItem] = []
 
     func showPicker(for items: [ASPickerDisplayItem], completionHandler: @escaping (Error?) -> Void) {
+        offeredItems = items
         asks.append(completionHandler)
     }
 }
@@ -130,8 +135,7 @@ enum OmiAccessoryCatalog {
         let name: String
         let asset: String
     }
-    static let entries = [Entry(name: "Omi", asset: "omi")]
-    static func offered(filtering: Bool) -> [Entry] { entries }
+    static let entries = [Entry(name: "Omi", asset: "omi"), Entry(name: "Limitless Pendant", asset: "limitless")]
     static func productImage(_ asset: String) -> Int { 0 }
 }
 
@@ -154,6 +158,7 @@ final class SessionHarness {
     }
 
     let session = TestAccessorySession()
+    var supportsFiltering = true
     var active = true
     var invalidated = false
     var invalidationError: NSError?
@@ -176,6 +181,7 @@ final class SessionHarness {
     static func describe(_ accessory: ASAccessory) -> [String: Any] {
         ["bluetoothId": accessory.bluetoothIdentifier?.uuidString ?? "", "name": "Omi"]
     }
+    func describePick(_ accessory: ASAccessory, among finds: [Int]) -> [String: Any] { Self.describe(accessory) }
     func finishMigration(reason: String, error: Error? = nil) {}
 
     /// Apple's sheet went away (the session's dismiss event ends the pick this way).
@@ -187,7 +193,7 @@ final class SessionHarness {
 }
 
 func refused(_ message: String) -> NSError {
-    NSError(domain: ASErrorDomain, code: 550, userInfo: [
+    NSError(domain: "ASErrorDomain", code: 550, userInfo: [
         NSDebugDescriptionErrorKey: message, NSLocalizedFailureReasonErrorKey: message,
     ])
 }
@@ -281,6 +287,14 @@ func testStalePickThenSheetKeepsTheCentralReleasedUntilItEnds() {
     precondition(first[0]["discovery"] == nil, "a pick another one ended reports no discovery")
 }
 
+func testSystemPickerOffersTheFullCatalog() {
+    let (core, _) = freshState()
+    core.supportsFiltering = false
+    core.pick(preferKnownExcluding: []) { _ in }
+    precondition(core.session.offeredItems.map(\.name) == OmiAccessoryCatalog.entries.map(\.name))
+    precondition(core.session.pickerDisplaySettings == nil)
+}
+
 /// What the sheet's discovery found goes with the pick's result and does not leak into the next pick.
 func testDiscoveryCountsGoWithTheResult() {
     let (core, manager) = freshState()
@@ -333,6 +347,18 @@ func testRefusedTwiceRestoresTheCentral() {
     precondition(results[0]["discovery"] == nil, "a sheet iOS refused found nothing to report")
 }
 
+func testCancellationAfterRetryRestoresTheCentral() {
+    let (core, manager) = freshState()
+    var results: [[String: Any]] = []
+    core.pick(preferKnownExcluding: []) { results.append($0) }
+    core.session.asks[0](refused("Application is not in foreground."))
+    SessionHarness.waiting.removeFirst()()
+    core.session.asks[1](NSError(domain: "ASErrorDomain", code: 700))
+    manager.centralReportedState()
+    precondition(results.count == 1 && results[0]["outcome"] as? String == "cancelled")
+    precondition(manager.centralManager != nil && SessionHarness.waiting.isEmpty)
+}
+
 /// A central a device uses is not released, and a hand-back then answers at once.
 func testBusyCentralIsLeftAlone() {
     let (core, manager) = freshState()
@@ -380,8 +406,10 @@ struct OmiAccessoryPickerSessionTest {
         testStalePickThenHandBackRestoresTheCentral()
         testStalePickThenSheetKeepsTheCentralReleasedUntilItEnds()
         testSupersededPickSharesTheSheet()
+        testSystemPickerOffersTheFullCatalog()
         testDiscoveryCountsGoWithTheResult()
         testRefusedTwiceRestoresTheCentral()
+        testCancellationAfterRetryRestoresTheCentral()
         testBusyCentralIsLeftAlone()
         testSavedPendantWaitingToReconnectReleasesTheCentral()
     }

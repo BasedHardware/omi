@@ -17,6 +17,29 @@ cannot be identified still extracts.
 
 Kill switch: ``EPISODE_COMPOSER_REUSE`` (default on). An explicit false
 word restores one L1 call per processed conversation.
+
+Two memory guards live beside it, each default on with its own kill switch:
+
+- ``MEMORY_SOURCE_GUARD_ENABLED``: a ``voice_work`` card (dictation to agents,
+  design specs) yields no personal memory; a candidate that names no person and
+  prescribes ("the game should...") is dropped; a residence, origin, tenure,
+  employer, age or marital fact needs two transcript segments, or one owner
+  segment of at least three seconds.
+- ``MEMORY_CLAIM_DEDUPE_ENABLED``: a candidate that restates, or changes only the
+  number in, a claim already in the owner's recent memories is dropped.
+
+``MEMORY_BIOGRAPHY_GUARD_ENABLED`` (default on) widens the first guard: a
+biographical claim about the owner (the facts above plus education, vehicle or
+property, company and personal insurance) heard in one segment that is not the
+owner's is dropped at any length. It also adds the joke, self-introduction and
+insurance rules to the L1 prompt, writes learned company and product spellings
+over misheard ones, and compares "last did X N years ago" claims.
+
+``MEMORY_L1_OWNER_INFERENCE_ENABLED`` (default on; false restores the previous
+messages): when no voice carries the owner label, the L1 call judges from the
+conversation which speaker is the owner instead of treating every first-person
+statement as unattributed. Labelled, weakly labelled and imported sources are
+unchanged.
 """
 
 from __future__ import annotations
@@ -42,3 +65,31 @@ L1_FIRST_DAY_SECONDS = 24 * 60 * 60
 def noise_skip_enabled() -> bool:
     """Kill switch: skip L1 for noise rows and short owner speech. On unless explicitly false."""
     return default_on(COMPOSER_REUSE_ENV)
+
+
+MEMORY_SOURCE_GUARD_ENV = 'MEMORY_SOURCE_GUARD_ENABLED'
+MEMORY_CLAIM_DEDUPE_ENV = 'MEMORY_CLAIM_DEDUPE_ENABLED'
+MEMORY_BIOGRAPHY_GUARD_ENV = 'MEMORY_BIOGRAPHY_GUARD_ENABLED'
+
+
+def memory_source_guard_enabled() -> bool:
+    """Kill switch: voice-work skip, spec drop and identity corroboration. On unless explicitly false."""
+    return default_on(MEMORY_SOURCE_GUARD_ENV)
+
+
+def memory_claim_dedupe_enabled() -> bool:
+    """Kill switch: drop restated or number-changed claims of recent memories. On unless explicitly false."""
+    return default_on(MEMORY_CLAIM_DEDUPE_ENV)
+
+
+def memory_biography_guard_enabled() -> bool:
+    """Kill switch: owner evidence for biographical claims and the L1 fidelity rules. On unless explicitly false."""
+    return default_on(MEMORY_BIOGRAPHY_GUARD_ENV)
+
+
+MEMORY_L1_OWNER_INFERENCE_ENV = 'MEMORY_L1_OWNER_INFERENCE_ENABLED'
+
+
+def memory_l1_owner_inference_enabled() -> bool:
+    """Kill switch: the extraction call judges the owner when no voice is labelled. On unless explicitly false."""
+    return default_on(MEMORY_L1_OWNER_INFERENCE_ENV)

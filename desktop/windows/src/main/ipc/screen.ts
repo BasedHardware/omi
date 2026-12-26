@@ -2,8 +2,8 @@ import { ipcMain, desktopCapturer } from 'electron'
 import { helperProcess } from '../ocr/helperProcess'
 import { getPrimarySourceId } from '../rewind/sourceId'
 import { getCurrentScreen, screenCacheFresh } from '../rewind/currentScreen'
-import { rewindRoot } from '../rewind/paths'
-import { readRewindFrame } from '../rewind/frameFile'
+import { getRewindAccount, getRewindAccountEpoch } from '../rewind/rewindAccount'
+import { readAccountFrame } from '../rewind/frameFile'
 import { latestRewindFrame } from './db'
 
 // Overall cap for a single read. The fast path (latest Rewind frame) is near-
@@ -17,7 +17,10 @@ const READ_TIMEOUT_MS = 4500
 async function desktopCapturerOcr(): Promise<string> {
   try {
     const primaryId = await getPrimarySourceId().catch((error: unknown) => {
-      console.warn('[screen:readNow] primary source lookup failed; falling back to first screen:', error)
+      console.warn(
+        '[screen:readNow] primary source lookup failed; falling back to first screen:',
+        error
+      )
       return null
     })
     const sources = await desktopCapturer.getSources({
@@ -65,7 +68,7 @@ async function readScreenText(): Promise<string> {
   // The stored frame exists but isn't OCR'd yet — OCR it once to bootstrap.
   if (frame) {
     try {
-      const jpeg = await readRewindFrame(rewindRoot(), frame.imagePath)
+      const jpeg = await readAccountFrame(frame.imagePath)
       const res = await helperProcess.ocr(jpeg)
       if (res.ok) return res.fullText
     } catch {
@@ -79,10 +82,13 @@ async function readScreenText(): Promise<string> {
 }
 
 export function registerScreenHandlers(): void {
-  ipcMain.handle('screen:readNow', async () =>
-    Promise.race([
+  ipcMain.handle('screen:readNow', async () => {
+    if (getRewindAccount() === null) return ''
+    const epoch = getRewindAccountEpoch()
+    const text = await Promise.race([
       readScreenText(),
       new Promise<string>((resolve) => setTimeout(() => resolve(''), READ_TIMEOUT_MS))
     ])
-  )
+    return epoch === getRewindAccountEpoch() ? text : ''
+  })
 }

@@ -134,6 +134,45 @@ void main() {
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 
+  test('Shopify OMS- codes claim the order grant; every other code is a prepaid code', () async {
+    final redeemed = <String>[];
+    final claimed = <String>[];
+    Future<ApiResult<PrepaidCodeRedemption>> redeem(String code) async {
+      redeemed.add(code);
+      return _refused(400, 'invalid_code');
+    }
+
+    Future<ApiResult<PrepaidCodeRedemption>> claim(String code) async {
+      claimed.add(code);
+      return _refused(400, 'invalid_token');
+    }
+
+    for (final code in ['OMS-AB12-CD34-EF56', '  oms-ab12-cd34-ef56 ']) {
+      await redeemOrClaimCode(code, redeem: redeem, claim: claim);
+    }
+    for (final code in ['OMI-1234', 'omi-trybe-abcd1234', 'MOMS-1234']) {
+      await redeemOrClaimCode(code, redeem: redeem, claim: claim);
+    }
+    expect(claimed, ['OMS-AB12-CD34-EF56', 'oms-ab12-cd34-ef56']);
+    expect(redeemed, ['OMI-1234', 'omi-trybe-abcd1234', 'MOMS-1234']);
+    expect(prepaidCodeRedeemer, same(redeemOrClaimCode));
+  });
+
+  for (final (status, detail, message) in [
+    (400, 'invalid_token', "This code isn't valid. Check it and try again."),
+    (409, 'already_claimed', 'This code has already been used.'),
+    (409, 'grant_revoked', "This code isn't valid. Check it and try again."),
+  ]) {
+    testWidgets('Shopify claim refusal $detail reuses the prepaid code message', (tester) async {
+      await _pumpSheet(tester, (_) => _refused(status, detail));
+      await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMS-AB12-CD34-EF56');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
   testWidgets('a transport error is a retryable message, not a crash', (tester) async {
     await _pumpSheet(tester, (_) => throw Exception('offline'));
     await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'OMI-1234');

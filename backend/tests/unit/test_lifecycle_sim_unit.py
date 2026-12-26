@@ -40,6 +40,21 @@ def test_preflight_accepts_only_isolated_loopback(environment, tmp_path):
     preflight(tmp_path, environ=environment)
 
 
+def test_lifecycle_ports_skip_parent_redis_before_it_binds(monkeypatch):
+    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', '127.0.0.1:8081')
+    monkeypatch.setenv('REDIS_DB_PORT', '45843')
+    # The fourth probe would give the pusher the parent's still-unbound Redis port.
+    candidates = [41001, 41002, 41003, 45843, 8081, 41004, 41005]
+    probes = [Mock() for _ in candidates]
+    for probe, port in zip(probes, candidates):
+        probe.getsockname.return_value = ('127.0.0.1', port)
+    monkeypatch.setattr(stack_runner.socket, 'socket', Mock(side_effect=probes))
+
+    assert stack_runner._free_ports(5) == [41001, 41002, 41003, 41004, 41005]
+    for probe in probes:
+        probe.close.assert_called_once_with()
+
+
 def test_isolated_children_bound_numerical_pools_after_dropping_ambient_environment(monkeypatch, tmp_path):
     limits = (
         'OMP_NUM_THREADS',

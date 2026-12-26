@@ -181,7 +181,7 @@ func statusIs(t *testing.T, err error, status int, reason apix.Reason) {
 	}
 }
 
-func TestEnhancedHistoryAndThumbnailGates(t *testing.T) {
+func TestEnhancedHistoryAndThumbnailRefusal(t *testing.T) {
 	t.Parallel()
 	codec := crypt.New(strings.Repeat("test", 8))
 	b, store, call, now := fixture(t, &codec)
@@ -199,11 +199,27 @@ func TestEnhancedHistoryAndThumbnailGates(t *testing.T) {
 	put(t, b, owner, "/messages/e", message("e", now, map[string]any{"text": "invalid", "data_protection_level": "enhanced"}))
 	_, err = store.Reconcile(t.Context(), call, req)
 	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.HistoryGated)
+	// Rich shapes are served (TestReconcileReplay pins their bytes); a thumbnail this store
+	// cannot sign refuses with its own counted reason instead of the history gate.
+	put(t, b, owner, "/messages/e", message("e", now, map[string]any{
+		"memories": []any{}, "evidence": nil, "chart_data": map[string]any{"type": "bar"},
+	}))
+	rows, err = store.Messages(t.Context(), call, req)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rich page = %v, %v", rows, err)
+	}
 	put(t, b, owner, "/messages/e", message("e", now, map[string]any{
 		"metadata": `{"attachments":[{"thumbnail":"uid-test-chat/synthetic.png"}]}`,
 	}))
 	_, err = store.Messages(t.Context(), call, req)
-	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.HistoryGated)
+	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.ThumbnailUnsigned)
+	refused := 0
+	store.WithThumbnails(&Thumbnails{Bucket: "omi-chat-files-test", Refused: func() { refused++ }})
+	_, err = store.Messages(t.Context(), call, req)
+	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.ThumbnailUnsigned)
+	if refused != 1 {
+		t.Fatalf("refusals counted = %d", refused)
+	}
 }
 
 func TestClearAdjustsContextAndIsRepeatable(t *testing.T) {

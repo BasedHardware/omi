@@ -4,7 +4,6 @@ import asyncio
 import ast
 import importlib
 import os
-import sys
 import threading
 import types
 import unittest
@@ -71,15 +70,12 @@ def _rate_limit_stubs():
         "database.redis_db": redis_db_stub,
         "database.auth": database_auth,
         "database.users": database_users,
+        # Re-import endpoints against the fake redis_db and restore both parent
+        # attributes and cached modules when the fixture exits.
+        "utils.other.endpoints": None,
+        "utils.other": None,
     }
     with stub_modules(fakes):
-        # ``utils.other.endpoints`` binds ``check_rate_limit`` / ``try_acquire_listen_lock``
-        # at import, so it must (re-)exec against the fake ``database.redis_db``.
-        for _cached in (
-            "utils.other.endpoints",
-            "utils.other",
-        ):
-            sys.modules.pop(_cached, None)
         import utils.other.endpoints  # noqa: F401  (re-exec'd against fakes above)
 
         yield
@@ -676,6 +672,7 @@ class TestRouterPolicyMapping(unittest.TestCase):
             "speaker_tag_prompts:list",
             "speaker_tag_prompts:clip",
             "speaker_tag_prompts:answer",
+            "users:lead_agent_test",
         ]
         for policy in used_policies:
             self.assertIn(policy, RATE_POLICIES, f"Policy '{policy}' used in router but missing from config")
@@ -917,9 +914,9 @@ class TestRouterWiring(unittest.TestCase):
 
     def test_memories_router_has_rate_limits(self):
         matches = self._grep_file("routers/memories.py", r"with_rate_limit.*memories:")
-        # extract, create, batch, 3 review (list/get/resolve), delete, delete_all, delete_batch,
-        # 6 modify (review/edit/visibility/baseline/read/revert) = 15
-        self.assertEqual(len(matches), 15, f"memories.py expected 15 rate limits, got {len(matches)}")
+        # extract, create, batch, 2 review (list/resolve), delete, delete_all, delete_batch,
+        # 6 modify (review/edit/visibility/baseline/read/revert) = 14
+        self.assertEqual(len(matches), 14, f"memories.py expected 14 rate limits, got {len(matches)}")
 
     def test_memories_create_endpoint_rate_limited(self):
         matches = self._grep_file("routers/memories.py", r"with_rate_limit.*memories:create")

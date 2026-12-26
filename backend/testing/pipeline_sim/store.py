@@ -33,6 +33,8 @@ from config import batch_pipeline_packing as batch_packing
 from config import batch_pipeline_protected_share as protected_share
 from config.batch_ready_count_cap import effective as ready_count_cap
 from database import batch_pipeline_projection_outbox as outbox
+from database.batch_pipeline_policy import unit_privacy_ids
+from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
 from database.batch_pipeline_projection_followup_backfill import (
     BACKFILL_KEY as FOLLOWUP_BACKFILL_KEY,
@@ -40,6 +42,7 @@ from database.batch_pipeline_projection_followup_backfill import (
 )
 
 from database.batch_pipeline_privacy import (
+    STRUCTURAL_REASONS,
     PRIVACY_COLLECTION,
     BatchPrivacyBlocked,
     assert_batch_write_allowed,
@@ -58,6 +61,7 @@ from database.batch_pipeline_store import (
     is_policy_hold,
     is_queue_dispositioned,
 )
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
 # The shared queue predicate import creates no Firestore client.
@@ -171,7 +175,10 @@ class SimTransaction:
         # Same refusals as FirestoreTransaction.put/patch (conformance: tests/integration/test_store_conformance.py).
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
@@ -189,13 +196,13 @@ class SimTransaction:
     def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
         return self.store.pending_page(owner_key, limit, after=after)
 
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._fresh_first(owner_key, ready=False)
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None:
+        return self._fresh_first(owner_key, ready=False, after=after)
 
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
         return self._fresh_first(owner_key, ready=True)
 
-    def _fresh_first(self, owner_key: str, *, ready: bool) -> dict | None:
+    def _fresh_first(self, owner_key: str, *, ready: bool, after=None) -> dict | None:
         # Filter borrowed rows before copying: a held owner can retain hundreds of
         # backlog jobs, and neither fresh query needs to materialize their payloads.
         rows = (
@@ -207,6 +214,7 @@ class SimTransaction:
             for row in rows
             if row.get('merge_pending')
             and row.get('fresh_capture') is True
+            and (after is None or (row['capture_at'], row['segment_id']) > after)
             and (not ready or row.get('state') == 'result_ready')
         ]
         return deepcopy(min(rows, key=lambda row: (row['capture_at'], row['segment_id']))) if rows else None
@@ -235,13 +243,18 @@ class SimTransaction:
             if table not in {'jobs', 'results'}:
                 continue
             job = value if table == 'jobs' else self.get('jobs', key)
-            identity = (job['owner_id'], job.get('conversation_id'), job.get('privacy_generation'))
+            identity = (
+                job['owner_id'],
+                job.get('conversation_id'),
+                job.get('capture_source_conversation_id'),
+                job.get('privacy_generation'),
+            )
             if identity in guarded:
                 continue
             guarded.add(identity)
             generation = self.check_privacy(
                 job['owner_id'],
-                (job['conversation_id'],) if job.get('conversation_id') else (),
+                job_privacy_conversation_ids(job),
                 job.get('privacy_generation'),
             )
             if table == 'jobs' and value.get('privacy_generation') is None:
@@ -260,6 +273,7 @@ class SimStore:
     def __init__(self, customer: CustomerData, *, namespace: str = 'batch_pipeline_dev'):
         self.customer = customer
         self.namespace = namespace
+        self.customer_client = customer.client
         self.client = None  # QuarantineRecovery.sweep passes this to the patched recovery_candidates model.
         self.rows: dict[tuple[str, str], dict] = {}
         self._by_state: dict[str, set[str]] = {}
@@ -307,6 +321,13 @@ class SimStore:
                 candidates.append((value, segment_id))
         candidates.sort()
         return [segment_id for _, segment_id in candidates[: max(1, min(limit, 100))]]
+
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]:
+        rows = sorted(
+            (self.rows[('jobs', key)]['available_at'], key) for key in self._by_state.get('record_pending', ())
+        )
+        due = [(key, float(at)) for at, key in rows if at <= now and (above is None or at > above)]
+        return due[: max(1, min(limit, 500))]
 
     def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
         if state not in _DUE_FIELDS:
@@ -429,25 +450,49 @@ class SimStore:
 
     def quarantine_fenced(self, segment_id: str, now: float) -> bool:
         """Model of database/batch_pipeline_recovery.quarantine_fenced (fence recheck, revoke only)."""
+        from database.batch_pipeline_recovery import awaits_link
+
         job = self.rows.get(('jobs', segment_id), {})
         if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
             return False
-        if not self.customer.blocked(
-            job['owner_id'],
-            (job['conversation_id'],) if job.get('conversation_id') else (),
-            job.get('privacy_generation'),
-        ):
-            return False
-        revoked = {
-            **job,
-            'state': 'privacy_blocked',
-            'token': '',
-            'lease_until': 0.0,
-            'privacy_blocked_at': now,
-            'merge_pending': False,
-        }
-        self.apply(('jobs', segment_id), revoked)
-        return True
+        try:
+            self.customer.check(job['owner_id'], unit_privacy_ids(job), job.get('privacy_generation'))
+        except BatchPrivacyBlocked as error:
+            if awaits_link(job, error):
+                return False
+            revoked = {
+                **job,
+                'state': 'privacy_blocked',
+                'token': '',
+                'lease_until': 0.0,
+                'privacy_blocked_at': now,
+                'merge_pending': False,
+            }
+            self.apply(('jobs', segment_id), revoked)
+            return True
+        return False
+
+    def retire_deleted_head(self, segment_id: str, now: float) -> str | None:
+        """Model of database/batch_pipeline_recovery.retire_deleted_conversation_head."""
+        from database.batch_pipeline_recovery import deleted_head_update, retirable_head_reason
+        from utils.batch_pipeline.queue_transaction import unlink_ready_in_transaction
+
+        job = self.rows.get(('jobs', segment_id), {})
+        if job.get('state') != 'ready' or job.get('token'):
+            return None
+        if self.rows.get(('queues', f"{job['priority']}_{job['owner_key']}"), {}).get('head') != segment_id:
+            return None
+        client = self.customer.client
+        transaction = client.transaction()
+        try:
+            reason = retirable_head_reason(client, transaction, job)
+        finally:
+            client.transactions.clear()
+        if reason is None:
+            return None
+        self.run(lambda tx: unlink_ready_in_transaction(tx, job))
+        self.apply(('jobs', segment_id), {**job, **deleted_head_update(now, reason)})
+        return reason.value
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Model of cancel_fenced_recovery: revocation-only write allowed after privacy rejects ordinary writes."""
@@ -457,9 +502,15 @@ class SimStore:
         if not job or not job.get('recovery'):
             return False
         binding = normalized_binding(job['projection_binding'])
-        ids = [value for value in (job.get('conversation_id'), binding.target_conversation_id) if value]
+        ids = list(job_privacy_conversation_ids(job))
+        if binding.target_conversation_id:
+            ids.append(binding.target_conversation_id)
         ids.extend(job.get('conversation_ids') or [])
-        if self.customer.blocked(binding.owner_id, ids, binding.privacy_generation):
+        try:
+            self.customer.check(binding.owner_id, ids, binding.privacy_generation)
+        except BatchPrivacyBlocked as error:
+            if error.reason in STRUCTURAL_REASONS:
+                return False
             self.apply(
                 ('jobs', segment_id),
                 {**job, 'recovery_state': 'cancelled'},
@@ -474,7 +525,7 @@ class SimStore:
             return False
         if not self.customer.blocked(
             job['owner_id'],
-            (job['conversation_id'],) if job.get('conversation_id') else (),
+            job_privacy_conversation_ids(job),
             job.get('privacy_generation'),
         ):
             return False
@@ -488,7 +539,7 @@ class SimStore:
             return False
         if not self.customer.blocked(
             job['owner_id'],
-            (job['conversation_id'],) if job.get('conversation_id') else (),
+            job_privacy_conversation_ids(job),
             job.get('privacy_generation'),
         ):
             return False

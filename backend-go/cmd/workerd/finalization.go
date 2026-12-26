@@ -46,7 +46,11 @@ type finalizationDocuments struct {
 	clock       clock.Clock
 }
 
-func (f finalizationDocuments) CheckLive(ctx context.Context, g queue.Guarded, intent finalization.Intent, syncRevision int64) error {
+func (f finalizationDocuments) CheckLive(ctx context.Context, g queue.Guarded, claim finalization.Claim, syncRevision int64, generation *int64) error {
+	intent := claim.Intent
+	if intent.FoldedSync() && syncRevision > 0 {
+		return f.jobs.CheckFoldedNotes(ctx, g, claim, syncRevision, generation)
+	}
 	ref := conversations.Ref{Owner: intent.Ref.Owner, ID: intent.Ref.ID}
 	err := f.store.CheckLive(ctx, g, ref, intent.JobID, intent.Revision, syncRevision)
 	if syncRevision > 0 && errors.Is(err, conversations.ErrChanged) {
@@ -57,7 +61,7 @@ func (f finalizationDocuments) CheckLive(ctx context.Context, g queue.Guarded, i
 
 func (f finalizationDocuments) CheckNotesRecovery(ctx context.Context, g queue.Guarded, intent finalization.Intent) error {
 	if !f.syncOnly {
-		return f.CheckLive(ctx, g, intent, 0)
+		return f.CheckLive(ctx, g, finalization.Claim{Intent: intent}, 0, nil)
 	}
 	ref := conversations.Ref{Owner: intent.Ref.Owner, ID: intent.Ref.ID}
 	return classifyNotesSource(f.store.CheckSyncNotesRecoverySource(ctx, g, ref, intent.JobID, intent.Revision))
@@ -83,6 +87,9 @@ func (f finalizationDocuments) BeginSync(ctx context.Context, g queue.Guarded, c
 	ref := conversations.Ref{Owner: claim.Intent.Ref.Owner, ID: claim.Intent.Ref.ID}
 	row, err := f.store.DecodeFencedSnapshot(ctx, g, ref, source)
 	snapshot, err := f.conversation(row, err)
+	if claim.Intent.FoldedSync() {
+		snapshot.PrivacyGeneration = finalizationdocs.FoldedPrivacyGeneration(source)
+	}
 	return snapshot, false, err
 }
 

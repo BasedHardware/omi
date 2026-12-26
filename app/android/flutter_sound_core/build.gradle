@@ -1,0 +1,23 @@
+// flutter_sound_core 9.30.0 (github.com/canardoux/flutter_sound_core, tag 9.30.0),
+// built from source in place of the JitPack artifact. See README.md.
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'com.github.canardoux'
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 24
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.3.2'
+    implementation 'androidx.media:media:1.4.1'
+    implementation 'androidx.appcompat:appcompat:1.2.0'
+}

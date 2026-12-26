@@ -25,7 +25,7 @@ func TestF28SummaryScanSharesSchedulerLeaseAndReusesEnrichmentWake(t *testing.T)
 	put(t, bench, "maintenance/"+summaryCursorID, document{"owner": "previous", "lease_until": unix(now.Add(-time.Minute))})
 	put(t, bench, outbox, document{"wake_generation": int64(2), "summary_expected_revision": int64(4),
 		"task_token": "bound", "dispatch": document{
-			"queue":      "projects/fixture/locations/test/queues/enrichment",
+			"queue":      "enrichment",
 			"handler":    "https://worker.fixture.invalid/v2/enrichment/run",
 			"audience":   "https://worker.fixture.invalid/v2/enrichment/run",
 			"invoker_sa": "enrichment@fixture.invalid",

@@ -56,7 +56,15 @@ class RingProtocol {
   static const int capMaskV1 = 0x0F;
   static const int custodyContractVersion = 1;
 
-  static final _firmwarePattern = RegExp(r'^([0-9]+)\.([0-9]+)\.([0-9]+)$');
+  /// Branch and test builds report a SemVer suffix (`3.0.26+pr27714`, `3.0.20-name.22`). They speak
+  /// the protocol of their base version; refusing them leaves their recordings on the pendant.
+  static final _firmwarePattern = RegExp(r'^([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+][0-9A-Za-z.+-]+)?$');
+
+  /// `3.0.20` for `3.0.20-name.22`; null for a malformed revision. Compare firmware quirks with this.
+  static String? baseFirmwareVersion(String? version) {
+    final match = _firmwarePattern.firstMatch(version ?? '');
+    return match == null ? null : '${match[1]}.${match[2]}.${match[3]}';
+  }
 
   /// Choose a storage protocol only after the device reports a valid revision.
   static DeviceStorageProtocol? storageProtocolForFirmware(String? version) {
@@ -175,6 +183,15 @@ class RingProtocol {
   /// Bit 31 of a record timestamp marks seconds since device boot, not epoch UTC
   /// (custody firmware writes it when the RTC is unset). Legacy firmware never sets it.
   static const int recordTimestampUptimeFlag = 0x80000000;
+
+  /// Returns true when [record] carries bit 31 (`0x80000000`) in its big-endian
+  /// timestamp prefix, meaning custody firmware wrote it while the RTC was unset.
+  /// Distinct from a legacy `0` sentinel timestamp (`raw == 0`).
+  static bool hasUptimeFlag(List<int> record) {
+    if (record.length < timestampBytes) return false;
+    final raw = (record[0] << 24) | (record[1] << 16) | (record[2] << 8) | record[3];
+    return (raw & recordTimestampUptimeFlag) != 0;
+  }
 
   /// Read the 4-byte big-endian timestamp prefix of a ring record as epoch seconds,
   /// or 0 (no usable time) when the record carries the uptime flag.

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location(
@@ -149,10 +150,36 @@ class ProductFileLineCountRatchetTests(unittest.TestCase):
             candidate_ref=candidate_tree,
         )
 
-        self.assertEqual(RATCHET.source_count_at_ref(self.root, base, relative), 1500)
-        self.assertEqual(RATCHET.source_count_at_ref(self.root, candidate_tree, relative), 1510)
+        absent = "backend/routers/absent.py"
+        wanted = [(base, relative), (base, absent), (candidate_tree, relative)]
+        self.assertEqual(
+            RATCHET.source_counts_at_refs(self.root, wanted),
+            {(base, relative): 1500, (base, absent): None, (candidate_tree, relative): 1510},
+        )
         self.assertEqual(len(failures), 1)
         self.assertIn("grew from 1500 to 1510", failures[0])
+
+    def test_counts_match_text_mode_and_use_one_git_process(self) -> None:
+        sources = {
+            "backend/a/empty.py": b"",
+            "backend/a/no_final_newline.py": b"x\ny",
+            "backend/a/crlf.py": b"x\r\ny\r\n",
+            "backend/a/lone_cr.py": b"x\ry\n",
+            "backend/a/with space.py": b"missing\n",
+        }
+        for relative, content in sources.items():
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        base = self.commit_base()
+        with patch.object(RATCHET.subprocess, "run", wraps=subprocess.run) as run:
+            counts = RATCHET.source_counts_at_refs(self.root, [(base, relative) for relative in sources])
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(counts, {(base, relative): RATCHET.source_count(self.root, relative) for relative in sources})
+        (self.root / "backend/a/latin.py").write_bytes(b"\xe9\n")
+        base = self.commit_base()
+        with self.assertRaises(UnicodeDecodeError):
+            RATCHET.source_counts_at_refs(self.root, [(base, "backend/a/latin.py")])
 
     def test_rejects_malformed_and_duplicate_exceptions(self) -> None:
         growing = "backend/routers/growing.py"
@@ -360,8 +387,39 @@ class ProductFileLineCountRatchetTests(unittest.TestCase):
         failures = self.evaluate(base, {relative})
 
         self.assertEqual(len(failures), 1)
-        self.assertIn("grew from 0 to 1500", failures[0])
-        self.assertIn(f"Line-Count-Exception: {relative} | 0 -> 1500", failures[0])
+        self.assertIn("a new app/lib file has 1500 lines", failures[0])
+
+    def test_new_app_lib_file_is_capped_at_500_lines(self) -> None:
+        placeholder = "app/lib/main.dart"
+        self.write_source(placeholder, 1)
+        base = self.commit_base()
+        at_cap, over = "app/lib/services/wals/at_cap.dart", "app/lib/services/wals/over_cap.dart"
+        self.write_source(at_cap, 500)
+        self.write_source(over, 501)
+        body = f"Line-Count-Exception: {over} | 0 -> 501 | A declaration does not lift the new-file cap."
+
+        failures = self.evaluate(base, {at_cap, over}, body)
+
+        self.assertEqual(len(failures), 1)
+        self.assertIn(f"{over}: a new app/lib file has 501 lines", failures[0])
+        self.assertIn("at most 500", failures[0])
+
+    def test_existing_app_lib_file_keeps_the_threshold_regime(self) -> None:
+        relative = "app/lib/services/wals/grown.dart"
+        self.write_source(relative, 400)
+        base = self.commit_base()
+        self.write_source(relative, 900)
+
+        self.assertEqual(self.evaluate(base, {relative}), [])
+
+    def test_new_file_cap_is_app_lib_only(self) -> None:
+        placeholder = "backend/main.py"
+        self.write_source(placeholder, 1)
+        base = self.commit_base()
+        relative = "backend/utils/new_module.py"
+        self.write_source(relative, 900)
+
+        self.assertEqual(self.evaluate(base, {relative}), [])
 
     def test_dart_exception_approves_oversized_growth(self) -> None:
         relative = "app/lib/services/capture/capture_controller.dart"

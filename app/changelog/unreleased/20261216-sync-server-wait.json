@@ -1,0 +1,3 @@
+{
+  "change": "Offline Sync now says uploads are waiting on the server, not transcribing, when the server has not confirmed them for a while"
+}

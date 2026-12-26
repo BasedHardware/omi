@@ -1,6 +1,7 @@
 """Unknown pass failures expose class/stage, never exception payloads or owners."""
 
 import asyncio
+import logging
 from unittest.mock import AsyncMock
 
 import pytest
@@ -19,8 +20,13 @@ def test_other_failure_logs_class_and_turn_stage_without_payload(runtime, monkey
     report = asyncio.run(dream_agent.run_pass(UID, turn=scripted([True, True])))
     assert report['status'] == 'failed' and report['error_type'] == 'KeyError'
     assert report['turns'] == (0 if boundary == 'reserve' else 1)
-    assert f'stage=turn_{boundary} exception_type=KeyError' in caplog.text
-    assert 'error_type=other' not in caplog.text  # INFO metrics are below the default capture level.
+    (failure,) = [
+        message
+        for logger, level, message in caplog.record_tuples
+        if logger == 'utils.dream_agent' and level == logging.ERROR and message.startswith('Dream pass failure ')
+    ]
+    assert f'stage=turn_{boundary} exception_type=KeyError' in failure
+    assert 'error_type=other' not in failure
     assert UID not in caplog.text and 'synthetic private content' not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
 

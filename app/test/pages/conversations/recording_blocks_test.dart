@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_derived_views.dart';
 
 const _t0 = 1790000000;
 
@@ -158,5 +159,140 @@ void main() {
       _wal(100, 15),
     ]);
     expect(RecordingBlock(mixedWals).seconds, 25);
+  });
+
+  group('stalled recording count', () {
+    const account = (uid: 'owner-a', heldRevision: 0);
+    int nowS() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    // Uploaded a day and more ago, never confirmed since: past its confirmation window.
+    Wal upload(int offset, {int? uploadedAt}) => Wal(
+          timerStart: _t0 + offset,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.uploaded,
+          storage: WalStorage.disk,
+          device: 'phone',
+          uploadedAt: uploadedAt ?? _t0,
+        );
+
+    test('reuses the count across progress and invalidates on confirmation', () {
+      final wals = [upload(3600), upload(0)];
+      final views = WalDerivedViews(wals);
+      addTearDown(views.dispose);
+      var listed = 0;
+      final count = stalledRecordingCount(() {
+        listed++;
+        return wals;
+      });
+
+      expect(count.of(views, account), 2);
+      for (var i = 0; i < 20; i++) {
+        // Byte progress, ETA and speed notify the views but change no row's state or freshness.
+        wals.first.syncEtaSeconds = i;
+        wals.first.syncSpeedKBps = i.toDouble();
+        views.refresh();
+        expect(count.of(views, account), 2);
+      }
+      expect(count.computes, 1);
+      expect(listed, 1);
+
+      // A server confirmation renews one upload: it is transcribing again, and the count follows.
+      wals.first.jobPendingConfirmedAt = nowS();
+      views.refresh();
+      expect(count.of(views, account), 1);
+      expect(count.computes, 2);
+      wals.last.jobPendingConfirmedAt = nowS();
+      views.refresh();
+      expect(count.of(views, account), 0);
+    });
+
+    test('recounts once an upload passes its confirmation window', () async {
+      // Expires two seconds from now (uploadedAt + 86401).
+      final wals = [upload(0, uploadedAt: nowS() - 86399)];
+      final views = WalDerivedViews(wals);
+      addTearDown(views.dispose);
+      final count = stalledRecordingCount(() => wals);
+      expect(count.of(views, account), 0);
+      expect(count.of(views, account), 0);
+      expect(count.computes, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 2600));
+      expect(count.of(views, account), 1);
+      expect(count.computes, 2);
+    });
+
+    test('only a waiting manual hold for this owner yields to the uploaded part', () {
+      final held = Wal(
+        timerStart: _t0,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        device: 'phone',
+        ownerUid: 'owner-a',
+        filePath: 'held.bin',
+        holdForUser: true,
+      );
+      final wals = [upload(60), held];
+      final views = WalDerivedViews(wals);
+      addTearDown(views.dispose);
+      final count = stalledRecordingCount(() => wals);
+      int waiting() {
+        views.refresh();
+        return count.of(views, (uid: 'owner-a', heldRevision: views.heldRevision));
+      }
+
+      expect(waiting(), 1);
+      held.holdForUser = false;
+      expect(waiting(), 0, reason: 'real pending work outranks the stalled upload');
+      held.holdForUser = true;
+      expect(waiting(), 1);
+      held.retryCount = walMaxAutoRetries;
+      expect(waiting(), 0, reason: 'a failure keeps its own action');
+      held.retryCount = 1;
+      wals.first.uploadedAt = nowS();
+      expect(waiting(), 0, reason: 'a fresh upload is transcribing');
+    });
+
+    test('groups the visible list before counting, as the list does', () {
+      final fresh = nowS();
+      int countOf(List<Wal> wals) {
+        final v = WalDerivedViews(wals);
+        addTearDown(v.dispose);
+        return stalledRecordingCount(() => wals).of(v, account);
+      }
+
+      // Five consecutive files with only the endpoints stale: the list shows one transcribing recording.
+      expect(
+          countOf([
+            upload(240),
+            upload(180, uploadedAt: fresh),
+            upload(120, uploadedAt: fresh),
+            upload(60, uploadedAt: fresh),
+            upload(0),
+          ]),
+          0);
+      // Stale newest file, fresh older file: one transcribing recording.
+      expect(countOf([upload(60), upload(0, uploadedAt: fresh)]), 0);
+      // Fresh newest file, stale older file: still one transcribing recording.
+      expect(countOf([upload(60, uploadedAt: fresh), upload(0)]), 0);
+      // Two separate stalled recordings.
+      expect(countOf([upload(3600), upload(0)]), 2);
+      // One stalled recording beside a fresh one.
+      expect(countOf([upload(3600, uploadedAt: fresh), upload(0)]), 1);
+      // A failed piece outranks the stalled upload in its recording.
+      expect(
+          countOf([
+            upload(60),
+            Wal(
+                timerStart: _t0,
+                codec: BleAudioCodec.opus,
+                seconds: 60,
+                status: WalStatus.miss,
+                storage: WalStorage.disk,
+                device: 'phone',
+                retryCount: walMaxAutoRetries),
+          ]),
+          0);
+    });
   });
 }

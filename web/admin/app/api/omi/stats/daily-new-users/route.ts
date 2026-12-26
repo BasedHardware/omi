@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import { getUserGrowthSeries, sliceSeries } from "@/lib/services/user-growth";
-import { getPayload, setPayload, withFreshness } from "@/lib/payload-cache";
+import {
+  getPayload,
+  MAX_PRECOMPUTED_AGE_MS,
+  setPayload,
+  withFreshness,
+} from "@/lib/payload-cache";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 3600;
@@ -26,7 +31,9 @@ export async function GET(request: NextRequest) {
     const daysParam = searchParams.get("days") || "all";
     const key = cacheKey(daysParam);
 
-    const cached = await getPayload<ReturnType<typeof sliceSeries>>(key);
+    const cached = await getPayload<ReturnType<typeof sliceSeries>>(key, {
+      maxAgeMs: MAX_PRECOMPUTED_AGE_MS,
+    });
     if (cached) {
       return authResult.json(withFreshness(cached.data, cached.freshAt));
     }

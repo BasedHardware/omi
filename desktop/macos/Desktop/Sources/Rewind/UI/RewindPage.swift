@@ -822,23 +822,12 @@ struct RewindPage: View {
   }
 
   private var activeFrameSourceToken: String {
-    let screenshots = activeScreenshots
-    let currentScreenshotID: String
-    if currentIndex < screenshots.count {
-      let screenshot = screenshots[currentIndex]
-      currentScreenshotID =
-        screenshot.id.map(String.init)
-        ?? "\(screenshot.timestamp.timeIntervalSince1970):\(screenshot.videoChunkPath ?? screenshot.imagePath ?? "")"
-    } else {
-      currentScreenshotID = "none"
-    }
-    return [
-      searchViewMode.map(String.init(describing:)) ?? "timeline",
-      viewModel.activeSearchQuery ?? "",
-      String(selectedGroupIndex),
-      String(screenshots.count),
-      currentScreenshotID,
-    ].joined(separator: "|")
+    RewindTimelineNavigation.frameSourceToken(
+      mode: searchViewMode.map(String.init(describing:)) ?? "timeline",
+      query: viewModel.activeSearchQuery ?? "",
+      groupIndex: selectedGroupIndex,
+      screenshots: activeScreenshots,
+      index: currentIndex)
   }
 
   // MARK: - Timeline with Search
@@ -1148,7 +1137,10 @@ struct RewindPage: View {
     // Try to load the requested frame. Scrubbing can launch several loads;
     // only the newest request is allowed to update visible state.
     if let image = await tryLoadFrame(at: requestedIndex) {
-      guard isCurrentFrameLoad(index: requestedIndex, requestID: requestID, sourceToken: sourceToken) else { return }
+      guard isCurrentFrameLoad(index: requestedIndex, requestID: requestID, sourceToken: sourceToken) else {
+        clearLoadingIfUnsuperseded(requestID: requestID)
+        return
+      }
       currentImage = image
       viewModel.selectScreenshot(screenshots[requestedIndex])
       if viewModel.activeSearchQuery == nil {
@@ -1160,8 +1152,16 @@ struct RewindPage: View {
 
     // Frame failed to load (likely in an unfinalized video chunk).
     // Do NOT move currentIndex — keep the user's position and show the last valid image.
-    guard isCurrentFrameLoad(index: requestedIndex, requestID: requestID, sourceToken: sourceToken) else { return }
+    guard isCurrentFrameLoad(index: requestedIndex, requestID: requestID, sourceToken: sourceToken) else {
+      clearLoadingIfUnsuperseded(requestID: requestID)
+      return
+    }
     isLoadingFrame = false
+  }
+
+  /// A stale result leaves the spinner up only when a newer request owns it to clear later.
+  private func clearLoadingIfUnsuperseded(requestID: UUID) {
+    if frameLoadRequestID == requestID { isLoadingFrame = false }
   }
 
   /// Try to load a frame at a specific index, returns nil if failed

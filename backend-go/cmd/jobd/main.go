@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -90,6 +91,13 @@ func command(args []string) error {
 	return serve(ctx, cfg, store, kit, m)
 }
 
+func (cfg config) listenAddress() string {
+	if cfg.replayListen {
+		return "127.0.0.1:0"
+	}
+	return net.JoinHostPort(cmp.Or(os.Getenv("JOBD_BIND_HOST"), "127.0.0.1"), cfg.port)
+}
+
 func serve(ctx context.Context, cfg config, store *queue.Store, kit *kitstore.Store, m *metrics) error {
 	client, err := wire.New(cfg.stub, cfg.Workers, m, clock.System{})
 	if err != nil {
@@ -98,11 +106,7 @@ func serve(ctx context.Context, cfg config, store *queue.Store, kit *kitstore.St
 	defer client.Close()
 
 	var listener net.ListenConfig
-	address := ":" + cfg.port
-	if cfg.replayListen {
-		address = "127.0.0.1:0"
-	}
-	ln, err := listener.Listen(ctx, "tcp", address)
+	ln, err := listener.Listen(ctx, "tcp", cfg.listenAddress())
 	if err != nil {
 		return errors.New("listen failed")
 	}

@@ -53,6 +53,32 @@ async def test_finalization_close_notice_is_gated_and_never_enqueues_a_pusher_re
     assert finish.call_count == (route == 'listen_local')
 
 
+@pytest.mark.parametrize('stage', ['lifecycle_rollover', 'timed_out', 'processing', 'stale_in_progress'])
+@pytest.mark.asyncio
+async def test_only_server_rollovers_send_background_intent_on_the_durable_frame(monkeypatch, stage):
+    socket = FakePusherWebSocket()
+    session = make_session(ws=socket, current_conversation_id='c', deps_overrides={'get_byok_keys': lambda: {}})
+    session.pusher_ws = socket
+    session.pusher_connected = True
+    monkeypatch.setattr(conversations, 'get_byok_keys', lambda: {})
+    host = SimpleNamespace(
+        request=SimpleNamespace(uid='user'),
+        client_kind='unknown',
+        persistence=SimpleNamespace(
+            call=AsyncMock(return_value={'route': 'pusher', 'job_id': 'j', 'dispatch_generation': 1})
+        ),
+        request_conversation_processing=session.request_conversation_processing,
+    )
+    controller = conversations.LiveConversationController(host)
+    controller.on_conversation_processing_started = Mock()
+    assert await controller._finalize_isolated(controller.schedule_finalization, 'c', stage=stage)
+    assert json.loads(socket.sent[-1][4:]).get('background_rollover', False) == (
+        stage in {'lifecycle_rollover', 'timed_out'}
+    )
+    await controller.schedule_finalization('other')
+    assert 'background_rollover' not in json.loads(socket.sent[-1][4:])
+
+
 @pytest.mark.asyncio
 async def test_external_notice_follows_buffered_audio_and_keeps_no_keys_or_pending_request():
     socket = FakePusherWebSocket()

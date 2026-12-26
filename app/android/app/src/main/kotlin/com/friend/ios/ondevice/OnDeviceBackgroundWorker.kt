@@ -1,6 +1,7 @@
 package com.friend.ios.ondevice
 
 import android.content.Context
+import android.os.Build
 import com.friend.ios.batch.CapturePolicyChannel
 import androidx.work.*
 import io.flutter.FlutterInjector
@@ -12,12 +13,23 @@ import kotlinx.coroutines.*
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 
+/** Mirrors the SDK exclusions in Dart `AsrDevice.supportsSherpa` (asr_model_catalog.dart). Sherpa is the
+ * only model this worker can run, so where Dart refuses it a headless engine has nothing to transcribe.
+ * Its custody steps (overflow intake, allowance reclaim) also run in the foreground runner. */
+internal object OnDeviceSherpaSupport {
+    // Android 17: the native decoder aborts the process (#28872), and a headless engine started
+    // here hit Dart heap exhaustion at launch (Crashlytics 85c581ed). Update both sides together.
+    val blockedSdks = setOf(37)
+
+    fun supported(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk !in blockedSdks
+}
+
 /** A charging-constrained worker reuses the UI isolate whenever it still exists.
  * Headless and UI WAL writers never run concurrently: UI startup waits for the
  * headless engine to stop before loading its WAL index. */
 class OnDeviceBackgroundWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     companion object {
-        private const val NAME = "omi-on-device-overflow"
+        internal const val NAME = "omi-on-device-overflow"
         private const val CHANNEL = "com.omi/on_device"
         private var uiEngine = WeakReference<FlutterEngine>(null)
         private var headless: FlutterEngine? = null
@@ -54,13 +66,21 @@ class OnDeviceBackgroundWorker(context: Context, params: WorkerParameters) : Cor
             .getBoolean("flutter.onDeviceOverflowConfigured", false)
 
         fun schedule(context: Context, charging: Boolean, schedule: String) {
-            if (!enabled(context)) { WorkManager.getInstance(context).cancelUniqueWork(NAME); return }
+            if (!enabled(context) || !OnDeviceSherpaSupport.supported()) {
+                WorkManager.getInstance(context).cancelUniqueWork(NAME)
+                return
+            }
             val request = request(charging, schedule)
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
     }
 
     override suspend fun doWork(): Result {
+        // Work scheduled before an OS upgrade or by an older build: stop it without an engine.
+        if (!OnDeviceSherpaSupport.supported()) {
+            withContext(NonCancellable) { WorkManager.getInstance(applicationContext).cancelUniqueWork(NAME).await() }
+            return Result.success()
+        }
         if (!enabled(applicationContext)) return Result.success()
         val done = CompletableDeferred<Boolean>()
         var engine: FlutterEngine? = null

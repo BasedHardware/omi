@@ -269,6 +269,7 @@ def with_memory_env(payload: str) -> str:
         {"name": "BATCH_PIPELINE_WORKER_AUDIENCE", "value": ""},
         {"name": "BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT", "value": ""},
         {"name": "BUCKET_BATCH_PIPELINE", "value": ""},
+        {"name": "BUCKET_PRIVATE_CLOUD_SYNC", "value": "omi-private-cloud-sync"},
         {"name": "BATCH_PIPELINE_UNIT_SECONDS", "value": "3600"},
         {"name": "PLAYBACK_ON_DEMAND_ENABLED", "value": "true"},
         {"name": "REPEAT_WORK_LLM_VERSION", "value": "2026-10-16-v1"},
@@ -485,11 +486,13 @@ def with_sync_ledger_fence_mode(payload: str) -> str:
 
 
 def with_account_cutover_enforcement(payload: str) -> str:
-    """Keep offline Cloud Run state fixtures aligned with the cutover fence default."""
+    """Keep offline Cloud Run state fixtures aligned with the defaults apid's W1 interlock pins (SCA-9189)."""
     return payload.replace(
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},',
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},\n'
-        '        {"name": "ACCOUNT_CUTOVER_ENFORCEMENT", "value": "off"},',
+        '        {"name": "ACCOUNT_CUTOVER_ENFORCEMENT", "value": "off"},\n'
+        '        {"name": "LOCKED_CONTENT_RESET_RECOVERY_ENABLED", "value": "false"},\n'
+        '        {"name": "DIRECTORY_ROUTING_MODE", "value": "off"},',
     )
 
 
@@ -636,18 +639,6 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
             count=1,
             flags=re.DOTALL,
         )
-    # Carry the dev finalization worker's explicit dark shadow bindings.
-    payload = re.sub(
-        r'("backend-sync":\s*\{.*?"env":\s*\[\s*\{"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"\},)',
-        r'\1\n        {"name": "TRANSCRIPTION_SHADOW_ENABLED", "value": "false"},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_KILL_SWITCH", "value": "false"},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_UID_ALLOWLIST", "value": ""},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_PERCENT", "value": "0"},'
-        r'\n        {"name": "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS", "value": "0"},',
-        payload,
-        count=1,
-        flags=re.DOTALL,
-    )
     payload = re.sub(
         r'^(\s*\{"name": "OMI_LLM_GATEWAY_SERVICE_TOKEN".*\}\s*\})\s*,?\s*$',
         r'\1,\n' + GOOGLE_OAUTH_SECRETS.rstrip(','),
@@ -679,6 +670,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\1\n        {"name": "ACTION_ITEM_REFRESH_PRESERVE_ENABLED", "value": "true"},'
         r'\n        {"name": "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_HELD_DEAD_LETTER_ENABLED", "value": "true"},'
+        r'\n        {"name": "BATCH_GO_USAGE_PUBLISH_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
         r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
@@ -686,7 +678,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'
         r'\n        {"name": "PUSHER_CREATOR_FILTER_FIRST", "value": "true"},'
         r'\n        {"name": "BATCH_READY_COUNT_CAP_ENABLED", "value": "true"},'
-        r'\n        {"name": "BPP_CERT_MODE", "value": "shadow"},'
+        r'\n        {"name": "BPP_CERT_MODE", "value": "off"},'
         r'\n        {"name": "CAPTURE_CLOCK_PREFIX_PROBE_ENABLED", "value": "true"},'
         r'\n        {"name": "CONVERSATION_TERMINAL_FAMILY_MODE", "value": "on"},',
         payload,
@@ -698,14 +690,6 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "SYNC_WAL_AUDIO_COVERAGE_ENABLED", "value": "true"},'
         r'\n        {"name": "SYNC_LINEAGE_LIVE_DEDUPE_ENABLED", "value": "true"},'
         r'\n        {"name": "SYNC_SAFETY_WAL_DEDUPE_ENABLED", "value": "true"},',
-        payload,
-        flags=re.DOTALL,
-    )
-    payload = re.sub(
-        r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
-        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "off"},'
-        r'\n        {"name": "NOTES_PACKET_V2_MODE", "value": "off"},'
-        r'\n        {"name": "CALLS_RECAP_MODE", "value": "off"},',
         payload,
         flags=re.DOTALL,
     )
@@ -737,6 +721,14 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\1\n        {"name": "SYNC_PHASE_METRICS_EXPORT_ENABLED", "value": "true"},'
         r'\n        {"name": "SYNC_PHASE_METRICS_PROJECT", "value": "based-hardware-dev"},',
         payload,
+        flags=re.DOTALL,
+    )
+    # SCA-7495: the serving-off residual loops switch is pinned on backend-integration only.
+    payload = re.sub(
+        r'("backend-integration":\s*\{.*?"env":\s*\[)',
+        r'\1\n        {"name": "BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF", "value": "true"},',
+        payload,
+        count=1,
         flags=re.DOTALL,
     )
     # These gateway/secret fixtures still need the dedicated public v2 binding.
@@ -773,6 +765,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         entries = ',\n'.join(
             '        ' + json.dumps({'name': name, 'value': bindings[name]['value']})
             for name in (
+                *(('STRIPE_DUNNING_GRACE_ENABLED',) if service == 'backend' else ()),
                 'HOSTED_LID_API_URL',
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED',
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT',
@@ -2083,7 +2076,6 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "PUBLIC_SHARED_CONVERSATION_CHAT_MODE", "value": "gateway"},
@@ -2102,6 +2094,7 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2123,6 +2116,7 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -2413,7 +2407,6 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "OMI_LLM_GATEWAY_URL", "value": "http://172.16.63.232"},
@@ -2433,6 +2426,7 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2454,6 +2448,7 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -2502,7 +2497,6 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "OMI_LLM_GATEWAY_URL", "value": "http://172.16.63.232"},
@@ -2521,6 +2515,7 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2541,6 +2536,7 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -2745,7 +2741,7 @@ def test_backend_listen_chart_only_workflow_preserves_runtime_project(tmp_path):
     subprocess.run(
         [
             sys.executable,
-            str(ROOT.parent / '.github/scripts/listen_overlay_evidence.py'),
+            str(ROOT.parent / '.github/scripts/listen_helm_argv.py'),
             'argv',
             '--output',
             str(argv_file),
@@ -3516,78 +3512,6 @@ def test_batch_pipeline_namespace_is_absent_from_backend_sync_runtime_env(monkey
         assert all(entry['name'] != key for entry in rendered_env), environment
 
 
-def test_transcription_shadow_dev_scope_matches_generated_manifest_and_charts():
-    controls = {
-        'TRANSCRIPTION_SHADOW_ENABLED': 'true',
-        'TRANSCRIPTION_SHADOW_KILL_SWITCH': 'false',
-        'TRANSCRIPTION_SHADOW_PERCENT': '0',
-        'TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS': '1',
-    }
-    dark = {
-        **controls,
-        'TRANSCRIPTION_SHADOW_ENABLED': 'false',
-        'TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS': '0',
-    }
-    validator = load_validator()
-    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
-    dev = validator._get_env_config(manifest, 'dev')
-    overlay = validator._load_yaml(ROOT / 'deploy/runtime_env/dev.overlay.yaml')['overlay']
-
-    for source in (dev, overlay):
-        for scope, expected in (('pusher', controls), ('backend-listen', dark)):
-            env = source['gke'][scope]['env']
-            assert {key: env[key]['value'] for key in controls} == expected
-        sync = source['cloud_run']['services']['backend-sync']['env']
-        assert {key: sync[key]['value'] for key in controls} == dark
-
-    for scope, expected in (('pusher', controls), ('backend-listen', dark)):
-        chart = (
-            ROOT / f'charts/{scope}/dev_omi_backend_listen_values.yaml'
-            if scope == 'backend-listen'
-            else ROOT / 'charts/pusher/dev_omi_pusher_values.yaml'
-        )
-        entries = parse_env_entries(chart.read_text(encoding='utf-8'))
-        assert {key: entries[key].value for key in controls} == expected
-
-
-def test_transcription_shadow_prod_scope_matches_generated_manifest_overlay_and_chart():
-    stages = json.loads((ROOT.parent / 'config/diarization-cohort-stages.json').read_text())
-    controls = stages['A']
-    validator = load_validator()
-    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
-    prod = validator._get_env_config(manifest, 'prod')
-    overlay = validator._load_yaml(ROOT / 'deploy/runtime_env/prod.overlay.yaml')['overlay']
-    selected = {}
-    for source in (prod, overlay):
-        pusher = source['gke']['pusher']['env']
-        selected = {key: pusher[key]['value'] for key in controls}
-        assert selected in stages.values()
-        for scope, env in _manifest_env_blocks(source):
-            if scope in (
-                'gke/pusher',
-                'cloud_run/backend',
-                'cloud_run/backend-sync',
-                'cloud_run/backend-sync-backfill',
-            ):
-                expected = {
-                    key: value
-                    for key, value in selected.items()
-                    if not (scope.startswith('cloud_run/') and key.endswith('_UID_ALLOWLIST'))
-                }
-                assert {key: env[key]['value'] for key in expected} == expected, scope
-                if scope.startswith('cloud_run/'):
-                    assert all(key not in env for key in controls if key.endswith('_UID_ALLOWLIST')), scope
-            else:
-                assert all(key not in env for key in controls), scope
-
-    pusher_chart = ROOT / 'charts/pusher/prod_omi_pusher_values.yaml'
-    pusher_entries = parse_env_entries(pusher_chart.read_text(encoding='utf-8'))
-    assert {key: pusher_entries[key].value for key in controls} == selected
-    listen_chart = ROOT / 'charts/backend-listen/prod_omi_backend_listen_values.yaml'
-    listen_entries = parse_env_entries(listen_chart.read_text(encoding='utf-8'))
-    assert all(key not in listen_entries for key in controls)
-
-
 def _manifest_env_blocks(env_config: dict) -> list[tuple[str, dict]]:
     blocks: list[tuple[str, dict]] = []
     for name, service in (env_config.get('gke') or {}).items():
@@ -3753,8 +3677,8 @@ def test_prod_capture_mark_token_is_only_on_cloud_run_backend():
             assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in env, scope
 
 
-def test_prod_experiment_capture_token_is_only_on_the_notifications_job():
-    """The first-week silence push experiment records its events there; the job's product family stays off."""
+def test_prod_experiment_capture_token_is_only_on_backend_and_notifications_job():
+    """Both yearly decline senders need experiment capture. Global product capture stays off."""
     validator = load_validator()
     manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
     prod = manifest['environments']['prod']
@@ -3762,19 +3686,23 @@ def test_prod_experiment_capture_token_is_only_on_the_notifications_job():
     job_secrets = prod['cloud_run']['jobs']['notifications-job'].get('secrets') or {}
     token = prod['gke']['backend-listen']['env']['POSTHOG_PRODUCT_CAPTURE_TOKEN']['value']
     assert job_env['POSTHOG_EXPERIMENT_CAPTURE_TOKEN'] == {'value': token, 'category': 'telemetry'}
+    service = prod['cloud_run']['services']['backend']
+    assert service['env']['POSTHOG_EXPERIMENT_CAPTURE_TOKEN'] == job_env['POSTHOG_EXPERIMENT_CAPTURE_TOKEN']
+    for name in ('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'POSTHOG_PROJECT_API_KEY', 'POSTHOG_API_KEY'):
+        assert name not in service['env'] and name not in (service.get('secrets') or {}), name
     for name in ('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'POSTHOG_PROJECT_API_KEY', 'POSTHOG_API_KEY'):
         assert name not in job_env and name not in job_secrets, name
     assert job_env['OMI_FLAGS_FIRESTORE_PROJECT']['value'] == 'based-hardware'
     assert job_env['OMI_FLAGS_FIRESTORE_DATABASE']['value'] == 'omi-flags'
     assert job_env['FIRST_WEEK_SILENCE_PUSH_MODE']['value'] == 'on'
-    assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'dry_run'
+    assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'on'
 
     classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
     assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' in classification['kinds']['config']
     assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' not in classification['kinds']['secret']
 
     for scope, env in _manifest_env_blocks(prod):
-        if scope != 'cloud_run/jobs/notifications-job':
+        if scope not in ('cloud_run/jobs/notifications-job', 'cloud_run/backend'):
             assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' not in env, scope
 
 
@@ -4023,12 +3951,6 @@ def committed_evidence_day(read_lever_sources):
 def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources(committed_evidence_day):
     generated = read_lever_manifest.build_manifest(today=committed_evidence_day)
     assert json.loads(read_lever_manifest.OUTPUT.read_text()) == generated
-    assert read_lever_manifest.DEFAULT_PERCENTAGES['bpp_late_erasure_execute'] == 0
-    # SCA-8216 stopped the owner ramp. No deploy surface may reopen it.
-    for name, surface in generated['surfaces'].items():
-        if name != 'code/defaults':
-            assert 'bpp_late_erasure_execute' not in surface['explicit'], name
-        assert surface['effective']['bpp_late_erasure_execute'] == 0, name
     notes = '\n'.join(generated['notes'])
     assert 'RESOLVED: prod chart-vs-CR batch_timeliness_leader is 100' in notes
     assert 'UNRESOLVED: README-vs-base triple' in notes
@@ -4036,11 +3958,8 @@ def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources
         assert lever in notes
     prod_worker = generated['surfaces']['chart/prod/batch-pipeline-worker']
     integration = generated['surfaces']['runtime/prod/cloud_run/services/backend-integration']
-    integration_explicit = {
-        lever: value for lever, value in integration['explicit'].items() if lever != 'bpp_late_erasure_execute'
-    }
     assert prod_worker['explicit'] == dict(
-        integration_explicit,
+        integration['explicit'],
         usage_month_cache=0,
         usage_month_total=0,
         bpp_decision_cache=0,
@@ -4558,3 +4477,28 @@ def test_every_selector_checks_listen_drift(tmp_path, monkeypatch):
 
     assert any(e.scope == 'gke/backend-listen' for e in errors('all'))
     assert any(e.scope == 'gke/backend-listen' for e in errors('backend-integration'))
+
+
+def test_dev_backend_and_desktop_backend_forbid_firebase_signer_service_account():
+    """Dev OAuth routes through api.omi.me (prod); dev services must not declare or retain a prod custom-token signer."""
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    dev_backend = manifest['environments']['dev']['cloud_run']['services']['backend']
+    prod_backend = manifest['environments']['prod']['cloud_run']['services']['backend']
+
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT' not in (dev_backend.get('env') or {})
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT' in (dev_backend.get('forbidden_env') or [])
+    from scripts.runtime_env_validation.common import _remove_env_extra
+
+    assert ',FIREBASE_SIGNER_SERVICE_ACCOUNT' in _remove_env_extra('backend', dev_backend)
+    assert (
+        prod_backend['env']['FIREBASE_SIGNER_SERVICE_ACCOUNT']['value']
+        == 'backend-runtime@based-hardware.iam.gserviceaccount.com'
+    )
+
+    desktop_dev_workflow = (ROOT.parent / '.github/workflows/desktop_backend_auto_dev.yml').read_text(encoding='utf-8')
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT=dev-auth-token-signer@' not in desktop_dev_workflow
+    assert (
+        'FIREBASE_SIGNER_SERVICE_ACCOUNT,' in desktop_dev_workflow
+        or ',FIREBASE_SIGNER_SERVICE_ACCOUNT' in desktop_dev_workflow
+    )

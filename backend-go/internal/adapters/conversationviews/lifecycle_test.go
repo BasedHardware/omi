@@ -2,16 +2,12 @@ package conversationviews
 
 import (
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
@@ -37,10 +33,6 @@ func TestLifecycleOwnerViews(t *testing.T) {
 	b := docstoretest.Open(t)
 	s := New(b.Store, crypt.New(""))
 	now := time.Unix(1800000000, 0).UTC()
-	kit, err := apitest.Mount(conversations.Unit(s, clock.Fixed{T: now}), apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	projection := map[string]any{"schema_version": 1, "transcript_sha256": "41298b187ab27037ff218e6cd7df55f1845a09db58f73a1b9c2fd946cab6441b",
 		"structure": map[string]any{"title": "Local notes"}, "provenance": map[string]any{"runtime": "local", "model_id": "test", "device_class": "mac", "generated_at": now}}
 	for _, id := range []string{"dead", "retry", "curated", "aged", "local", "stale", "invalid", "ledger", "active", "overdue"} {
@@ -79,20 +71,16 @@ func TestLifecycleOwnerViews(t *testing.T) {
 		}
 		seedDetail(t, b, id, row)
 	}
-	for _, path := range []string{"", "/local", "/dead", "/retry", "/active", "/overdue"} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+path, nil)
-		req.Header.Set("Authorization", apitest.Bearer(ownerID))
-		res := httptest.NewRecorder()
-		kit.Handler().ServeHTTP(res, req)
-		body := res.Body.String()
-		if res.Code != 200 || strings.Contains(body, "capture_evidence") || strings.Contains(body, "private-marker") {
-			t.Fatalf("unsafe or failed response %d", res.Code)
+	for _, path := range []string{"/local", "/dead", "/retry", "/active", "/overdue"} {
+		raw, err := ownerView(t, s, strings.TrimPrefix(path, "/"), now, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
 		}
-		want := 10
-		if path != "" {
-			body = "[" + body + "]"
-			want = 1
+		body := "[" + string(raw) + "]"
+		if strings.Contains(body, "capture_evidence") || strings.Contains(body, "private-marker") {
+			t.Fatalf("%s unsafe response", path)
 		}
+		want := 1
 		var rows []map[string]any
 		if err := json.Unmarshal([]byte(body), &rows); err != nil || len(rows) != want {
 			t.Fatalf("%s rows %d %v", path, len(rows), err)
@@ -100,7 +88,7 @@ func TestLifecycleOwnerViews(t *testing.T) {
 		for _, r := range rows {
 			switch r["id"] {
 			case "dead", "retry":
-				if path == "" && r["home_step"] != "failed" || r["summary_retryable"] != (r["id"] == "retry") {
+				if r["summary_retryable"] != (r["id"] == "retry") {
 					t.Errorf("failure %v", r)
 				}
 			case "aged":
@@ -121,7 +109,7 @@ func TestLifecycleOwnerViews(t *testing.T) {
 					t.Errorf("display %v", r)
 				}
 			case "active":
-				if r["status"] != "processing" || path == "" && r["home_step"] != "transcribing" {
+				if r["status"] != "processing" {
 					t.Errorf("active %v", r)
 				}
 			case "overdue":

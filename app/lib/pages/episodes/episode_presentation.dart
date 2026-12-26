@@ -77,7 +77,7 @@ abstract final class EpisodePresentation {
 
   /// The capture's state, resolved exactly as the Home capture card and the live page resolve it.
   static CaptureDisplayState displayState(CaptureProvider provider) {
-    if (provider.localSttFailure != null) return CaptureDisplayState.recording;
+    if (!provider.isPaused && provider.localSttFailure != null) return CaptureDisplayState.recording;
     final interruption = captureInterruption(
       interrupted: provider.recordingState == RecordingState.interrupted,
       readerPaused: provider.isPaused,
@@ -96,6 +96,8 @@ abstract final class EpisodePresentation {
       audioInterrupted: interruption == CaptureInterruption.micTaken,
       reconnecting: interruption == CaptureInterruption.recovering,
       paused: provider.isPaused || provider.isCallActive,
+      pausePending: provider.isPaused && provider.pausePending,
+      resumePending: provider.isPaused && provider.pausePending && provider.resumePending,
       pendantNoAudio: pendantLive && !pendantPaused && provider.pendantCaptureActionRequired,
       pendantUnverified: pendantLive && !pendantPaused && !provider.pendantCaptureVerified,
       transcriptionUnavailable: provider.terminalTranscriptionFailure != null || provider.localSttFailure != null,

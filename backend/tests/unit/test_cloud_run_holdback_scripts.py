@@ -1,4 +1,4 @@
-"""Offline checks for the Cloud Run hold-back executor, guard and serving helpers.
+"""Offline checks for the Cloud Run evidence-ramp executor, guard and serving helpers.
 
 No test reaches Cloud Run, Cloud Logging or GMP: transports, guards and floor
 checks are in-memory fakes, and git fixtures are throwaway repositories.
@@ -50,7 +50,8 @@ class FakeTransport:
         self.state = canary.TrafficState('uid', etag, dict(target), dict(target), self.tags)
 
 
-PLAN = 'holdback-v1;backend-old;backend-old=100;5;7200'
+PLAN = 'holdback-v1;backend-old;backend-old=100;0;900'
+LEGACY_PLAN = 'holdback-v1;backend-old;backend-old=100;5;7200'
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 
 
@@ -74,7 +75,7 @@ def run_promote(transport, guard_verdict, floor):
             PLAN,
             'backend-new',
             transport,
-            lambda *_args: guard_verdict,
+            lambda *_args: (guard_verdict, False),
             floor_check=floor_check,
             sleep=sleep,
             now=lambda: clock[0],
@@ -113,7 +114,7 @@ def test_trip_restores_only_a_floor_checked_inverse():
     _, error, checked = run_promote(transport, 'TRIP', lambda _revision: True)
     assert str(error) == 'holdback_guard_tripped'
     assert checked == ['backend-old', 'backend-new', 'backend-old']
-    assert transport.moves == [{'backend-new': 95, 'backend-old': 5}, {'backend-old': 100}]
+    assert transport.moves == [{'backend-new': 10, 'backend-old': 90}, {'backend-old': 100}]
 
 
 def test_pass_promotes_after_floor_checks():
@@ -386,20 +387,19 @@ def test_guard_policy_requires_rate_limited_log_weight(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    'wire, early, final',
+    'wire, canary_share, final',
     [
-        (PLAN, [10, 50, 95], 100),
-        ('holdback-v1;backend-old;backend-old=70,backend-other=30;5;7200', [10, 50, 65], 70),
-        ('holdback-v1;backend-old;backend-old=12,backend-other=88;5;7200', [6, 7], 12),
+        (PLAN, 10, 100),
+        ('holdback-v1;backend-old;backend-old=70,backend-other=30;0;900', 10, 70),
+        ('holdback-v1;backend-old;backend-old=2,backend-other=98;0;900', 1, 2),
     ],
 )
-@pytest.mark.parametrize('failed_stage', [None, 'baseline', 'first', 'hold', 'final'])
-def test_scored_backend_uses_one_executor_and_restores_exact_inverse(wire, early, final, failed_stage):
+@pytest.mark.parametrize('failed_stage', [None, 'baseline', 'canary', 'final'])
+def test_scored_backend_uses_one_executor_and_restores_exact_inverse(wire, canary_share, final, failed_stage):
     plan = canary.decode_plan('backend', wire)
     inverse = plan['inverse']
     transport = FakeTransport(inverse)
-    seen = []
-    hold_minutes = []
+    canary_minutes = []
     guard_calls = []
     receipts = []
     clock = [NOW]
@@ -419,20 +419,20 @@ def test_scored_backend_uses_one_executor_and_restores_exact_inverse(wire, early
             assert end - start == timedelta(minutes=1)
             assert end + timedelta(seconds=canary.STAGE_SETTLE_SECONDS) <= clock[0]
             share = traffic['backend-new']
-            seen.append(share)
-            if share == early[-1]:
-                hold_minutes.append(start)
-                if failed_stage == 'hold' and len(hold_minutes) == 2:
+            if share == canary_share:
+                canary_minutes.append(start)
+                if failed_stage == 'canary' and len(canary_minutes) == 2:
                     raise RuntimeError('score failed')
-            if failed_stage == 'first' or (failed_stage == 'final' and share == final):
+            if failed_stage == 'final' and share == final:
                 raise RuntimeError('score failed')
 
     def guard(service, candidate, donor, start, end):
         guard_calls.append((start, end))
-        assert end == start + timedelta(seconds=plan['guard_seconds'])
-        assert hold_minutes == [start + timedelta(seconds=offset) for offset in range(0, plan['guard_seconds'], 60)]
+        assert end == start + timedelta(seconds=canary.RAMP_MIN_BAKE_SECONDS)
+        # Every canary minute of the look is scored before the guard reads it.
+        assert canary_minutes == [start + timedelta(minutes=offset) for offset in range(5)]
         assert clock[0] == end + timedelta(seconds=canary.SETTLE_SECONDS)
-        return 'PASS'
+        return 'PASS', True
 
     def promote():
         return canary.promote(
@@ -455,22 +455,181 @@ def test_scored_backend_uses_one_executor_and_restores_exact_inverse(wire, early
         assert receipts == []
         if failed_stage == 'baseline':
             assert transport.moves == []
-        elif failed_stage == 'first':
-            assert len(transport.moves) == 2
-        elif failed_stage == 'hold':
-            assert [move['backend-new'] for move in transport.moves[:-1]] == early
-            assert clock[0] == hold_minutes[0] + timedelta(minutes=2, seconds=canary.STAGE_SETTLE_SECONDS)
+        elif failed_stage == 'canary':
+            assert [move['backend-new'] for move in transport.moves[:-1]] == [canary_share]
+            assert clock[0] == canary_minutes[0] + timedelta(minutes=2, seconds=canary.STAGE_SETTLE_SECONDS)
             assert guard_calls == []
         else:
-            assert seen[-1] == final
+            assert [move.get('backend-new') for move in transport.moves[:-1]] == [canary_share, final]
     else:
         assert promote()['backend-new'] == final
-        assert [move['backend-new'] for move in transport.moves] == [*early, final]
-        assert set(seen) == {*early, final}
+        assert [move['backend-new'] for move in transport.moves] == [canary_share, final]
         assert len(guard_calls) == 1
         assert len(receipts) == 1
         for move in transport.moves:
             assert move.get('backend-other') == inverse.get('backend-other')
+
+
+def ramp(verdicts, *, wire=PLAN, service='backend-sync'):
+    """Promote with a guard answering one (verdict, clean) per look."""
+    wire = wire.replace('backend-', service + '-')
+    plan = canary.decode_plan(service, wire)
+    transport = FakeTransport(plan['inverse'])
+    answers = iter(verdicts)
+    looks = []
+    clock = [NOW]
+
+    def guard(_service, _candidate, _donor, start, end):
+        assert transport.state.observed == {f'{service}-new': 10, f'{service}-old': 90}
+        assert clock[0] == end + timedelta(seconds=canary.SETTLE_SECONDS)
+        looks.append(int((end - start).total_seconds()))
+        return next(answers)
+
+    result = error = None
+    try:
+        result = canary.promote(
+            service,
+            wire,
+            f'{service}-new',
+            transport,
+            guard,
+            floor_check=lambda _: True,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + timedelta(seconds=max(seconds, 0))),
+            now=lambda: clock[0],
+        )
+    except (RuntimeError, ValueError) as exc:
+        error = exc
+    return result, error, looks, transport
+
+
+def test_ramp_promotes_on_the_first_clean_look_after_the_settle():
+    result, error, looks, transport = ramp([('PASS', True)])
+    assert error is None and result == {'backend-sync-new': 100}
+    assert looks == [canary.RAMP_MIN_BAKE_SECONDS]
+    assert [move['backend-sync-new'] for move in transport.moves] == [10, 100]
+
+
+def test_ramp_keeps_baking_until_a_clean_pass():
+    result, _, looks, _ = ramp([('INSUFFICIENT_DATA', False), ('PASS', False), ('PASS', True)])
+    assert result == {'backend-sync-new': 100}
+    assert looks == [300, 360, 420]
+
+
+def test_ramp_promotes_a_pass_at_the_max_bake_without_the_early_sample():
+    result, _, looks, _ = ramp([('PASS', False)] * 11)
+    assert result == {'backend-sync-new': 100}
+    assert looks == list(range(300, canary.RAMP_MAX_BAKE_SECONDS + 1, 60))
+
+
+@pytest.mark.parametrize('verdict', ['INSUFFICIENT_DATA', 'NO_COMPARATOR'])
+def test_ramp_holds_the_canary_without_a_pass_at_the_max_bake(verdict):
+    _, error, looks, transport = ramp([(verdict, False)] * 11)
+    assert isinstance(error, canary.Hold) and str(error) == verdict
+    assert len(looks) == 11
+    assert transport.state.requested == {'backend-sync-new': 10, 'backend-sync-old': 90}
+
+
+def test_ramp_trip_on_a_later_look_restores_the_inverse():
+    _, error, looks, transport = ramp([('INSUFFICIENT_DATA', False), ('TRIP', False)])
+    assert str(error) == 'holdback_guard_tripped'
+    assert looks == [300, 360]
+    assert transport.moves[-1] == {'backend-sync-old': 100}
+
+
+@pytest.mark.parametrize('answer', ['PASS', ('MAYBE', True), ('PASS',)])
+def test_ramp_restores_on_a_malformed_guard_answer(answer):
+    _, error, _, transport = ramp([answer])
+    assert error is not None
+    assert transport.state.requested == {'backend-sync-old': 100}
+
+
+@pytest.mark.parametrize(
+    'wire',
+    [
+        LEGACY_PLAN,  # the retired 95/5 two-hour hold-back
+        'holdback-v1;backend-old;backend-old=100;0;240',  # below the settle
+        'holdback-v1;backend-old;backend-old=100;0;3660',  # past one guard read
+        'holdback-v1;backend-old;backend-old=100;0;930',
+        'holdback-v1;backend-old;backend-old=1,backend-other=99;0;900',  # no share to lend
+    ],
+)
+def test_promote_and_validate_refuse_anything_but_the_evidence_ramp(wire):
+    transport = FakeTransport({'backend-old': 100})
+    with pytest.raises(ValueError, match='invalid_'):
+        canary.promote('backend', wire, 'backend-new', transport, None, floor_check=lambda _: True)
+    assert transport.moves == []
+    binding = hashlib.sha256(wire.encode()).hexdigest()
+    assert canary.main(['validate-plan', '--service', 'backend', '--plan', wire, '--binding', binding]) == 1
+
+
+def test_plan_for_emits_the_evidence_ramp_wire():
+    plan = canary.plan_for('backend-sync', 'backend-sync-a=100', 'backend-sync-a', split=False)
+    assert canary.encode_plan(plan) == 'holdback-v1;backend-sync-a;backend-sync-a=100;0;900'
+    split = canary.plan_for('backend', 'backend-a=90,backend-b=10', 'backend-a', split=True)
+    assert canary.encode_plan(split) == 'holdback-v1;backend-a;backend-a=90,backend-b=10;0;900'
+    binding = hashlib.sha256(canary.encode_plan(split).encode()).hexdigest()
+    assert (
+        canary.main(
+            ['validate-plan', '--service', 'backend', '--plan', canary.encode_plan(split), '--binding', binding]
+        )
+        == 0
+    )
+
+
+def test_a_legacy_hold_back_plan_still_decodes_for_recovery():
+    plan = canary.decode_plan('backend', LEGACY_PLAN)
+    assert plan['holdback'] == 5 and plan['guard_seconds'] == 7200
+    assert list(canary.promotion_shares(plan)) == [5, 0]
+    assert list(canary.promotion_shares(plan, staged_backend=True)) == [90, 50, 5, 0]
+
+
+def guard_evidence(verdict, requests, errors, **changes):
+    window = '2026-11-26T12:01:00Z/2026-11-26T12:06:00Z'
+    evidence = dict(
+        service='backend-sync',
+        candidate='backend-sync-new',
+        inverse='backend-sync-old',
+        project='p',
+        region='r',
+        window=window,
+        verdict=verdict,
+        checks={'service': {'candidate': {'requests': requests, '5xx': errors}}},
+    )
+    return SimpleNamespace(returncode=guard_eval.EXIT[verdict], stdout=json.dumps(dict(evidence, **changes)))
+
+
+@pytest.mark.parametrize(
+    'verdict, requests, errors, clean',
+    [
+        ('PASS', 300.0, 0.0, True),
+        ('PASS', 299.0, 0.0, False),
+        ('PASS', 5000.0, 1.0, False),
+        ('INSUFFICIENT_DATA', 5000.0, 0.0, False),
+    ],
+)
+def test_guard_command_marks_a_clean_sample(verdict, requests, errors, clean):
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return guard_evidence(verdict, requests, errors)
+
+    evaluate = canary.guard_command(['guard'], 'p', 'r', run=run)
+    start = NOW + timedelta(minutes=1)
+    assert evaluate('backend-sync', 'backend-sync-new', 'backend-sync-old', start, start + timedelta(minutes=5)) == (
+        verdict,
+        clean,
+    )
+    assert len(calls) == 1 and calls[0][-1] == '2026-11-26T12:01:00Z/2026-11-26T12:06:00Z'
+
+
+def test_guard_command_refuses_evidence_for_another_window():
+    evaluate = canary.guard_command(
+        ['guard'], 'p', 'r', run=lambda *_a, **_k: guard_evidence('PASS', 900, 0, window='other')
+    )
+    start = NOW + timedelta(minutes=1)
+    with pytest.raises(RuntimeError, match='guard_evaluation_unproved'):
+        evaluate('backend-sync', 'backend-sync-new', 'backend-sync-old', start, start + timedelta(minutes=5))
 
 
 def stage_guard():
@@ -593,7 +752,7 @@ def test_executor_scores_five_full_traffic_minutes_before_the_receipt(monkeypatc
             PLAN,
             'backend-new',
             transport,
-            lambda *_: 'PASS',
+            lambda *_: ('PASS', True),
             floor_check=lambda _: True,
             backend_stage=stage,
             sleep=lambda seconds: clock.__setitem__(0, clock[0] + timedelta(seconds=max(seconds, 0))),

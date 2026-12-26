@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Test-only: pins the clock in the phone recordings picker render test. No app behavior changes."
+}

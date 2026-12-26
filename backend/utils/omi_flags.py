@@ -23,9 +23,10 @@ from dataclasses import dataclass, field, replace
 from threading import Lock
 from typing import Any, Mapping
 
+from config.flag_evaluations import record as record_evaluation
 from config.reliability_experiments import RECEIPT_LONG_POLL_FLAG_KEY
 from database import omi_flags as store
-from database.omi_flags import InvalidFlagPlatformsError, parse_platforms
+from database.omi_flags import FLAG_PLATFORMS, InvalidFlagPlatformsError, parse_platforms
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,12 @@ def rollout_hash(key: str, uid: str) -> float:
 
 
 def evaluate(rule: FlagRule, uid: str, platform: str | None = None) -> Resolved:
+    resolved = _evaluate(rule, uid, platform)
+    record_evaluation(rule.key, resolved.enabled)
+    return resolved
+
+
+def _evaluate(rule: FlagRule, uid: str, platform: str | None) -> Resolved:
     if rule.platforms and platform not in rule.platforms:
         return Resolved(False)
     if not rule.active or uid in rule.deny_uids:
@@ -121,11 +128,15 @@ class _SnapshotCache:
         self._snapshot = EMPTY
         self._redis_checked_at = float('-inf')
         self._store_checked_at = float('-inf')
+        self._refreshed_ok_at = float('-inf')
 
     def reset(self) -> None:
         with self._lock:
             self._snapshot = EMPTY
-            self._redis_checked_at = self._store_checked_at = float('-inf')
+            self._redis_checked_at = self._store_checked_at = self._refreshed_ok_at = float('-inf')
+
+    def age_seconds(self) -> float:
+        return time.monotonic() - self._refreshed_ok_at
 
     def get(self) -> Snapshot:
         now = time.monotonic()
@@ -160,7 +171,9 @@ class _SnapshotCache:
                     version, docs = store.read_all(client)
                 if docs is not None:
                     self._snapshot = Snapshot(version, {key: _rule_from_store(key, doc) for key, doc in docs.items()})
+                self._refreshed_ok_at = now
         except Exception as exc:
+            self._refreshed_ok_at = float('-inf')
             record_fallback(
                 component='feature_flags',
                 from_mode='store',
@@ -193,6 +206,13 @@ _cache = _SnapshotCache()
 
 def snapshot() -> Snapshot:
     return _cache.get()
+
+
+def snapshot_age_seconds() -> float:
+    """Seconds since the flag store itself was last read; inf if never, or if the latest read failed. Redis
+    only hints when to read, and can lag an "off". Other flags keep serving the last good snapshot; a policy
+    that must not outlive an "off" checks this."""
+    return _cache.age_seconds()
 
 
 def resolve(key: str, uid: str) -> Resolved | None:
@@ -231,6 +251,19 @@ def in_superwall_paywall_layer(uid: str) -> bool:
     """
     rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
     return bool(rule and evaluate(replace(rule, platforms=()), uid).enabled)
+
+
+def shows_superwall_paywall(uid: str, platform: str | None) -> bool:
+    """True when the Superwall paywall rule enrolls ``uid`` on the phone platform that asked.
+
+    The reservation above ignores the rule's platform limit; this honours it, the way the phone's
+    own flag read does. A request that names no phone platform (web, desktop, no header) is never
+    enrolled, whatever the rule says. No rule, an inactive rule or an unreadable store enrolls nobody.
+    """
+    if platform not in FLAG_PLATFORMS:
+        return False
+    rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
+    return bool(rule and evaluate(rule, uid, platform).enabled)
 
 
 def _build_number(value: str | None) -> int | None:

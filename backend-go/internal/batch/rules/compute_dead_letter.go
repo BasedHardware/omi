@@ -7,10 +7,16 @@ type ComputeDeadCause string
 
 // Retained dead-letter causes.
 const (
-	DeadRecordBarrier ComputeDeadCause = "record_barrier_aged"
-	DeadDormantGPU    ComputeDeadCause = "held_expired"
-	DeadStagingInput  ComputeDeadCause = "input_expiring"
+	DeadRecordBarrier          ComputeDeadCause = "record_barrier_aged"
+	DeadRecordAdmissionRefused ComputeDeadCause = "record_admission_refused"
+	DeadDormantGPU             ComputeDeadCause = "held_expired"
+	DeadStagingInput           ComputeDeadCause = "input_expiring"
 )
+
+// IsRecordDeadLetter identifies the causes handled by private requeue-record.
+func (cause ComputeDeadCause) IsRecordDeadLetter() bool {
+	return cause == DeadRecordBarrier || cause == DeadRecordAdmissionRefused
+}
 
 // ComputeInputLeg identifies how a retained staging input is eligible for expiry.
 type ComputeInputLeg string
@@ -138,7 +144,7 @@ func CanRedriveCompute(row ComputeHeldRow, request ComputeRedriveRequest) bool {
 	}
 	switch request.Action {
 	case RedriveRecordBarrier:
-		return row.Cause == DeadRecordBarrier
+		return row.Cause.IsRecordDeadLetter()
 	case RedriveDormantGPU:
 		return row.Cause == DeadDormantGPU && row.DormantGPU
 	case RedriveNightlyGPU:

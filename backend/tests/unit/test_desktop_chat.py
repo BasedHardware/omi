@@ -1488,7 +1488,10 @@ async def test_direct_stream_records_one_quota_question_when_upstream_accepts(mo
     body = await _drain(response)
 
     assert 'hi' in body
-    assert [call[0] for call in quota_calls] == [('user-1', 'request-1', 'windows')]
+    assert len(quota_calls) == 1
+    (uid, execution_id, platform), _ = quota_calls[0]
+    assert (uid, platform) == ('user-1', 'windows')
+    assert execution_id != response.headers['X-Request-Id'] == 'request-1'
 
 
 @pytest.mark.asyncio
@@ -1789,7 +1792,12 @@ async def test_stream_gateway_emits_sse_error_on_http_failure(monkeypatch):
     monkeypatch.setattr(desktop_chat, 'llm_gateway_headers', lambda **_kwargs: {})
     monkeypatch.setattr(desktop_chat.gateway_circuit, 'reset', lambda: None)
 
-    events = [chunk async for chunk in desktop_chat._stream_gateway({'model': 'x', 'messages': []}, 'user-1')]
+    events = [
+        chunk
+        async for chunk in desktop_chat._stream_gateway(
+            {'model': 'x', 'messages': []}, 'user-1', execution_id='server-execution'
+        )
+    ]
     assert b'Upstream provider error' in events[0]
     assert events[-1] == b'data: [DONE]\n\n'
 
@@ -1820,7 +1828,8 @@ async def test_stream_gateway_records_usage_from_sse(monkeypatch):
 
     recorded = []
 
-    async def record_usage(uid, usage):
+    async def record_usage(uid, usage, *, byok_exempt):
+        assert byok_exempt is False
         recorded.append((uid, usage))
 
     monkeypatch.setattr(desktop_chat, 'get_llm_gateway_client', lambda: GatewayClient())
@@ -1830,7 +1839,12 @@ async def test_stream_gateway_records_usage_from_sse(monkeypatch):
     monkeypatch.setattr(desktop_chat, '_record_chat_quota_question', lambda *_args, **_kwargs: _done())
     monkeypatch.setattr(desktop_chat, '_record_usage', record_usage)
 
-    events = [chunk async for chunk in desktop_chat._stream_gateway({'model': 'x', 'messages': []}, 'user-1')]
+    events = [
+        chunk
+        async for chunk in desktop_chat._stream_gateway(
+            {'model': 'x', 'messages': []}, 'user-1', execution_id='server-execution'
+        )
+    ]
     assert any(b'"content":"hi"' in chunk for chunk in events)
     assert recorded and recorded[0][0] == 'user-1'
     assert recorded[0][1].input_tokens == 6
@@ -1999,6 +2013,72 @@ async def test_chat_completions_routes_legacy_opus_alias_through_managed_gateway
     )
     assert b'managed' in response.body
     assert client.calls[0]['model'] == 'omi:auto:chat-agent'
+
+
+@pytest.mark.asyncio
+async def test_managed_chat_uses_server_accounting_identity_and_funding(monkeypatch):
+    from fastapi import FastAPI
+
+    app = FastAPI()
+    app.include_router(desktop_chat.router)
+    app.dependency_overrides[desktop_chat.auth.get_current_user_uid] = lambda: 'synthetic-owner'
+    monkeypatch.setattr(desktop_chat, 'llm_stub_enabled', lambda: False)
+    monkeypatch.setattr(desktop_chat, 'should_route_chat_agent_through_gateway', lambda: True)
+    monkeypatch.setattr(
+        desktop_chat, 'get_byok_key', lambda provider: 'synthetic-key' if provider == 'anthropic' else None
+    )
+    monkeypatch.setattr(desktop_chat, 'get_customer_firestore_client', lambda: object())
+    monkeypatch.setattr(desktop_chat, 'get_llm_gateway_base_url', lambda: 'http://gateway.test')
+    monkeypatch.setattr(desktop_chat.gateway_circuit, 'allow_request', lambda: True)
+    monkeypatch.setattr(desktop_chat.gateway_circuit, 'record_transport_success', lambda: None)
+    quota_checks, rate_checks, questions, usage = [], [], [], []
+    monkeypatch.setattr(
+        desktop_chat, 'enforce_desktop_chat_quota', lambda uid, **kw: quota_checks.append((uid, kw['byok_exempt']))
+    )
+    monkeypatch.setattr(
+        desktop_chat.redis_db, 'check_rate_limit', lambda *args: rate_checks.append(args) or (True, 1, 0)
+    )
+    monkeypatch.setattr(
+        desktop_chat.llm_usage_db, 'record_chat_quota_question', lambda uid, key, *a, **kw: questions.append((uid, key))
+    )
+    monkeypatch.setattr(desktop_chat.llm_usage_db, 'record_llm_usage_bucket', lambda *args, **kw: usage.append(args))
+    monkeypatch.setattr(
+        desktop_chat.llm_usage_db, 'record_llm_cost_exclusion', lambda *a, **kw: pytest.fail('excluded managed usage')
+    )
+
+    async def inline(_executor, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    class GatewayClient:
+        async def post(self, url, *, headers, json):
+            return httpx.Response(
+                200,
+                json={
+                    'choices': [{'message': {'content': 'answer'}}],
+                    'usage': {'prompt_tokens': 3, 'completion_tokens': 2, 'total_tokens': 5},
+                },
+                request=httpx.Request('POST', url),
+            )
+
+    monkeypatch.setattr(desktop_chat, 'run_blocking', inline)
+    monkeypatch.setattr(desktop_chat, 'get_llm_gateway_client', GatewayClient)
+    body = {'model': 'omi-luna-think', 'messages': [{'role': 'user', 'content': 'hello'}]}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        for _ in range(2):
+            response = await client.post(
+                '/v2/chat/completions', headers={'X-Omi-Request-Id': 'client-trace'}, json=body
+            )
+            assert response.status_code == 200, response.text
+            assert response.headers['X-Request-Id'] == 'client-trace'
+
+    assert quota_checks == [('synthetic-owner', False)] * 2
+    assert [check[:2] for check in rate_checks] == [('synthetic-owner', 'desktop_chat')] * 2
+    assert len(usage) == 2
+    assert len(questions) == 2
+    assert {uid for uid, _ in questions} == {'synthetic-owner'}
+    keys = {key for _, key in questions}
+    assert len(keys) == 2
+    assert 'desktop_chat_completions:client-trace' not in keys
 
 
 @pytest.mark.asyncio

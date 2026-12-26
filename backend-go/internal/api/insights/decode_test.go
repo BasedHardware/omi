@@ -1,6 +1,7 @@
 package insights
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -24,6 +25,13 @@ func TestAdviceInput(t *testing.T) {
 		if got == nil || got.Status != tc.status {
 			t.Fatalf("expected status %d, got %v", tc.status, got)
 		}
+	}
+	// Pydantic prints a float field's bound as a float (Field(le=1.0)).
+	_, over := decodeDraft(apix.Input{Body: []byte(`{"content":"Walk","confidence":1.01}`)})
+	wire, marshalErr := json.Marshal(over.Detail)
+	if marshalErr != nil || !strings.Contains(string(wire), `"msg":"Input should be less than or equal to 1.0"`) ||
+		!strings.Contains(string(wire), `"ctx":{"le":1.0}`) {
+		t.Fatalf("confidence bound = %s", wire)
 	}
 	_, badJSON := decodeDraft(apix.Input{Body: []byte(`{"content":`)})
 	if badJSON == nil || badJSON.Status != 422 || badJSON.Reason != apix.ReasonBadJSON {

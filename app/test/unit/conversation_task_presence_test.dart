@@ -40,12 +40,17 @@ void main() {
                 dueStartDate,
                 dueEndDate}) async =>
             const ActionItemsResponse(actionItems: [], hasMore: false));
-    final conversations = ConversationProvider(
-        conversationListFetcher: () async => (items: <ServerConversation>[], ok: true), isSignedIn: () => true);
+    var rows = [_row('a', ConversationStatus.completed)];
+    final conversations =
+        ConversationProvider(conversationListFetcher: () async => (items: rows, ok: true), isSignedIn: () => true);
     var linked = true;
+    var reads = 0;
     final presence = ConversationTaskPresenceProvider(
         auth: AuthService.forTesting(tokenGateway: TaskFilterGateway()),
-        fetch: (ids, current) async => ApiSuccess({for (final id in ids) id: linked}));
+        fetch: (ids, current) async {
+          reads++;
+          return ApiSuccess({for (final id in ids) id: linked});
+        });
     presence.bind(conversations, tasks);
     addTearDown(presence.dispose);
     addTearDown(tasks.dispose);
@@ -65,10 +70,39 @@ void main() {
     await tasks.forceRefreshActionItems();
     await tester.pump(const Duration(milliseconds: 151));
     expect(presence.presence('a'), isFalse);
+    // A list read that returns the same rows (new objects, loading flags toggled) reads nothing.
+    await conversations.forceRefreshConversations();
+    await tester.pump(const Duration(milliseconds: 151));
+    final settled = reads;
+    await conversations.forceRefreshConversations();
+    await tester.pump(const Duration(milliseconds: 151));
+    expect(reads, settled, reason: 'an unchanged list read must not re-read task presence');
+    // Past the revalidation window an unchanged list read re-reads once (another client's task edits).
+    await tester.pump(ConversationTaskPresenceProvider.revalidateAfter);
+    await conversations.forceRefreshConversations();
+    await tester.pump(const Duration(milliseconds: 151));
+    expect(reads, settled + 1);
+    await conversations.forceRefreshConversations();
+    await tester.pump(const Duration(milliseconds: 151));
+    expect(reads, settled + 1);
+    // A row whose pipeline moves on (where server-created tasks appear) re-reads on that list read.
     linked = true;
+    rows = [_row('a', ConversationStatus.processing)];
+    await conversations.forceRefreshConversations();
+    await tester.pump(const Duration(milliseconds: 151));
+    expect(reads, settled + 2);
+    expect(presence.presence('a'), isTrue);
+    linked = false;
     conversations.clearUserData();
     await tester.pump(const Duration(milliseconds: 151));
-    expect(presence.presence('a'), isTrue);
+    expect(presence.presence('a'), isFalse);
+  });
+
+  test('the badge key ignores row identity and follows badge inputs', () {
+    final key = taskPresenceRowsKey([_row('a', ConversationStatus.completed)]);
+    expect(taskPresenceRowsKey([_row('a', ConversationStatus.completed)]), key);
+    expect(taskPresenceRowsKey([_row('a', ConversationStatus.processing)]), isNot(key));
+    expect(taskPresenceRowsKey([_row('b', ConversationStatus.completed)]), isNot(key));
   });
 
   testWidgets('visible requests batch; canonical mutations replace both true and false', (tester) async {
@@ -157,3 +191,6 @@ void main() {
     expect(provider.presence('a'), isFalse);
   });
 }
+
+ServerConversation _row(String id, ConversationStatus status) => ServerConversation(
+    id: id, createdAt: DateTime.utc(2026), structured: Structured('Title', 'Overview'), status: status);

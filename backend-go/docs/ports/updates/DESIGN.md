@@ -36,11 +36,22 @@ Only Redis cache fills and refreshes write data. Both runtimes share live
 and last-known-good keys. Go also records the release list refresh time.
 The process remembers the highest generation read from Firestore per channel.
 
+## Sparkle key-rotation bridge
+
+`OMI_DESKTOP_SPARKLE_BRIDGE_BUILD` and `OMI_DESKTOP_SPARKLE_BRIDGE_TAG` name one macOS release,
+the last signed with the previous EdDSA key and the first to embed the current one. While both
+are set and the channel's latest build is past the bridge, the appcast offers it to a Sparkle
+client whose User-Agent version is older. A channel at or before the bridge serves its own latest,
+so a bridge still on Beta never reaches Stable. Unset, or not naming one release, means off. If
+the release list lacks it, GitHub is asked for the tag and the answer is cached (Go in Redis,
+Python in memory): one hour when found, one minute when not. If it still cannot be served, the
+latest is, and `desktop_sparkle_bridge_missed` is logged.
+
 ## Crash and race table
 
 | Event | Result |
 | --- | --- |
-| A GitHub page fails mid-refresh | Discard the partial list and serve the last good list if available. Otherwise return 503 with Retry-After 60. |
+| A GitHub page fails mid-refresh | Serve the last good list if available. Otherwise serve what the earlier pages read (possibly nothing), cached for 60 s and never recorded as last good, as Python does (U1). A request that ended mid-page serves and writes nothing. |
 | The process exits during a list cache fill | Missing entries refresh on demand. A missing timestamp means age unknown. |
 | Two pointer readers refresh out of order | Redis compares both cache generations atomically. The process rejects cached generations below its local floor. |
 | Redis cannot accept a refresh | Serve the source result. No authoritative state changes. |
@@ -48,8 +59,8 @@ The process remembers the highest generation read from Firestore per channel.
 
 ## Intentional differences from Python
 
-The Go unit distinguishes upstream failure from an empty release list (U1–U3).
+A failed release-list refresh with no last-known-good list serves what it read, possibly nothing, cached for 60 s and never recorded as last good, as Python does (U1 matched 2026-12-15; Go answered 503 before).
 The shell authenticates the admin manifest request before decoding it (U4).
 Go skips random reconciliation scans and reads pointers only on macOS (U6–U7).
 A missing publication timestamp falls back to creation time (U10).
-Closed query sets reject trailing newlines (U11).
+Closed query sets reject trailing newlines, as Python's pydantic-core patterns do (U11 is not a departure).

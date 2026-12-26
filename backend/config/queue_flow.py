@@ -116,9 +116,7 @@ HOLDS = (
         kept_by_ruling='David 2026-12-03 keep free cap holds',
     ),
     Hold('paid_cap', 'goal-pipeline', 'backend/utils/sync/cap_hold_redrive.py', date(2026, 12, 10)),
-    Hold(
-        'allowance', 'goal-pipeline', 'backend/scripts/batch_pipeline_allowance_legacy_release.py', date(2026, 12, 10)
-    ),
+    Hold('allowance', 'goal-pipeline', 'backend/docs/runbooks/batch-allowance-parking.md', date(2026, 12, 10)),
     Hold('provider_policy', 'goal-pipeline', 'backend/database/outbox_provider_stt.py', date(2026, 12, 10)),
     Hold('staged_transcript', 'goal-pipeline', 'backend/utils/batch_pipeline/backlog_release.py', date(2026, 12, 7)),
     Hold('quarantine', 'goal-pipeline', 'backend/utils/batch_pipeline/CONTRACT.md', date(2026, 12, 10)),

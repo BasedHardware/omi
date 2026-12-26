@@ -1,0 +1,7 @@
+{
+  "version": "0.12.595",
+  "date": "2026-12-24",
+  "changes": [
+    "Fixed daily usage not syncing on Macs set to a non-Gregorian calendar"
+  ]
+}

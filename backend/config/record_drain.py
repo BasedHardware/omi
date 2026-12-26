@@ -104,8 +104,18 @@ def barrier_retry_delay(age_seconds: float) -> int:
 # partial-continuation failures keep the 60 s retry. The ceiling bounds both a
 # late tail that lands without a seal wake and the residual defer after the
 # kill switch is turned off to 15 minutes.
+# Serving off (SCA-7495): the drain only resumes or routes to Go; a row Go cannot
+# take stays record_pending until serving returns, so it backs off like a refusal.
+PYTHON_SERVING_OFF = 'python batch serving off'
+# Strict admission listing (raw_audio_read): an uncovered raw pack is unreadable.
+# A custody manifest can still land after the media, so both back off by age.
+RAW_CAPTURE_NO_MANIFEST = 'raw capture has no unique custody manifest'
+UNCOVERED_RAW_INVALID = 'uncovered raw capture is invalid'
 FAILURE_BACKOFF_REASONS = frozenset(
     {
+        PYTHON_SERVING_OFF,
+        RAW_CAPTURE_NO_MANIFEST,
+        UNCOVERED_RAW_INVALID,
         'retained capture not durable yet',
         'retained capture tail not durable yet',
         'retained capture finish missing',
@@ -121,6 +131,33 @@ FAILURE_BACKOFF_REASONS = frozenset(
         'unit has no capture end',
     }
 )
+# Not-ready reasons can clear on their own (serving returns, the tail lands);
+# every other backoff reason is a deterministic refusal of the retained capture
+# and is dead-lettered instead of retried every 15 minutes forever.
+TRANSIENT_RECORD_ADMISSION_BACKOFF = frozenset(
+    {
+        PYTHON_SERVING_OFF,
+        RAW_CAPTURE_NO_MANIFEST,
+        UNCOVERED_RAW_INVALID,
+        'retained capture not durable yet',
+        'retained capture tail not durable yet',
+        'retained capture finish missing',
+    }
+)
+DETERMINISTIC_RECORD_ADMISSION_REFUSALS = FAILURE_BACKOFF_REASONS - TRANSIENT_RECORD_ADMISSION_BACKOFF
+# A custody manifest lands with its media; one still missing a day after the
+# row was queued will not arrive, so the strict raw refusals turn deterministic.
+RAW_REFUSAL_GRACE_SECONDS = 86400
+AGED_RECORD_ADMISSION_REFUSALS = frozenset({RAW_CAPTURE_NO_MANIFEST, UNCOVERED_RAW_INVALID})
+
+
+def deterministic_record_admission_refusal(message: str, age_seconds: float) -> bool:
+    """A refusal the same retained capture repeats forever: dead-letter it."""
+    return message in DETERMINISTIC_RECORD_ADMISSION_REFUSALS or (
+        message in AGED_RECORD_ADMISSION_REFUSALS and age_seconds >= RAW_REFUSAL_GRACE_SECONDS
+    )
+
+
 FAILURE_RETRY_STEPS = ((600, 60), (3600, 300))
 FAILURE_RETRY_MAX_SECONDS = 900
 
@@ -135,9 +172,34 @@ def record_drain_failure_backoff_enabled() -> bool:
     return default_on('RECORD_DRAIN_FAILURE_BACKOFF')
 
 
+# SCA-6215: the same unchanged listing refusing the same tail this many times in
+# a row proves the next walk refuses too, so admission skips its download. Aged
+# rows have no seal wake and retried every 15 min, re-reading Coldline audio.
+TAIL_NOT_DURABLE = 'retained capture tail not durable yet'
+TAIL_REFUSAL_REUSE_MIN_REFUSALS = 3
+
+
+def record_tail_refusal_reuse_enabled() -> bool:
+    """Kill switch: RECORD_TAIL_REFUSAL_REUSE=false/0/off/no restores the full download on every retry."""
+    return default_on('RECORD_TAIL_REFUSAL_REUSE')
+
+
 def failure_retry_delay(age_seconds: float) -> int:
     """Retry delay for a row whose admission failed, by its record_pending age."""
     return _retry_delay(FAILURE_RETRY_STEPS, FAILURE_RETRY_MAX_SECONDS, age_seconds)
+
+
+# SCA-6215: a strict inventory refusal counts objects against a fixed limit, so
+# more audio cannot clear it (769 recordings retried every 15 min, 61k attempts/day,
+# 312 manifest GETs each). Young rows keep the fast steps, in case the listing was
+# merely racing the upload; after an hour the row retries daily. A seal wake still
+# pulls it forward, and the certified retry marker lets a repair wake it at once.
+INVENTORY_LIMIT_RETRY_MAX_SECONDS = 86400
+
+
+def inventory_limit_retry_delay(age_seconds: float) -> int:
+    """Retry delay for a row refused by a strict inventory count limit, by its record_pending age."""
+    return _retry_delay(FAILURE_RETRY_STEPS, INVENTORY_LIMIT_RETRY_MAX_SECONDS, age_seconds)
 
 
 def record_drain_idle_without_progress_enabled() -> bool:
@@ -146,3 +208,8 @@ def record_drain_idle_without_progress_enabled() -> bool:
     Kill switch: RECORD_DRAIN_IDLE_WITHOUT_PROGRESS=off restores "every full page runs again".
     """
     return os.getenv('RECORD_DRAIN_IDLE_WITHOUT_PROGRESS', 'on').strip().lower() != 'off'
+
+
+def record_drain_woken_first_enabled() -> bool:
+    """Kill switch: RECORD_DRAIN_WOKEN_FIRST=false/0/off/no restores one shuffled page with no order between rows."""
+    return default_on('RECORD_DRAIN_WOKEN_FIRST')

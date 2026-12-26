@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.firestore_workflow_policy import (
+    PUSHD_ROUTE_STOP_GUARD,
     has_direct_firestore_mutation,
     reconciliation_invocations,
     runtime_database_input,
@@ -26,6 +27,7 @@ from scripts.runtime_env_validation.common import (
     _expected_flag_value,
     _get_env_config,
     _is_provisional,
+    _job_remove_env_extra,
     _load_yaml,
     _literal_env_entries_by_name,
     _manifest_env_value,
@@ -364,6 +366,10 @@ def _rendered_runtime_env_outputs(
             outputs[f'{output_prefix}_flags'] = _render_cloud_run_flags(job_config.get('flags', {}))
             outputs[f'{output_prefix}_env_vars'] = _render_cloud_run_env_vars(job_config.get('env', {}))
             outputs[f'{output_prefix}_secrets'] = _render_cloud_run_secrets(job_config.get('secrets', {}))
+            outputs[f'{output_prefix}_secret_names'] = ','.join(
+                (_as_config_dict(job_config.get('secrets')) or {}).keys()
+            )
+            outputs[f'{output_prefix}_remove_env_extra'] = _job_remove_env_extra(job, job_config)
     return outputs
 
 
@@ -753,14 +759,14 @@ def _validate_firestore_readiness_workflow_contract(
             f'workloadIdentityPools/{pool}-' in str(gate_with.get('workload_identity_provider'))
             for pool in ('omi-gha-deploy', 'omi-gha-notif')
         )
-        or gate_step.get('if') is not None
+        or gate_step.get('if') != (PUSHD_ROUTE_STOP_GUARD if is_manual_deploy else None)
         or gate_step.get('continue-on-error') not in (None, False)
         or (control_checkout is not None and gate_index < parsed_steps.index(control_checkout))
     ):
         errors.append(
             ValidationError(
                 scope,
-                'Firestore readiness gate must unconditionally bind the admitted source, runtime project, '
+                'Firestore readiness gate must bind the admitted source, runtime project, '
                 'and the keyless index-check identity',
             )
         )

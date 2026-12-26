@@ -123,8 +123,8 @@ async def test_record_wait_reason_retains_custody_without_alias(monkeypatch, cap
             policy=BatchUnitPolicy(batch_enabled=True, live_admission_enabled=True, live_record_enabled=True),
         )
     assert response.status_code == 503
-    # A conversation-scoped wait must not pause the account's whole drain.
-    assert 'retry-after' not in response.headers
+    # Keep the recording-scoped body alongside a bounded header.
+    assert response.headers['retry-after'].endswith(' GMT')
     assert json.loads(response.body) == {
         'code': 'record_capture_pending',
         'detail': 'Retain local audio until the registered record is complete',
@@ -145,7 +145,7 @@ async def test_record_wait_reason_retains_custody_without_alias(monkeypatch, cap
     record = '-' if case == 'mismatch' else content[:16]
     branch, memo = {
         'reservation': ('conversation', 'miss'),
-        'missing_jobs': ('conversation', 'miss'),
+        'missing_jobs': ('conversation', 'off'),
         'uncovered': ('coverage', 'miss'),
     }.get(case, ('-', '-'))
     # The bounded branch and memo state are appended; no identifier joins them.
@@ -155,14 +155,14 @@ async def test_record_wait_reason_retains_custody_without_alias(monkeypatch, cap
     assert uid not in messages[0] and conversation not in messages[0]
 
 
-async def test_conversation_level_wait_is_memoized_and_repeated_without_upload_work(record_wait_memo):
+async def test_reservation_wait_is_memoized_and_repeated_without_upload_work(record_wait_memo):
     response = await live_upload.conversation_pending(
-        live_upload.RecordUploadWait.RECORD_JOBS_MISSING, 'synthetic-owner', 'synthetic-conversation'
+        live_upload.RecordUploadWait.RESERVATION_PENDING, 'synthetic-owner', 'synthetic-conversation'
     )
     assert response.status_code == 503
     repeated = await live_upload.memoized_record_wait('synthetic-owner', 'synthetic-conversation')
     assert repeated is not None and repeated.status_code == 503
-    assert 'retry-after' not in repeated.headers
+    assert repeated.headers['retry-after'].endswith(' GMT')
     assert json.loads(bytes(repeated.body))['code'] == 'record_capture_pending'
     # Another conversation of the same owner is never held by this memo.
     assert await live_upload.memoized_record_wait('synthetic-owner', 'other-conversation') is None
@@ -176,8 +176,10 @@ async def test_content_level_wait_is_not_memoized(record_wait_memo):
     assert await live_upload.memoized_record_wait('synthetic-owner', 'synthetic-conversation') is None
 
 
-async def test_unknown_or_missing_memo_falls_through(record_wait_memo):
-    record_wait_memo[('synthetic-owner', 'synthetic-conversation')] = 'not-a-reason'
+@pytest.mark.parametrize('reason', ['not-a-reason', 'record_jobs_missing'])
+async def test_unknown_or_stale_memo_falls_through(record_wait_memo, reason):
+    record_wait_memo[('synthetic-owner', 'synthetic-conversation')] = reason
+    assert not await live_upload.has_conversation_wait_hint('synthetic-owner', 'synthetic-conversation')
     assert await live_upload.memoized_record_wait('synthetic-owner', 'synthetic-conversation') is None
     assert await live_upload.memoized_record_wait('synthetic-owner', None) is None
 

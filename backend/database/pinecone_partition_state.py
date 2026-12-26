@@ -14,7 +14,7 @@ import json
 import logging
 from threading import Lock
 from time import sleep
-from typing import Any, Mapping, Sequence, TypeGuard, cast
+from typing import Any, Callable, Mapping, Sequence, TypeGuard, cast
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted, DeadlineExceeded, Unauthenticated, ServiceUnavailable
@@ -63,6 +63,18 @@ class PartitionBusy(PartitionStateError):
 
 class PartitionConflict(PartitionStateError):
     """The evidence no longer describes the current generation."""
+
+
+class _RouteMissing(Exception):
+    """Admission found no route row; register it (outside the transaction) first."""
+
+
+# Answers "does this owner have no copy in the shared family namespace?" with
+# provider IO, so it must run outside every transaction. True registers the
+# owner straight into its partition; False or an exception keeps legacy.
+NewOwnerProbe = Callable[[], bool]
+NEW_OWNER_PROBE_SOURCE = 'new_owner_probe'
+NEW_OWNER_PROBE_RESET_SOURCE = 'new_owner_probe_reset'
 
 
 @dataclass(frozen=True)
@@ -160,21 +172,25 @@ def _read(ref: Any, key: PartitionKey, transaction: Any | None = None) -> dict[s
     return _snapshot_row(snapshot, key)
 
 
-def _snapshot_row(snapshot: Any, key: PartitionKey) -> dict[str, Any]:
+def _snapshot_row(snapshot: Any, key: PartitionKey, *, partitioned: bool = False) -> dict[str, Any]:
     if not snapshot.exists:
-        return {
+        row = {
             'schema_version': 1,
             'index_name': key.index_name,
             'family': key.family,
             'uid': key.uid,
-            'mode': 'legacy',
-            'primary_namespace': key.family,
+            'mode': 'partitioned' if partitioned else 'legacy',
+            'primary_namespace': key.partition_namespace if partitioned else key.family,
             'revision': 0,
             'pending': {},
             'latest_write_lsn': 0,
             'unknown_freshness': True,
             'uncertain_count': 0,
         }
+        if partitioned:
+            # Audit trail: every route the new-owner probe placed is findable later.
+            row['registration_source'] = NEW_OWNER_PROBE_SOURCE
+        return row
     row = snapshot.to_dict()
     if not isinstance(row, dict):
         raise PartitionStateError('partition route is not an object')
@@ -240,24 +256,45 @@ def _valid_token(token: Any) -> bool:
     return isinstance(token, str) and 0 < len(token) <= 64 and all(c.isalnum() or c in '-_' for c in token)
 
 
-def get_route(key: PartitionKey, *, firestore_client: Any | None = None) -> Route:
+def get_route(
+    key: PartitionKey, *, firestore_client: Any | None = None, new_owner_probe: NewOwnerProbe | None = None
+) -> Route:
     """Read fresh authority, registering a first-seen owner for future sweeps.
 
     Existing rows require one read and no write. A missing row is checked again
     transactionally so registration cannot overwrite concurrent activity.
+
+    ``new_owner_probe`` decides where a first-seen owner starts. It runs once,
+    before the registration transaction; only a True answer (the shared family
+    namespace holds nothing of this owner) registers the owner as partitioned.
+    Every admitted write creates its route row before provider IO, so a missing
+    row means any shared-namespace data predates routing and the probe sees it.
     """
     client = _client(firestore_client)
     ref = _document(client, key)
     snapshot = ref.get()
     if snapshot.exists:
         return _route(_snapshot_row(snapshot, key))
-    return _register_missing_route(client.transaction(), ref, key)
+    partitioned = False
+    if new_owner_probe is not None:
+        try:
+            partitioned = new_owner_probe() is True
+        except Exception as error:
+            # Today's behavior: an unproven owner stays in the shared namespace.
+            logger.warning('event=pinecone_new_owner_probe outcome=failed error_type=%s', type(error).__name__)
+        logger.info(
+            'event=pinecone_new_owner_route family=%s mode=%s',
+            key.family,
+            'partitioned' if partitioned else 'legacy',
+        )
+    return _register_missing_route(client.transaction(), ref, key, partitioned)
 
 
 @_transactional
-def _register_missing_route(transaction: Any, ref: Any, key: PartitionKey) -> Route:
+def _register_missing_route(transaction: Any, ref: Any, key: PartitionKey, partitioned: bool = False) -> Route:
     snapshot = ref.get(transaction=transaction)
-    row = _snapshot_row(snapshot, key)
+    # A row created concurrently (by any writer or migration) always wins.
+    row = _snapshot_row(snapshot, key, partitioned=partitioned)
     if not snapshot.exists:
         transaction.set(ref, row)
     return _route(row)
@@ -273,12 +310,17 @@ def begin_mutation(
     attempted_namespaces: Sequence[str] | None = None,
     filter_digest: str | None = None,
     firestore_client: Any | None = None,
+    new_owner_probe: NewOwnerProbe | None = None,
 ) -> MutationTicket:
     """Admit one provider mutation and return its sole primary namespace.
 
     ``full_owner`` is required for filtered deletes or any mutation whose exact
     affected provider IDs are unknown. The migration runner must reconcile the
     full owner's copied inventory for such an operation.
+
+    With ``new_owner_probe``, a first-seen owner is registered through
+    ``get_route`` (which may place it in its partition) before admission.
+    Existing rows pay nothing extra.
     """
     if isinstance(affected_ids, (str, bytes)) or type(full_owner) is not bool:
         raise ValueError('invalid affected vector scope')
@@ -311,17 +353,13 @@ def begin_mutation(
     except RuntimeError as error:
         raise PartitionBusy(str(error)) from error
     try:
-        ticket = _mutation_transaction(
-            client,
-            key,
-            _begin_mutation,
-            token,
-            ids,
-            full_owner,
-            operation_kind,
-            namespaces,
-            filter_digest,
-        )
+        admission = (token, ids, full_owner, operation_kind, namespaces, filter_digest)
+        try:
+            ticket = _mutation_transaction(client, key, _begin_mutation, *admission, new_owner_probe is not None)
+        except _RouteMissing:
+            assert new_owner_probe is not None
+            get_route(key, firestore_client=client, new_owner_probe=new_owner_probe)
+            ticket = _mutation_transaction(client, key, _begin_mutation, *admission, False)
     except BaseException:
         _mutations.discard(identity)
         raise
@@ -330,6 +368,48 @@ def begin_mutation(
         mark_mutation_uncertain(key, ticket, firestore_client=client)
         raise PartitionBusy('Pinecone mutation admitted during shutdown; provider was not called')
     return ticket
+
+
+def route_authority_client(firestore_client: Any | None = None) -> Any:
+    """The Firestore client route rows (and their owners' account docs) are read from."""
+    return _client(firestore_client)
+
+
+def peek_route(key: PartitionKey, *, firestore_client: Any | None = None) -> Route:
+    """Read the route without registering a missing row (operator inventory)."""
+    client = _client(firestore_client)
+    return _route(_read(_document(client, key), key))
+
+
+def reset_unwritten_partitioned_route(key: PartitionKey, *, firestore_client: Any | None = None) -> Route:
+    """Return a never-written partitioned route to legacy (new-owner probe recovery).
+
+    Only a route that no mutation or migration was ever admitted on qualifies
+    (revision 0, nothing pending or uncertain): its partition holds nothing of
+    this owner, so legacy serving loses no vector. Anything else must use the
+    verified ``begin_rollback`` copy. Concurrent admission bumps the revision
+    inside its transaction, so this reset and a write can never both win.
+    """
+    client = _client(firestore_client)
+    return _reset_unwritten_partitioned_route(client.transaction(), _document(client, key), key)
+
+
+@_transactional
+def _reset_unwritten_partitioned_route(transaction: Any, ref: Any, key: PartitionKey) -> Route:
+    snapshot = ref.get(transaction=transaction)
+    if not snapshot.exists:
+        raise PartitionConflict('route is not registered')
+    row = _snapshot_row(snapshot, key)
+    if row['mode'] != 'partitioned' or row['revision'] != 0 or row['pending'] or row['uncertain_count']:
+        raise PartitionConflict('route was written or migrated; use the verified rollback instead')
+    row.update(
+        mode='legacy',
+        primary_namespace=key.family,
+        revision=1,
+        registration_source=NEW_OWNER_PROBE_RESET_SOURCE,
+    )
+    transaction.set(ref, row)
+    return _route(row)
 
 
 @_transactional
@@ -343,8 +423,12 @@ def _begin_mutation(
     operation_kind: str,
     namespaces: list[str] | None,
     filter_digest: str | None,
+    require_route: bool = False,
 ) -> MutationTicket:
-    row = _read(ref, key, transaction)
+    snapshot = ref.get(transaction=transaction)
+    if require_route and not snapshot.exists:
+        raise _RouteMissing()
+    row = _snapshot_row(snapshot, key)
     if token in row['pending']:
         raise PartitionBusy('mutation token is already pending; do not repeat uncertain provider IO')
     if len(row['pending']) >= MAX_PENDING:

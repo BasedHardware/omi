@@ -1,4 +1,4 @@
-"""SCA-6050 Phase 1: the builder's own wakes, coalesced (default off; ``CONVERSATIONS_V3_WAKE_COALESCE=on``).
+"""SCA-6050 Phase 1: the builder's own wakes, coalesced (default off; ``CONVERSATIONS_V3_WAKE_COALESCE=on|passes``).
 
 C2 (``OrdinaryWakes``): a committed pass creates only the earliest of its ordinary wakes (race retry, unfinished
 groups, a held End). Every settlement deadline keeps its own task, as before (#26771): a held row off the page of
@@ -16,7 +16,7 @@ trigger-side changes live in ``triggers``.
 
 from typing import Any
 
-from config.conversations_v3 import wake_coalesce_enabled
+from config.conversations_v3 import pass_wakes_coalesced
 from utils.conversations.v3 import wake_attribution
 from utils.executors import db_executor, run_blocking
 
@@ -24,7 +24,7 @@ from utils.executors import db_executor, run_blocking
 def continuation_name(kind: str, token: str) -> dict[str, Any]:
     """Off: by the pass's lease token, one task per pass. On (C3): by owner and due time, a name no plain-minute
     wake holds, shared by every pass of the owner that asks for the same wake."""
-    return {'continuation': kind} if wake_coalesce_enabled() else {'wake_key': token}
+    return {'continuation': kind} if pass_wakes_coalesced() else {'wake_key': token}
 
 
 class OrdinaryWakes:
@@ -32,7 +32,7 @@ class OrdinaryWakes:
 
     def __init__(self, derive):
         # Off, or for a derive pass, each wake is created where it is found, as before.
-        self.coalesce = not derive and wake_coalesce_enabled()
+        self.coalesce = not derive and pass_wakes_coalesced()
         self.owed = []
 
     async def add(self, at, create):

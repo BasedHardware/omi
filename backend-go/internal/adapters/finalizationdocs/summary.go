@@ -54,11 +54,22 @@ func repairSummary(tx *docstore.Tx, ref finalization.Ref, now time.Time, maxAge 
 }
 
 func privateCloudAuthority(tx *docstore.Tx, ref finalization.Ref, row document) (document, bool, error) {
+	user, allowed, err := privateCloudOwner(tx, ref, row)
+	if err != nil || !allowed {
+		return nil, false, err
+	}
+	deleted, err := conversationTombstoned(tx, ref)
+	return user, !deleted, err
+}
+
+// privateCloudOwner checks account and privacy settings. Callers must also
+// exclude conversation tombstones in this transaction.
+func privateCloudOwner(tx *docstore.Tx, ref finalization.Ref, row document) (document, bool, error) {
 	userPath, err := docstore.Doc("users", ref.Owner)
 	if err != nil {
 		return nil, false, err
 	}
-	var user, privacy, marker document
+	var user, privacy document
 	found, err := tx.Get(userPath, &user)
 	if err != nil || !found || restricted(user) || user["migration_status"] != nil {
 		return nil, false, err
@@ -74,12 +85,7 @@ func privateCloudAuthority(tx *docstore.Tx, ref finalization.Ref, row document) 
 	if _, readErr := tx.Get(privacyPath, &privacy); readErr != nil || field[bool](privacy, "blocked") || field[bool](privacy, "purging") {
 		return nil, false, readErr
 	}
-	tombstone, err := docstore.Doc("users", ref.Owner, "deleted_conversations", ref.ID)
-	if err != nil {
-		return nil, false, err
-	}
-	deleted, err := tx.Get(tombstone, &marker)
-	return user, !deleted, err
+	return user, true, nil
 }
 
 func restricted(row document) bool {
@@ -108,7 +114,9 @@ func summaryDebt(row document) rules.SummaryDebt {
 		Deleted:   field[bool](row, "deleted") || field[bool](row, "is_deleted") || field[string](row, "sync_merged_into") != "",
 		Discarded: field[bool](row, "discarded"), Protected: restricted(row),
 		LocalOnly: field[bool](row, "deferred") || field[bool](row, "is_locked") || field[string](row, "processing_state") == "local_pending" ||
-			field[bool](row, "terminal_no_derived_effects") || field[bool](row, "client_processing"),
+			field[bool](row, "terminal_no_derived_effects") || field[bool](row, "pre_pairing_quarantined") ||
+			field[string](row, "home_hidden_reason") == "pre_account_untrusted_capture" ||
+			field[bool](row, "client_processing"),
 		Manual: row["user_title"] != nil || row["user_overview"] != nil, Historical: field[string](row, "processing_tier") == "historical",
 		IntentionalShort: intentionalShort(row, structured),
 		HasSummary:       row["summary_completed_at"] != nil || field[bool](row, "summary_output_present") || rules.HasSummary(field[string](structured, "overview"), bodies),

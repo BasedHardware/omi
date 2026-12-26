@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from google.api_core.exceptions import AlreadyExists
 from pydantic import BaseModel
 
 from database.announcements import (
@@ -9,14 +10,8 @@ from database.announcements import (
     deactivate_announcement,
     delete_announcement,
     dismiss_announcement,
-    get_all_announcements,
     get_announcement_by_id,
-    get_app_changelogs,
-    get_app_features,
-    get_firmware_features,
-    get_general_announcements,
     get_pending_announcements,
-    get_recent_changelogs,
     is_announcement_dismissed,
     update_announcement,
 )
@@ -31,85 +26,6 @@ router = APIRouter()
 class AnnouncementDeleteResponse(BaseModel):
     success: bool
     message: str
-
-
-@router.get("/v1/announcements/changelogs", response_model=List[Announcement])
-def get_changelogs(
-    from_version: Optional[str] = Query(None, description="Previous app version (before upgrade)"),
-    to_version: Optional[str] = Query(None, description="Current app version (after upgrade)"),
-    max_version: Optional[str] = Query(None, description="Maximum version to include (filters out future versions)"),
-    limit: int = Query(5, description="Maximum number of changelogs to return"),
-):
-    """
-    Get app changelog announcements.
-
-    If from_version and to_version are provided:
-        Returns changelogs where from_version < app_version <= to_version.
-
-    If max_version is provided (without from/to):
-        Returns the most recent `limit` changelogs where app_version <= max_version.
-
-    If none provided:
-        Returns the most recent `limit` changelogs.
-
-    Sorted by version descending (newest first).
-    User sees the latest version's changelog first, can swipe to see older versions.
-    """
-    # Validate in the handler, not with Query(ge=...): adding a `minimum` bound to the
-    # published schema is a breaking change for the released app-client contract, while a
-    # non-positive limit only needs to stop reaching the negative-slice path below.
-    if limit < 1:
-        raise HTTPException(status_code=422, detail="limit must be at least 1")
-    if from_version and to_version:
-        changelogs = get_app_changelogs(from_version, to_version)
-    else:
-        changelogs = get_recent_changelogs(limit=limit, max_version=max_version)
-    return changelogs
-
-
-@router.get("/v1/announcements/features", response_model=List[Announcement])
-def get_features(
-    version: str = Query(..., description="Version user upgraded to"),
-    version_type: str = Query(..., description="Type: 'app' or 'firmware'"),
-    device_model: Optional[str] = Query(None, description="Device model (for firmware features)"),
-):
-    """
-    Get feature announcements for a specific version.
-
-    For firmware updates: returns features explaining new device behavior.
-    For app updates: returns features explaining major new app functionality.
-    """
-    if version_type == "firmware":
-        features = get_firmware_features(version, device_model)
-    else:
-        features = get_app_features(version)
-
-    return features
-
-
-@router.get("/v1/announcements/general", response_model=List[Announcement])
-def get_announcements(
-    last_checked_at: Optional[str] = Query(
-        None, description="ISO timestamp of last check (only returns newer announcements)"
-    ),
-):
-    """
-    Get active, non-expired general announcements.
-    If last_checked_at is provided, only returns announcements created after that time.
-
-    These are time-based announcements (promotions, notices) not tied to versions.
-    """
-    checked_at = None
-    if last_checked_at:
-        try:
-            checked_at = datetime.fromisoformat(last_checked_at.replace("Z", "+00:00"))
-            if checked_at.tzinfo is None:
-                checked_at = checked_at.replace(tzinfo=timezone.utc)
-        except ValueError:
-            pass
-
-    announcements = get_general_announcements(checked_at)
-    return announcements
 
 
 # ----------------------------
@@ -247,45 +163,6 @@ class UpdateAnnouncementRequest(BaseModel):
     content: Optional[Dict[str, Any]] = None
 
 
-@router.get("/v1/announcements/all", response_model=List[Announcement], tags=["admin"])
-def list_all_announcements(
-    secret_key: str = Header(..., description="Admin secret key"),
-    announcement_type: Optional[AnnouncementType] = Query(None, description="Filter by type"),
-    active_only: bool = Query(False, description="Only return active announcements"),
-):
-    """
-    List all announcements with optional filtering.
-    Requires admin authentication via secret-key header.
-
-    Useful for admin dashboard to see all announcements.
-    """
-    _verify_admin_key(secret_key)
-
-    announcements = get_all_announcements(
-        announcement_type=announcement_type,
-        active_only=active_only,
-    )
-    return announcements
-
-
-@router.get("/v1/announcements/{announcement_id}", response_model=Announcement, tags=["admin"])
-def get_announcement(
-    announcement_id: str,
-    secret_key: str = Header(..., description="Admin secret key"),
-):
-    """
-    Get a single announcement by ID.
-    Requires admin authentication via secret-key header.
-    """
-    _verify_admin_key(secret_key)
-
-    announcement = get_announcement_by_id(announcement_id)
-    if not announcement:
-        raise HTTPException(status_code=404, detail="Announcement not found")
-
-    return announcement
-
-
 @router.post("/v1/announcements", response_model=Announcement, tags=["admin"])
 def create_announcement_endpoint(
     data: CreateAnnouncementRequest,
@@ -302,11 +179,6 @@ def create_announcement_endpoint(
     """
     _verify_admin_key(secret_key)
 
-    # Check if announcement with this ID already exists
-    existing = get_announcement_by_id(data.id)
-    if existing:
-        raise HTTPException(status_code=409, detail=f"Announcement with ID '{data.id}' already exists")
-
     announcement = Announcement(
         id=data.id,
         type=data.type,
@@ -321,8 +193,10 @@ def create_announcement_endpoint(
         content=data.content,
     )
 
-    created = create_announcement(announcement)
-    return created
+    try:
+        return create_announcement(announcement)
+    except AlreadyExists as error:
+        raise HTTPException(status_code=409, detail=f"Announcement with ID '{data.id}' already exists") from error
 
 
 @router.put("/v1/announcements/{announcement_id}", response_model=Announcement, tags=["admin"])

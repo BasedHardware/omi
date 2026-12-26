@@ -26,6 +26,11 @@ spec:
           sourceLabels: [__name__]
           regex: {{ . | quote }}
       {{- end }}
+      {{- with .Values.podMonitoring.unreadFamilies }}
+        - action: drop
+          sourceLabels: [__name__]
+          regex: {{ printf "(%s)(_total|_created|_bucket|_sum|_count)?" (join "|" .) | quote }}
+      {{- end }}
       {{- end }}
       authorization:
         type: Bearer
@@ -60,6 +65,11 @@ spec:
         - action: drop
           sourceLabels: [__name__]
           regex: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.podMonitoring.unreadFamilies }}
+        - action: drop
+          sourceLabels: [__name__]
+          regex: {{ printf "(%s)(_total|_created|_bucket|_sum|_count)?" (join "|" .) | quote }}
       {{- end }}
       authorization:
         type: Bearer

@@ -227,7 +227,7 @@ runs:
         platforms: ${{ steps.contract.outputs.platforms }}
         tags: ${{ steps.candidate.outputs.image }}
         labels: |
-          ${{ inputs.product_context != '' && format('org.opencontainers.image.revision={0}', steps.candidate.outputs.sha) || '' }}
+          org.opencontainers.image.revision=${{ steps.candidate.outputs.sha }}
           ${{ inputs.product_context != '' && format('me.omi.carrier-source={0}', github.sha) || '' }}
         build-args: |
           ${{ steps.public-build.outputs.build_args }}

@@ -78,7 +78,10 @@ Future<void> _run(WidgetTester tester, StorageClearScope scope, _Sync sync, List
   final l = AppLocalizations.of(page);
   final confirm = switch (scope) {
     StorageClearScope.uploaded => l.storageFreeUpSpace,
-    StorageClearScope.notUploadedPhone || StorageClearScope.notUploadedOmi => l.delete,
+    StorageClearScope.notUploadedPhone ||
+    StorageClearScope.notUploadedOmi ||
+    StorageClearScope.savedBackups =>
+      l.delete,
     StorageClearScope.all => l.storageDeleteEverything,
   };
   await tester.tap(find.text(confirm).last);
@@ -97,6 +100,40 @@ void main() {
       expect(find.text('Deleted 2m'), findsOneWidget);
     });
   }
+
+  testWidgets('Delete everything names saved conversation backups and the gaps they may hold', (tester) async {
+    const backupsOnly = StorageAmounts(
+      uploadedSeconds: 0,
+      uploadedCount: 0,
+      phonePendingSeconds: 0,
+      devicePendingSeconds: 0,
+      phonePendingCount: 0,
+      devicePendingCount: 0,
+      allCount: 1,
+      allSeconds: 36 * 3600,
+      savedBackupSeconds: 36 * 3600,
+      savedBackupCount: 1,
+    );
+    late BuildContext page;
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: const [Locale('en')],
+      home: Scaffold(body: Builder(builder: (context) {
+        page = context;
+        return const SizedBox.expand();
+      })),
+    ));
+    final calls = <String>[];
+    final done =
+        runStorageClear(context: page, provider: _Sync(calls), scope: StorageClearScope.all, amounts: backupsOnly);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Also deletes 36h of saved conversation backups.'), findsOneWidget);
+    expect(find.textContaining("can't be recovered afterwards"), findsOneWidget);
+    await tester.tap(find.text('Cancel').last);
+    await tester.pumpAndSettle();
+    await done;
+    expect(calls, isEmpty);
+  });
 
   testWidgets('a clear that left audio behind still re-reads storage and says what is left', (tester) async {
     final calls = <String>[];

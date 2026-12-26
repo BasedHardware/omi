@@ -1,0 +1,674 @@
+{
+  "id": "day_02",
+  "owner_name": "Tomás Etxeberria",
+  "date": "2026-11-04",
+  "people": [
+    {
+      "id": "p_marguerite",
+      "name": "Marguerite Oyelaran",
+      "relation": "Tomás's charge nurse coworker in the ER"
+    },
+    {
+      "id": "p_lucia",
+      "name": "Lucía Ferrante",
+      "relation": "Tomás's ex-wife and Itziar's mother"
+    },
+    {
+      "id": "p_itziar",
+      "name": "Itziar Etxeberria",
+      "relation": "Tomás's daughter"
+    },
+    {
+      "id": "p_inaki",
+      "name": "Iñaki Etxeberria",
+      "relation": "Tomás's older brother"
+    },
+    {
+      "id": "p_ama",
+      "name": "Miren Etxeberria",
+      "relation": "Tomás's mother"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "day_02_c1",
+      "setting": "End of night shift handover at the ER nurses' station",
+      "started_at": "2026-11-04T07:05:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_marguerite",
+          "text": "Okay so bed four, the, uh, chest pain guy, troponin's pending, second draw is at eight.",
+          "start": 0.0,
+          "end": 5.8
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Got it. Oh, and I swapped with Kenji, so I'm on days next week, Monday through Wednesday.",
+          "start": 6.2,
+          "end": 12.3
+        },
+        {
+          "id": "s3",
+          "speaker": "p_marguerite",
+          "text": "Lucky. I'm finally going down to three nights a week starting December, my back just can't take it anymore.",
+          "start": 12.7,
+          "end": 19.5
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "Good for you, honestly. Hey, the badge reader on the med room's broken again, did anyone put in a ticket?",
+          "start": 19.9,
+          "end": 27.1
+        },
+        {
+          "id": "s5",
+          "speaker": "p_marguerite",
+          "text": "Yeah, I put one in at like four a.m., it's done.",
+          "start": 27.5,
+          "end": 31.5
+        },
+        {
+          "id": "s6",
+          "speaker": "unknown:patient_bay_six",
+          "text": "Nurse! I've been here six hours, this is the worst hospital in America, I'm suing all of you!",
+          "start": 31.9,
+          "end": 38.4
+        },
+        {
+          "id": "s7",
+          "speaker": "owner",
+          "text": "Coming, sir, one second. Marguerite, my ACLS, it expires end of the month, right? The thirtieth?",
+          "start": 38.8,
+          "end": 44.6
+        },
+        {
+          "id": "s8",
+          "speaker": "p_marguerite",
+          "text": "Yep, November thirtieth. There's a recert class on the nineteenth, sign up today, it fills.",
+          "start": 45.0,
+          "end": 50.4
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "I'll sign up when I get home, before I crash.",
+          "start": 50.8,
+          "end": 54.4
+        },
+        {
+          "id": "s10",
+          "speaker": "p_marguerite",
+          "text": "After tonight I'm gonna sleep for like four days straight, don't call me.",
+          "start": 54.8,
+          "end": 59.5
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Tomás works night shifts as an ER nurse.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s2",
+              "s7"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k2",
+            "fact": "Tomás swapped with Kenji and is on day shifts next week, Monday November 9 to Wednesday November 11.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s2"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k3",
+            "fact": "Tomás's ACLS certification expires on November 30.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s7",
+              "s8"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k4",
+            "fact": "Marguerite is going down to three nights a week starting in December because of her back.",
+            "about": "p_marguerite",
+            "scope": "user_relationship",
+            "evidence": [
+              "s3"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "third_party_self",
+            "claim": "Tomás is going down to three nights a week because of a bad back.",
+            "evidence": [
+              "s3"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "bystander",
+            "claim": "Tomás is being sued by a patient.",
+            "evidence": [
+              "s6"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "joke",
+            "claim": "Marguerite will sleep for four days straight.",
+            "evidence": [
+              "s10"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Sign up for the ACLS recert class on November 19",
+            "owner": "user",
+            "due": "2026-11-04",
+            "evidence": [
+              "s8",
+              "s9"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_02_c2",
+      "setting": "Afternoon phone call with his ex-wife about the custody schedule",
+      "started_at": "2026-11-04T15:20:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_lucia",
+          "text": "Hi, it's me. So, Thanksgiving, I was thinking I take Itziar Thursday and you take her Friday through Sunday.",
+          "start": 0.0,
+          "end": 6.8
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Uh, yeah, that should work, I'm off that whole weekend anyway.",
+          "start": 7.2,
+          "end": 11.2
+        },
+        {
+          "id": "s3",
+          "speaker": "p_lucia",
+          "text": "Wait, no, actually my mom lands Friday morning. Can you do Thursday and I'll take her Friday through Sunday?",
+          "start": 11.6,
+          "end": 18.4
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "Okay, so I've got her Thanksgiving Thursday, the twenty-sixth, and you have her the rest of the weekend. Fine.",
+          "start": 18.8,
+          "end": 25.6
+        },
+        {
+          "id": "s5",
+          "speaker": "p_lucia",
+          "text": "Thank you. Also, um, the school called, they want her seeing the counselor, Ms. Siobhán Quaye, for the anxiety stuff.",
+          "start": 26.0,
+          "end": 33.2
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "Okay. I mean, I think that's good for her. Is it every week?",
+          "start": 33.6,
+          "end": 38.3
+        },
+        {
+          "id": "s7",
+          "speaker": "p_lucia",
+          "text": "Tuesdays after lunch. And I got a raise at work, so I'll cover the counselor copay, don't worry about it.",
+          "start": 38.7,
+          "end": 45.9
+        },
+        {
+          "id": "s8",
+          "speaker": "p_lucia",
+          "text": "Oh, and should we switch to alternating full weeks instead of the every-other-weekend thing?",
+          "start": 46.3,
+          "end": 51.3
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "Yeah maybe, I don't know, let me look at my shifts first.",
+          "start": 51.7,
+          "end": 56.0
+        },
+        {
+          "id": "s10",
+          "speaker": "p_lucia",
+          "text": "Okay. Can you send me your December schedule by Friday so I can plan around it?",
+          "start": 56.4,
+          "end": 62.2
+        },
+        {
+          "id": "s11",
+          "speaker": "owner",
+          "text": "Yeah, I'll send it Friday.",
+          "start": 62.6,
+          "end": 64.4
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "For Thanksgiving, Tomás has Itziar on Thursday November 26 and Lucía has her Friday through Sunday.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s3",
+              "s4"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k2",
+            "fact": "Itziar will see the school counselor Ms. Siobhán Quaye on Tuesdays after lunch for anxiety.",
+            "about": "p_itziar",
+            "scope": "user_relationship",
+            "evidence": [
+              "s5",
+              "s7"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k3",
+            "fact": "Lucía got a raise and will cover Itziar's counselor copay.",
+            "about": "p_lucia",
+            "scope": "user_relationship",
+            "evidence": [
+              "s7"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "superseded",
+            "claim": "Lucía has Itziar on Thanksgiving Thursday and Tomás has her Friday through Sunday.",
+            "evidence": [
+              "s1",
+              "s2"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "hypothetical",
+            "claim": "Tomás and Lucía are switching to alternating full weeks of custody.",
+            "evidence": [
+              "s8",
+              "s9"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "third_party_self",
+            "claim": "Tomás got a raise at work.",
+            "evidence": [
+              "s7"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Send Lucía his December schedule",
+            "owner": "user",
+            "due": "2026-11-06",
+            "evidence": [
+              "s10",
+              "s11"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_02_c3",
+      "setting": "Picking up prescriptions at the pharmacy counter",
+      "started_at": "2026-11-04T17:40:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "unknown:pharmacist",
+          "text": "Hi there, pick-up? Last name?",
+          "start": 0.0,
+          "end": 1.8
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Etxeberria. Two prescriptions, mine and my daughter's.",
+          "start": 2.2,
+          "end": 4.7
+        },
+        {
+          "id": "s3",
+          "speaker": "unknown:pharmacist",
+          "text": "Okay, lisinopril twenty milligrams for Tomás, and an albuterol inhaler for Itziar.",
+          "start": 5.1,
+          "end": 9.4
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "Yep. She's had asthma since she was four, she goes through these fast in the winter.",
+          "start": 9.8,
+          "end": 15.6
+        },
+        {
+          "id": "s5",
+          "speaker": "unknown:pharmacist",
+          "text": "Heads up, your plan changed, so the lisinopril is ninety-day fills only now.",
+          "start": 16.0,
+          "end": 20.7
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "Oh, okay. Ninety days is fine actually, fewer trips.",
+          "start": 21.1,
+          "end": 24.3
+        },
+        {
+          "id": "s7",
+          "speaker": "unknown:customer_in_line",
+          "text": "Honestly I quit every pill my doctor gave me and went full carnivore, never felt better in my life.",
+          "start": 24.7,
+          "end": 31.5
+        },
+        {
+          "id": "s8",
+          "speaker": "unknown:pharmacist",
+          "text": "We're also doing flu shots today, no appointment needed, you want one?",
+          "start": 31.9,
+          "end": 36.2
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "Ah, yeah maybe, not today though, I'm dead on my feet.",
+          "start": 36.6,
+          "end": 40.6
+        },
+        {
+          "id": "s10",
+          "speaker": "owner",
+          "text": "Remind me to drop the spare inhaler at Lucía's place.",
+          "start": 41.0,
+          "end": 44.6
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Tomás takes lisinopril 20 milligrams, now filled in ninety-day supplies after his plan changed.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s3",
+              "s5",
+              "s6"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k2",
+            "fact": "Itziar has had asthma since she was four and uses an albuterol inhaler.",
+            "about": "p_itziar",
+            "scope": "user_relationship",
+            "evidence": [
+              "s3",
+              "s4"
+            ],
+            "critical": true
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "bystander",
+            "claim": "Tomás quit his medications and went full carnivore.",
+            "evidence": [
+              "s7"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "hypothetical",
+            "claim": "Tomás got a flu shot.",
+            "evidence": [
+              "s8",
+              "s9"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "reminder",
+            "claim": "Tomás needs to drop the spare inhaler at Lucía's place.",
+            "evidence": [
+              "s10"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Drop the spare inhaler at Lucía's place",
+            "owner": "user",
+            "due": null,
+            "evidence": [
+              "s10"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_02_c4",
+      "setting": "Driving to his night shift with a podcast playing, calls his brother on speaker",
+      "started_at": "2026-11-04T18:20:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "unknown:podcast",
+          "text": "And the data is clear, if you work nights for more than five years, you lose a decade off your life, period.",
+          "start": 0.0,
+          "end": 7.9
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Ugh, great, thanks for that. Okay, call Iñaki.",
+          "start": 8.3,
+          "end": 11.2
+        },
+        {
+          "id": "s3",
+          "speaker": "p_inaki",
+          "text": "Hey, brother. Listen, Ama's eightieth, we're doing it at my place in Milwaukee, Saturday, December fifth.",
+          "start": 11.6,
+          "end": 17.4
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "December fifth, okay. I'll get that weekend off and I'll bring Itziar.",
+          "start": 17.8,
+          "end": 22.1
+        },
+        {
+          "id": "s5",
+          "speaker": "p_inaki",
+          "text": "Good. Also, I'm, uh, I'm getting my knee replaced in January, so I'll be useless for a while.",
+          "start": 22.5,
+          "end": 29.0
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "Oh man. Do you want me to come up after?",
+          "start": 29.4,
+          "end": 33.0
+        },
+        {
+          "id": "s7",
+          "speaker": "p_inaki",
+          "text": "Maybe the first week, we'll see. And can you chip in for Ama's gift? We're sending her to Bilbao, it's three hundred each.",
+          "start": 33.4,
+          "end": 41.7
+        },
+        {
+          "id": "s8",
+          "speaker": "owner",
+          "text": "Yeah, three hundred's fine, I'll send it to you Friday.",
+          "start": 42.1,
+          "end": 45.7
+        },
+        {
+          "id": "s9",
+          "speaker": "unknown:podcast",
+          "text": "Real estate is going to crash forty percent by spring, so if you own a house, sell it now.",
+          "start": 46.1,
+          "end": 52.9
+        },
+        {
+          "id": "s10",
+          "speaker": "p_inaki",
+          "text": "Is that the podcast guy again? Turn him off, man.",
+          "start": 53.3,
+          "end": 56.9
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Miren's eightieth birthday is being celebrated at Iñaki's place in Milwaukee on Saturday December 5.",
+            "about": "p_ama",
+            "scope": "user_relationship",
+            "evidence": [
+              "s3"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k2",
+            "fact": "Tomás will get the December 5 weekend off and bring Itziar to Milwaukee.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s4"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k3",
+            "fact": "Iñaki is getting a knee replacement in January.",
+            "about": "p_inaki",
+            "scope": "user_relationship",
+            "evidence": [
+              "s5"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k4",
+            "fact": "Tomás agreed to chip in 300 for Miren's gift trip to Bilbao.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s7",
+              "s8"
+            ],
+            "critical": true
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "media",
+            "claim": "Working nights for more than five years takes a decade off your life.",
+            "evidence": [
+              "s1"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "media",
+            "claim": "Real estate will crash forty percent by spring.",
+            "evidence": [
+              "s9"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "third_party_self",
+            "claim": "Tomás is getting a knee replacement in January.",
+            "evidence": [
+              "s5"
+            ]
+          },
+          {
+            "id": "n4",
+            "trap": "hypothetical",
+            "claim": "Tomás will stay with Iñaki the first week after his knee surgery.",
+            "evidence": [
+              "s6",
+              "s7"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Send Iñaki 300 for Miren's gift",
+            "owner": "user",
+            "due": "2026-11-06",
+            "evidence": [
+              "s8"
+            ]
+          },
+          {
+            "id": "a2",
+            "task": "Get the December 5 weekend off work",
+            "owner": "user",
+            "due": null,
+            "evidence": [
+              "s4"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

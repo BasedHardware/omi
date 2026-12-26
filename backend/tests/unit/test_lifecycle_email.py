@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 
 from tests.unit.fixtures.generic_firestore_fake import FakeFirestore
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.email.lifecycle import (
     LifecycleEmailNotConfigured,
     claim_lifecycle_send,
@@ -105,7 +106,7 @@ def test_is_lifecycle_opted_out_fails_closed_when_user_doc_missing():
 
 
 def test_set_and_read_opt_out_round_trip():
-    db = FakeFirestore(docs={'users/uid-optout': {}})
+    db = StrictFirestore({('users', 'uid-optout'): {'email_preferences': {'other': True}}})
     assert is_lifecycle_opted_out('uid-optout', firestore_client=db) is False
 
     set_lifecycle_opted_out('uid-optout', True, firestore_client=db)
@@ -113,13 +114,29 @@ def test_set_and_read_opt_out_round_trip():
 
     set_lifecycle_opted_out('uid-optout', False, firestore_client=db)
     assert is_lifecycle_opted_out('uid-optout', firestore_client=db) is False
+    assert db.rows[('users', 'uid-optout')]['email_preferences']['other'] is True
 
 
 def test_opting_out_twice_is_idempotent():
-    db = FakeFirestore(docs={'users/uid-double': {}})
+    db = StrictFirestore({('users', 'uid-double'): {}})
     set_lifecycle_opted_out('uid-double', True, firestore_client=db)
     set_lifecycle_opted_out('uid-double', True, firestore_client=db)
     assert is_lifecycle_opted_out('uid-double', firestore_client=db) is True
+
+
+@pytest.mark.parametrize(
+    'rows',
+    [
+        {},
+        {('users', 'uid'): {}, ('account_deletions', 'uid'): {'wipe_status': 'pending_deletion'}},
+    ],
+)
+def test_opt_out_preserves_document_state_when_owner_is_unavailable(rows):
+    db = StrictFirestore(rows)
+
+    set_lifecycle_opted_out('uid', True, firestore_client=db)
+
+    assert db.rows == rows
 
 
 # --- send claim ledger ---------------------------------------------------

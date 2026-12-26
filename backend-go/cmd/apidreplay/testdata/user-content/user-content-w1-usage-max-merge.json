@@ -1,0 +1,229 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "W1 Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/desktop_daily_usage/2026-01-02__device": {
+        "fields": {
+          "client_device_id": {
+            "stringValue": "device"
+          },
+          "date": {
+            "stringValue": "2026-01-02"
+          },
+          "listening_seconds": {
+            "integerValue": "1"
+          },
+          "proactive_cards_acted": {
+            "integerValue": "4"
+          },
+          "proactive_cards_shown": {
+            "integerValue": "0"
+          },
+          "ptt_turns": {
+            "integerValue": "0"
+          },
+          "timezone": {
+            "stringValue": "America/New_York"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T02:00:00Z"
+          },
+          "watching_seconds": {
+            "integerValue": "30"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-w1-usage-max-merge",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6bd5fd2e81d8089784cc555230f814b9bef27ca0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "w1.desktop-usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "ok": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1": {
+        "fields": {
+          "last_active_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_at_desktop": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_os": {
+            "stringValue": "macos"
+          },
+          "last_active_platform": {
+            "stringValue": "desktop"
+          },
+          "name": {
+            "stringValue": "W1 Owner"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "desktop"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "macos"
+          },
+          "signup_platform": {
+            "stringValue": "desktop"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/client_devices/macos_abcdef02": {
+        "fields": {
+          "app_version": {
+            "stringValue": "0.11.300"
+          },
+          "device_class": {
+            "stringValue": "desktop"
+          },
+          "first_seen_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_seen_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "platform": {
+            "stringValue": "macos"
+          }
+        }
+      },
+      "users/uid-test-w1/desktop_daily_usage/2026-01-02__device": {
+        "fields": {
+          "client_device_id": {
+            "stringValue": "device"
+          },
+          "date": {
+            "stringValue": "2026-01-02"
+          },
+          "listening_seconds": {
+            "integerValue": "2"
+          },
+          "proactive_cards_acted": {
+            "integerValue": "4"
+          },
+          "proactive_cards_shown": {
+            "integerValue": "1"
+          },
+          "ptt_turns": {
+            "integerValue": "0"
+          },
+          "timezone": {
+            "stringValue": "America/New_York"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "watching_seconds": {
+            "integerValue": "30"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "cache:ZGVza3RvcF91c2FnZV90aW1lX3pvbmVfa25vd246dWlkLXRlc3QtdzE=": {
+        "ttl": 21600,
+        "type": "string",
+        "value": "{\"time_zone\": \"America/New_York\"}"
+      },
+      "rl:users:desktop_usage_daily:uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      },
+      "users:uid-test-w1:client_device_write:macos_abcdef02": {
+        "ttl": 600,
+        "type": "string",
+        "value": "1"
+      },
+      "users:uid-test-w1:platform_write:desktop": {
+        "ttl": 600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "macos"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef02"
+      ],
+      [
+        "X-App-Version",
+        "0.11.300"
+      ]
+    ],
+    "json": {
+      "client_device_id": "device",
+      "date": "2026-01-02",
+      "listening_seconds": 2,
+      "proactive_cards_acted": 0,
+      "proactive_cards_shown": 1,
+      "ptt_turns": 0,
+      "timezone": "America/New_York",
+      "watching_seconds": 8
+    },
+    "method": "POST",
+    "path": "/v1/users/desktop-usage/daily",
+    "query": []
+  }
+}

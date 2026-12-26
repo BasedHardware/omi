@@ -67,6 +67,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -210,7 +211,9 @@ _ALLOWED_SCOPES: FrozenSet[tuple[str, str]] = frozenset(
         ('routers/developer_segments_models.py', 'CreateConversationFromTranscriptRequest'),
         ('routers/developer.py', '_accepted_client_projection'),
         ('routers/developer.py', '_ingest_conversation_from_segments'),
-        ('routers/developer.py', '_process_validated_from_segments'),
+        # The validated upload carries the projection to the store or to the inline run.
+        ('routers/developer.py', '_FromSegmentsUpload'),
+        ('routers/developer.py', '_process_from_segments_inline'),
         # Admission clears the display projection when the underlying transcript is filtered.
         ('routers/developer_segments.py', 'admit_segments'),
         ('utils/conversations/process_conversation.py', '<module>'),
@@ -283,8 +286,9 @@ PINNED_REFERENCES: FrozenSet[Reference] = frozenset(
         Reference('routers/developer.py', '_bind_projection_to_segments', 'ClientProcessing'),
         Reference('routers/developer.py', '_bind_late_client_projection', 'client_processing'),
         Reference('routers/developer.py', '_ingest_conversation_from_segments', 'client_projection'),
-        Reference('routers/developer.py', '_process_validated_from_segments', 'ClientProcessing'),
-        Reference('routers/developer.py', '_process_validated_from_segments', 'client_projection'),
+        Reference('routers/developer.py', '_FromSegmentsUpload', 'ClientProcessing'),
+        Reference('routers/developer.py', '_FromSegmentsUpload', 'client_projection'),
+        Reference('routers/developer.py', '_process_from_segments_inline', 'client_projection'),
         Reference('routers/developer_segments.py', 'admit_segments', 'client_processing'),
         Reference('routers/conversations.py', '<module>', 'ClientProcessing'),
         Reference('models/conversation.py', 'ProcessConversationRequest', 'client_processing'),
@@ -502,7 +506,7 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # field allowlist and feeds a hash, never a client or intelligence view.
         DumpSite('routers/developer.py', '_derived_client_session_id', 'model_dump'),
         DumpSite('routers/developer.py', '_ingest_conversation_from_segments', 'model_dump'),
-        DumpSite('routers/developer.py', '_process_validated_from_segments', 'model_dump'),
+        DumpSite('routers/developer.py', '_process_from_segments_inline', 'model_dump'),
         # Blank-session retry identity hashes only fixed recording facts;
         # client_processing and other display projections are excluded. This
         # serialization derives the digest only; it is not persisted or sent
@@ -534,6 +538,8 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('utils/conversations/process_conversation.py', '_store_deferred_conversation', 'dict'),
         # Storage payload strips the projection before the initial-create-only mutation.
         DumpSite('utils/conversations/process_conversation.py', '_store_budget_waiting', 'model_dump'),
+        # Custom-STT budget stop: transcript-only storage payload, projection stripped before persist.
+        DumpSite('utils/conversations/process_conversation.py', '_process_conversation_steps', 'model_dump'),
         DumpSite('utils/conversations/process_conversation.py', '_normal_persist_payload', 'dict'),
         DumpSite('utils/conversations/meeting_context.py', 'store_meeting_context', 'model_dump'),
         # CalendarMeetingContext only; derived member context is
@@ -583,12 +589,10 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('database/task_recommendations.py', 'create_outcome', 'model_dump'),
         DumpSite('database/task_recommendations.py', 'replace_context_snapshot', 'model_dump'),
         DumpSite('database/task_recommendations.py', 'replace_open_loop_snapshot', 'model_dump'),
-        DumpSite('utils/apps.py', 'update_persona_prompt', 'dict'),
-        # generate_persona_prompt / generate_persona_desc dump MemoryDB records
-        # (not Conversation) after switching the legacy memories read to the
-        # canonical MemoryService.read(), mirroring update_persona_prompt above.
+        # _persona_sources / generate_persona_desc dump MemoryDB records
+        # (not Conversation) from the canonical MemoryService.read().
         # MemoryDB has no client_processing field.
-        DumpSite('utils/apps.py', 'generate_persona_prompt', 'dict'),
+        DumpSite('utils/apps.py', '_persona_sources', 'dict'),
         DumpSite('utils/apps.py', 'generate_persona_desc', 'dict'),
         DumpSite('utils/task_intelligence/backend_capture.py', 'policy_signals', 'model_dump'),
         DumpSite('utils/task_intelligence/conversation_capture.py', 'canonical_fields', 'model_dump'),
@@ -623,6 +627,7 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'recorded_end',
         # Server-authored receipt-clock provenance, not client display projection.
         'capture_time_trust',
+        'batch_ambient_clock',
         # Source-clock timezone metadata, not client-authored display text.
         'capture_timezone',
         'arrival_at',
@@ -797,8 +802,11 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'v3_manual_cut_at',
         'v3_pending',
         'v3_process_pending',
+        'v3_quiet_repair',
         'v3_recording_ids',
         'v3_rewrites',
+        # Server-computed v3 planner metadata. NOT projection-family.
+        'v3_title_repeats',
     }
 )
 
@@ -1077,6 +1085,17 @@ def test_conversation_field_set_is_pinned(render_mod: ModuleType) -> None:
         + '; '.join(sink.name for sink in PROJECTION_SINKS)
         + '. Then add the field to PINNED_CONVERSATION_FIELDS.'
     )
+
+    # SkipJsonSchema fields still serialize in GET responses. OpenAPI cannot detect their drift.
+    wire = _BACKEND.parent / 'backend-go/internal/adapters/conversationviews/readmodel/convwire'
+    schema = (wire / 'schema_gen.go').read_text(encoding='utf-8')
+    served = [name for name, field in Conversation.model_fields.items() if not field.exclude]
+    go_fields = [
+        match[1]
+        for line in schema.splitlines()
+        if (match := re.match(r'\s*\{name: "([^"]+)", t:', line)) and 'exclude: true' not in line
+    ]
+    assert go_fields == served, 'Regenerate convwire with testdata/oracle.py and refresh served response fixtures.'
 
 
 def test_conversation_tools_has_no_full_conversation_dump() -> None:

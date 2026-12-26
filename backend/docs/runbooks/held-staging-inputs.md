@@ -15,8 +15,10 @@ this change keep their manual exits.
 
 Still at 60 days: phone upload admission, `LIFECYCLE_DAYS`, the Coldline transition and
 the outbox age gate for provider rows that are not holds. The 51-day
-`omi-batch-staged-input-age` warning is unchanged too. It now means "old held audio
-exists", not "audio is about to be deleted".
+`omi-batch-staged-input-age` warning (and its producer
+`omi_batch_held_oldest_age_seconds{leg="staged_input"}`) is scoped strictly to
+`input_retention.age_deleted` (`session-staging/`) inputs, so kept `owners/` audio
+does not false-page past day 51 or day 59.
 
 The reviewed `deploy/storage-lifecycle/retention_contract.json` declares the staging
 bucket lifecycle at **60 days** (production extended on 2026-11-16). It supersedes
@@ -30,12 +32,15 @@ original client bundle before then.
 David ruled on 2026-12-01 that cloud-held audio is not deleted. Instead the idle
 backlog lane (SCA-6157 D, #27016) drains held audio once its capture month closes,
 and promotes any hold that reaches day 45 straight to processing. A
-`staged_input` age warning driven by allowance stock means lane D is off or
-behind. Any new allowance-leg `input_expiring` row on an `owners/` object is a bug.
+`staged_input` age warning driven by allowance stock means an age-deleted
+(`session-staging/`) allowance hold is older than 51 days (lane D is off or
+behind); kept `owners/` allowance holds are excluded from `staged_input`. Any new
+allowance-leg `input_expiring` row on an `owners/` object is a bug.
 
 A unit that was quarantined and later requeued by the `held_expired` redrive keeps
 its `recovery_state`. If the allowance gate then parks it, it is still classified
-by its allowance hold, so it keeps the age warning and operator release.
+by its allowance hold, so it keeps operator release (and the age warning/terminal
+when its `audio_uri` is under `session-staging/`).
 
 `audio_staged_at` anchors the CURRENT staged object after exact-bundle repair
 replaces `audio_uri`. An absent or malformed replacement clock falls back to
@@ -47,12 +52,22 @@ Quarantine, assignment, expiry and operator requeue do not reset object age. The
 ## Warning and retained terminal
 
 The existing timeliness exporter emits
-`omi_batch_held_oldest_age_seconds{leg="staged_input"}` for GPU worker quarantine,
+`omi_batch_held_oldest_age_seconds{leg="staged_input"}` for age-deleted
+(`session-staging/`, `input_retention.age_deleted`) GPU worker quarantine,
 committed assignment holds, `allowance_held`, and exhausted-allowance `retry`
-across all epochs, using the current object anchor above. A fresh restage cannot
-mask an older legacy input; an incomplete
-bounded age scan fails the sample rather than publishing a healthy age. The new
-warning `omi-batch-staged-input-age` fires above 51 days for 10 minutes. A sample
+across all epochs, using the current object anchor above while excluding kept
+`owners/` holds. Every `staged_queries` stream filters on the sparse write-time
+marker `input_age_deleted == True` (stamped whenever `age_deleted(job)` is
+true and cleared whenever a repair or update replaces `audio_uri` with a kept
+prefix) and orders by `enqueued_at`, so kept `owners/` holds never consume scan
+budget or hide an older expiring `session-staging/` input, and a fresh restage
+cannot mask an older legacy `session-staging/` input. An incomplete bounded
+scan (>128 consecutive rows with `input_age_deleted == True` lacking a valid
+held-input match/clock) still fails the sample rather than publishing a false
+healthy zero, while any unbuilt `staged_input` index (`index_not_ready`)
+degrades only `staged_input` and sets
+`omi_batch_timeliness_scan_truncated{leg="staged_input"}` to 1.
+The warning `omi-batch-staged-input-age` fires above 51 days for 10 minutes. A sample
 must be younger than 900 seconds; absent/stale data is unknown, covered by the
 existing sampler-stale alert. No GCS reads or additional timer are introduced.
 
@@ -114,16 +129,21 @@ rather than silently falling back to the slow name cursor; missing or building
 (`outcome=degraded reason=index_not_ready`, recording `omi_fallback_total`) while
 preserving its cursor so pre-existing GPU/assignment expiry continues undisturbed.
 
-The legacy stream reuses `*_batch_timeliness_assignment_held`. Replacement
-streams require the prod/dev `*_batch_staged_input_age` composite indexes
-on `(state, recovery_state, audio_staged_at, __name__)`, plus the allowance-hold
-and exhausted-allowance retry staging-input composites (`*_batch_staged_allowance_*`)
-declared in `database/batch_pipeline_indexes.py` and `firestore.indexes.json`.
+The legacy sweep stream reuses `*_batch_timeliness_assignment_held`. Replacement
+streams require the prod/dev `*_batch_staged_input_age` composite indexes on
+`(state, recovery_state, audio_staged_at, __name__)`, plus the allowance-hold
+and exhausted-allowance retry staging-input composites
+(`*_batch_staged_allowance_*`) and the sparse `input_age_deleted == True`
+age-gauge composites (`*_batch_staged_input_deleted_age`,
+`*_batch_staged_allowance_deleted_age`,
+`*_batch_staged_allowance_retry_deleted_age`) declared in
+`database/batch_pipeline_indexes.py` and `firestore.indexes.json`.
 The repository index guard/deploy gate must establish them READY before this
 serving rollout. Follow the [index apply/deploy workflow](../../../.github/agent-docs/firestore-queries-and-indexes.md#apply-and-deploy)
 for production approval and READY verification. This lane does not create live
-indexes or backfill Firestore;
-legacy documents remain queryable through their existing enqueue index.
+indexes or backfill Firestore; legacy documents without `input_age_deleted` are
+kept `owners/` inputs or pre-cutover rows, and legacy held-sweep queries
+continue using their existing enqueue index.
 
 `BATCH_INPUT_EXPIRING_ENABLED` is a default-on kill switch in
 `config/refactor_modes.py`; `false`, `off`, `0` or `no` restores the previous held

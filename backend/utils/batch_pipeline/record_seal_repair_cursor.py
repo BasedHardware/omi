@@ -13,7 +13,7 @@ PURPOSE = b'record-seal-repair-cursor-v1'
 
 
 class RepairCursor:
-    def __init__(self, client, secret, *, jobs=False, urgent=False, backlog=False, partition=(0, 1)):
+    def __init__(self, client, secret, *, jobs=False, urgent=False, backlog=False, partition=None):
         if len(secret) < 32:
             raise ValueError('cursor key required')
         self.cipher = AESGCM(hmac.digest(secret, PURPOSE, 'sha256'))
@@ -28,10 +28,12 @@ class RepairCursor:
             if not jobs or urgent:
                 raise ValueError('invalid backlog frontier')
             name = 'record_seal_repair_backlog_cursor_v1'
-        index, count = partition
-        if not 1 <= count <= 8 or not 0 <= index < count:
-            raise ValueError('invalid frontier partition')
-        if count > 1:
+        # The cluster job names every shard-count generation, one pod included, so a
+        # count change starts fresh passes instead of resuming a stale frozen horizon.
+        if partition is not None:
+            index, count = partition
+            if not 1 <= count <= 8 or not 0 <= index < count:
+                raise ValueError('invalid frontier partition')
             name += f'_{count}_{index}'
         self.ref = client.collection('batch_pipeline_prod_maintenance').document(name)
 

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests.unit.test_daily_summary_zero_coordinate_locations import _Convo, _configure, ext
+from utils.memory.read_resilience import MemoryReadAdmissionDenied
 
 
 @pytest.mark.parametrize(
@@ -86,18 +87,6 @@ def test_shared_kill_switch_restores_comprehensive_recap_language_prompt(ext, mo
     assert 'Keep names and quoted words verbatim.' not in prompt
 
 
-def test_shared_kill_switch_restores_simple_recap_language_prompt(ext, monkeypatch):
-    _configure(ext)
-    monkeypatch.setenv('EPISODE_OUTPUT_LANGUAGE_PIN', 'off')
-    ext.users_db.get_user_language_preference = MagicMock(return_value='ja')
-
-    ext.get_conversation_summary('user-1', [_Convo('conversation-1')])
-
-    prompt = ext.get_llm.return_value.invoke.call_args.args[0]
-    assert 'You MUST respond entirely in ja. Do NOT respond in English.' in prompt
-    assert 'Write all output in ja.' not in prompt
-
-
 def test_deep_reflection_missing_optional_context_still_generates(ext):
     _configure(ext)
     ext.users_db.get_user_profile = MagicMock(
@@ -111,6 +100,18 @@ def test_deep_reflection_missing_optional_context_still_generates(ext):
     ext.record_fallback.assert_called_once()
     assert ext.record_fallback.call_args.kwargs['component'] == 'daily_summary'
     assert ext.record_fallback.call_args.kwargs['outcome'] == 'degraded'
+
+
+def test_recap_is_written_when_the_background_memory_read_is_refused(ext, monkeypatch):
+    _configure(ext)
+    monkeypatch.setattr(ext, 'get_prompt_memories', MagicMock(side_effect=MemoryReadAdmissionDenied()))
+    monkeypatch.setattr(ext, 'get_user_name', MagicMock(return_value='TestUser'))
+
+    ext.generate_comprehensive_daily_summary('user-1', [_Convo('conversation-1')], '2026-09-30')
+
+    assert 'You are creating a daily summary for TestUser.' in ext.get_llm.return_value.invoke.call_args.args[0]
+    recorded = ext.record_fallback.call_args_list[0].kwargs
+    assert (recorded['from_mode'], recorded['outcome']) == ('background_memories', 'degraded')
 
 
 def test_daily_summary_prompt_separates_calendar_plans_from_outcomes(ext):

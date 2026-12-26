@@ -1,0 +1,136 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-03-01T10:00:00Z",
+    "env": {},
+    "id_seed": 1,
+    "providers": [
+      {
+        "lane": "github.releases",
+        "match": {
+          "method": "GET",
+          "path": "/repos/BasedHardware/omi/releases",
+          "query": {
+            "page": "1"
+          }
+        },
+        "respond": {
+          "json": [
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/3.0.20.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.20\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-10T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.0.20"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/3.1.0.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "<!-- KEY_VALUE_START\nrelease_firmware_version: 3.1.0\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-09T00:00:00Z",
+              "tag_name": "Omi_CV1_v3.1.0"
+            }
+          ],
+          "status": 200
+        }
+      },
+      {
+        "lane": "github.releases",
+        "match": {
+          "method": "GET",
+          "path": "/repos/BasedHardware/omi/releases",
+          "query": {
+            "page": "2"
+          }
+        },
+        "respond": {
+          "json": [],
+          "status": 200
+        }
+      }
+    ],
+    "redis": {},
+    "redis_observe": []
+  },
+  "id": "updates-releases-stable-higher-version-beats-later-backport",
+  "normalize": [],
+  "note": "U1: GitHub page 1 arrives (100 releases), page 2 answers 502, nothing cached and no last-known-good list. Python serves the firmware releases page 1 held and caches them under the live key for 60 s; it records no last-known-good list.",
+  "python": {
+    "commit": "ed0b9d039b6b40347f0cb2dba17215193d904ee7",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "SCA-9167"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "changelog": "",
+      "draft": false,
+      "is_legacy_secure_dfu": true,
+      "min_app_version": null,
+      "min_app_version_code": null,
+      "min_version": null,
+      "ota_update_steps": [],
+      "version": "3.1.0",
+      "zip_url": "https://example.com/3.1.0.zip"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "github.releases",
+        "method": "GET",
+        "path": "/repos/BasedHardware/omi/releases"
+      }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "cache:Z2l0aHViX3JlbGVhc2VzX29taQ==": {
+        "ttl": 300,
+        "type": "string",
+        "value": "[{\"tag_name\": \"Omi_CV1_v3.0.20\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-10T00:00:00Z\", \"body\": \"<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.0.20\\nKEY_VALUE_END -->\", \"assets\": [{\"name\": \"omi-ota.zip\", \"browser_download_url\": \"https://example.com/3.0.20.zip\"}]}, {\"tag_name\": \"Omi_CV1_v3.1.0\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-09T00:00:00Z\", \"body\": \"<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.1.0\\nKEY_VALUE_END -->\", \"assets\": [{\"name\": \"omi-ota.zip\", \"browser_download_url\": \"https://example.com/3.1.0.zip\"}]}]"
+      },
+      "cache:Z2l0aHViX3JlbGVhc2VzX29taTpsa2c=": {
+        "ttl": 86400,
+        "type": "string",
+        "value": "[{\"tag_name\": \"Omi_CV1_v3.0.20\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-10T00:00:00Z\", \"body\": \"<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.0.20\\nKEY_VALUE_END -->\", \"assets\": [{\"name\": \"omi-ota.zip\", \"browser_download_url\": \"https://example.com/3.0.20.zip\"}]}, {\"tag_name\": \"Omi_CV1_v3.1.0\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-09T00:00:00Z\", \"body\": \"<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.1.0\\nKEY_VALUE_END -->\", \"assets\": [{\"name\": \"omi-ota.zip\", \"browser_download_url\": \"https://example.com/3.1.0.zip\"}]}]"
+      }
+    },
+    "status": 200
+  },
+  "unit": "updates-releases",
+  "when": {
+    "headers": [],
+    "json": null,
+    "method": "GET",
+    "path": "/v2/firmware/stable",
+    "query": [
+      [
+        "device_model",
+        "Omi CV 1"
+      ]
+    ]
+  }
+}

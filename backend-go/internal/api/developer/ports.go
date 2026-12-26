@@ -116,7 +116,7 @@ type RateBucket func(context.Context, apix.Call, apix.RateLimit, string) (apix.C
 
 // Ports is the complete read-only set of dependencies for the staged unit.
 type Ports struct {
-	// QueryNames enumerates decoded names once the shared shell exposes them.
+	// QueryNames enumerates decoded names for the staged unit. Mounted cards use apix directly.
 	QueryNames    func(apix.Input) []string
 	Keys          Keys
 	Content       Content

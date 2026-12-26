@@ -30,7 +30,8 @@ Every request runs the same steps, in this order, and a route cannot rearrange t
 6. The account-deletion gate, for a request with a tenant on a `GateEnforced` route.
 7. The rate limit, `Policy.RateLimit`.
 8. The handler, with a `Call`.
-9. Error mapping, one counter increment and one log line.
+9. Error mapping, one counter increment and one log line. With `Config.QuietSuccess` the line
+   is written only for a status of 400 or above, a panic or an undeclared reason.
 
 ## What a unit writes
 
@@ -96,12 +97,13 @@ real Python functions by `testdata/python_vectors.py`.
 | The deadline answers Python's bare 504 and bounds authentication; a handler that succeeds late is served (A1); a client that leaves cancels its call (A2) | `TestA1DeadlineErrorIs504AndLateSuccessIsServed`, `TestDeadlineBoundsAuthentication`, `TestDeadlineExceededIsPythonsBare504`, `TestA2ClientDisconnectCancelsTheCall` |
 | The clock-skew refusal is Python's for every recorded header | `TestClockSkewMatchesPythonThroughTheShell`, `TestClockSkewMatchesPythonForEveryRecordedHeader` |
 | A declared reason is served with its status, detail and header; a non-error status, a body that does not marshal and a panic are 500s; a panic is reported once without its value | `TestDeclaredReasonIsServedWithItsStatusDetailAndHeader`, `TestAnErrorWithANonErrorStatusIs500`, `TestABodyThatDoesNotMarshalIs500`, `TestPanicIs500ReportedOnceWithoutItsValue` |
-| `Invalid` and `BadJSON` are FastAPI's 422 shapes (A9: no decoder text) | `TestInvalidMatchesFastAPIsValidationErrors`, `TestA9BadJSONIsFastAPIs422WithoutTheDecoderText` |
+| `Invalid` and `BadJSON` are FastAPI's 422 shapes; a `JSONBody` route's malformed body carries CPython 3.11's decoder message and position (`pyjson.go`) | `TestInvalidMatchesFastAPIsValidationErrors`, `TestA9BadJSONIsFastAPIs422`, `TestPyDecodeErrorMatchesCPython` |
 | 404 and 405 are Starlette's; HEAD on a GET route is 405 (A7); `Allow` lists every method (A8) | `TestNoRouteAndWrongMethodMatchStarlette`, `TestRoutingResponsesMatchFastAPI`, `TestA7HeadOnAGetRouteIs405`, `TestA8AllowListsEveryMethodThePathAccepts` |
 | A handler's output is served as given, without HTML escaping; a handler sees only the headers its policy lists | `TestOutputStatusHeaderAndBodyAreServedAsGiven`, `TestHandlerSeesOnlyTheHeadersItsPolicyLists` |
 | A stream writes after the headers, is counted once, keeps its status on failure and is bounded by `StreamMax` | `TestStreamWritesAfterTheHeadersAndIsCountedOnce`, `TestPlainStreamRunsWithoutACall`, `TestStreamFailureKeepsTheStatusAndRecordsTheReason`, `TestStreamPanicIsRecordedOnce`, `TestStreamIsBoundedByStreamMax` |
 | CORS is Starlette's for every recorded case; with no configured origin no browser origin is allowed | `TestCORSMatchesStarletteThroughTheShell`, `TestCORSMatchesStarletteForEveryRecordedCase`, `TestNoConfiguredOriginAllowsNoBrowserOrigin` |
 | D6: the one request line has fixed keys and a salted tenant hash; no uid, path, query, body, header or error text | `TestD6LogLineCarriesNoUID`, `TestLogFieldsAreAFixedSetOfKeys` |
+| `QuietSuccess` drops only the success lines; every request is still counted | `TestQuietSuccessLogsOnlyFailures` |
 | Metric labels are bounded: the method and the status class come from closed sets | `TestMethodLabelIsBounded`, `TestStatusClassIsBounded` |
 | D10: the shell reads no environment | `TestD10ShellReadsNoEnvironment` |
 | `Serve` listens on two ports and keeps health, readiness and metrics off the API port; `/readyz` asks every probe and hides its error | `TestServeListensOnTwoPortsAndKeepsMetricsOffTheAPIPort`, `TestReadyzAsksEveryProbeAndHidesItsError`, `TestServeRefusesAMissingAddressOrGrace` |

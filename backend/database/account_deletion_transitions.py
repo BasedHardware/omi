@@ -2,14 +2,23 @@
 
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from database._client import get_firestore_client
 from google.cloud import firestore
 from google.cloud.firestore_v1 import transactional
 
+from database.account_deletion_analytics import armed_analytics_erase
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
-from database.account_deletion_recheck import POST_DELETE_RECHECK_DELAY, RECHECK_STATUS_PENDING
+from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
+from database.account_deletion_recheck import (
+    POST_DELETE_RECHECK_DELAY,
+    RECHECK_STATUS_PENDING,
+    RECHECK_STATUS_RESIDUAL,
+)
 from database.batch_account_authority import write_account_authority
+from database.batch_go_privacy import push_owner_privacy
+from database.fsr_read_cache import cache_writer
 
 
 def read_agent_vm_migration_journals(uid: str) -> list[dict[str, Any]]:
@@ -67,6 +76,7 @@ def mark_wipe_completed(transaction, doc_ref, *, operation_id: str) -> bool:
             'post_delete_t7_due_at': completed_at + POST_DELETE_RECHECK_DELAY,
             'post_delete_t7_attempts': 0,
             'post_delete_t7_check': firestore.DELETE_FIELD,
+            **armed_analytics_erase(data, completed_at),
         },
         merge=True,
         preimage=snapshot,
@@ -135,3 +145,43 @@ def adopt_legacy_late_agent_vm_cleanup(
         return current_id == expected_instance_id
     transaction.update(doc_ref, {'late_agent_vm_cleanup.expectedInstanceId': expected_instance_id})
     return True
+
+
+@transactional
+def _reopen_wipe_txn(transaction, doc_ref, check_result: dict[str, Any], *, operation_id: str) -> bool:
+    snapshot = doc_ref.get(transaction=transaction)
+    data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    # One re-wipe only: a leftover the wipe cannot remove stays `residual_found` instead of looping.
+    if data.get('wipe_status') != 'completed' or data.get('post_delete_rewiped'):
+        return False
+    write_account_authority(
+        transaction,
+        doc_ref,
+        {
+            'wipe_status': 'failed',
+            'wipe_failed_at': datetime.now(timezone.utc),
+            'wipe_attempts': firestore.Increment(1),
+            'post_delete_rewiped': True,
+            'post_delete_t7_check': check_result,
+            'post_delete_t7_status': RECHECK_STATUS_RESIDUAL,
+            'post_delete_t7_due_at': firestore.DELETE_FIELD,
+        },
+        preimage=snapshot,
+        operation_id=operation_id,
+    )
+    return True
+
+
+@cache_writer('deletion_marker_cache')
+def reopen_user_deletion_wipe(uid: str, check_result: dict[str, Any]) -> bool:
+    """A completed wipe left data behind: hand it back to the reconciler once, after its retry delay."""
+    client = account_deletion_firestore_client()
+    reopened = _reopen_wipe_txn(
+        client.transaction(),
+        account_deletion_document(uid, firestore_client=client),
+        check_result,
+        operation_id=uuid4().hex,
+    )
+    if reopened:
+        push_owner_privacy(client, uid)
+    return reopened

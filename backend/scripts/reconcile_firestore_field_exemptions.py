@@ -145,6 +145,55 @@ def field_indexes_are_disabled(field: Mapping[str, Any]) -> bool:
     )
 
 
+def field_is_explicitly_indexed(field: Mapping[str, Any]) -> bool:
+    """True when a field has its own READY, nonempty index config, not one inherited from a map."""
+
+    config = field.get('indexConfig')
+    if not isinstance(config, Mapping) or config.get('usesAncestorConfig', False) is not False:
+        return False
+    indexes = config.get('indexes', [])
+    return (
+        isinstance(indexes, list)
+        and bool(indexes)
+        and all(isinstance(index, Mapping) and index.get('state') == 'READY' for index in indexes)
+    )
+
+
+def assert_kept_subfields_are_explicit(
+    *,
+    project: str,
+    database: str,
+    manifest: Mapping[str, Any],
+    exemptions: tuple[FieldExemption, ...],
+    runner: CommandRunner = subprocess.run,
+) -> None:
+    """Refuse to exempt a map while a declared indexed subfield still inherits from it.
+
+    Disabling the map first would delete the subfield's inherited index entries, so its queries
+    would fail until the additive override rebuilt them. The composite-indexes run creates and
+    waits for those overrides; run it before this one.
+    """
+
+    exempt = {(exemption.collection_group, exemption.field_path) for exemption in exemptions}
+    orphaned = []
+    for requirement in field_indexes.expected_field_requirements(manifest):
+        parents = requirement.field_path.split('.')[:-1]
+        if not any(
+            (requirement.collection_group, '.'.join(parents[: depth + 1])) in exempt for depth in range(len(parents))
+        ):
+            continue
+        child = FieldExemption(requirement.collection_group, requirement.field_path)
+        if not field_is_explicitly_indexed(
+            describe_field_exemption(project=project, database=database, exemption=child, runner=runner)
+        ):
+            orphaned.append(f'{child.collection_group}.{child.field_path}')
+    if orphaned:
+        raise RuntimeError(
+            'Declared indexed subfields are not yet READY under their own override: '
+            f'{", ".join(orphaned)}; dispatch operation=composite-indexes first, then retry field-exemptions'
+        )
+
+
 def find_missing_exemptions(
     *,
     project: str,
@@ -314,6 +363,15 @@ def reconcile(
         exemptions=exemptions,
         runner=runner,
     )
+
+    if dry_run or apply:
+        assert_kept_subfields_are_explicit(
+            project=project,
+            database=database,
+            manifest=manifest,
+            exemptions=exemptions,
+            runner=runner,
+        )
 
     if dry_run:
         for exemption in missing:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import audioop
+from datetime import datetime, timezone
 import json
 import logging
 import time
@@ -14,6 +15,7 @@ from config.stt_cap_dispatch import execution_admission_configured as stt_cap_di
 from utils.stt_cap_dispatch import LiveAdmission, current_live_admission, suppress_socket_audio
 from utils.manual_speaker_assignments import acknowledged_teaching, manual_rejected_speakers
 from utils.other.live_audio_archive import LiveAudioArchive
+from utils.pusher_protocol import AudioBackpressure
 from utils.sync.live_cap_hold import LiveHeldAudio
 from utils.sync.live_cap_capacity import StorageQuotaExceeded
 from utils.sync.cap_hold_lifecycle import SHUTDOWN_DELIVERY_SECONDS
@@ -22,7 +24,7 @@ from collections import OrderedDict, deque
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from config import audio_timeline as audio_flags
-from config.listen_background_stt import enabled as background_stt_enabled, selected as background_stt_selected
+from config import listen_producer_wait
 from routers.listen.edge import (
     BATCHES,
     DECODE_FAILED,
@@ -35,6 +37,7 @@ from routers.listen.edge import (
     decode_batch,
     enabled,
 )
+from routers.listen.producer_wait import ARRIVAL, early_packets_pending
 from routers.listen.background_stt import BackgroundSTT, redial_suppressed
 from routers.listen.preview_custody import claim_preview_batch_custody, archive_preview_frame
 from config.server_batch import suppress_live as server_batch_suppresses_live
@@ -185,6 +188,7 @@ from utils.log_sanitizer import sanitize
 from utils.listen_audio import ChannelConfig, mix_n_channel_buffers, resample_pcm
 from utils.observability.background_transport import observe_client_report as observe_background_transport
 from utils.observability.fallback import record_fallback
+from utils.observability.held_content import record_idle_heartbeat
 from utils.observability.listen_close import note_ws_close
 from utils.observability.listen_loop import FrameTimer
 from utils.observability.transcription import (
@@ -318,15 +322,7 @@ class ListenReceiver(ReplayFilterMixin):
         self.channel_configs = channel_configs
         self.channel_id_to_index = channel_id_to_index
         self.stt_socket: Any = None
-        self.background_stt = (
-            BackgroundSTT(self)
-            if background_stt_enabled()
-            and not getattr(host, 'use_custom_stt', False)
-            and not getattr(host, 'is_multi_channel', False)
-            and not getattr(getattr(host, 'request', None), 'onboarding_mode', False)
-            and background_stt_selected(getattr(getattr(host, 'request', None), 'uid', ''))
-            else None
-        )
+        self.background_stt = BackgroundSTT.for_receiver(self)
         # Providers whose socket already died this session; a failover must not
         # reselect one, or a dead primary would be chosen again immediately.
         self._stt_failed_providers: set[str] = set()
@@ -350,6 +346,8 @@ class ListenReceiver(ReplayFilterMixin):
         self._pending_live_failover: Optional[PendingLiveFailover] = None
         self.client_closing = False
         self._receiving = False
+        self._awaiting_packet = False
+        self._last_packet_wall: float | None = None
         self.stt_drain_complete = asyncio.Event()
         self.shutdown_deadline: float | None = None
         self._window_replay_audio: ResilientAudio | None = None
@@ -923,7 +921,7 @@ class ListenReceiver(ReplayFilterMixin):
         return getattr(getattr(self.host, 'client_device_context', None), 'platform', None)
 
     def _note_audio_activity(self) -> None:
-        """Renew the recovery fence from the accepted-frame path."""
+        """Renew the recording lease for accepted audio or a negotiated idle heartbeat."""
 
         conversations = getattr(self.host, 'conversations', None)
         note_audio_activity = getattr(conversations, 'note_audio_activity', None)
@@ -2455,7 +2453,12 @@ class ListenReceiver(ReplayFilterMixin):
 
         payload = cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
         kind = payload.get('type')
-        if kind == 'end_checkpoint' and payload.get('version') == 1 and buffer is not None:
+        if kind == 'listen_idle_v1':
+            # Share the audio lease throttle without touching capture clocks or pending claims.
+            if len(payload) == 1 and self.host.state.idle_heartbeat_mode == 'text':
+                self._note_audio_activity()
+                record_idle_heartbeat()
+        elif kind == 'end_checkpoint' and payload.get('version') == 1 and buffer is not None:
             from routers.listen.end_checkpoint import drain
 
             await drain(self, payload, buffer)
@@ -2507,12 +2510,12 @@ class ListenReceiver(ReplayFilterMixin):
             if payload.get('mobile_batch_capability_v1') is True:
                 # Client renews its bounded authorization lease. No audio is
                 # consumed here; legacy state reports keep their current shape.
-                await self.host.refresh_mobile_batch_admission()
+                local_preview = self.host.refresh_mobile_batch_admission()
                 await self.host.asend_event(
                     MessageServiceStatusEvent(
                         status='mobile_batch_admission',
-                        mobile_standard_batch=self.host.mobile_standard_batch,
-                        local_preview=True if getattr(self.host, 'local_preview_batch', False) else None,
+                        mobile_standard_batch=local_preview,
+                        local_preview=True if local_preview else None,
                         end_silence_seconds=capture_end_silence_seconds(),
                     )
                 )
@@ -2659,6 +2662,23 @@ class ListenReceiver(ReplayFilterMixin):
         await self.raw_archive.finish_recording(conversation_id)
         return boundary.ready(conversation_id)
 
+    def _archive_empty_frame_time(self, arrival: float) -> float:
+        """Archive clock for a zero-sample frame: the capture timeline when this session has one."""
+        timeline = self.capture_timeline
+        return arrival if timeline is None else timeline.empty_frame_wall(arrival)
+
+    def last_packet_at(self) -> datetime | None:
+        """When the last packet arrived, if no other socket of the phone can have been given it too."""
+        user_agent = self.host.request.websocket.headers.get('user-agent')
+        if not listen_producer_wait.sends_each_packet_once(user_agent) or self._last_packet_wall is None:
+            return None
+        return datetime.fromtimestamp(self._last_packet_wall, timezone.utc)
+
+    def silence(self) -> float:
+        """Seconds since the phone sent anything; 0 while something it sent is still being handled."""
+        last = self.host.state.last_activity_time
+        return max(0.0, time.time() - last) if self._awaiting_packet and last is not None else 0.0
+
     async def receive_data(self) -> None:
         request = self.host.request
         buffer = bytearray()
@@ -2698,19 +2718,28 @@ class ListenReceiver(ReplayFilterMixin):
                     settings = (200 if batch_lane else 40, batch_lane and request.sample_rate == 16000)
                     if settings != edge_control:
                         operation = ReceiveOperation.EDGE_CONTROL
-                        await request.websocket.send_json(
-                            {'type': 'edge_control', 'version': 1, 'coalesce_ms': settings[0], 'vad': settings[1]}
-                        )
+                        try:
+                            await request.websocket.send_json(
+                                {'type': 'edge_control', 'version': 1, 'coalesce_ms': settings[0], 'vad': settings[1]}
+                            )
+                        except (WebSocketDisconnect, RuntimeError):
+                            # The phone left, but sound it sent while waiting still has to be stored.
+                            if not early_packets_pending(self.host):
+                                raise
                         edge_control = settings
                         if not settings[1]:
                             edge_vad_active = False
                 try:
                     operation = ReceiveOperation.RECEIVE
+                    self._awaiting_packet = True
                     message = await asyncio.wait_for(
                         request.websocket.receive(), timeout=self.host.limits.ws_receive_timeout
                     )
                 except asyncio.TimeoutError:
                     break
+                finally:
+                    self._awaiting_packet = False
+                arrival = message.get(ARRIVAL)
                 self.host.state.last_activity_time = time.time()
                 if message.get('type') == 'websocket.disconnect':
                     self.host.state.close_code = message.get('code', 1000)
@@ -2724,6 +2753,7 @@ class ListenReceiver(ReplayFilterMixin):
                 if data is not None:
                     operation = ReceiveOperation.FRAME
                     batch = decode_batch(data) if edge else None
+                    self._last_packet_wall = arrival[0] if arrival else time.time()
                     vad_on_grid = batch is not None and batch.first_window % 512 == 0
                     if batch is not None:
                         if batch.seq != edge_seq or batch.rate != request.sample_rate:
@@ -2764,6 +2794,9 @@ class ListenReceiver(ReplayFilterMixin):
                                 frame_probabilities = batch.probabilities[start_index:end_index]
                                 if frame_probabilities:
                                     first_scored_window = max(0, (batch.first_window - start_window) // 512)
+                        received_at = (
+                            edge_frame.receipt if edge_frame is not None else arrival[0] if arrival else time.time()
+                        )
                         operation = ReceiveOperation.CHECKPOINT
                         previous = getattr(self, '_end_checkpoint_owner', None)
                         if previous:
@@ -2807,12 +2840,12 @@ class ListenReceiver(ReplayFilterMixin):
                                             if frame is not None
                                             else self.host.state.current_conversation_id
                                         ),
-                                        edge_frame.receipt if edge_frame is not None else time.time(),
+                                        self._archive_empty_frame_time(received_at),
                                         0,
                                     )
                                 continue
                             frame_timer.start()
-                            now = edge_frame.receipt if edge_frame is not None else time.time()
+                            now = received_at
                             prev_audio_received = self.host.state.last_audio_received_time
                             self.host.state.last_audio_received_time = now
                             # A usage flush that fired while no audio was arriving moved the billing
@@ -2856,7 +2889,7 @@ class ListenReceiver(ReplayFilterMixin):
                                         if frame is not None
                                         else self.host.state.current_conversation_id
                                     ),
-                                    now,
+                                    self._archive_empty_frame_time(now),
                                     0,
                                 )
                                 self._record_decode_failure(request.codec, error, len(data))
@@ -2871,7 +2904,7 @@ class ListenReceiver(ReplayFilterMixin):
                                         if frame is not None
                                         else self.host.state.current_conversation_id
                                     ),
-                                    now,
+                                    self._archive_empty_frame_time(now),
                                     0,
                                 )
                                 continue
@@ -2915,7 +2948,7 @@ class ListenReceiver(ReplayFilterMixin):
                                 # Ring, STT and pusher share exact capture samples. The
                                 # opcode-101 projection is v2-only; flag-off wire stays unchanged.
                                 start_sample, end_sample, _ = self.capture_timeline.accept(
-                                    decoded, now, time.monotonic()
+                                    decoded, now, arrival[1] if arrival else time.monotonic()
                                 )
                                 if not self.host.use_custom_stt and self.recovery_enabled:
                                     self._live_birth.note(start_sample, end_sample)
@@ -3026,6 +3059,8 @@ class ListenReceiver(ReplayFilterMixin):
             mark_listen_internal_error(self.host.state)
         except Exception as error:
             mark_listen_internal_error(self.host.state)
+            if isinstance(error, AudioBackpressure):
+                self.raw_archive.note_background_stt_risk()
             record_listen_receive_failure(operation, error, self.host)
             logger.error('Listen receive failure type=%s', type(error).__name__)
         finally:
@@ -3066,6 +3101,7 @@ class ListenReceiver(ReplayFilterMixin):
                     except asyncio.CancelledError:
                         self.stt_drain_complete.set()
                         self.host.state.active = False
+                        self.raw_archive.hand_over()
                         raise  # Custody remains supervised and keeps the PCM alive.
                     except Exception as error:
                         mark_listen_internal_error(self.host.state)
@@ -3077,7 +3113,7 @@ class ListenReceiver(ReplayFilterMixin):
                 # Archive I/O runs only after transcript drain, outside the STT
                 # shutdown deadline. Its bounded wait cannot cancel STT tails.
                 try:
-                    await self.raw_archive.close()
+                    await self.raw_archive.leave()
                 except Exception as error:
                     logger.warning('archive tail flush failed: %s', type(error).__name__)
 

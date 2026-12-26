@@ -150,9 +150,9 @@ func (c *Client) Do(ctx context.Context, in Request) *Fault {
 		return &Fault{Kind: FaultTransport, cause: err}
 	}
 	fault = c.read(resp, in.Out)
-	if err := resp.Body.Close(); err != nil && fault == nil {
-		// The body was read; failing to close it means the connection is not reusable.
-		return &Fault{Kind: FaultTransport, cause: err}
+	// A cleanup error cannot make a completed request safe to retry.
+	if closeErr := resp.Body.Close(); closeErr != nil && fault != nil && fault.Kind == FaultTransport {
+		fault.cause = errors.Join(fault.cause, closeErr)
 	}
 	return fault
 }

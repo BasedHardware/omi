@@ -35,12 +35,19 @@ from testing.import_isolation import AutoMockModule, load_module_fresh, stub_mod
 # guard measuring the test rather than a one-time import.
 import utils.memory.learned_today  # noqa: F401
 
+# Cases whose assertions are the legacy batch barrier's own timing or turn order.
+_LEGACY_ENGINE_ONLY = {
+    'test_job_budget_checkpoints_the_unfinished_tail',
+    'test_repeated_deadlines_preserve_turns_and_do_not_wrap_or_rewind',
+}
 
-@pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
-    # test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+
+@pytest.fixture(autouse=True, params=['legacy', 'paged'])
+def _recipient_engine(request, monkeypatch):
+    # Every cohort contract below holds on both recipient engines (SCA-6618 kill switch).
+    if request.param == 'paged' and request.function.__name__ in _LEGACY_ENGINE_ONLY:
+        pytest.skip('asserts the legacy batch barrier; the paged engine has its own test')
+    monkeypatch.setenv('DAILY_SUMMARY_PAGED_COHORTS_ENABLED', 'true' if request.param == 'paged' else 'false')
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -100,6 +107,19 @@ class RecordedFallbacks:
         return [event['reason'] for event in self.events]
 
 
+def _stub_recap_inputs(module) -> None:
+    """Input selection is covered by test_recap_window; these cases stub the conversation read."""
+    real = module.recap_window
+
+    def inputs(uid, date_str, start, now):
+        read = module.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    module.recap_window = SimpleNamespace(
+        uncovered_inputs=inputs, window_fields=real.window_fields, COVERAGE_BASIS=real.COVERAGE_BASIS
+    )
+
+
 @contextmanager
 def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedFallbacks]]:
     async def no_async_work(*_args: Any, **_kwargs: Any) -> None:
@@ -115,6 +135,18 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         get_users_for_daily_summary_indexed=no_db_work,
         get_users_token_in_timezones=no_db_work,
     )
+
+    # The paged engine reads through the same per-test selector: uid order from the frontier.
+    def read_page(zones, hour, start, limit):
+        rows = sorted(notification_db.get_users_for_daily_summary_indexed(zones, hour), key=lambda r: str(r[0]))
+        rows = [row for row in rows if not start or str(row[0]) >= start]
+        return rows[:limit], (str(rows[limit][0]) if len(rows) > limit else None)
+
+    def read_by_uid(uids, zones, hour):
+        return [row for row in notification_db.get_users_for_daily_summary_indexed(zones, hour) if str(row[0]) in uids]
+
+    notification_db.get_daily_summary_recipients_page = read_page
+    notification_db.get_daily_summary_recipients_by_uid = read_by_uid
     notification_message = type(
         'NotificationMessage',
         (),
@@ -164,6 +196,7 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -177,6 +210,7 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
             'utils.other.notifications',
             str(BACKEND_DIR / 'utils' / 'other' / 'notifications.py'),
         )
+        _stub_recap_inputs(notifications)
         yield notifications, notification_db, fake_redis, fallbacks
 
 
@@ -731,6 +765,7 @@ def _loaded_send_path(
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -746,6 +781,7 @@ def _loaded_send_path(
         # The selection itself is a Firestore read; the job's obligation under
         # test is that it makes the call and threads the result through.
         notifications.memories_learned_payload = select_payload
+        _stub_recap_inputs(notifications)
         yield notifications, sends, seen
 
 
@@ -1103,7 +1139,7 @@ def test_recipient_metrics_and_appended_summary_fields(caplog) -> None:
     'created,retry,expected',
     [(True, False, 'generated'), (True, True, 'generated_retry'), (False, False, 'suppressed_existing')],
 )
-def test_current_day_generation_metric_excludes_backfill(created, retry, expected) -> None:
+def test_current_day_generation_metric(created, retry, expected) -> None:
     with _loaded_job() as (notifications, _db, _redis, _fallbacks):
         metrics = notifications.daily_summary_metrics
         before = {
@@ -1114,7 +1150,6 @@ def test_current_day_generation_metric_excludes_backfill(created, retry, expecte
             created,
             None,
         )
-        notifications._backfill_recent_daily_summaries = lambda *_a: None
         notifications._send_summary_notification(('uid', [], 'UTC', None, False, retry))
         assert {
             outcome: metrics.RECIPIENTS.labels(outcome=outcome)._value.get() - before[outcome] for outcome in before
@@ -1170,7 +1205,6 @@ def test_generated_log_line_feeds_the_recap_log_metric(caplog, created, retry) -
             created,
             None,
         )
-        notifications._backfill_recent_daily_summaries = lambda *_a: None
         with caplog.at_level('INFO'):
             notifications._send_summary_notification(('uid-7', [], 'UTC', None, False, retry))
     payloads = [_text_payload(r) for r in caplog.records if token in _text_payload(r)]

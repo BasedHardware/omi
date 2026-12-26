@@ -67,6 +67,9 @@ func timestamp(v any) time.Time {
 }
 
 func (p Ports) handle(ctx context.Context, c apix.Call, path string, in apix.Input) (apix.Output, error) {
+	if path == user+"task-presence" {
+		return p.presence(ctx, c, in.Body)
+	}
 	b := Object{}
 	if policy(path).MaxBodyBytes != apix.BodyNone {
 		if err := json.Unmarshal(in.Body, &b); err != nil || b == nil {

@@ -132,7 +132,7 @@ def action(request):
     assert resolver['env']['CLOUD_RUN_REGION'] == '${{ inputs.region }}'
     cap_source = f'steps.{step_id}.outputs.max_scale'
     if suffix == 'sync':
-        cap_source = 'steps.selected-sync-workers.outputs.revision_max || ' + cap_source
+        cap_source = 'steps.selected-sync-revision.outputs.revision_max || ' + cap_source
     assert f'--max-instances=${{{{ {cap_source} }}}}' in deploy['with']['flags']
     if suffix in ('integration', 'sync'):
         assert resolver['env']['REGISTERED_MAX_SCALE'] == '${{ inputs.selected_registered_max_instances }}'
@@ -142,11 +142,12 @@ def action(request):
         prod, dev = PROD_BRANCH.match(resolver['env']['DEFAULT_MAX_SCALE']).groups()
         assert (prod, dev) == ('35', '50')
     if suffix == 'sync-backfill':
-        # Worker/platform/dispatch retain their cap read; routing must leave
+        # Only worker and non-prod queue reconciliation need a cap. Routing leaves
         # the omitted backfill worker uninspected. Exercise the actual shell
         # below under every retained mode without weakening its cap assertions.
         assert resolver['if'] == (
-            "${{ inputs.mode == 'worker' || inputs.mode == 'platform' || inputs.mode == 'dispatch' }}"
+            "${{ inputs.mode == 'worker' || (inputs.project_id != 'based-hardware' && "
+            "(inputs.mode == 'platform' || inputs.mode == 'dispatch')) }}"
         )
         assert deploy['if'] == "${{ inputs.mode == 'worker' }}"
         assert '--max=${{ steps.live-max-scale.outputs.max_scale }}' in deploy['with']['flags']

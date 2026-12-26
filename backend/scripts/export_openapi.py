@@ -40,6 +40,8 @@ E2E_DIR = BACKEND_DIR / 'testing' / 'e2e'
 DEFAULT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'openapi.json'
 DEFAULT_APP_CLIENT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'app-client-openapi.json'
 DEFAULT_INTEGRATION_PUBLIC_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'integration-public-openapi.json'
+# App-client operations Go apid alone serves: the Python handlers are deleted, the released contract is not.
+GO_APP_CLIENT_FRAGMENT_PATH = Path(__file__).with_name('openapi_go_app_client.json')
 
 DOCUMENTED_PUBLIC_PREFIXES = ('/v1/dev/',)
 INTEGRATION_PUBLIC_PATHS = (
@@ -80,6 +82,7 @@ APP_CLIENT_PREFIXES = (
     '/v1/dev',
     '/v1/dream/runs',
     '/v1/episodes',
+    '/v1/experiments',
     '/v1/fair-use',
     '/v1/flags',
     '/v1/frame-requests',
@@ -789,7 +792,7 @@ def generate_openapi(surface: str) -> dict[str, Any]:
             import main as backend_main
 
             relink_imported_service_singletons(fake_firestore, fake_redis, get_mock_firestore, get_fake_redis)
-            schema = build_openapi(backend_main.app, surface)
+            schema = build_openapi(backend_main.app, surface, include_go_fragment=surface == 'app-client')
 
             if network_attempts:
                 raise OpenAPIContractError(
@@ -1053,7 +1056,32 @@ def _publish_negotiated_plan_identity(schema: dict[str, Any]) -> None:
     }
 
 
-def build_openapi(app, surface: str) -> dict[str, Any]:
+def _merge_go_app_client_fragment(app, schema: dict[str, Any]) -> None:
+    """Add the Go-owned operations. One owner per operation, one definition per component name."""
+    fragment = json.loads(GO_APP_CLIENT_FRAGMENT_PATH.read_text(encoding='utf-8'))
+    served = {
+        (method.lower(), route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute)
+        for method in route.methods or ()
+    }
+    for path, operations in fragment['paths'].items():
+        for method, operation in operations.items():
+            if (method, path) in served:
+                raise OpenAPIContractError(
+                    f'{method.upper()} {path} is served by FastAPI and also listed in {GO_APP_CLIENT_FRAGMENT_PATH.name}'
+                )
+            schema['paths'].setdefault(path, {})[method] = operation
+    for kind, fragment_components in fragment['components'].items():
+        components = schema.setdefault('components', {}).setdefault(kind, {})
+        for name, component in fragment_components.items():
+            if components.setdefault(name, component) != component:
+                raise OpenAPIContractError(
+                    f'{kind} component {name} differs between FastAPI and {GO_APP_CLIENT_FRAGMENT_PATH.name}'
+                )
+
+
+def build_openapi(app, surface: str, *, include_go_fragment: bool = False) -> dict[str, Any]:
     if surface == 'public':
         routes = public_contract_routes(app)
         title = OPENAPI_TITLE
@@ -1088,6 +1116,8 @@ def build_openapi(app, surface: str) -> dict[str, Any]:
     _normalize_component_names(schema)
     if surface == 'app-client':
         _publish_negotiated_plan_identity(schema)
+    if include_go_fragment:
+        _merge_go_app_client_fragment(app, schema)
     validate_contract(app, schema, surface)
     return schema
 

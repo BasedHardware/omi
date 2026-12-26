@@ -8,8 +8,13 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 import pytest
 
+from database import account_deletion_analytics as analytics_db
 from database import account_deletion_recheck as recheck_db
 from database import account_deletion_transitions as transitions
+from database import legal_holds
+from database._client import delete_collection_recursive
+from database.home_feed_writer import suppress_during_account_erasure
+from services.users import account_analytics_erasure as erasure
 from services.users import account_deletion_recheck as recheck
 
 pytestmark = pytest.mark.integration
@@ -56,6 +61,82 @@ def test_mark_wipe_completed_atomically_arms_t7_and_clears_stale_checks(client):
     assert stored['post_delete_t7_due_at'] == stored['wipe_completed_at'] + recheck_db.POST_DELETE_RECHECK_DELAY
     assert 'post_delete_t0_check' not in stored
     assert 'post_delete_t7_check' not in stored
+
+
+def test_only_a_deletion_that_first_completes_now_is_due_for_the_analytics_erase(client):
+    markers = client.collection('account_deletions')
+    accepted = {'wipe_status': 'running', 'wipe_intent_at': NOW}
+
+    def complete(uid):
+        transitions.mark_wipe_completed(client.transaction(), markers.document(uid), operation_id=uuid.uuid4().hex)
+
+    # Two deletions that had finished before this shipped and are wiped again, one per way to get there.
+    for uid in ('rechecked', 'late-vm'):
+        markers.document(uid).set(accepted | {'wipe_status': 'completed', 'wipe_completed_at': NOW})
+    assert transitions._reopen_wipe_txn(
+        client.transaction(), markers.document('rechecked'), {'clean': False}, operation_id='reopen'
+    )
+    assert transitions.record_late_agent_vm_cleanup(
+        client.transaction(), markers.document('late-vm'), 'vm', 'zone', operation_id='late'
+    )
+    markers.document('late-vm').update({'late_agent_vm_cleanup': firestore.DELETE_FIELD})
+    for uid in ('first', 'second'):
+        markers.document(uid).set(accepted)
+    for uid in ('rechecked', 'late-vm', 'first', 'second'):
+        complete(uid)
+        assert markers.document(uid).get().to_dict()['wipe_status'] == 'completed'
+
+    def due(now=None, **kwargs):
+        now = now or datetime.now(timezone.utc) + analytics_db.ANALYTICS_ERASE_FIRST_AFTER
+        return analytics_db.list_due_analytics_erases(10, firestore_client=client, now=now, **kwargs)
+
+    assert due(now=datetime.now(timezone.utc)) == [], 'a day passes before the first request'
+    first, second = due()
+    assert (first['uid'], second['uid']) == ('first', 'second')
+    assert [row['uid'] for row in due(after=first['analytics_erase_due_at'])] == ['second']
+
+    assert analytics_db.record_analytics_erase(first, 0, firestore_client=client) is False
+    analytics_db.stop_analytics_erase(second, firestore_client=client)
+    assert due() == []
+    assert 'analytics_erase_due_at' not in markers.document('second').get().to_dict()
+
+    a_week_later = datetime.now(timezone.utc) + analytics_db.ANALYTICS_ERASE_REPEAT_AFTER
+    [again] = due(now=a_week_later)
+    # The first copy of the row is out of date and must not move the schedule.
+    analytics_db.stop_analytics_erase(first, firestore_client=client)
+    assert due(now=a_week_later) == [again]
+    the_end = again['wipe_completed_at'] + analytics_db.ANALYTICS_ERASE_WATCH_PERIOD
+    assert analytics_db.record_analytics_erase(again, 0, firestore_client=client, now=the_end) is True
+    assert due(now=the_end + timedelta(days=365)) == []
+
+
+def test_a_hold_placed_during_the_wait_stops_the_analytics_erase(client, monkeypatch):
+    marker = client.collection('account_deletions').document('waiting')
+    marker.set({'wipe_status': 'running', 'wipe_intent_at': NOW})
+    transitions.mark_wipe_completed(client.transaction(), marker, operation_id=uuid.uuid4().hex)
+    sent = []
+    monkeypatch.setenv('POSTHOG_PERSON_ERASE_API_KEY', 'test')
+    monkeypatch.setattr('database._client.get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(erasure, '_open_for', lambda _uid: True)
+    monkeypatch.setattr(erasure, 'sign_in_exists', lambda _uid: False)
+    monkeypatch.setattr(erasure, '_other_accounts', lambda _uid: set())
+    monkeypatch.setattr(erasure, '_request_erase', lambda uid: sent.append(uid) or 1)
+
+    def a_day_later():
+        """What the job finds once the wait is over."""
+        due = datetime.now(timezone.utc) - timedelta(seconds=1)
+        marker.update({'analytics_erase_due_at': due})
+        erasure._SCAN.reset()
+        assert erasure.reconcile_account_analytics_erases() == {'handled': 1, 'failed': 0}
+        return marker.get().to_dict()
+
+    legal_holds.place_legal_hold('waiting', issuer='admin')
+    held = a_day_later()
+    assert sent == [] and held['analytics_erase_requests'] == 0
+    assert held['analytics_erase_due_at'] > datetime.now(timezone.utc) + timedelta(hours=23)
+
+    legal_holds.place_legal_hold('waiting', issuer='admin', active=False)
+    assert a_day_later()['analytics_erase_requests'] == 1 and sent == ['waiting']
 
 
 def test_deferred_t7_row_yields_to_newer_due_rows(client):
@@ -112,3 +193,78 @@ def test_a_week_later_clean_and_leftover_accounts_are_told_apart(client):
     assert rows['leftover']['post_delete_t7_check']['firestore_subcollections'] == ['conversations']
     assert rows['later']['post_delete_t7_status'] == 'pending'
     assert recheck.run_due_t7_checks(firestore_client=client, now=NOW)['clean'] == 0
+
+
+def test_delete_collection_recursive_erases_phantom_parents_and_recheck_passes(client):
+    uid = 'phantom-owner'
+    client.collection('account_deletions').document(uid).set({'wipe_status': 'completed'})
+    user_ref = client.collection('users').document(uid)
+
+    # Missing/phantom parent docs: only nested subcollection rows exist, matching a historical
+    # un-cascaded delete (e.g. goals/{id}/goal_history, goals/{id}/events, deep chains).
+    client.document(f'users/{uid}/goals/deleted-goal/goal_history/2026-01-01').set({'value': 1})
+    client.document(f'users/{uid}/goals/deleted-goal/goal_history/2026-01-02').set({'value': 2})
+    client.document(f'users/{uid}/goals/deleted-goal/events/evt-1').set({'kind': 'progress'})
+    client.document(f'users/{uid}/goals/live-goal').set({'title': 'live'})
+    client.document(f'users/{uid}/goals/live-goal/goal_history/2026-01-03').set({'value': 3})
+    client.document(f'users/{uid}/conversations/deleted-conv/photos/deleted-photo/thumbs/t1').set({'ok': True})
+
+    # Pre-check sees both subcollections via list_documents even though parent docs are missing.
+    before = recheck.verify_account_deletion(uid, firestore_client=client, now=NOW)
+    assert before['clean'] is False
+    assert before['firestore_subcollections'] == ['conversations', 'goals']
+
+    @suppress_during_account_erasure
+    def _erase_subcollections(_uid: str) -> None:
+        for sub in user_ref.collections():
+            delete_collection_recursive(sub, client=client, batch_size=2)
+
+    _erase_subcollections(uid)
+
+    # Verify zero surviving refs (existing or phantom) and clean T+0 / T+7 rechecks.
+    assert list(user_ref.collections()) == []
+    assert list(user_ref.collection('goals').list_documents()) == []
+    assert list(user_ref.collection('conversations').list_documents()) == []
+
+    recheck.run_t0_check(uid, firestore_client=client, now=NOW - timedelta(days=8))
+    t0_row = client.collection('account_deletions').document(uid).get().to_dict()
+    assert t0_row['post_delete_t0_check']['clean'] is True
+    assert t0_row['post_delete_t0_check']['firestore_subcollections'] == []
+
+    assert recheck.run_due_t7_checks(firestore_client=client, now=NOW) == {
+        'clean': 1,
+        'residual_found': 0,
+        'probe_error': 0,
+        'pending': 0,
+        'skipped': 0,
+        'missing': 0,
+    }
+    t7_row = client.collection('account_deletions').document(uid).get().to_dict()
+    assert t7_row['post_delete_t7_status'] == 'clean'
+    assert t7_row['post_delete_t7_check']['clean'] is True
+    assert t7_row['post_delete_t7_check']['firestore_subcollections'] == []
+
+
+def test_delete_collection_recursive_paginates_phantom_and_existing_docs_in_emulator(client):
+    uid = 'phantom-pages'
+    goals = client.collection('users').document(uid).collection('goals')
+    # 7 documents across 4 pages (batch_size=2): mix of existing docs and phantom parents.
+    for idx in range(1, 8):
+        if idx % 2 == 1:
+            goals.document(f'g{idx}').set({'n': idx})
+        else:
+            goals.document(f'g{idx}').collection('goal_history').document(f'day-{idx}').set({'n': idx})
+
+    assert len(list(goals.list_documents())) == 7
+    delete_collection_recursive(goals, client=client, batch_size=2)
+
+    assert list(goals.list_documents()) == []
+    for idx in range(1, 8):
+        assert list(goals.document(f'g{idx}').collection('goal_history').list_documents()) == []
+
+    # Exact multiple of batch_size (4 docs with batch_size=2) also drains cleanly.
+    for idx in range(1, 5):
+        goals.document(f'exact-{idx}').collection('goal_history').document(f'day-{idx}').set({'n': idx})
+    assert len(list(goals.list_documents())) == 4
+    delete_collection_recursive(goals, client=client, batch_size=2)
+    assert list(goals.list_documents()) == []

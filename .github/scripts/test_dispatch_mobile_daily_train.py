@@ -8,23 +8,131 @@ import os
 import sys
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dispatch_mobile_daily_train as dispatcher  # noqa: E402
+import ios_cycle_idle as poll  # noqa: E402
+
+
+class IdlePollTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 15, 20, tzinfo=timezone.utc)
+        self.train = poll.train
+        self.pending = self.train.IOSVersion("p", "1.0.611", self.train.PENDING_STATE)
+        self.live = [self.train.IOSVersion(str(n), f"1.0.{n}", self.train.LIVE_STATE) for n in (99, 610, 609)]
+        self.stub("ios_versions_in_state").side_effect = lambda _, state: (
+            self.live if state == self.train.LIVE_STATE else [self.pending]
+        )
+        self.phase = self.stub("ios_phased_release", {"attributes": {"phasedReleaseState": "COMPLETE"}})
+        self.stub("ios_version_build", {"id": "exact", "attributes": {"version": "1779"}})
+        self.stub("ios_external_beta_group", "Everyone")
+        self.readback = self.stub("ios_beta_readback", (True, True, "ready", self.now.isoformat()))
+        self.review = self.stub("ios_review_sampling_builds", ["1779"])
+        self.stub("ios_beta_group_sampling_builds", ["1778", "1779"])
+        self.http = self.enterContext(patch.object(poll.urllib.request, "urlopen"))
+        self.enterContext(patch.dict(os.environ, {"POSTHOG_PERSONAL_API_KEY": "test"}))
+        self.set_sampling("android:1787,ios:1779")
+
+    def stub(self, name, value=None):
+        return self.enterContext(patch.object(self.train, name, return_value=value))
+
+    def set_sampling(self, value):
+        data = '{"inputs_schema":[{"key":"canaryBuilds"}],"inputs":{"canaryBuilds":{"value":"%s"}}}' % value
+        self.http.return_value.__enter__.return_value.read.return_value = data.encode()
+
+    def test_only_skips_while_approved_build_is_soaking(self):
+        self.assertTrue(poll.idle(now=self.now))
+        self.phase.assert_called_once_with("610")
+        self.readback.assert_called_once_with(self.train._asc_rest_json, "exact", "Everyone")
+        cutoff = self.now + timedelta(hours=self.train.IOS_BETA_MIN_SOAK_HOURS, minutes=-30)
+        for instant in (cutoff, cutoff + timedelta(hours=1), self.now - timedelta(seconds=1)):
+            self.assertFalse(poll.idle(now=instant))
+
+    def test_active_paused_missing_or_unknown_phase_runs_full_train(self):
+        for state in ("ACTIVE", "PAUSED", "UNKNOWN", None):
+            self.phase.return_value = {"attributes": {"phasedReleaseState": state}} if state else None
+            self.assertFalse(poll.idle(now=self.now))
+        self.http.assert_not_called()
+
+    def test_no_approved_build_cannot_suppress_submission(self):
+        self.train.ios_versions_in_state.side_effect = None
+        self.train.ios_versions_in_state.return_value = []
+        self.assertFalse(poll.idle(now=self.now))
+        self.http.assert_not_called()
+
+    def test_requires_exact_review_and_installable_beta(self):
+        self.review.return_value = ["1778"]
+        self.assertFalse(poll.idle(now=self.now))
+        self.review.return_value = ["1779"]
+        self.readback.return_value = (True, False, "not installable", None)
+        self.assertFalse(poll.idle(now=self.now))
+        self.http.assert_not_called()
+
+    def test_sampling_drift_or_unavailable_runs_train_without_writes(self):
+        for value in ("ios:1778", "ios:1778,ios:1779"):
+            self.set_sampling(value)
+            self.assertFalse(poll.idle(now=self.now))
+        self.http.side_effect = TimeoutError()
+        self.assertFalse(poll.idle(now=self.now))
+        self.assertTrue(self.http.called)
+        for call in self.http.call_args_list:
+            self.assertEqual(call.args[0].get_method(), "GET")
 
 
 class DispatchTests(unittest.TestCase):
     def test_cycle_carries_settings_and_excludes_android(self):
-        with patch.dict(os.environ, {"IOS_PHASED_JUMP_HOURS": "8", "ANDROID_THIN_LIMIT_HOURS": "16"}):
+        with patch.dict(os.environ, {"IOS_PHASED_JUMP_HOURS": "8", "ANDROID_THIN_LIMIT_HOURS": "16",
+                                     "ANDROID_HOLD_DECISION": "1950:aaa,p1"}):
             variables = dispatcher.build_payload("app", mode="ios-cycle", dry_run=False)["environment"]["variables"]
         self.assertEqual(variables["TRAIN_MODE"], "ios-cycle")
         self.assertEqual(variables["TRAIN_PIN_ANDROID"], "skip")
         self.assertEqual(variables["IOS_PHASED_JUMP_HOURS"], "8")
         self.assertEqual(variables["ANDROID_THIN_LIMIT_HOURS"], "16")
+        self.assertEqual(variables["ANDROID_HOLD_DECISION"], "1950:aaa,p1")
         with self.assertRaises(dispatcher.DispatchError):
             dispatcher.build_payload("app", mode="ios-cycle", dry_run=False, platform="android")
+
+    def test_pending_release_hold_only_reaches_ios_release_runs(self):
+        with patch.dict(os.environ, {"IOS_PENDING_RELEASE_HOLD": "1.0.621/1926"}):
+            for mode in ("train", "ios-cycle"):
+                variables = dispatcher.build_payload("app", mode=mode, dry_run=False)["environment"]["variables"]
+                self.assertEqual(variables["IOS_PENDING_RELEASE_HOLD"], "1.0.621/1926")
+            for options in ({"mode": "promote-beta"}, {"platform": "android", "pin_android": "1.0.621/1927"}):
+                variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
+                self.assertNotIn("IOS_PENDING_RELEASE_HOLD", variables)
+
+    def test_allowed_build_reaches_every_submitting_mode_and_never_as_an_empty_value(self):
+        allowed = {"IOS_SUBMIT_ALLOWED_BUILD": "1.0.622/1942", "ANDROID_SUBMIT_ALLOWED_BUILD": "1.0.622/1943"}
+        with patch.dict(os.environ, allowed):
+            for options in ({}, {"mode": "ios-cycle"}, {"platform": "ios", "pin_ios": "1.0.622/1942"}):
+                with self.subTest(options=options):
+                    variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
+                    self.assertEqual({key: variables[key] for key in allowed}, allowed)
+        with patch.dict(os.environ, dict.fromkeys(allowed, "")):
+            self.assertNotIn("", dispatcher.build_payload("app", dry_run=False)["environment"]["variables"].values())
+
+    def test_the_train_workflow_passes_both_allowed_builds(self):
+        workflow = (Path(__file__).parents[1] / "workflows/mobile_daily_train.yml").read_text(encoding="utf-8")
+        env = workflow.split("\nenv:\n")[1].split("\njobs:\n")[0]
+        for name in ("IOS_SUBMIT_ALLOWED_BUILD", "ANDROID_SUBMIT_ALLOWED_BUILD"):
+            self.assertIn(f"\n  {name}: ${{{{ vars.{name} }}}}\n", env)
+
+    def test_submit_during_phase_travels_only_with_an_exact_scoped_ios_pin(self):
+        pair, pin = "1.0.621/1926>1.0.622", "1.0.622/1942"
+        with patch.dict(os.environ, {"IOS_SUBMIT_DURING_PHASE": pair}):
+            variables = dispatcher.build_payload("app", dry_run=False, platform="ios", pin_ios=pin)["environment"]["variables"]
+            self.assertEqual(variables["IOS_SUBMIT_DURING_PHASE"], pair)
+            for options in (
+                {}, {"pin_ios": pin}, {"mode": "ios-cycle"}, {"mode": "promote-beta"},
+                {"platform": "android", "pin_android": "1.0.622/1943"}, {"platform": "ios", "dry_run": True},
+            ):
+                with self.subTest(options=options):
+                    variables = dispatcher.build_payload("app", **{"dry_run": False, **options})["environment"]["variables"]
+                    self.assertNotIn("IOS_SUBMIT_DURING_PHASE", variables)
 
     def test_urgent_requires_exact_ios_scope_and_declaration(self):
         with patch.dict(os.environ, {"TRAIN_IOS_URGENT": "production-incident"}):
@@ -127,6 +235,21 @@ class DispatchTests(unittest.TestCase):
         sent = post.call_args.args[2]["environment"]["variables"]
         self.assertEqual(sent["TRAIN_CAPTURE_HEALTH_OVERRIDE"], "why")
         self.assertEqual(sent["TRAIN_PIN_IOS"], "1.0.566/1417")
+
+    def test_android_weekly_values_only_reach_android_release_runs(self):
+        value, started = "1.0.622/1950>crash: the app closes on start", "1.0.618/1877@2026-12-20T20:35Z"
+        with patch.dict(os.environ, {"ANDROID_WEEKLY_EXCEPTION": value, "ANDROID_RELEASE_STARTED": started}):
+            for options, expected in (
+                ({}, value), ({"platform": "android", "pin_android": "1.0.622/1950"}, value),
+                ({"platform": "ios", "pin_ios": "1.0.622/1951"}, None),
+                ({"mode": "ios-cycle"}, None), ({"mode": "promote-beta"}, None),
+            ):
+                with self.subTest(options=options):
+                    variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
+                    self.assertEqual(variables.get("ANDROID_WEEKLY_EXCEPTION"), expected)
+                    self.assertEqual(variables.get("ANDROID_RELEASE_STARTED"), expected and started)
+        with patch.dict(os.environ, {"ANDROID_WEEKLY_EXCEPTION": "", "ANDROID_RELEASE_STARTED": ""}):
+            self.assertNotIn("", dispatcher.build_payload("app", dry_run=False)["environment"]["variables"].values())
 
     def test_main_fails_without_a_token_and_before_any_request(self):
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": ""}), patch.object(dispatcher, "_api_post") as post:

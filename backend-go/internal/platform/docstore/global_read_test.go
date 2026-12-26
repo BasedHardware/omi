@@ -130,7 +130,7 @@ func TestScanGlobalRefusesTenantCollectionsForeignCursorsAndUnboundedScans(t *te
 		"no collection":                  {Fields: []string{"name"}, Limit: 10},
 		"no projection":                  {Collection: "catalog", Limit: 10},
 		"no limit":                       {Collection: "catalog", Fields: []string{"name"}},
-		"a limit over 500":               {Collection: "catalog", Fields: []string{"name"}, Limit: 501},
+		"a limit over 501":               {Collection: "catalog", Fields: []string{"name"}, Limit: 502},
 		"a cursor in a tenant":           with(ok, func(s *docstore.GroupScan) { s.AfterPath = "users/uid-test-1" }),
 		"a cursor in another collection": with(ok, func(s *docstore.GroupScan) { s.AfterPath = "other/a" }),
 		"a cursor below the collection":  with(ok, func(s *docstore.GroupScan) { s.AfterPath = "catalog/a/reviews/r1" }),

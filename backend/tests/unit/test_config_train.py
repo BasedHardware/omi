@@ -736,7 +736,7 @@ def test_workflow_keeps_the_prod_approval_gate_and_the_train_lock():
     inputs = on['workflow_dispatch']['inputs']
     assert inputs['environment']['options'] == ['staging', 'prod']
     assert inputs['mode']['default'] == 'plan'
-    assert "'prod-train'" in workflow['concurrency']['group']
+    assert "'deploy-backend-cloud-run-prod'" in workflow['concurrency']['group']
     assert workflow['concurrency']['cancel-in-progress'] is False
     (job,) = workflow['jobs'].values()
     assert job['environment'] == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"

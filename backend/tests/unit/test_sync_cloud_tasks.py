@@ -48,6 +48,7 @@ import pytest
 # Keep additive batch imports real before legacy fixtures replace package roots.
 from utils.batch_pipeline import intake as _batch_intake  # noqa: F401
 from utils.batch_pipeline import live_projection as _batch_live_projection  # noqa: F401
+from utils.batch_pipeline import early_session_conflict as _early_session_conflict  # noqa: F401
 from utils.batch_pipeline import live_upload as _batch_live_upload  # noqa: F401
 from routers import batch_pipeline as _batch_router  # noqa: F401
 from models import sync_job_status as _sync_job_status  # noqa: F401
@@ -985,13 +986,50 @@ class TestSyncRouterStructure:
         source = self._read('main.py')
         assert 'validate_account_deletion_dispatch_configuration()' in source
 
-    def test_timeout_override_wired(self):
-        main_src = self._read('main.py')
-        assert 'paths_timeout' in main_src
-        assert 'HTTP_SYNC_JOBS_RUN_TIMEOUT' in main_src
-        assert 'HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT' in main_src
-        timeout_src = self._read(os.path.join('utils', 'other', 'timeout.py'))
-        assert 'paths_timeout' in timeout_src
+    async def test_timeout_override_wired(self, monkeypatch):
+        from starlette.applications import Starlette
+        from starlette.requests import Request
+        from starlette.responses import PlainTextResponse
+        from config.request_timeouts import sync_jobs_path_timeouts
+        from utils.other.timeout import TimeoutMiddleware
+
+        paths = ('/v2/sync-jobs/run', '/v2/batch-census/run')
+
+        async def route_statuses(path_timeouts, *, blocked):
+            statuses = []
+
+            async def handler(_request):
+                if blocked:
+                    await asyncio.Event().wait()
+                return PlainTextResponse('ok')
+
+            for path in paths:
+                middleware = TimeoutMiddleware(Starlette(), paths_timeout=path_timeouts)
+                request = Request(
+                    {
+                        'type': 'http',
+                        'method': 'POST',
+                        'path': path,
+                        'headers': [],
+                        'scheme': 'http',
+                        'server': ('testserver', 80),
+                        'client': ('testclient', 50000),
+                        'query_string': b'',
+                    }
+                )
+                response = await middleware.dispatch(request, handler)
+                statuses.append(response.status_code)
+            return statuses
+
+        monkeypatch.delenv('HTTP_SYNC_JOBS_RUN_TIMEOUT', raising=False)
+        default_timeouts = sync_jobs_path_timeouts()
+        assert default_timeouts == {path: 1_500 for path in paths}
+        assert await route_statuses(default_timeouts, blocked=False) == [200, 200]
+
+        monkeypatch.setenv('HTTP_SYNC_JOBS_RUN_TIMEOUT', '0.5')
+        configured_timeouts = sync_jobs_path_timeouts()
+        assert configured_timeouts == {path: '0.5' for path in paths}
+        assert await route_statuses(configured_timeouts, blocked=True) == [504, 504]
 
     def test_account_deletion_handler_exists_with_oidc(self):
         source = self._read(os.path.join('routers', 'users.py'))
@@ -1014,8 +1052,8 @@ class TestSyncRouterStructure:
 
 def _load_sync_router_for_fast_path():
     """Load routers/sync.py with heavy deps stubbed for fast-path behavioral tests."""
-    from services import summary_debt_repair  # noqa: F401 - load before flat database stubs
-
+    from database import conversation_disclosure, listen_audio_writers  # noqa: F401 - load before flat database stubs
+    from services import summary_debt_repair  # noqa: F401
     import contextvars
     import importlib.util
     from io import BytesIO
@@ -1356,6 +1394,7 @@ def _load_sync_router_for_fast_path():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
+    module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
 
     module.run_blocking = _passthrough_run_blocking
     module._retrieve_file_paths_v2 = MagicMock(return_value=['syncing/test-uid/job-1/file.bin'])

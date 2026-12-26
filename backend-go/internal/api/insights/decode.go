@@ -115,7 +115,7 @@ func decodeConfidence(raw any) (float64, *apix.Issue) {
 		return 0, &i
 	}
 	if v < 0 || v > 1 {
-		i := bound("body", "confidence", raw, 0, 1, v < 0)
+		i := floatBound("body", "confidence", raw, 0, 1, v < 0)
 		return 0, &i
 	}
 	return v, nil
@@ -237,12 +237,27 @@ func query(in apix.Input, name string) (string, bool) {
 }
 
 func bound(where, name string, raw any, lower, upper int, below bool) apix.Issue {
-	kind, message, limit := "less_than_equal", "Input should be less than or equal to ", upper
+	kind, message, limit, key := "less_than_equal", "Input should be less than or equal to ", upper, "le"
 	if below {
-		kind, message, limit = "greater_than_equal", "Input should be greater than or equal to ", lower
+		kind, message, limit, key = "greater_than_equal", "Input should be greater than or equal to ", lower, "ge"
 	}
 	i := issue(kind, where, name, raw)
 	i.Msg = message + strconv.Itoa(limit)
+	// Pydantic reports the bound it checked: {"ctx": {"ge": 1}}.
+	i.Context = map[string]any{key: limit}
+	return i
+}
+
+// floatBound is bound for a float field (Field(ge=0.0, le=1.0)): Pydantic prints the bound
+// as a float, in the message and in ctx.
+func floatBound(where, name string, raw any, lower, upper int, below bool) apix.Issue {
+	i := bound(where, name, raw, lower, upper, below)
+	key, limit := "le", upper
+	if below {
+		key, limit = "ge", lower
+	}
+	i.Msg += ".0"
+	i.Context = map[string]any{key: apix.Float(limit)}
 	return i
 }
 

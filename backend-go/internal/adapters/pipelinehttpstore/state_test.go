@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 func TestNamedTaskAndBackfill(t *testing.T) {
@@ -78,6 +80,52 @@ func TestQueueAndPrivacy(t *testing.T) {
 	f.put(t, "batch_pipeline_privacy/"+key, row{"blocked": true})
 	if len(as[[]row](f.request(t, batch+"pull", pull, 200)["leases"])) != 0 {
 		t.Fatal("privacy blocked lease")
+	}
+}
+
+func TestRequeueRecord(t *testing.T) {
+	db := docstoretest.Open(t)
+	s := Store{DB: db.Store, Clock: clock.Fixed{T: time.Unix(1700000000, 0)}}
+	for _, tc := range []struct {
+		reason            string
+		blocked, accepted bool
+	}{
+		{"record_barrier_aged", false, true},
+		{"record_admission_refused", false, true},
+		{"held_expired", false, false},
+		{"record_barrier_aged", true, false},
+		{"record_admission_refused", true, false},
+	} {
+		f := fixture{db: db}
+		f.put(t, "batch_pipeline_privacy/"+digest("u"), row{"blocked": tc.blocked})
+		const path = "batch_pipeline_dev_jobs/record"
+		written := f.put(t, path, row{
+			"owner_id": "u", "state": "dead", "dead_letter_reason": tc.reason, "audio_uri": "gs://retained",
+			"record_dead_letter_at": 100, "record_dead_letter_deadline_at": 90, "merge_pending": false,
+		})
+		req := pipelinehttp.Batch{Action: "requeue-record", Stage: "dev", Leases: []pipelinehttp.Lease{{SegmentID: "record"}}}
+		out, err := s.Batch(t.Context(), service(t), req)
+		if err != nil || (len(out.Accepted) == 1) != tc.accepted || (out.Held["record"] == "privacy_blocked") != tc.blocked {
+			t.Fatalf("%+v: %+v %v", tc, out, err)
+		}
+		doc, err := db.Raw.Doc(path).Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !tc.accepted {
+			if !doc.UpdateTime.Equal(written) {
+				t.Fatalf("refused requeue mutated %+v", tc)
+			}
+			continue
+		}
+		m := doc.Data()
+		if m["state"] != "record_pending" || m["available_at"] != seconds(s.Clock.Now()) || m["merge_pending"] != false ||
+			m["dead_letter_reason"] != nil || m["record_dead_letter_at"] != nil || m["record_dead_letter_deadline_at"] != nil || m["audio_uri"] != "gs://retained" {
+			t.Fatalf("unexpected requeue for %s: %+v", tc.reason, m)
+		}
+		if again, err := s.Batch(t.Context(), service(t), req); err != nil || len(again.Accepted) != 0 {
+			t.Fatalf("repeated requeue: %+v %v", again, err)
+		}
 	}
 }
 

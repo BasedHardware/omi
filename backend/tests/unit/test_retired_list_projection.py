@@ -10,6 +10,13 @@ from fastapi import Request, Response
 from database import batch_pipeline_purge, user_data_deletion
 from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION
 from routers import conversations as conversation_routes
+from database import owner_data_registry
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing(monkeypatch):
@@ -41,7 +48,8 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
     )
     client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda key: root))
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
+    monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     outbox = MagicMock()
 
     def data_plane_collection(name):
@@ -64,6 +72,7 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
         ),
     )
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
+    monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
 
     def recursive(subcollection, **kwargs):
         rows[subcollection.id].clear()
@@ -75,6 +84,7 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
         lambda uid, client: retirements.append((uid, client)),
     )
     monkeypatch.setattr(user_data_deletion, 'purge_keyed_notes_attempts', lambda uid, data_plane: None)
+    monkeypatch.setattr(user_data_deletion, 'purge_selfheal_pilot_rows', lambda uid, client: None)
     assert user_data_deletion.purge_user_subtree('owner', client, recursive)['status'] == 'ok'
     assert retirements == [('owner', client)]
     assert all(not values for values in rows.values())

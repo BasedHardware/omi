@@ -24,6 +24,7 @@ from typing import Any, Callable, Mapping, ParamSpec, TypedDict, TypeVar
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.api_core.exceptions import DeadlineExceeded
+from config.conversations_v3 import conversation_headroom_enabled
 from database._client import get_data_plane_firestore_client
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
@@ -34,6 +35,7 @@ _MIN_ENCRYPTED_BODY_BYTES = _NONCE_BYTES + 16 + 1
 COLLECTION = 'transcript_parts'
 MAX_PARTS = 128
 MAX_PART_BYTES = 384 * 1024
+MAX_ATOMIC_BYTES = 896 * 1024
 MAX_DECODED_PART_BYTES = 2 * 1024 * 1024
 MAX_DECODED_TRANSCRIPT_BYTES = 16 * 1024 * 1024
 READ_ATTEMPT_SECONDS = 30.0
@@ -113,8 +115,8 @@ def bounded_read_attempt(fn: Callable[_P, _T]) -> Callable[_P, _T]:
     return read
 
 
-def _blob(value):
-    if isinstance(value, bytes) and 0 < len(value) <= MAX_PART_BYTES:
+def _blob(value, *, atomic=False):
+    if isinstance(value, bytes) and 0 < len(value) <= (MAX_ATOMIC_BYTES if atomic else MAX_PART_BYTES):
         return value
     if isinstance(value, str) and 0 < len(value) < MAX_PART_BYTES and value.isascii():
         return value
@@ -122,7 +124,7 @@ def _blob(value):
 
 
 def part_id(blob):
-    value = _blob(blob)
+    value = _blob(blob, atomic=True)
     return sha256(value.encode() if isinstance(value, str) else value).hexdigest()
 
 
@@ -149,7 +151,7 @@ def _open_part(uid: str, cid: str, value: str | bytes) -> bytes:
 def _decode_part(uid, cid, codec, blob, limit):
     from utils.encryption import decrypt
 
-    value = _blob(blob)
+    value = _blob(blob, atomic=codec == ENCRYPTED_BODY_CODEC)
     if codec == ENCRYPTED_BODY_CODEC:
         value = _open_part(uid, cid, value)
     elif isinstance(value, str):
@@ -164,6 +166,8 @@ def _decode_part(uid, cid, codec, blob, limit):
     segments = json.loads(decoded)
     if not isinstance(segments, list) or any(not isinstance(segment, dict) for segment in segments):
         raise InvalidMultipartTranscript('invalid multipart transcript turns')
+    if len(blob) > MAX_PART_BYTES and len(segments) != 1:
+        raise InvalidMultipartTranscript('oversized multipart body must be one turn')
     return segments, len(decoded)
 
 
@@ -282,7 +286,7 @@ class Manifest:
             deadline.remaining()
             if not snapshot.exists or snapshot.id not in keys:
                 raise InvalidMultipartTranscript('multipart transcript part unavailable')
-            blob = _blob((snapshot.to_dict() or {}).get('blob'))
+            blob = _blob((snapshot.to_dict() or {}).get('blob'), atomic=self.uses_encrypted_codec())
             if self.uses_encrypted_codec() and (not isinstance(blob, bytes) or len(blob) < _MIN_ENCRYPTED_BODY_BYTES):
                 raise InvalidMultipartTranscript('multipart transcript part does not match its encrypted codec')
             if part_id(blob) != snapshot.id:
@@ -453,15 +457,15 @@ class PreparedMultipartWrite(TypedDict):
     writes: dict[str, str | bytes]
 
 
-def prepare_write(uid, row, prior, encoded) -> PreparedMultipartWrite | None:
+def prepare_write(uid, row, prior, encoded, *, prepared=False) -> PreparedMultipartWrite | None:
     """Plan all part mutations before opening a Firestore transaction."""
     from utils.encryption import derive_key
 
     old = prior.get(PRIOR_FIELD, prior.get('transcript_segments'))
-    if not should_partition(row, prior, encoded):
+    if not prepared and not should_partition(row, prior, encoded):
         return None
 
-    segments = _storage_segments(row.get('transcript_segments'))
+    segments = row['transcript_segments'] if prepared else _storage_segments(row.get('transcript_segments'))
     level = row.get('data_protection_level') or 'standard'
     if level not in {'standard', 'enhanced'}:
         raise InvalidMultipartTranscript('unsupported multipart transcript protection')
@@ -495,15 +499,18 @@ def prepare_write(uid, row, prior, encoded) -> PreparedMultipartWrite | None:
     secret = derive_key(uid)
     aad = _body_aad(uid, row['id'])
 
+    expanded = conversation_headroom_enabled()
+
     def partition(batch):
-        evidence = _protect_part(uid, batch)
+        # A promotion already carries the protected sidecars. Never reveal, strip or re-protect them.
+        evidence = (batch, batch) if prepared else _protect_part(uid, batch)
         if evidence is not None:
             protected, verified = evidence
             serialized = json.dumps(protected).encode()
             decoded_size = len(serialized)
             if decoded_size <= MAX_DECODED_PART_BYTES:
                 blob = _seal_part(secret, aad, serialized)
-                if len(blob) <= MAX_PART_BYTES:
+                if len(blob) <= MAX_PART_BYTES or (expanded and len(batch) == 1 and len(blob) <= MAX_ATOMIC_BYTES):
                     yield _fingerprint(secret, ENCRYPTED_BODY_CODEC, verified), blob, batch[0]['start'], decoded_size
                     return
         if len(batch) == 1:
@@ -522,6 +529,10 @@ def prepare_write(uid, row, prior, encoded) -> PreparedMultipartWrite | None:
         for offset in range(0, len(group), _SEGMENTS_PER_PART)
         for item in partition(group[offset : offset + _SEGMENTS_PER_PART])
     ]
+    # Keep a large atomic turn intact in a child. An authenticated empty tail
+    # leaves room for Notes and claims without inventing a second logical turn.
+    if parts and expanded and (prepared or len(parts[-1][1]) > MAX_PART_BYTES or (len(parts) == 1 and not previous)):
+        parts.append((_fingerprint(secret, ENCRYPTED_BODY_CODEC, []), _seal_part(secret, aad, b'[]'), parts[-1][2], 2))
     if len(parts) == 1 and previous is not None:
         # A correction may shrink the transcript. Prior immutable parts stay
         # under this card for its eventual fenced erasure.

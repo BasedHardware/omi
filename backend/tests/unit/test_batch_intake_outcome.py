@@ -412,8 +412,21 @@ async def test_mixed_sample_never_probes_or_reuses_proof_for_silence(monkeypatch
     decision = LanguageDecision('en', 0.99, 'audio_lid')
     classify = AsyncMock(return_value=(decision, None))
     monkeypatch.setattr(intake, '_classify_unit', classify)
-    _, decisions = await intake._sample_language_units(
-        iter(units), lambda unit, index: index, None, 'multi', UID, {}, {}, None, lambda phase: None, None
+    sample = await intake._sample_language_units(
+        iter(units),
+        lambda unit, index: index,
+        None,
+        'multi',
+        UID,
+        {},
+        {},
+        None,
+        lambda phase: None,
+        None,
+        drop_silence=False,
     )
+    assert sample is not None
+    _, decisions, silent = sample
+    assert not silent
     classify.assert_awaited_once_with(None, None, 1, 'multi', b'packed')
     assert [d.evidence for d in decisions.values()] == ['unavailable', 'audio_lid', 'unavailable']

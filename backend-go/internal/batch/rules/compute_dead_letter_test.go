@@ -67,7 +67,9 @@ func TestComputeRedriveRequiresExactCauseAndAuthority(t *testing.T) {
 		edit   func(*ComputeHeldRow, *ComputeRedriveRequest)
 		want   bool
 	}{
-		{"record only", DeadRecordBarrier, RedriveRecordBarrier, nil, true},
+		{"aged barrier", DeadRecordBarrier, RedriveRecordBarrier, nil, true},
+		{"admission refusal", DeadRecordAdmissionRefused, RedriveRecordBarrier, nil, true},
+		{"GPU route refuses admission refusal", DeadRecordAdmissionRefused, RedriveDormantGPU, nil, false},
 		{"record route refuses dormant GPU", DeadDormantGPU, RedriveRecordBarrier, nil, false},
 		{"GPU route refuses record", DeadRecordBarrier, RedriveDormantGPU, nil, false},
 		{"nightly dormant from yesterday", DeadDormantGPU, RedriveNightlyGPU, nil, true},

@@ -254,6 +254,26 @@ def test_mobile_original_archived_before_decode(monkeypatch, buckets, tmp_path):
     assert blob.metadata['frame_size'] == '160'
 
 
+@pytest.mark.parametrize(
+    'packets, milliseconds',
+    [
+        ([b'\x40'], 10),
+        ([b'\x48'], 20),
+        ([b'\x50'], 40),
+        ([b'\x49'], 40),  # Two 20 ms frames in one packet.
+        ([b'\x43\x03', b'\x48'], 50),  # Three 10 ms frames, then a 20 ms packet.
+        ([b'\x40'] * 3700, 37000),
+    ],
+)
+def test_mobile_archive_duration_uses_opus_headers(buckets, tmp_path, packets, milliseconds):
+    path = tmp_path / 'audio_omimobilebatchphonemic001_opus_16000_1_fs160_1000.bin'
+    path.write_bytes(b''.join(struct.pack('<I', len(packet)) + packet for packet in packets))
+    storage.archive_mobile_batch_raw_files('owner', [str(path)])
+    metadata = next(iter(buckets['canonical'].blobs.values())).metadata
+    assert int(metadata['sequence_count']) == len(packets)
+    assert float(metadata['capture_end']) - float(metadata['capture_start']) == pytest.approx(milliseconds / 1000)
+
+
 def test_device_sync_original_is_not_archived(buckets, tmp_path):
     audio = tmp_path / 'audio_omi_opus_16000_1_fs160_1000.bin'
     audio.write_bytes(b'original')
@@ -534,6 +554,8 @@ def test_raw_coverage_reads_back_and_never_replaces_the_pcm_write(monkeypatch, b
 
 def test_sync_rendition_in_the_regional_bucket_remains_readable(monkeypatch, buckets):
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'regional')
+    # Legacy regional chunk route: rollback mode since SCA-6215 (prod held no derived chunks).
+    monkeypatch.setenv('AUDIO_DERIVED_CHUNKS_SKIP_ENABLED', 'false')
     monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda data: b'derived-opus')
     monkeypatch.setattr(storage, 'decode_opus_to_pcm', lambda data, **kwargs: b'\x01\x00' * 160)
     path = storage.upload_audio_chunk(b'\x01\x00' * 160, 'owner', 'conversation', 1000, 'standard')
@@ -589,7 +611,7 @@ def test_regional_route_is_explicit_and_purge_covers_both_buckets(monkeypatch, b
     monkeypatch.setattr(storage, 'chat_files_bucket', None)
     monkeypatch.setenv('OMI_ENV_STAGE', 'test')
     monkeypatch.delenv('PROVIDER_MODE', raising=False)
-    assert storage.delete_all_user_storage_objects('owner') == 7
+    assert storage.delete_all_user_storage_objects('owner', before_page=lambda: None) == 7
     assert not buckets['canonical'].blobs
     assert set(buckets['regional'].blobs) == {'playback/other/keep'}
 

@@ -102,17 +102,30 @@ describe('public proxy upstream handling', () => {
     expect(response.headers.get('Cache-Control')).toBe('no-store');
   });
 
-  it('bounds the wait on the backend rather than holding the connection open', async () => {
-    let sawSignal = false;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-        sawSignal = Boolean(init?.signal);
-        return new Response('{}', { headers: { 'content-type': 'application/json' } });
-      }),
+  it.each([
+    ['v2/apps?limit=100&offset=100', 30_000],
+    ['v1/approved-apps', 10_000],
+    ['v1/fair-use/case/FU-abc123/status', 10_000],
+  ])('bounds %s without forwarding credentials', async (path, deadline) => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json({}),
     );
-    await GET(new Request('https://app.omi.me/api/proxy/public/v2/apps'));
-    expect(sawSignal).toBe(true);
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await GET(
+        new Request(`https://app.omi.me/api/proxy/public/${path}`, {
+          headers: { Authorization: 'Bearer example', Cookie: 'session=example' },
+        }),
+      );
+      expect(timeout).toHaveBeenCalledWith(deadline);
+      expect(fetchMock.mock.calls[0][1]).toEqual({
+        headers: { Accept: 'application/json' },
+        signal: timeout.mock.results[0].value,
+      });
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it('answers 502 when the backend times out instead of hanging', async () => {

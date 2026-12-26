@@ -163,7 +163,11 @@ def test_idle_metrics_and_monitoring_contract_distinguish_traffic_from_a_missing
     assert 'listen_finalization_stale_processing_reconciliations_total{outcome="migrated"}' in exported
 
     monitoring = REPO / 'backend/charts/monitoring'
-    split_alerts = json.loads((monitoring / 'alerts/resilience.json').read_text(encoding='utf-8'))
+    split_alerts = [
+        rule
+        for export in ('resilience.json', 'pusher-finalization.json')
+        for rule in json.loads((monitoring / 'alerts' / export).read_text(encoding='utf-8'))
+    ]
     combined_alerts = json.loads((monitoring / 'alert-rules.json').read_text(encoding='utf-8'))
     expected_ids = {
         'omi-journey-chat-fail',

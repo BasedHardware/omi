@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "FC-scope-diff-refetch-outage-terminal",
+  "family": "retry-classification",
+  "violated_contract": "A CI scope step that diffs a pull request or merge group must not re-fetch the base branch its full-history checkout already fetched. A job's fetch-depth 0 checkout already populates refs/remotes/origin/<base>, so the extra live `git fetch` only adds a network failure surface on the hot path; a brief github.com egress outage hung it until the step's five-minute ceiling and redded a clean commit. Backend Emulator Proofs run 50423874951 attempt 1 (job 155580550565, PR 29220) failed 'Read pull-request changed paths' with `fatal: unable to access 'https://github.com/BasedHardware/omi/': Connection timed out after 300042 milliseconds`; run 50423851613 attempt 1 (job 155580473761) failed the same step in the same window, and both commits passed on attempt 2.",
+  "canonical_prevention": "Scope steps diff against the base ref the full-history checkout already fetched (origin/<base> in refs/remotes/origin) through scripts/changed-files, with no second `git fetch` in the scope step or the shared merge-group diff helper. A base branch that advances after checkout only widens the three-dot merge-base set, so the decision fails closed by running the checks rather than skipping them; a missing or unreadable base ref still fails closed. Regression tests run the emulator pull-request diff step with an unreachable origin and reject any `git fetch` in the emulator diff, the merge-group diff helper and the Go pull-request scope.",
+  "canonical_prevention_artifact": [
+    ".github/workflows/backend-emulator-proofs.yml",
+    ".github/actions/ci-tier/merge_group_changed_files.sh",
+    ".github/workflows/backend-go-checks.yml",
+    ".github/actions/ci-tier/test_backend_unit_scope.py",
+    ".github/scripts/test_backend_go_gate.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/workflows/backend-emulator-proofs.yml",
+    ".github/workflows/backend-go-checks.yml",
+    ".github/actions/ci-tier/",
+    ".github/scripts/test_backend_go_gate.py"
+  ],
+  "status": "open"
+}

@@ -1,0 +1,3 @@
+{
+  "change": "Roll back to stable firmware is no longer offered when your pendant's firmware is too old for that version, or when the app could not read which firmware your pendant runs."
+}

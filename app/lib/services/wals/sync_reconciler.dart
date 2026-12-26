@@ -71,7 +71,8 @@ class SyncReconciler {
     }
     _running = true;
     try {
-      final resp = await phone.reconcileUploadedWals();
+      final resp =
+          await phone.reconcileUploadedWals(dispatchHeld: RecordingTransferCoordinator.instance.activeParkHold);
       final madeProgress = resp.newConversationIds.isNotEmpty || resp.updatedConversationIds.isNotEmpty;
       if (madeProgress) {
         _idleStreak = 0;

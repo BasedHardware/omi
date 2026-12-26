@@ -897,3 +897,27 @@ async def test_opcode_104_commits_tail_then_marks_close_before_socket_eof(env, m
     finally:
         release.set()
         await task
+
+
+async def test_drain_request_closes_with_1012_between_frames_and_stays_registered_until_then(env):
+    from utils.ws_drain import PUSHER_DRAIN
+
+    PUSHER_DRAIN.reset_for_test()
+    pcm = b'\x01\x00' * RATE
+    ws = FakeWebSocket([_conversation('c1'), _audio(100.0, pcm), _audio(101.0, pcm), _audio(102.0, pcm)])
+    receive = ws.receive_bytes
+
+    async def receive_then_drain():
+        frame = await receive()
+        if len(ws.frames) == 2:  # the rolling update asks this socket to close mid-stream
+            assert PUSHER_DRAIN.open_sockets == 1
+            for close in list(PUSHER_DRAIN._sockets.values()):
+                await close()
+        return frame
+
+    ws.receive_bytes = receive_then_drain
+    await _run(ws)
+
+    assert ws.close_code == 1012  # backend-listen replays its buffered runs on 1012
+    assert len(ws.frames) == 2  # closed at the frame boundary, before reading more audio
+    assert PUSHER_DRAIN.open_sockets == 0

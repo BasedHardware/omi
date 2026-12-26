@@ -111,8 +111,14 @@ Future<IsolateWavResult> buildRecordingWavInIsolate(RecordingWavJob job) async {
   }
 }
 
+/// Largest WAL frame a reader accepts. Same cap as the backend's `wal_packets`
+/// (contracts/parity/ble_audio_framing.json `wal_max_frame_bytes`).
+const int walMaxFrameBytes = 65536;
+
 /// Incremental WAL framing: preserve complete frames before a truncated tail, while keeping
 /// memory proportional to a frame/chunk rather than the duration of a recording.
+/// A length above [walMaxFrameBytes] is corruption: the stream ends there, so the
+/// reader never buffers an unbounded "frame".
 Stream<Uint8List> readLengthPrefixedFrames(Stream<List<int>> chunks) async* {
   final prefix = Uint8List(4);
   var prefixBytes = 0;
@@ -128,6 +134,7 @@ Stream<Uint8List> readLengthPrefixedFrames(Stream<List<int>> chunks) async* {
         if (prefixBytes < 4) continue;
         length = ByteData.sublistView(prefix).getUint32(0, Endian.little);
         prefixBytes = 0;
+        if (length > walMaxFrameBytes) return;
       }
       final remaining = length - payload.length;
       final count = remaining < chunk.length - offset ? remaining : chunk.length - offset;

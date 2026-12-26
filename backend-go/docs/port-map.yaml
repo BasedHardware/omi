@@ -2,10 +2,12 @@
 # See backend-go/docs/port-map-scope.md for the boundary of each family.
 finalization:
   - backend/config/account_cutover.py
+  - backend/config/audio_outbox.py
   - backend/config/batch_pipeline.py
   - backend/config/conversation_processing_retry.py
   - backend/config/home_processing.py
   - backend/config/listen_finalization.py
+  - backend/config/listen_merge_drain.py
   - backend/config/listen_quiet_finalization.py
   - backend/config/merge_before_processing.py
   - backend/config/occasion_conversations.py
@@ -30,10 +32,12 @@ finalization:
   - backend/database/firestore_index_registry.py
   - backend/database/folders.py
   - backend/database/goals.py
+  - backend/database/listen_audio_writers.py
   - backend/database/no_speech_terminal.py
   - backend/database/oversized_conversation_terminal.py
   - backend/database/processing_attention.py
   - backend/database/quiet_check_retirement.py
+  - backend/database/raw_live_routes.py
   - backend/database/recording_sessions.py
   - backend/database/redis_db.py
   - backend/database/review_overlay_merge.py
@@ -64,7 +68,6 @@ finalization:
   - backend/utils/conversations/action_item_refresh.py
   - backend/utils/conversations/backfill_stats.py
   - backend/utils/conversations/calendar_linking.py
-  - backend/utils/conversations/call_metadata.py
   - backend/utils/conversations/capture_group_meeting_context.py
   - backend/utils/conversations/capture_group_notes_refresh.py
   - backend/utils/conversations/demand_processing.py
@@ -137,7 +140,6 @@ finalization:
   - backend/utils/conversations/transcribing_hold.py
   - backend/utils/conversations/transcript_for_llm.py
   - backend/utils/conversations/transcript_hash.py
-  - backend/utils/conversations/transcription_shadow.py
   - backend/utils/conversations/typesense_index.py
   - backend/utils/conversations/v3/__init__.py
   - backend/utils/conversations/v3/context.py
@@ -213,6 +215,7 @@ batch:
   - backend/database/batch_privacy_attempt.py
   - backend/database/batch_privacy_negative_cache.py
   - backend/database/batch_ramp.py
+  - backend/database/missing_target_placement_reads.py
   - backend/database/record_recovery_gate.py
   - backend/database/record_wal_capacity.py
   - backend/database/record_wal_handoff.py
@@ -254,6 +257,8 @@ batch:
   - backend/utils/batch_pipeline/live_upload.py
   - backend/utils/batch_pipeline/merge.py
   - backend/utils/batch_pipeline/metrics.py
+  - backend/utils/batch_pipeline/missing_target_placement.py
+  - backend/utils/batch_pipeline/missing_target_placement_guard.py
   - backend/utils/batch_pipeline/packing_counterfactual.py
   - backend/utils/batch_pipeline/projection.py
   - backend/utils/batch_pipeline/projection_delivery.py
@@ -401,7 +406,6 @@ updates:
   - backend/config/app_channel.py
   - backend/database/desktop_previews.py
   - backend/database/desktop_update_channels.py
-  - backend/database/desktop_update_policy.py
   - backend/desktop_download_page.py
   - backend/routers/firmware.py
   - backend/routers/updates.py
@@ -421,9 +425,33 @@ desktop:
   - backend/routers/desktop_agent_vm.py
   - backend/routers/desktop_core.py
 listen-edge:
+  - backend/config/conversations_v3.py
+  - backend/config/listen_finalization.py
+  - backend/config/listen_producer_wait.py
+  - backend/config/listen_reconnect.py
+  - backend/config/policy/batch.py
+  - backend/config/record_wal_storage.py
+  - backend/config/server_batch.py
+  - backend/config/summary_guarantee.py
+  - backend/database/conversation_epoch.py
+  - backend/database/conversation_quiet_checks.py
+  - backend/database/listen_audio_writers.py
+  - backend/database/listen_batch_reconnect.py
+  - backend/database/listen_continuations.py
+  - backend/database/raw_live_route_writes.py
+  - backend/database/record_projection_rebuild.py
+  - backend/database/recording_sessions.py
+  - backend/database/rollout_cohorts.py
+  - backend/database/server_batch_audio.py
+  - backend/routers/listen/conversations.py
   - backend/routers/listen/edge.py
   - backend/routers/listen/receiver.py
   - backend/routers/transcribe.py
+  - backend/utils/conversations/lifecycle.py
+  - backend/utils/conversations/v3/triggers.py
+  - backend/utils/listen_pusher_session.py
+  - backend/utils/other/audio_outbox.py
+  - backend/utils/other/live_audio_archive.py
   - backend/utils/transcribe_decisions.py
 pushd:
   - backend/database/webhook_health.py

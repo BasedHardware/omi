@@ -1,6 +1,7 @@
 package updatesstore
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,21 +56,23 @@ const (
 	EventLastGoodAgeUnknown Event = "lkg_age_unknown"
 	// EventCapped: the refresh stopped at the page cap; older releases were not read.
 	EventCapped Event = "release_list_capped"
-	// EventUnavailable: no refresh and no last good list.
-	EventUnavailable Event = "releases_unavailable"
+	// EventPartialServed: the refresh failed, no last good list exists, and what it collected
+	// (possibly nothing) was served, as Python does.
+	EventPartialServed Event = "partial_served"
 )
 
 // Events lists every Event value.
 func Events() []Event {
 	return []Event{
 		EventCacheReadFailed, EventCacheWriteFailed, EventCacheCorrupt, EventReleaseSkipped, EventLastGoodServed,
-		EventLastGoodAgeUnknown, EventCapped, EventUnavailable,
+		EventLastGoodAgeUnknown, EventCapped, EventPartialServed,
 	}
 }
 
 // Lister refreshes a release list from GitHub. internal/adapters/githubreleases implements it.
 type Lister interface {
 	List(ctx context.Context, live interface{ Err() error }, keep func(tag string) bool) rules.Refresh
+	ByTag(ctx context.Context, tag string) (release json.RawMessage, found bool)
 }
 
 // ReleaseLists serves release lists from the cache shared with Python, refreshing from
@@ -96,14 +99,14 @@ func NewReleaseLists(redis *redisx.Client, github Lister, c clock.Clock, namespa
 // Loaded is a release list and where it came from.
 type Loaded struct {
 	Releases []rules.Release
-	// Source is ListFresh (the live cache or a refresh), ListLastGood or ListEmpty. It is
-	// never ListUnavailable: that is updates.ErrReleasesUnavailable.
+	// Source is ListFresh (the live cache or a refresh), ListLastGood, ListEmpty or
+	// ListPartial.
 	Source rules.ListSource
 	// LastGoodAge is how old a served last-known-good list is; AgeKnown is false when its
 	// time was never recorded.
 	LastGoodAge time.Duration
 	AgeKnown    bool
-	// Cause is why the refresh failed, when Source is ListLastGood.
+	// Cause is why the refresh failed, when Source is ListLastGood or ListPartial.
 	Cause rules.FetchCause
 }
 
@@ -113,9 +116,37 @@ func (s *ReleaseLists) Load(ctx context.Context, call apix.Call, feed updates.Fe
 	return updates.ReleaseList{Releases: loaded.Releases, Source: loaded.Source}, err
 }
 
+// How long one release looked up by tag is cached, found or not.
+const (
+	byTagTTL     = time.Hour
+	byTagMissTTL = time.Minute
+)
+
+// ByTag implements updates.Releases. The answer is cached as a list of one release, or none.
+func (s *ReleaseLists) ByTag(ctx context.Context, _ apix.Call, tag string) (rules.Release, bool) {
+	const feed = updates.FeedDesktop
+	path := "github_release_by_tag:" + tag
+	raw, cached := s.read(ctx, feed, path)
+	if !cached {
+		ttl := byTagMissTTL
+		if release, found := s.github.ByTag(ctx, tag); found {
+			raw, ttl = []json.RawMessage{release}, byTagTTL
+		} else if ctx.Err() != nil {
+			return rules.Release{}, false // the request ended: not an answer worth caching
+		}
+		s.write(ctx, feed, path, raw, ttl)
+	}
+	releases := s.loaded(feed, raw, rules.ListFresh).Releases
+	if len(releases) == 0 {
+		return rules.Release{}, false
+	}
+	return releases[0], true
+}
+
 // Read returns the feed's releases and where they came from. A cached list is served as it
 // is. On a miss the list is refreshed; only a complete refresh is recorded as good, and a
-// failed one serves the last good list or returns updates.ErrReleasesUnavailable.
+// failed one serves the last good list or, with none, what it collected (U1: Python's
+// answer). A refresh cut short because the request ended returns the request's error.
 //
 // live is the request's apix.Call; only its Err is used.
 func (s *ReleaseLists) Read(ctx context.Context, live interface{ Err() error }, feed updates.Feed) (Loaded, error) {
@@ -152,10 +183,17 @@ func (s *ReleaseLists) Read(ctx context.Context, live interface{ Err() error }, 
 	case rules.ListEmpty:
 		s.write(ctx, feed, feedPath(feed), nil, plan.LiveTTL)
 		return Loaded{Source: rules.ListEmpty}, nil
-	case rules.ListUnavailable:
+	case rules.ListPartial:
 	}
-	s.observe(feed, EventUnavailable)
-	return Loaded{Cause: refresh.Cause}, updates.ErrReleasesUnavailable
+	if refresh.Cause == rules.CauseCancelled {
+		// Python's request is cancelled with its task and writes nothing; nobody reads this one.
+		return Loaded{}, cmp.Or(live.Err(), ctx.Err(), context.Canceled)
+	}
+	s.write(ctx, feed, feedPath(feed), refresh.Raw, plan.LiveTTL)
+	s.observe(feed, EventPartialServed)
+	loaded := s.loaded(feed, refresh.Raw, rules.ListPartial)
+	loaded.Cause = refresh.Cause
+	return loaded, nil
 }
 
 func (s *ReleaseLists) loaded(feed updates.Feed, raw []json.RawMessage, source rules.ListSource) Loaded {
@@ -163,7 +201,7 @@ func (s *ReleaseLists) loaded(feed updates.Feed, raw []json.RawMessage, source r
 	for range skipped {
 		s.observe(feed, EventReleaseSkipped)
 	}
-	if len(releases) == 0 && source == rules.ListFresh {
+	if len(releases) == 0 && (source == rules.ListFresh || source == rules.ListPartial) {
 		source = rules.ListEmpty
 	}
 	return Loaded{Releases: releases, Source: source}

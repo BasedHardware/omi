@@ -16,15 +16,22 @@ import json
 import logging
 import math
 import os
-import random
 import threading
 import time
 
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.conversations import phase_shadow
 
+from config.capture_retention import RETAINED_AT
+from database import record_repair_hold as repair_hold
+from database import record_pause_custody as custody
 from config.record_wal_storage import canonical_regional_bucket
-from config.policy import resolve_batch_policy
+from config.go_batch import external_native_record_candidate, protected_native_record_enabled
+from config.refactor_modes import default_on
+from utils.other.audio_frame_table import admission_frames
+from utils.other.raw_audio import WAL_FORMAT
+from utils.other.gcs_read_reuse import ReadMemo, admission_reuse_enabled, avoided
+from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_duplicate import SOURCE_FIELD
 from config.record_audio import (
@@ -35,7 +42,7 @@ from config.record_audio import (
     record_identity,
     require_record_audio_barrier,
 )
-from config.record_partial import UNIT_SECONDS, UNIT_REFERENCES, INVENTORY_POLL_SECONDS
+from config.record_partial import UNIT_SECONDS, UNIT_REFERENCES, INVENTORY_IDLE_SECONDS, INVENTORY_POLL_SECONDS
 from config.record_latency import record_seal_wake_preserved_enabled
 from config.record_drain import (
     record_drain_batch,
@@ -44,10 +51,18 @@ from config.record_drain import (
     record_drain_privacy_defer_seconds,
     record_drain_idle_without_progress_enabled,
     barrier_retry_delay,
+    PYTHON_SERVING_OFF,
+    RAW_CAPTURE_NO_MANIFEST,
+    UNCOVERED_RAW_INVALID,
+    deterministic_record_admission_refusal,
     failure_backs_off,
     failure_retry_delay,
+    inventory_limit_retry_delay,
     record_drain_barrier_backoff_enabled,
     record_drain_failure_backoff_enabled,
+    record_tail_refusal_reuse_enabled,
+    TAIL_NOT_DURABLE,
+    TAIL_REFUSAL_REUSE_MIN_REFUSALS,
 )
 from database.batch_pipeline_policy import load_job_policy
 from database.batch_ramp import ramp_admission_policy
@@ -73,9 +88,12 @@ from utils.batch_pipeline.source_audio import (
     MAX_REFERENCES,
     MAX_SOURCE_BYTES,
     read_reference,
+    validate_reference,
     batch_timing_store,
 )
-from utils.batch_pipeline.record_barrier import validate_record_tail
+from utils.batch_pipeline.record_drain_page import select_records
+from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
+from utils.batch_pipeline.record_tail_refusal import listed_end, tail_labels
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
 from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
@@ -86,6 +104,7 @@ from utils.executors import db_executor, storage_executor, run_blocking, start_b
 from utils.other.local_storage import create_storage_client
 from utils.other.storage import list_audio_chunks, private_cloud_sync_bucket
 from utils.observability.reasons import ReasonFamily, reason_label
+from utils.rollout.runtime_percent import runtime_revision, warm_ramp
 from utils.sync.stage import current_stage
 from config.server_batch import owned as server_batch_owned, has_audio as server_batch_has_audio
 
@@ -110,6 +129,7 @@ _RETRY_REASONS = frozenset(
         'partial page unavailable',
         'partial record barrier disabled',
         'pending recording owner cannot change',
+        PYTHON_SERVING_OFF,
         'record owner is immutable',
         'record protocol cutover barrier closed',
         'registered record target unavailable',
@@ -122,6 +142,8 @@ _RETRY_REASONS = frozenset(
         'retained capture tail not durable yet',
         'retained capture unit budget exceeded',
         'retained source has no aligned audio',
+        RAW_CAPTURE_NO_MANIFEST,
+        UNCOVERED_RAW_INVALID,
         'truncated encrypted audio length',
         'unit has no capture end',
         'work identity must match projection binding',
@@ -156,6 +178,7 @@ class _AttemptReason(StrEnum):
     TIMEOUT = 'timeout'
     PARTIAL = 'partial_wait'
     PRIVACY = 'privacy_blocked'
+    SERVING_OFF = 'python_serving_off'
     OTHER = 'other'
     UNKNOWN = 'unknown'
 
@@ -177,8 +200,47 @@ def _attempt_reason(error):
             BARRIER_NOT_CLOSED: 'barrier_open',
             'retained capture not durable yet': 'capture_not_durable',
             'retained capture tail not durable yet': 'tail_not_durable',
+            PYTHON_SERVING_OFF: 'python_serving_off',
         }.get(message, 'other')
     return 'other'
+
+
+def _tail_refusal_fingerprint(chunks, *finishes) -> str | None:
+    """Every input of the tail proof: listed objects, both Finish clocks and the running proof code.
+
+    The serving revision gives each row one fresh walk per deploy, so a decoder or
+    tail-proof change is never hidden behind refusals counted by older code.
+    """
+    release = runtime_revision()
+    if release == 'unknown':
+        return None
+    # A metadata-only sample rate correction changes decoded duration without
+    # changing the object generation. Unversioned walks cannot count as proof.
+    for chunk in chunks:
+        for version in (chunk.get('generation'), chunk.get('metageneration')):
+            if type(version) is not int or version <= 0:
+                return None
+    identity = [
+        [
+            chunk.get('bucket'),
+            chunk.get('path'),
+            chunk.get('generation'),
+            chunk.get('metageneration'),
+            chunk.get('size'),
+            chunk.get('timestamp'),
+            chunk.get('raw_offset_samples'),
+            (chunk.get('span') or {}).get('samples'),
+        ]
+        for chunk in chunks
+    ]
+    return hashlib.sha256(json.dumps([identity, finishes, release], default=str).encode()).hexdigest()
+
+
+def _tail_tagged(error, fingerprint, labels=None):
+    """Mark a tail refusal in place: its original frame still names the refusing check."""
+    setattr(error, 'tail_fingerprint', fingerprint)
+    setattr(error, 'tail_labels', labels)
+    return error
 
 
 def _observe_attempt(metrics, outcome, reason):
@@ -202,6 +264,15 @@ def _observe_barrier_refusal(counter, error) -> None:
             blocker if blocker in BARRIER_BLOCKERS else 'unknown',
             kind if kind in TOKEN_KINDS else 'unknown',
         ).inc()
+    except Exception:
+        pass  # Observability never changes a drain outcome.
+
+
+def _observe_tail_refusal(metrics, error) -> None:
+    try:
+        labels = getattr(error, 'tail_labels', None)
+        if labels is not None and str(error) == TAIL_NOT_DURABLE:
+            metrics.record_tail_refusals.labels(*labels).inc()
     except Exception:
         pass  # Observability never changes a drain outcome.
 
@@ -321,6 +392,14 @@ def register_recording(
     if (conversation.get('external_data') or {}).get('server_batch_only') is True:
         snapshot['server_batch_only'] = True
 
+    # Only the authenticated registration context can attest funding. Never
+    # copy a BYOK claim from the conversation or persist any key material.
+    from utils.byok import get_byok_uid, has_validated_byok_keys
+
+    validated_byok = (
+        has_validated_byok_keys() and get_byok_uid() == uid and go_native_record.external_native_record_enabled(uid)
+    )
+
     def commit(tx):
         previous = tx.get('jobs', segment)
         if previous:
@@ -341,6 +420,8 @@ def register_recording(
                 'enqueued_at': now,
                 'record_content_id': content,
                 'record_snapshot': snapshot,
+                **({custody.EXPOSED: True} if custody.exposed(conversation) else {}),
+                **({'record_validated_byok': True} if validated_byok else {}),
                 'policy': policy.to_dict(),
                 'policy_source': 'admission',
                 'merge_pending': False,
@@ -355,6 +436,33 @@ def register_recording(
         return commit(transaction)
     assert store is not None
     return store.run(commit)
+
+
+# Only immutable decode facts, never PCM, owner keys or a listing. Eviction
+# simply returns the next walk to its generation-fenced download.
+_coldline_proofs = ReadMemo(max_bytes=4 * 1024 * 1024)
+
+
+def _coldline_proof_key(chunk, ref, key, *, verified_fragment=False):
+    if (
+        chunk.get('storage_class') != 'COLDLINE'
+        or (chunk.get('raw_offset_samples') is not None and not verified_fragment)
+        or type(chunk.get('metageneration')) is not int
+        or chunk['metageneration'] <= 0
+        or type(chunk.get('size')) is not int
+        or not 0 < chunk['size'] <= MAX_SOURCE_BYTES
+        or not isinstance(chunk.get('metadata'), dict)
+        or not default_on('BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED')
+        or not default_on('BATCH_COLDLINE_DECODE_REUSE_ENABLED')
+    ):
+        return None
+    # Bind decryption and every input to decode_source. The reference
+    # includes bucket, owner-scoped path, data generation and span rate.
+    identity = json.dumps(
+        [ref, chunk['metageneration'], chunk['size'], chunk['metadata'], chunk.get('admission_manifest')],
+        sort_keys=True,
+    )
+    return hashlib.sha256(hashlib.sha256(key).digest() + identity.encode()).digest()
 
 
 def retained_record_units(
@@ -377,7 +485,8 @@ def retained_record_units(
     allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
     references, start, end, previous_pcm = [], None, None, b''
     capture_origin = None
-    for chunk in chunks:
+    fragment_memo = None
+    for index, chunk in enumerate(chunks):
         ref = {
             'path': chunk['path'],
             'bucket': chunk.get('bucket', private_cloud_sync_bucket),
@@ -385,27 +494,93 @@ def retained_record_units(
         }
         if chunk.get('span'):
             ref['sample_rate'] = int(chunk['span'].get('sample_rate', 16000))
-        if decoded_tail is not None and decoded_tail.get('chunk') is chunk:
-            ref, pcm = dict(decoded_tail['ref']), decoded_tail['pcm']
-        else:
-            pcm = read_reference(
-                client,
-                ref,
-                uid,
-                conversation_id,
-                allowed,
-                key,
-                source_metadata=True,
-                listed_source=chunk,
-                record_source_proof=record_source_proof,
+        capture = float(chunk['timestamp'])
+        if capture_origin is None:
+            capture_origin = capture
+        # Quantize once to the capture's sample grid, including the lookahead.
+        capture = capture_origin + round((capture - capture_origin) * 16000) / 16000
+        frames_table = None
+        if (
+            (record_source_proof or partial)
+            and decoded_tail is None
+            and chunk.get('admission_manifest')
+            and chunk.get('source_metadata_reuse')
+            and chunk['metadata'].get('format') == WAL_FORMAT
+            and admission_reuse_enabled()
+            and default_on('BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED')
+            and default_on('PRIVATE_SYNC_COMPACT_MANIFEST_REUSE_ENABLED')
+        ):
+            validate_reference(ref, uid, conversation_id, allowed)
+            frames_table = admission_frames(client.bucket(ref['bucket']), uid, ref, chunk)
+        # Age alone is never coverage. Skip only a previously verified decode
+        # with both the media and independent frame table still pinned.
+        settled = (
+            frames_table is not None
+            and chunk.get('storage_class') == 'COLDLINE'
+            and 0 < chunk.get('raw_created_at', 0) < time.time() - 30 * 86400
+            and default_on('BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED')
+        )
+        proof_key = _coldline_proof_key(chunk, ref, key, verified_fragment=settled) if decoded_tail is None else None
+        proof = _coldline_proofs.get(proof_key) if proof_key is not None else None
+        if proof is not None:
+            # Both sides of an overlap must supply real bytes. A new neighbor
+            # can require comparison even when this object has not changed.
+            next_capture = (
+                capture_origin + round((float(chunks[index + 1]['timestamp']) - capture_origin) * 16000) / 16000
+                if index + 1 < len(chunks)
+                else None
             )
-            if decoded_tail is not None and chunk is chunks[-1]:
-                decoded_tail.update(chunk=chunk, ref=dict(ref), pcm=pcm)
-        if not pcm or len(pcm) % 2:
-            raise ValueError('retained source has no aligned audio')
+            if (end is not None and capture < end) or (
+                next_capture is not None
+                and capture + (chunk['span']['samples'] * 2 if settled else proof[0]) / 32000 > next_capture
+            ):
+                proof = None
+        if proof is not None:
+            validate_reference(ref, uid, conversation_id, allowed)
+            _, source_digest, sample_rate, raw_digest = proof
+            ref.update(metadata=chunk['metadata'], sample_rate=sample_rate)
+            if raw_digest is not None:
+                ref['raw_sha256'] = raw_digest
+            if record_source_proof:
+                ref.update(source_size=chunk['size'], source_metageneration=chunk['metageneration'])
+            avoided('coldline_decode', 'payload', payload_bytes=chunk['size'])
+            pcm = b''
+        else:
+            if decoded_tail is not None and decoded_tail.get('chunk') is chunk:
+                ref, pcm = dict(decoded_tail['ref']), decoded_tail['pcm']
+            else:
+                if (
+                    fragment_memo is None
+                    and chunk.get('storage_class') == 'COLDLINE'
+                    and chunk.get('raw_offset_samples') is not None
+                    and default_on('BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED')
+                    and default_on('BATCH_COLDLINE_DECODE_REUSE_ENABLED')
+                ):
+                    fragment_memo = ReadMemo(max_bytes=4 * 1024 * 1024)
+                pcm = read_reference(
+                    client,
+                    ref,
+                    uid,
+                    conversation_id,
+                    allowed,
+                    key,
+                    source_metadata=True,
+                    listed_source=chunk,
+                    fragment_memo=fragment_memo,
+                    record_source_proof=record_source_proof,
+                    record_raw_sha256=True,
+                    **({'frames': frames_table} if frames_table is not None else {}),
+                )
+                if decoded_tail is not None and chunk is chunks[-1]:
+                    decoded_tail.update(chunk=chunk, ref=dict(ref), pcm=pcm)
+            if not pcm or len(pcm) % 2:
+                raise ValueError('retained source has no aligned audio')
+            source_digest = hashlib.sha256(pcm).hexdigest()
+            if proof_key is not None:
+                facts = (len(pcm), source_digest, ref['sample_rate'], ref.get('raw_sha256'))
+                _coldline_proofs.put(proof_key, facts, 256)
         comparison_pcm = pcm
-        source_digest = hashlib.sha256(pcm).hexdigest()
-        source_skip = 0
+        source_skip, count = 0, 0
         raw_offset = chunk.get('raw_offset_samples')
         if raw_offset is not None:
             # A listed raw fragment selects its own samples from the unchanged
@@ -416,18 +591,16 @@ def retained_record_units(
             if count <= 0:
                 raise ValueError('raw fragment has no sample span')
             source_skip = int(raw_offset)
-            pcm = pcm[source_skip * 2 : (source_skip + count) * 2]
-            if len(pcm) != count * 2:
-                raise ValueError('raw fragment exceeds its source pack')
+            if proof is not None:
+                if source_skip < 0 or (source_skip + count) * 2 > proof[0]:
+                    raise ValueError('raw fragment exceeds its source pack')
+            else:
+                pcm = pcm[source_skip * 2 : (source_skip + count) * 2]
+                if len(pcm) != count * 2:
+                    raise ValueError('raw fragment exceeds its source pack')
             # The next overlap compares against this fragment's tail, not the
             # whole pack the fragment was selected from.
             comparison_pcm = pcm
-        capture = float(chunk['timestamp'])
-        if capture_origin is None:
-            capture_origin = capture
-        # Quantize once to the capture's sample grid. Independent rounding of
-        # overlap lengths and manifest positions disagrees at half-frame ties.
-        capture = capture_origin + round((capture - capture_origin) * 16000) / 16000
         # Resolve even a one-frame overlap: the manifest reader forbids
         # overlapping slices, so the proof cannot let that frame through twice.
         if end is not None and round((end - capture) * 16000) > 0:
@@ -456,7 +629,8 @@ def retained_record_units(
             yield start, end - start, references
             references, start = [], None
         offset = 0
-        while offset < len(pcm):
+        length = (count * 2 if raw_offset is not None else proof[0]) if proof is not None else len(pcm)
+        while offset < length:
             if start is None:
                 start = capture + offset / 32000
             position = round((capture + offset / 32000 - start) * 16000)
@@ -466,7 +640,7 @@ def retained_record_units(
                 yield start, end - start, references
                 references, start = [], None
                 continue
-            frames = min((len(pcm) - offset) // 2, unit_frames - position)
+            frames = min((length - offset) // 2, unit_frames - position)
             references.append(
                 {
                     **ref,
@@ -674,7 +848,16 @@ async def _manual_finish_admitted(
             pass
 
 
-async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None):
+async def _native_record_cohort_contains(uid: str, *, go_owns: bool = False) -> bool:
+    # A cold or expired synchronous check on the event loop schedules the read
+    # and immediately denies. Join that bounded refresh, then check the grant.
+    if not protected_native_record_enabled(uid) and external_native_record_candidate(uid):
+        await warm_ramp()
+    return go_native_record.native_record_cohort_contains(uid, go_owns=go_owns)
+
+
+async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None, python_admission=True):
+    """``python_admission=False`` (serving off): only Go settles or takes the recording; the row stays pending."""
     from config.batch_pipeline import require_record_protocol_ready
 
     require_record_protocol_ready()
@@ -696,6 +879,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
 
     _admission_stage.set('barrier')
     current = await run_blocking(db_executor, read_current)
+    if RETAINED_AT in current or await run_blocking(db_executor, repair_hold.is_held, uid, conversation_id):
+        return {'outcome': 'go_held'}
     try:
         record_barrier = require_record_audio_barrier(current)
     except ValueError:
@@ -705,16 +890,28 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Go Batch Phase 2a: a recording the Go session log owns settles there,
     # before any listing or download. No I/O unless the row or owner is marked.
     _admission_stage.set('resume')
-    go_outcome = await go_native_record.resume(store, pending, current, now=now)
+    go_outcome = await go_native_record.resume(store, pending, current, now=now, python_admission=python_admission)
     # Only a fence resume() proved terminal may be replaced by route(); never one read later.
     go_terminal = {}
-    if go_outcome is not None:
+    handback = None
+    handback_state = None
+    if go_outcome and go_outcome.get('outcome') == 'go_handback':
+        handback = go_outcome['fence']
+        handback_state = go_outcome['observed']
+    elif go_outcome is not None:
         if go_outcome.get('outcome') != go_native_record.REROUTE:
             return go_outcome
         go_terminal = {
             'verified_terminal_handle': go_outcome['verified_terminal_handle'],
             'verified_terminal_token': go_outcome['verified_terminal_token'],
         }
+    # Python admission without serving's supervise() would strand; skip all audio I/O for rows Go cannot take.
+    if not python_admission:
+        if current.get('record_audio_partial'):
+            raise ValueError(PYTHON_SERVING_OFF)
+        if not await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
+            go_native_record.observe_caller_skip()
+            raise ValueError(PYTHON_SERVING_OFF)
     client = await run_blocking(storage_executor, create_storage_client)
     bucket = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     artifacts = create_artifact_store(store, client, bucket, os.getenv('ENCRYPTION_SECRET', '').encode())
@@ -733,9 +930,14 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # A failed raw-archive listing raises (drain retries in 60 s) rather than
     # admitting a recording whose later packs are silently missing.
     _admission_stage.set('discovery')
-    chunks = await run_blocking(
-        storage_executor, list_audio_chunks, uid, conversation_id, max_count=4096, require_archive=True
-    )
+
+    # Keep the workload on the worker stack for HTTP read attribution.
+    def list_admission_chunks():
+        return list_audio_chunks(
+            uid, conversation_id, max_count=4096, require_archive=True, source_metadata=True, strict_raw=True
+        )
+
+    chunks = await run_blocking(storage_executor, list_admission_chunks)
     if not chunks:
         raise ValueError('retained capture not durable yet')
     seed = WorkItem(
@@ -756,6 +958,31 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
+    finishes = row.get('finished_at'), current.get('finished_at')
+    tail_fingerprint = _tail_refusal_fingerprint(chunks, *finishes)
+    if default_on('RECORD_READ_CUT_ENABLED'):
+        _admission_stage.set('tail')
+        try:
+            precheck_fragment_tail(chunks, *finishes)
+        except ValueError as error:
+            _tail_tagged(error, tail_fingerprint, tail_labels(current, listed_end(chunks), *finishes))
+            raise
+    refusals = pending.get('record_tail_refusals')
+    if (
+        record_tail_refusal_reuse_enabled()
+        and tail_fingerprint is not None
+        and pending.get('record_tail_refusal_fingerprint') == tail_fingerprint
+        and type(refusals) is int
+        and refusals >= TAIL_REFUSAL_REUSE_MIN_REFUSALS
+    ):
+        # Unchanged objects and Finish clocks decode to the same short tail.
+        # New audio or a new Finish changes the fingerprint and walks in full.
+        _admission_stage.set('tail_reuse')
+        avoided('tail_refusal', 'payload', payload_bytes=sum(chunk.get('size') or 0 for chunk in chunks))
+        # Exactly ValueError: failure_backs_off matches type(error) is ValueError.
+        raise _tail_tagged(
+            ValueError(TAIL_NOT_DURABLE), tail_fingerprint, tail_labels(current, listed_end(chunks), *finishes)
+        )
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
@@ -766,11 +993,15 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         record_source_proof=True,
         unit_seconds=300 if finish_route is not None else 3600,
     )
+
+    def next_admission_unit():
+        return next(iterator, None)
+
     units = []
     try:
         # Advancing the generator downloads retained objects. Keep that leaf
         # I/O off the smaller sync pool used by serving and sync coordinators.
-        while unit := await run_blocking(storage_executor, next, iterator, None):
+        while unit := await run_blocking(storage_executor, next_admission_unit):
             units.append(unit)
             if len(units) > 128:
                 raise ValueError('retained capture unit budget exceeded')
@@ -779,9 +1010,14 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Never claim a successful record whose final recognized speech is missing
     # from the durable upload. The pending obligation has no TTL.
     _admission_stage.set('tail')
-    validate_record_tail(units, row.get('finished_at'))
-    validate_record_tail(units, current.get('finished_at'))
-    if go_native_record.native_record_cohort_contains(uid):
+    try:
+        validate_record_tail(units, row.get('finished_at'))
+        validate_record_tail(units, current.get('finished_at'))
+    except ValueError as error:
+        end = units[-1][0] + units[-1][1] if units else None
+        _tail_tagged(error, tail_fingerprint, tail_labels(current, end, *finishes))
+        raise
+    if handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')
@@ -793,13 +1029,17 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             lambda ref: read_reference(
                 client, ref, uid, conversation_id, allowed, owner_key_bytes, source_metadata=True
             ),
-            # Whole-unit language proof (untrusted pin, server-batch-only) stays on Python.
-            untrusted_pin=bool(untrusted_pin or row.get('server_batch_only') is True),
+            untrusted_pin=untrusted_pin,
             now=now,
+            provider_finish=finish_route is not None,
             **go_terminal,
         )
         if go_outcome is not None:
             return go_outcome
+    else:
+        go_native_record.observe_caller_skip()
+    if not python_admission:
+        raise ValueError(PYTHON_SERVING_OFF)
     from utils.batch_pipeline.language_receipt import auto_language_cohort
 
     receipt_enabled = untrusted_pin or auto_language_cohort(
@@ -824,7 +1064,11 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         for i, (start, duration, _) in enumerate(units)
     ]
     _admission_stage.set('policy')
-    _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])
+    if handback and pending.get('policy') is not None:
+        # Registration policy is immutable. Admission rechecks it on the reservation.
+        policy = BatchUnitPolicy.from_dict(pending['policy'])
+    else:
+        _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])
     binding = ProjectionBinding(
         uid,
         'bp_' + content,
@@ -879,6 +1123,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             MAGIC + json.dumps(manifest, separators=(',', ':')).encode(),
             record_origin=True,
             record_lane_owner=OWNER,
+            **({'handback': True} if handback else {}),
         )
         staged.append(replace(item, audio_uri=uri, timing_store=batch_timing_store(refs)))
     _admission_stage.set('attestation')
@@ -903,6 +1148,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         require_artifacts=True,
         **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
         record_barrier=record_barrier,
+        **({'record_handback': handback} if handback else {}),
         intake={
             'owner_id': uid,
             'owner_key': owner_key(uid),
@@ -921,6 +1167,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Only when this call's intake owns these units: the transaction can also answer busy or
     # completed without admitting them, and a failed admission is retried.
     if _admitted_these_units(admitted, binding.job_id):
+        if handback:
+            go_native_record.observe_handback(handback_state, content)
         await _manual_finish_admitted(
             store,
             uid,
@@ -931,10 +1179,12 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             artifacts.key_for_owner(uid),
             privacy_generation=pending['privacy_generation'],
         )
+    if handback and _admitted_these_units(admitted, binding.job_id):
+        return {**admitted, 'record_handback_committed': True}
     return admitted
 
 
-async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None) -> bool:
+async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None, python_admission=True) -> bool:
     """Drain one bounded pass; return whether a full page warrants another."""
     started = time.monotonic()
     batch_size = record_drain_batch()
@@ -962,7 +1212,12 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         busy_owners.add(owner)
         try:
             try:
-                lease = await run_blocking(db_executor, store.run, lambda tx: claim(tx, segment))
+                # Join the bounded refresh before selecting the lease. The lookup
+                # marker is only an index, so admission still rechecks authority.
+                lookup = go_native_record.lookup_candidate(pending) and await _native_record_cohort_contains(
+                    pending['owner_id']
+                )
+                claimed = await run_blocking(db_executor, store.run, lambda tx: claim(tx, segment, lookup))
             except BatchPrivacyBlocked:
                 # The claim write meets the same privacy fence as admission;
                 # erasure owns the row and this worker moves on. A fence-exempt
@@ -970,8 +1225,9 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                 # rows behind it are not starved; an undeferred row stays due.
                 privacy_blocked = not await defer_privacy_blocked(segment) or privacy_blocked
                 return
-            if lease is None:
+            if claimed is None:
                 return
+            lease, pending = claimed
             token = _admission_stage.set('start')
             outcome, reason = 'error', 'other'
             try:
@@ -998,7 +1254,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
             )
             return False
 
-    def claim(tx, segment):
+    def claim(tx, segment, lookup):
         # Every replica selects the same oldest page. Without a claim, each one
         # repeated the same listing, download and staging for a row until the
         # first finished, multiplying admission work by the replica count. A
@@ -1008,23 +1264,44 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         now = time.time()
         if latest.get('state') != 'record_pending' or latest.get('available_at', 0) > now:
             return None
+        go_native_record.prepare_drain_marker(tx, latest, lookup)
         lease = now + lease_seconds
+        if latest.get(go_native_record.MARKER) == {'lookup': True}:
+            lease = now + go_native_record.POLL_SECONDS
         latest['available_at'] = lease
         latest['record_intake_claimed_at'] = now
         latest.pop('record_intake_retry_at', None)
         tx.put('jobs', segment, latest)
-        return lease
+        return lease, latest
 
     async def admit_and_defer(segment, pending, lease):
         nonlocal partial_count, privacy_blocked, admitted
         partial_count += bool(pending.get('partial_coordinator'))
-        failed = barrier_open = not_ready = False
+        failed = barrier_open = not_ready = inventory_limit = receipt_expired = False
         barrier_error = None
+        lookup = pending.get(go_native_record.MARKER) == {'lookup': True}
+        if lookup:
+            # Only the new lease has a bare hint. Prior hints have already been
+            # resolved in claim(). route() still checks the ledger before audio.
+            pending = pending.copy()
+            pending.pop(go_native_record.MARKER)
         try:
+            # Serving on keeps the call unchanged; only serving off adds the Python-admission refusal.
+            refuse = {} if python_admission else {'python_admission': False}
             if provider_outbox_factory is None:
-                await admit_recording(store, pending)
+                result = await admit_recording(store, pending, **refuse)
             else:
-                await admit_recording(store, pending, provider_outbox_factory=provider_outbox_factory)
+                result = await admit_recording(
+                    store, pending, provider_outbox_factory=provider_outbox_factory, **refuse
+                )
+            if isinstance(result, dict) and result.get('record_handback_committed'):
+                # Atomic transfer consumed this lease. A later seal owns its own wake.
+                admitted += 1
+                return 'advanced', 'none'
+            receipt_expired = isinstance(result, dict) and bool(result.get('page_receipt_expired'))
+            if lookup and (result or {}).get('outcome') in ('go', 'go_pending'):
+                # The original lease already schedules a retry. Do not overwrite a seal wake.
+                return 'deferred', 'none'
         except BatchPrivacyBlocked as error:
             # Privacy cleanup owns erasure; an admission retry cannot bypass it.
             # These rows remain due, so a full page must keep the idle wait.
@@ -1035,7 +1312,16 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         except Exception as error:
             failed = True
             barrier_open = isinstance(error, ValueError) and str(error) == BARRIER_NOT_CLOSED
-            not_ready = failure_backs_off(error)
+            # Both strict inventories use a count limit and no wall-clock
+            # deadline. Repeating an oversized scan every minute re-lists
+            # both chunk buckets and can fetch thousands of manifests.
+            inventory_limit = (
+                _admission_stage.get() in ('discovery', 'partial')
+                and type(error) is TimeoutError
+                and _attempt_reason(error) == 'inventory_limit'
+                and default_on('RECORD_DRAIN_INVENTORY_BACKOFF')
+            )
+            not_ready = failure_backs_off(error) or inventory_limit
             barrier_error = error
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, run=pending.get('partial_run'))
@@ -1060,6 +1346,31 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                 return latest.get('state') != 'dead', False
             now = time.time()
             expired = False
+            enqueued = latest.get('enqueued_at')
+            age = (
+                max(0.0, now - enqueued)
+                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
+                else 0.0
+            )
+            if (
+                batch_held_dead_letter_enabled()
+                and not_ready
+                and not barrier_open
+                and deterministic_record_admission_refusal(str(barrier_error), age)
+                # Only our own unchanged lease: a seal wake or a peer's newer
+                # lease written during admission means the inputs moved.
+                and latest.get('available_at') == lease
+            ):
+                # The same retained bytes refuse the same way on every attempt:
+                # dead-letter instead of re-listing and re-downloading forever.
+                latest.update(
+                    state='dead',
+                    merge_pending=False,
+                    dead_letter_reason='record_admission_refused',
+                    record_dead_letter_at=now,
+                )
+                tx.put('jobs', segment, latest)
+                return False, True
             if barrier_open and latest.get('available_at') == lease and batch_held_dead_letter_enabled():
                 deadline = latest.get('record_dead_letter_deadline_at')
                 if deadline is None:
@@ -1077,15 +1388,22 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                         record_dead_letter_at=now,
                     )
                     expired = True
+            # Count consecutive refusals of one unchanged tail; any other outcome resets.
+            fingerprint = getattr(barrier_error, 'tail_fingerprint', None) if failed else None
+            if fingerprint is not None and str(barrier_error) == TAIL_NOT_DURABLE:
+                previous = latest.get('record_tail_refusals')
+                same = latest.get('record_tail_refusal_fingerprint') == fingerprint and type(previous) is int
+                latest['record_tail_refusal_fingerprint'] = fingerprint
+                latest['record_tail_refusals'] = previous + 1 if same else 1
+            else:
+                latest.pop('record_tail_refusal_fingerprint', None)
+                latest.pop('record_tail_refusals', None)
             delay = 60
-            enqueued = latest.get('enqueued_at')
-            age = (
-                max(0.0, now - enqueued)
-                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
-                else 0.0
-            )
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
+            elif receipt_expired:
+                # Nothing on this row changes by itself; a new upload still pulls it forward.
+                delay = INVENTORY_IDLE_SECONDS
             elif barrier_open and record_drain_barrier_backoff_enabled():
                 # The capture is not finalized yet: back off by how long it has waited.
                 delay = barrier_retry_delay(age)
@@ -1093,10 +1411,14 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                 # A not-ready or deterministic refusal re-lists the conversation and
                 # re-downloads each pack's custody manifest on every attempt: at a
                 # flat 60 s that was ~1.1k manifests/s fleet-wide (2026-12-03,
-                # SCA-6215). Young rows keep the fast retry, the delay is capped at
-                # 15 min, transient failures stay at 60 s, and a seal wake still
-                # pulls a row forward.
-                delay = failure_retry_delay(age)
+                # SCA-6215). Young rows keep the fast retry and the delay is capped
+                # at 15 min, except an inventory-limit refusal, which retries daily
+                # after the first hour (a fixed object count cannot clear). Transient
+                # failures stay at 60 s, and a seal wake still pulls a row forward.
+                # A row already deferred stays up to 24 h out after a kill switch or
+                # rollback unless its available_at is reset. See
+                # docs/listen_pusher_pipeline/changes/2026-12-22-inventory-limit-daily-retry.md.
+                delay = inventory_limit_retry_delay(age) if inventory_limit else failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.
             current = latest.get('available_at', 0)
@@ -1104,6 +1426,10 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                 # A seal committed a due-now wake after our barrier read.
                 # Its wake wins over this stale attempt's 60/900/3600s defer.
                 return False, expired
+            # The Go claim already scheduled its poll. Preserve that write, including
+            # a peer's newer lease, instead of rewriting the identical job.
+            if not failed and latest.get(go_native_record.MARKER) and current != lease and current >= now + delay:
+                return False, False
             latest['available_at'] = max(0 if current == lease else current, now + delay)
             if current == lease and fresh_seal_repair_enabled() and batch_held_dead_letter_enabled():
                 # Certify this exact value as a retry, not an active claim.
@@ -1127,8 +1453,10 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
             _observe_barrier_refusal(metrics.record_barrier_refusals, barrier_error)
             if expired:
                 _observe_barrier_refusal(metrics.record_barrier_aged, barrier_error)
+        if failed and metrics is not None and barrier_cause_metrics_enabled():
+            _observe_tail_refusal(metrics, barrier_error)
         if expired:
-            return 'expired', 'barrier_open'
+            return 'expired', 'barrier_open' if barrier_open else _attempt_reason(barrier_error)
         if failed:
             return 'retry', _attempt_reason(barrier_error)
         if progressed:
@@ -1141,10 +1469,9 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
             await drain_one(segment)
 
     try:
-        segments = await run_blocking(db_executor, store.due, 'record_pending', time.time(), batch_size)
         # Every replica selects the same oldest page; a per-replica order plus
         # the per-row lease keeps replicas from admitting the same rows at once.
-        random.shuffle(segments)
+        segments = await run_blocking(db_executor, select_records, store, time.time(), batch_size)
         remaining = iter(segments)
         # Join every worker even on failure; a retry must not overlap unfinished
         # work from this pass. Across replicas the existing intake/partial CAS

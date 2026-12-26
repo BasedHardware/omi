@@ -15,6 +15,8 @@ class DevicePageHeader extends StatelessWidget {
     required this.connectedDevice,
     this.listening = false,
     this.paused = false,
+    this.pausePending = false,
+    this.resumePending = false,
   });
 
   final BtDevice? pairedDevice;
@@ -24,17 +26,28 @@ class DevicePageHeader extends StatelessWidget {
   final bool listening;
   final bool paused;
 
+  /// The device has not confirmed the pause and may still be recording.
+  final bool pausePending;
+
+  /// It has not confirmed a Resume and may still be muted.
+  final bool resumePending;
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final isConnected = connectedDevice != null;
-    final stateColor = isConnected && !paused ? OmiColors.success : OmiColors.textSecondary;
+    final stateColor = isConnected && !paused
+        ? OmiColors.success
+        : isConnected && pausePending
+            ? OmiColors.textPrimary
+            : OmiColors.textSecondary;
     final stateLabel = !isConnected
         ? l10n.disconnected
         : listening
             ? '${l10n.listening} · ${l10n.connected}'
             : paused
-                ? '${l10n.paused} · ${l10n.connected}'
+                ? '${resumePending ? l10n.waitingForDevice : pausePending ? l10n.captureStillRecording : l10n.paused}'
+                    ' · ${l10n.connected}'
                 : l10n.connected;
     return Column(
       children: [
@@ -132,15 +145,13 @@ class DeviceBatteryGroup extends StatelessWidget {
 }
 
 /// Shown instead of the device controls while the device is not connected.
-class DeviceDisconnectedCard extends StatelessWidget {
-  const DeviceDisconnectedCard({super.key});
+class DeviceDisconnectedMessage extends StatelessWidget {
+  const DeviceDisconnectedMessage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(OmiSpacing.xxl),
-      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxl, vertical: OmiSpacing.lg),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

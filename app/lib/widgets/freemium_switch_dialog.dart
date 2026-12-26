@@ -156,8 +156,37 @@ class FreemiumSwitchHandler {
     return true;
   }
 
+  static NavigatorState? _activeUpgradeNavigator;
+  static bool _openingUpgradeFlow = false;
+
+  /// Runs [action] only while no cap or held-audio upgrade prompt is already opening or visible on
+  /// the active navigator, preventing adjacent Home rows (`PlanChoiceRow` / `HomeLockedRowView` /
+  /// multi-day rows) from stacking sheets or paywalls across async flag, router, or portal awaits.
+  static Future<T?> runGuardedUpgradeFlow<T>(BuildContext context, Future<T?> Function() action) async {
+    final active = _activeUpgradeNavigator;
+    if (_openingUpgradeFlow && (active == null || active.mounted)) return null;
+    final nav = Navigator.maybeOf(context);
+    _openingUpgradeFlow = true;
+    _activeUpgradeNavigator = nav;
+    try {
+      return await action();
+    } finally {
+      if (identical(_activeUpgradeNavigator, nav)) {
+        _openingUpgradeFlow = false;
+        _activeUpgradeNavigator = null;
+      }
+    }
+  }
+
   /// The free-cap sheet and what its choice opens, for the at-cap prompt and a held recording's Upgrade.
-  static Future<void> _showFreeCapSheet(BuildContext context, UsageProvider usage, {required String source}) async {
+  static Future<void> _showFreeCapSheet(BuildContext context, UsageProvider usage, {required String source}) =>
+      runGuardedUpgradeFlow(context, () => _showFreeCapSheetUnlocked(context, usage, source: source));
+
+  static Future<void> _showFreeCapSheetUnlocked(
+    BuildContext context,
+    UsageProvider usage, {
+    required String source,
+  }) async {
     PaywallPacing.markShown();
     PlatformManager.instance.analytics
         .paywallOpened(source, currentPlan: usage.subscription?.subscription.plan.wireName ?? 'unknown');
@@ -193,34 +222,40 @@ class FreemiumSwitchHandler {
 
   /// Home's plan-choice row: the free-cap sheet (Omi Pro first, this phone second) whenever the phone
   /// option exists, also while a credit still pays for the cloud. Otherwise the paywall.
-  static Future<void> openPlanChoice(BuildContext context, {required String source}) async {
-    final usage = context.read<UsageProvider>();
-    if (!usage.showSubscriptionUI) return;
-    if (FreeTierOnDeviceSttFlag.isEnabled() && !await FreeTierOnDeviceSttFlag.killed()) {
-      if (context.mounted) await _showFreeCapSheet(context, usage, source: source);
-      return;
-    }
-    if (!context.mounted) return;
-    if (await PaywallRouter.openVariant(context, source: source)) return;
-    if (!context.mounted) return;
-    await showPlansSheetPrompt(context, source: source);
-  }
+  static Future<void> openPlanChoice(BuildContext context, {required String source}) => runGuardedUpgradeFlow(
+        context,
+        () async {
+          final usage = context.read<UsageProvider>();
+          if (!usage.showSubscriptionUI) return;
+          if (FreeTierOnDeviceSttFlag.isEnabled() && !await FreeTierOnDeviceSttFlag.killed()) {
+            if (context.mounted) await _showFreeCapSheetUnlocked(context, usage, source: source);
+            return;
+          }
+          if (!context.mounted) return;
+          if (await PaywallRouter.openVariant(context, source: source)) return;
+          if (!context.mounted) return;
+          await showPlansSheetPrompt(context, source: source);
+        },
+      );
 
   /// Upgrade on a recording held by the free plan's monthly allowance. The reader asked, so no
   /// pacing or once-a-month gate: the free-cap sheet where it applies (Omi Pro first, this phone
   /// second), else the paywall the router picks, else the plans sheet.
-  static Future<void> openHeldRecordingUpgrade(BuildContext context, {required String source}) async {
-    final usage = context.read<UsageProvider>();
-    if (!usage.showSubscriptionUI) return;
-    if (freeCapEligible(usage) && !await FreeTierOnDeviceSttFlag.killed()) {
-      if (context.mounted) await _showFreeCapSheet(context, usage, source: source);
-      return;
-    }
-    if (!context.mounted) return;
-    if (await PaywallRouter.openVariant(context, source: source)) return;
-    if (!context.mounted) return;
-    await showPlansSheetPrompt(context, source: source);
-  }
+  static Future<void> openHeldRecordingUpgrade(BuildContext context, {required String source}) => runGuardedUpgradeFlow(
+        context,
+        () async {
+          final usage = context.read<UsageProvider>();
+          if (!usage.showSubscriptionUI) return;
+          if ((freeCapEligible(usage) || PlanChoice.of(usage) != null) && !await FreeTierOnDeviceSttFlag.killed()) {
+            if (context.mounted) await _showFreeCapSheetUnlocked(context, usage, source: source);
+            return;
+          }
+          if (!context.mounted) return;
+          if (await PaywallRouter.openVariant(context, source: source)) return;
+          if (!context.mounted) return;
+          await showPlansSheetPrompt(context, source: source);
+        },
+      );
 
   /// With the on-device flag on and this month's usage limit reached, offers transcribing on this phone before
   /// the plans sheet. Returns true when it handled the prompt.

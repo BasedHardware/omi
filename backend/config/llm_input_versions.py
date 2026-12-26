@@ -18,7 +18,9 @@ construction): those must not re-buy anything.
 
 from __future__ import annotations
 
-NOTES_PROMPT_VERSION = 'notes-17'
+NOTES_PROMPT_VERSION = 'notes-18'
+# notes-18 adds the task ownership and implicit-commitment rules (ACTION_ITEM_OWNERSHIP_RULES_ENABLED). They govern
+# new model calls only; validated notes-17 checkpoints for identical inputs stay reusable, so nothing is re-bought.
 # notes-17 applies the normalized response language to one-shot and agentic notes, on top of notes-16.
 # Keep validated notes-16 and earlier checkpoints for identical inputs reusable: new instructions govern
 # new model calls, without rewriting saved titles or re-buying completed notes.
@@ -55,6 +57,7 @@ NOTES_PROMPT_VERSION = 'notes-17'
 # Unchanged notes-4 checkpoints are filtered locally, not invalidated by the
 # quality prompt. Retain the earlier unscaled notes-3 alias.
 NOTES_REUSABLE_PREVIOUS_VERSIONS = (
+    'notes-17',
     'notes-16',
     'notes-15',
     'notes-14',
@@ -70,7 +73,12 @@ NOTES_REUSABLE_PREVIOUS_VERSIONS = (
     'notes-4',
 )
 NOTES_UNSCALED_PREVIOUS_VERSION = 'notes-3'
-L1_PROMPT_VERSION = 'l1-1'
+L1_PROMPT_VERSION = 'l1-3'
+# l1-2 adds the joke, self-introduction, insurance and name rules (MEMORY_BIOGRAPHY_GUARD_ENABLED). They govern new
+# extractions only: a conversation already extracted under l1-1 from identical input is not re-bought.
+# l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on). The owner-labelled prompt is
+# unchanged, so l1-2 and l1-1 checkpoints for identical inputs stay reusable.
+L1_REUSABLE_PREVIOUS_VERSIONS = ('l1-2', 'l1-1')
 
 PROMPT_VERSIONS: dict[str, str] = {
     'notes': NOTES_PROMPT_VERSION,

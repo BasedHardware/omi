@@ -18,6 +18,7 @@ from config.live_stt_resilience import (
     sole_primary_hold_enabled,
 )
 from config.live_stt_registry import DEFAULT_TARGETS, Target, registry, assigned
+from utils.observability.fallback import stt_zero_baseline_enabled
 from utils.stt.live_gate import GateState, begin_trial, transition, generation_allows, reset_generation_floor
 from utils.stt.live_primary_guard import effective_primary_stages
 from utils.stt.live_metrics import (
@@ -191,6 +192,8 @@ class CostHealthMixin(ABC):
         self._init_cost_metrics(targets)
 
     def _init_cost_metrics(self, targets) -> None:
+        # Both settlement-normalized alerts sum every path, but only on backend-listen.
+        seed_settlements = stt_zero_baseline_enabled()
         for target in targets:
             if target.id in self._cost_metrics_targets:
                 continue
@@ -211,8 +214,9 @@ class CostHealthMixin(ABC):
                 COST_OBSERVATIONS.labels(target=target.id, outcome=outcome, reason=reason)
                 for boundary in ('client_gone', 'owner_teardown', 'pod_draining', 'failover_surge'):
                     COST_IGNORED_DEATHS.labels(target=target.id, reason=reason, boundary=boundary)
-                for path in ('close', 'failover', 'connect'):
-                    COST_SETTLEMENTS.labels(target=target.id, outcome=outcome, reason=reason, path=path)
+                if seed_settlements:
+                    for path in ('close', 'failover', 'connect'):
+                        COST_SETTLEMENTS.labels(target=target.id, outcome=outcome, reason=reason, path=path)
 
     @staticmethod
     def _publish_cost_state(target: str, state: GateState) -> None:

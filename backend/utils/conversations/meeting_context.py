@@ -10,6 +10,7 @@ from typing import Any, Callable, Iterable, Optional
 import database.calendar_meetings as calendar_db
 import database.redis_db as redis_db
 from models.calendar_context import CalendarMeetingContext, MeetingParticipant, MeetingParticipantSources
+from utils.conversations import calendar_specificity
 from utils.conversations.meeting_participants import looks_like_ai_agent_name
 from models.conversation import (
     CalendarEventLink,
@@ -864,6 +865,7 @@ def select_overlapping_meeting(
     *,
     started_at: datetime,
     finished_at: datetime,
+    conversation: Any = None,
 ) -> Optional[CalendarMeetingContext]:
     """Pick the stored meeting that best overlaps the conversation window.
 
@@ -872,7 +874,9 @@ def select_overlapping_meeting(
     meeting or the conversation, so a short recording cannot latch onto an
     all-day block. Calendar-backed records outrank screen-derived records, then
     ties break on longest overlap. Returns None when nothing qualifies — the
-    caller degrades to the next source.
+    caller degrades to the next source. Given the ``conversation`` being linked,
+    the specificity rules of ``calendar_specificity`` filter and rank instead of
+    the longest overlap.
     """
     conversation_start = _as_utc(started_at)
     conversation_end = _as_utc(finished_at)
@@ -882,6 +886,7 @@ def select_overlapping_meeting(
 
     best_record: Optional[dict[str, Any]] = None
     best_score: tuple[int, float] = (-1, 0.0)
+    specific = conversation is not None and calendar_specificity.enabled()
     for record in records:
         window = stored_meeting_window(record)
         if window is None:
@@ -900,6 +905,26 @@ def select_overlapping_meeting(
         # fallback stored in the same collection, not a peer calendar source.
         source_priority = 0 if record.get('calendar_source') == 'screen_activity' else 1
         score = (source_priority, overlap)
+        if specific:
+            participants = [p for p in record.get('participants') or () if isinstance(p, dict)]
+            reason = calendar_specificity.rejection(
+                conversation,
+                overlap_seconds=overlap,
+                event_start=meeting_start,
+                event_end=meeting_end,
+                remote=bool(record.get('meeting_link') or record.get('platform'))
+                or calendar_specificity.is_remote_text(record.get('meeting_link')),
+                keywords=calendar_specificity.event_keywords(
+                    record.get('title'), [p.get('name') or p.get('email') for p in participants]
+                ),
+            )
+            if reason is not None:
+                calendar_specificity.reject('stored', reason, conversation)
+                continue
+            score = (
+                source_priority,
+                calendar_specificity.specificity(overlap, meeting_duration, conversation_duration),
+            )
         if score > best_score:
             best_score = score
             best_record = record
@@ -1030,7 +1055,7 @@ def meeting_context_from_redis_mapping(uid: str, conversation: Any) -> Optional[
 
 
 def meeting_context_from_time_overlap(
-    uid: str, started_at: Optional[datetime], finished_at: Optional[datetime]
+    uid: str, started_at: Optional[datetime], finished_at: Optional[datetime], conversation: Any = None
 ) -> Optional[CalendarMeetingContext]:
     """Time-overlap lookup against the user's stored meetings.
 
@@ -1042,7 +1067,9 @@ def meeting_context_from_time_overlap(
     try:
         tolerance = timedelta(minutes=MEETING_SEARCH_TOLERANCE_MINUTES)
         records = calendar_db.get_meetings_in_time_range(uid, started_at - tolerance, finished_at + tolerance)
-        return select_overlapping_meeting(records, started_at=started_at, finished_at=finished_at)
+        return select_overlapping_meeting(
+            records, started_at=started_at, finished_at=finished_at, conversation=conversation
+        )
     except Exception as exc:
         logger.error('Error reading stored meetings by time range for uid %s: %s', uid, exc)
         return None

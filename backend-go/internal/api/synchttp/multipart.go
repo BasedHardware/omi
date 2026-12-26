@@ -41,11 +41,22 @@ func parts(in apix.Input, shared bool) ([]clip, output) {
 	if err != nil || media != "multipart/form-data" || params["boundary"] == "" {
 		return nil, multipartError(shared, "malformed_multipart", "Missing boundary in multipart.")
 	}
-	reader := multipart.NewReader(bytes.NewReader(in.Body), params["boundary"])
-	return readParts(reader, shared)
+	src, size := in.Upload, in.Length
+	if src == nil {
+		src, size = bytes.NewReader(in.Body), int64(len(in.Body))
+	}
+	if size < 0 {
+		size = maxPart
+	}
+	var names []string
+	files, o := readParts(multipart.NewReader(src, params["boundary"]), shared, make([]byte, min(size, maxPart)+1), &names)
+	if o.Status == 0 && in.Uploaded != nil {
+		in.Uploaded(names)
+	}
+	return files, o
 }
 
-func readParts(reader *multipart.Reader, shared bool) ([]clip, output) {
+func readParts(reader *multipart.Reader, shared bool, scratch []byte, names *[]string) ([]clip, output) {
 	var files []clip
 	counts := map[string]int{}
 	for {
@@ -62,19 +73,23 @@ func readParts(reader *multipart.Reader, shared bool) ([]clip, output) {
 			return nil, multipartError(shared, "malformed_multipart", `The Content-Disposition header field "name" must be provided.`)
 		}
 		filename, isFile := params["filename"]
-		if o := countPart(counts, isFile, shared); o.Status != 0 {
+		if o := countPart(counts, names, filename, isFile, shared); o.Status != 0 {
 			return nil, o
 		}
-		data, e := io.ReadAll(io.LimitReader(part, maxPart+1))
-		if e != nil {
+		// Read straight into a single bounded arena. No body copy or growing
+		// ReadAll buffers. One spare byte distinguishes a full part from overflow.
+		n, e := io.ReadFull(part, scratch)
+		if e != nil && !errors.Is(e, io.ErrUnexpectedEOF) && !errors.Is(e, io.EOF) {
 			return nil, multipartError(shared, "malformed_multipart", "Malformed multipart body")
 		}
-		if len(data) > maxPart {
+		if n == len(scratch) {
 			return nil, multipartError(shared, "too_large", "Part exceeded maximum size of 204800KB.")
 		}
 		if name != "files" {
 			continue
 		}
+		data := scratch[:n:n]
+		scratch = scratch[n:]
 		if !isFile {
 			return nil, invalid("body", "files", "value_error", "Value error, Expected UploadFile, received: <class 'str'>", string(data))
 		}
@@ -86,10 +101,12 @@ func readParts(reader *multipart.Reader, shared bool) ([]clip, output) {
 	return files, output{}
 }
 
-func countPart(counts map[string]int, isFile, shared bool) output {
+// countPart also keeps every file name, whatever its field, as Python's form does.
+func countPart(counts map[string]int, names *[]string, filename string, isFile, shared bool) output {
 	kind := "fields"
 	if isFile {
 		kind = "files"
+		*names = append(*names, filename)
 	}
 	counts[kind]++
 	if counts[kind] > 1000 {

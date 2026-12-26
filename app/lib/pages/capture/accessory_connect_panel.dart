@@ -10,8 +10,14 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/accessory_device_list.dart';
+import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart'
-    show accessoryPairingFailureText, releaseAccessory, removeAccessoryDevice;
+    show
+        AccessoryClosedChecklist,
+        accessoryClosedChecks,
+        accessoryPairingFailureText,
+        releaseAccessory,
+        removeAccessoryDevice;
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_pairing_flow.dart';
@@ -22,14 +28,18 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 
-/// The Connect page's body on iOS 18+ (AccessorySetupKit), for three cases:
+/// The Connect page's body on iOS 18+ (AccessorySetupKit), for four cases:
 /// - nothing set up yet: one line and Add Device, which opens Apple's picker;
 /// - one or more devices already set up for this app: "Your devices", nearby first, each connected by
 ///   a tap, with Pair a New Device under it for anything not listed. A set-up device is never handed
 ///   back unseen: with several (old pendants, a house of them) the one picked that way was often not
 ///   the one in hand, and its connect hung;
-/// - a connect or pick in progress or failed: said on the device it is about, or in the status line.
+/// - a connect or pick in progress or failed: said on the device it is about, or in the status line;
+/// - the picker closed with nothing set up: what to check (light, charge, distance), Try Again and
+///   Having trouble?, as onboarding shows it, titled "No Omi Found" when the sheet listed nothing,
+///   under the small picture so all of it fits on a small phone.
 ///
 /// It takes the place of the scan list, which iOS no longer lets the app use to find new devices.
 class AccessoryConnectPanel extends StatefulWidget {
@@ -79,7 +89,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
     // Tests inject [connect]; only the real path gives a failed pick's access back.
     release: (device) async {
-      if (widget.connect == null) await releaseAccessory(device);
+      if (widget.connect == null) await releaseAccessory(device, _onboarding!);
     },
     devices: widget.devices ?? _loadAuthorizedDevices,
     nearby: widget.nearby ?? AccessorySetup.instance.nearby,
@@ -93,6 +103,10 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
   )..addListener(_onFlow);
   StreamSubscription<AccessoryEvent>? _events;
   bool _left = false;
+
+  /// Read up front: leaving the page releases a pick from [dispose], where the context is gone.
+  OnboardingProvider? _onboarding;
+
   bool _reportedSavedAuthorization = false;
 
   Future<List<BtDevice>> _loadAuthorizedDevices() {
@@ -137,6 +151,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
   @override
   void initState() {
     super.initState();
+    if (widget.connect == null) _onboarding = context.read<OnboardingProvider>();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_flow.loadChoices());
     // Removed in Settings → the app → Accessories, or added by the picker: list what is set up now.
@@ -182,7 +197,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     final onListedDevice = listing && _flow.onListedDevice;
     final device = _flow.device;
     return switch (_flow.phase) {
-      // Nothing set up yet: [_FirstDeviceIntro] says it, with a title.
+      // Nothing set up yet, or the picker closed: [_FirstDeviceIntro] says it, with a title.
       AccessoryPairingPhase.idle || AccessoryPairingPhase.cancelled => null,
       AccessoryPairingPhase.picking => l10n.pairingLookingForDevice,
       AccessoryPairingPhase.connecting when onListedDevice => null,
@@ -198,23 +213,26 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // One connect at a time, also when the Watch's page was left. An Omi's own connect keeps the rows live.
+    final held = context.select<OnboardingProvider?, bool>((pairing) => pairing?.isConnectingWatch ?? false);
     final phase = _flow.phase;
     final connected = phase == AccessoryPairingPhase.connected;
     final listing = _flow.choices.isNotEmpty && !connected;
     final status = _status(context, listing: listing);
     final retrySame = _flow.canRetrySame && !listing;
+    final closed = phase == AccessoryPairingPhase.cancelled && !listing;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: OmiSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (widget.header != null) widget.header!(listing),
+          if (widget.header != null) widget.header!(listing || closed),
           if (connected && _flow.device != null) _ConnectedDevice(device: _flow.device!),
           // Only once the list is known to be empty, so it never flashes before "Your devices".
           if (!listing &&
               (!_flow.listsDevices || _flow.choicesLoaded) &&
               (phase == AccessoryPairingPhase.idle || phase == AccessoryPairingPhase.cancelled))
-            const _FirstDeviceIntro(),
+            _FirstDeviceIntro(closed: closed, nothingFound: _flow.nothingFound),
           if (status != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),
@@ -246,7 +264,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
           if (listing) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
-              child: AccessoryDeviceList(flow: _flow),
+              child: AccessoryDeviceList(flow: _flow, enabled: !held),
             ),
             const SizedBox(height: OmiSpacing.lg),
           ],
@@ -272,7 +290,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       key: const Key('connect_accessory_try_again'),
                       label: l10n.tryAgain,
                       expand: true,
-                      onPressed: () => unawaited(_flow.retrySame()),
+                      onPressed: held ? null : () => unawaited(_flow.retrySame()),
                     ),
                     const SizedBox(height: OmiSpacing.xxs),
                   ],
@@ -283,15 +301,15 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       label: l10n.pairingPairNewDevice,
                       icon: Icons.add,
                       expand: true,
-                      onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
+                      onPressed: _flow.isBusy || held ? null : () => unawaited(_flow.pairNew()),
                     )
                   else
                     OmiButton(
                       key: const Key('connect_accessory_add_device'),
-                      label: phase == AccessoryPairingPhase.failed ? l10n.tryAgain : l10n.pairingAddDevice,
+                      label: phase == AccessoryPairingPhase.failed || closed ? l10n.tryAgain : l10n.pairingAddDevice,
                       expand: true,
                       // Fire and forget: the button must not spin for the flow it starts.
-                      onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
+                      onPressed: _flow.isBusy || held ? null : () => unawaited(_flow.pairNew()),
                     ),
                   if (listing && !_flow.isBusy)
                     Padding(
@@ -303,6 +321,26 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                         style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
                       ),
                     ),
+                  // The picker closed: Omi's pairing help (light, power, restart), as onboarding.
+                  if (closed) ...[
+                    const SizedBox(height: OmiSpacing.xxs),
+                    OmiButton.tertiary(
+                      key: const Key('connect_accessory_trouble'),
+                      label: l10n.pairingHavingTrouble,
+                      expand: true,
+                      maxLines: null,
+                      onPressed: () => OmiPairingHelpSheet.show(context),
+                    ),
+                  ],
+                  // Apple's sheet lists Bluetooth accessories only. Last, so nothing about pairing an Omi moves.
+                  AppleWatchConnectRow(
+                    enabled: !_flow.isBusy,
+                    onConnected: () {
+                      if (_left) return;
+                      _left = true;
+                      widget.onConnected();
+                    },
+                  ),
                   if (widget.onSkip != null) ...[
                     const SizedBox(height: OmiSpacing.xxs),
                     OmiButton.tertiary(
@@ -362,29 +400,50 @@ class _ConnectedDevice extends StatelessWidget {
   }
 }
 
-/// Nothing set up for this app yet: a title and one line over Add Device.
+/// Nothing set up for this app yet: a title and one line over Add Device. After the picker closed,
+/// what to check instead of the line, titled "No Omi Found" when the sheet listed nothing.
 class _FirstDeviceIntro extends StatelessWidget {
-  const _FirstDeviceIntro();
+  const _FirstDeviceIntro({required this.closed, required this.nothingFound});
+
+  final bool closed;
+  final bool nothingFound;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final title = closed && nothingFound ? l10n.findDeviceNoneTitle : l10n.pairingPowerOnTitle;
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),
       child: Column(
         children: [
-          Text(
-            l10n.pairingPowerOnTitle,
-            key: const Key('connect_accessory_intro_title'),
-            textAlign: TextAlign.center,
-            style: OmiType.title3.copyWith(color: OmiColors.textPrimary),
+          Semantics(
+            header: true,
+            child: Text(
+              title,
+              key: const Key('connect_accessory_intro_title'),
+              textAlign: TextAlign.center,
+              style: OmiType.title3.copyWith(color: OmiColors.textPrimary),
+            ),
           ),
           const SizedBox(height: OmiSpacing.xxs),
-          Text(
-            l10n.pairingPowerOnSubtitle,
-            textAlign: TextAlign.center,
-            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-          ),
+          if (closed)
+            // The status line above goes when the sheet closes: this region says what happened instead.
+            Semantics(
+              liveRegion: true,
+              container: true,
+              excludeSemantics: true,
+              label: [title, ...accessoryClosedChecks(context).map((check) => check.text)].join('\n'),
+              child: const Padding(
+                padding: EdgeInsets.only(top: OmiSpacing.xs),
+                child: AccessoryClosedChecklist(key: Key('connect_accessory_closed_checklist')),
+              ),
+            )
+          else
+            Text(
+              l10n.pairingPowerOnSubtitle,
+              textAlign: TextAlign.center,
+              style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+            ),
         ],
       ),
     );

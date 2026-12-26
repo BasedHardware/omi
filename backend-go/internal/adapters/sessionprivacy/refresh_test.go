@@ -75,10 +75,10 @@ func TestRefreshSelectsOnlyInflightOwners(t *testing.T) {
 	}
 	var due time.Time
 	var paidCalls int
-	err = s.pool.QueryRow(ctx, `SELECT c.staging_purge_at,u.paid_calls
-		FROM session_chunks c JOIN owner_usage u USING (uid)
+	err = s.pool.QueryRow(ctx, `SELECT c.staging_purge_at,(SELECT COALESCE(sum(paid_calls),0) FROM owner_usage u WHERE u.uid=c.uid)
+		FROM session_chunks c
 		WHERE c.uid='legacy' AND c.state='failed' AND c.staging_purge_if_refused_at IS NULL`).Scan(&due, &paidCalls)
-	if err != nil || !due.Equal(deferred) || paidCalls != 1 {
+	if err != nil || !due.Equal(deferred) || paidCalls != 0 {
 		t.Fatalf("refreshed cleanup = %v, want %v, paid calls = %d, err = %v", due, deferred, paidCalls, err)
 	}
 }

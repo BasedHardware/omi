@@ -1,6 +1,7 @@
 package taskintegrationsstore
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -19,9 +20,10 @@ func TestConnectionQueryRequestsOnlyConnectedAcrossPages(t *testing.T) {
 		first[i] = docstore.ScanRow{Path: "users/uid-test-1/task_integrations/a"}
 	}
 	scans := 0
-	connections, err := scanConnections(func(gotParent []string, page docstore.GroupScan) ([]docstore.ScanRow, error) {
+	call := apitest.CallForTest(t, "uid-test-1")
+	connections, err := scanConnections(t.Context(), call, func(_ context.Context, live docstore.Live, page docstore.GroupScan) ([]docstore.ScanRow, error) {
 		scans++
-		if len(gotParent) != 0 || page.Collection != "task_integrations" || !slices.Equal(page.Fields, []string{"connected"}) {
+		if live.Tenant() != "uid-test-1" || page.Collection != "task_integrations" || !slices.Equal(page.Fields, []string{"connected"}) {
 			t.Fatalf("unapproved document query: %+v", page)
 		}
 		if scans == 1 && page.AfterPath == "" {

@@ -47,6 +47,9 @@ extension _RecordingTransferDrain on SyncProvider {
         .toList();
     final hadEligibleWals = eligibleWals.isNotEmpty;
     if (!hadEligibleWals) return const RecordingTransferDrainResult.skipped();
+    // locked_uplink_park: a pass that began before the park must not dispatch once it holds.
+    final coordinator = RecordingTransferCoordinator.instance;
+    if (coordinator.holdActiveDispatch()) return const RecordingTransferDrainResult.held();
 
     // Reconciles a persisted fair-use cooldown the server may already have
     // lifted; without it a stale local deadline outlives the restriction.
@@ -54,6 +57,7 @@ extension _RecordingTransferDrain on SyncProvider {
     // consumes no upload quota, and the upload phases carry their own guard.
     await _uploadGate.prepareToUpload();
     if (!_isCurrent(generation) || cancelled()) return const RecordingTransferDrainResult.contended();
+    if (coordinator.holdActiveDispatch()) return const RecordingTransferDrainResult.held();
 
     _admittedWorkGeneration = generation;
     _updateSyncState(_syncState.toIdle(), generation);

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,35 @@ import (
 )
 
 const instant = 1800000000
+
+func TestUploadDeclaresDeviceHeaders(t *testing.T) {
+	for _, route := range UploadDeclaration(nil).Routes {
+		if route.Method != http.MethodPost || route.Pattern != local {
+			continue
+		}
+		for _, key := range []string{"X-App-Platform", "X-Device-Id-Hash"} {
+			if !slices.Contains(route.Policy.Headers, key) {
+				t.Errorf("upload device lookup requires %s", key)
+			}
+		}
+		return
+	}
+	t.Fatal("missing sync upload route")
+}
+
+func TestBusyOrdinaryUploadForwardsBeforeDeadline(t *testing.T) {
+	processing := make(chan struct{}, 1)
+	processing <- struct{}{} // Another upload owns the decode slot.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	c := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
+	body := strings.NewReader("untouched")
+	in := apix.Input{Upload: body}
+	out, err := (Ports{OrdinaryOnly: true}).processUpload(ctx, c, in, nil, processing)
+	if err != nil || !out.ForwardUpload || ctx.Err() != nil || body.Len() != len("untouched") || len(processing) != 1 {
+		t.Fatalf("busy upload: forward=%v err=%v context=%v remaining=%d slots=%d", out.ForwardUpload, err, ctx.Err(), body.Len(), len(processing))
+	}
+}
 
 func TestFilename(t *testing.T) {
 	for _, test := range []struct {

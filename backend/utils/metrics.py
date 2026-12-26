@@ -2,7 +2,7 @@ import re
 import threading
 from typing import TYPE_CHECKING, Any
 
-from config.backend_sync_workers import sidecar_port, worker_directory
+from config.backend_sync_workers import sidecar_port
 from database.fsr_cache_telemetry import OMI_FALLBACK_TOTAL as OMI_FALLBACK_TOTAL
 from utils.conversation_relevance_labels import DECISION_TRIGGERS, TERMINAL_METRIC_TRIGGERS, TERMINAL_METRIC_REASONS
 
@@ -462,7 +462,14 @@ OMI_CHAT_SEARCH_TOOL_OUTCOMES_TOTAL = Counter(
 
 # Export zero-valued children from a healthy but idle process. This lets
 # Prometheus/Grafana distinguish no user traffic from an absent scrape target.
-for _outcome in ('success', 'skipped_discarded', 'skipped_no_structured', 'skipped_stale', 'error'):
+for _outcome in (
+    'success',
+    'skipped_discarded',
+    'skipped_no_structured',
+    'skipped_stale',
+    'skipped_pinecone_disabled',
+    'error',
+):
     OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome=_outcome)
 for _path in ('keyword', 'vector', 'transcript', 'firestore'):
     for _outcome in ('ok', 'degraded', 'empty'):
@@ -800,6 +807,7 @@ OMI_QUEUE_NAMES = (
     'vector_repair_outbox',
     'task_recurrence_inbox',
     'frame_deletion_outbox',
+    'conversation_search_index_jobs',
 )
 
 # Closed queue inventory bounds cardinality. Before the first tick, age absence
@@ -893,7 +901,6 @@ for _app_review_platform in ('ios', 'android'):
     for _app_review_reason in (
         AppReviewConfigReason.CREDENTIALS_UNAVAILABLE,
         AppReviewConfigReason.STORE_API_ERROR,
-        AppReviewConfigReason.RECONCILIATION_REPAIR,
         AppReviewConfigReason.LIVE_HIDE_CLEARED,
         AppReviewConfigReason.SUBMISSION_TOKEN_UNAVAILABLE,
         AppReviewConfigReason.SUBMISSION_TOKEN_REJECTED,
@@ -1519,7 +1526,8 @@ OMI_ENRICHMENT_EARLY_ABORT_TOTAL = Counter(
 )
 OMI_ACTION_ITEM_REFRESH_TOTAL = Counter(
     'omi_action_item_refresh_total',
-    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled',
+    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled'
+    '|late_unmatched (rebuilds, not tasks)',
     ['outcome'],
 )
 
@@ -1611,6 +1619,12 @@ MEMORY_HISTORICAL_SUPPRESSION_TOTAL = Counter(
     'memory_historical_suppression_total',
     'Historical rows suppressed by canonical identity or canonical state',
     ['reason'],
+)
+
+OMI_CONVERSATION_LIST_PAGES_TOTAL = Counter(
+    'omi_conversation_list_pages_total',
+    'Completed conversation list requests by bounded paging shape and discard filter',
+    ['paging', 'include_discarded'],
 )
 
 LIST_READ_REQUEST_TOTAL = Counter(
@@ -1786,14 +1800,7 @@ def metrics_response() -> 'Response':
     # /metrics route needs the web framework.
     from fastapi import Response
 
-    registry = REGISTRY
-    if directory := worker_directory():
-        # Shared metrics imports must stay usable without the Prometheus subpackages
-        # and worker runtime. Only the opted-in scrape needs the group registry.
-        from utils.sync.worker_metrics import worker_group_registry
-
-        registry = worker_group_registry(directory)
-    return Response(content=generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
+    return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
 
 
 _sidecar_server_lock = threading.Lock()

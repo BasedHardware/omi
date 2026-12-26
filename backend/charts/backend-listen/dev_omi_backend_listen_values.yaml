@@ -204,6 +204,8 @@ env:
     value: "false"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
     value: "24"
+  - name: SYNC_BACKFILL_MAX_AGE_SECONDS
+    value: "2592000"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_LAZY_ENABLED
@@ -230,6 +232,8 @@ env:
     value: "true"
   - name: BATCH_HELD_DEAD_LETTER_ENABLED
     value: "true"
+  - name: BATCH_GO_USAGE_PUBLISH_ENABLED
+    value: "true"
   - name: BATCH_PARKED_JOB_SWEEPER_ENABLED
     value: "true"
   - name: RECORD_INTAKE_AGE_PRIORITY_ENABLED
@@ -249,7 +253,7 @@ env:
   - name: RECORD_SEAL_OVERLAP_TRIM_ENABLED
     value: "true"
   - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
-    value: "off"
+    value: "true"
   - name: BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED
     value: "off"
   - name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED
@@ -361,28 +365,12 @@ env:
     value: "true"
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
     value: "off"
-  - name: CAPTURE_GROUP_CONTAINMENT_MODE
-    value: "off"
-  - name: NOTES_PACKET_V2_MODE
-    value: "off"
-  - name: CALLS_RECAP_MODE
-    value: "off"
   # Keep these aligned with the development GitHub environment variables used
   # by the Cloud Run backend; api.omiapi.com is served by backend-listen.
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE
     value: "https://backend-dt5lrfkkoa-uc.a.run.app"
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA
     value: "1031333818730-compute@developer.gserviceaccount.com"
-  - name: TRANSCRIPTION_SHADOW_ENABLED
-    value: "false"
-  - name: TRANSCRIPTION_SHADOW_KILL_SWITCH
-    value: "false"
-  - name: TRANSCRIPTION_SHADOW_UID_ALLOWLIST
-    value: ""
-  - name: TRANSCRIPTION_SHADOW_PERCENT
-    value: "0"
-  - name: TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS
-    value: "0"
   - name: REFERRAL_PUBLIC_BASE_URL
     value: "https://api.omiapi.com"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
@@ -444,6 +432,10 @@ env:
     value: "http://dev-omi-llm-gateway.dev-omi-backend.svc.cluster.local:8080"
   - name: OMI_ENV_STAGE
     value: "dev"
+  # Zero-baseline omi_fallback_total STT matrix for the listen alerts; only listen
+  # builds it (utils/observability/fallback.py). Remove to drop it here too.
+  - name: OMI_FALLBACK_STT_ZERO_BASELINE
+    value: "1"
   # Development-only dogfood capture. The capture runtime compares this exact
   # Firebase UID; do not replace it with an email or a broad user allowlist.
   - name: OMI_PARITY_PACK_CAPTURE
@@ -534,10 +526,7 @@ env:
     value: "http://vad.omiapi.com:80/v1/vad"
   - name: HOSTED_SPEAKER_EMBEDDING_API_URL
     value: "http://diarizer.omiapi.com:80"
-  - name: HOSTED_TRANSLATION_API_URL
-    value: "http://nllb.omiapi.com"
-  # Mirrors prod (Luna only). The dev NLLB service stays reachable at
-  # HOSTED_TRANSLATION_API_URL for experiments: set this to "nllb,luna".
+  # Mirrors prod (Luna only).
   - name: TRANSLATION_SERVICE_MODELS
     value: "luna"
   - name: TRANSLATION_CACHE_TTL
@@ -569,6 +558,9 @@ env:
         key: PINECONE_API_KEY
   - name: PINECONE_INDEX_NAME
     value: "memories-backend-dev"
+  # SCA-8262: "off" registers every new owner legacy; opt in with "ns2,ns4".
+  - name: PINECONE_NEW_OWNER_PARTITION_FAMILIES
+    value: "off"
   - name: REDIS_DB_PORT
     value: "13151"
   - name: REDIS_DB_PASSWORD
@@ -848,10 +840,12 @@ livenessProbe:
   failureThreshold: 30
   periodSeconds: 10
 
+# /v1/ready answers 503 once the pod drains (liveness stays on the TCP check).
 readinessProbe:
-  tcpSocket:
+  httpGet:
+    path: /v1/ready
     port: 8080
-  failureThreshold: 30
+  failureThreshold: 3
   periodSeconds: 10
 
 startupProbe:
@@ -895,17 +889,23 @@ podDisruptionBudget:
   minAvailable: "80%"
   # maxUnavailable: "20%"
 
+# Zero-drop rolls: never take a serving pod away before its replacement is
+# Ready, and surge four at a time because each old pod now drains for ~4.5 min.
 strategy:
   type: RollingUpdate
   rollingUpdate:
-    maxUnavailable: 1
-    maxSurge: 2
+    maxUnavailable: 0
+    maxSurge: 4
 
-terminationGracePeriodSeconds: 120
+# Ready -> 503, then 20s removal + <=180s jitter + <=10s parallel closes.
+# curl has 10s slack. On failure let TERM run immediately (up to 35s for
+# removal, compressed jitter and close). 220 + 35 + 60s Uvicorn leaves
+# 45s for lifespan cleanup. Keep LB connectionDraining.drainingTimeoutSec >= 300.
+terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      command: ["sh", "-c", "sleep 15"]
+      command: ["curl", "-sf", "-m", "220", "-X", "POST", "http://127.0.0.1:8080/__internal/drain?wait=true"]
 
 # Local scratch for parity-pack capture. Cassettes are also best-effort exported
 # to gs://based-hardware-dev-omi-parity-pack-v0/parity-pack/v0 on persist and on

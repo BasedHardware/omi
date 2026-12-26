@@ -1,0 +1,93 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "W1 Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "users:uid-test-w1:client_device_write:ios_abcdef01": "1",
+      "users:uid-test-w1:platform_write:mobile": "1"
+    }
+  },
+  "id": "users-w1-geolocation-throttle-held",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6bd5fd2e81d8089784cc555230f814b9bef27ca0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "w1.activity-throttle"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "message": null,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "users:uid-test-w1:geolocation": {
+        "ttl": 1800,
+        "type": "string",
+        "value": "{\"latitude\": 52.52001, \"longitude\": 13.40495, \"captured_at\": \"2026-01-02 03:00:00+00:00\", \"capture_source\": \"current_position\", \"accuracy\": 12.5}"
+      }
+    },
+    "status": 200
+  },
+  "unit": "users",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "iOS"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef01"
+      ],
+      [
+        "X-App-Version",
+        "1.0.5+240"
+      ]
+    ],
+    "json": {
+      "accuracy": 12.5,
+      "capture_source": "current_position",
+      "captured_at": "2026-01-02T03:00:00Z",
+      "latitude": 52.52001,
+      "longitude": 13.40495
+    },
+    "method": "PATCH",
+    "path": "/v1/users/geolocation",
+    "query": []
+  }
+}

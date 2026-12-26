@@ -17,7 +17,6 @@ import {
   FlaskConical,
   Truck,
   ShieldAlert,
-  ThumbsDown,
   CalendarClock,
 } from "lucide-react";
 
@@ -67,11 +66,6 @@ export const sections = [
       },
       { title: "Notifications", href: "/dashboard/notifications", icon: Bell },
       { title: "CSAT", href: "/dashboard/csat", icon: Star },
-      {
-        title: "Negative Feedback",
-        href: "/dashboard/feedback",
-        icon: ThumbsDown,
-      },
       { title: "Fair Use", href: "/dashboard/fair-use", icon: ShieldAlert },
     ],
   },

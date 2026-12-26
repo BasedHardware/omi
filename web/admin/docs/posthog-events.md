@@ -89,10 +89,11 @@ It measures reaching Continue on the voice step, not a saved voice profile.
 | `Recording Started` | Flutter mobile capture (phone mic and pendant; live and Transcribe Later) | Exactly once after the native/BLE capture path confirms it started producing audio: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart), owned by [`CaptureController`](../../../app/lib/services/capture/capture_controller.dart) | Client-minted `recording_id` UUID and closed `recording_source=phone_mic_live|phone_mic_batch|phone_mic_batch_auto|pendant_live|pendant_batch`. Live sessions send the same UUID to `/v4/listen` as `client_conversation_id`, making it the resulting conversation and backend recording-session ID. | Not alerted; denominator for the mobile recording pipeline. |
 | `Desktop Recording Stopped` | macOS desktop capture | Once when desktop transcription stops: [`PostHogManager.transcriptionStopped`](../../../desktop/macos/Desktop/Sources/PostHogManager.swift) | Closed `platform=macos` and non-negative `word_count`. A positive word count is a successful transcribed-speech output proxy; `Desktop Recording Started` alone is only an attempt. | Not alerted; successful capture-output numerator for the Omi TV usage panel. |
 | `Recording Completed` | Flutter mobile capture | Exactly once when a started phone-mic or pendant capture stops, including controller disposal: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart) | Start-event fields plus non-negative `duration_seconds` and closed `reason=user_stopped|user_discarded|device_disconnected|mode_changed|pipeline_closed|unknown` (`user_discarded`: Undo on Home's recording bar). | Not alerted; terminal completion joined by `recording_id`. |
-| `Recording Start Failed` | Flutter mobile capture | Exactly once when an ID was prepared but capture could not start; no `Recording Started` event is emitted for that attempt: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart) | `recording_id`, `recording_source`, and closed `failure_class=permission_denied|capture_unavailable|pipeline_unavailable|pipeline_closed|user_discarded|unknown`. No raw errors. | Not alerted; start-failure numerator joined by `recording_id`. |
+| `Recording Start Failed` | Flutter mobile capture | Exactly once when an ID was prepared but capture could not start; no `Recording Started` event is emitted for that attempt. A pendant muted before audio and an Undo before start are not failures and emit no terminal event: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart) | `recording_id`, `recording_source`, and closed `failure_class=permission_denied|capture_unavailable|pipeline_unavailable|pipeline_closed|unknown`. No raw errors. | Not alerted; start-failure numerator joined by `recording_id`. |
 | `Recording Upload Started` | Flutter mobile offline-audio queue (iOS/Android) | Once after account-cutover and rate-limit admission, immediately before every `/v2/sync-local-files` request: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Opaque `upload_attempt_id`; `recording_id` when the WAL is already bound to a conversation; `file_count`, `total_bytes`, boolean `claims_live_capture`, boolean `held_for_user` (a Transcribe Later recording the person sent, as opposed to automatic sync), and closed `upload_source=offline_audio_queue`. No filenames or paths. | Not alerted; denominator for upload completion/failure rate and latency. |
 | `Recording Upload Completed` | Flutter mobile offline-audio queue (iOS/Android) | Exactly once when an admitted upload request returns HTTP 200 (completed) or 202 (accepted): [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Start-event fields plus `duration_seconds` and closed `result=accepted|completed`. | Not alerted; terminal success numerator joined by `upload_attempt_id`. |
 | `Recording Upload Failed` | Flutter mobile offline-audio queue (iOS/Android) | Exactly once when an admitted upload request throws; admission blocks do not masquerade as network attempts: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Start-event fields plus `duration_seconds` and closed `failure_class=rate_limited|timeout|network|authentication|server|refused|unknown` (`refused` = the server answered a 4xx other than 401/403 (`authentication`), 429 (`rate_limited`) and 408 (`unknown`); before 2026-12-12 builds these were `unknown`). On a refusal, `server_code` carries the server's body code (for example `sync_batch_privacy_blocked`, `audio_decode_failed`) when it is one of the upload routes' listed codes (`syncUploadServerCodes`, a subset of the backend `BODY_CODES`); any other value is omitted, so it is never free text. Never includes raw errors. | Not alerted; terminal failure numerator joined by `upload_attempt_id`. |
+| `Recording Upload Held` | Flutter mobile offline-audio queue (iOS/Android) | Once per refused upload whose files leave the ordinary backoff: an explicit refusal parks them, or a 503 at least 72 hours after the first refusal moves them to one retry a day. Also once per recording an earlier build parked without a reason, when the permission check answers: [`SyncUploadGate`](../../../app/lib/services/wals/sync_upload_gate.dart) | `file_count`, closed `hold=parked|daily_retry`, closed `reason=privacy|own_key|temporary_503|recheck|other`. No ids, filenames or paths. `parked` with `temporary_503` appears only with `mobile-wal-temporary-503-retry-off`. Default sample; reweight by `omi_sample_pct`. | Not alerted; parked files by reason. |
 | `Transcript Started` | Backend `/v4/listen` provider lane | Once, when an Omi-owned live STT attempt receives its first nontrivial audio frame: [`LiveSTTAttempt`](../../../backend/utils/observability/transcription.py) | `recording_id`, `conversation_id` when allocated, closed `transcription_source`, bounded `stt_provider`, configured `stt_model`, `transcript_language`, and bounded `app_platform`. `uid` is only the PostHog `distinct_id`. No transcript content. | Not alerted; live transcription denominator. |
 | `Transcript Completed` | Backend `/v4/listen` provider lane | Exactly once when a nonempty transcript is successfully delivered to the client WebSocket: [`LiveSTTAttempt.finish`](../../../backend/utils/observability/transcription.py) | Start-event fields plus non-negative `duration_seconds` and bounded terminal `phase`. | Not alerted; terminal success and first-transcript latency joined by `recording_id`. |
 | `Transcript Failed` | Backend `/v4/listen` provider lane | Exactly once when an accepted live STT attempt terminates on a provider or pipeline failure before successful delivery: [`ListenSessionRuntime._finish_live_transcription`](../../../backend/routers/listen/runtime.py) | Start-event fields plus non-negative `duration_seconds` and bounded failure `phase`. Raw provider errors are excluded. | Not alerted; terminal failure numerator joined by `recording_id`. |
@@ -168,6 +169,12 @@ default, warehouse syncs, the budget and price tiers, and one entry per event
 with its measured `est_events_per_day`, `identified`, `purpose` and `reader`.
 It is the source of truth; this page does not repeat its rates.
 
+The repository is public. An event that counts users, sign-ins, onboarding or
+subscriptions, and every event kept at 100%, carries one of the two group
+averages in `measured.private_counts` instead of its own count. The groups add
+up to the measured total, so the cost estimate holds. Read real counts in
+PostHog and keep them out of the file, its notes and the pull request.
+
 To change sampling:
 
 1. Edit `contracts/analytics/posthog.json` in a pull request. Never PATCH a Hog
@@ -218,17 +225,16 @@ containing `onboard`, `paywall`, `subscri`, `purchase`, `checkout`, `trial`,
     `found_kind_<service|name|company|unmatched>` counts them per descriptor kind. iOS 26.3
     hands back an empty descriptor, so a find is classified from its advertisement.
   - `limitless_ad_service` and `limitless_ad_no_service` count Limitless finds whose
-    advertisement does or does not list the Limitless service UUID.
+    advertisement does or does not list the Limitless service UUID. When no primary catalog
+    service matches, a single catalog UUID in service data also counts as advertised.
+  - The discovery query reports single-row Limitless picks that discovery could not classify
+    as a subset of unmatched finds. A selection alone gives no evidence of a name or service.
   - `picker_empty` marks a closed sheet that never listed a row.
 
   Every value is a bounded count; no event carries identifiers or names. Use the
   [discovery query](../../../contracts/analytics/consumers/ios-accessory-picker-discovery.sql).
 
-SCA-6563 keeps `Connect Accessory Picker` in full. A read-only HogQL
-aggregate on PostHog project 302298, run at 04:26 UTC on Dec 8, 2026,
-counted 99 retained events in the complete UTC days Dec 1 through Dec 7.
-Weighting by `100 / omi_sample_pct` gave 4,950 events, rounded up to
-708 per day for the contract.
+SCA-6563 keeps `Connect Accessory Picker` in full.
 
 The [HogQL outcomes query](../../../contracts/analytics/consumers/ios-accessory-setup-outcomes.sql)
 groups the four events by app namespace, build, and their outcome fields.

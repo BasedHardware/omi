@@ -180,7 +180,8 @@ def test_pl1004_closed_month_idle_drain_preserves_ordinary_priority(h, monkeypat
         assert queue.enqueue(WorkItem(segment, h.uid('owner'), now, f'gs://synthetic/{segment}', 30, priority), now)
 
     ordinary = queue.pull(now, 32)
-    assert [lease.item.priority for lease in ordinary] == [Priority.FRESH, Priority.RECENT, Priority.DEEP]
+    assert [lease.item.priority for lease in ordinary] == [Priority.FRESH, Priority.RECENT]
+    assert [lease.item.priority for lease in queue.pull(now, 32)] == [Priority.DEEP]
     backlog = queue.pull(now, 32)
     assert len(backlog) == 8
     assert all(lease.item.priority == Priority.BACKLOG for lease in backlog)

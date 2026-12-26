@@ -103,7 +103,10 @@ def _is_valid_voice_id(voice_id: str) -> bool:
 async def tts_synthesize(
     req: TtsSynthesizeRequest,
     uid: str = Depends(
-        cast(Callable[..., str], _auth_module.with_rate_limit(auth.get_current_user_uid, "tts:synthesize"))
+        cast(
+            Callable[..., str],
+            _auth_module.with_rate_limit(auth.get_current_user_uid, "tts:synthesize", fail_closed=True),
+        )
     ),
 ):
     """Synthesize MP3 speech through Gemini, with a legacy rollback path."""
@@ -136,6 +139,8 @@ async def tts_synthesize(
         burst_window_secs=_TTS_BURST_WINDOW_SECS,
         daily_char_limit=_TTS_DAILY_CHAR_LIMIT,
     )
+    if status == -1:
+        raise HTTPException(status_code=503, detail="TTS rate limiting is unavailable")
     if status == 1:
         logger.warning(f"tts_synthesize: burst rate limit exceeded uid={uid}")
         raise HTTPException(
@@ -150,7 +155,6 @@ async def tts_synthesize(
             detail="Daily TTS character limit exceeded. Resets at midnight in your time zone.",
             headers={"Retry-After": str(retry_after or 3600)},
         )
-    # status == -1 (Redis error): fail-open intentionally — TTS is best-effort.
 
     try:
         provider = get_tts_provider()

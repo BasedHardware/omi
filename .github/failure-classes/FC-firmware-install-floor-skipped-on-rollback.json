@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-firmware-install-floor-skipped-on-rollback",
+  "family": "duplicated-implementation",
+  "violated_contract": "Every app path that offers a firmware release for install must apply that release's min_version floor. The stable lookup used by rollback ignores minimum_firmware_required by design, and neither the rollback page nor its Device Settings row checked min_version, so CV1 pendants on 3.0.21 were offered stable 3.0.26 (min 3.0.22) after the forward lookup had stopped offering it. A floor that a failed revision read ('' or Unknown) or an unparseable min_version silently passes is the same defect.",
+  "canonical_prevention": "Decide whether a release may install over the pendant's firmware with DeviceUtils.firmwareFloor on every offer path (forward page, rollback page, Device Settings rollback row). It normalizes versions as the backend does (trim, leading v/V), refuses a failed revision read and an unparseable declared minimum, and lets only an absent minimum or a custom non-semver build through. Test each offer path below, at and above the floor, with the read-failure sentinels and with a malformed minimum.",
+  "canonical_prevention_artifact": [
+    "app/test/utils/device_test.dart",
+    "app/test/providers/device_provider_stable_rollback_test.dart",
+    "app/test/widgets/firmware_update_battery_render_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/pages/home/firmware_update.dart",
+    "app/lib/pages/settings/device_settings.dart"
+  ],
+  "status": "open"
+}

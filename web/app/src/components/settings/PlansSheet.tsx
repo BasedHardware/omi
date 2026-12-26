@@ -1,5 +1,6 @@
 'use client';
 
+import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
 import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
 
 import * as Dialog from '@radix-ui/react-dialog';
@@ -9,7 +10,6 @@ import { cn } from '@/lib/utils';
 import { useState, useEffect, useRef } from 'react';
 import {
   getAvailablePlans,
-  createCheckoutSession,
   upgradeSubscription,
   cancelSubscription,
   getCustomerPortal,
@@ -20,7 +20,12 @@ import type {
   PricingOption,
   AvailablePlansResponse,
 } from '@/types/user';
-import { decodePlan, planDisplayName, planGrantsPaidCapability } from '@/types/user';
+import {
+  decodePlan,
+  hasRecurringStripeSubscription,
+  planDisplayName,
+  planGrantsPaidCapability,
+} from '@/types/user';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { TranscriptionUsageMeter } from './TranscriptionUsageMeter';
 import { DEFAULT_PLAN_FEATURES } from '@/lib/planFeatures';
@@ -70,6 +75,8 @@ export function PlansSheet({
     ? subscription.plan_identity ?? decodePlan(subscription.plan)
     : null;
   const isPaid = planIdentity ? planGrantsPaidCapability(planIdentity) : false;
+  const hasStripeSubscription = hasRecurringStripeSubscription(subscription);
+  const checkout = useCheckoutCode(isLoading);
   const currentPlanName = planIdentity
     ? planDisplayName(planIdentity)
     : 'Plan unavailable';
@@ -183,8 +190,8 @@ export function PlansSheet({
       const interval = option?.interval ?? option?.title ?? 'unknown';
 
       trackUpgradePlanSelected(tier, interval, 'web_plans');
-      // If already subscribed and selecting a different plan, use upgrade endpoint
-      if (isPaid && !isCanceling_ && !isCurrentPlan) {
+      // If already subscribed on a recurring Stripe subscription and selecting a different plan, use upgrade endpoint
+      if (isPaid && hasStripeSubscription && !isCanceling_ && !isCurrentPlan) {
         purchaseRoute = 'upgrade';
         const result = await upgradeSubscription(priceId);
         if (result?.status === 'success' || result?.scheduled_start) {
@@ -197,7 +204,7 @@ export function PlansSheet({
       } else {
         // New subscription or reactivation
         purchaseRoute = 'checkout';
-        const result = await createCheckoutSession(priceId);
+        const result = await checkout.startCheckout(priceId);
         if (result?.url) {
           // Stripe Checkout opens in a new tab. The parent page never sees the
           // cancel URL Stripe returns to, so Upgrade Cancelled is not emitted
@@ -349,7 +356,11 @@ export function PlansSheet({
                                   currentPlanName,
                                   formatDate(subscription.current_period_end),
                                 )
-                              : `Renews ${formatDate(subscription.current_period_end)}`}
+                              : hasStripeSubscription
+                              ? `Renews ${formatDate(subscription.current_period_end)}`
+                              : `Active until ${formatDate(
+                                  subscription.current_period_end,
+                                )}`}
                           </p>
                         ) : null}
                       </div>
@@ -467,6 +478,8 @@ export function PlansSheet({
                           </ul>
                         </div>
 
+                        {!hasStripeSubscription && !isCanceling_ && checkout.field}
+
                         {/* Error Message */}
                         {error && (
                           <div className="flex items-center gap-2 rounded-lg bg-error/10 p-3">
@@ -500,8 +513,10 @@ export function PlansSheet({
                           ) : isPaid ? (
                             selectedOption?.is_active ? (
                               'Current Plan'
-                            ) : (
+                            ) : hasStripeSubscription ? (
                               'Change Plan'
+                            ) : (
+                              'Continue to Payment'
                             )
                           ) : (
                             'Continue to Payment'
@@ -520,7 +535,7 @@ export function PlansSheet({
                         )}
 
                         {/* Secondary Actions */}
-                        {isPaid && (
+                        {isPaid && hasStripeSubscription && (
                           <div className="space-y-3 border-t border-bg-tertiary pt-4">
                             <button
                               onClick={handleManagePayment}

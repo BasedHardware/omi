@@ -768,7 +768,7 @@ def validate_runtime_env(
         return [ValidationError(env, 'invalid Cloud Run selector')]
     if integration_only and cloud_run_service not in ('all', 'backend-integration'):
         return [ValidationError(env, 'integration-only selector mismatch')]
-    if cloud_run_service != 'all':
+    if cloud_run_service != 'all' or check_live_cloud_run:
         if any(name not in env_config['cloud_run']['services'] for name in service_scope):
             return [ValidationError(env, 'manifest lacks selected Cloud Run service')]
         live_config = deepcopy(env_config)

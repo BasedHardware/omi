@@ -7,11 +7,16 @@ that asked for it. The ``instant_live_text`` follow-up (``-late-``) is its own a
 refused the name: a same-minute or same-name task exists or ran recently) or ``error`` (the create
 raised; the caller's existing handling applies). SCA-6050 Phase 1 (``CONVERSATIONS_V3_WAKE_COALESCE=on``)
 adds two: ``skipped``, a wake never attempted that would have been with coalescing off (a builder pass's later
-ordinary wakes, or an ``instant_live_text`` follow-up whose refused task is undispatched and due no later than
-the follow-up), and ``coalesced``, a write to owed work whose epoch-and-slot name Cloud Tasks refused (the
+ordinary wakes), and ``coalesced``, a write to owed work whose epoch-and-slot name Cloud Tasks refused (the
 write joined that task; its follow-up, if any, is a ``late_follow_up`` attempt and an ``owed_late`` delivery).
 
-``omi_conversations_v3_deliveries_total{name_class, outcome, writes}`` counts every delivery of the
+``omi_conversations_v3_late_follow_up_presence_total{decision}`` counts, once per follow-up block entered, what
+the owner's listen presence said (``utils.stt.demand_presence.owner_presence``): ``would_skip`` (every live
+session hides the transcript; the follow-up is still enqueued), ``skipped`` (the same, with suppression on: no
+follow-up), ``visible``, ``unknown``, ``no_entry``, ``stale``, ``error``, ``unconfigured`` (each: enqueued) or
+``disabled`` (measurement switched off: enqueued, nothing read).
+
+``omi_conversations_v3_deliveries_total{name_class, outcome, writes, c1_cohort}`` counts every delivery of the
 reconcile route by its delivery class, how the route answered, and which Firestore writes the
 delivery committed: ``0``, ``lease_only`` (only the builder or summary lease claim, renewal or release,
 see ``database.conversations_v3_leases``), ``work`` (any other document write) or ``unknown`` (the
@@ -21,8 +26,12 @@ class so it can keep the same deduplication name. Other deliveries use the shape
 """
 
 import re
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import cache
 
-from prometheus_client import Counter
+from prometheus_client import Counter, Histogram
 
 from utils.conversations.v3.metrics import safe_metric
 
@@ -41,6 +50,7 @@ WAKE_SOURCES = frozenset(
         'manual_end_retry',  # manual_cuts.wake retry ladder (experiment)
         'playback_rebuild',  # record projection / sync playback rebuild re-arm
         'finalize',  # service.recording_short_path: a recording conversation completed through finalization
+        'summary_open',  # unopened.promote: an explicit GUI open releases a deferred first summary
         'outline_open',  # routers/conversations.py hands off recovery when an explicit detail open finds a busy builder
         # The builder's own continuations (service.py)
         'self_group',  # one wake per unfinished group after a committed pass
@@ -78,6 +88,31 @@ WAKES = Counter(
 def wake(source, result):
     """Count one create attempt. Never raises; an unlisted source is counted as ``invalid``."""
     safe_metric(lambda: WAKES.labels(source if source in WAKE_SOURCES else 'invalid', result).inc())
+
+
+PRESENCE_DECISIONS = (
+    'would_skip',
+    'skipped',
+    'visible',
+    'unknown',
+    'no_entry',
+    'stale',
+    'error',
+    'unconfigured',
+    'disabled',
+)
+
+LATE_FOLLOW_UP_PRESENCE = Counter(
+    'omi_conversations_v3_late_follow_up_presence_total',
+    'instant_live_text follow-ups of refused write-driven wakes by the owner\'s listen presence: would_skip '
+    '(every live session hides the transcript, still enqueued), skipped (suppressed), or why it was not hidden',
+    ['decision'],
+)
+
+
+def presence(decision):
+    """Count one follow-up's presence decision. Never raises; an unlisted decision is counted as ``invalid``."""
+    safe_metric(lambda: LATE_FOLLOW_UP_PRESENCE.labels(decision if decision in PRESENCE_DECISIONS else 'invalid').inc())
 
 
 # Task-name shapes from triggers.enqueue / enqueue_summary. Cloud Tasks usually sends the short task id in
@@ -142,8 +177,85 @@ DELIVERIES = Counter(
     'omi_conversations_v3_deliveries_total',
     'Reconcile task deliveries by delivery class, route outcome and committed Firestore writes '
     '(0, lease_only = only lease claim/renew/release, work = any other write, unknown = probe off)',
-    ['name_class', 'outcome', 'writes'],
+    ['name_class', 'outcome', 'writes', 'c1_cohort'],
 )
+
+
+C1_CONVERSATIONS = Counter(
+    'omi_conversations_v3_c1_conversations_total',
+    'First locks of live derived conversations with a single source cohort',
+    ['c1_cohort'],
+)
+C1_WAKE = Histogram(
+    'omi_conversations_v3_c1_wake_seconds',
+    'Elapsed time from the triggering write wake to reconcile handler entry, including slot wait',
+    ['c1_cohort'],
+    buckets=(0.1, 0.5, 1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 90, 120, 180, 300, 600, 1800),
+)
+C1_FINISH = Histogram(
+    'omi_conversations_v3_c1_finish_seconds',
+    'Elapsed time from conversation end to first committed lock on a settlement or backoff delivery',
+    ['c1_cohort', 'delivery_class'],
+    buckets=(
+        1,
+        5,
+        10,
+        15,
+        30,
+        60,
+        90,
+        120,
+        180,
+        240,
+        300,
+        360,
+        420,
+        480,
+        600,
+        900,
+        1200,
+        1800,
+        3600,
+        21600,
+        86400,
+    ),
+)
+_delivery_class: ContextVar[str | None] = ContextVar('v3_delivery_class', default=None)
+
+
+@cache
+def _initialize_cohorts():
+    # A sparse histogram first scraped after its only observation has no increase.
+    # Seed both arms on reconcile workers only, before the first canary wake.
+    for cohort in ('on', 'passes'):
+        C1_CONVERSATIONS.labels(cohort)
+        C1_WAKE.labels(cohort)
+        for kind in ('settle', 'backoff'):
+            C1_FINISH.labels(cohort, kind)
+
+
+@contextmanager
+def delivery(task_name, cohort, wake_ms):
+    """Scope owner-wide settlement/backoff attribution to this request and its builder passes."""
+    safe_metric(_initialize_cohorts)
+    kind = name_class(task_name)
+    token = _delivery_class.set(kind)
+    try:
+        if cohort and wake_ms is not None and kind in ('minute', 'late', 'owed', 'owed_late'):
+            elapsed = (time.time_ns() // 1_000_000 - wake_ms) / 1000
+            if elapsed >= 0:
+                safe_metric(lambda: C1_WAKE.labels(cohort).observe(elapsed))
+        yield
+    finally:
+        _delivery_class.reset(token)
+
+
+def first_lock(cohort, finished_at, committed_at):
+    """Called under safe_metric after the projection commit, once per newly locked window."""
+    C1_CONVERSATIONS.labels(cohort).inc()
+    kind = _delivery_class.get()
+    if kind in ('settle', 'backoff') and finished_at and committed_at >= finished_at:
+        C1_FINISH.labels(cohort, kind).observe((committed_at - finished_at).total_seconds())
 
 
 def writes_class(tally):
@@ -159,13 +271,16 @@ def writes_class(tally):
     return 'lease_only' if lease == total else 'work'
 
 
-def delivered(task_name, outcome, tally, *, outline_open: bool = False):
+def delivered(task_name, outcome, tally, *, outline_open: bool = False, c1_cohort=None):
     """Count one reconcile delivery. Never raises."""
 
     def record():
         delivery_class = 'outline_open' if outline_open else name_class(task_name)
         DELIVERIES.labels(
-            delivery_class, outcome if outcome in DELIVERY_OUTCOMES else 'other', writes_class(tally)
+            delivery_class,
+            outcome if outcome in DELIVERY_OUTCOMES else 'other',
+            writes_class(tally),
+            c1_cohort or 'unknown',
         ).inc()
 
     safe_metric(record)

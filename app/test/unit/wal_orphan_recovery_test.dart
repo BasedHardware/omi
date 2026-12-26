@@ -20,6 +20,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
@@ -646,6 +647,67 @@ void main() {
     }
     expect(events.any((e) => e['result'] == 'background'), isTrue);
     expect(sync.orphanRecoveryDueNow, isTrue, reason: 'cancelled census must not consume the 15-min cooldown');
+  });
+
+  // iOS lag trace (2026-12-16): a scheduled census statted every Documents file (28.5 s of
+  // File::Stat and 25 s of concurrent GC on its worker in a 75 s window) while David scrolled.
+  test('a touch holds the scheduled census start until the screen is left alone', () async {
+    var clock = DateTime.fromMillisecondsSinceEpoch(now * 1000);
+    var scans = 0;
+    final sync = await ledger(
+      clock: () => clock,
+      reclaimOff: () async => true,
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    expect(sync.orphanRecoveryDueNow, isTrue);
+    sync.testNoteUserTouch(const PointerMoveEvent());
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(scans, 0, reason: 'no directory walk starts beside a scroll');
+    expect(sync.orphanRecoveryDueNow, isTrue, reason: 'a held start does not spend the 15-minute clock');
+
+    // Hover and other pointer kinds are not a scroll.
+    clock = clock.add(orphanCensusStartQuiet);
+    sync.testNoteUserTouch(const PointerHoverEvent());
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    for (var i = 0; i < 200 && scans == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(scans, 1);
+    expect(sync.orphanRecoveryDueNow, isFalse);
+  });
+
+  test('a census worker pauses while held and still stops promptly when cancelled', () async {
+    Future<RecordingOrphanCensus> paced(RecordingCensusCancellation cancellation) => captureRecordingCensus(
+          documents: dir.path,
+          memoryBuckets: {'active': []},
+          phoneSeconds: now,
+          currentOwner: 'owner-a',
+          bounded: true,
+          cancellation: cancellation,
+        );
+
+    final held = RecordingCensusCancellation();
+    held.holdUntil(DateTime.now().add(const Duration(milliseconds: 800)));
+    final watch = Stopwatch()..start();
+    final result = await paced(held);
+    watch.stop();
+    held.dispose();
+    expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(700), reason: 'the worker waited out the hold');
+    expect(result.owner, 'owner-a');
+
+    final cancelled = RecordingCensusCancellation();
+    cancelled.holdUntil(DateTime.now().add(const Duration(minutes: 5)));
+    final stopped = Stopwatch()..start();
+    final pass = paced(cancelled);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    cancelled.cancel();
+    await expectLater(pass, throwsA(isA<RecordingCensusCancelled>()));
+    cancelled.dispose();
+    expect(stopped.elapsed, lessThan(const Duration(seconds: 5)), reason: 'a hold never outlives a cancel');
   });
 
   final receiptFrames = List.generate(50, (i) => [i]);
@@ -1975,6 +2037,41 @@ void main() {
     },
   );
 
+  test('startup purges tombstoned coverage files even without matching WAL rows', () async {
+    await saveDeletedAccountUids(['deleted-a', 'deleted-b']);
+    final store = WalCoverageFileStore(
+      () async => dir.path,
+      legacyRead: (_) => '',
+      legacyWrite: (_, __) async => true,
+      legacyRemove: (_) async => true,
+    );
+    final waits = WalCoverageWaits(DateTime.now, store.read, store.write, purgeOwner: store.purgeOwner);
+    final folder = await Directory('${dir.path}/${WalCoverageFileStore.folder}').create();
+    Future<List<File>> seed(String owner) async {
+      final hash = sha256.convert(utf8.encode(jsonEncode(owner)));
+      return [
+        for (final suffix in ['json', 'jsonl'])
+          await File('${folder.path}/walCoverageWaitsV1.$hash.$suffix').writeAsString(owner),
+      ];
+    }
+
+    final deleted = [...await seed('deleted-a'), ...await seed('deleted-b')];
+    final kept = await seed('owner-a');
+    final sync = LocalWalSyncImpl(_Listener(), purgeCoverageWaits: waits.purgeOwner);
+    addTearDown(() async {
+      await sync.stop();
+      (await sync.indexWorkerForTesting)?.close();
+    });
+    sync.start();
+    await sync.walReady;
+    for (final file in deleted) {
+      expect(await file.exists(), isFalse);
+    }
+    for (final file in kept) {
+      expect(await file.readAsString(), 'owner-a');
+    }
+  });
+
   test(
     'empty deleted-owner receipt archives skip the index reference snapshot',
     () async {
@@ -3192,29 +3289,32 @@ void main() {
             'wals': [row('existing.bin')],
           });
           await audio(name(now));
-          late LocalWalSyncImpl sync;
-          sync = await ledger(
+          final history = Wal.fromJson(row('memory-only.bin')..[policy] = true);
+          final events = <Map<String, Object?>>[];
+          late List<Wal> target;
+          final sync = await ledger(
+            events: events,
             scan: () async {
               final result = await census();
-              final history = Wal.fromJson(
-                row('memory-only.bin')..[policy] = true,
-              );
-              switch (bucket) {
-                case 'active':
-                  sync.testWals.add(history);
-                case 'retired':
-                  sync.testRetiredWals.add(history);
-                case 'foreign':
-                  sync.testForeignWals.add(history);
-              }
+              target.add(history);
               return result;
             },
           );
+          // walReady precedes startup native intake. Queue behind its scan so owner
+          // reconciliation cannot move the injected row and invalidate the census.
+          await sync.intakeNativeRecordings();
+          target = switch (bucket) {
+            'active' => sync.testWals,
+            'retired' => sync.testRetiredWals,
+            'foreign' => sync.testForeignWals,
+            _ => throw StateError(bucket),
+          };
           await sync.recoverOrphanAudio();
-          expect(
-            sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
-            isTrue,
-          );
+          expect(target, contains(history));
+          final misses = sync.testWals.where((w) => w.status == WalStatus.miss);
+          expect(misses, hasLength(1), reason: 'Recovery events: $events');
+          expect(misses.single.filePath, name(now));
+          expect(misses.single.holdForUser, isTrue);
         },
       );
     }
@@ -4192,6 +4292,50 @@ void main() {
     expect((events.single['counts'] as Map)['pressureCap'], 3);
   });
 
+  test('phone-only and held rows never upload on their own, so they leave the 720 threshold free', () async {
+    // Dec 2026: thousands of on-device backups of saved conversations held the count at the cap.
+    Map<String, Object?> phoneOnly(String file, {Object? conversation}) => {
+          ...row(file),
+          'status': 'miss',
+          'on_device_only': true,
+          'captured_on_device_only': true,
+          if (conversation != null) 'conversation_id': conversation,
+        };
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 1500; i++) phoneOnly('backup$i.bin', conversation: 'saved$i'),
+        for (var i = 0; i < 300; i++) phoneOnly('ondevice$i.bin'),
+        for (var i = 0; i < 300; i++) {...row('held$i.bin'), 'status': 'miss', 'hold_for_user': true},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 5);
+    expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
+  });
+
+  test('cloud-uploadable rows still hit the 720 threshold beside phone-only backups', () async {
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 1000; i++)
+          {...row('backup$i.bin'), 'status': 'miss', 'on_device_only': true, 'conversation_id': 'saved$i'},
+        for (var i = 0; i < 718; i++) {...row('existing$i.bin'), 'status': 'miss'},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect((events.single['counts'] as Map)['pressureCap'], 3);
+  });
+
   test('daily cap survives a fresh ledger instance', () async {
     for (var i = 0; i < 450; i++) {
       await audio(name(now - i));
@@ -4212,16 +4356,177 @@ void main() {
     );
   });
 
-  test('a torn daily budget fails closed without publishing rows', () async {
-    await audio(name(now));
-    await File(
-      '${dir.path}/orphan_audio_recovery_budget.json',
-    ).writeAsString('{');
+  Future<List<int>> spentRows() async {
+    final budget = jsonDecode(await File('${dir.path}/orphan_audio_recovery_budget.json').readAsString()) as Map;
+    return [
+      for (final entries in budget.values)
+        for (final entry in entries as List) entry['count'] as int,
+    ];
+  }
+
+  test('a new file during the pass costs nothing from the daily limit', () async {
+    for (var i = 0; i < 450; i++) {
+      await audio(name(now - 100 - i));
+    }
+    var recording = true, saved = 0;
     final events = <Map<String, Object?>>[];
-    final sync = await ledger(events: events);
+    final sync = await ledger(
+      events: events,
+      scan: () async {
+        final result = await census();
+        // The pendant finishes another file between the census and the commit.
+        if (recording) await audio(name(now - saved++));
+        return result;
+      },
+    );
+    for (var i = 0; i < 3; i++) {
+      await sync.recoverOrphanAudio();
+      expect(events.last['result'], 'sources_changed');
+      expect(await spentRows(), isEmpty);
+    }
+    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    recording = false;
     await sync.recoverOrphanAudio();
-    expect(events.single['result'], 'budget_unavailable');
-    expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    await sync.recoverOrphanAudio();
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 400, reason: 'the full daily limit is still there');
+    expect(await spentRows(), [200, 200]);
+  });
+
+  test('the daily limit counts only the files that returned', () async {
+    final files = [for (var i = 0; i < 3; i++) await audio(name(now - i))];
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(
+      events: events,
+      scan: () async {
+        final result = await census();
+        await files.first.writeAsBytes([1, 0, 0, 0, 8, 9]);
+        return result;
+      },
+    );
+    await sync.recoverOrphanAudio();
+    expect((events.single['counts'] as Map)['changed'], 1);
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect(await spentRows(), [2]);
+  });
+
+  test('leaving the app before the commit costs nothing, a failed save keeps the reservation', () async {
+    await audio(name(now));
+    var foreground = true, reads = 0, fail = false;
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(
+      events: events,
+      foregroundProbe: () => foreground,
+      off: () async {
+        // The third read follows the durable reservation.
+        if (++reads == 3) foreground = false;
+        return false;
+      },
+      persist: (rows) async {
+        if (fail) throw const FileSystemException('synthetic index failure');
+        await WalFileManager.saveWals(rows);
+      },
+    );
+    await sync.recoverOrphanAudio();
+    expect(events.last['result'], 'background');
+    expect(await spentRows(), isEmpty);
+    foreground = fail = true;
+    await sync.recoverOrphanAudio();
+    expect(events.last['result'], 'failed');
+    expect(await spentRows(), [1], reason: 'the disk may still hold rows from a save that failed');
+    fail = false;
+  });
+
+  final key = sha256.convert(utf8.encode('owner-a')).toString();
+  for (final (kind, damaged) in [
+    ('empty', <int>[]),
+    ('torn', utf8.encode('{"$key":[{"at":${now - 60},"cou')),
+    ('zero-filled', [...utf8.encode('{"$key":[]}'), 0, 0, 0]),
+    ('not text', [0xff, 0xfe]),
+  ]) {
+    test('a budget file left $kind counts as spent today and recovery resumes tomorrow', () async {
+      for (var i = 0; i < 3; i++) {
+        await audio(name(now - i));
+      }
+      final file = File('${dir.path}/orphan_audio_recovery_budget.json');
+      await file.writeAsBytes(damaged);
+      var seconds = now;
+      final events = <Map<String, Object?>>[];
+      final sync = await ledger(events: events, clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
+      int returned() => sync.testWals.where((w) => w.recoveredOrphan).length;
+      await sync.recoverOrphanAudio();
+      expect(events.last['result'], 'budget_unavailable');
+      expect(jsonDecode(await file.readAsString()), {
+        '*': [
+          {'at': now, 'count': 400}
+        ]
+      });
+      expect(await File('${file.path}.tmp').exists(), isFalse);
+      seconds += 86399;
+      await sync.recoverOrphanAudio();
+      expect(events.last['result'], 'completed');
+      expect(returned(), 0, reason: 'nothing extra comes back on the day the file was damaged');
+      seconds += 1;
+      await sync.recoverOrphanAudio();
+      expect(returned(), 3);
+    });
+  }
+
+  test('a clock set back neither frees nor rewrites the daily limit', () async {
+    await audio(name(now - 3 * 86400));
+    final file = File('${dir.path}/orphan_audio_recovery_budget.json');
+    final spent = '{"$key":[{"at":$now,"count":400}]}';
+    await file.writeAsString(spent);
+    var seconds = now - 2 * 86400;
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events, clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
+    await sync.recoverOrphanAudio();
+    expect(events.last['result'], 'budget_unavailable');
+    expect(await file.readAsString(), spent);
+    seconds = now + 60;
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    seconds = now + 86400;
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+  });
+
+  test('a day lost to a damaged budget counts for every account on the phone', () async {
+    await audio(name(now));
+    await json('wals.json', {
+      'wals': [row('existing.bin', 'owner-b')..['on_device_only'] = true],
+    });
+    await (await SharedPreferences.getInstance()).setString('uid', 'owner-b');
+    // What a pass under another account wrote when it found the damage.
+    await json('orphan_audio_recovery_budget.json', {
+      '*': [
+        {'at': now, 'count': 400}
+      ]
+    });
+    var seconds = now + 60;
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(
+      events: events,
+      scan: () => census(currentOwner: 'owner-b'),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+    );
+    await sync.recoverOrphanAudio();
+    expect((events.last['counts'] as Map)['dailyCap'], 1);
+    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    seconds = now + 86400;
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+  });
+
+  test('a missing budget file starts a new day even after a kill while creating it', () async {
+    await audio(name(now));
+    final file = File('${dir.path}/orphan_audio_recovery_budget.json');
+    await File('${file.path}.tmp').writeAsString('{');
+    final sync = await ledger();
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+    expect(await spentRows(), [1]);
+    expect(await File('${file.path}.tmp').exists(), isFalse);
   });
 
   test(
@@ -4642,7 +4947,11 @@ void main() {
     sync1.didChangeAppLifecycleState(AppLifecycleState.resumed);
     timers1[2].fire();
     await pumpEventQueue(times: 50);
+    // A pending timer can finish its drain after the clock jumps and see an idle session.
+    await sync1.stop();
     expect(scans, 0);
+    // The clock is shared: a tick of process 1 still writing its tail would wake at the later time and scan.
+    await sync1.stop();
 
     // Process 2 starts 30m later while streaming: keeps the persisted anchor (no reset).
     seconds += 30 * 60;
@@ -4663,7 +4972,10 @@ void main() {
     sync2.didChangeAppLifecycleState(AppLifecycleState.resumed);
     timers2[2].fire();
     await pumpEventQueue(times: 50);
+    await sync2.stop();
     expect(scans, 0, reason: 'still inside two-hour window from persisted anchor');
+
+    await sync2.stop();
 
     // Process 3 starts 2h after Process 1's anchor while streaming: census is now due.
     seconds += 90 * 60;

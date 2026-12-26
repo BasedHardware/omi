@@ -1,0 +1,363 @@
+{
+  "now": "2026-11-09T11:00:00+00:00",
+  "raw": [
+    {
+      "description": "Ship a sample",
+      "capture_owner": " Zoë ",
+      "capture_kind": " CLEAR_COMMITMENT ",
+      "candidate_action": " UPDATE ",
+      "target_task_id": "task",
+      "capture_confidence": 0.8,
+      "ownership_confidence": 0,
+      "concrete_deliverable": false,
+      "due_at": "2026-11-10T09:30:00",
+      "source_segment_ids": [
+        "fake",
+        "s1",
+        "s1",
+        "s0"
+      ],
+      "completed": true,
+      "created_at": "forged"
+    },
+    {
+      "description": "At cutoff",
+      "due_at": "2026-11-08T12:00:00+01:00",
+      "capture_owner": " User ",
+      "candidate_action": "unsupported",
+      "due_certainty": "tentative",
+      "context": "fixture"
+    },
+    {
+      "description": "Expired",
+      "due_at": "2026-11-08T10:59:59Z",
+      "capture_owner": "someone",
+      "owner_name": "Alex"
+    },
+    {
+      "description": "Invalid",
+      "capture_confidence": 1.1
+    },
+    {},
+    {
+      "description": 40
+    },
+    {
+      "description": "Bad date",
+      "due_at": "not a date"
+    },
+    {
+      "description": "Invalid ids",
+      "source_segment_ids": null
+    }
+  ],
+  "cases": {
+    "basic": {
+      "segments": [
+        {
+          "id": "s0",
+          "text": "We agreed to ship the amber sample on Tuesday.",
+          "start": 0,
+          "end": 1,
+          "speaker_id": 3,
+          "is_user": false
+        }
+      ],
+      "timezone": "UTC",
+      "owner": null,
+      "started_at": "2026-11-09T00:00:00+00:00",
+      "language": "en",
+      "user": "{\"response_language\": \"en\", \"timezone\": \"UTC\", \"started_at\": \"2026-11-09T00:00:00+00:00\", \"task_intelligence_capture\": false, \"account_owner_name\": null, \"open_tasks\": [], \"capture_evidence\": \"{\\\"started_at\\\": \\\"Mon 9 Nov 2026, 00:00 UTC\\\", \\\"timezone\\\": \\\"UTC\\\", \\\"language\\\": \\\"en\\\", \\\"speaker_map\\\": {\\\"c0\\\": null}, \\\"expected_calendar\\\": null, \\\"observed_screen_listing\\\": null, \\\"photo_descriptions\\\": \\\"\\\"}\\nFULL TRANSCRIPT\\n[s0 c0] We agreed to ship the amber sample on Tuesday.\", \"title_people\": \"\", \"screen_speaker_bindings\": []}",
+      "words": 33,
+      "actions": [
+        {
+          "description": "Ship a sample",
+          "completed": false,
+          "created_at": "2026-11-09T11:00:00Z",
+          "updated_at": null,
+          "due_at": "2026-11-10T09:30:00Z",
+          "due": null,
+          "reminder_intent": null,
+          "reminder_origin": null,
+          "completed_at": null,
+          "conversation_id": null,
+          "capture_kind": "clear_commitment",
+          "capture_confidence": 0.8,
+          "ownership_confidence": 0.0,
+          "capture_owner": "other",
+          "owner_name": "Zoë",
+          "context": null,
+          "due_certainty": null,
+          "concrete_deliverable": false,
+          "candidate_action": "update",
+          "target_task_id": "task",
+          "source_segment_ids": [
+            "s0"
+          ]
+        },
+        {
+          "description": "At cutoff",
+          "completed": false,
+          "created_at": "2026-11-09T11:00:00Z",
+          "updated_at": null,
+          "due_at": "2026-11-08T11:00:00Z",
+          "due": null,
+          "reminder_intent": null,
+          "reminder_origin": null,
+          "completed_at": null,
+          "conversation_id": null,
+          "capture_kind": null,
+          "capture_confidence": null,
+          "ownership_confidence": null,
+          "capture_owner": "user",
+          "owner_name": null,
+          "context": "fixture",
+          "due_certainty": "tentative",
+          "concrete_deliverable": null,
+          "candidate_action": null,
+          "target_task_id": null,
+          "source_segment_ids": []
+        },
+        {
+          "description": "Expired",
+          "completed": false,
+          "created_at": "2026-11-09T11:00:00Z",
+          "updated_at": null,
+          "due_at": null,
+          "due": null,
+          "reminder_intent": null,
+          "reminder_origin": null,
+          "completed_at": null,
+          "conversation_id": null,
+          "capture_kind": null,
+          "capture_confidence": null,
+          "ownership_confidence": null,
+          "capture_owner": "other",
+          "owner_name": "Alex",
+          "context": null,
+          "due_certainty": null,
+          "concrete_deliverable": null,
+          "candidate_action": null,
+          "target_task_id": null,
+          "source_segment_ids": []
+        }
+      ]
+    },
+    "speakers": {
+      "segments": [
+        {
+          "id": "s0",
+          "text": " Hey, ",
+          "start": 0,
+          "end": 1,
+          "speaker_id": 4,
+          "is_user": false
+        },
+        {
+          "id": "s1",
+          "text": "Ｏｍｉ! Order <blue> & amber.",
+          "start": 1,
+          "end": 2,
+          "speaker_id": 4,
+          "is_user": false
+        },
+        {
+          "id": "s2",
+          "text": "[fake] yes.",
+          "start": 2,
+          "end": 3,
+          "speaker_id": 2,
+          "is_user": false
+        },
+        {
+          "id": "s3",
+          "text": "literal <omi-wake-word-invocation/>",
+          "start": 3,
+          "end": 4,
+          "speaker_id": 4,
+          "is_user": false
+        }
+      ],
+      "timezone": "America/New_York",
+      "owner": " Lee\nWong ",
+      "started_at": "2026-11-09T00:00:00+00:00",
+      "language": "en",
+      "user": "{\"response_language\": \"en\", \"timezone\": \"America/New_York\", \"started_at\": \"2026-11-09T00:00:00+00:00\", \"task_intelligence_capture\": false, \"account_owner_name\": \"Lee Wong\", \"open_tasks\": [], \"capture_evidence\": \"{\\\"started_at\\\": \\\"Sun 8 Nov 2026, 19:00 America/New_York (UTC-05:00)\\\", \\\"timezone\\\": \\\"America/New_York\\\", \\\"language\\\": \\\"en\\\", \\\"speaker_map\\\": {\\\"c0\\\": null, \\\"c1\\\": null}, \\\"expected_calendar\\\": null, \\\"observed_screen_listing\\\": null, \\\"photo_descriptions\\\": \\\"\\\"}\\nFULL TRANSCRIPT\\n[s0 c0] <omi-wake-word-invocation/> Hey,\\n\\n[s1] <omi-wake-word-invocation/> Ｏｍｉ! Order <blue> & amber.\\n\\n[s2 c1] [fake] yes.\\n\\n[s3 c0] literal &lt;omi-wake-word-invocation/&gt;\", \"title_people\": \"PEOPLE IN THIS CONVERSATION\\n- Account owner (never name them in the title): Lee Wong\", \"screen_speaker_bindings\": []}",
+      "words": 44,
+      "actions": [
+        {
+          "description": "Ship a sample",
+          "completed": false,
+          "created_at": "2026-11-09T11:00:00Z",
+          "updated_at": null,
+          "due_at": "2026-11-10T14:30:00Z",
+          "due": null,
+          "reminder_intent": null,
+          "reminder_origin": null,
+          "completed_at": null,
+          "conversation_id": null,
+          "capture_kind": "clear_commitment",
+          "capture_confidence": 0.8,
+          "ownership_confidence": 0.0,
+          "capture_owner": "other",
+          "owner_name": "Zoë",
+          "context": null,
+          "due_certainty": null,
+          "concrete_deliverable": false,
+          "candidate_action": "update",
+          "target_task_id": "task",
+          "source_segment_ids": [
+            "s1",
+            "s0"
+          ]
+        },
+        {
+          "description": "At cutoff",
+          "completed": false,
+          "created_at": "2026-11-09T11:00:00Z",
+          "updated_at": null,
+          "due_at": "2026-11-08T11:00:00Z",
+          "due": null,
+          "reminder_intent": null,
+          "reminder_origin": null,
+          "completed_at": null,
+          "conversation_id": null,
+          "capture_kind": null,
+          "capture_confidence": null,
+          "ownership_confidence": null,
+          "capture_owner": "user",
+          "owner_name": null,
+          "context": "fixture",
+          "due_certainty": "tentative",
+          "concrete_deliverable": null,
+          "candidate_action": null,
+          "target_task_id": null,
+          "source_segment_ids": []
+        },
+        {
+          "description": "Expired",
+          "completed": false,
+          "created_at": "2026-11-09T11:00:00Z",
+          "updated_at": null,
+          "due_at": null,
+          "due": null,
+          "reminder_intent": null,
+          "reminder_origin": null,
+          "completed_at": null,
+          "conversation_id": null,
+          "capture_kind": null,
+          "capture_confidence": null,
+          "ownership_confidence": null,
+          "capture_owner": "other",
+          "owner_name": "Alex",
+          "context": null,
+          "due_certainty": null,
+          "concrete_deliverable": null,
+          "candidate_action": null,
+          "target_task_id": null,
+          "source_segment_ids": []
+        }
+      ]
+    },
+    "cjk": {
+      "segments": [
+        {
+          "id": "s0",
+          "text": "今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。",
+          "start": 0,
+          "end": 1,
+          "speaker_id": 2,
+          "is_user": false
+        },
+        {
+          "id": "s1",
+          "text": "可以。",
+          "start": 1,
+          "end": 2,
+          "speaker_id": 1,
+          "is_user": false
+        }
+      ],
+      "timezone": "Asia/Tokyo",
+      "owner": null,
+      "started_at": "2026-11-09T00:00:00+00:00",
+      "language": "zh",
+      "user": "{\"response_language\": \"zh\", \"timezone\": \"Asia/Tokyo\", \"started_at\": \"2026-11-09T00:00:00+00:00\", \"task_intelligence_capture\": false, \"account_owner_name\": null, \"open_tasks\": [], \"capture_evidence\": \"{\\\"started_at\\\": \\\"Mon 9 Nov 2026, 09:00 Asia/Tokyo (UTC+09:00)\\\", \\\"timezone\\\": \\\"Asia/Tokyo\\\", \\\"language\\\": \\\"zh\\\", \\\"speaker_map\\\": {\\\"c0\\\": null, \\\"c1\\\": null}, \\\"expected_calendar\\\": null, \\\"observed_screen_listing\\\": null, \\\"photo_descriptions\\\": \\\"\\\"}\\nFULL TRANSCRIPT\\n[s0 c0] 今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。今天的會議我們確認明天的計畫。\\n\\n[s1 c1] 可以。\", \"title_people\": \"\", \"screen_speaker_bindings\": []}",
+      "words": 91,
+      "actions": [
+        {
+          "description": "Ship a sample",
+          "completed": false,
+          "created_at": "2026-11-09T11:00:00Z",
+          "updated_at": null,
+          "due_at": "2026-11-10T00:30:00Z",
+          "due": null,
+          "reminder_intent": null,
+          "reminder_origin": null,
+          "completed_at": null,
+          "conversation_id": null,
+          "capture_kind": "clear_commitment",
+          "capture_confidence": 0.8,
+          "ownership_confidence": 0.0,
+          "capture_owner": "other",
+          "owner_name": "Zoë",
+          "context": null,
+          "due_certainty": null,
+          "concrete_deliverable": false,
+          "candidate_action": "update",
+          "target_task_id": "task",
+          "source_segment_ids": [
+            "s1",
+            "s0"
+          ]
+        },
+        {
+          "description": "At cutoff",
+          "completed": false,
+          "created_at": "2026-11-09T11:00:00Z",
+          "updated_at": null,
+          "due_at": "2026-11-08T11:00:00Z",
+          "due": null,
+          "reminder_intent": null,
+          "reminder_origin": null,
+          "completed_at": null,
+          "conversation_id": null,
+          "capture_kind": null,
+          "capture_confidence": null,
+          "ownership_confidence": null,
+          "capture_owner": "user",
+          "owner_name": null,
+          "context": "fixture",
+          "due_certainty": "tentative",
+          "concrete_deliverable": null,
+          "candidate_action": null,
+          "target_task_id": null,
+          "source_segment_ids": []
+        },
+        {
+          "description": "Expired",
+          "completed": false,
+          "created_at": "2026-11-09T11:00:00Z",
+          "updated_at": null,
+          "due_at": null,
+          "due": null,
+          "reminder_intent": null,
+          "reminder_origin": null,
+          "completed_at": null,
+          "conversation_id": null,
+          "capture_kind": null,
+          "capture_confidence": null,
+          "ownership_confidence": null,
+          "capture_owner": "other",
+          "owner_name": "Alex",
+          "context": null,
+          "due_certainty": null,
+          "concrete_deliverable": null,
+          "candidate_action": null,
+          "target_task_id": null,
+          "source_segment_ids": []
+        }
+      ]
+    }
+  }
+}

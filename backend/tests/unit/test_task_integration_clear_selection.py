@@ -51,3 +51,4 @@ def test_fields_left_out_and_null_tokens_are_not_touched(saved):
     assert writes[0]["project_gid"] == "p-1"
     assert "access_token" not in writes[0]
     assert "workspace_gid" not in writes[0]
+    assert "connected" not in writes[0]

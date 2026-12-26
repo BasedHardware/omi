@@ -2,6 +2,7 @@
 
 from database import transcript_pointer
 
+import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -11,6 +12,7 @@ from google.cloud import firestore
 import json
 
 from database import memory_ledger, review_store as store
+from database.legal_holds import DestructiveOperationInProgress
 from database.review_field_states import read_field_state, write_field_state
 from database.read_boundary import parse_payload_strict
 from models.transcript_segment import legacy_conversation_segment_id
@@ -18,8 +20,15 @@ from models.review import ReviewChange, ChangeRef
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 from models.review_context import build_context, question_source
-from utils.review_projection import sync_conversations, sync_transcript_chunks
-from utils.agent_capabilities.transcripts import original_fingerprint, apply_entries
+from utils.review_projection import (
+    defer_user_segment_vectors,
+    repair_user_segment_vectors,
+    sync_conversations,
+    sync_transcript_chunks,
+)
+from utils.agent_capabilities.transcripts import apply_entries, line_index, line_places, original_fingerprint
+
+logger = logging.getLogger(__name__)
 
 
 class _AlreadySettled(Exception):
@@ -36,6 +45,7 @@ def record_change(
     expected_records,
     expected_document,
     authority='dream',
+    sync_search=True,
     firestore_client=None
 ):
     if authority not in {'user', 'dream'}:
@@ -75,7 +85,7 @@ def record_change(
             uid, current.get('transcript_segments') or [], bool(current.get('transcript_segments_compressed'))
         )
         projected = apply_entries(segments, data['source'])
-        enriched = deepcopy(corrections)
+        enriched, places = deepcopy(corrections), line_places(segments)
         for correction in enriched:
             index = correction['segment_index']
             if index >= len(projected) or correction['before'] not in projected[index]['text']:
@@ -87,7 +97,7 @@ def record_change(
                     row['change_id']
                     for row in data['source']
                     if not row['undone']
-                    and row['segment_index'] == index
+                    and line_index(places, row) == index
                     and (
                         correction['kind'] == 'transcript'
                         or row['kind'] == 'transcript'
@@ -144,11 +154,16 @@ def record_change(
         )
     except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
         raise store.ReviewConflict('Transcript unavailable') from None
+    if sync_search:
+        _sync_search(uid, conversation_id, database)
+    return parse_payload_strict(ReviewChange, result['change'], document_path=journal.path)
+
+
+def _sync_search(uid, conversation_id, database):
     sync_conversations(
         uid, [{'collection': 'conversations', 'document_id': conversation_id}], firestore_client=database
     )
     sync_transcript_chunks(uid, conversation_id, firestore_client=database)
-    return parse_payload_strict(ReviewChange, result['change'], document_path=journal.path)
 
 
 def set_undone(uid, change_id, undone):
@@ -168,10 +183,7 @@ def set_undone(uid, change_id, undone):
         rows = store.require_doc(uid, overlay.get(transaction=tx).to_dict())['source']
         if not current or current.get('deleted') or current.get('is_locked'):
             raise store.ReviewConflict('Transcript no longer available')
-        if (
-            original_fingerprint(uid, current, receipt.get('original_anchor_indices'))
-            != receipt['original_fingerprint']
-        ):
+        if original_fingerprint(uid, current, corrections=receipt['corrections']) != receipt['original_fingerprint']:
             raise store.ReviewConflict('Original speech changed after this correction')
         expected, destination = ('after', 'before') if undone else ('before', 'after')
         if any(
@@ -183,6 +195,12 @@ def set_undone(uid, change_id, undone):
         selected = [row for row in rows if row['change_id'] == change_id]
         if len(selected) != len(receipt['corrections']):
             raise store.ReviewConflict('Transcript correction receipt changed')
+        from database.conversations import decode_transcript_segments_verified
+
+        speech = decode_transcript_segments_verified(
+            uid, current.get('transcript_segments') or [], bool(current.get('transcript_segments_compressed'))
+        )
+        places = line_places(speech)
         # Later active overlays may depend on this spelling; do not silently
         # disable a newer correction when Undo changes its input.
         for row in selected:
@@ -192,7 +210,7 @@ def set_undone(uid, change_id, undone):
                 if (
                     not later['undone']
                     and later['change_id'] != change_id
-                    and later['segment_index'] == row['segment_index']
+                    and line_index(places, later) == line_index(places, row)
                     and (
                         row['kind'] == 'transcript'
                         or change_id in later.get('depends_on', [])
@@ -220,11 +238,6 @@ def set_undone(uid, change_id, undone):
         # matches the projection after this reversal.
         candidate = restored_fields.get('client_processing')
         if isinstance(candidate, dict) and isinstance(candidate.get('transcript_sha256'), str):
-            from database.conversations import decode_transcript_segments_verified
-
-            speech = decode_transcript_segments_verified(
-                uid, current.get('transcript_segments') or [], bool(current.get('transcript_segments_compressed'))
-            )
             if candidate['transcript_sha256'] != transcript_sha256_for_binding(apply_entries(speech, updated)):
                 restored_fields['client_processing'] = firestore.DELETE_FIELD
 
@@ -309,6 +322,11 @@ def edit_user_segment(uid, conversation_id, segment_id, text, *, firestore_clien
         index, segment = selected
         before = segment.get('text', '')
         if before == text:
+            # A previous request may have committed but lost its post-response retry.
+            if raw.get('has_user_transcript_corrections') and not repair_user_segment_vectors(
+                uid, conversation_id, firestore_client=database
+            ):
+                return defer_user_segment_vectors('gate_unavailable')
             return 'ok'
         now = datetime.now(timezone.utc)
         change_id = str(uuid4())
@@ -362,9 +380,11 @@ def edit_user_segment(uid, conversation_id, segment_id, text, *, firestore_clien
                 expected_records=None,
                 expected_document=expected,
                 authority='user',
+                sync_search=False,
                 firestore_client=database,
             )
-            return 'ok'
+        except DestructiveOperationInProgress:
+            return 'account_gate_busy'
         except store.ReviewConflict:
             if _attempt == 2:
                 return 'conflict'
@@ -372,4 +392,16 @@ def edit_user_segment(uid, conversation_id, segment_id, text, *, firestore_clien
             if str(error) == 'dream_transcript_overlay_budget':
                 return 'correction_limit'
             raise
+        else:
+            # The ledger and correction are durable. Only the projection may be retried.
+            try:
+                _sync_search(uid, conversation_id, database)
+            except DestructiveOperationInProgress:
+                return defer_user_segment_vectors('gate_unavailable')
+            except Exception as error:
+                logger.warning(
+                    'Transcript search sync failed after commit, deferring vector repair (%s)', type(error).__name__
+                )
+                return defer_user_segment_vectors('unavailable')
+            return 'ok'
     raise AssertionError('unreachable transcript retry')

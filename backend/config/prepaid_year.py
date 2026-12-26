@@ -12,6 +12,8 @@ instead (Stripe ``cancel_at``). A cancel that ends the subscription now (a refun
 
 from __future__ import annotations
 
+from calendar import monthrange
+from datetime import datetime, timezone
 from typing import Mapping, Optional
 
 # Stripe coupon ids of the Shopify prepaid year (Stripe coupon metadata: channel shopify-skypilot). The older
@@ -35,6 +37,14 @@ def _coupon_id(discount: Mapping) -> object:
     return coupon.get('id') if isinstance(coupon, Mapping) else coupon
 
 
+def anniversary(start: int) -> int:
+    """End of a rescheduled prepaid year in UTC, clamping February 29 to February 28."""
+    date = datetime.fromtimestamp(start, timezone.utc)
+    year = date.year + 1
+    day = min(date.day, monthrange(year, date.month)[1])
+    return int(date.replace(year=year, day=day).timestamp())
+
+
 def year_end(stripe_sub: Mapping) -> Optional[int]:
     """When this subscription's prepaid year ends (its discount's end: redemption + 12 months), or None."""
     discounts = [stripe_sub.get('discount'), *(stripe_sub.get('discounts') or [])]
@@ -53,14 +63,26 @@ def kept_end(stripe_sub: Mapping) -> Optional[int]:
 def cancel_end(stripe_sub: Mapping, now: int) -> Optional[int]:
     """Where a cancel must end this subscription: the prepaid year's end, while a cancel at the period end would end
     the year early. None: cancel at the period end as usual (no prepaid year, the year is over, the period already
-    reaches the year's end, or a cancel already ends it there)."""
+    reaches the year's end, or a cancel already ends it there), or a fixed earlier end (a refund) must stay."""
     end = year_end(stripe_sub)
     if end is None or end <= now or stripe_sub.get('status') not in _RUNNING or kept_end(stripe_sub) is not None:
+        return None
+    fixed_end = _timestamp(stripe_sub.get('cancel_at'))
+    if fixed_end is not None and fixed_end < end and stripe_sub.get('cancel_at_period_end') is not True:
         return None
     period_end = _timestamp(stripe_sub.get('current_period_end'))
     if period_end is not None and period_end >= end - REACHES_YEAR_END_SECONDS:
         return None
     return end
+
+
+def scheduled_cancel(stripe_sub: Mapping) -> bool:
+    """A period-end cancellation whose future discounts must be checked on the attached schedule."""
+    return (
+        stripe_sub.get('cancel_at_period_end') is True
+        and stripe_sub.get('status') in _RUNNING
+        and bool(stripe_sub.get('schedule'))
+    )
 
 
 def cut_short(stripe_sub: Mapping, now: int) -> bool:

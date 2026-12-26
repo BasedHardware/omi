@@ -8,7 +8,7 @@ import 'package:omi/providers/conversation_provider.dart';
 
 void main() {
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'v2/shortConversationThreshold': 300});
     await SharedPreferencesUtil.init();
   });
 
@@ -27,7 +27,7 @@ void main() {
     expect(provider.displayedConversations.map((conversation) => conversation.id), ['search-match']);
   });
 
-  test('map boundary follows client-side short, starred, date, and folder filters', () {
+  test('map honors starred, date and folder filters regardless of duration', () {
     final visible = _conversation(
       'visible',
       durationSeconds: 120,
@@ -63,8 +63,6 @@ void main() {
       startedAt: DateTime(2026, 8, 2, 12),
     );
     final provider = _provider()
-      ..showShortConversations = false
-      ..shortConversationThreshold = 60
       ..showStarredOnly = true
       ..selectedFolderId = 'folder-1'
       ..selectedStartDate = DateTime(2026, 8, 1)
@@ -74,7 +72,8 @@ void main() {
 
     provider.groupConversationsByDate();
 
-    expect(provider.displayedConversations.map((conversation) => conversation.id), ['visible']);
+    expect(
+        provider.displayedConversations.map((conversation) => conversation.id), unorderedEquals(['visible', 'short']));
   });
 }
 

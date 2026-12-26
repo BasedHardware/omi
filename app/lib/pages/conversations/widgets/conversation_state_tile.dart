@@ -5,6 +5,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/ambient_motion.dart';
@@ -19,7 +20,9 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// The tile changes in place: live → transcribing → writing → done cross-fade at
 /// `OmiMotion.standard`, never a pop, and a screen reader hears when the summary is ready.
 class ConversationStateTile extends StatefulWidget {
-  const ConversationStateTile({super.key, required this.conversation});
+  const ConversationStateTile({super.key, required this.conversation, this.paused = false});
+
+  final bool paused;
 
   final ServerConversation conversation;
 
@@ -65,6 +68,14 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
     // The emoji of a row whose title and emoji are already fixed; [_shown] still follows the real state.
     final tileState = ConversationStateTile.showsEmojiEarly(conversation, state) ? ConversationTileState.done : state;
     final (Widget child, String? label) = switch (tileState) {
+      ConversationTileState.live when widget.paused && LiveConversationPauseButton.pendingIn(context) => (
+          const QuietSpinner(size: OmiSpinnerSize.small),
+          l10n.waitingForDevice
+        ),
+      ConversationTileState.live when widget.paused => (
+          Icon(Icons.pause_rounded, size: 20, color: OmiColors.textSecondary),
+          l10n.paused
+        ),
       ConversationTileState.live => (const QuietLiveMark(key: Key('conversation_tile_live')), l10n.live),
       ConversationTileState.transcribing => (
           const QuietSpinner(key: Key('conversation_tile_transcribing'), size: OmiSpinnerSize.small),

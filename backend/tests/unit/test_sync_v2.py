@@ -11,6 +11,9 @@ v1 remains completely unchanged.
 from pathlib import Path
 from types import SimpleNamespace
 
+from database import (
+    conversation_disclosure,
+)  # noqa: F401 - load before both router fixtures replace the database package
 from routers import (
     enrichment as real_enrichment_adapter,
 )  # noqa: F401 - retain the canonical adapter across package stubs
@@ -52,8 +55,10 @@ import pytest
 import gc
 
 # Keep additive batch imports real before legacy fixtures replace package roots.
+from utils.sync import cap_hold_redrive as _cap_hold_redrive  # noqa: F401
 from utils.batch_pipeline import intake as _batch_intake  # noqa: F401
 from utils.batch_pipeline import live_projection as _batch_live_projection  # noqa: F401
+from utils.batch_pipeline import early_session_conflict as _early_session_conflict  # noqa: F401
 from utils.batch_pipeline import live_upload as _batch_live_upload  # noqa: F401
 from routers import batch_pipeline as _batch_router  # noqa: F401
 from models import sync_job_status as _sync_job_status  # noqa: F401
@@ -1100,6 +1105,7 @@ class TestAsyncCoordinatorBehavioral:
 
         spec.loader.exec_module(module)
         module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
+        module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
 
         pipeline_mod = sys.modules['utils.sync.legacy_segment_core']
 
@@ -1829,6 +1835,8 @@ class TestV2EndpointExecution:
         monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'serve')
         monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', '100')
         waiting = module.JSONResponse(status_code=503, content={'code': 'record_jobs_missing'})
+        # Only recent uploads may replay the memo. Older files must recheck custody.
+        monkeypatch.setattr(module, 'get_timestamp_from_path', lambda _: time.time() - 60)
         monkeypatch.setattr(module, 'memoized_record_wait', AsyncMock(return_value=waiting))
         monkeypatch.setattr(module, 'prepare_sync_uploads', lambda files, uid: files)
         acquire = AsyncMock(side_effect=AssertionError('memoized retry acquired custody'))
@@ -1998,6 +2006,7 @@ class TestV2EndpointExecution:
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
+            module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
             module.retained_source_offsets = MagicMock(return_value={})  # Fake staged paths have no source bytes.
             gc.collect()
             yield saved, jobs, module

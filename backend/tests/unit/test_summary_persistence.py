@@ -8,6 +8,7 @@ from google.api_core.exceptions import InvalidArgument
 from database import conversations as db
 from utils.conversations import lifecycle
 from utils.conversations import summary_delivery as delivery
+from utils.conversations.v3 import policy
 from tests.unit.test_conversation_persistence_transaction_expiry import _FakeFirestoreClient, EXPIRED_MESSAGE
 from tests.unit.test_process_conversation_free_tier_branch import (
     pc,  # noqa: F401 - real process_conversation with isolated external dependencies
@@ -44,6 +45,38 @@ def payload(overview='Synthetic real summary'):
         'data_protection_level': 'standard',
         'structured': {'title': 'Title', 'overview': overview},
     }
+
+
+@pytest.mark.parametrize('stale_marker', [False, True])
+def test_processor_cannot_complete_an_end_record_before_the_builder_attaches_speech(writer, stale_marker):
+    writer.document.update(
+        status='processing',
+        v3_derived=True,
+        transcript_segments=[],
+        **{policy.END_RECORD: True},
+    )
+    notes = payload()
+
+    assert not db.persist_processing_result_with_lifecycle('u', notes)
+    assert writer.document['status'] == 'processing'
+    assert writer.commits == [None]
+
+    # Older rows may already hold speech but still carry the End marker.
+    writer.document.update(
+        sync_content_revision=4,
+        transcript_segments=[{'text': 'Stored speech'}],
+        **{policy.END_RECORD: stale_marker},
+    )
+    assert not db.persist_processing_result_with_lifecycle('u', notes)
+    if stale_marker:
+        assert not db.persist_processing_result_with_lifecycle(
+            'u', {**notes, 'sync_content_revision': 4, 'transcript_segments': []}
+        )
+    assert db.persist_processing_result_with_lifecycle('u', {**notes, 'sync_content_revision': 4})
+    assert writer.commits[-1]['status'] == 'completed'
+    assert writer.commits[-1]['structured']['overview'] == notes['structured']['overview']
+    if stale_marker:
+        assert writer.commits[-1][policy.END_RECORD] is False
 
 
 def test_terminal_receipt_after_fenced_commit_and_expired_transaction_retry(writer, monkeypatch):
@@ -374,6 +407,66 @@ def test_title_material_boundary_and_reason_use_saved_basis(writer, units, expec
     if units == 200:
         assert written['title_change_reason'] == 'material_content_growth'
         assert written['title_changed_at']
+
+
+@pytest.mark.parametrize(
+    'override,changes',
+    [
+        ({}, True),
+        ({'starred': True}, False),
+        ({'v3_notes_written': True}, False),
+        ({'v3_rewrites': 1}, False),
+        ({'tile_state': 'done'}, False),
+        ({'title_locked': False}, False),
+        ({'v3_derived': False}, False),
+    ],
+)
+def test_first_notes_correction_survives_stability_and_home_projection(writer, override, changes):
+    from utils.home_feed.projection import DISPLAY, reveal_display
+
+    writer.document.update(
+        structured={'title': 'Airport shuttle'},
+        v3_derived=True,
+        title_locked=True,
+        tile_state='writing',
+        started_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+    )
+    writer.document.update(override)
+    notes = payload('The garden needs watering.')
+    notes.update(content_word_units=180)
+    notes['structured']['title'] = 'Garden irrigation'
+    db._quality_processing_notes('u', notes, writer.document)
+    expected = 'Garden irrigation' if changes else 'Airport shuttle'
+    assert notes['structured']['title'] == expected
+    assert reveal_display('u', notes[DISPLAY])['title'] == expected
+    assert (notes.get('title_change_reason') == 'first_notes_correction') is changes
+
+
+@pytest.mark.parametrize(
+    'title,override,changes',
+    [
+        ('Brief Japanese exchange', {'v3_rewrites': 1, 'v3_notes_written': True}, True),
+        ('Brief Japanese exchange', {'v3_rewrites': 1, 'v3_notes_written': True, 'language': 'ja'}, False),
+        ('Garden visit', {'v3_title_repeats': True}, True),
+        ('Garden visit', {}, False),
+    ],
+)
+def test_language_and_repeat_corrections_survive_stability(writer, title, override, changes):
+    existing = {
+        **writer.document,
+        'structured': {'title': title},
+        'v3_derived': True,
+        'title_locked': True,
+        'tile_state': 'writing',
+        'language': 'en',
+        'started_at': datetime(2026, 10, 1, tzinfo=timezone.utc),
+        **override,
+    }
+    notes = payload('The garden needs watering.')
+    notes.update(content_word_units=180)
+    notes['structured']['title'] = 'Garden watering'
+    db._quality_processing_notes('u', notes, existing)
+    assert notes['structured']['title'] == ('Garden watering' if changes else title)
 
 
 def test_manual_title_wins_even_after_material_growth(writer):

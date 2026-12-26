@@ -849,7 +849,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "description": "Not proof that push-to-talk works or is down. Settled cloud realtime_voice attempts only (success / (success + failure)); cancelled attempts are excluded. The on-device realtime-hub lane does not hit this endpoint. Low volume: about 80 attempts a day, Windows desktop only (2026-11-12), so read the percentage with the Settled count beside it and expect gaps in the trend for hours with no settled attempt. No settled success or failure reads 'not measured', which means unobserved, not a product outage. Select a time range of at least 5 minutes to see this panel.",
       "fieldConfig": {
@@ -910,9 +910,9 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(100 * (sum(rate(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__range]))) / (sum(rate(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
+          "expr": "(100 * (sum(rate(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__range]))) / (sum(rate(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
           "refId": "A",
           "instant": true,
           "legendFormat": "Success"
@@ -920,9 +920,9 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(round(sum(increase(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+          "expr": "(round(sum(increase(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
           "instant": true,
           "legendFormat": "Settled",
           "refId": "B"
@@ -1166,7 +1166,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "description": "Hourly trend of the tile above over the selected time range. The window equals the query step, so each sample is read once. Dashed lines mark the same amber and green thresholds as the tile. Longer history is in the graph rows; Prometheus keeps 10 days. Production evidence (2026-11-07) has no realtime_voice journey: not measured. No mapping to another journey is confirmed.",
       "fieldConfig": {
@@ -1220,9 +1220,9 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(100 * (sum(increase(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__interval]))) / sum(increase(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__interval]))) >= 0",
+          "expr": "(100 * (sum(increase(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__interval]))) / sum(increase(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=~\"success|failure\"}[$__interval]))) >= 0",
           "refId": "A",
           "range": true,
           "legendFormat": "Cloud PTT transport"
@@ -1242,7 +1242,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "description": "Hourly trend of the tile above over the selected time range. The window equals the query step, so each sample is read once. Dashed lines mark the same amber and green thresholds as the tile. Longer history is in the graph rows; Prometheus keeps 10 days.",
       "fieldConfig": {
@@ -1308,7 +1308,11 @@
           "refId": "A",
           "expr": "(100 * (sum(increase(omi_conversation_summary_vector_upserts_total{outcome=\"success\"}[$__interval])) or 0 * sum(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\"}[$__interval]))) / sum(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\"}[$__interval]))) >= 0",
           "range": true,
-          "legendFormat": "Index write succeeded"
+          "legendFormat": "Index write succeeded",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ],
       "title": "",
@@ -4696,7 +4700,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Dead letters are the destructive terminal. The retries series is structurally zero on the live-capture lane: LISTEN_FINALIZATION_RETRIES_TOTAL is only incremented by the Cloud Tasks worker, and inline pusher retries are not counted \u2014 a flat retries line is not evidence of health.",
           "fieldConfig": {
@@ -4738,7 +4742,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
               "expr": "sum(rate(listen_finalization_retries_total[5m]))",
               "legendFormat": "retries (Cloud Tasks lane only \u2014 never rises on live capture)",
@@ -4747,7 +4751,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
               "expr": "sum(rate(listen_finalization_dead_letter_total[5m]))",
               "legendFormat": "dead letters",
@@ -4756,7 +4760,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
               "expr": "sum by (outcome) (rate(omi_capture_finalization_reconciliations_total[5m]))",
               "legendFormat": "reconciliation \u00b7 {{outcome}}",
@@ -5351,7 +5355,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Rolling one-hour share of all relevance decisions that ended in discard for backend, backend-sync, backend-sync-backfill, and backend-integration, split by service and trigger. Evaluated at the dashboard end time; move the time range to compare before and after PR #23963. Sync-service rows appear after the metrics-egress workflow applies the sync exporter values; allow for its 10-minute collection interval.",
           "fieldConfig": {
@@ -5378,10 +5382,10 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
               "editorMode": "code",
-              "expr": "(100 * (sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\",verdict=\"discard\"}[1h])) or on (service_name, trigger) (0 * sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h])))) / sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h]))) and on (service_name, trigger) (sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h])) > 0)",
+              "expr": "(100 * (sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"omi-cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\",verdict=\"discard\"}[1h])) or on (service_name, trigger) (0 * sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"omi-cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h])))) / sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"omi-cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h]))) and on (service_name, trigger) (sum by (service_name, trigger) (increase(omi_conversation_relevance_decision_total{job=\"omi-cloud-run-application-metrics\",service_name=~\"backend|backend-sync|backend-sync-backfill|backend-integration\"}[1h])) > 0)",
               "format": "table",
               "instant": true,
               "refId": "A"
@@ -6341,7 +6345,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Accepted PTT transport attempts in the selected range (voice WebSocket admissions). Acceptance and terminal counters are event rates \u2014 never subtract them to infer backlog. Production evidence (2026-11-07) has no realtime_voice journey: not measured. No mapping to another journey is confirmed. Select a time range of at least 5 minutes to see this panel.",
           "fieldConfig": {
@@ -6383,9 +6387,9 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
-              "expr": "(round(sum(increase(omi_client_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+              "expr": "(round(sum(increase(omi_client_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
               "refId": "A",
               "instant": true
             }
@@ -6396,7 +6400,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "p95 elapsed time from accepted attempt to successful terminal outcome. The duration histogram is deliberately not segmented by client kind. Production evidence (2026-11-07) has no realtime_voice journey: not measured. No mapping to another journey is confirmed. Select a time range of at least 5 minutes to see this panel.",
           "fieldConfig": {
@@ -6446,9 +6450,9 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
-              "expr": "(histogram_quantile(0.95, sum by (le) (rate(omi_client_journey_duration_seconds_bucket{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+              "expr": "(histogram_quantile(0.95, sum by (le) (rate(omi_client_journey_duration_seconds_bucket{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\",outcome=\"success\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
               "refId": "A",
               "instant": true
             }
@@ -6459,7 +6463,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Every settled PTT transport attempt, split by how it ended. 'degraded' means a fallback path still delivered; it is excluded from the headline success rate but visible here. Production evidence (2026-11-07) has no realtime_voice journey: not measured. No mapping to another journey is confirmed.",
           "fieldConfig": {
@@ -6501,9 +6505,9 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
-              "expr": "sum by (outcome) (rate(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\"}[5m]))",
+              "expr": "sum by (outcome) (rate(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\"}[5m]))",
               "refId": "A",
               "legendFormat": "{{outcome}}"
             }
@@ -6514,7 +6518,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Accepted attempts split by bounded client kind. Expected to be dominated by desktop_macos; anything else appearing here is a client-attribution finding, not noise. Production evidence (2026-11-07) has no realtime_voice journey: not measured. No mapping to another journey is confirmed.",
           "fieldConfig": {
@@ -6556,9 +6560,9 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
-              "expr": "sum by (client_kind) (rate(omi_client_journey_accepted_total{job=\"cloud-run-application-metrics\",journey=\"realtime_voice\"}[5m]))",
+              "expr": "sum by (client_kind) (rate(omi_client_journey_accepted_total{job=\"omi-cloud-run-application-metrics\",journey=\"realtime_voice\"}[5m]))",
               "refId": "A",
               "legendFormat": "{{client_kind}}"
             }
@@ -6908,7 +6912,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Degraded / all settled outcomes, including success, failure, cancelled and unknown. Fallbacks delivered an outcome but are excluded from the success + failure stat; about 28% in the audit window. Select a time range of at least 5 minutes to see this panel.",
           "fieldConfig": {
@@ -6960,9 +6964,9 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
-              "expr": "(100 * sum(increase(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"desktop_proactivity\",outcome=\"degraded\"}[$__range])) / (sum(increase(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"desktop_proactivity\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
+              "expr": "(100 * sum(increase(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"desktop_proactivity\",outcome=\"degraded\"}[$__range])) / (sum(increase(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"desktop_proactivity\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
               "refId": "A",
               "instant": true
             }
@@ -6973,7 +6977,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "New durable finalization intents admitted on listen + Cloud Run; terminals settle on pusher. Independent event totals, not a cohort conversion rate. Sync does not enter this finalization path. Select a time range of at least 5 minutes to see this panel.",
           "fieldConfig": {
@@ -7015,9 +7019,9 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
-              "expr": "(round(sum(increase(omi_client_journey_accepted_total{job=~\"backend-listen-metrics|cloud-run-application-metrics\",journey=\"conversation_finalization\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
+              "expr": "(round(sum(increase(omi_client_journey_accepted_total{job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\",journey=\"conversation_finalization\"}[$__range])))) and on() (vector(${__range_s}) >= 300)",
               "refId": "A",
               "instant": true
             }
@@ -7028,7 +7032,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Distinct client journeys with acceptance traffic in the selected range, across emitting jobs. Eight instrumented journey names; unknown is a sink, not a ninth product journey. Select a time range of at least 5 minutes to see this panel.",
           "fieldConfig": {
@@ -7070,7 +7074,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
               "expr": "(count(count by (journey) (increase(omi_client_journey_accepted_total[$__range]) > 0)) or (0 * sum(increase(omi_client_journey_accepted_total[$__range])))) and on() (vector(${__range_s}) >= 300)",
               "refId": "A",
@@ -7083,7 +7087,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Unknown attribution among live transcription + finalization accepts: missing X-App-Platform (with no usable User-Agent) and self-heal accepting without client_kind. This measures attribution coverage, not feature failure. Select a time range of at least 5 minutes to see this panel.",
           "fieldConfig": {
@@ -7135,7 +7139,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
               "expr": "(100 * sum(increase(omi_client_journey_accepted_total{journey=~\"live_transcription|conversation_finalization\",client_kind=\"unknown\"}[$__range])) / (sum(increase(omi_client_journey_accepted_total{journey=~\"live_transcription|conversation_finalization\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
               "refId": "A",
@@ -7148,7 +7152,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Low-volume, tool-gated retrieval outcomes (about 50 accepts / 7 days in the audit); not a headline success stat.",
           "fieldConfig": {
@@ -7190,9 +7194,9 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
-              "expr": "sum by (outcome) (rate(omi_client_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"memory_retrieval\"}[5m]))",
+              "expr": "sum by (outcome) (rate(omi_client_journey_terminal_total{job=\"omi-cloud-run-application-metrics\",journey=\"memory_retrieval\"}[5m]))",
               "refId": "A",
               "legendFormat": "{{outcome}}"
             }
@@ -7203,7 +7207,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Terminal failure, degraded and unknown events by journey, outcome and closed reason enum. Success and cancellation carry reason=none. Historical series from emitters predating the reason label are shown as legacy_unlabeled; this is a dashboard-only constant, not a new emitted reason. A reporting journey can still fail: read this breakdown alongside Client journeys reporting.",
           "fieldConfig": {
@@ -7245,7 +7249,7 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
               "expr": "sum by (journey, outcome, reason) (rate(omi_client_journey_terminal_total{outcome=~\"failure|degraded|unknown\",reason!=\"\"}[5m])) or sum by (journey, outcome, reason) (label_replace(rate(omi_client_journey_terminal_total{outcome=~\"failure|degraded|unknown\",reason=\"\"}[5m]), \"reason\", \"legacy_unlabeled\", \"journey\", \".*\"))",
               "refId": "A",
@@ -7485,7 +7489,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "description": "Where the leading churn signal is concentrated by plan tier. Counts are webhook deliveries, which Stripe may retry \u2014 this is an operational trend signal, not billing-grade numbers. Stripe (via the Omi TV board) remains source of truth.",
           "fieldConfig": {
@@ -7527,9 +7531,9 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
-              "expr": "sum by (plan) (rate(omi_subscription_events_total{job=\"cloud-run-application-metrics\",event=\"cancellation_requested\"}[5m]))",
+              "expr": "sum by (plan) (rate(omi_subscription_events_total{job=\"omi-cloud-run-application-metrics\",event=\"cancellation_requested\"}[5m]))",
               "legendFormat": "{{plan}}",
               "refId": "A"
             }

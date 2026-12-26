@@ -5,6 +5,8 @@ Provides shared executors with strict separation (bulkhead pattern):
   small session/code cache reads. Must never starve — gates every request.
 - quiet_replay_executor: bounded quiet-check replay leaves, separate from the DB coordinator.
 - db_executor: Firestore CRUD and Redis data mutations. High volume, moderate latency.
+- mcp_auth_executor: hosted MCP POST authentication, isolated from tool calls and batch sweeps.
+- mcp_memory_search_executor: bounded REST memory searches isolated from conversation reads.
 - conversation_list_executor: deadline-bounded conversation list scans and row preparation.
 - record_barrier_executor: pusher recording custody transactions, isolated from
   integrations and webhook DB work even during Firestore retries.
@@ -22,9 +24,13 @@ Provides shared executors with strict separation (bulkhead pattern):
   starve normal post-processing.
 - erasure_executor: conversation batch purges and accepted-delete erasures
   (conversation-erasure queue), apart from account-deletion wipes.
+- account_purge_executor: object deletes of account wipes. All wipes in a process share its
+  few workers, so a huge account cannot crowd out uploads and reads on storage_executor.
 - storage_executor: audio file precaching, GCS operations.
 - pinecone_shutdown: lazy single-worker mutation settlement, isolated from
   provider calls and the event loop's default executor during termination.
+- batch_vocabulary_executor: phrase-boost vocabulary loads for /authorize-compute
+  (SCA-9157), four workers, apart from db_executor so a slow load never queues spend admission.
 - cimd_executor: hosted-MCP OAuth client-metadata (CIMD) lookups — DNS,
   connect, and body reads to arbitrary unauthenticated-supplied hosts, all
   inside one hard monotonic deadline. Bulkheaded so hostile client_id floods
@@ -53,7 +59,6 @@ from contextlib import contextmanager
 from typing import Any, Callable, Coroutine, Dict, List, ParamSpec, TypeVar, cast
 
 from prometheus_client import REGISTRY, Gauge
-from config.backend_sync_workers import worker_budget, worker_directory
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
 from utils.executor_marks import holds_provider_permit
 from config.refactor_modes import serving_for
@@ -119,10 +124,6 @@ class MonitoredThreadPoolExecutor(ThreadPoolExecutor):
     def __init__(
         self, name: str, *, max_queue_size: int | None = None, wait_on_saturation: bool = False, **kwargs: Any
     ):
-        if kwargs.get('max_workers') is not None:
-            kwargs['max_workers'] = worker_budget(kwargs['max_workers'])
-        if max_queue_size is not None and worker_directory():
-            max_queue_size //= 2
         super().__init__(**kwargs)
         self.name = name
         EXECUTOR_MAX_WORKERS.labels(executor=name).set(self._max_workers)
@@ -288,6 +289,13 @@ critical_executor = MonitoredThreadPoolExecutor(
 db_executor = MonitoredThreadPoolExecutor(
     name="db", max_workers=int(os.getenv('PUSHER_DB_EXECUTOR_WORKERS', '32')), thread_name_prefix="db"
 )
+mcp_auth_executor = MonitoredThreadPoolExecutor(
+    name="mcp_auth",
+    max_workers=int(os.getenv('MCP_AUTH_EXECUTOR_WORKERS', '4')),
+    max_queue_size=int(os.getenv('MCP_AUTH_EXECUTOR_QUEUE', '4')),
+    wait_on_saturation=True,
+    thread_name_prefix="mcp_auth",
+)
 # List row decoding can outlive the HTTP request and cannot be cancelled once
 # it enters a synchronous Firestore or correction-overlay call. Keep those
 # abandoned reads away from the DB pool used to finalize their successful prefix.
@@ -295,6 +303,11 @@ conversation_list_executor = MonitoredThreadPoolExecutor(
     name="conversation_list",
     max_workers=int(os.getenv('CONVERSATION_LIST_EXECUTOR_WORKERS', '32')),
     thread_name_prefix='conversation-list',
+)
+# Stalled synchronous searches can outlive their response. Bound both running
+# and queued work, including removal of cancelled submissions on timeout.
+mcp_memory_search_executor = MonitoredThreadPoolExecutor(
+    name="mcp_memory_search", max_workers=4, max_queue_size=4, thread_name_prefix="mcp-memory-search"
 )
 # Optional read-cache checks cannot queue behind, or consume, serving DB workers.
 # Shadow allowance IO cannot occupy the serving DB pool or grow an unbounded queue.
@@ -328,50 +341,26 @@ gateway_settlement_executor = MonitoredThreadPoolExecutor(
 llm_executor = MonitoredThreadPoolExecutor(name="llm", max_workers=6, thread_name_prefix="llm")
 # Batch policy HTTP leaves only; coordinators stay in async Pump code.
 admission_executor = MonitoredThreadPoolExecutor(name="admission", max_workers=4, thread_name_prefix="admission")
+batch_vocabulary_executor = MonitoredThreadPoolExecutor(
+    name="batch_vocabulary", max_workers=4, thread_name_prefix="batch-vocabulary"
+)
 stripe_executor = MonitoredThreadPoolExecutor(name="stripe", max_workers=4, thread_name_prefix="stripe")
 sync_executor = MonitoredThreadPoolExecutor(name="sync", max_workers=16, thread_name_prefix="sync")
-# The from-segments route bounds its auth dependency by the request deadline. A
+# Auth dependencies under a request deadline are bounded by it. A
 # stalled identity/Firestore call cannot be interrupted, so the wait is
 # abandoned at the deadline; this pool holds those abandoned calls apart from
 # the critical pool that gates every other request.
 auth_deadline_executor = MonitoredThreadPoolExecutor(
     name="auth_deadline", max_workers=16, max_queue_size=64, thread_name_prefix="auth-deadline"
 )
-# The HTTP waiter can leave while an admitted segment upload finishes. Keep
-# those workers bounded and isolated from completed retries on the DB pool.
+# Uploads no durable job can take run their notes here, and may outlive the HTTP wait.
+# Bounded and apart from the shared postprocess pool, which they could otherwise fill.
 from_segments_executor = MonitoredThreadPoolExecutor(
     name="from_segments",
     max_workers=8,
     max_queue_size=4,
     wait_on_saturation=True,
     thread_name_prefix="from-segments",
-)
-# Isolate read-only enrichment calls which can outlive their stage waiter.
-# Covers every active from_segments (8), ios_from_segments (4), and
-# macos_from_segments (8) worker plus headroom for abandoned reads.
-from_segments_enrichment_executor = MonitoredThreadPoolExecutor(
-    name="from_segments_enrichment",
-    max_workers=20,
-    max_queue_size=8,
-    wait_on_saturation=True,
-    thread_name_prefix="from-segments-enrichment",
-)
-# Keyed iOS work can outlive the HTTP wait. Keep its longer provider calls
-# from filling the pool used by the other from-segments clients.
-ios_from_segments_executor = MonitoredThreadPoolExecutor(
-    name="ios_from_segments",
-    max_workers=4,
-    max_queue_size=4,
-    wait_on_saturation=True,
-    thread_name_prefix="ios-from-segments",
-)
-# The same for keyed macOS uploads, kept apart so long Mac notes cannot hold up iOS.
-macos_from_segments_executor = MonitoredThreadPoolExecutor(
-    name="macos_from_segments",
-    max_workers=8,
-    max_queue_size=4,
-    wait_on_saturation=True,
-    thread_name_prefix="macos-from-segments",
 )
 # Optional per-window LID must not hold the shared sync coordination pool.
 # Bound outstanding calls; run_blocking awaits capacity without blocking a loop.
@@ -381,6 +370,16 @@ record_language_executor = MonitoredThreadPoolExecutor(
     max_queue_size=8,
     wait_on_saturation=True,
     thread_name_prefix="record-language",
+)
+# Strict local intake VAD has a hard caller deadline, but running Python/native VAD
+# work cannot be stopped when that deadline expires. Keep abandoned scans away from
+# the record language pool so repeated timeouts cannot starve ordinary record work.
+intake_vad_executor = MonitoredThreadPoolExecutor(
+    name="intake_vad",
+    max_workers=4,
+    max_queue_size=0,
+    wait_on_saturation=True,
+    thread_name_prefix="intake-vad",
 )
 postprocess_executor = MonitoredThreadPoolExecutor(
     name="postprocess",
@@ -393,6 +392,10 @@ cleanup_executor = MonitoredThreadPoolExecutor(name="cleanup", max_workers=4, th
 # never waits here against its dispatch deadline, and a cleanup burst never waits in
 # front of account wipes on cleanup's four workers.
 erasure_executor = MonitoredThreadPoolExecutor(name="erasure", max_workers=20, thread_name_prefix="erasure")
+# Leaves only: cleanup_executor's four wipes submit here and wait.
+account_purge_executor = MonitoredThreadPoolExecutor(
+    name="account_purge", max_workers=16, thread_name_prefix="account-purge"
+)
 storage_executor = MonitoredThreadPoolExecutor(name="storage", max_workers=128, thread_name_prefix="storage")
 # Revalidation is the bounded fan-out after batch identity decoding. Keep it
 # shared across conversations so concurrent passes cannot each create a pool.
@@ -459,11 +462,20 @@ open_loops_executor = MonitoredThreadPoolExecutor(
     name="open_loops", max_workers=4, max_queue_size=64, thread_name_prefix="openloops"
 )
 
+# Labels-only speaker rerun offers (utils/conversations/speaker_label_rerun.py): one Redis count and one named
+# Cloud Task per timed-out End or v3 summary, off the resolver's thread so a slow Redis or Cloud Tasks never
+# lengthens the pass. A full queue drops the offer (ExecutorSaturatedError), counted as outcome saturated.
+speaker_label_offer_executor = MonitoredThreadPoolExecutor(
+    name="speaker_label_offer", max_workers=2, max_queue_size=64, thread_name_prefix="slr-offer"
+)
+
 _ALL_EXECUTORS = [
     quiet_replay_executor,
     critical_executor,
     db_executor,
+    mcp_auth_executor,
     conversation_list_executor,
+    mcp_memory_search_executor,
     free_allowance_executor,
     read_cache_shadow_executor,
     record_barrier_executor,
@@ -472,16 +484,16 @@ _ALL_EXECUTORS = [
     llm_executor,
     stripe_executor,
     admission_executor,
+    batch_vocabulary_executor,
     sync_executor,
     auth_deadline_executor,
     from_segments_executor,
-    from_segments_enrichment_executor,
-    ios_from_segments_executor,
-    macos_from_segments_executor,
     record_language_executor,
+    intake_vad_executor,
     postprocess_executor,
     cleanup_executor,
     erasure_executor,
+    account_purge_executor,
     storage_executor,
     batch_identity_revalidation_executor,
     batch_identity_lookup_executor,
@@ -490,6 +502,7 @@ _ALL_EXECUTORS = [
     speaker_tag_verify_executor,
     cimd_executor,
     open_loops_executor,
+    speaker_label_offer_executor,
 ]
 
 # refactor: superseded by bounded lifecycle pools when LIFECYCLE_V2_MODE=serve

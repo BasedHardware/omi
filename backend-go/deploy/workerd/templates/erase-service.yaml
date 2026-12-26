@@ -8,6 +8,8 @@ metadata:
     networking.gke.io/load-balancer-type: "Internal"
 spec:
   type: LoadBalancer
+  # The ILB sends only to nodes running workerd, so no second kube-proxy hop crosses zones.
+  externalTrafficPolicy: Local
   loadBalancerIP: {{ .Values.erase.loadBalancerIP | quote }}
   selector:
     {{- include "workerd.labels" . | nindent 4 }}

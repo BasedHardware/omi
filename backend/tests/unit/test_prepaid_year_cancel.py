@@ -96,6 +96,8 @@ def test_cancel_end_keeps_the_year_only_while_a_period_end_cancel_would_cut_it()
         _sub(status='active', current_period_end=TRIAL_END + 365 * DAY),  # yearly period already past the year
         _sub(current_period_end=YEAR_END - 111),  # Support restored the year by extending the trial
         _sub(status='canceled'),  # ended now: a refund is never moved
+        _sub(cancel_at=NOW + DAY),  # a refund already set an earlier end
+        _sub(cancel_at=TRIAL_END),
         _sub(status='past_due'),
     ],
 )
@@ -152,6 +154,8 @@ def cancellation(monkeypatch):
         'get_user_subscription',
         Mock(return_value=payment.Subscription(stripe_subscription_id='sub_year')),
     )
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: None)
+    monkeypatch.setattr(payment.stripe_utils, 'plan_cancellation_ids', lambda uid, customers: (set(), True))
     monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', Mock(return_value={'revision': 'rev_1'}))
     monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', mocks.update)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', Mock(return_value=True))
@@ -160,6 +164,54 @@ def cancellation(monkeypatch):
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', mocks.modify)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'release', Mock())
     return mocks
+
+
+def _annual_switch(discount):
+    return {
+        'phases': [
+            {'start_date': REDEEMED, 'end_date': TRIAL_END, 'items': [{'price': 'price_pro_month'}]},
+            {
+                'start_date': TRIAL_END,
+                'end_date': PAID_YEAR_END,
+                'items': [{'price': 'price_pro_year'}],
+                'discounts': [discount],
+            },
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    'discount',
+    [{'coupon': {'id': 'SAVE20', 'percent_off': 20}}, {'promotion_code': 'promo_1'}],
+)
+def test_cancel_removes_future_discounted_phase_with_warning(monkeypatch, cancellation, discount):
+    cancellation.retrieve.return_value = _sub(
+        coupon=None, status='active', schedule='sched_1', items={'data': [{'price': {'id': 'price_pro_month'}}]}
+    )
+    current = _annual_switch(discount)['phases'][:1]
+    update = Mock(return_value={'end_behavior': 'cancel', 'phases': current})
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', update)
+    schedule = Mock(return_value=_annual_switch(discount))
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', schedule)
+
+    response = cancellation.client.delete('/v1/payments/subscription')
+
+    assert response.status_code == 200
+    assert response.json() == {
+        'status': 'ok',
+        'message': 'Subscription scheduled for cancellation. Your upcoming scheduled discount was forfeited.',
+    }
+    assert response.headers.get('X-Omi-Cancel-Warning') == 'upcoming_discount_forfeited'
+    schedule.assert_called_once_with(
+        'sched_1',
+        expand=payment.stripe_utils._SCHEDULE_EXPAND,
+    )
+    payment.stripe.SubscriptionSchedule.release.assert_not_called()
+    update.assert_called_once_with('sched_1', end_behavior='cancel', phases=current, proration_behavior='none')
+    cancellation.modify.assert_not_called()
+    cancellation.update.assert_called_once_with(
+        'uid_1', 'sub_year', cancel_at_period_end=True, expected_revision='rev_1'
+    )
 
 
 def test_prepaid_year_cancel_in_trial_keeps_pro_to_the_year_end(cancellation):
@@ -180,7 +232,7 @@ def test_normal_trial_cancel_still_ends_at_trial_end(cancellation):
     cancellation.modify.return_value = _sub(coupon=None, cancel_at=TRIAL_END, cancel_at_period_end=True)
 
     assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
-    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True)
+    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True, proration_behavior='none')
 
 
 def test_cancel_moves_a_period_end_cancel_made_in_the_portal(cancellation):
@@ -189,6 +241,48 @@ def test_cancel_moves_a_period_end_cancel_made_in_the_portal(cancellation):
 
     assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
     cancellation.modify.assert_called_once_with('sub_year', cancel_at=YEAR_END, proration_behavior='none')
+
+
+def test_cancel_never_extends_a_prepaid_year_that_was_given_an_earlier_end(cancellation):
+    cancellation.retrieve.return_value = _sub(cancel_at=NOW + DAY, current_period_end=NOW + DAY)
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_not_called()
+    cancellation.update.assert_called_once_with(
+        'uid_1', 'sub_year', cancel_at_period_end=True, expected_revision='rev_1'
+    )
+
+
+@pytest.mark.parametrize('coupon_shape', ['discount', 'source'])
+@pytest.mark.parametrize('fixed_end', [NOW + 120 * DAY, YEAR_END - 3600])
+@pytest.mark.parametrize(
+    'state',
+    [{}, {'status': 'active', 'current_period_end': NOW + 20 * DAY}],
+    ids=['in_trial', 'monthly_after_trial'],
+)
+def test_cancel_never_cuts_a_prepaid_year_with_a_fixed_end_after_the_period(
+    cancellation, state, fixed_end, coupon_shape
+):
+    sub = _sub(cancel_at=fixed_end, **state)
+    if coupon_shape == 'source':
+        sub.update(discount=None, discounts=[{'id': 'di_1', 'source': {'coupon': COUPON}, 'end': YEAR_END}])
+    cancellation.retrieve.return_value = sub
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_not_called()
+    cancellation.update.assert_called_once_with(
+        'uid_1', 'sub_year', cancel_at_period_end=True, expected_revision='rev_1'
+    )
+
+
+def test_cancel_brings_a_later_end_forward_once_the_prepaid_year_is_over(cancellation):
+    over = _sub(status='active', current_period_end=NOW + 20 * DAY, cancel_at=NOW + 90 * DAY)
+    over['discount']['end'] = NOW - DAY
+    cancellation.retrieve.return_value = over
+    cancellation.modify.return_value = {**over, 'cancel_at': NOW + 20 * DAY, 'cancel_at_period_end': True}
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True, proration_behavior='none')
 
 
 def test_cancel_again_after_the_year_was_kept_writes_nothing_to_stripe(cancellation):
@@ -242,6 +336,61 @@ async def test_portal_cancel_of_a_prepaid_year_is_moved_to_the_year_end(monkeypa
     # Entitlement is built from the kept subscription, and the renewal fence stays off.
     assert build.call_args.args[0]['cancel_at'] == YEAR_END
     write.assert_called_once_with('uid_1', 'sub_year', cancel_at_period_end=True, expected_revision='rev_1')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'discount',
+    [
+        {'coupon': {'id': COUPON}},
+        {'promotion_code': {'id': 'promo_1', 'coupon': {'id': COUPON}}},
+        {'discount': {'id': 'di_year', 'coupon': {'id': COUPON}}},
+    ],
+)
+@pytest.mark.parametrize('already_started', [False, True])
+async def test_portal_cancel_keeps_prepaid_year_schedule_until_its_end(monkeypatch, discount, already_started):
+    cancelled = _portal_cancelled(coupon=None, schedule={'id': 'sched_1'})
+    kept = _sub(coupon=None, schedule='sched_1')
+    modify = Mock()
+    build, _ = _webhook(monkeypatch, Mock(side_effect=[cancelled, kept]), modify)
+    attached = _annual_switch(discount)
+    if already_started:
+        attached['phases'] = [{**attached['phases'][1], 'start_date': REDEEMED}]
+    schedule = Mock(return_value=attached)
+    update = Mock(return_value={**schedule.return_value, 'end_behavior': 'cancel'})
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', schedule)
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', update)
+
+    await payment._handle_stripe_event(_updated(cancelled, {'cancel_at_period_end': False}))
+
+    update.assert_called_once_with(
+        'sched_1',
+        end_behavior='cancel',
+        expand=payment.stripe_utils._SCHEDULE_EXPAND,
+    )
+    modify.assert_not_called()
+    assert build.call_args.args[0] == kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'discount',
+    [{'coupon': {'id': 'SAVE20', 'percent_off': 20}}, {'promotion_code': 'promo_unexpanded'}],
+)
+async def test_portal_cancel_does_not_keep_non_prepaid_promo_schedule(monkeypatch, discount):
+    cancelled = _portal_cancelled(coupon=None, schedule={'id': 'sched_1'})
+    modify = Mock()
+    build, _ = _webhook(monkeypatch, Mock(return_value=cancelled), modify)
+    schedule = Mock(return_value=_annual_switch(discount))
+    update = Mock()
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', schedule)
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', update)
+
+    await payment._handle_stripe_event(_updated(cancelled, {'cancel_at_period_end': False}))
+
+    update.assert_not_called()
+    modify.assert_not_called()
+    assert build.call_args.args[0] == cancelled
 
 
 @pytest.mark.asyncio

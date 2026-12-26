@@ -23,8 +23,12 @@ export function isProcessing(status?: string | null): boolean {
 }
 
 /** Should the detail view show the "Processing conversation…" section? */
-export function isEnriching(conv: { status?: string | null; deferred?: boolean }): boolean {
-  return isProcessing(conv.status) || conv.deferred === true
+export function isEnriching(conv: {
+  status?: string | null
+  deferred?: boolean
+  tile_state?: string | null
+}): boolean {
+  return conv.tile_state === 'writing' || isProcessing(conv.status) || conv.deferred === true
 }
 
 /**

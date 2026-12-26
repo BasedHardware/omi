@@ -2,10 +2,14 @@ import Foundation
 
 /// One native ingress owner per pendant. All callbacks run on the BLE/main queue.
 final class OmiBleCaptureSession {
+    /// Dart hides "listening" when a flowing lease passes `evidenceLifetime` (30 s), and the Live
+    /// Activity is on the lock screen. A parked link renews inside that, and otherwise stays quiet.
+    static let parkedRenewal: TimeInterval = 20
     let health: OmiCaptureHealth
     private let now: () -> TimeInterval
     private let permitted: () -> Bool
     private let linkAvailable: () -> Bool
+    private let parked: () -> Bool
     private let repair: (@escaping (Bool) -> Void) -> Void
     private let reconnect: (@escaping (Bool) -> Void) -> Void
     private let publish: ([String: Any]) -> Void
@@ -14,6 +18,8 @@ final class OmiBleCaptureSession {
     private var revision = 0
     private var lastPublishedAt: TimeInterval = 0
     private var lastPhase: OmiCaptureHealth.Phase = .inactive
+    private var lastState: NSDictionary?
+    private var lastEvidence: TimeInterval?
     var isAuthorized: Bool { active && permitted() }
 
     init(
@@ -21,6 +27,7 @@ final class OmiBleCaptureSession {
         now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 },
         permitted: @escaping () -> Bool,
         linkAvailable: @escaping () -> Bool = { true },
+        parked: @escaping () -> Bool = { false },
         repair: @escaping (@escaping (Bool) -> Void) -> Void,
         reconnect: @escaping (@escaping (Bool) -> Void) -> Void,
         publish: @escaping ([String: Any]) -> Void
@@ -29,6 +36,7 @@ final class OmiBleCaptureSession {
         self.now = now
         self.permitted = permitted
         self.linkAvailable = linkAvailable
+        self.parked = parked
         self.repair = repair
         self.reconnect = reconnect
         self.publish = publish
@@ -71,7 +79,7 @@ final class OmiBleCaptureSession {
     func audio() {
         guard active && permitted() else { return }
         health.audio(now: now())
-        if health.phase != lastPhase || now() - lastPublishedAt >= 5 { emit() }
+        if health.phase != lastPhase || now() - lastPublishedAt >= (parked() ? Self.parkedRenewal : 5) { emit() }
     }
 
     func disconnected(recovering: Bool) {
@@ -120,9 +128,18 @@ final class OmiBleCaptureSession {
     }
 
     func emit() {
-        lastPublishedAt = now()
+        let time = now()
+        let snapshot = health.snapshot(now: time)
+        let clocks = ["observed_at_ms", "last_audio_at_ms", "valid_until_ms"]
+        let state = snapshot.filter { !clocks.contains($0.key) } as NSDictionary
+        if parked(), state == lastState,
+           health.phase != .flowing || health.lastAudioAt == lastEvidence
+            || time - lastPublishedAt < Self.parkedRenewal { return }
+        lastPublishedAt = time
         lastPhase = health.phase
-        publish(health.snapshot(now: lastPublishedAt))
+        lastState = state
+        lastEvidence = health.lastAudioAt
+        publish(snapshot)
     }
 
     deinit { timer?.invalidate() }
@@ -271,5 +288,72 @@ final class OmiCaptureStorageProgress {
     func isActive(_ uuid: String, now: TimeInterval) -> Bool {
         guard let last = lastDataAt[uuid] else { return false }
         return now - last < Self.window
+    }
+}
+
+/// A pendant voice question asked while no Flutter engine runs. After iOS ends the app, CoreBluetooth
+/// relaunches it in the background with no scene, so Dart cannot hear the tap. Native acknowledges
+/// the tap, keeps the question's audio like Dart's voice session (headerless frames, second tap or
+/// 15 s ends it) and saves it for Dart, which sends it once an engine runs.
+struct OmiPendingVoiceQuestion {
+    static let maxSeconds: TimeInterval = 15
+    static let directoryName = "pendant-voice-pending"
+    private static let headerSize = 3
+    // 15 s of 10 ms codec frames, with room for retransmits.
+    private static let maxFrames = 2000
+
+    let ownerUid: String
+    let peripheralUuid: String
+    let startedAt: Date
+    private(set) var frames: [Data] = []
+
+    /// `ownerUid`: the account signed in at the first tap. Dart sends the question only for it.
+    init(ownerUid: String, peripheralUuid: String, startedAt: Date) {
+        self.ownerUid = ownerUid
+        self.peripheralUuid = peripheralUuid
+        self.startedAt = startedAt
+    }
+
+    /// Firmware button payload: little-endian UInt32 state, 1 = single tap, 2 = double tap.
+    static func isSingleTap(_ value: Data) -> Bool { value.starts(with: [1, 0, 0, 0]) }
+    static func isDoubleTap(_ value: Data) -> Bool { value.starts(with: [2, 0, 0, 0]) }
+
+    static func isAskGesture(_ value: Data, doubleTapAsks: Bool) -> Bool {
+        doubleTapAsks ? isDoubleTap(value) : isSingleTap(value)
+    }
+
+    mutating func append(packet: Data) {
+        guard packet.count > Self.headerSize, frames.count < Self.maxFrames else { return }
+        frames.append(packet.subdata(in: packet.startIndex + Self.headerSize..<packet.endIndex))
+    }
+
+    /// The file Dart reads, or nil when no audio arrived.
+    func encoded() -> Data? {
+        guard !frames.isEmpty else { return nil }
+        return try? SafeJSON.data(withJSONObject: [
+            "version": 1,
+            "owner_uid": ownerUid,
+            "peripheral_uuid": peripheralUuid,
+            "created_at_ms": CheckedIntegerConversion.epochMs(startedAt),
+            "frames": frames.map { $0.base64EncodedString() },
+        ])
+    }
+
+    static func directory(_ files: FileManager = .default) -> URL? {
+        files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent(directoryName, isDirectory: true)
+    }
+
+    /// Writes the question for Dart. False when it has no audio or the write fails.
+    func save(in directory: URL?) -> Bool {
+        guard let directory, let data = encoded() else { return false }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let name = "\(CheckedIntegerConversion.epochMs(startedAt))-\(UUID().uuidString).json"
+            try data.write(to: directory.appendingPathComponent(name), options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 }

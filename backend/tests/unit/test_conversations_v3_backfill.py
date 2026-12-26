@@ -8,6 +8,7 @@ allowed are the backfill stamps and the notes marker the backfill drains itself.
 import asyncio
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -22,10 +23,12 @@ from database import conversations_v3 as store
 from database import conversations_v3_backfill_runs as runs
 from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
+from utils.conversations import media_disclosure
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import backfill, outline, service
 from tests.unit.test_conversations_v3_review import AT, builder  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import R, strict  # noqa: F401
+from tests.unit.fixtures.card_cut import cut_card
 
 RUN = 'run-1'
 BACKFILL_ONLY = {'backfilled', 'v3_backfill_run', 'v3_process_pending', 'v3_backfill_process_pending'}
@@ -288,6 +291,36 @@ def test_backfilled_rows_take_the_live_trigger_and_floor(monkeypatch):
     monkeypatch.setattr(process, 'process_conversation', notes)
     service._process('u', row, 'token')
     assert triggers == [ProcessingTrigger.CAPTURE_END]
+
+
+@pytest.mark.parametrize('overview, covered', [('', False), ('Synthetic notes', True)])
+def test_custom_stt_budget_stop_leaves_notes_and_coverage_open(monkeypatch, overview, covered):
+    from utils.conversations import process_conversation as process
+
+    row = {
+        'id': 'w',
+        'v3_derived': True,
+        'backfilled': True,
+        'uses_custom_stt': True,
+        'kind': 'conversation',
+        'created_at': AT,
+        'started_at': AT,
+        'finished_at': AT,
+        'structured': {},
+        'transcript_segments': [{'text': 'word ' * 100, 'start': 0, 'end': 10, 'is_user': False}],
+    }
+    settled = []
+    monkeypatch.setattr(writers, 'begin_processing', lambda *a, **kw: True)
+    monkeypatch.setattr(writers, 'settle_processing', lambda *a, **kw: settled.append((a, kw)))
+
+    def budget_stop(uid, language, conversation, **kw):
+        kw['persistence_observer'](True)
+        return SimpleNamespace(status='completed', structured={'title': 'word word', 'overview': overview})
+
+    monkeypatch.setattr(process, 'process_conversation', budget_stop)
+    service._process('u', row, 'token')
+    ((args, kwargs),) = settled
+    assert (args[4] == AT, kwargs['notes']) == (covered, covered)
 
 
 # ---- partitions -----------------------------------------------------------------------------
@@ -622,7 +655,7 @@ def test_deleting_a_backfilled_copy_never_arms_the_donor_audio_purge(strict):
     convert(strict)
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c0')] = {'conversation_id': 'c0'}
     copy = {**strict.rows[COPY]}
-    store.release_claims('synthetic', copy, firestore_client=strict)
+    cut_card('synthetic', copy, firestore_client=strict)
     assert strict.rows[R]['claims'] == [] and strict.rows[R]['v3_audio_purge_pending'] is False
     strict.rows[R]['v3_audio_purge_pending'] = True
     assert store.claim_audio_purge('synthetic', 'r', firestore_client=strict) is False
@@ -739,6 +772,49 @@ async def test_drain_reaches_python_notes_behind_saturated_foreign_page(direct, 
         assert collection.document.call_args_list == [((first[-1].id,), {})] * 2
         decode.assert_called_once_with('u', tail, data={})
         assert pending == {doc.id for doc in first}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('read', ['unreadable', 'releasing'])
+async def test_a_row_that_waits_for_a_deletion_keeps_its_owed_notes(direct, monkeypatch, read):
+    """The real pass stops before it begins. The row is not settled, and the next step is not at once."""
+    row = legacy('c', AT, 40, v3_derived=True, v3_backfill_process_pending=True)
+    ledger = Ledger(1, status='running')
+    ledger.run['partitions'][0]['status'] = 'notes'
+    monkeypatch.setattr(runs, 'get_run', ledger.get)
+    monkeypatch.setattr(runs, 'update_run', ledger.update)
+    monkeypatch.setattr(
+        store,
+        'pending_backfill_processing',
+        lambda *args, **kwargs: ([row] if row['v3_backfill_process_pending'] else [], None),
+    )
+    monkeypatch.setattr(leases, 'acquire', lambda *args: 'token')
+    released = Mock()
+    monkeypatch.setattr(leases, 'release', released)
+    card = Mock(
+        side_effect=media_disclosure.CardUnreadable if read == 'unreadable' else None,
+        return_value=media_disclosure.CardRead(None, holds_deleted=True, releasing=True),
+    )
+    monkeypatch.setattr(media_disclosure, 'read_card', card)
+    begin = Mock(return_value=writers.TERMINAL)
+    monkeypatch.setattr(writers, 'begin_processing', begin)
+    settle = Mock(side_effect=lambda *args, **kwargs: row.update(v3_backfill_process_pending=False) or 'settled')
+    monkeypatch.setattr(writers, 'settle_backfill_processing', settle)
+    enqueue = Mock()
+    monkeypatch.setattr(backfill, 'enqueue_step', enqueue)
+    monkeypatch.setattr(backfill, 'time', SimpleNamespace(time=lambda: 1000, monotonic=time.monotonic))
+
+    assert await backfill.run_step('u', RUN, 0, 'drain') == {'outcome': 'draining', 'remaining': 1}
+    settle.assert_not_called()
+    begin.assert_not_called()
+    released.assert_called_once()
+    assert enqueue.call_args.kwargs == {'schedule_at': 1000 + backfill.DELETION_RECHECK_SECONDS}
+    assert ledger.run['partitions'][0]['status'] == 'notes'
+
+    card.side_effect, card.return_value = None, media_disclosure.CardRead(row)
+    assert (await backfill.run_step('u', RUN, 0, 'drain'))['outcome'] == 'committed'
+    begin.assert_called_once()
+    settle.assert_called_once()
 
 
 def test_expired_backfill_page_never_calls_firestore(monkeypatch):
@@ -1249,7 +1325,7 @@ def test_undo_never_resurrects_a_donor_whose_copy_the_owner_deleted(strict, monk
     store.leases.release('synthetic', store.BACKFILL_LEASE, token, firestore_client=strict)
     # The owner deletes the backfilled copy in the app: tombstone, then the copy's claim is released.
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c0')] = {'conversation_id': 'c0'}
-    store.release_claims('synthetic', {**strict.rows[COPY]}, firestore_client=strict)
+    cut_card('synthetic', {**strict.rows[COPY]}, firestore_client=strict)
     _strict_undo(strict, monkeypatch)
     result = backfill.undo_run('synthetic', RUN, firestore_client=strict)
     assert result['outcome'] == 'undone_partial' and result['groups_kept_deleted'] == 1
@@ -1812,7 +1888,7 @@ def test_a_deleted_copy_fully_covered_by_another_claim_still_keeps_its_group(str
     donor = strict.rows[R]
     strict.rows[R] = {**donor, 'claims': donor['claims'] + [{**donor['claims'][0], 'conversation_id': 'c9'}]}
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c0')] = {'conversation_id': 'c0'}
-    store.release_claims('synthetic', {**strict.rows[COPY]}, firestore_client=strict)
+    cut_card('synthetic', {**strict.rows[COPY]}, firestore_client=strict)
     assert strict.rows[R]['v3_backfill_deleted_copies'] == ['c0']
     assert store.deleted_after_backfill(strict.rows[R])
     # The donor's recorded deleted copy keeps the group; c0 itself is not read again.

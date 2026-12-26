@@ -27,21 +27,27 @@ type taskPayload struct {
 	Kind  string `json:"kind,omitempty"`
 	Key   string `json:"key,omitempty"`
 	Token string `json:"task_token,omitempty"`
+	// A v3 wake names its source instead of an outbox row.
+	UID          string `json:"uid,omitempty"`
+	Conversation string `json:"conversation_id,omitempty"`
 }
 
-func (n NamedTasks) send(ctx context.Context, g docstore.Live, d Dispatch, name string, due time.Time, payload taskPayload) error {
+type audioPayload struct {
+	Kind    string `json:"kind"`
+	UID     string `json:"uid"`
+	Session string `json:"session"`
+}
+
+func (n NamedTasks) send(ctx context.Context, g docstore.Live, d Dispatch, name string, due time.Time, payload any) error {
 	if err := g.Err(); err != nil {
 		return err
 	}
 	if n.Client == nil || d.Queue == "" || d.Handler == "" || d.Audience == "" || d.InvokerSA == "" {
 		return ErrConfiguration
 	}
-	parent := d.Queue
-	if !strings.HasPrefix(parent, "projects/") {
-		if !component(n.Project) || !component(n.Location) || !component(parent) {
-			return ErrConfiguration
-		}
-		parent = "projects/" + n.Project + "/locations/" + n.Location + "/queues/" + parent
+	parent := n.parent(d.Queue)
+	if parent == "" {
+		return ErrConfiguration
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -63,13 +69,29 @@ func (n NamedTasks) send(ctx context.Context, g docstore.Live, d Dispatch, name 
 	if err == nil {
 		return nil
 	}
-	if api, ok := errors.AsType[*googleapi.Error](err); ok && api.Code == http.StatusConflict {
-		return nil
+	if api, ok := errors.AsType[*googleapi.Error](err); ok {
+		switch api.Code {
+		case http.StatusConflict:
+			return nil
+		case http.StatusForbidden:
+			return errTaskForbidden
+		}
 	}
 	return errTaskUnavailable
 }
 
+var errTaskForbidden = errors.New("batch follow-up: task dispatch forbidden")
 var errTaskUnavailable = errors.New("batch follow-up: task dispatcher unavailable")
+
+func (n NamedTasks) parent(queue string) string {
+	if strings.HasPrefix(queue, "projects/") {
+		return queue
+	}
+	if !component(n.Project) || !component(n.Location) || !component(queue) {
+		return ""
+	}
+	return "projects/" + n.Project + "/locations/" + n.Location + "/queues/" + queue
+}
 
 func component(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\") &&

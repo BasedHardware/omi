@@ -27,7 +27,7 @@ from database.conversations_v3_processing import processing_hash
 from database.guarded_scan import GuardedScan, Outcome, ScanPass
 from models.finalization_owner import python_owns_finalization
 from utils.async_tasks import gather_safe
-from utils.conversations import speaker_budget, transcribing_hold
+from utils.conversations import media_disclosure, speaker_budget, transcribing_hold
 from utils.conversations.layer import read_product
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.llm.usage_tracker import meter_tokens
@@ -62,7 +62,7 @@ SUMMARY_AUTO_RETRY_LLM_TOKENS_TOTAL = Counter(
     ['model', 'kind'],
 )
 
-# run_claimed_retry(uid, attention_item_id, operation, background_tasks, *, first_party_only) -> None
+# run_claimed_retry(uid, attention_item_id, operation, background_tasks, *, first_party_only, automatic) -> None
 Runner = Callable[..., None]
 
 
@@ -102,6 +102,13 @@ def _claim_one(uid: str, conversation_id: str) -> tuple[str, dict[str, Any] | No
         return queue.claim(uid, conversation_id, None, None, 'skipped_account')
     product = read_product(conversations_db.get_conversation, uid, conversation_id)
     reason = product_skip_reason(product)
+    if product and not reason:
+        # Before the daily budget is spent. A state that cannot be read raises, so the row stays due.
+        card = media_disclosure.read_card(uid, conversation_id, product, owner=True)
+        if card.releasing:
+            raise media_disclosure.CardUnreadable
+        if card.view is None or card.holds_deleted:
+            reason = 'skipped_privacy'
     generation = attention.generation(product) if product else None
     key = attempt_key(product) if product and not reason else None
     return queue.claim(uid, conversation_id, generation, key, reason)
@@ -120,7 +127,7 @@ def _run_one(
     try:
         with meter_tokens() as meter, speaker_budget.path('auto_retry'):
             try:
-                runner(uid, item_id, operation, tasks, first_party_only=True)
+                runner(uid, item_id, operation, tasks, first_party_only=True, automatic=True)
             except Exception as error:  # The runner already finished the claim as failed.
                 logger.warning('event=summary_auto_retry_run outcome=failed exception_type=%s', type(error).__name__)
                 return 'failed', tasks, list(meter)
@@ -189,7 +196,7 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
         label='summary_auto_retry',
         max_concurrency=CONCURRENCY,
     )
-    for result in results:
+    for (uid, _, _), result in zip(claimed, results, strict=True):
         if not result.ok or result.value is None:
             tally['failed'] += 1
             continue
@@ -197,7 +204,10 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
         tally[outcome] += 1
         _record_tokens(meter)
         try:
-            await tasks()  # Speaker learning and other post-retry effects, inside this request.
+            for task in tasks.tasks:
+                if await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True):
+                    break
+                await task()
         except Exception as error:
             logger.warning('event=summary_auto_retry_effects outcome=error exception_type=%s', type(error).__name__)
     recovery.record('summary_auto_retry', tally['succeeded'], tally['failed'] + tally['error'])

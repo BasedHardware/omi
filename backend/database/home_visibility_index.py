@@ -24,6 +24,7 @@ from google.cloud import firestore
 from prometheus_client import REGISTRY, Counter
 
 from database._client import get_firestore_client
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,11 @@ PAGES = _counter(
     'Default v3 Home list pages by served arm and the branches the page read.',
     ('arm', 'branch'),
 )
+CURSOR_REFUSED = _counter(
+    'omi_home_index_cursor_refused_total',
+    'Indexed Home continuations whose cursor neither branch issued, or that expired.',
+    (),
+)
 STORAGE_ROWS = _counter(
     'omi_home_index_storage_rows_total',
     'Conversation rows a default v3 Home page consumed, by served arm and branch.',
@@ -96,7 +102,7 @@ _BRANCHES = {'recent', 'tail', 'both', 'legacy'}
 
 
 def visible(row):
-    return not any(row.get(flag) for flag in FLAGS)
+    return not is_pre_pairing_quarantined(row) and not any(row.get(flag) for flag in FLAGS)
 
 
 def stamp(patch, current=None):

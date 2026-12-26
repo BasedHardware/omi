@@ -11,9 +11,9 @@ import (
 
 // NewReservedModulate reuses the existing Modulate wire client. The caller
 // owns the operation in Postgres and uses SendReserved as the only send path.
-func NewReservedModulate(key string) *Modulate {
+func NewReservedModulate(key string, observe429 func()) *Modulate {
 	return &Modulate{
-		endpoint: ModulateOrigin + modulatePath, key: key,
+		endpoint: ModulateOrigin + modulatePath, key: key, observe429: observe429,
 		http: &http.Client{
 			Timeout:       300 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -44,6 +44,9 @@ func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Reque
 	resp, err := m.http.Do(req)
 	if err != nil {
 		return Transcript{}, unresolvedSend(ctx)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests && m.observe429 != nil {
+		m.observe429()
 	}
 	body, tooLarge, readErr := readReply(resp)
 	if tooLarge || readErr != nil {

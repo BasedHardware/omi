@@ -50,7 +50,7 @@ class _FakeQuery:
     def limit(self, count: int) -> "_FakeQuery":
         return _FakeQuery(self._collection, count)
 
-    def stream(self):
+    def stream(self, transaction=None):
         docs = [doc for doc in self._collection.documents.values() if doc.exists]
         return docs if self._limit is None else docs[: self._limit]
 
@@ -83,14 +83,23 @@ class _FakeDocumentReference(StrictFirestoreDocument):
     def reference(self) -> "_FakeDocumentReference":
         return self
 
+    @property
+    def parent(self) -> "_FakeCollectionReference":
+        user_id = self.path.split('/')[1]
+        return self._store.collection('users').document(user_id).collection('conversations')
+
     def collection(self, name: str) -> "_FakeCollectionReference":
         if name not in self.subcollections:
             self.subcollections[name] = _FakeCollectionReference(f"{self.path}/{name}", self._store)
         return self.subcollections[name]
 
     def collections(self):
-        # Firestore only lists subcollections that still hold documents.
-        return [sub for sub in self.subcollections.values() if any(d.exists for d in sub.documents.values())]
+        # Firestore only lists subcollections that still hold documents (existing or phantom parents).
+        return [
+            sub
+            for sub in self.subcollections.values()
+            if any(d.exists or bool(d.collections()) for d in sub.documents.values())
+        ]
 
     def get(self, transaction=None, *, field_paths=None):
         assert field_paths in (None, ['sync_batch_session_id'])
@@ -127,8 +136,16 @@ class _FakeCollectionReference:
             self.documents[doc_id] = _FakeDocumentReference(f"{self.path}/{doc_id}", self._store)
         return self.documents[doc_id]
 
+    @property
+    def id(self) -> str:
+        return self.path.rsplit('/', 1)[-1]
+
     def limit(self, count: int) -> _FakeQuery:
         return _FakeQuery(self, count)
+
+    def select(self, field_paths) -> _FakeQuery:
+        assert field_paths == []  # Names only: the parts themselves can be large.
+        return _FakeQuery(self)
 
     def where(self, *, filter):
         assert filter.field_path == 'source_id' and filter.op_string == '=='
@@ -139,6 +156,9 @@ class _FakeCollectionReference:
 
     def stream(self):
         return _FakeQuery(self).stream()
+
+    def list_documents(self, page_size: int | None = None):
+        return (doc for doc in list(self.documents.values()) if doc.exists or bool(doc.collections()))
 
 
 class _CascadeTransaction(StrictFirestoreTransaction):
@@ -221,6 +241,87 @@ def test_delete_conversation_descends_into_nested_subcollections(store):
     assert not nested.exists
     # Depth-first: the nested document goes before the parent that owns it.
     assert store.deleted.index(nested.path) < store.deleted.index('users/uid-1/conversations/conv-1/photos/photo-1')
+
+
+def test_delete_conversation_removes_go_written_transcript_parts(store):
+    """The Go session writer stores a long transcript as parts under the conversation: live
+    parts, parts queued for retirement and the retirement marker. A delete leaves none."""
+    import json
+    from pathlib import Path
+
+    from database import transcript_multipart
+
+    vector = json.loads(
+        (
+            Path(__file__).resolve().parents[3]
+            / 'backend-go/internal/platform/transcriptparts/testdata/go_written_vectors.json'
+        ).read_text()
+    )
+    conversation = store.collection('users').document('uid-1').collection('conversations').document('conv-1')
+    conversation.data = {'transcript_parts_present': True, 'sync_batch_session_id': 'session'}
+    parts = conversation.collection(transcript_multipart.COLLECTION)
+    for key in [*vector['manifest']['parts'], 'f' * 64, '_retirement']:
+        parts.document(key)
+
+    conversations_db.delete_conversation('uid-1', 'conv-1')
+
+    assert not conversation.exists
+    assert [doc.path for doc in parts.documents.values() if doc.exists] == []
+
+
+def _merge_source_in_parts(store):
+    conversation = _seed_conversation(store)
+    conversation.data = {'transcript_parts_present': True}
+    parts = conversation.collection('transcript_parts')
+    for key in ['a' * 64, 'f' * 64, '_retirement']:
+        parts.document(key)
+    return conversation, lambda: sorted(doc.id for doc in parts.documents.values() if doc.exists)
+
+
+def test_a_refused_merge_delete_keeps_every_transcript_part(store):
+    conversation, parts = _merge_source_in_parts(store)
+
+    class Refused:
+        def check(self, *_):
+            raise RuntimeError('claim changed')
+
+    with pytest.raises(RuntimeError, match='claim changed'):
+        conversations_db.delete_conversation('uid-1', 'conv-1', merged_into='target', merge_claim=Refused())
+
+    assert conversation.exists and parts() == ['_retirement', 'a' * 64, 'f' * 64]
+
+
+def test_an_accepted_merge_delete_takes_the_parts_in_the_same_commit(store, monkeypatch):
+    conversation, parts = _merge_source_in_parts(store)
+
+    class Accepted:
+        def check(self, *_):
+            assert parts()
+
+    def interrupted(*_args, **_kwargs):
+        raise RuntimeError('stopped after the commit')
+
+    monkeypatch.setattr(conversations_db, 'stop_quiet_check_for_conversation', interrupted)
+    with pytest.raises(RuntimeError, match='stopped after the commit'):
+        conversations_db.delete_conversation('uid-1', 'conv-1', merged_into='target', merge_claim=Accepted())
+
+    assert not conversation.exists and parts() == []
+
+
+def test_merged_source_cleanup_does_not_need_its_transcript(monkeypatch):
+    from database.transcript_pointer import MultipartTranscriptUnreadable
+    from utils.conversations import merge_conversations
+
+    def unreadable(*_args, **_kwargs):
+        raise MultipartTranscriptUnreadable('synthetic')
+
+    removed = []
+    monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(conversations_db, 'get_conversation', unreadable)
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(conversations_db, 'delete_conversation', lambda uid, cid, **kwargs: removed.append(cid))
+    merge_conversations.delete_conversation_with_sync_sources('uid-1', 'conv-1', merged_into='target')
+    assert removed == ['conv-1']
 
 
 def test_delete_conversation_without_children_still_deletes_the_document(store):

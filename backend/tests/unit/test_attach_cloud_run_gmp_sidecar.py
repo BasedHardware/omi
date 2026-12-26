@@ -1311,7 +1311,7 @@ def test_detach_cli_propagates_gcloud_failures(monkeypatch, phase):
     'service_name',
     ['backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend', 'desktop-backend', 'other-service'],
 )
-@pytest.mark.parametrize('backend_collector_cpu', ['0.25', '1'])
+@pytest.mark.parametrize('backend_collector_cpu', ['0.08', '1'])
 @pytest.mark.parametrize('desktop_collector_cpu', ['0.25', '1'])
 def test_collector_resource_profile_survives_render_without_changing_app(
     service_name, backend_collector_cpu, desktop_collector_cpu
@@ -1655,6 +1655,9 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
     config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
     endpoint = config['spec']['endpoints'][0]
     histograms = [
+        'omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds',
+        'omi_batch_pipeline_fresh_ambient_ready_to_commit_seconds',
+        'omi_batch_pipeline_fresh_ambient_end_to_summary_seconds',
         'omi_batch_pipeline_admitted_to_text_by_priority_seconds',
         'omi_batch_pipeline_sync_tail_admitted_to_text_seconds',
         'omi_batch_pipeline_sync_tail_pcm_end_to_text_seconds',

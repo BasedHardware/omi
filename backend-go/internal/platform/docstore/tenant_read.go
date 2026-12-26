@@ -2,6 +2,11 @@ package docstore
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 )
@@ -10,7 +15,7 @@ import (
 // pairs below users/{tenant}. An empty path selects the tenant root.
 type TenantReadTx struct {
 	tx            *Tx
-	countChildren func(Ref, string, ...Filter) (int64, error)
+	countChildren func(Ref, string, []ScanOrder, []Filter) (int64, error)
 }
 
 // tenantLive pins the owner while forwarding both liveness checks to Live.
@@ -21,13 +26,16 @@ type tenantLive struct {
 
 func (l tenantLive) Tenant() string { return l.owner }
 
+// AdmissionFenced forwards the shell's admission-only check (FencedRead).
+func (l tenantLive) AdmissionFenced() bool { return admittedAtGate(l.Live) }
+
 // ReadTenant runs fn in the snapshot that allowed this tenant's fenced read.
 func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx) error) error {
 	owner := live.Tenant()
 	return s.FencedRead(ctx, tenantLive{Live: live, owner: owner}, owner, func(tx *Tx) error {
 		// Bind the aggregation to this read so callers cannot detach it from cancellation.
-		count := func(parent Ref, collection string, filters ...Filter) (int64, error) {
-			return tx.CountChildren(ctx, parent, collection, filters...)
+		count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
+			return tx.countOrdered(ctx, parent, collection, orders, filters)
 		}
 		return fn(TenantReadTx{tx: tx, countChildren: count})
 	})
@@ -36,6 +44,16 @@ func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx)
 // Get reads a tenant document into dst, reporting false for an absent document.
 func (t TenantReadTx) Get(path []string, dst any) (bool, error) {
 	ref, err := Doc("users", t.tx.owner, path...)
+	if err != nil {
+		return false, err
+	}
+	return t.tx.Get(ref, dst)
+}
+
+// RolloutCohorts reads rollout_cohorts/{tenant}, the fenced owner's rollout membership (owner
+// data: account erasure deletes it), in the snapshot that passed the fence.
+func (t TenantReadTx) RolloutCohorts(dst any) (bool, error) {
+	ref, err := Doc("rollout_cohorts", t.tx.owner)
 	if err != nil {
 		return false, err
 	}
@@ -52,6 +70,15 @@ func (t TenantReadTx) ScanChildren(parent []string, scan GroupScan) ([]ScanRow, 
 	return t.tx.ScanChildren(ref, scan)
 }
 
+// ScanChildrenEach streams one page under a tenant-relative parent, as Tx.ScanChildrenEach.
+func (t TenantReadTx) ScanChildrenEach(parent []string, scan GroupScan, fn func(ScanRow) (bool, error)) error {
+	ref, err := Doc("users", t.tx.owner, parent...)
+	if err != nil {
+		return err
+	}
+	return t.tx.ScanChildrenEach(ref, scan, fn)
+}
+
 // CountChildren counts documents matching every filter in a single direct
 // subcollection of users/{tenant}, in the snapshot that passed the fence.
 func (t TenantReadTx) CountChildren(subcollection string, filters ...Filter) (int64, error) {
@@ -59,7 +86,76 @@ func (t TenantReadTx) CountChildren(subcollection string, filters ...Filter) (in
 	if err != nil {
 		return 0, err
 	}
-	return t.countChildren(parent, subcollection, filters...)
+	return t.countChildren(parent, subcollection, nil, filters)
+}
+
+// CountChildrenOrdered is CountChildren with the orders a caller's index needs: Firestore
+// serves an ordered count from the index of the same query unordered would not use.
+func (t TenantReadTx) CountChildrenOrdered(subcollection string, orders []ScanOrder, filters ...Filter) (int64, error) {
+	parent, err := Doc("users", t.tx.owner)
+	if err != nil {
+		return 0, err
+	}
+	return t.countChildren(parent, subcollection, orders, filters)
+}
+
+// Stream is one query over a direct subcollection of users/{tenant}, built as Python builds
+// it: a projection, filters, explicit orders only (Firestore adds its own tie break) and a
+// limit when Limit is positive.
+type Stream struct {
+	Collection string
+	Fields     []string
+	Filters    []Filter
+	Orders     []ScanOrder
+	Limit      int
+}
+
+// StreamChildren streams the rows of one Stream query in the fenced snapshot, as Python's
+// query.stream() reads them, and stops the query at the first row fn stops at or fails on.
+func (t TenantReadTx) StreamChildren(q Stream, fn func(ScanRow) (bool, error)) error {
+	parent, err := Doc("users", t.tx.owner)
+	if err != nil {
+		return err
+	}
+	doc := t.tx.store.client.Doc(parent.path)
+	if doc == nil || len(q.Fields) == 0 || q.Limit < 0 || q.Collection == "" || strings.Contains(q.Collection, "/") ||
+		q.Collection == "." || q.Collection == ".." {
+		return ErrPath
+	}
+	query := doc.Collection(q.Collection).Select(q.Fields...)
+	for _, filter := range q.Filters {
+		query = query.Where(filter.Field, filter.Operator, filter.Value)
+	}
+	for _, order := range q.Orders {
+		direction := firestore.Asc
+		if order.Descending {
+			direction = firestore.Desc
+		}
+		query = query.OrderBy(order.Field, direction)
+	}
+	if q.Limit > 0 {
+		query = query.Limit(q.Limit)
+	}
+	return t.tx.each(query, fn)
+}
+
+// GetPaths reads tenant documents of any collections in one batch of the fenced
+// snapshot, each path as Get takes it. Results follow paths; a missing document
+// is a zero Snapshot.
+func (t TenantReadTx) GetPaths(paths ...[]string) ([]Snapshot, error) {
+	docs := make([]*firestore.DocumentRef, len(paths))
+	for i, path := range paths {
+		ref, err := Doc("users", t.tx.owner, path...)
+		if err != nil {
+			return nil, err
+		}
+		docs[i] = t.tx.store.client.Doc(ref.path)
+	}
+	batch, err := t.tx.tx.GetAll(docs)
+	if err != nil {
+		return nil, classifyMarkerRead(err)
+	}
+	return decodeSnapshots(batch, len(paths))
 }
 
 // GetMany reads a direct subcollection in the fenced snapshot. Accounting
@@ -100,6 +196,104 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 	return decodeSnapshots(ordered, len(ids))
 }
 
+const maxDeletedLookups = 5000
+
+// ErrDeletionsUnread marks a failed read of the deletion markers. A retry can succeed.
+var ErrDeletionsUnread = errors.New("docstore: deletion markers could not be read")
+
+// DeletedSet tells, for each conversation checked in one snapshot, whether it has a deletion
+// marker. An ID that Firestore cannot store is left out: it names no conversation.
+type DeletedSet map[string]bool
+
+// Names reports whether ids holds a conversation that was checked.
+func (d DeletedSet) Names(ids []string) bool {
+	return slices.ContainsFunc(ids, func(id string) bool { _, checked := d[id]; return checked })
+}
+
+// All reports whether ids holds a checked conversation and every one of them is deleted.
+func (d DeletedSet) All(ids []string) bool {
+	return d.Names(ids) && !slices.ContainsFunc(ids, func(id string) bool { gone, checked := d[id]; return checked && !gone })
+}
+
+// StorableID reports whether Firestore accepts id as a document ID.
+func StorableID(id string) bool {
+	reserved := len(id) >= 4 && strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__")
+	return validSegment(id) && !reserved && len(id) <= 1500 && utf8.ValidString(id)
+}
+
+// DeletedConversations reports which of these conversations have a deletion marker in the
+// fenced snapshot, at one read per distinct ID. A marker left by a merge counts too. More
+// than 5,000 conversations is an error, because a partial answer would show deleted content.
+func (t TenantReadTx) DeletedConversations(ids []string) (DeletedSet, error) {
+	ids = slices.DeleteFunc(slices.Sorted(slices.Values(ids)), func(id string) bool { return !StorableID(id) })
+	ids = slices.Compact(ids)
+	if len(ids) > maxDeletedLookups {
+		return nil, errors.New("docstore: too many conversations to check for deletion")
+	}
+	deleted := make(DeletedSet, len(ids))
+	for chunk := range slices.Chunk(ids, 100) {
+		markers, err := t.GetMany("deleted_conversations", chunk)
+		if err != nil {
+			return nil, errors.Join(ErrDeletionsUnread, err)
+		}
+		for i, marker := range markers {
+			deleted[chunk[i]] = marker.Exists
+		}
+	}
+	return deleted, nil
+}
+
+// NewestDeletion returns the deletion marker with the latest deleted_at in the fenced snapshot, or
+// no row, at one read. Every writer of a marker sets that field.
+func (t TenantReadTx) NewestDeletion() ([]ScanRow, error) {
+	// The path order must follow the field's, or the query needs an index of its own.
+	rows, err := t.ScanChildren(nil, GroupScan{
+		Collection: "deleted_conversations", Fields: []string{"deleted_at"}, Limit: 1,
+		Orders: []ScanOrder{{Field: "deleted_at", Descending: true}}, DocumentIDDescending: true,
+	})
+	if err != nil {
+		return nil, errors.Join(ErrDeletionsUnread, err)
+	}
+	return rows, nil
+}
+
+// maxMasked is the largest set of ids Firestore takes in one "in" filter.
+const maxMasked = 30
+
+// GetMasked is GetMany with a field mask, for rows whose other fields are large. The
+// batch lookup takes no mask in a transaction, so each 30 distinct ids are one query.
+func (t TenantReadTx) GetMasked(collection string, ids, fields []string) ([]Snapshot, error) {
+	if !validSegment(collection) || len(fields) == 0 {
+		return nil, ErrPath
+	}
+	client := t.tx.store.client
+	var refs []*firestore.DocumentRef
+	positions := make(map[string][]int, len(ids))
+	for i, id := range ids {
+		ref, err := Doc("users", t.tx.owner, collection, id)
+		if err != nil {
+			return nil, err
+		}
+		if positions[id] = append(positions[id], i); len(positions[id]) == 1 {
+			refs = append(refs, client.Doc(ref.path))
+		}
+	}
+	out := make([]Snapshot, len(ids))
+	for batch := range slices.Chunk(refs, maxMasked) {
+		query := batch[0].Parent.Select(fields...).Where(firestore.DocumentID, "in", batch)
+		err := t.tx.each(query, func(row ScanRow) (bool, error) {
+			for _, i := range positions[row.Path[strings.LastIndex(row.Path, "/")+1:]] {
+				out[i] = Snapshot{Exists: true, Fields: maps.Clone(row.Fields), UpdateTime: row.UpdateTime}
+			}
+			return false, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // BatchAdmission is the projection used to distinguish a plan hold from active work.
 type BatchAdmission struct {
 	Conversation string  `firestore:"conversation_id"`
@@ -133,4 +327,22 @@ func (t TenantReadTx) BatchAdmissionJobs(stage string, ids []string, limit int) 
 		}
 	}
 	return rows, nil
+}
+
+// RecentPendingAudio projects one page of the fenced owner's pending queue. The
+// owner_key is scheduler.owner_key, derived here rather than supplied by the caller.
+func (t TenantReadTx) RecentPendingAudio(stage string, since float64, limit int) ([]map[string]any, error) {
+	if (stage != "dev" && stage != "prod") || limit < 1 || limit > 160 {
+		return nil, ErrPath
+	}
+	q := t.tx.store.client.Collection("batch_pipeline_"+stage+"_jobs").
+		Where("owner_key", "==", digest(t.tx.owner)).Where("merge_pending", "==", true).
+		Where("capture_at", ">=", since).OrderBy("capture_at", firestore.Asc).OrderBy("segment_id", firestore.Asc).
+		Select("capture_at", "duration_seconds", "enqueued_at", "state", "compute_decision", "recovery_state").Limit(limit)
+	var rows []map[string]any
+	err := t.tx.each(q, func(r ScanRow) (bool, error) {
+		rows = append(rows, r.Fields)
+		return false, nil
+	})
+	return rows, err
 }

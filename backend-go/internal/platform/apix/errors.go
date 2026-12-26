@@ -2,6 +2,8 @@ package apix
 
 import (
 	"errors"
+	"net/url"
+	"slices"
 	"strconv"
 )
 
@@ -60,6 +62,22 @@ func ShellReasons() []Reason {
 	}
 }
 
+// ForwardableDetailQuery admits a detail GET to a handoff: only the parameters the apps send on
+// one, each at most once.
+func ForwardableDetailQuery(raw string) bool {
+	query, err := url.ParseQuery(raw)
+	for name, values := range query {
+		if len(values) != 1 || !slices.Contains([]string{"source", "include_discarded", "status_poll"}, name) {
+			return false
+		}
+	}
+	return err == nil
+}
+
+// ErrForwardDetail requests one handoff after an admitted read that only Python can answer.
+// Only the detail route with CanForwardDetail may return it.
+var ErrForwardDetail = errors.New("apid: forward detail")
+
 // ErrAccountErased is what an adapter returns when a write would recreate a permanently
 // erased account. The shell answers 410 {"detail":"Account has been erased."}, as
 // backend/main.py:123-125 does for ErasedAccountMutationRefused.
@@ -97,7 +115,7 @@ type Issue struct {
 	// Input is the offending value as FastAPI echoes it; nil is sent as null.
 	Input any
 	// Context is optional Pydantic validation metadata.
-	Context map[string]string
+	Context map[string]any
 }
 
 // Invalid is a 422 in FastAPI's list shape, for a decode function to return.
@@ -122,9 +140,9 @@ func BadJSON(offset int64) *Error {
 }
 
 type issueWire struct {
-	Type    string            `json:"type"`
-	Loc     []any             `json:"loc"`
-	Msg     string            `json:"msg"`
-	Input   any               `json:"input"`
-	Context map[string]string `json:"ctx,omitempty"`
+	Type    string         `json:"type"`
+	Loc     []any          `json:"loc"`
+	Msg     string         `json:"msg"`
+	Input   any            `json:"input"`
+	Context map[string]any `json:"ctx,omitempty"`
 }

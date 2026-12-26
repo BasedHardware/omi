@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import database.users as users_db
 from models.conversation import CalendarEventLink
+from utils.conversations import calendar_specificity
 from utils.conversations.calendar_utils import extract_attendees, parse_event_times
 from utils.retrieval.tools.calendar_tools import (
     get_google_calendar_events,
@@ -72,6 +73,7 @@ def select_overlapping_calendar_event(
     conversation_end: datetime,
     *,
     require_accepted: bool = False,
+    conversation: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Pick the Google Calendar event that best overlaps the conversation window.
 
@@ -82,10 +84,12 @@ def select_overlapping_calendar_event(
     meeting matches through conversation coverage. With ``require_accepted`` the
     same rules apply but cancelled events and events the user declined are
     skipped (the discard-override path); the auto-link path keeps its current
-    behavior of matching any overlapping event.
+    behavior of matching any overlapping event. Given the ``conversation`` being
+    linked, the specificity rules of ``calendar_specificity`` choose among them.
     """
     best_match: Optional[Dict[str, Any]] = None
-    best_overlap_seconds = 0
+    best_overlap_seconds = 0.0
+    specific = conversation is not None and calendar_specificity.enabled()
 
     conversation_duration = (conversation_end - conversation_start).total_seconds()
 
@@ -119,8 +123,26 @@ def select_overlapping_calendar_event(
             overlap_pct_of_event >= MIN_OVERLAP_PERCENTAGE or overlap_pct_of_conversation >= MIN_OVERLAP_PERCENTAGE
         )
 
-        if meets_time_criteria and meets_percentage_criteria and overlap_duration > best_overlap_seconds:
-            best_overlap_seconds = overlap_duration
+        if not (meets_time_criteria and meets_percentage_criteria):
+            continue
+        score = overlap_duration
+        if specific:
+            names, emails = extract_attendees(event)
+            reason = calendar_specificity.rejection(
+                conversation,
+                overlap_seconds=overlap_duration,
+                event_start=event_start,
+                event_end=event_end,
+                remote=bool(event.get('hangoutLink') or event.get('conferenceData'))
+                or calendar_specificity.is_remote_text(event.get('location'), event.get('description')),
+                keywords=calendar_specificity.event_keywords(event.get('summary'), [*names, *emails]),
+            )
+            if reason is not None:
+                calendar_specificity.reject('google', reason, conversation)
+                continue
+            score = calendar_specificity.specificity(overlap_duration, event_duration, conversation_duration)
+        if score > best_overlap_seconds:
+            best_overlap_seconds = score
             best_match = event
 
     return best_match
@@ -187,6 +209,7 @@ async def get_overlapping_calendar_event(
     conversation_end: datetime,
     *,
     require_accepted: bool = False,
+    conversation: Any = None,
 ) -> Optional[CalendarEventLink]:
     """
     Find a Google Calendar event that overlaps with the conversation timeframe.
@@ -197,6 +220,8 @@ async def get_overlapping_calendar_event(
         conversation_end: When the conversation ended
         require_accepted: Skip cancelled events and events the user declined
             (used by the discard override; auto-link keeps matching any event)
+        conversation: The conversation being linked automatically; applies the
+            specificity rules (``calendar_specificity``)
 
     Returns:
         CalendarEventLink if a matching event is found, None otherwise
@@ -266,6 +291,7 @@ async def get_overlapping_calendar_event(
         conversation_start,
         conversation_end,
         require_accepted=require_accepted,
+        conversation=conversation,
     )
 
     if best_match is None:

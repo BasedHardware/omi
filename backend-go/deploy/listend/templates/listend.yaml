@@ -1,3 +1,6 @@
+{{- if ne (toJson .Values.directPercent) "0" }}
+  {{- fail "directPercent must be integer zero until direct runtime access and a protected canary are provisioned" }}
+{{- end }}
 {{- $route := .Values.route }}
 {{- range $percent := list $route.canaryPercent .Values.edgePercent }}
   {{- if not (regexMatch "^(0|[1-9][0-9]?|100)$" (toJson $percent)) }}
@@ -26,6 +29,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ .Release.Name }}
 spec:
   {{- if or (not .Values.autoscaling.enabled) (eq (int .Values.replicaCount) 0) }}
@@ -35,6 +42,10 @@ spec:
     matchLabels: {{ toYaml $labels | nindent 6 }}
   template:
     metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
       labels: {{ toYaml $labels | nindent 8 }}
     spec:
       automountServiceAccountToken: false
@@ -76,6 +87,9 @@ metadata:
     cloud.google.com/neg: {{ dict "exposed_ports" (dict "8080" (dict "name" .Values.negName)) | toJson | quote }}
   {{- end }}
 spec:
+  {{- with .Values.trafficDistribution }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   selector: {{ toYaml $labels | nindent 4 }}
   ports:
     - {name: http, port: 8080, targetPort: http}

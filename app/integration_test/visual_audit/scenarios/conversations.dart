@@ -277,9 +277,10 @@ final conversationsScenarios = <AuditScenario>[
     run: (a) async {
       await a.pump(const AutoSyncPage(),
           providers: [ChangeNotifierProvider<SyncProvider>(create: (_) => _CopiesOnlySyncProvider())]);
-      expect(find.text('No new recordings to sync'), findsOneWidget);
-      expect(find.text('All recordings synced'), findsNothing);
-      await a.shot('Calm, with no completion claim');
+      // Backup copies of saved conversations are internal custody, never user work (David 2026-12-14).
+      expect(find.text('All recordings synced'), findsOneWidget);
+      expect(find.text('No new recordings to sync'), findsNothing);
+      await a.shot('Shows all synced when only backup copies remain');
     },
   ),
   AuditScenario(

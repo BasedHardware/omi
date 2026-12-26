@@ -71,7 +71,11 @@ func run(ctx context.Context, cfg config, s sinks, m *metrics, log *slog.Logger)
 	defer cancel()
 	srv := newServer(cfg, s, m, log)
 	if len(cfg.sharedSecret) == 0 {
-		log.Warn("PUSHER_SHARED_SECRET is unset or empty; trigger stream verification is disabled")
+		if cfg.sharedSecretRequired {
+			log.Error("PUSHER_SHARED_SECRET is required but unset or empty. All trigger streams will be refused")
+		} else {
+			log.Warn("PUSHER_SHARED_SECRET is unset or empty; trigger stream verification is disabled")
+		}
 	}
 	httpServer := &http.Server{
 		Handler:           srv.routes(lifetime),
@@ -102,7 +106,7 @@ func serveUntil(ctx context.Context, srv *server, httpServer *http.Server, serve
 		serveErr = fmt.Errorf("pushd serve: %w", err)
 	case <-ctx.Done():
 	}
-	deadline := cfg.shutdownGrace + cfg.drainTimeout + 15*time.Second
+	deadline := cfg.shutdownGrace + cfg.drainTimeout + cfg.custodyDrainGrace + 15*time.Second
 	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 	drainErr := srv.shutdown(drain)

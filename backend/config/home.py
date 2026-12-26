@@ -25,6 +25,7 @@ DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS = 21600
 HOME_FAILURE_AGE_CUTOFF_ENABLED_ENV = 'HOME_FAILURE_AGE_CUTOFF_ENABLED'
 HOME_FAILURE_AGE_CUTOFF_SECONDS_ENV = 'HOME_FAILURE_AGE_CUTOFF_SECONDS'
 HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV = 'HOME_RECEIPT_KNOWN_DIRTY_SKIP'
+HOME_PRODUCER_LEASE_SKIP_ENV = 'HOME_PRODUCER_LEASE_SKIP'
 DEFAULT_HOME_FAILURE_AGE_CUTOFF_SECONDS = 7 * 86400
 
 
@@ -49,6 +50,14 @@ def home_receipt_known_dirty_skip_enabled() -> bool:
     Off restores the unconditional ``episode_links/{cid}`` ``home_dirty`` upsert on every conversation write.
     """
     return modes_default_on(HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV)
+
+
+def home_producer_lease_skip_enabled() -> bool:
+    """Default-on: a listen batch producer lease renewal is not a Home change.
+
+    Off restores the Home receipt and control invalidation on every renewal (every 30 s per live producer).
+    """
+    return modes_default_on(HOME_PRODUCER_LEASE_SKIP_ENV)
 
 
 def home_empty_output_noise_enabled() -> bool:

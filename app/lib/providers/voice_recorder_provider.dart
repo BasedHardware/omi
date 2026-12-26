@@ -125,6 +125,19 @@ class VoiceRecorderProvider extends ChangeNotifier {
     _onClose = null;
   }
 
+  /// Drops the callbacks only while they are still [onTranscriptReady]'s, so a widget that
+  /// replaced the owner keeps its own.
+  void clearCallbacksOwnedBy(Function(String transcript, bool autoSend) onTranscriptReady) {
+    if (identical(_onTranscriptReady, onTranscriptReady)) clearCallbacks();
+  }
+
+  /// Sign-out: discards a pending, recording or in-flight voice note so the next account can
+  /// neither retry nor receive the previous account's audio or transcript.
+  Future<void> clearUserData() async {
+    clearCallbacks();
+    await discardRecording();
+  }
+
   static const _audioSessionChannel = MethodChannel('com.omi.ios/audioSession');
 
   // True while the Bluetooth session set up for this voice note is still active.

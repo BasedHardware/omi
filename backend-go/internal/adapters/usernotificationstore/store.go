@@ -37,12 +37,12 @@ func (s *Store) read(ctx context.Context, call apix.Call) (map[string]any, error
 	return fields, err
 }
 
-func (s *Store) write(ctx context.Context, call apix.Call, fn func(*docstore.Tx, docstore.Ref) error) error {
-	ref, err := docstore.Doc("users", call.Tenant())
+func (s *Store) write(ctx context.Context, live docstore.Live, fn func(*docstore.Tx, docstore.Ref) error) error {
+	ref, err := docstore.Doc("users", live.Tenant())
 	if err != nil {
 		return err
 	}
-	return s.docs.Fenced(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
+	return s.docs.Fenced(ctx, live, live.Tenant(), func(tx *docstore.Tx) error {
 		return fn(tx, ref)
 	})
 }

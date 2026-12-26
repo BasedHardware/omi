@@ -25,10 +25,12 @@ class OmiBleConnectionPolicyTest < Minitest::Test
   def test_saved_reconnect_manager_callbacks_with_suspended_timers
     manager = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleManager.swift'))
     signatures = [
-      'private func hasEverConnected(', 'private func scheduleSavedRetry(', 'private func setupRetryRemaining(',
+      'private func hasEverConnected(', 'private func scheduleSavedRetry(', 'private func connectAfterAppWait(',
+      'private func submitConnect(', 'private func setupRetryRemaining(',
       'private func canConnect(', 'private func issueConnect(', 'private func reconcileSavedReconnect(',
       'private func cancelConnectionWithoutCapture(', 'func centralManagerDidUpdateState(',
-      'private func holdUntilDartAdopts(', 'private func endAdoptionHold(',
+      'private func holdUntilDartAdopts(', 'private func startAdoptionHold(',
+      '@objc private func watchForDartInBackground(', 'private func armHeadlessWake(', 'private func endAdoptionHold(',
       'func centralManager(_ central: CBCentralManager, willRestoreState ',
       'private func runSavedScanWindow(', 'private func endSavedScan(',
       'private func updateReconnectScan(', 'private func reportDiscoveryFailure(',
@@ -46,7 +48,7 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       manager[start...finish]
     end.join("\n")
     # Replace only radio/scheduler boundaries, preserving production control flow.
-    methods = methods.gsub('private func', 'func')
+    methods = methods.gsub(/(@objc )?private func/, 'func')
       .gsub(/\bCBCentralManager\b/, 'TestCentral').gsub(/\bCBPeripheral\b/, 'TestPeripheral')
       .gsub(/\bPigeonError\b/, 'TestDeliveryError')
       .gsub('UIApplication.shared', 'TestApplication.shared')
@@ -54,7 +56,9 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       .gsub('canDrainAfterRelaunch(uuid)', 'canDrainAfterRelaunch(uuid, defaults: reconnectDefaults)')
       .gsub('DispatchWorkItem', 'TestWorkItem')
       .gsub('DispatchQueue.main.asyncAfter', 'self.queue.asyncAfter')
+      .gsub('DispatchQueue.main.async {', 'self.queue.async {')
       .gsub('ProcessInfo.processInfo.systemUptime', 'self.queue.now')
+      .gsub('reconnectClock()', '(self.queue.now + self.queue.slept)')
       .gsub('.now()', 'self.queue.now').gsub('.milliseconds(200)', '0.2')
     template = File.read(File.join(__dir__, 'omi_saved_reconnect_manager_test.swift'))
     harness = template.sub('    // Production methods are inserted here by the Ruby runner.', methods)
@@ -71,6 +75,12 @@ class OmiBleConnectionPolicyTest < Minitest::Test
     # Dart managing the pendant is what ends the headless-relaunch hold.
     assert_match(/func connectPeripheral\(uuid: String\) \{\s+dartConnectionTargets\.insert\(uuid\)\s+endAdoptionHold\(adopted: uuid\)/, manager)
     assert_match(/didConnect peripheral: CBPeripheral\).*?guard canConnect\(uuid\), !headlessRetiringLinks\.contains\(uuid\) else \{\s+cancelConnectionWithoutCapture.*?discoverServices\(/m, manager)
+    # Leaving the app is when a pendant Dart has not taken needs its hold or its wake.
+    assert_match(/selector: #selector\(watchForDartInBackground\), name: UIApplication\.didEnterBackgroundNotification/, manager)
+    # A connection ends the request the connect pacing tracks.
+    assert_match(/didConnect peripheral: CBPeripheral\).*?connectPacing\.settled\(uuid\).*?guard canConnect\(uuid\)/m, manager)
+    # A wake's connection gives Dart another hold.
+    assert_match(/cancelConnectionWithoutCapture\(peripheral, uuid: uuid\)\s+if adoptionHold\.owesWake\(uuid\) \{ holdUntilDartAdopts\(uuid\) \}\s+return/, manager)
     Dir.mktmpdir('omi-reconnect-manager') do |directory|
       source = File.join(directory, 'harness.swift')
       binary = File.join(directory, 'test')
@@ -297,6 +307,88 @@ class OmiBleConnectionPolicyTest < Minitest::Test
 
       stdout, stderr, run_status = Open3.capture3(binary)
       assert run_status.success?, "policy assertions failed:\n#{stdout}\n#{stderr}"
+    end
+  end
+
+  # The flash drain's fragment reassembly, run: a message is emitted only with every fragment
+  # `0 ..< numFrags`, fragments outside their message are dropped, and lost fragments stay bounded.
+  def test_limitless_fragment_assembler
+    drain = File.read(File.join(IOS_ROOT, 'Runner/Limitless/LimitlessFlashDrainEngine.swift'))
+    assembler = drain[/^struct LimitlessFragmentAssembler \{.*?^\}\n/m]
+    refute_nil assembler
+    process = drain[/private func processPacket\(_ data: Data\) \{.*?^    \}/m]
+    assert_includes process, 'let complete = fragments.add('
+    Dir.mktmpdir('omi-limitless-fragments') do |directory|
+      source = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'test')
+      File.write(source, <<~SWIFT)
+        import Foundation
+
+        #{assembler}
+
+        @main
+        struct LimitlessFragmentAssemblerTest {
+            static func main() {
+                var a = LimitlessFragmentAssembler()
+                precondition(a.add(index: 7, seq: 2, numFrags: 3, payload: Data([5, 6])) == nil)
+                precondition(a.add(index: 7, seq: 0, numFrags: 3, payload: Data([1, 2])) == nil)
+                precondition(a.add(index: 7, seq: 1, numFrags: 3, payload: Data([3, 4])) == Data([1, 2, 3, 4, 5, 6]))
+                precondition(a.pending == 0)
+                precondition(a.add(index: 0, seq: 0, numFrags: 1, payload: Data([9])) == Data([9]))
+
+                // An out-of-range sequence never fills a hole (before: three entries spliced without seq 1).
+                precondition(a.add(index: 1, seq: 0, numFrags: 3, payload: Data([1])) == nil)
+                precondition(a.add(index: 1, seq: 2, numFrags: 3, payload: Data([3])) == nil)
+                precondition(a.add(index: 1, seq: 5, numFrags: 3, payload: Data([0xEE])) == nil)
+                precondition(a.add(index: 1, seq: -1, numFrags: 3, payload: Data([0xEE])) == nil)
+                precondition(a.add(index: 1, seq: 1, numFrags: 3, payload: Data([2])) == Data([1, 2, 3]))
+                precondition(a.add(index: 2, seq: 0, numFrags: 0, payload: Data([1])) == nil)
+                precondition(a.add(index: 2, seq: 0, numFrags: -2, payload: Data([1])) == nil)
+                precondition(a.pending == 0)
+
+                // A count that shrinks needs every fragment of the new count, not just as many entries.
+                precondition(a.add(index: 4, seq: 3, numFrags: 4, payload: Data([0xEE])) == nil)
+                precondition(a.add(index: 4, seq: 1, numFrags: 2, payload: Data([2])) == nil)
+                precondition(a.add(index: 4, seq: 0, numFrags: 2, payload: Data([1])) == Data([1, 2]))
+
+                // A stale fragment inside the new range must not fill a gap (parity with Android/Dart).
+                precondition(a.add(index: 1, seq: 1, numFrags: 4, payload: Data([0xEE])) == nil)
+                precondition(a.add(index: 1, seq: 0, numFrags: 2, payload: Data([1])) == nil)
+                precondition(a.pending == 1)
+                precondition(a.add(index: 1, seq: 1, numFrags: 2, payload: Data([2])) == Data([1, 2]))
+                precondition(a.pending == 0)
+
+                // A count that grows drops stale fragments from the smaller count.
+                precondition(a.add(index: 3, seq: 0, numFrags: 2, payload: Data([0xEE])) == nil)
+                precondition(a.add(index: 3, seq: 1, numFrags: 3, payload: Data([2])) == nil)
+                precondition(a.add(index: 3, seq: 2, numFrags: 3, payload: Data([3])) == nil)
+                precondition(a.pending == 1)
+                precondition(a.add(index: 3, seq: 0, numFrags: 3, payload: Data([1])) == Data([1, 2, 3]))
+                precondition(a.pending == 0)
+
+                // Every message loses a fragment: the buffer stays bounded and a fresh one still completes.
+                let bound = 2 * LimitlessFragmentAssembler.window + 1
+                for index in 0 ..< 10_000 {
+                    precondition(a.add(index: index, seq: 0, numFrags: 2, payload: Data([1])) == nil)
+                    precondition(a.pending <= bound)
+                }
+                precondition(a.add(index: 9_999, seq: 1, numFrags: 2, payload: Data([2])) == Data([1, 2]))
+                // An index that restarts evicts the old messages; extreme indices never trap.
+                for index in 0 ..< 100 { _ = a.add(index: index, seq: 0, numFrags: 2, payload: Data([1])) }
+                precondition(a.pending <= bound)
+                _ = a.add(index: Int.min, seq: 0, numFrags: 2, payload: Data())
+                for index in 0 ..< 100 { _ = a.add(index: Int.max - index, seq: 0, numFrags: 2, payload: Data()) }
+                precondition(a.pending <= bound)
+                a.reset()
+                precondition(a.pending == 0)
+                print("limitless fragment assembler: ok")
+            }
+        }
+      SWIFT
+      stdout, stderr, compile = Open3.capture3('swiftc', '-parse-as-library', source, '-o', binary)
+      assert compile.success?, "swiftc failed:\n#{stdout}\n#{stderr}"
+      stdout, stderr, run = Open3.capture3(binary)
+      assert run.success?, "fragment assembler assertions failed:\n#{stdout}\n#{stderr}"
     end
   end
 end

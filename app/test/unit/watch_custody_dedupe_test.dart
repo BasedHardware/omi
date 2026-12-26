@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,39 +9,48 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
+import 'l5_capture_committed_test.dart' show audioReceipt, root, writeWal;
 import '../support/custody_test_helpers.dart';
 
 void main() {
   late Directory dir;
   late WatchLiveCoverage coverage;
+  late DateTime clock;
   const start = 1792454400;
   const session = '0123456789abcdef0123456789abcdef';
   const name = 'audio_omibatchwatch${session}s0_pcm16_16000_1_fs160_$start.bin';
+  Future<LocalWalSyncImpl> openLedger({Future<void> Function(List<Wal>)? persist}) =>
+      custodyLedger(now: () => clock, persist: persist);
+  NativeRecordingIntake openIntake(LocalWalSyncImpl ledger, {Future<bool> Function()? dedupeOff}) =>
+      NativeRecordingIntake(ledger, coverage: coverage, dedupeOff: dedupeOff ?? (() async => false), now: () => clock);
+
   setUp(() async {
     dir = await custodyDirectory();
-    coverage = WatchLiveCoverage(() async => dir, now: () => DateTime.fromMillisecondsSinceEpoch((start + 100) * 1000));
+    clock = DateTime.fromMillisecondsSinceEpoch((start + 100) * 1000);
+    coverage = WatchLiveCoverage(() async => dir, now: () => clock);
     await File('${dir.path}/$name').writeAsBytes(encodeWalFrames(List.generate(100, (_) => List.filled(320, 0))));
     await Directory('${dir.path}/.watch-receipts').create();
     await File('${dir.path}/.watch-receipts/$name').writeAsString(jsonEncode({
       'metadata': {'version': 1, 'sessionID': session, 'segment': 0, 'startedAt': start, 'ownerUID': 'owner'},
       'digest': 'a' * 64
     }));
+    await File('${dir.path}/.watch-receipts/$name').setLastModified(clock);
   });
   tearDown(() async {
     await dir.delete(recursive: true);
   });
 
-  test('covered Watch copy is deleted without upload and native receipt stays', () async {
+  test('a 95% overlap keeps the entire Watch recording in recovery', () async {
     await coverage.record('owner', start.toDouble(), start + .5, serverReachable: true);
     await coverage.record('owner', start + .4, start + .95, serverReachable: true);
     final ledger = await custodyLedger();
     await NativeRecordingIntake(ledger, coverage: coverage, dedupeOff: () async => false).scan();
-    expect(await File('${dir.path}/$name').exists(), isFalse);
+    expect(await File('${dir.path}/$name').exists(), isTrue);
     expect(await File('${dir.path}/.watch-receipts/$name').exists(), isTrue);
-    expect(await ledger.getAllWals(), isEmpty);
+    expect((await ledger.getAllWals()).single.holdForUser, isFalse);
     final restored =
         WatchLiveCoverage(() async => dir, now: () => DateTime.fromMillisecondsSinceEpoch((start + 100) * 1000));
-    expect(await restored.covers('owner', start.toDouble(), start + 1), isTrue);
+    expect(await restored.covers('owner', start.toDouble(), start + 1), isFalse);
     expect(await restored.covers('other', start.toDouble(), start + 1), isFalse);
   });
 
@@ -64,9 +74,9 @@ void main() {
     });
   }
 
-  for (final mode in ['bind', 'timeout', 'miss']) {
-    test('unbound Watch coverage defers; $mode resolves custody safely', () async {
-      final ledger = await custodyLedger();
+  for (final mode in ['serverAudio', 'bind', 'timeout', 'miss']) {
+    test('Watch coverage defers until confirmed; $mode resolves custody safely', () async {
+      final ledger = await openLedger();
       final live = Wal(
           timerStart: start,
           codec: BleAudioCodec.pcm16,
@@ -82,34 +92,271 @@ void main() {
       await File('${dir.path}/${live.filePath}')
           .writeAsBytes(encodeWalFrames(List.generate(100, (_) => List.filled(320, 0))));
       await ledger.addExternalWal(live, admittedGeneration: ledger.sessionGeneration);
-      final intake = NativeRecordingIntake(ledger, coverage: coverage, dedupeOff: () async => false);
+      final intake = openIntake(ledger);
       await intake.scan();
       final file = File('${dir.path}/$name');
-      if (mode != 'miss') {
-        expect(await file.exists(), isTrue);
-        expect(ledger.nativeWalForFileName(name), isNull, reason: 'deferred copies neither upload nor delete');
-        if (mode == 'bind') {
-          await ledger.stampConversationId(start, 'server-conversation');
-          expect(live.conversationId, 'server-conversation');
-        } else {
-          await File('${dir.path}/.watch-receipts/$name').setLastModified(
-              DateTime.now().subtract(NativeRecordingIntake.unboundWatchReceiptTimeout + const Duration(seconds: 1)));
-        }
-        await intake.scan();
+      expect(await file.exists(), isTrue);
+      expect(ledger.nativeWalForFileName(name), isNull, reason: 'deferred copies neither upload nor delete');
+
+      if (mode == 'serverAudio') {
+        live.custodyDigest = confirmedDigest();
+        live.audioEvidence = WalAudioEvidence.serverAudio;
+        live.syncedAt = start + 10;
+      } else if (mode == 'bind') {
+        await ledger.stampConversationId(start, 'server-conversation');
+        expect(live.conversationId, 'server-conversation');
       }
-      if (mode == 'timeout') {
+      if (mode == 'timeout' || mode == 'bind' || mode == 'miss') {
+        if (mode == 'bind') {
+          // Stamping a conversation ID alone is not server audio confirmation: still deferred.
+          await intake.scan();
+          expect(await file.exists(), isTrue);
+          expect(ledger.nativeWalForFileName(name), isNull);
+        }
+        clock = clock.add(NativeRecordingIntake.unboundWatchReceiptTimeout + const Duration(seconds: 1));
+      }
+      await intake.scan();
+      if (mode == 'serverAudio') {
+        expect(await file.exists(), isTrue);
+        expect(ledger.nativeWalForFileName(name)?.holdForUser, isTrue);
+      } else {
         expect(await file.exists(), isTrue);
         final admitted = ledger.nativeWalForFileName(name)!;
         expect(admitted.status, WalStatus.miss);
         expect(admitted.holdForUser, isFalse);
         expect(admitted.recordingSessionId, isNull);
-      } else {
-        expect(await file.exists(), isFalse);
-        expect(ledger.nativeWalForFileName(name), isNull);
       }
       expect(await File('${dir.path}/.watch-receipts/$name').exists(), isTrue);
     });
   }
+
+  for (final refusal in [
+    WalStatus.uploadRejected,
+    WalStatus.corrupted,
+    WalStatus.unsupportedAudio,
+    WalStatus.outsideRecoveryWindow,
+  ]) {
+    test('refused covering Watch WAL (${refusal.name}, <60d) prunes stale durable and admits immediately', () async {
+      final ledger = await openLedger();
+      // Foreign-owner durable proof and valid serverAudio reachable proof must survive active-owner pruning.
+      await coverage.record('other-owner', start.toDouble(), start + 1, serverReachable: false);
+      await coverage.record('owner', start + 100.0, start + 101.0, serverReachable: true);
+      final live = Wal(
+          timerStart: start,
+          codec: BleAudioCodec.pcm16,
+          sampleRate: 16000,
+          seconds: 1,
+          totalFrames: 100,
+          storage: WalStorage.disk,
+          status: WalStatus.miss,
+          conversationId: 'conv-refused',
+          device: 'watch-live',
+          deviceType: DeviceType.appleWatch,
+          ownerUid: 'owner',
+          filePath: 'audio_watch-live_pcm16_16000_1_$start.bin');
+      await File('${dir.path}/${live.filePath}')
+          .writeAsBytes(encodeWalFrames(List.generate(100, (_) => List.filled(320, 0))));
+      await ledger.addExternalWal(live, admittedGeneration: ledger.sessionGeneration);
+      // Simulate prior scan/flush recording durable coverage while still miss, then server refusal.
+      await ledger.refreshWatchCoverage(coverage);
+      expect(await coverage.covers('owner', start.toDouble(), start + 1, serverReachable: false), isTrue);
+      live.status = refusal;
+      await ledger.persistRetryMetadata(live);
+
+      // Even before unboundWatchReceiptTimeout, stale durable coverage is pruned and the Watch copy admits immediately.
+      await openIntake(ledger).scan();
+      expect(await File('${dir.path}/$name').exists(), isTrue);
+      expect(ledger.nativeWalForFileName(name)?.status, WalStatus.miss);
+      expect(await coverage.covers('owner', start.toDouble(), start + 1, serverReachable: false), isFalse);
+      expect(await coverage.covers('other-owner', start.toDouble(), start + 1, serverReachable: false), isTrue);
+      expect(await coverage.covers('owner', start + 100.0, start + 101.0, serverReachable: true), isTrue);
+    });
+  }
+
+  test('unknown timerStart, negative seconds, and invalidCaptureTime never trigger 60d Watch dedupe', () {
+    final unknownClock = Wal(
+      timerStart: 0,
+      codec: BleAudioCodec.pcm16,
+      seconds: 60,
+      status: WalStatus.outsideRecoveryWindow,
+      storage: WalStorage.disk,
+      device: 'watch-live',
+      deviceType: DeviceType.appleWatch,
+    );
+    final negativeSeconds = Wal(
+      timerStart: start + 90 * 86400,
+      codec: BleAudioCodec.pcm16,
+      seconds: -60 * 86400,
+      status: WalStatus.synced,
+      storage: WalStorage.disk,
+      syncedAt: start + 90 * 86400,
+      audioEvidence: WalAudioEvidence.transcriptOnly,
+      device: 'watch-live',
+      deviceType: DeviceType.appleWatch,
+    );
+    final invalidCaptureTime = Wal(
+      timerStart: start,
+      codec: BleAudioCodec.pcm16,
+      seconds: 60,
+      status: WalStatus.uploadRejected,
+      uploadRejectionReason: WalUploadRejection.invalidCaptureTime,
+      storage: WalStorage.disk,
+      device: 'watch-live',
+      deviceType: DeviceType.appleWatch,
+    );
+    expect(watchWalConfirmedForDedupe(unknownClock), isFalse);
+    expect(watchWalConfirmedForDedupe(negativeSeconds), isFalse);
+    expect(watchWalConfirmedForDedupe(invalidCaptureTime), isFalse);
+  });
+
+  for (final kind in ['uploaded', 'transcript_only', 'legacy_transcript_only']) {
+    test('unproven $kind covering Watch WAL (<60d) never deletes Watch copy', () async {
+      final ledger = await openLedger();
+      final live = Wal(
+          timerStart: start,
+          codec: BleAudioCodec.pcm16,
+          sampleRate: 16000,
+          seconds: 1,
+          totalFrames: 100,
+          storage: WalStorage.disk,
+          status: kind == 'uploaded' ? WalStatus.uploaded : WalStatus.synced,
+          syncedAt: kind == 'uploaded' ? 0 : start + 5,
+          uploadedAt: kind == 'uploaded' ? start + 5 : 0,
+          jobId: kind == 'uploaded' ? 'job-1' : null,
+          conversationId: 'conv-1',
+          audioEvidence: kind == 'transcript_only' ? WalAudioEvidence.transcriptOnly : null,
+          device: 'watch-live',
+          deviceType: DeviceType.appleWatch,
+          ownerUid: 'owner',
+          filePath: 'audio_watch-live_pcm16_16000_1_$start.bin');
+      await File('${dir.path}/${live.filePath}')
+          .writeAsBytes(encodeWalFrames(List.generate(100, (_) => List.filled(320, 0))));
+      await ledger.addExternalWal(live, admittedGeneration: ledger.sessionGeneration);
+
+      final intake = openIntake(ledger);
+      await intake.scan();
+      expect(await File('${dir.path}/$name').exists(), isTrue);
+      expect(ledger.nativeWalForFileName(name), isNull);
+
+      clock = clock.add(NativeRecordingIntake.unboundWatchReceiptTimeout + const Duration(seconds: 1));
+      await intake.scan();
+      expect(await File('${dir.path}/$name').exists(), isTrue);
+      expect(ledger.nativeWalForFileName(name)?.status, WalStatus.miss);
+    });
+  }
+
+  test('legacy v2 coverage journal without audio proof cannot delete a Watch copy', () async {
+    await File('${dir.path}/watch_live_coverage.json').writeAsString(jsonEncode({
+      'version': 2,
+      'durable': {
+        'owner': [
+          [start, start + 1]
+        ]
+      },
+      'reachable': {
+        'owner': [
+          [start, start + 1]
+        ]
+      }
+    }));
+    expect(await coverage.covers('owner', start.toDouble(), start + 1), isFalse);
+    final ledger = await openLedger();
+    await openIntake(ledger).scan();
+    expect(await File('${dir.path}/$name').exists(), isTrue);
+    expect(ledger.nativeWalForFileName(name)?.status, WalStatus.miss);
+  });
+
+  test('v3 timestamp coverage can defer recovery, never authorize deletion', () async {
+    final ranges = {
+      'owner': [
+        [start, start + 1]
+      ]
+    };
+    await File('${dir.path}/watch_live_coverage.json')
+        .writeAsString(jsonEncode({'version': 3, 'durable': ranges, 'reachable': ranges}));
+    expect(await coverage.covers('owner', start.toDouble(), start + 1, serverReachable: false), isTrue);
+    expect(await coverage.covers('owner', start.toDouble(), start + 1), isFalse);
+    final ledger = await openLedger();
+    await openIntake(ledger).scan();
+    expect(await File('${dir.path}/$name').exists(), isTrue);
+  });
+
+  test('audited serverAudio receipt confirms Watch coverage and survives Free up space', () async {
+    final ledger = await openLedger();
+    final live = Wal(
+        timerStart: start,
+        codec: BleAudioCodec.pcm16,
+        sampleRate: 16000,
+        seconds: 1,
+        totalFrames: 100,
+        storage: WalStorage.disk,
+        status: WalStatus.synced,
+        syncedAt: start + 5,
+        conversationId: 'conv-1',
+        audioEvidence: WalAudioEvidence.transcriptOnly,
+        captureRoot: root,
+        sourceFrameStart: 0,
+        sourceClockEpoch: 0,
+        recordingSessionId: 'session',
+        device: 'watch-live',
+        deviceType: DeviceType.appleWatch,
+        ownerUid: 'owner',
+        filePath: 'audio_watch-live_pcm16_16000_1_$start.bin');
+    await writeWal(dir, live);
+    await ledger.addExternalWal(live, admittedGeneration: ledger.sessionGeneration);
+
+    await ledger.recordCustodyReceipt(audioReceipt(0, 100), owner: 'owner');
+    expect(live.audioEvidence, WalAudioEvidence.serverAudio);
+    // Even if the user frees up the confirmed live WAL before the Watch copy arrives, verified proof stays.
+    await ledger.deleteAllSyncedWals();
+    expect(await ledger.getAllWals(), isEmpty);
+
+    await openIntake(ledger).scan();
+    expect(await File('${dir.path}/$name').exists(), isTrue);
+    expect(await File('${dir.path}/.watch-receipts/$name').exists(), isTrue);
+    expect((await ledger.getAllWals()).single.holdForUser, isTrue);
+  });
+
+  test('transcript-only Watch WAL past 60d cannot authorize dropping a Watch copy', () async {
+    clock = DateTime.fromMillisecondsSinceEpoch((start + 61 * 86400) * 1000);
+    coverage = WatchLiveCoverage(() async => dir, now: () => clock);
+
+    final uncoveredLedger = await openLedger();
+    await openIntake(uncoveredLedger).scan();
+    expect(await File('${dir.path}/$name').exists(), isTrue);
+    expect(uncoveredLedger.nativeWalForFileName(name)?.status, WalStatus.miss);
+
+    // Reset index, file and receipt for the covered >=60d case.
+    for (final indexName in ['wals.json', 'wals_delta.jsonl']) {
+      final indexFile = File('${dir.path}/$indexName');
+      if (indexFile.existsSync()) indexFile.deleteSync();
+    }
+    await File('${dir.path}/$name').writeAsBytes(encodeWalFrames(List.generate(100, (_) => List.filled(320, 0))));
+    await File('${dir.path}/.watch-receipts/$name').setLastModified(clock);
+    final coveredLedger = await openLedger();
+    final oldLive = Wal(
+        timerStart: start,
+        codec: BleAudioCodec.pcm16,
+        sampleRate: 16000,
+        seconds: 1,
+        totalFrames: 100,
+        storage: WalStorage.disk,
+        status: WalStatus.synced,
+        syncedAt: start + 5,
+        conversationId: 'conv-old',
+        audioEvidence: WalAudioEvidence.transcriptOnly,
+        device: 'watch-live',
+        deviceType: DeviceType.appleWatch,
+        ownerUid: 'owner',
+        filePath: 'audio_watch-live_pcm16_16000_1_$start.bin');
+    await File('${dir.path}/${oldLive.filePath}')
+        .writeAsBytes(encodeWalFrames(List.generate(100, (_) => List.filled(320, 0))));
+    await coveredLedger.addExternalWal(oldLive, admittedGeneration: coveredLedger.sessionGeneration);
+
+    await openIntake(coveredLedger).scan();
+    expect(await File('${dir.path}/$name').exists(), isTrue);
+    expect(await File('${dir.path}/.watch-receipts/$name').exists(), isTrue);
+  });
 
   test('legacy journal without server-binding proof cannot delete a copy', () async {
     await File('${dir.path}/watch_live_coverage.json').writeAsString(jsonEncode({

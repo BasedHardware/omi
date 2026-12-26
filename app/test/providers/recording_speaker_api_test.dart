@@ -222,4 +222,34 @@ void main() {
         throwsA(isA<PartialSpeakerAssignmentException>()
             .having((e) => e.succeeded, 'succeeded', {'c1'}).having((e) => e.failed, 'failed', {'c2'})));
   });
+  for (final tapped in [true, false]) {
+    test('the request carries the tapped line only when given: $tapped', () async {
+      final requests = <ApiRequest>[];
+      await correctRecordingLabels(
+          'c1',
+          [
+            {
+              'conversation_id': 'c2',
+              'segment_ids': ['a', 'b']
+            }
+          ],
+          personId: 'maya',
+          wholeRecording: true,
+          tappedLine: tapped ? {'conversation_id': 'c2', 'segment_id': 'b'} : null, send: (request) async {
+        requests.add(request);
+        return http.Response(
+            jsonEncode({
+              'coverage': 'complete',
+              'applied_count': 2,
+              'conversations': [
+                {'conversation_id': 'c2', 'applied_count': 2}
+              ],
+            }),
+            200);
+      });
+      final body = jsonDecode(requests.single.body) as Map<String, dynamic>;
+      expect(body['tapped_line'], tapped ? {'conversation_id': 'c2', 'segment_id': 'b'} : null);
+      expect(body.containsKey('tapped_line'), tapped);
+    });
+  }
 }

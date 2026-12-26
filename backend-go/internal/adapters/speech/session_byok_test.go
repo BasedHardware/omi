@@ -29,7 +29,7 @@ func TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak(t *testing.T) {
 	}))
 	defer server.Close()
 	modulate := &Modulate{endpoint: server.URL + modulatePath, key: byokManagedKey, http: server.Client()}
-	soniox := &ReservedSoniox{origin: server.URL, key: byokManagedKey, http: server.Client(), clock: clock.Fixed{}}
+	soniox := &ReservedSoniox{origin: server.URL, key: byokManagedKey, http: server.Client(), clock: clock.Fixed{}, staging: &memoryStaging{}}
 	a := queuetest.Admitting(t, "owner")
 	for _, owner := range []string{byokOwnerKey, "", "bad key\n"} {
 		in := Request{Audio: []byte("RIFF synthetic audio"), UseOwnerKey: true, OwnerKey: owner}
@@ -96,7 +96,8 @@ func TestReservedSendsUseTheManagedCredential(t *testing.T) {
 	if got, err := modulate.SendReserved(t.Context(), a, in); err != nil || len(got.Utterances) != 1 {
 		t.Fatalf("modulate managed send = %+v, %v", got, err)
 	}
-	soniox := &ReservedSoniox{origin: server.URL, key: byokManagedKey, http: server.Client(), clock: clock.Fixed{}}
+	staging := &memoryStaging{}
+	soniox := &ReservedSoniox{origin: server.URL, key: byokManagedKey, http: server.Client(), clock: clock.Fixed{}, staging: staging}
 	got, err := soniox.SendReserved(t.Context(), a, in)
 	if err != nil || len(got.Utterances) != 1 {
 		t.Fatalf("soniox managed send = %+v, %v", got, err)
@@ -104,9 +105,12 @@ func TestReservedSendsUseTheManagedCredential(t *testing.T) {
 	if removed.Load() != 0 || got.Release == nil {
 		t.Fatal("Soniox must leave cleanup to the receipt holder")
 	}
+	if held := staging.held(); len(held) != 2 {
+		t.Fatalf("both remote paths must be durable before release: %v", held)
+	}
 	got.Release()
-	if removed.Load() != 2 {
-		t.Fatal("expected both transcription and file cleanup")
+	if removed.Load() != 2 || len(staging.held()) != 0 {
+		t.Fatalf("expected both transcription and file cleanup, still held %v", staging.held())
 	}
 	if seen.Load() < 2 {
 		t.Fatalf("vendor saw %d requests", seen.Load())

@@ -17,7 +17,7 @@ from unittest.mock import Mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
-from google.api_core.exceptions import Aborted
+from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument
 
 from database import _client as firestore_client
 from database import firestore_transaction_retry
@@ -30,12 +30,14 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_smart_merge import UID as MERGE_UID, world  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: F401
 from utils.batch_pipeline import enrichment as batch_enrichment
+from utils.conversations import summary_delivery
 from utils.enrichment import callback  # noqa: F401 (heavy import at collection time, not in a test call)
 from utils.enrichment.admission import TRANSCRIPT_DECODE_FAILURES
 from utils.enrichment import consumer as consumer_module
 from utils.enrichment import custody
 from utils.enrichment import outbox as reprocess
 from utils.metrics_smart_merge import CONVERSATION_SMART_MERGE_REFRESH_TOTAL
+from utils.observability import batch_rollout
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from utils.workers.consumer import run_push
 
@@ -72,10 +74,139 @@ def client(rows, monkeypatch):
     return TestClient(app)
 
 
+@pytest.fixture
+def summary_claim(rows, world, monkeypatch):
+    source = world.add('c', 0, 10, updated_at=datetime.now(timezone.utc), structured={})
+    monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_args, **_kwargs: source)
+    store = Mock()
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: store)
+    update = store.collection.return_value.document.return_value.collection.return_value.document.return_value.update
+    process = Mock()
+    monkeypatch.setattr(callback, 'process_conversation', process)
+    return update, process, {'kind': 'enrichment', 'key': KEY, 'task_token': rows[0][KEY]['task_token']}
+
+
+def _size_rejection(path='users/u/conversations/c'):
+    return InvalidArgument(
+        f"Document 'projects/test/databases/(default)/documents/{path}' cannot be written because its size "
+        "(1,048,622 bytes) exceeds the maximum allowed size of 1,048,576 bytes."
+    )
+
+
+def test_oversized_summary_claim(rows, client, summary_claim, caplog):
+    from utils.workers.consumer import CONSUMER_RESULTS_TOTAL
+
+    update, process, payload = summary_claim
+    update.side_effect = _size_rejection()
+    reason = 'summary_claim_too_large'
+    count = CONSUMER_RESULTS_TOTAL.labels(consumer_module.EnrichmentConsumer.kind.value, 'discarded', reason)._value
+    before = count.get()
+    state_rows, tasks = rows
+    wakes = len(tasks)
+    response = client.post('/v2/enrichment/run', json=payload)
+    assert response.status_code == 200
+    assert response.json() == {'status': 'discarded', 'reason': reason}
+    row = state_rows[KEY]
+    assert row['dormant'] and row['held_reason'] == reason
+    assert row['due_at'] is None and row['task_due_at'] is None and not row['lease_until']
+    assert not row.get('summary_seen') and not row.get('summary_seen_by')
+    assert client.post('/v2/enrichment/run', json=payload).json()['status'] == 'stale'
+    update.assert_called_once()
+    process.assert_not_called()
+    assert len(tasks) == wakes and count.get() == before + 1
+    assert 'projects/test' not in caplog.text and '1,048,622' not in caplog.text
+
+    reprocess.mark('u', 'c', 'en', now=10_500.0)
+    assert not state_rows[KEY]['dormant'] and not state_rows[KEY].get('held_reason')
+    assert tasks[-1]['task_token'] != payload['task_token']
+    update.side_effect = None
+    process.return_value = SimpleNamespace(discarded=False, structured=SUMMARY.structured)
+    repaired = client.post('/v2/enrichment/run', json={**payload, 'task_token': tasks[-1]['task_token']})
+    assert repaired.json() == {'status': 'done', 'reason': 'processed'}
+    assert update.call_count == 2 and count.get() == before + 1
+    process.assert_called_once()
+    assert state_rows[KEY]['summary_seen']
+
+
+def test_stale_summary_claim(rows, client, summary_claim):
+    update, process, payload = summary_claim
+    update.side_effect = FailedPrecondition('stale snapshot')
+    response = client.post('/v2/enrichment/run', json=payload)
+    assert response.json() == {'status': 'discarded', 'reason': 'superseded'}
+    assert KEY not in rows[0]
+    process.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'error', [InvalidArgument('invalid field'), _size_rejection('users/u/conversations/c/parts/p')]
+)
+def test_unrelated_summary_claim_error(rows, client, summary_claim, error):
+    update, process, payload = summary_claim
+    update.side_effect = error
+    with pytest.raises(InvalidArgument):
+        client.post('/v2/enrichment/run', json=payload)
+    assert rows[0][KEY]['lease_until'] > 0
+    process.assert_not_called()
+
+
+def test_transient_summary_claim(rows, client, summary_claim):
+    update, process, payload = summary_claim
+    update.side_effect = Aborted('contention')
+    response = client.post('/v2/enrichment/run', json=payload)
+    assert response.status_code == 409 and response.json()['status'] == 'retry'
+    assert rows[0][KEY]['task_token'] == payload['task_token'] and not rows[0][KEY]['lease_until']
+    process.assert_not_called()
+
+
 def test_processed_delivery_retires_the_row(rows):
     result = _deliver(rows, Mock(return_value=None))
     assert (result.outcome, result.reason) == ('done', 'processed')
     assert KEY not in rows[0]
+
+
+@pytest.mark.parametrize('engine', ['go', 'python'])
+@pytest.mark.parametrize('committed', [False, True])
+def test_batch_session_replay_counts_only_the_first_summary_commit(rows, engine, committed, monkeypatch):
+    rows[0][KEY].update(batch_rollout_engine=engine, batch_rollout_accepted_at=1)
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
+    callback = Mock(side_effect=Aborted('retry'))
+    for _ in range(4):
+        assert _deliver(rows, callback, now=max(10_000, rows[0][KEY]['due_at'])).outcome == 'retry'
+    tracked.assert_not_called()
+
+    def finish(*_):
+        if committed:
+            write = {'status': 'completed', 'summary_output_present': True}
+            receipt = summary_delivery.merge_result({}, write, 'u', now=10_100)
+            summary_delivery.emit(receipt)
+        return SUMMARY
+
+    assert _deliver(rows, finish, now=rows[0][KEY]['due_at']).outcome == 'done'
+    if committed:
+        tracked.assert_called_once_with(engine, 'ok')
+    else:
+        tracked.assert_not_called()
+    assert batch_rollout.SUMMARY_SOURCE.get() is None
+
+
+@pytest.mark.parametrize('engine', ['go', 'python'])
+@pytest.mark.parametrize('legacy', [False, True])
+def test_batch_session_ignores_recoverable_unreadable_park(rows, engine, legacy, monkeypatch):
+    rows[0][KEY].update(batch_rollout_engine=engine, batch_rollout_accepted_at=1)
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
+    callback = Mock(side_effect=reprocess.TranscriptUnreadable())
+    if legacy:
+        token = rows[0][KEY]['task_token']
+        assert reprocess.run(KEY, token, callback, now=10_000.0) == 'held'
+        assert reprocess.run(KEY, token, callback, now=10_001.0) == 'stale'
+    else:
+        assert _deliver(rows, callback).outcome == 'discarded'
+        assert _deliver(rows, callback).outcome == 'stale'
+    assert rows[0][KEY]['dormant']
+    callback.assert_called_once()
+    tracked.assert_not_called()
 
 
 def test_first_summary_keeps_a_dormant_receipt(rows, monkeypatch):
@@ -87,6 +218,26 @@ def test_first_summary_keeps_a_dormant_receipt(rows, monkeypatch):
     reprocess.mark('u', 'c', 'en', now=11_000)
     assert rows[0][KEY]['dormant'] is False
     assert rows[0][KEY]['expires_at'] is None
+
+
+@pytest.mark.parametrize('recovery', ['claim', 'sweep', 'old_receipt_claim', 'old_receipt_sweep'])
+def test_batch_session_unreadable_after_lost_ack_uses_the_summary_receipt(rows, sweep_query, monkeypatch, recovery):
+    row = rows[0][KEY]
+    row.update(batch_rollout_engine='go', batch_rollout_accepted_at=1)
+    claim = ENRICHMENT_OUTBOX.claim_key(KEY, row['task_token'], 120, now=10_000)
+    assert ENRICHMENT_OUTBOX.record_summary(claim)
+    assert rows[0][KEY]['summary_seen']
+    if recovery.startswith('old_receipt'):
+        rows[0][KEY].pop('summary_seen')
+    if recovery.endswith('sweep'):
+        assert reprocess.sweep(now=10_121, wake=lambda _: None)['repaired'] == 1
+        assert 'summary_seen_by' not in rows[0][KEY]
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
+    callback = Mock(side_effect=reprocess.TranscriptUnreadable())
+    assert _deliver(rows, callback, now=10_121).outcome == 'discarded'
+    assert rows[0][KEY]['summary_seen']
+    tracked.assert_not_called()
 
 
 def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monkeypatch):
@@ -203,6 +354,66 @@ def test_enrichment_handback_requires_the_interrupted_notes_receipt(rows, client
     resume.assert_called_once_with('u', 'c', source)
     assert reprocess.ownership_parked(rows[0][KEY])
     process.assert_not_called()
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_survivor_lost_persistence_defers_until_current_snapshot(
+    rows, client, world, monkeypatch, deleted
+):  # noqa: F811
+    from utils.conversations import smart_merge
+
+    world.add(
+        'survivor',
+        0,
+        10,
+        smart_merge={'role': 'survivor', 'revision': 1, 'refreshed_revision': 0},
+        sync_content_revision=1,
+    )
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_args: True)
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true')
+    now = 7200.0
+    monkeypatch.setattr(time, 'time', lambda: now)
+    reprocess.mark(MERGE_UID, 'survivor', 'en', now=0, sync_hold=True)
+    key = reprocess.key(MERGE_UID, 'survivor')
+    payload = {'kind': 'enrichment', 'key': key, 'task_token': rows[0][key]['task_token']}
+    snapshot = {}
+
+    def lose_persistence(*args, **kwargs):
+        raw = world.raw('survivor')
+        raw.update({'deleted': True} if deleted else {'sync_content_revision': 2})
+        snapshot.update(deepcopy(raw))
+        world.process_persisted = False
+        return world.process(*args, **kwargs)
+
+    monkeypatch.setattr(smart_merge, 'process_conversation', lose_persistence)
+    response = client.post('/v2/enrichment/run', json=payload)
+    assert response.status_code == 200
+    assert response.json() == {'status': 'deferred', 'reason': 'not_due'}
+    pending = rows[0][key]
+    assert pending['deferred_reason'] == 'refresh_not_persisted'
+    assert pending['task_due_at'] == now + reprocess.LIVE_DEFER_SECONDS
+    assert pending['task_token'] != payload['task_token']
+    assert rows[1][-1]['task_token'] == pending['task_token']
+    if not deleted:
+        snapshot['smart_merge'].pop('refresh_lease')
+    assert world.raw('survivor') == snapshot
+    assert world.vectors == []
+
+    now = pending['task_due_at']
+    world.process_persisted = True
+    monkeypatch.setattr(smart_merge, 'process_conversation', world.process)
+    replay = client.post('/v2/enrichment/run', json={**payload, 'task_token': pending['task_token']})
+    assert replay.status_code == 200
+    if deleted:
+        assert key not in rows[0]
+        assert world.raw('survivor') == snapshot
+        assert world.processed == world.vectors == []
+    else:
+        assert replay.json() == {'status': 'done', 'reason': 'processed'}
+        state = world.raw('survivor')['smart_merge']
+        assert state['processed_sync_revision'] == 2 and state['refreshed_revision'] == 1
+        assert world.vectors == ['survivor']
 
 
 @pytest.mark.parametrize(
@@ -623,24 +834,6 @@ def test_open_live_target_defers_with_a_new_wake(rows, monkeypatch):
     assert state_rows[KEY]['task_token'] != token and tasks[-1]['task_token'] == state_rows[KEY]['task_token']
     # The row records the custody cause (as the sync handler's rows do), not the consumer's not_due.
     assert state_rows[KEY]['deferred_reason'] == 'open_live_target'
-
-
-def test_long_stuck_live_target_polls_hourly_through_the_consumer(rows, monkeypatch):
-    state_rows, _ = rows
-    old = time.time() - reprocess.STUCK_DEFER_GRACE_SECONDS - 60
-    state_rows[KEY].update(deferred_reason='open_live_target', deferred_since=old, first_pending_at=old)
-
-    def live(*_):
-        from utils.conversations.summary_delivery import PROCESS_CONTEXT
-
-        context = PROCESS_CONTEXT.get()
-        if context is not None:
-            context['defer_reason'] = 'open_live_target'
-
-    result = _deliver(rows, live, now=time.time())  # the episode clock is the settle clock
-    assert (result.outcome, result.reason) == ('deferred', 'not_due')
-    assert state_rows[KEY]['deferred_since'] == old
-    assert state_rows[KEY]['due_at'] == pytest.approx(time.time() + reprocess.STUCK_DEFER_POLL_SECONDS, abs=5)
 
 
 def _v3_custody_conflict():

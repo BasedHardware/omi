@@ -125,11 +125,12 @@ enum ConnectorImportOperations {
       )
       let rawImport = await GmailReaderService.shared.saveAsMemories(emails: emails)
       let synthesis = await GmailReaderService.shared.synthesizeFromEmails(emails: emails)
-      let memoryCount = rawImport.saved + synthesis.memories
-      return .success(
-        SyncResult(sourceCount: emails.count, memoryCount: memoryCount, newItems: emails.count),
-        message: "Imported \(emails.count.formatted()) emails and saved \(memoryCount.formatted()) memories."
-      )
+      return sourceImportOutcome(
+        sourceCount: emails.count,
+        rawImport: rawImport,
+        synthesizedMemories: synthesis.memories,
+        readVerb: "Imported",
+        sourceNoun: "emails")
     } catch let error as GmailReaderError {
       return .failure(message: error.localizedDescription, failureClass: Self.failureClass(for: error))
     } catch {
@@ -405,11 +406,12 @@ enum ConnectorImportOperations {
     )
     let rawImport = await CalendarReaderService.shared.saveAsMemories(events: events, limit: 200)
     let synthesis = await CalendarReaderService.shared.synthesizeFromEvents(events: events)
-    let memoryCount = rawImport.saved + synthesis.memories
-    return .success(
-      SyncResult(sourceCount: events.count, memoryCount: memoryCount, newItems: events.count),
-      message: "Read \(events.count.formatted()) calendar events and saved \(memoryCount.formatted()) memories."
-    )
+    return sourceImportOutcome(
+      sourceCount: events.count,
+      rawImport: rawImport,
+      synthesizedMemories: synthesis.memories,
+      readVerb: "Read",
+      sourceNoun: "calendar events")
   }
 
   @MainActor
@@ -447,27 +449,54 @@ enum ConnectorImportOperations {
     )
     let rawImport = await AppleNotesReaderService.shared.saveAsMemories(notes: notes, limit: 200)
     let synthesis = await AppleNotesReaderService.shared.synthesizeFromNotes(notes: notes)
-    let memoryCount = rawImport.saved + synthesis.memories
+    return sourceImportOutcome(
+      sourceCount: notes.count,
+      rawImport: rawImport,
+      synthesizedMemories: synthesis.memories,
+      readVerb: "Imported",
+      sourceNoun: "notes")
+  }
+
+  /// Terminal outcome for a source connector that saves raw items and synthesized memories.
+  /// Every memory write failing with nothing synthesized is a failed import, not a success
+  /// that saved zero memories; zero source items or zero attempted writes stay a success.
+  static func sourceImportOutcome(
+    sourceCount: Int,
+    rawImport: (saved: Int, failed: Int),
+    synthesizedMemories: Int,
+    readVerb: String,
+    sourceNoun: String
+  ) -> Outcome {
+    let memoryCount = rawImport.saved + synthesizedMemories
+    if memoryCount == 0 && rawImport.failed > 0 {
+      return .failure(
+        message: "Read \(sourceCount.formatted()) \(sourceNoun), but Omi couldn't save any memories. "
+          + "Check your connection, then try again.",
+        failureClass: .unknown)
+    }
     return .success(
-      SyncResult(sourceCount: notes.count, memoryCount: memoryCount, newItems: notes.count),
-      message: "Imported \(notes.count.formatted()) notes and saved \(memoryCount.formatted()) memories."
+      SyncResult(sourceCount: sourceCount, memoryCount: memoryCount, newItems: sourceCount),
+      message: "\(readVerb) \(sourceCount.formatted()) \(sourceNoun) and saved \(memoryCount.formatted()) memories."
     )
   }
 
   @MainActor
   static func rescanLocalFiles() async -> Outcome {
+    let sessionEnded = Outcome.failure(message: "Indexing couldn't complete. Try again.")
+    guard let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return sessionEnded }
     let previousCount = await currentIndexedFileCount()
     AnalyticsManager.shared.onboardingChatToolUsed(
       tool: "scan_files",
       properties: ["surface": "import_connector_sheet"]
     )
-    let result = await ChatToolExecutor.scanLocalFiles()
+    let result = await ChatToolExecutor.scanLocalFiles(authorizationSnapshot: session)
 
     guard result.didCompleteSuccessfully, result.hasReadableUserFileTarget else {
       return .failure(message: localFilesFailureLine(for: result))
     }
 
     let updatedCount = await currentIndexedFileCount()
+    guard RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return sessionEnded }
     let newItems = max(updatedCount - previousCount, 0)
     return .success(
       SyncResult(sourceCount: updatedCount, memoryCount: nil, newItems: newItems),

@@ -18,6 +18,8 @@ All selector modes require exact `testing/workflow_contracts.json` mappings to d
 
 ## Isolation and fakes
 
+Run `python scripts/check_test_fidelity_diff.py --base origin/main` from `backend/` to check added lines for Python source reads and new test files for more than 15 patches. Passing test paths instead checks each whole file as new. For a linter or other test whose subject is source code, explain the exception in a file comment such as `# test-fidelity: allow verifies the import checker against Python source`.
+
 **Test isolation / import purity** — never mutate `sys.modules` at module scope in tests; production modules must not construct clients or do IO at import time. Sanctioned seams: `monkeypatch.setattr` on a lazy-held singleton, FastAPI `app.dependency_overrides`. Enforced by `python scripts/check_module_stub_pollution.py` and `python scripts/scan_import_time_side_effects.py`. Full prescription: `backend/docs/test_isolation.md`.
 
 **Firestore transaction fakes** — a fake at this service boundary must enforce its ordering and constraint semantics. Use `tests.unit.fixtures.strict_firestore_transaction.StrictFirestore` for transaction tests that need document-reference reads plus `set`/`update`: it rejects reads after the first write, the production rule that #9739's lenient fake missed. If an incident requires queries, deletes, retry, or contention behavior, first cover it with the Firestore emulator; extend the fixture only for a proven hermetic guard.

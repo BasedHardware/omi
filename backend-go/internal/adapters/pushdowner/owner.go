@@ -97,21 +97,36 @@ func ownerFrom(exists bool, fields map[string]any) Owner {
 // and legal-hold deletion gate (external_write_fence), then the conversation's tombstone
 // when it has one. Any refusal or unreadable authority is an error.
 func (s Store) CheckWrite(ctx context.Context, uid, conversationID string) error {
+	return s.Docs.FencedRead(ctx, socket(uid), uid, func(tx *docstore.Tx) error {
+		return s.checkWrite(tx, uid, conversationID)
+	})
+}
+
+// WithWriteFence checks the same authorities as CheckWrite in the transaction
+// that reserves or publishes a raw-live route.
+func (s Store) WithWriteFence(ctx context.Context, uid, conversationID string, write func(*docstore.Tx) error) error {
+	return s.Docs.Fenced(ctx, socket(uid), uid, func(tx *docstore.Tx) error {
+		if err := s.checkWrite(tx, uid, conversationID); err != nil {
+			return err
+		}
+		return write(tx)
+	})
+}
+
+func (s Store) checkWrite(tx *docstore.Tx, uid, conversationID string) error {
 	gate, err := docstore.Doc(gateCollection, uid)
 	if err != nil {
 		return err
 	}
-	return s.Docs.FencedRead(ctx, socket(uid), uid, func(tx *docstore.Tx) error {
-		var fields map[string]any
-		exists, getErr := tx.Get(gate, &fields)
-		if getErr != nil {
-			return getErr
-		}
-		if blocked, gateErr := gateBlocks(exists, fields, s.Clock.Now()); gateErr != nil || blocked {
-			return errors.Join(gateErr, blockedErr(blocked))
-		}
-		return tombstoned(tx, uid, conversationID)
-	})
+	var fields map[string]any
+	exists, getErr := tx.Get(gate, &fields)
+	if getErr != nil {
+		return getErr
+	}
+	if blocked, gateErr := gateBlocks(exists, fields, s.Clock.Now()); gateErr != nil || blocked {
+		return errors.Join(gateErr, blockedErr(blocked))
+	}
+	return tombstoned(tx, uid, conversationID)
 }
 
 // CheckCommitted is the post-write re-check. It reports true when the conversation was

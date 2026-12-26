@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
 
 // Store owns settings reads, writes, and post-commit cache eviction.
@@ -49,7 +50,7 @@ type storedConsent struct {
 
 type storedUser struct {
 	Recording   *bool             `firestore:"store_recording_permission"`
-	PrivateSync *bool             `firestore:"private_cloud_sync_enabled"`
+	PrivateSync any               `firestore:"private_cloud_sync_enabled"`
 	Language    string            `firestore:"language"`
 	Preferences storedPreferences `firestore:"transcription_preferences"`
 	Consent     any               `firestore:"location_context_consent"`
@@ -106,14 +107,17 @@ func (s *Store) Read(ctx context.Context, call apix.Call) (users.Settings, error
 	var exists bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var readErr error
+		// Decoding leaves an absent field at this default; a stored null replaces it.
+		state = storedUser{PrivateSync: true}
 		exists, readErr = tx.Get(nil, &state)
 		return readErr
 	})
 	if err != nil || !exists {
 		return users.Settings{}, err
 	}
+	privateSync := state.PrivateSync == true
 	return users.Settings{
-		Recording: state.Recording, PrivateSync: state.PrivateSync, Language: state.Language,
+		Recording: state.Recording, PrivateSync: &privateSync, Language: state.Language,
 		Preferences: users.Preferences(state.Preferences), Consent: readConsent(state.Consent),
 		TrainingOptedIn: len(state.Training) != 0, TrainingStatus: storedValue[string](state.Training, "status"),
 	}, nil
@@ -127,9 +131,12 @@ func (s *Store) Write(ctx context.Context, call apix.Call, patch users.Patch) er
 	}
 	fields, merge := mutations(patch)
 	if len(fields) == 0 {
+		if patch.Onboarding != nil {
+			writeacct.Record(ctx, writeacct.Onboarding, writeacct.SkippedUnchanged)
+		}
 		return nil
 	}
-	if err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		if merge {
 			return tx.Merge(ref, fields)
 		}
@@ -140,7 +147,11 @@ func (s *Store) Write(ctx context.Context, call apix.Call, patch users.Patch) er
 			return s.invalidateHomePolicy(tx, owner)
 		}
 		return nil
-	}); err != nil {
+	})
+	if patch.Onboarding != nil {
+		writeacct.Record(ctx, writeacct.Onboarding, writeacct.Result(err))
+	}
+	if err != nil {
 		if patch.Feedback != nil && errors.Is(err, docstore.ErrMissing) {
 			return users.ErrProfileMissing
 		}

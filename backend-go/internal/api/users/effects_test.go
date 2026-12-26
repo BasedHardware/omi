@@ -64,7 +64,16 @@ func TestMountReadOnly(t *testing.T) {
 		}
 		err := s.MountReadOnly(single, allowCache)
 		var refusal *apix.MountError
-		if !errors.As(err, &refusal) || !strings.Contains(err.Error(), key+": Policy.Effect") {
+		reason := key + ": Policy.Effect"
+		// Python records activity on these and some clients have no other path (SCA-9189).
+		hooked := key == "PATCH /v1/users/geolocation" || key == "PATCH /v1/users/onboarding"
+		if hooked != (r.Policy.AuthActivity == apix.AuthWithActivityHooks) {
+			t.Errorf("%s: auth activity %v", key, r.Policy.AuthActivity)
+		}
+		if hooked {
+			reason = key + ": read-only mounting requires AuthReadOnly"
+		}
+		if !errors.As(err, &refusal) || !strings.Contains(err.Error(), reason) {
 			t.Fatalf("%s: expected effect refusal, got %v", key, err)
 		}
 	}

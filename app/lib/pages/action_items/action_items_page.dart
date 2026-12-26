@@ -249,9 +249,9 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     final searchActive = _searchActive(provider);
     return KeyedSubtree(
       key: _searchHeaderKey,
-      // Opaque, because results scroll beneath the header while it is pinned.
+      // Opaque only in search, where results scroll beneath it; at rest the page background shows.
       child: ColoredBox(
-        color: Theme.of(context).scaffoldBackgroundColor,
+        color: searchActive ? Theme.of(context).scaffoldBackgroundColor : Colors.transparent,
         child: Padding(
           // 12 on the trailing side puts the 36pt circles on the 16pt margin the app bar's circles use.
           padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.sm, OmiSpacing.xxs),
@@ -682,6 +682,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
             apiPhase == ApiViewPhase.authenticationRequired;
 
         return Scaffold(
+          // Home's colour wash runs on behind this tab.
+          backgroundColor: OmiColors.isFresh ? Colors.transparent : null,
           body: Stack(
             children: [
               GestureDetector(
@@ -831,7 +833,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         if (!filtered) SliverToBoxAdapter(child: TaskSuggestionsSection(controller: provider.suggestions)),
 
         if (filtered) ...[
-          if (results.isEmpty)
+          if (results.isEmpty && !provider.hasMore && !provider.loadMoreFailed)
             SliverFillRemaining(hasScrollBody: false, child: Center(child: _buildNoMatchesContent(provider))),
           for (final group in [open, done])
             if (group.isNotEmpty) ...[
@@ -887,9 +889,19 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         ],
 
         // A page that failed to load says so where the list ends, one quiet line to retry (T1).
-        if (!isSearching && provider.loadMoreFailed)
+        if (provider.loadMoreFailed)
           SliverToBoxAdapter(
             child: OmiLoadMoreFailed(key: const Key('tasks_load_more_failed'), onRetry: provider.loadMoreActionItems),
+          )
+        else if (filtered && provider.hasMore)
+          SliverToBoxAdapter(
+            child: provider.isFetching
+                ? const Center(child: OmiSpinner())
+                : OmiButton.secondary(
+                    key: const Key('tasks_show_more'),
+                    label: context.l10n.chatBlockShowMore,
+                    onPressed: provider.loadMoreActionItems,
+                  ),
           ),
 
         // Bottom padding so the last row scrolls clear of the nav bar

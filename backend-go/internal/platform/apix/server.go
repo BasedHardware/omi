@@ -20,6 +20,13 @@ import (
 
 // Config is the shell's typed configuration. The binary fills it in once.
 type Config struct {
+	// UploadProxy keeps excluded multipart requests on their incumbent service.
+	UploadProxy *UploadProxy
+	// DetailFallback sends a plain detail read that only Python can answer to Python.
+	DetailFallback http.Handler
+	// MCPFallback selects the incumbent before native admission on the
+	// mounted hosted MCP POST routes. A nil handler keeps the request local.
+	MCPFallback func(body []byte) http.Handler
 	// Addr is the API listener's address; OpsAddr serves /healthz, /readyz and /metrics on
 	// a second listener, so metrics are never on the public one. Serve needs both; one
 	// address for both fails at the second listen.
@@ -35,6 +42,10 @@ type Config struct {
 	MaxSeries int
 	// LogSalt keys the tenant hash in the request log line. At least 16 bytes.
 	LogSalt []byte
+	// QuietSuccess skips the request log line for a request that ended below 400 with no
+	// panic stack, no undeclared reason and no failure after the status was sent (a body
+	// write or a stream error). The metrics still observe every request.
+	QuietSuccess bool
 	// DrainDelay is how long the server keeps accepting after shutdown starts and /readyz
 	// has turned 503, so the load balancer stops sending first.
 	DrainDelay time.Duration
@@ -57,6 +68,16 @@ type Config struct {
 	Fences []Fence
 	// ActivityHook is required only by routes declaring AuthWithActivityHooks.
 	ActivityHook ActivityHook
+	// RecordsActivity names the AuthReadOnly routes on which Python's auth dependency
+	// records user activity (get_current_user_uid). With ActivityHook set, admission runs
+	// the hook on those routes for a gated Firebase or admin-UID principal, before the rate
+	// limit: Python records before with_rate_limit counts, so a 429 has recorded too. Nil
+	// records on no read-only route.
+	RecordsActivity func(method, pattern string) bool
+	// RequestScope, when set, wraps each routed request: the context it returns is the one
+	// admission, the activity hook and the handler see, and done is told the status
+	// written once the request ends. A binary uses it to count per-request effects.
+	RequestScope func(ctx context.Context, method, pattern string) (scoped context.Context, done func(status int))
 }
 
 // DefaultTimeouts returns the duration Python gives each class when no environment

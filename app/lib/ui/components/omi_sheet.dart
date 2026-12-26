@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/components/omi_nav_buttons.dart';
+import 'package:omi/ui/navigation/omi_panes.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 /// Shows a modal bottom sheet in the app's one sheet shell and returns its result.
@@ -83,6 +84,7 @@ Future<T?> showOmiSurfaceSheet<T>({
   return navigator.push(
     OmiSheetRoute<T>(
       surface: surface,
+      anchor: OmiPaneAnchor.of(context),
       builder: builder,
       capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
       isScrollControlled: isScrollControlled,
@@ -107,9 +109,12 @@ Color _surface1() => OmiColors.surface1;
 ///
 /// The framework route stores `backgroundColor` once; its page re-reads it whenever the theme
 /// changes, so resolving the colour here keeps an open sheet on the current palette.
+///
+/// With two panes the sheet stays in the pane it was opened from ([anchor]) and the scrim covers both.
 class OmiSheetRoute<T> extends ModalBottomSheetRoute<T> {
   OmiSheetRoute({
     required this.surface,
+    required this.anchor,
     required super.builder,
     required super.isScrollControlled,
     super.capturedThemes,
@@ -126,9 +131,14 @@ class OmiSheetRoute<T> extends ModalBottomSheetRoute<T> {
   });
 
   final Color Function() surface;
+  final OmiPaneAnchor anchor;
 
   @override
   Color get backgroundColor => surface();
+
+  @override
+  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) =>
+      OmiPaneAnchored(anchor: anchor, builder: (context) => super.buildPage(context, animation, secondaryAnimation));
 }
 
 /// The inside of an Omi sheet: optional title row with a trailing close X, the content, and the
@@ -163,6 +173,7 @@ class OmiSheetScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasHeader = title != null || showCloseButton;
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     return Padding(
       padding: EdgeInsets.only(bottom: keyboard),
@@ -176,14 +187,22 @@ class OmiSheetScaffold extends StatelessWidget {
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: OmiSpacing.md, end: OmiSpacing.xxs),
                 child: Row(
+                  crossAxisAlignment: largeText ? CrossAxisAlignment.start : CrossAxisAlignment.center,
                   children: [
                     Expanded(
                       child: title == null
                           ? const SizedBox.shrink()
-                          : Semantics(
-                              header: true,
-                              child:
-                                  Text(title!, style: OmiType.headline, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          : Padding(
+                              padding: EdgeInsets.symmetric(vertical: largeText ? OmiSpacing.xs : 0),
+                              child: Semantics(
+                                header: true,
+                                child: Text(
+                                  title!,
+                                  style: OmiType.headline,
+                                  maxLines: largeText ? null : 2,
+                                  overflow: largeText ? null : TextOverflow.ellipsis,
+                                ),
+                              ),
                             ),
                     ),
                     if (showCloseButton) OmiCloseButton(onPressed: onClose, color: OmiColors.textSecondary),

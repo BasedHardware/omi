@@ -59,7 +59,6 @@ def _make_client():
     chat_db.update_chat_session = MagicMock()
     chat_db.delete_chat_session = MagicMock()
     chat_db.update_message_rating = MagicMock()
-    chat_db.get_message_count = MagicMock(return_value=0)
 
     llm_usage_db = _install_module('database.llm_usage')
     llm_usage_db.record_chat_quota_question = MagicMock(return_value=True)
@@ -76,7 +75,9 @@ def _make_client():
     product_metrics.extract_app_build = MagicMock(return_value='unknown')
     product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
+    product_metrics.sanitize_app_build = MagicMock(return_value='unknown')
 
+    _install_module('utils.other.chat_file')
     chat_utils = _install_module('utils.chat', ModuleType('utils.chat'))
     chat_utils.initial_message_util = MagicMock()
     llm_clients = _install_module('utils.llm.clients', ModuleType('utils.llm.clients'))

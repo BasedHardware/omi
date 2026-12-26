@@ -47,6 +47,8 @@ MCP_CONVERSATION_CARD_FIELD_PATHS = (
     # Optional conversation-state fields (conversations v3); absent on older documents.
     'kind',
     'home_hidden',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
     'summary_covers_through',
 )
 MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS = MCP_CONVERSATION_CARD_FIELD_PATHS + (

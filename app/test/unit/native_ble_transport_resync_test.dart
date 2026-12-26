@@ -60,6 +60,75 @@ void main() {
     await transport.dispose();
   });
 
+  test('failed button notifications recover on the same connection without a new ready', () {
+    fakeAsync((async) {
+      transport.dispose();
+      final host = _FakeBleHostApi()..subscriptionResult = Completer<void>();
+      transport = NativeBleTransport(uuid, hostApi: host);
+      BleBridge.instance.onDeviceReady(uuid, [
+        BleService(uuid: buttonServiceUuid, characteristicUuids: [buttonTriggerCharacteristicUuid]),
+      ]);
+      final events = <int>[];
+      final sub = transport
+          .getCharacteristicStream(buttonServiceUuid, buttonTriggerCharacteristicUuid)
+          .listen((packet) => events.add(packet.first));
+      host.subscriptionResult!.completeError(StateError('BUSY'));
+      host.subscriptionResult = null;
+      async.flushMicrotasks();
+      expect(transport.subscriptionFailures, hasLength(1));
+      async.elapse(const Duration(seconds: 1));
+      expect(host.subscribed, List.filled(2, '$buttonServiceUuid:$buttonTriggerCharacteristicUuid'));
+      expect(transport.subscriptionFailures, isEmpty);
+      BleBridge.instance.onCharacteristicValueUpdated(
+        uuid,
+        buttonServiceUuid,
+        buttonTriggerCharacteristicUuid,
+        Uint8List.fromList([1, 0, 0, 0]),
+      );
+      async.flushMicrotasks();
+      expect(events, [1]);
+      sub.cancel();
+    });
+  });
+
+  test('a failed button retry stops until capture binds again', () {
+    fakeAsync((async) {
+      transport.dispose();
+      final host = _FakeBleHostApi()..subscriptionResult = Completer<void>();
+      transport = NativeBleTransport(uuid, hostApi: host);
+      BleBridge.instance.onDeviceReady(uuid, [
+        BleService(uuid: buttonServiceUuid, characteristicUuids: [buttonTriggerCharacteristicUuid]),
+      ]);
+      final sub = transport.getCharacteristicStream(buttonServiceUuid, buttonTriggerCharacteristicUuid).listen((_) {});
+      host.subscriptionResult!.completeError(StateError('BUSY'));
+      async.elapse(const Duration(minutes: 1));
+      expect(host.subscribed, hasLength(2));
+      host.subscriptionResult = null;
+      transport.getCharacteristicStream(buttonServiceUuid, buttonTriggerCharacteristicUuid);
+      async.flushMicrotasks();
+      expect(host.subscribed, hasLength(3));
+      expect(transport.subscriptionFailures, isEmpty);
+      sub.cancel();
+    });
+  });
+
+  test('retiring a button listener cancels recovery without touching other subscriptions', () {
+    fakeAsync((async) {
+      transport.dispose();
+      final host = _FakeBleHostApi()..subscriptionResult = Completer<void>();
+      transport = NativeBleTransport(uuid, hostApi: host);
+      BleBridge.instance.onDeviceReady(uuid, [
+        BleService(uuid: buttonServiceUuid, characteristicUuids: [buttonTriggerCharacteristicUuid]),
+      ]);
+      final sub = transport.getCharacteristicStream(buttonServiceUuid, buttonTriggerCharacteristicUuid).listen((_) {});
+      host.subscriptionResult!.completeError(StateError('BUSY'));
+      async.flushMicrotasks();
+      sub.cancel();
+      async.elapse(const Duration(seconds: 1));
+      expect(host.subscribed, hasLength(1));
+    });
+  });
+
   test('missing characteristic failure reaches transport and a ready replay can retry', () async {
     await transport.dispose();
     final host = _FakeBleHostApi()..subscriptionResult = Completer<void>();
@@ -340,6 +409,47 @@ void main() {
       expect(transport.subscriptionFailures, isEmpty);
     });
   });
+
+  for (final nextReady in [false, true]) {
+    test(
+        'late control reply cannot start audio ${nextReady ? "before the next link is ready for audio" : "while disconnected"}',
+        () {
+      fakeAsync((async) {
+        transport.dispose();
+        final old = Completer<void>();
+        final current = Completer<void>();
+        final host = _FakeBleHostApi()..subscriptionResult = old;
+        transport = NativeBleTransport(uuid, hostApi: host);
+        final bridge = BleBridge.instance;
+        final table = [
+          ...services,
+          BleService(uuid: buttonServiceUuid, characteristicUuids: [buttonTriggerCharacteristicUuid]),
+        ];
+        final packets = <int>[];
+        transport.getCharacteristicStream(buttonServiceUuid, buttonTriggerCharacteristicUuid).listen((_) {});
+        transport.getCharacteristicStream(serviceUuid, charUuid).listen((packet) => packets.add(packet.first));
+        bridge.onDeviceReady(uuid, table);
+        async.flushMicrotasks();
+        const control = '$buttonServiceUuid:$buttonTriggerCharacteristicUuid';
+        expect(host.subscribed, [control]);
+
+        bridge.onPeripheralDisconnected(uuid, 'capture_recovery');
+        host.subscriptionResult = current;
+        if (nextReady) bridge.onDeviceReady(uuid, table);
+        old.complete();
+        async.flushMicrotasks();
+        expect(host.subscribed, [control, if (nextReady) control]);
+
+        if (!nextReady) bridge.onDeviceReady(uuid, table);
+        current.complete();
+        async.flushMicrotasks();
+        expect(host.subscribed, [control, control, '$serviceUuid:$charUuid']);
+        bridge.onCharacteristicValueUpdated(uuid, serviceUuid, charUuid, Uint8List.fromList([42, 0, 0]));
+        async.flushMicrotasks();
+        expect(packets, [42]);
+      });
+    });
+  }
 
   test('a repeated device-ready for a live link keeps existing subscribers streaming', () async {
     BleBridge.instance.onDeviceReady(uuid, services);

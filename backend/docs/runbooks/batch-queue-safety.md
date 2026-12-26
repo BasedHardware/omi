@@ -101,14 +101,18 @@ that target; keep their combined effective cadence within 60 seconds.
 GPU workers elect one `worker_queue_metrics` holder per store namespace with a
 30-second lease. Only process index 0 in each pod participates. Its independent
 15-second loop publishes the pod's sampler heartbeat for the GPU busy-time HPA
-signal. The holder samples queue age and ready capacity every 45 seconds plus IO,
-and also samples worker lifecycle gauges. It renews its lease during slow
-refreshes. Lease-store errors retain advisory fail-open behavior. Timeliness,
-projection and local event gauges keep their prior schedules.
+signal. The holder starts capacity and queue-age samples on the 30-second
+schedule and publishes capacity counts before the age scans. Retry age is
+sampled at least 90 seconds apart and expires 150 seconds after its last
+successful observation. Worker lifecycle queries run at least 480 seconds
+apart, within the 900-second lifecycle alert window. The holder renews its
+lease between ticks and during reads. Lease-store errors retain advisory
+fail-open behavior. Timeliness and projection keep their own schedules.
 
-Queue ages and capped HPA counts stop exporting when the holder loses its lease
-or the last successful sample reaches 60 seconds. Capacity retains its independent
-success clock. Failed and never-observed samples cannot become fresh zeroes.
+Ready age, oldest uncommitted age and capped HPA counts stop exporting when the
+holder loses its lease or their sample reaches 90 seconds. The adapter applies its own freshness
+checks. Capacity retains its independent success clock. Failed and
+never-observed samples cannot become fresh zeroes.
 With the SCA-6363 cap enabled, the same holder takes the uncapped dashboard count
 on the first refresh at least 300 seconds after its previous uncapped sample.
 The adapter still rejects stale queue data. For mixed-version fleets, it accepts

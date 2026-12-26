@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 func (s Store) invalidate(ctx context.Context, id string, catalog bool) error {
@@ -78,13 +79,38 @@ func (s Store) Enable(ctx context.Context, c apix.Call, uid, id string) error {
 	return err
 }
 
-// Username maintains both Python username indexes.
-func (s Store) Username(ctx context.Context, c apix.Call, name string) error {
+// usernameLatch is Python's claim_username_latch: a 24h latch in front of the persona docs
+// that never overwrites another account's claim.
+const usernameLatch = `
+local current = redis.call('GET',KEYS[1])
+if current and current ~= ARGV[1] then return 0 end
+redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[3])
+redis.call('SADD',KEYS[2],ARGV[2])
+return 1`
+
+// Username claims name for the caller, as Python's claim_username does. claimed is false,
+// with nothing written, when another account's persona or in-flight claim holds it.
+func (s Store) Username(ctx context.Context, c apix.Call, name string) (bool, error) {
 	if err := c.Err(); err != nil {
-		return err
+		return false, err
 	}
-	_, err := s.Redis.Do(ctx, "EVAL", `redis.call("SET",KEYS[1],ARGV[1]);return redis.call("SADD",KEYS[2],ARGV[2])`, "2", s.Prefix+"username:"+name+":uid", s.Prefix+"uid:"+c.Tenant()+":usernames", c.Tenant(), name)
-	return err
+	rows, err := s.Docs.ScanGlobal(ctx, docstore.GroupScan{
+		Collection: "plugins_data", Filters: []docstore.Filter{
+			{Field: "username", Operator: "==", Value: name},
+			{Field: "capabilities", Operator: "array-contains", Value: "persona"},
+		},
+		Fields: []string{"uid"}, Limit: 50,
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if owner, isText := row.Fields["uid"].(string); isText && owner != "" && owner != c.Tenant() {
+			return false, nil
+		}
+	}
+	v, err := s.Redis.Do(ctx, "EVAL", usernameLatch, "2", s.Prefix+"username:"+name+":uid", s.Prefix+"uid:"+c.Tenant()+":usernames", c.Tenant(), name, "86400")
+	return err == nil && v.Int == 1, err
 }
 
 // State binds an opaque state to this app and authenticated owner.

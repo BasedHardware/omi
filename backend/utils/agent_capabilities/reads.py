@@ -46,6 +46,9 @@ _CONVERSATION_PREVIEW_FIELDS = (
     'has_photos',
     'sync_relevance_user_kept',
     'relevance_decision',
+    'home_hidden',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
 )
 
 

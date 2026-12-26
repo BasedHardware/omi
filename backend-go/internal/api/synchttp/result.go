@@ -11,15 +11,16 @@ type FrameRange struct {
 	Status string `json:"status"`
 }
 
-// Result exposes only the public fields of a terminal job.
+// Result exposes only the public fields of a terminal job, in the order of Python's
+// SyncLocalFilesResultResponse.
 type Result struct {
-	SpeechDetectedNoText bool          `json:"speech_detected_no_text,omitempty"`
 	New                  []string      `json:"new_memories"`
 	Updated              []string      `json:"updated_memories"`
 	Failed               int           `json:"failed_segments"`
 	Total                int           `json:"total_segments"`
 	Errors               []string      `json:"errors"`
 	Held                 *bool         `json:"held_audio,omitempty"`
+	SpeechDetectedNoText bool          `json:"speech_detected_no_text,omitempty"`
 	Outcomes             *[]FrameRange `json:"frame_outcomes_v1,omitempty"`
 }
 

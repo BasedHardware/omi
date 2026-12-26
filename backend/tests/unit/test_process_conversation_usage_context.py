@@ -62,12 +62,14 @@ def _build_fakes() -> dict[str, ModuleType]:
     # --- database package + submodules -------------------------------------
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.count_left_alone = lambda *a, **k: None
+    refresh.drop_known = lambda *a, **k: None
+    refresh.found_no_record = lambda *a, **k: False
     add('utils.conversations.action_item_refresh', refresh)
 
     vector_db = add("database.vector_db", AutoMockModule("database.vector_db"))
     for attr in [
         "find_similar_memories",
-        "upsert_memory_vector",
         "delete_memory_vector",
         "upsert_vector2",
         "update_vector_metadata",
@@ -108,10 +110,8 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     memories = add("database.memories", AutoMockModule("database.memories"))
     memories.save_memories = MagicMock()
-    memories.delete_memories_for_conversation = MagicMock(return_value={"vector_delete_ids": []})
     memories.get_memories = MagicMock(return_value=[])
     memories.get_memory = MagicMock(return_value=None)
-    memories.invalidate_memory = MagicMock()
     memories.set_memory_kg_extracted = MagicMock()
 
     for name in [
@@ -316,7 +316,7 @@ def _build_fakes() -> dict[str, ModuleType]:
     llm_clients.generate_embedding = MagicMock()
 
     utils_notifications = add("utils.notifications", AutoMockModule("utils.notifications"))
-    for attr in ["send_notification", "send_important_conversation_message", "send_action_item_data_message"]:
+    for attr in ["send_notification", "send_action_item_data_message"]:
         setattr(utils_notifications, attr, MagicMock())
 
     utils_webhooks = add("utils.webhooks", AutoMockModule("utils.webhooks"))
@@ -560,21 +560,27 @@ def test_created_webhook_is_sent_during_processing_without_an_observer(monkeypat
     assert delivered == [("uid", result)]
 
 
-def test_created_webhook_observer_holds_the_webhook_until_the_caller_sends_it(monkeypatch):
-    """A merge can still delete its target after processing: a transfer conflict rolls
-    it back. Its created webhook must wait for the caller instead of going out here."""
+def test_a_merge_holds_its_tasks_goals_and_webhook_until_the_record_is_permanent(monkeypatch):
+    """A merge can still delete its target after processing: a failed step or a transfer conflict
+    rolls it back. Nothing that outlives the record may start before the caller says it stays."""
     held: list = []
 
-    result, delivered = _run_merge_created_webhook_flow(monkeypatch, created_webhook_observer=held.append)
+    result, delivered = _run_merge_created_webhook_flow(monkeypatch, when_permanent=held.append)
 
+    save_tasks, count_goals = process_conversation._save_action_items, process_conversation.update_goal_progress
     assert delivered == []
-    assert len(held) == 1, "exactly one created-webhook send must be handed to the caller"
-    held[0]()
+    save_tasks.assert_not_called()
+    count_goals.assert_not_called()
+    for start in held:
+        start()
     assert delivered == [("uid", result)]
+    save_tasks.assert_called_once()
+    count_goals.assert_called_once()
 
 
 def _explicit_selection_flow_conversation():
     completed = MagicMock()
+    completed._pending_task_capture = None
     completed.id = "conversation-explicit-selection"
     completed.dict.return_value = {"id": "conversation-explicit-selection", "status": "completed"}
     completed.structured = None  # skip analytics counting
@@ -822,6 +828,40 @@ def test_wake_word_marker_reaches_discard_adjudication_without_bypassing_it(monk
     assert '<omi-wake-word-invocation/>' in captured['transcript']
     assert captured['trusted_wake_word_markers'] is True
     assert captured['duration_seconds'] == 5
+
+
+@pytest.mark.parametrize('param', ['conversation_cap', 'messages'])
+def test_summary_cap_settles_background_without_overwriting_notes(monkeypatch, param):
+    from utils.conversations import llm_input_dedupe
+
+    pc = process_conversation
+    conversation = _ledger_gate_conversation('summary')
+    conversation.structured = Structured(title='Prior notes')
+    original_status = conversation.status
+    rejection = openai.BadRequestError(
+        'denied',
+        response=httpx.Response(400, request=httpx.Request('POST', 'http://gateway/v1')),
+        body={'param': param},
+    )
+
+    def generate(*args, **kwargs):
+        raise rejection
+
+    def steps(uid, language, row):
+        yield
+        return llm_input_dedupe.notes(uid, row, None, generate, None)
+
+    monkeypatch.setattr(pc, '_process_conversation_steps', steps)
+    with pc.v3_service.models.notes_mode('uid'):
+        if param == 'messages':
+            with pytest.raises(openai.BadRequestError) as caught:
+                pc.process_conversation('uid', 'en', conversation)
+            assert caught.value is rejection
+        else:
+            result = pc.process_conversation('uid', 'en', conversation)
+            assert result.status == ConversationStatus.failed
+            assert result.structured.title == 'Prior notes'
+    assert conversation.status == original_status
 
 
 def test_track_usage_context_resets_after_call():
@@ -2016,6 +2056,7 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     row = {'id': 'c', 'status': 'completed'}
     monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda _: completed)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'get_conversation', lambda *a: row)
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set())
     memory, tasks, vectors, notes = MagicMock(), MagicMock(), MagicMock(return_value=True), MagicMock()
     monkeypatch.setattr(process_conversation, 'extract_memories', memory)
     monkeypatch.setattr(process_conversation, '_save_action_items', tasks)
@@ -2028,7 +2069,9 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     )
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
-    memory.assert_called_once_with('uid', completed)
+    memory.assert_called_once_with(
+        'uid', completed, effect_source=process_conversation.UndeletedConversation(completed.id)
+    )
     tasks.assert_called_once()
     vectors.assert_called_once()
     notes.assert_not_called()

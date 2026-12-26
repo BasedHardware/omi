@@ -221,7 +221,8 @@ def persist_enforced_frames(
 
     Returns committed: True iff at least one of `new_frames` survived into the
     persisted set (i.e. wasn't immediately evicted by the cap) — this drives the
-    adjudication response's "outcome". Persistence only: the caller stamps the
+    adjudication response's "outcome". False, with the new frames' bytes removed,
+    when the parent conversation is gone. Persistence only: the caller stamps the
     adjudication marker and then builds the response (build_frame_set_response),
     so a response failure (URL signing) can never leave persisted frames unmarked.
     """
@@ -233,8 +234,13 @@ def persist_enforced_frames(
 
     survivors, evicted = _apply_cap_and_roles(existing, new_docs, max_persisted)
 
-    if survivors:
-        screen_frame_store.persist_screen_frame_docs(uid, conversation_id, survivors)
+    stored = screen_frame_store.persist_screen_frame_docs(uid, conversation_id, survivors) if survivors else True
+    if not stored:
+        # The conversation was deleted after the writer ran: no doc points at these bytes, and
+        # the delete that removed the parent already swept its frames. Remove them now.
+        for frame in new_frames:
+            storage.delete_screen_frame_blobs(uid, conversation_id, frame.frame_id)
+        return False
     for doc in evicted:
         screen_frame_store.delete_screen_frame(uid, conversation_id, doc['id'])
 

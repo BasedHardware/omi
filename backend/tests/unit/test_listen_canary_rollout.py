@@ -46,16 +46,29 @@ class TestListenCanaryRollout(TestCase):
 
     def test_hold_waits_at_same_share_until_deadline(self):
         with self.assertRaisesRegex(RolloutError, 'budget exhausted'):
-            self.execute('HOLD', deadline=2_191)
+            self.execute('HOLD', deadline=991)  # 120 s propagation + 600 s bake + 270 s ingestion
         self.ops.shift.assert_called_once_with(0, 10)
         self.ops.rollback.assert_called_once_with(self.journal, 21_000)
 
-    def test_pass_advances_one_stage_then_guard_runs_again(self):
-        with self.assertRaisesRegex(RolloutError, 'TRIP'):
-            self.execute('PASS', 'TRIP')
-        self.assertEqual([entry.args for entry in self.ops.shift.call_args_list], [(0, 10), (10, 25)])
-        self.assertEqual([entry.args[0].share for entry in self.ops.evidence.call_args_list], [10, 25])
+    def test_one_sample_gated_stage_then_all_new_sockets_then_active_drain(self):
+        self.assertEqual([(stage.share, stage.bake_seconds) for stage in STAGES], [(10, 600)])
+        self.execute('PASS', deadline=20_000)
+        self.assertEqual([entry.args for entry in self.ops.shift.call_args_list], [(0, 10), (10, 100)])
+        self.assertEqual([entry.args[0].share for entry in self.ops.evidence.call_args_list], [10])
+        self.ops.verify_final.assert_called_once()
+        self.ops.commit.assert_called_once_with(self.journal)
+        self.ops.drain_incumbent.assert_called_once_with(self.journal, 20_000)
+        self.ops.rollback.assert_not_called()
+        # Route work end to end, before the bounded drain: bake + ingestion, two
+        # propagations, final watch + ingestion.
+        self.assertLessEqual(self.clock, 30 * 60)
+
+    def test_final_watch_failure_rolls_back_before_commit(self):
+        self.ops.verify_final.side_effect = RolloutError('final Listen STT watch failed')
+        with self.assertRaisesRegex(RolloutError, 'final'):
+            self.execute('PASS', deadline=20_000)
         self.ops.rollback.assert_called_once_with(self.journal, 21_000)
+        self.ops.commit.assert_not_called()
 
     def test_admission_failure_does_not_shift(self):
         for reason in ('denied', 'unreadable', 'mismatched', 'late'):
@@ -96,7 +109,7 @@ class TestListenCanaryRollout(TestCase):
             return json.dumps(entry)
 
         def drain(journal, deadline):
-            self.ops.shift.assert_called_with(90, 100)
+            self.ops.shift.assert_called_with(10, 100)
             self.ops.rollback.assert_not_called()
             self.assertEqual(
                 json.loads(entry['data']['promoted']),

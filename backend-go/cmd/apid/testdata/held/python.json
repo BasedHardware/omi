@@ -1,0 +1,346 @@
+{
+  "jobs": {
+    "a": {
+      "segment_id": "a",
+      "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+      "owner_id": "owner",
+      "state": "allowance_held",
+      "capture_at": 100.0,
+      "duration_seconds": 2.5,
+      "audio_uri": "never-emit",
+      "overflow_language": "es",
+      "conversation_id": "hidden"
+    },
+    "b": {
+      "segment_id": "b",
+      "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+      "owner_id": "owner",
+      "state": "allowance_held",
+      "capture_at": 100.0,
+      "duration_seconds": 2.5,
+      "audio_uri": "never-emit",
+      "projection_binding": {
+        "record_origin": true,
+        "job_id": "bp_example",
+        "language": "fr"
+      },
+      "conversation_id": "target",
+      "overflow_language": "unused"
+    },
+    "c": {
+      "segment_id": "c",
+      "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+      "owner_id": "other",
+      "state": "allowance_held",
+      "capture_at": 100.0,
+      "duration_seconds": 2.5,
+      "audio_uri": "never-emit",
+      "overflow_language": "foreign"
+    },
+    "d": {
+      "segment_id": "d",
+      "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+      "owner_id": "owner",
+      "state": "privacy_blocked",
+      "capture_at": 100.0,
+      "duration_seconds": 2.5,
+      "audio_uri": "never-emit"
+    },
+    "e": {
+      "segment_id": "e",
+      "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+      "owner_id": "owner",
+      "state": "superseded",
+      "capture_at": 100.0,
+      "duration_seconds": 2.5,
+      "audio_uri": "never-emit"
+    },
+    "f": {
+      "segment_id": "f",
+      "owner_key": "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa",
+      "owner_id": "other",
+      "state": "allowance_held",
+      "capture_at": 100.0,
+      "duration_seconds": 2.5,
+      "audio_uri": "never-emit"
+    },
+    "g": {
+      "segment_id": "g",
+      "owner_key": "4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581",
+      "owner_id": "owner",
+      "state": "allowance_held",
+      "capture_at": 1700000000.25,
+      "duration_seconds": 2.5,
+      "audio_uri": "never-emit",
+      "policy": {
+        "source_role": "upload"
+      }
+    }
+  },
+  "cases": [
+    {
+      "query": "",
+      "status": 200,
+      "hits": 4,
+      "body": {
+        "units": [
+          {
+            "segment_id": "a",
+            "capture_at": 100.0,
+            "duration_seconds": 2.5,
+            "source_role": "backend-sync",
+            "record_origin": false,
+            "target_conversation_id": null,
+            "job_id": null,
+            "language": "es"
+          },
+          {
+            "segment_id": "b",
+            "capture_at": 100.0,
+            "duration_seconds": 2.5,
+            "source_role": "admission",
+            "record_origin": true,
+            "target_conversation_id": "target",
+            "job_id": "bp_example",
+            "language": "fr"
+          },
+          {
+            "segment_id": "g",
+            "capture_at": 1700000000.25,
+            "duration_seconds": 2.5,
+            "source_role": "upload",
+            "record_origin": false,
+            "target_conversation_id": null,
+            "job_id": null,
+            "language": "en"
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "query": "?limit=3",
+      "status": 200,
+      "hits": 3,
+      "body": {
+        "units": [
+          {
+            "segment_id": "a",
+            "capture_at": 100.0,
+            "duration_seconds": 2.5,
+            "source_role": "backend-sync",
+            "record_origin": false,
+            "target_conversation_id": null,
+            "job_id": null,
+            "language": "es"
+          },
+          {
+            "segment_id": "b",
+            "capture_at": 100.0,
+            "duration_seconds": 2.5,
+            "source_role": "admission",
+            "record_origin": true,
+            "target_conversation_id": "target",
+            "job_id": "bp_example",
+            "language": "fr"
+          }
+        ],
+        "next_cursor": "100.0:b"
+      }
+    },
+    {
+      "query": "?limit=2&cursor=100.0:b",
+      "status": 200,
+      "hits": 2,
+      "body": {
+        "units": [
+          {
+            "segment_id": "g",
+            "capture_at": 1700000000.25,
+            "duration_seconds": 2.5,
+            "source_role": "upload",
+            "record_origin": false,
+            "target_conversation_id": null,
+            "job_id": null,
+            "language": "en"
+          }
+        ],
+        "next_cursor": "1700000000.25:g"
+      }
+    },
+    {
+      "query": "?limit=1&cursor=100.0:b",
+      "status": 200,
+      "hits": 1,
+      "body": {
+        "units": [],
+        "next_cursor": null
+      }
+    },
+    {
+      "query": "?limit=1&cursor=100.0:c",
+      "status": 200,
+      "hits": 1,
+      "body": {
+        "units": [
+          {
+            "segment_id": "g",
+            "capture_at": 1700000000.25,
+            "duration_seconds": 2.5,
+            "source_role": "upload",
+            "record_origin": false,
+            "target_conversation_id": null,
+            "job_id": null,
+            "language": "en"
+          }
+        ],
+        "next_cursor": "1700000000.25:g"
+      }
+    },
+    {
+      "query": "?cursor=1700000000.25:g",
+      "status": 200,
+      "hits": 0,
+      "body": {
+        "units": [],
+        "next_cursor": null
+      }
+    },
+    {
+      "query": "?limit=50&limit=1",
+      "status": 200,
+      "hits": 1,
+      "body": {
+        "units": [
+          {
+            "segment_id": "a",
+            "capture_at": 100.0,
+            "duration_seconds": 2.5,
+            "source_role": "backend-sync",
+            "record_origin": false,
+            "target_conversation_id": null,
+            "job_id": null,
+            "language": "es"
+          }
+        ],
+        "next_cursor": "100.0:a"
+      }
+    },
+    {
+      "query": "?cursor=",
+      "status": 200,
+      "hits": 4,
+      "body": {
+        "units": [
+          {
+            "segment_id": "a",
+            "capture_at": 100.0,
+            "duration_seconds": 2.5,
+            "source_role": "backend-sync",
+            "record_origin": false,
+            "target_conversation_id": null,
+            "job_id": null,
+            "language": "es"
+          },
+          {
+            "segment_id": "b",
+            "capture_at": 100.0,
+            "duration_seconds": 2.5,
+            "source_role": "admission",
+            "record_origin": true,
+            "target_conversation_id": "target",
+            "job_id": "bp_example",
+            "language": "fr"
+          },
+          {
+            "segment_id": "g",
+            "capture_at": 1700000000.25,
+            "duration_seconds": 2.5,
+            "source_role": "upload",
+            "record_origin": false,
+            "target_conversation_id": null,
+            "job_id": null,
+            "language": "en"
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "query": "?cursor=broken",
+      "status": 400,
+      "hits": 0,
+      "body": {
+        "detail": "invalid_cursor"
+      }
+    },
+    {
+      "query": "?cursor=a:b",
+      "status": 400,
+      "hits": 0,
+      "body": {
+        "detail": "invalid_cursor"
+      }
+    },
+    {
+      "query": "?limit=101",
+      "status": 422,
+      "hits": 0,
+      "body": {
+        "detail": [
+          {
+            "type": "less_than_equal",
+            "loc": [
+              "query",
+              "limit"
+            ],
+            "msg": "Input should be less than or equal to 100",
+            "input": "101",
+            "ctx": {
+              "le": 100
+            }
+          }
+        ]
+      }
+    },
+    {
+      "query": "?limit=0",
+      "status": 422,
+      "hits": 0,
+      "body": {
+        "detail": [
+          {
+            "type": "greater_than_equal",
+            "loc": [
+              "query",
+              "limit"
+            ],
+            "msg": "Input should be greater than or equal to 1",
+            "input": "0",
+            "ctx": {
+              "ge": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "query": "?limit=x",
+      "status": 422,
+      "hits": 0,
+      "body": {
+        "detail": [
+          {
+            "type": "int_parsing",
+            "loc": [
+              "query",
+              "limit"
+            ],
+            "msg": "Input should be a valid integer, unable to parse string as an integer",
+            "input": "x"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -353,7 +353,7 @@ extension _CaptureLiveRecovery on CaptureController {
     final phase = _capture.stagedReadModel.phase;
     if (phase != CapturePhase.pendantPaused && phase != CapturePhase.pendantBatchPaused) return;
     updateRecordingState(RecordingState.pause);
-    unawaited(BatteryWidgetService().updateMuteState(true));
+    unawaited(_showMuteOnWidget());
     _publishCaptureChange();
   }
 
@@ -371,7 +371,10 @@ extension _CaptureLiveRecovery on CaptureController {
   /// path reads the staged owner.
   void _reportMuteToggled(CaptureMuteSource source, {required bool wasPaused}) {
     if (isPaused == wasPaused) return;
+    // Only a person's mute: system policy writes (suspension, disconnect) leave the start step alone.
+    _noteStartStep(isPaused ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio, activeRecordingId);
     final phone = source != CaptureMuteSource.pendantState && _capture.stagedReadModel.liveOwnerName == 'phone';
+    if (!isPaused && !phone && source != CaptureMuteSource.pendantState) _pendantResumedByHand = true;
     PlatformManager.instance.analytics.recordingMuteToggled(
       muted: isPaused,
       recordingType: phone ? 'phone' : 'device',
@@ -392,6 +395,28 @@ extension _CaptureLiveRecovery on CaptureController {
     if (_liveRecovery.deviceStoppedByCaller || _pendantSuspension != null) return;
     final staged = _capture.stagedReadModel;
     if (staged.phase != CapturePhase.idle || staged.phoneOwnsCapture || staged.callActive) return;
-    await streamDeviceRecording(device: device);
+    await streamDeviceRecording(device: device, userInitiated: true);
+  }
+}
+
+extension PendantControlRecovery on CaptureController {
+  // A failed mute write drops ownership and button notifications. A retry on
+  // that link must never take over from a call, phone session or explicit stop.
+  bool canRetryPendantControl(String deviceId) {
+    final model = _capture.stagedReadModel;
+    return !_captureControllerDisposed &&
+        !_liveRecovery.deviceStoppedByCaller &&
+        !_omiCallActive &&
+        !model.callActive &&
+        model.phase == CapturePhase.idle &&
+        model.pendantSuspension == null &&
+        model.connectedDevice?.id == deviceId &&
+        _recordingDevice?.id == deviceId;
+  }
+
+  Future<bool> restorePausedPendantButton(String deviceId) async {
+    if (!isPaused || !canRetryPendantControl(deviceId)) return false;
+    await streamButton(deviceId);
+    return _bleButtonStream != null && isPaused && canRetryPendantControl(deviceId);
   }
 }

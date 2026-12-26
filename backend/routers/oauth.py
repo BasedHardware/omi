@@ -16,7 +16,7 @@ from utils.other.endpoints import enforce_account_deletion_http_access
 from utils.http_client import safe_request_target, get_auth_client, get_pinned_delivery_client, UnsafeWebhookURLError
 from utils.plugin_transport import plugin_transport, replace_query_params
 from database.redis_db import enable_app, increase_app_installs_count
-from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
+from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester, is_app_creator_deletion_blocked
 from models.app import App as AppModel, ActionType
 
 logger = logging.getLogger(__name__)
@@ -59,7 +59,10 @@ def oauth_authorize(
     state: Optional[str] = None,
 ):
     # A malformed stored app cannot be authorized; treat it as missing rather than a 500.
-    app = AppModel.deserialize_safe(get_app_by_id_db(app_id))
+    raw_app = get_app_by_id_db(app_id)
+    if not raw_app or is_app_creator_deletion_blocked(raw_app):
+        raise HTTPException(status_code=404, detail="App not found")
+    app = AppModel.deserialize_safe(raw_app)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -192,7 +195,10 @@ async def oauth_token(
 
     await run_blocking(db_executor, enforce_account_deletion_http_access, uid)
 
-    app = AppModel.deserialize_safe(await run_blocking(db_executor, get_app_by_id_db, app_id))
+    raw_app = await run_blocking(db_executor, get_app_by_id_db, app_id)
+    if not raw_app or await run_blocking(db_executor, is_app_creator_deletion_blocked, raw_app):
+        raise HTTPException(status_code=404, detail="App not found")
+    app = AppModel.deserialize_safe(raw_app)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -277,9 +283,9 @@ async def oauth_token(
 
     redirect_url = app.external_integration.app_home_url
     if transport:
-        # A registered plugin's home page needs a setup grant for this account.
+        # A home page on the registered plugin needs a setup grant for this account.
         try:
-            redirect_url = transport.setup_url(redirect_url, uid)
+            redirect_url = transport.launch_url(redirect_url, uid)
         except ValueError:
             raise HTTPException(
                 status_code=503, detail='This app connection is not configured correctly. Please try later.'

@@ -143,7 +143,7 @@ def test_pending_response_carries_reason_branch_and_memo(capsys, caplog):
             live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, 'abcdef', path='coverage', memo='miss'
         )
     assert response.status_code == 503
-    assert 'retry-after' not in response.headers
+    assert response.headers['retry-after'].endswith(' GMT')
     assert json.loads(bytes(response.body)) == {
         'code': 'record_capture_pending',
         'detail': 'Retain local audio until the registered record is complete',

@@ -16,6 +16,8 @@ type PublicationCandidate struct {
 	Fresh bool
 	Walk  bool
 	Since time.Time
+	// Revision is the session's text revision when it was selected.
+	Revision int64
 }
 
 // PublicationCursor advances through the full key space and the smaller
@@ -25,7 +27,7 @@ type PublicationCursor struct {
 	AfterIntake, ThroughIntake time.Time
 }
 
-// Keep the eligibility predicate identical to the replay function in 006_publication.sql.
+// Keep the eligibility predicate identical to the replay function in 007_publication_parked.sql.
 // The worker needs its LIMIT before the eligibility probes, not a sort over every due row.
 const publicationEligibility = `WHERE s.deleted_at IS NULL AND s.empty_at IS NULL
       AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid = s.uid AND p.refused)
@@ -37,6 +39,8 @@ const publicationEligibility = `WHERE s.deleted_at IS NULL AND s.empty_at IS NUL
           (s.conversation_id IS NULL AND (s.revision > 0 OR EXISTS (
               SELECT FROM session_chunks c WHERE c.uid = s.uid AND c.session_id = s.session_id
                 AND c.state IN ('pending','reserved')
+                -- A parked chunk cannot be claimed until released, so it opens no placeholder.
+                AND c.ready_at < 'infinity' AND c.allowance_deadline IS NULL
                 AND (c.route <> 'gpu' OR q.entitlement_check_at IS NULL OR c.metadata->>'funding' = 'byok'))))
           OR (s.dirty_since IS NOT NULL AND
               (s.last_result_at <= as_of - interval '10 seconds' OR s.dirty_since <= as_of - interval '60 seconds'))
@@ -71,13 +75,13 @@ const publicationPageSQL = `WITH walk AS MATERIALIZED (
 		ORDER BY dirty_since,last_result_at LIMIT 128)
 ), eligible AS (
 	SELECT s.uid,s.session_id,EXTRACT(EPOCH FROM s.last_chunk_at)-s.capture_end_s BETWEEN 0 AND 600 AS fresh,
-		COALESCE(s.dirty_since,s.last_chunk_at) AS since
-	FROM candidates s JOIN queue_tenants q ON q.uid=s.uid CROSS JOIN (SELECT $1::timestamptz AS as_of) t
+		COALESCE(s.dirty_since,s.last_chunk_at) AS since,s.revision
+	FROM candidates s JOIN queue_tenants q ON q.uid=s.uid COLLATE "default" CROSS JOIN (SELECT $1::timestamptz AS as_of) t
 	` + publicationEligibility + `
 )
-SELECT uid,session_id,fresh,since,false FROM eligible
-UNION ALL (SELECT uid,session_id,false,$1::timestamptz,true FROM walk ORDER BY uid DESC,session_id DESC LIMIT 1)
-UNION ALL (SELECT '','',false,last_chunk_at,true FROM idle ORDER BY last_chunk_at DESC LIMIT 1)`
+SELECT uid,session_id,fresh,since,revision,false FROM eligible
+UNION ALL (SELECT uid,session_id,false,$1::timestamptz,0,true FROM walk ORDER BY uid DESC,session_id DESC LIMIT 1)
+UNION ALL (SELECT '','',false,last_chunk_at,0,true FROM idle ORDER BY last_chunk_at DESC LIMIT 1)`
 
 // PublicationPage returns a bounded eligible set and both next positions.
 // Exhausted walks wrap independently.
@@ -96,7 +100,7 @@ func (s Store) PublicationPage(ctx context.Context, now time.Time, after Publica
 	var page []PublicationCandidate
 	var row PublicationCandidate
 	var cursor bool
-	_, err = pgx.ForEachRow(rows, []any{&row.UID, &row.ID, &row.Fresh, &row.Since, &cursor}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&row.UID, &row.ID, &row.Fresh, &row.Since, &row.Revision, &cursor}, func() error {
 		switch {
 		case !cursor:
 			page = append(page, row)

@@ -20,6 +20,7 @@ import stripe
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 from models.storefront import StorefrontUsage
 from models.users import PlanType, Subscription, SubscriptionStatus, UserSubscriptionResponse
 from models.users import PricingOption as UserPricingOption, SubscriptionPlan
@@ -510,7 +511,7 @@ def test_retention_offer_shows_the_local_amount(env):  # switch off, table empty
 
 
 @pytest.fixture
-def gbp_case(env, monkeypatch):
+def gbp_case(subscription_locks, env, monkeypatch):
     env.on()
     obj = _gbp_subscription()
     sub = Subscription(

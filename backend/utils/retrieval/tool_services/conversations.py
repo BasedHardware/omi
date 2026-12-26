@@ -10,6 +10,8 @@ from typing import Any, List, Optional, Set
 import database.conversations as conversations_db
 import database.users as users_db
 import database.vector_db as vector_db
+from config.lexical_recall import lexical_recall_enabled
+from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.conversation import Conversation
 from models.other import Person
@@ -33,12 +35,15 @@ from utils.model_text import (
     DisplayClock,
     UNTRUSTED_LEGEND,
     format_date,
+    lookup_failed,
     none_found,
     truncation_note,
     untrusted_block,
     withheld_note,
 )
+from utils.observability.fallback import record_fallback
 from utils.user_clock import clock_for_uid
+from utils.retrieval.lexical_recall import conversation_missing_words, keyword_result_header
 from utils.retrieval.tool_services.transcript_search import search_saved_transcripts_text
 import logging
 
@@ -318,15 +323,25 @@ def search_conversations_text(
         starts_at = 0  # epoch
 
     transcript_search = ChatTranscriptSearch([], False)
+    keyword_only = False
+    keyword_failed = False
     try:
         if exact_conversation_id:
             conversation_ids = [exact_conversation_id]
         else:
             # Share the query embedding between summary and transcript vector namespaces.
-            keyword_ids = keyword_search_conversation_ids(
-                uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at
-            )
-            index_available = getattr(vector_db, 'index', None) is not None
+            try:
+                keyword_ids = keyword_search_conversation_ids(
+                    uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at, raise_on_error=True
+                )
+            except Exception as e:  # The other indexes may still answer.
+                logger.warning("search_conversations_text keyword search failed error_type=%s", type(e).__name__)
+                keyword_ids, keyword_failed = [], True
+                record_fallback(
+                    component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
+                )
+            index_available = getattr(vector_db, 'index', None) is not None and pinecone_enabled()
+            keyword_only = not index_available and lexical_recall_enabled()
             query_vector = vector_db.embeddings.embed_query(query) if index_available else None
             vector_ids = vector_db.query_vectors(
                 query=query,
@@ -350,6 +365,13 @@ def search_conversations_text(
                 keyword_ids, transcript_search.conversation_ids, vector_ids, limit
             )
 
+        if not conversation_ids and keyword_failed:
+            return lookup_failed('conversations')
+        keyword_note = (
+            '\n\nThe keyword index could not be searched, so other matching conversations may be missing.'
+            if keyword_failed
+            else ''
+        )
         if not conversation_ids:
             scope = f" {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             return none_found('conversations', f"matching query {query!r}{scope}") + (
@@ -359,8 +381,10 @@ def search_conversations_text(
         conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
         if not conversations_data:
             scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
-            return none_found('conversations', f"matching query {query!r}{scope}") + (
-                ' ' + chat_transcript_coverage_note(transcript_search.searched) if not exact_conversation_id else ''
+            return (
+                none_found('conversations', f"matching query {query!r}{scope}")
+                + (' ' + chat_transcript_coverage_note(transcript_search.searched) if not exact_conversation_id else '')
+                + keyword_note
             )
 
         # Search indexes can contain stale date metadata; the hydrated document is authoritative.
@@ -381,6 +405,7 @@ def search_conversations_text(
                 message
                 + (f"\n{withheld}" if withheld else '')
                 + (' ' + chat_transcript_coverage_note(transcript_search.searched) if not exact_conversation_id else '')
+                + keyword_note
             )
 
         # Load people
@@ -454,7 +479,9 @@ def search_conversations_text(
             f"Found {len(conversations)} conversations matching exactly '{query}':"
             if exact_conversation_id
             else (
-                f"{len(conversations)} nearest conversations for '{query}' "
+                keyword_result_header(query, len(conversations), conversation_missing_words(query, conversations_data))
+                if keyword_only
+                else f"{len(conversations)} nearest conversations for '{query}' "
                 "(semantic search returns the closest matches even when none is relevant; check before citing)"
             )
         )
@@ -482,6 +509,7 @@ def search_conversations_text(
             result = f"{UNTRUSTED_LEGEND}\n{result}"
         if not exact_conversation_id:
             result += '\n\n' + chat_transcript_coverage_note(transcript_search.searched)
+        result += keyword_note
         return result
 
     except Exception as e:

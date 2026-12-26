@@ -1,5 +1,4 @@
 import Foundation
-import Network
 
 // MARK: - Realtime Omni Service
 //
@@ -71,14 +70,6 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
   private static let maxPendingAudioBytes = 3_840_000
   private var pendingCommit = false  // turn ended before the session opened; commit after activityStart
 
-  // Gemini's Live endpoint resets BOTH of Apple's WebSocket stacks
-  // (URLSession drops after the HTTP/2 upgrade; Network.framework gets
-  // ECONNABORTED). Node's `ws` connects fine, so Gemini is reached through a
-  // small WS relay (localhost in dev → omi backend in prod). OpenAI connects
-  // client-direct. So everything now goes over URLSession; NW is unused.
-  private var usesNW: Bool { false }
-  private var nw: NWConnection?
-
   /// Mic PCM input rate per provider (Gemini 16k, OpenAI GA requires ≥24k).
   var requiredInputSampleRate: Int { provider == .gptRealtime2 ? 24000 : 16000 }
   /// Both providers emit 24kHz PCM16.
@@ -118,10 +109,6 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
       return
     }
     log("RealtimeOmni: connecting \(provider.displayName) → \(url.host ?? "?")")
-    if usesNW {
-      startNW(url: url)
-      return
-    }
     let t = ensureSession().webSocketTask(with: request)
     task = t
     t.resume()
@@ -132,8 +119,6 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
   func stop() {
     task?.cancel(with: .goingAway, reason: nil)
     task = nil
-    nw?.cancel()
-    nw = nil
     // Break the URLSession→delegate(self) retain cycle so the service and its
     // session don't leak once the turn ends.
     session?.finishTasksAndInvalidate()
@@ -146,59 +131,6 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
 
   deinit {
     session?.invalidateAndCancel()
-  }
-
-  // MARK: - Network.framework transport (Gemini, HTTP/1.1 WebSocket)
-
-  private func startNW(url: URL) {
-    let opts = NWProtocolWebSocket.Options()
-    opts.autoReplyPing = true
-    let tls = NWProtocolTLS.Options()
-    let params = NWParameters(tls: tls)
-    params.defaultProtocolStack.applicationProtocols.insert(opts, at: 0)
-    // NWEndpoint.url carries the path + query so the WS Upgrade hits the
-    // BidiGenerateContent path with ?key=… intact.
-    let conn = NWConnection(to: .url(url), using: params)
-    nw = conn
-    conn.stateUpdateHandler = { [weak self] state in
-      guard let self else { return }
-      switch state {
-      case .ready:
-        log("RealtimeOmni: NW WS ready")
-        self.receiveNW()
-        self.sendSessionSetup()
-      case .failed(let err):
-        notifyError("NW failed: \(err)")
-      case .cancelled:
-        break
-      default:
-        break
-      }
-    }
-    conn.start(queue: .global(qos: .userInitiated))
-  }
-
-  private func receiveNW() {
-    nw?.receiveMessage { [weak self] data, _, _, error in
-      guard let self else { return }
-      if let error {
-        notifyError("NW receive: \(error)")
-        return
-      }
-      if let data { Task { @MainActor in self.handleMessage(data) } }
-      if self.nw?.state == .ready { self.receiveNW() }
-    }
-  }
-
-  private func sendNW(_ text: String) {
-    guard let conn = nw else { return }
-    let meta = NWProtocolWebSocket.Metadata(opcode: .text)
-    let ctx = NWConnection.ContentContext(identifier: "send", metadata: [meta])
-    conn.send(
-      content: Data(text.utf8), contentContext: ctx, isComplete: true,
-      completion: .contentProcessed { [weak self] error in
-        if let error { self?.notifyError("NW send: \(error)") }
-      })
   }
 
   // MARK: STT — stream mic audio in
@@ -459,10 +391,6 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
     guard let data = try? JSONSerialization.data(withJSONObject: json),
       let text = String(data: data, encoding: .utf8)
     else { return }
-    if usesNW {
-      sendNW(text)
-      return
-    }
     task?.send(.string(text)) { [weak self] error in
       if let error { self?.notifyError(error.localizedDescription) }
     }

@@ -4,11 +4,15 @@ import logging
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 
+from google.api_core.exceptions import NotFound
+
 from database import conversations_v3_fence as fence, conversations_v3_leases as leases
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database import conversations_v3_processing as writers
 from models.finalization_owner import FinalizationOwnedElsewhere
+from utils.conversations.media_disclosure import PIECE_DELETED
 from utils.conversations.processing_retry import ProcessingNotCompleted
+from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import Conflict, models, policy
 from utils.conversations.v3.triggers import enqueue
 from utils.llm.notes_observability import notes_stage
@@ -40,12 +44,32 @@ def _not_completed(persisted, elapsed_seconds: float) -> ProcessingNotCompleted:
     return ProcessingNotCompleted(stage, elapsed_seconds=elapsed_seconds, notes_stage=lane)
 
 
+def settle_deleted_text(uid, row, token):
+    """Settle a card whose text holds a deleted piece: no notes, and nothing to retry.
+
+    The settle is refused when other text landed meanwhile, which still owes its own notes.
+    """
+    # Imported here: lifecycle also calls this package at intake.
+    from utils.conversations import lifecycle
+
+    try:
+        lifecycle.complete(uid, row['id'])
+    except NotFound:
+        return  # The owner deleted the whole card meanwhile.
+    content_hash = writers.processing_hash(row)
+    writers.settle_processing(
+        uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True, content_hash=content_hash
+    )
+
+
 def run_external(fn, uid, language, conversation, *args, **kwargs):
     started = monotonic()
     token = leases.acquire(uid, 'summary-' + conversation.id)
     if not token:
-        raise RuntimeError('v3_summary_busy')
+        raise ProcessingNotCompleted('summary_busy', elapsed_seconds=monotonic() - started)
     row = conversation.model_dump()
+    if getattr(conversation, 'v3_quiet_repair', False) is True:
+        row['v3_quiet_repair'] = True
     revision, content_hash = row.get('sync_content_revision'), writers.processing_hash(row)
     backfilled = bool(row.get('backfilled'))
     backfill_prior: dict | None = {} if backfilled else None
@@ -75,6 +99,8 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                     result = fn(uid, language, conversation, *args, persistence_observer=observed, **kwargs)
                 if not persisted or not persisted[-1] or getattr(result.status, 'value', result.status) != 'completed':
                     raise _not_completed(persisted, monotonic() - started)
+                # The custom-STT budget stop stores the transcript only: no notes, and coverage stays open.
+                transcript_only = bool(row.get('uses_custom_stt')) and not present(result.structured)
             except (models.BackfillNotesDeletionBlocked, models.BackfillNotesAdmissionTimeout):
                 if backfill_prior is not None:
                     writers.park_backfill_processing(uid, conversation.id, token, backfill_prior)
@@ -100,7 +126,10 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                         raise error from settle_error
                     raise
                 try:
-                    writers.fail_processing(uid, conversation.id, token, revision, content_hash=content_hash)
+                    if isinstance(error, ProcessingPersistenceFenced) and str(error) == PIECE_DELETED:
+                        settle_deleted_text(uid, row, token)
+                    else:
+                        writers.fail_processing(uid, conversation.id, token, revision, content_hash=content_hash)
                 except Conflict as settle_error:
                     if isinstance(
                         error, (ProcessingNotCompleted, ProcessingPersistenceFenced, RequestDeadlineExceeded)
@@ -108,9 +137,22 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                         raise error from settle_error
                     raise
                 raise
-            armed = writers.settle_processing(
-                uid, conversation.id, token, revision, conversation.finished_at, notes=True, content_hash=content_hash
-            )
+            try:
+                armed = writers.settle_processing(
+                    uid,
+                    conversation.id,
+                    token,
+                    revision,
+                    None if transcript_only else conversation.finished_at,
+                    notes=not transcript_only,
+                    content_hash=content_hash,
+                )
+            except Conflict as error:
+                if str(error) != 'processing_source_changed':
+                    raise
+                raise ProcessingNotCompleted(
+                    'processing_source_changed', elapsed_seconds=monotonic() - started, notes_stage=notes_stage()
+                ) from error
             result.tile_state = 'done'
             if not result.home_hidden and result.structured.title:
                 result.title_locked = True

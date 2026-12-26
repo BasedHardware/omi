@@ -1,5 +1,5 @@
 # Build from the repository root so the pinned Python model is the only model copied.
-FROM golang:1.27.0-bookworm@sha256:ded31c68586d2e49e760acc2e65a884b23d032e9bbbed0ae0c55abd3fcaf4452 AS build
+FROM mirror.gcr.io/library/golang:1.27.0-bookworm@sha256:ded31c68586d2e49e760acc2e65a884b23d032e9bbbed0ae0c55abd3fcaf4452 AS build
 ARG TARGETARCH
 WORKDIR /src
 RUN apt-get update && apt-get install --no-install-recommends -y pkg-config && rm -rf /var/lib/apt/lists/*

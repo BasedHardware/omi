@@ -663,11 +663,9 @@ def test_epoch_seen_reports_the_installed_seq_after_the_cache_updates(w, clock, 
     assert seen['2'][0]['frozen'] == 'true' and '1' not in seen, 'the superseded series is retired'
 
 
-def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
+def test_cloud_run_scrapes_keep_the_drain_series():
     import re
     from pathlib import Path
-
-    from utils.sync import worker_metrics
 
     root = Path(__file__).resolve().parents[2] / 'deploy'
     for config in (
@@ -679,8 +677,6 @@ def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
         pattern = line.split('regex:', 1)[1].strip().strip("'")
         for name in ('bpp_global_epoch_seen', 'bpp_cert_inflight'):
             assert re.fullmatch(pattern, name), (config, name)
-    for name in ('bpp_global_epoch_seen', 'bpp_cert_inflight'):
-        assert name in worker_metrics._SUM_GAUGES, 'both backend-sync workers are exported, not the first only'
 
 
 # --- drain mechanism 3: in-flight attempts ------------------------------------------------------

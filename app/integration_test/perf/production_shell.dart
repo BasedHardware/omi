@@ -1,7 +1,9 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): c8d85735273aa1dfa5a8d849fd4a195ae1c11fe9cbda2e7ba032e22acb58fcc6
+// Extracted shell SHA256 (imports, telemetry field, builder chain): f383a35dc914de76a3f2c823893233b70c89aabbfee4e1ebb8018eac86288422
 // ignore_for_file: unused_import, unnecessary_import
+import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
+import 'package:omi/services/app_update/patch_updates.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/env/physical_qualification.dart';
@@ -22,7 +24,9 @@ import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/remote_copy/remote_copy_store.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
@@ -33,6 +37,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:opus_dart/opus_dart.dart';
 import 'package:opus_flutter/opus_flutter.dart' as opus_flutter;
 import 'package:provider/provider.dart';
+import 'package:provider/single_child_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:talker_flutter/talker_flutter.dart';
 import 'package:omi/app_globals.dart';
@@ -41,6 +46,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/core/app_shell.dart';
+import 'package:omi/core/primary_language_sync.dart';
 import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/env/dev_env.dart';
 import 'package:omi/env/env.dart';
@@ -58,6 +64,7 @@ import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
 import 'package:omi/startup/local_dev_reachability.dart';
+import 'package:omi/startup/single_start.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
@@ -100,8 +107,6 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/auth_service.dart';
-import 'package:omi/ui/omi_theme.dart';
-import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/notifications/action_item_notification_handler.dart';
 import 'package:omi/services/notifications/chat_answer_notification_handler.dart';
@@ -109,6 +114,7 @@ import 'package:omi/services/notifications/important_conversation_notification_h
 import 'package:omi/services/notifications/merge_notification_handler.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/analytics/app_session_telemetry.dart';
 import 'package:omi/utils/analytics/phone_battery_sample_telemetry.dart';
@@ -116,6 +122,7 @@ import 'package:omi/utils/analytics/mobile_performance_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
+import 'package:omi/utils/debugging/non_fatal_reporter.dart';
 import 'package:omi/utils/environment_detector.dart';
 import 'package:omi/utils/analytics/rage_click_context_tracker.dart';
 import 'package:omi/utils/analytics/session_replay.dart';
@@ -125,6 +132,7 @@ import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
 import 'package:omi/services/billing/superwall_session.dart';
+import 'package:omi/services/experiments/adaptive_panes_gate.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/main.dart' show MyApp, CustomErrorWidget;
 
@@ -149,6 +157,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
   final ScreenContextObserver _screenContext = ScreenContextObserver();
+  final OmiPanesController _panes = OmiPanesController();
   @override
   void initState() {
     super.initState();
@@ -168,25 +177,26 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
           ChangeNotifierProvider(create: (_) => LocaleProvider()),
         ],
         builder: (context, child) {
-          final mode = context.watch<AppearanceProvider>().mode;
+          final appearance = context.watch<AppearanceProvider>();
+          final mode = appearance.shown;
           final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
           final brightness = resolveAppearanceBrightness(mode, platformBrightness);
-          OmiColors.active = OmiColors.forBrightness(brightness);
+          OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
           return WithForegroundTask(
             child: MaterialApp(
               debugShowCheckedModeBanner: F.env == Environment.dev,
               title: F.title,
               navigatorKey: MyApp.navigatorKey,
-              navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
+              navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext, _panes],
               locale: context.watch<LocaleProvider>().locale,
               localizationsDelegates: const [
-                AppLocalizations.delegate,
+                RemoteCopyLocalizationsDelegate(),
                 GlobalMaterialLocalizations.delegate,
                 GlobalWidgetsLocalizations.delegate,
                 GlobalCupertinoLocalizations.delegate,
               ],
               supportedLocales: AppLocalizations.supportedLocales,
-              theme: buildOmiTheme(brightness: Brightness.light),
+              theme: buildOmiTheme(brightness: Brightness.light, fresh: appearance.fresh),
               darkTheme: buildOmiTheme(brightness: Brightness.dark),
               themeMode: mode,
               builder: (context, child) {
@@ -195,21 +205,37 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                   return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
                 };
                 final content = AnnotatedRegion<SystemUiOverlayStyle>(
-                  value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-                  child: KeyedSubtree(key: ValueKey(brightness), child: child!),
+                  value: brightness == Brightness.dark
+                      ? SystemUiOverlayStyle.light
+                      : appearance.fresh
+                          ? OmiFresh.systemBars
+                          : SystemUiOverlayStyle.dark,
+                  child: OmiPanes(
+                    controller: _panes,
+                    enabled: AdaptivePanesGate.enabled,
+                    child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
+                  ),
                 );
                 final guidedContent = BluetoothGuidanceListener(child: content);
-                return ExperimentalDesignScope(
-                  child: SessionReplayScope(
-                    child: widget.iosAnalytics ? RageClickContextTracker(child: guidedContent) : guidedContent,
+                return PrimaryLanguageSync(
+                  child: ExperimentalDesignScope(
+                    child: SessionReplayScope(
+                      child: widget.iosAnalytics ? RageClickContextTracker(child: guidedContent) : guidedContent,
+                    ),
                   ),
                 );
               },
-              home: TalkerWrapper(
-                talker: Logger.instance.talker,
-                options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
-                child: widget.page,
-              ),
+              // The first route is one of ours, not `home:`, so Home can stand beside another page.
+              onGenerateRoute: (settings) => settings.name == Navigator.defaultRouteName
+                  ? omiPageRoute<void>(
+                      settings: settings,
+                      builder: (_) => TalkerWrapper(
+                        talker: Logger.instance.talker,
+                        options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
+                        child: widget.page,
+                      ),
+                    )
+                  : null,
             ),
           );
         },

@@ -86,6 +86,8 @@ class PrerecordedStubProvider(PrerecordedSTTProvider):
         language: Optional[str] = None,
         return_language: bool = False,
         keywords: Optional[Sequence[str]] = None,
+        *,
+        language_hint: Optional[str] = None,
     ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
         logger.info('prerecorded_stub transcribe_bytes bytes_len=%s synthetic_transcript=true', len(audio_bytes))
         words = _stub_words()

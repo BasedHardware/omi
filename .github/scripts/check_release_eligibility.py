@@ -13,6 +13,7 @@ ACTION_PATH = Path(".github/actions/release-eligibility/action.yml")
 UV_SETUP_ACTION = "astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a"
 BUN_SETUP_ACTION = "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
 NODE_SETUP_ACTION = "actions/setup-node@v7"
+PR_SKIP_CONDITION = "    if: github.event_name != 'pull_request'"
 
 
 def require_fragment(errors: list[str], text: str, fragment: str, message: str) -> None:
@@ -35,6 +36,25 @@ def mapping_block(text: str, key: str, indent: int) -> str | None:
             break
         body.append(line)
     return "\n".join(body)
+
+
+def trigger_options(text: str, key: str) -> list[str] | None:
+    """Return one trigger's option lines, skipping blank and comment lines."""
+
+    lines = text.splitlines()
+    try:
+        start = lines.index(f"  {key}:")
+    except ValueError:
+        return None
+    options: list[str] = []
+    for line in lines[start + 1 :]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not line.startswith("    "):
+            break
+        options.append(stripped)
+    return options
 
 
 def named_step_block(text: str, name: str, indent: int) -> str | None:
@@ -108,8 +128,15 @@ def validate_workflow(text: str) -> list[str]:
             for match in re.finditer(r"(?m)^  (?P<key>[\"']?[A-Za-z_]+[\"']?):", on_block)
         ]
     )
-    if trigger_keys != ["push", "workflow_dispatch"]:
-        errors.append("release eligibility must declare the automatic push trigger and workflow_dispatch")
+    if trigger_keys != ["push", "pull_request", "merge_group", "workflow_dispatch"]:
+        errors.append(
+            "release eligibility must declare the push, pull_request and merge_group triggers and workflow_dispatch"
+        )
+    # A required check must report on every pull request, so the trigger takes no filter.
+    if trigger_options(text, "pull_request") != []:
+        errors.append("release eligibility must report on every pull request without filters")
+    if trigger_options(text, "merge_group") != ["types: [checks_requested]"]:
+        errors.append("release eligibility must run on every merge group checks_requested event")
     require_fragment(
         errors, text, "name: Release Eligibility", "release eligibility workflow is missing its unique check name"
     )
@@ -122,14 +149,25 @@ def validate_workflow(text: str) -> list[str]:
     job = mapping_block(text, "release-eligibility", 2)
     if job is None:
         errors.append("release eligibility workflow is missing its result job")
-    elif re.search(r"(?m)^    [\"']?(?:if|continue-on-error)[\"']?:", job):
-        errors.append("release eligibility result job must not be conditionally skipped or tolerated")
-    require_fragment(
-        errors,
-        text,
-        "uses: actions/checkout@v7\n        with:\n          ref: ${{ github.sha }}\n          fetch-depth: 0",
-        "release eligibility must check out the exact GitHub SHA with complete history",
-    )
+    # The one allowed condition skips pull requests, which reports the required
+    # check as passing there; merge groups and main pushes always run the verdict.
+    elif re.findall(r"(?m)^    [\"']?(?:if|continue-on-error)[\"']?:.*$", job) != [PR_SKIP_CONDITION]:
+        errors.append(
+            "release eligibility result job may only skip pull requests and must not be otherwise skipped or tolerated"
+        )
+    checkout_step = named_step_block(text, "Checkout exact SHA", 6)
+    if checkout_step is None:
+        errors.append("release eligibility must check out the exact GitHub SHA with complete history")
+    else:
+        for fragment, message in (
+            ("uses: actions/checkout@v7", "release eligibility must check out the exact GitHub SHA with complete history"),
+            ("          ref: ${{ github.sha }}", "release eligibility must check out the exact GitHub SHA with complete history"),
+            ("          fetch-depth: 0", "release eligibility must check out the exact GitHub SHA with complete history"),
+            ("        id: checkout", "release eligibility checkout must expose an id for its recovery step"),
+            ("        continue-on-error: true", "release eligibility checkout must tolerate a transient failure for its recovery step"),
+            ("        timeout-minutes: 10", "release eligibility checkout must carry a bounded 10-minute ceiling"),
+        ):
+            require_fragment(errors, checkout_step, fragment, message)
     require_fragment(
         errors,
         text,
@@ -148,6 +186,29 @@ def validate_workflow(text: str) -> list[str]:
         'echo "after=${{ github.event.after }}" >> "$GITHUB_OUTPUT"',
         "release eligibility must resolve the push event after SHA on automatic runs",
     )
+    # merge_group.base_sha is only the previous queue entry; HEADGREEN merges
+    # every entry ahead on this verdict, so the range starts where the queue
+    # left the base branch.
+    if "merge_group.base_sha" in text:
+        errors.append("release eligibility must not start the merge group range at the previous queue entry")
+    for fragment, message in (
+        (
+            "MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}",
+            "release eligibility must read the merge group base branch",
+        ),
+        (
+            'head="${{ github.event.merge_group.head_sha }}"',
+            "release eligibility must resolve the merge group head SHA",
+        ),
+        (
+            'group_base="$(git merge-base "refs/remotes/origin/$branch" "$head")"',
+            "release eligibility must start the merge group range where the queue left the base branch",
+        ),
+        ('echo "before=$group_base" >> "$GITHUB_OUTPUT"', "release eligibility must check the whole merge group"),
+        ('echo "after=$head" >> "$GITHUB_OUTPUT"', "release eligibility must end the merge group range at its head"),
+        ('proof_ref="refs/heads/ci-evidence/$head"', "release eligibility must bind the proof to its head SHA"),
+    ):
+        require_fragment(errors, text, fragment, message)
     require_fragment(
         errors,
         text,
@@ -172,14 +233,25 @@ def validate_workflow(text: str) -> list[str]:
             f"          {name}: {expression}",
             f"release eligibility must pass {name} as {expression}",
         )
+    reuse = named_step_block(text, "Find successful merge-group proof for this tree", 6) or ""
+    for fragment in (
+        "        id: reuse",
+        "        if: github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        'release-eligibility.yml/runs?event=merge_group&status=success',
+        'select(.sha == $sha) | .tree.sha',
+        '[[ "$group_tree" == "$push_tree" ]]',
+    ):
+        require_fragment(errors, reuse, fragment, "release eligibility requires exact merge-group tree evidence")
     invocation = named_step_block(text, "Verify release eligibility", 6)
     if invocation is None:
         errors.append("release eligibility workflow is missing its action invocation step")
-    elif re.search(r"(?m)^        [\"']?(?:if|continue-on-error)[\"']?:", invocation):
+    elif re.findall(r"(?m)^        [\"']?(?:if|continue-on-error)[\"']?:.*$", invocation) != [
+        "        if: github.event_name != 'push' || steps.reuse.outputs.matched != 'true'"
+    ]:
         errors.append("release eligibility action invocation must not be conditionally skipped or tolerated")
     permissions = mapping_block(text, "permissions", 0)
-    if permissions is None or [line.strip() for line in permissions.splitlines() if line.strip()] != ["contents: read"]:
-        errors.append("release eligibility must use only repository contents: read permissions")
+    if permissions is None or [line.strip() for line in permissions.splitlines() if line.strip()] != ["contents: read", "actions: read"]:
+        errors.append("release eligibility must use only contents: read and actions: read permissions")
     if re.search(r"(?m)^    permissions:", job or ""):
         errors.append("release eligibility result job must not override least-privilege workflow permissions")
     return errors

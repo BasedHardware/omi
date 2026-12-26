@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from pydantic.json_schema import SkipJsonSchema
 
 import config.speaker_match_scores as match_scores
@@ -313,6 +314,8 @@ class SharedConversationResponse(BaseModel):
 
 
 def project_shared_conversation(conversation: 'Conversation', people: List[Person]) -> SharedConversationResponse:
+    if is_pre_pairing_quarantined(conversation):
+        raise ValueError('Quarantined conversation cannot be shared')
     payload = conversation.model_dump()
     payload['people'] = [{'id': person.id, 'name': person.name} for person in people]
     return SharedConversationResponse.model_validate(payload)
@@ -508,6 +511,8 @@ class LiveSummaryPreview(BaseModel):
 
 
 class Conversation(BaseModel):
+    # Internal capture end and admission in Unix seconds. Keep the map out of both API schemas and payloads.
+    batch_ambient_clock: SkipJsonSchema[Optional[dict[str, float]]] = Field(default=None, exclude=True)
     title_content_units: float = Field(default=0, exclude=True)
     notes_quality_filter_input_hash: Optional[str] = Field(default=None, exclude=True)
     notes_llm_input_hash: Optional[str] = Field(default=None, exclude=True)
@@ -548,10 +553,13 @@ class Conversation(BaseModel):
     summary_covers_through: Optional[datetime] = None
     live_summary: Optional[LiveSummaryPreview] = None
     v3_pending: SkipJsonSchema[Optional[bool]] = Field(default=None, exclude=True)
+    v3_quiet_repair: SkipJsonSchema[bool] = Field(default=False, exclude=True)
     v3_derived: SkipJsonSchema[Optional[bool]] = None
     v3_recording_ids: SkipJsonSchema[Optional[List[str]]] = None
     v3_process_pending: SkipJsonSchema[Optional[bool]] = None
     v3_rewrites: SkipJsonSchema[Optional[int]] = None
+    # The outline title repeats a neighbouring card's: the first notes may replace it (v3/retitle.mark_repeats).
+    v3_title_repeats: SkipJsonSchema[Optional[bool]] = None
     backfilled: SkipJsonSchema[Optional[bool]] = None
     # Server-authored at create, never changed: old backfill (T1+, config/historical_tier.py)
     # carries a transcript and deterministic title; its summary runs only on open.
@@ -750,8 +758,8 @@ class Conversation(BaseModel):
     external_data: Optional[Dict] = None
     app_id: Optional[str] = None
     capture_group: Optional[CaptureGroup] = None
-    # Ephemeral server-side context; persistence writes its separate raw field
-    # explicitly and it never becomes a Conversation API/model field.
+    # Server-only context. These values are never serialized into API responses or notes writes.
+    _pending_task_capture: Optional[str] = PrivateAttr(default=None)
     _capture_group_member_context: Optional[Dict[str, Any]] = PrivateAttr(default=None)
 
     content_kind: Optional[ContentKind] = None
@@ -818,6 +826,10 @@ class Conversation(BaseModel):
             data['transcript_segments'] = normalized_segments
 
         super().__init__(**data)
+        # Never merge a stale capture marker back into a processed conversation.
+        pending = data.get('task_capture_pending_job_id')
+        if isinstance(pending, str) and pending and pending == data.get('finalization_job_id'):
+            self._pending_task_capture = pending
         # Update plugins_results based on apps_results
         self.plugins_results = [PluginResult(plugin_id=app.app_id, content=app.content) for app in self.apps_results]
         self.processing_memory_id = self.processing_conversation_id

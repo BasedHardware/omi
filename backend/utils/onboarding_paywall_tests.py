@@ -1,4 +1,4 @@
-"""Two onboarding paywall experiments, assigned here and nowhere else.
+"""Three onboarding paywall experiments, assigned here and nowhere else.
 
 Test 1, ``TRIAL_TERMS_KEY`` (which plans carry the 7-day free trial):
 
@@ -11,6 +11,27 @@ Test 3, ``PLACEMENT_KEY`` (where onboarding offers the trial paywall):
 - ``after_connect``: when the reader leaves the Connect step, paired or not.
 - ``both``: at sign-up, and again after Connect for a reader who did not start a trial there.
 
+Hard or soft, start or end, ``HARD_POSITION_FLAG_KEY`` (whether the onboarding trial paywall can be closed,
+and whether it comes right after sign-up or after the last onboarding step). Its arms and their shares
+are the rule's payload, not code:
+
+- ``{"arms": {"soft_start": 25, "hard_start": 25, "soft_end": 25, "hard_end": 25}}``: the four
+  built-in arms by weight. ``soft_start`` is the shipped flow.
+- An arm may instead be ``{"weight": 25, "position": "start" | "end", "dismissible": true | false}``,
+  which is how a new arm is added without an app build: the phone is told ``position`` and
+  ``dismissible``, never an arm name it has to know.
+- A payload that does not parse, or has no positive weight, enrolls nobody.
+- ``"max_version": {"ios": "1.0.618"}`` beside ``arms`` is the highest released app version per
+  platform. A phone of that platform on a higher version (a build under App Review or in testing), or
+  one that sends no readable version, is outside the test for that call: nothing is assigned and a
+  stored arm is not returned, until the same account asks from a released version. A platform
+  without a value has no limit.
+
+Unlike Tests 1 and 3 it includes readers Superwall reserves: the phone moves and locks whichever
+paywall the reader gets. Where it enrolls a reader, Test 3 (the same placement question) steps aside
+and assigns nothing. A stored arm is returned while the payload still names it, at any weight: weight 0
+stops new assignment to an arm, removing the arm puts its readers back on the shipped flow.
+
 Each test's enrollment is its Omi flag store rule: the rollout percentage is the share of eligible
 readers enrolled, and an absent, inactive or 0% rule enrolls nobody. The arm is a separate hash of the
 uid per test (``*_ARM_SALT``), so the two tests split the same traffic independently and a rollout
@@ -20,10 +41,14 @@ A reader is assigned once, by ``assign`` (``POST /v1/payments/onboarding-paywall
 app builds that can show every arm), and the arm is stored on the user document. Later reads return
 the stored arm while the rule still enrolls the reader; switching the rule off puts everyone back on
 the shipped paywall. Builds that never ask are never assigned, so checkout never refuses them.
+The hard/soft, start/end test is assigned only to a build that says it can move and lock the paywall
+(``paywall_plan``): store builds from before it ask the same endpoint and would otherwise be handed an
+arm they cannot show.
 
 First assignment requires a free account that is still trial-eligible and has no Stripe or Google
-Play billing history. Both new and stored arms apply only on Stripe builds where Superwall does
-not reserve the reader's platform. With no platform header, the account-wide reservation applies.
+Play billing history. Tests 1 and 3: both new and stored arms apply only on Stripe builds where
+Superwall does not reserve the reader's platform. With no platform header, the account-wide
+reservation applies.
 Test 1 also steps aside for the decline-moment test (``paywall-decline-offer``), whose control
 offers the monthly free trial.
 
@@ -33,12 +58,15 @@ prices while its rule enrolls the reader and neither higher-priority experiment 
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_INTERVALS, configured_ladder_prices
+from database.announcements import compare_versions
 from utils import new_owner_offer, omi_flags
 from utils.subscription import get_paid_plan_definitions
 
@@ -57,9 +85,30 @@ AFTER_CONNECT = 'after_connect'
 BOTH = 'both'
 PLACEMENT_ARMS = (SIGNUP, AFTER_CONNECT, BOTH)
 
+HARD_POSITION_FLAG_KEY = 'onboarding-paywall-hard-position'
+HARD_POSITION_ARM_SALT = 'onboarding-paywall-hard-position-arm'
+POSITION_START = 'start'
+POSITION_END = 'end'
+POSITIONS = (POSITION_START, POSITION_END)
+SOFT_START = 'soft_start'
+# name -> (position, dismissible): the arms a payload may name by weight alone.
+BUILT_IN_PAYWALL_ARMS = {
+    SOFT_START: (POSITION_START, True),
+    'hard_start': (POSITION_START, False),
+    'soft_end': (POSITION_END, True),
+    'hard_end': (POSITION_END, False),
+}
+MAX_PAYWALL_ARMS = 12
+MAX_ARM_NAME_LENGTH = 40
+# Payload key: platform -> the highest released app version the test runs on.
+MAX_VERSION_KEY = 'max_version'
+# What ``compare_versions`` reads exactly: 1.0.618 or 1.0.618+1890. Anything else it would read as 0.0.0.
+_APP_VERSION = re.compile(r'v?\d+(\.\d+){0,2}(\+\d+)?')
+
 # The stored field on ``users/{uid}`` per test (``database.users.get_onboarding_paywall_test_arms``).
 TRIAL_TERMS_FIELD = 'trial_terms'
 PLACEMENT_FIELD = 'placement'
+HARD_POSITION_FIELD = 'hard_position'
 
 # Test 1 only: the decline-moment test's control is the monthly 7-day trial.
 TRIAL_TERMS_EXCLUSIVE_WITH = ('paywall-decline-offer',)
@@ -82,11 +131,91 @@ TESTS = (TRIAL_TERMS, PLACEMENT)
 
 
 @dataclass(frozen=True)
+class PaywallArm:
+    """One arm of the hard/soft, start/end test: what the phone does, and its share of new readers."""
+
+    name: str
+    weight: float
+    position: str
+    dismissible: bool
+
+
+@dataclass(frozen=True)
 class Arms:
     """Each test's arm, or None for a reader outside it (the shipped paywall, no exposure)."""
 
     trial_terms: Optional[str] = None
     placement: Optional[str] = None
+    hard_position: Optional[PaywallArm] = None
+
+
+def paywall_arms(payload: Optional[str]) -> tuple[PaywallArm, ...]:
+    """The arms a ``HARD_POSITION_FLAG_KEY`` rule payload defines, in its order. Empty when any part of it
+    is wrong: a typo never reweights the test, it enrolls nobody."""
+    try:
+        raw = json.loads(payload) if payload else None
+    except ValueError:
+        return ()
+    declared = raw.get('arms') if isinstance(raw, dict) else None
+    if not isinstance(declared, dict) or not 0 < len(declared) <= MAX_PAYWALL_ARMS:
+        return ()
+    arms = []
+    for name, value in declared.items():
+        if not isinstance(name, str) or not name or len(name) > MAX_ARM_NAME_LENGTH or not name.isascii():
+            return ()
+        built_in = BUILT_IN_PAYWALL_ARMS.get(name)
+        spec = value if isinstance(value, dict) else {'weight': value}
+        weight = spec.get('weight')
+        position = spec.get('position', built_in[0] if built_in else None)
+        dismissible = spec.get('dismissible', built_in[1] if built_in else None)
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not 0 <= weight <= 1_000_000:
+            return ()
+        if position not in POSITIONS or not isinstance(dismissible, bool):
+            return ()
+        arms.append(PaywallArm(name, float(weight), position, dismissible))
+    return tuple(arms) if sum(arm.weight for arm in arms) > 0 else ()
+
+
+def _app_version(value: object) -> Optional[str]:
+    text = value.strip() if isinstance(value, str) else ''
+    return text if _APP_VERSION.fullmatch(text) else None
+
+
+def within_max_version(payload: Optional[str], platform: Optional[str], version: Optional[str]) -> bool:
+    """False for a phone a ``HARD_POSITION_FLAG_KEY`` rule payload's ``max_version`` leaves out: its
+    platform has a highest released version there, and the phone's own is above it, missing or
+    unreadable. That is a build nobody outside App Review and testing has, and App Review must see the
+    shipped flow. A limit that is not ``{platform: version}`` leaves every phone out: a typo never lets
+    a build in."""
+    try:
+        raw = json.loads(payload) if payload else None
+    except ValueError:
+        return True  # no arms either: ``paywall_arms`` enrolls nobody
+    if not isinstance(raw, dict) or MAX_VERSION_KEY not in raw:
+        return True
+    limits = raw[MAX_VERSION_KEY]
+    if not isinstance(limits, dict) or not all(
+        name in omi_flags.FLAG_PLATFORMS and _app_version(limit) for name, limit in limits.items()
+    ):
+        return False
+    named = platform.strip().lower() if isinstance(platform, str) else None
+    limit = _app_version(limits.get(named))
+    if limit is None:
+        return True
+    asked = _app_version(version)
+    return asked is not None and compare_versions(asked, limit) <= 0
+
+
+def paywall_arm_for(arms: tuple[PaywallArm, ...], uid: str) -> PaywallArm:
+    """One of ``arms`` by weight, from a hash of the uid alone (its own salt, so a rollout change or
+    another test's split never decides it)."""
+    point = omi_flags.rollout_hash(HARD_POSITION_ARM_SALT, uid) * sum(arm.weight for arm in arms)
+    reached = 0.0
+    for arm in arms:
+        reached += arm.weight
+        if arm.weight > 0 and point < reached:
+            return arm
+    return next(arm for arm in reversed(arms) if arm.weight > 0)
 
 
 def arm_for(test: Test, uid: str) -> str:
@@ -127,38 +256,91 @@ def assign(
     stored: Callable[[], dict],
     store: Callable[[str, dict], None],
     create: bool = True,
+    paywall_plan: bool = True,
     now: Optional[datetime] = None,
 ) -> Arms:
     """Each test's arm for this reader, assigning and storing one the first time an active rule
     enrolls an eligible reader. With ``create`` false only a stored arm is returned (a paywall outside
-    onboarding reads the arm, it never enrolls). Lookups are passed in and run only as needed."""
+    onboarding reads the arm, it never enrolls). ``paywall_plan`` false is a build that cannot move or
+    lock the paywall: it is never assigned to the hard/soft, start/end test. Lookups are passed in and
+    run only as needed."""
     if play_client:
         return Arms()
     arms: dict[str, Optional[str]] = {}
     record: Optional[dict] = None
     facts: Optional[new_owner_offer.Reader] = None
+
+    def read_record() -> dict:
+        nonlocal record
+        if record is None:
+            record = stored() or {}
+        return record
+
+    def read_facts() -> new_owner_offer.Reader:
+        nonlocal facts
+        if facts is None:
+            facts = reader()
+        return facts
+
+    hard_position = _hard_position(
+        uid,
+        resolve=resolve,
+        record=read_record,
+        facts=read_facts,
+        store=store,
+        create=create and paywall_plan,
+        now=now,
+    )
     for test in TESTS:
         arms[test.field] = None
+        # The hard/soft, start/end test decides this reader's placement: Test 3 assigns nothing.
+        if test is PLACEMENT and hard_position is not None:
+            continue
         if not _enrolled(resolve, test.key, uid):
             continue
         if _owned_elsewhere(test, uid, resolve, platform):
             continue
-        if record is None:
-            record = stored() or {}
-        kept = _stored_arm(record, test)
+        kept = _stored_arm(read_record(), test)
         if kept is not None:
             arms[test.field] = kept
             continue
         if not create:
             continue
-        if facts is None:
-            facts = reader()
-        if not eligible(facts):
+        if not eligible(read_facts()):
             continue
         arm = arm_for(test, uid)
         store(test.field, {'arm': arm, 'assigned_at': now or datetime.now(timezone.utc)})
         arms[test.field] = arm
-    return Arms(trial_terms=arms[TRIAL_TERMS_FIELD], placement=arms[PLACEMENT_FIELD])
+    return Arms(trial_terms=arms[TRIAL_TERMS_FIELD], placement=arms[PLACEMENT_FIELD], hard_position=hard_position)
+
+
+def _hard_position(
+    uid: str,
+    *,
+    resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
+    record: Callable[[], dict],
+    facts: Callable[[], new_owner_offer.Reader],
+    store: Callable[[str, dict], None],
+    create: bool,
+    now: Optional[datetime],
+) -> Optional[PaywallArm]:
+    """This reader's arm of the hard/soft, start/end test, assigning one the first time. A stored arm
+    the payload no longer names is never replaced: that reader is back on the shipped flow."""
+    rule = resolve(HARD_POSITION_FLAG_KEY, uid)
+    if rule is None or not rule.enabled:
+        return None
+    arms = paywall_arms(rule.payload)
+    if not arms:
+        return None
+    kept = record().get(HARD_POSITION_FIELD)
+    kept_name = kept.get('arm') if isinstance(kept, dict) else None
+    if kept_name:
+        return next((arm for arm in arms if arm.name == kept_name), None)
+    if not create or not eligible(facts()):
+        return None
+    arm = paywall_arm_for(arms, uid)
+    store(HARD_POSITION_FIELD, {'arm': arm.name, 'assigned_at': now or datetime.now(timezone.utc)})
+    return arm
 
 
 def _stored_arm(record: dict, test: Test) -> Optional[str]:

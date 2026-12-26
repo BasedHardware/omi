@@ -35,6 +35,8 @@ func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
 	}{
 		{"accepted", summaryResult{session.SummaryAccepted, nil}, true},
 		{"already", summaryResult{session.SummaryAlreadyAccepted, nil}, true},
+		{"parked", summaryResult{session.SummaryParked, nil}, true},
+		{"transient", summaryResult{session.SummaryDeferred, context.DeadlineExceeded}, false},
 		{"deferred", summaryResult{session.SummaryDeferred, nil}, false},
 		{"unconfigured", summaryResult{session.SummaryUnconfigured, nil}, false},
 		{"unknown", summaryResult{255, nil}, false},
@@ -53,13 +55,21 @@ func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
 			now := time.Now().Add(time.Hour)
 			check := func(result summaryResult, terminal bool) {
 				t.Helper()
-				err := q.Tenant(ctx, uid, func(sc *queue.Scope) error { return s.Summarize(ctx, sc.Admitting(), "sid", now, result) })
+				err := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+					return s.Summarize(ctx, sc.Admitting(), SummaryTarget{UID: uid, ID: "sid", Revision: 1}, now, result)
+				})
 				if !errors.Is(err, result.err) {
 					t.Fatalf("summarize: %v", err)
 				}
 				var marked bool
-				if err = s.pool.QueryRow(ctx, "SELECT summary_at IS NOT NULL FROM sessions WHERE uid=$1", uid).Scan(&marked); err != nil {
+				var retryAt *time.Time
+				if err = s.pool.QueryRow(ctx, "SELECT summary_at IS NOT NULL, summary_retry_at FROM sessions WHERE uid=$1", uid).Scan(&marked, &retryAt); err != nil {
 					t.Fatal(err)
+				}
+				if result.err == nil || result.disposition == session.SummaryDeferred {
+					if terminal && retryAt != nil || !terminal && (retryAt == nil || !retryAt.Equal(now.Add(summaryBackoff).Truncate(time.Microsecond))) {
+						t.Fatalf("terminal=%t retry_at=%v now=%v", terminal, retryAt, now)
+					}
 				}
 				drained, err := s.SealEpoch(ctx, uid, 1)
 				if err != nil || drained != terminal || marked != terminal {
@@ -84,7 +94,7 @@ func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().Add(time.Hour)
-	targets := func(at time.Time) []PublicationTarget {
+	targets := func(at time.Time) []SummaryTarget {
 		t.Helper()
 		rows, err := s.SummaryTargets(ctx, at, 32)
 		if err != nil {
@@ -103,7 +113,7 @@ func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
 			dispatchErr = context.Canceled
 		}
 		if err := q.Tenant(work, "owner", func(sc *queue.Scope) error {
-			return s.Summarize(work, sc.Admitting(), id, now, out)
+			return s.Summarize(work, sc.Admitting(), SummaryTarget{UID: "owner", ID: id, Revision: 1}, now, out)
 		}); !errors.Is(err, dispatchErr) {
 			t.Fatal(err)
 		}

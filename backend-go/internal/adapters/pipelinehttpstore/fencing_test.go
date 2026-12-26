@@ -225,7 +225,7 @@ func TestRetryPolicies(t *testing.T) {
 	f.request(t, v3+"reconcile", row{"uid": "u"}, 200)
 	f.request(t, v3+"reconcile", row{"uid": "u", "lane": "user"}, 409)
 	f.effects.result = pipelinehttp.Result{Outcome: "claim"}
-	f.request(t, v3+"memory", row{"uid": "u"}, 503)
+	f.request(t, v3+"memory", row{"uid": "u"}, 409)
 	f.effects.result = pipelinehttp.Result{Outcome: "retry", Reason: "dependency_warming"}
 	f.request(t, v3+"reconcile", row{"uid": "u"}, 409)
 	f.put(t, "conversation_finalization_jobs/j", row{"uid": "u", "status": "queued", "conversation_id": "c", "attempt_count": 4})

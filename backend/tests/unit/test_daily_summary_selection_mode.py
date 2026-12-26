@@ -104,6 +104,7 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -609,7 +610,9 @@ def test_send_daily_wear_caps_one_send_per_uid(caplog) -> None:
             ('u1', ['t1'], 'America/New_York'),
             ('u2', [], 'America/New_York'),
             ('u3', ['t3a', 't3b'], 'America/New_York'),
+            ('asked-for-deletion', ['t4'], 'America/New_York'),
         ]
+        notifications.mass_sends.skips = lambda: {'asked-for-deletion'}.__contains__
         held: list[str] = []
 
         def wear_lock(uid: str, _date: str, ttl: int = 60 * 60 * 24) -> bool:
@@ -861,3 +864,62 @@ def test_a_first_week_pass_that_timed_out_skips_the_skip_day_pass(monkeypatch, c
         assert calls == ['daily', 'summary', 'first_week_silence']
         assert 'first_week_silence_push pass failed error_type=TimeoutError' in caplog.text
         assert 'skip_day_silence_push pass skipped reason=first_week_pass_timed_out' in caplog.text
+
+
+@pytest.mark.parametrize('mode, ran', [('off', False), ('dry_run', True), ('on', True)])
+def test_wear_reactivation_pass_runs_last_and_only_when_its_rule_is_active(monkeypatch, mode, ran) -> None:
+    import utils.other.first_week_silence_push as first_week
+    import utils.other.skip_day_silence_push as skip_day
+    import utils.other.wear_reactivation as reactivation
+
+    monkeypatch.setenv(first_week.MODE_ENV, 'dry_run')
+    monkeypatch.setenv(skip_day.MODE_ENV, 'dry_run')
+    monkeypatch.setattr(reactivation, 'settings', lambda: (mode, 3000))
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def first_week_pass(now=None) -> None:
+            calls.append('first_week_silence')
+
+        async def skip_day_pass(now=None) -> None:
+            calls.append('skip_day_silence')
+            raise RuntimeError('redis down')  # costs the next pass nothing
+
+        async def reactivation_pass(now=None) -> None:
+            calls.append('wear_reactivation')
+            raise RuntimeError('firestore down')  # a failure costs neither the recap nor the job
+
+        monkeypatch.setattr(first_week, 'run_first_week_silence_push', first_week_pass)
+        monkeypatch.setattr(skip_day, 'run_skip_day_silence_push', skip_day_pass)
+        monkeypatch.setattr(reactivation, 'run_wear_reactivation', reactivation_pass)
+
+        asyncio.run(notifications.start_cron_job())
+
+        passes = ['first_week_silence', 'skip_day_silence'] + (['wear_reactivation'] if ran else [])
+        assert calls == ['daily', 'summary'] + passes
+
+
+def test_a_first_week_pass_that_timed_out_skips_the_wear_reactivation_pass(monkeypatch) -> None:
+    """The timed-out first-week pass may still hold its workers; no later pass adds more."""
+    import utils.other.first_week_silence_push as first_week
+    import utils.other.wear_reactivation as reactivation
+
+    monkeypatch.setenv(first_week.MODE_ENV, 'dry_run')
+    monkeypatch.setattr(first_week, 'PASS_TIMEOUT_SECONDS', 0.5)
+    monkeypatch.setattr(reactivation, 'settings', lambda: ('on', 3000))
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def hanging_first_week(now=None) -> None:
+            calls.append('first_week_silence')
+            await asyncio.Event().wait()  # never set: only the pass's timeout ends it
+
+        async def reactivation_pass(now=None) -> None:
+            calls.append('wear_reactivation')
+
+        monkeypatch.setattr(first_week, 'run_first_week_silence_push', hanging_first_week)
+        monkeypatch.setattr(reactivation, 'run_wear_reactivation', reactivation_pass)
+
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'first_week_silence']

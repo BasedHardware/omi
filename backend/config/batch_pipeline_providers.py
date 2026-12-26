@@ -5,6 +5,7 @@ from config.refactor_switches import default_on as rollout_default_on
 
 import os
 import math
+import time
 from dataclasses import dataclass
 
 
@@ -44,6 +45,16 @@ class ProviderConfig:
     # CUDA graph TDT label-looping decoding: same greedy algorithm and words as
     # eager; the chosen mode is asserted around every transcription. Kill switch.
     asr_cuda_graphs: bool = True
+    # Dev-L4 Bench A kernel fast path (SCA-5987): reserve the TDT CUDA graph at
+    # 8 rows x 900 steps on first capture, TF32 for the WeSpeaker trunk only, and
+    # the two-anchor single-speaker clustering bypass. 244/244 identical words
+    # and speaker counts on the replay. Kill switch; false restores all three.
+    kernel_fastpath: bool = True
+    # Per-owner Parakeet phrase boosting (NeMo per-stream GPU biasing, alpha 0.8,
+    # 128-tree GPU LRU). Reserves ~145 MiB before the first graph capture; until
+    # callers pass vocabularies every window decodes unboosted. Off restores the
+    # plain decoder. Ramp plan: config/feature-flags.yaml.
+    parakeet_phrase_boosting: bool = False
 
     def __post_init__(self):
         if self.pool_kind != 'dedicated_batch':
@@ -67,6 +78,14 @@ class ProviderConfig:
             raise ValueError('ASR left context cache must hold [0, 1024] units')
         if not math.isfinite(self.flight_batch_seconds) or not 0 < self.flight_batch_seconds <= 7200:
             raise ValueError('flight batch budget must be in (0, 7200] audio seconds')
+
+
+def phrase_canary_expired() -> bool:
+    """A fixed Release timestamp follows the canary through process and pod restarts."""
+    start = os.getenv('BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT')
+    if start is None:
+        return False
+    return not (len(start) == 10 and start.isascii() and start.isdigit() and 0 <= time.time() - int(start) < 14400)
 
 
 def provider_config() -> ProviderConfig:
@@ -112,5 +131,16 @@ def provider_config() -> ProviderConfig:
         asr_cuda_graphs=rollout_default_on(
             'BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED',
             os.getenv('BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED', 'true').strip().lower() != 'false',
+        ),
+        # Ship-on: only an explicit 'false' restores stock decoder capture, FP32 embedding and VBx on every unit.
+        kernel_fastpath=rollout_default_on(
+            'BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED',
+            os.getenv('BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED', 'true').strip().lower() != 'false',
+        ),
+        # Dark until vocabularies flow and a canary qualifies it: only an explicit 'true' enables it.
+        parakeet_phrase_boosting=not phrase_canary_expired()
+        and rollout_default_off(
+            'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED',
+            os.getenv('BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED', 'false').strip().lower() == 'true',
         ),
     )

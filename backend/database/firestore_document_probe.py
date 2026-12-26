@@ -79,6 +79,7 @@ from database.firestore_read_origin import current_read_origin
 from database.firestore_workload import current_workload
 from database.plane_leak_probe import record_plane_leak
 from database.privacy_check_metrics import current_read_caller as current_privacy_read_caller
+from utils.observability import home_reads
 from utils.observability.firestore_request_reads import trace_request_reads
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,7 @@ __all__ = [
     'bound_caller',
     'collection_pattern',
     'install_document_read_probe',
+    'record_raw_count_aggregation',
 ]
 
 
@@ -395,6 +397,7 @@ _KNOWN_PATTERNS = frozenset(
         'batch_pipeline_privacy',
         'legal_holds',
         'legal_hold_deletion_gates',
+        'go_session_erase_gates',
         'users/memory_items',
         'users/memory_outbox',
         'users/memory_historical_overrides',
@@ -802,6 +805,29 @@ def _aggregation_amount(query: Any, result: Any) -> list[tuple[int, int]]:
     return billed_rows
 
 
+def record_raw_count_aggregation(query: Any, matched_count: int | None) -> None:
+    """Record one COUNT RPC submitted below the SDK's patched aggregation stream.
+
+    The direct census RPC path uses this hook because it must retain the raw
+    Firestore response's read time. ``None`` accounts for the one-read floor
+    when the RPC failed or did not return a valid count.
+    """
+    try:
+        path = _parent_path(query)
+        caller = call_site()
+        if isinstance(matched_count, int) and not isinstance(matched_count, bool) and matched_count >= 0:
+            billed = max(
+                1,
+                (matched_count + _AGGREGATION_INDEX_ENTRIES_PER_READ - 1) // _AGGREGATION_INDEX_ENTRIES_PER_READ,
+            )
+            _record(path, matched_count > 0, amount=billed, kind='query', caller=caller, sdk_object=query)
+        else:
+            _record(path, False, kind='query', caller=caller, outcome='floor', sdk_object=query)
+        _record_operation(path)
+    except Exception:
+        logger.warning('firestore raw aggregation probe failed to record', exc_info=True)
+
+
 def _patch(cls: Any, name: str, factory: Callable[[Any], Any]) -> None:
     try:
         current = getattr(cls, name)
@@ -824,7 +850,8 @@ def _wrap_lookup_get(original: Any) -> Any:
 
     def get(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
-        snapshot = original(self, *args, **kwargs)
+        timer = home_reads.observe('get')
+        snapshot = timer.call(original, self, *args, **kwargs) if timer else original(self, *args, **kwargs)
         _record(
             getattr(self, '_path', ()),
             bool(getattr(snapshot, 'exists', False)),
@@ -860,7 +887,7 @@ def _wrap_get_all(original: Any) -> Any:
 
     def get_all(self: Any, references: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
-        for snapshot in original(self, references, *args, **kwargs):
+        for snapshot in home_reads.timed_batch(original(self, references, *args, **kwargs)):
             reference = getattr(snapshot, 'reference', None)
             _record(
                 getattr(reference, '_path', ()),
@@ -904,6 +931,7 @@ class _ObservedSync:
         self._on_item = on_item
         self._on_finish = on_finish
         self._done = False
+        self._timer = home_reads.observe('query')
         _copy_explain(self, inner)
 
     def __iter__(self) -> '_ObservedSync':
@@ -911,7 +939,7 @@ class _ObservedSync:
 
     def __next__(self) -> Any:
         try:
-            item = next(self._inner)
+            item = self._timer.call(next, self._inner) if self._timer else next(self._inner)
         except BaseException:
             self._finish()
             raise

@@ -8,6 +8,7 @@ from typing import List, Optional
 from pydantic import ValidationError
 
 import database.folders as folders_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.ports.folders import FolderUpdate
 import database.conversations as conversations_db
 from models.folder import (
@@ -21,7 +22,7 @@ from models.folder import (
     BulkMoveConversationsResponse,
 )
 from models.conversation import Conversation, ConversationMutationResponse
-from utils.conversations.render import redact_conversations_for_list
+from utils.conversations.render import redact_conversation_for_list
 from utils.other import endpoints as auth
 
 logger = logging.getLogger(__name__)
@@ -71,15 +72,6 @@ def create_folder(request: CreateFolderRequest, uid: str = Depends(auth.get_curr
         color=request.color,
         icon=request.icon,
     )
-    return folder.model_dump(exclude_unset=True)
-
-
-@router.get('/v1/folders/{folder_id}', response_model=Folder, tags=['folders'])
-def get_folder(folder_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Get a specific folder by ID."""
-    folder = folders_db.get_folder(uid, folder_id)
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
     return folder.model_dump(exclude_unset=True)
 
 
@@ -154,17 +146,21 @@ def get_folder_conversations(
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
 
-    conversations = folders_db.get_conversations_in_folder(
-        uid, folder_id, limit=limit, offset=offset, include_discarded=include_discarded
-    )
-    conversations = [transcribing_hold.project(row) for row in conversations]
-    redact_conversations_for_list(conversations)
+    try:
+        conversations = folders_db.get_conversations_in_folder(
+            uid, folder_id, limit=limit, offset=offset, include_discarded=include_discarded
+        )
+    except ConversationMarkersUnavailable as error:
+        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
     # Validate each record individually so one malformed/legacy conversation doesn't fail the whole list
     # with a 500.
     valid_conversations: List[Conversation] = []
     for conv in conversations:
         try:
-            valid_conversations.append(Conversation.model_validate(conv))
+            prepared = conversations_db.prepare_listed_conversation(conv, uid, defer_home_title=True)
+            if prepared is not None:
+                projected = transcribing_hold.project(prepared)
+                valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))
         except ValidationError as e:
             invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]
             logger.warning(f"Skipping invalid conversation in folder {folder_id} for uid {uid}: {invalid_fields}")

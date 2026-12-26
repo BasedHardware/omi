@@ -1,0 +1,4 @@
+{
+  "change": "Omi now opens even when local notifications are temporarily unavailable",
+  "platforms": ["android"]
+}

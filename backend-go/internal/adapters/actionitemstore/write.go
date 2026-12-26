@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
@@ -308,11 +307,4 @@ func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (boo
 		changed = true
 	}
 	return changed, nil
-}
-
-// IsRefusal reports whether err is one of the store's refusals a handler maps to a
-// response of its own, as opposed to a failure.
-func IsRefusal(err error) bool {
-	return errors.Is(err, ErrSourceUnavailable) || errors.Is(err, ErrContention) ||
-		errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, apix.ErrAccountErased)
 }

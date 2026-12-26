@@ -561,10 +561,7 @@ async def test_real_controller_closes_empty_archive_and_only_removes_inactive_no
     assert await controller.process_conversation('conversation') is (not active)
     assert (ROW in db.documents) is active
     controller.schedule_finalization.assert_not_awaited()
-    if active:
-        inventory.assert_not_called()
-    else:
-        inventory.assert_called_once_with('owner', 'conversation')
+    inventory.assert_not_called()
 
 
 @pytest.mark.asyncio

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:pool/pool.dart';
 
 import 'package:omi/backend/schema/capture_committed_event.dart';
@@ -44,6 +45,10 @@ class CaptureCommittedJournal {
   static final _lock = Pool(1);
   static final _failedWrites = <String>{};
   static int _revision = 0;
+
+  /// Rows handed to [evaluateBatch] so far, for tests.
+  @visibleForTesting
+  static int evaluatedWalsForTesting = 0;
   ({String path, FileStat stat, int revision, _ProofLog proof})? _cache;
 
   /// Return the source intervals whose evidence changed, to limit receipt-time
@@ -136,6 +141,27 @@ class CaptureCommittedJournal {
     }
   }
 
+  /// The `(captureRoot, sourceClockEpoch)` streams [owner]'s journal holds proof
+  /// for. A WAL outside them can only evaluate to unknown, so a pass skips it
+  /// before any claim validation. Served from the cached proof index while the
+  /// file is unchanged. Empty when the journal is absent or empty, or a write
+  /// failed (every evaluation is unknown for the rest of the process); null
+  /// when it could not be read, so the caller judges these rows again later.
+  Future<Set<(String, int)>?> activeStreams(String owner) async {
+    if (owner.isEmpty || owner == 'legacy') return const {};
+    try {
+      return await _lock.withResource(() async {
+        final ownerHash = _ownerHash(owner);
+        final file = await _file(ownerHash);
+        if (_failedWrites.contains(file.path)) return const <(String, int)>{};
+        final proof = await _read(file, ownerHash);
+        return proof.streams.isEmpty ? const <(String, int)>{} : proof.streams.keys.toSet();
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Batch-scoped variant of [evaluate]. Resolves the owner's journal and
   /// checks on-disk integrity once under [_lock] for the entire pass, then
   /// evaluates each candidate against that proof without per-WAL stat/read
@@ -143,17 +169,26 @@ class CaptureCommittedJournal {
   ///
   /// If [shouldContinue] returns false before or during the pass, evaluation
   /// stops early and returns only the decisions computed so far.
+  ///
+  /// [releaseIdentities], when given, are the caller's [releaseIdentity] values
+  /// for [wals] (same order), so a row is not validated twice before the lock.
+  /// Each row is still revalidated against its current identity after every await.
   Future<List<({bool covered, bool? audited})>> evaluateBatch(
     String owner,
     Iterable<Wal> wals, {
     bool shadow = false,
     bool Function()? shouldContinue,
+    List<Object?>? releaseIdentities,
+    Map<Wal, String>? auditedDigests,
+    void Function()? onJournalUnavailable,
   }) async {
     final list = wals is List<Wal> ? wals : wals.toList(growable: false);
     if (list.isEmpty || (shouldContinue != null && !shouldContinue())) return const [];
+    evaluatedWalsForTesting += list.length;
+    final supplied = releaseIdentities != null && releaseIdentities.length == list.length ? releaseIdentities : null;
     final identities = List<_WalIdentity?>.generate(
       list.length,
-      (i) => _identity(owner, list[i]),
+      (i) => supplied != null ? supplied[i] as _WalIdentity? : _identity(owner, list[i]),
       growable: false,
     );
     if (identities.every((id) => id == null)) {
@@ -186,11 +221,13 @@ class CaptureCommittedJournal {
             results.add(_unknownDecision);
             continue;
           }
-          results.add(await _evaluateStream(owner, wal, identity, file.parent, stream, shadow: shadow));
+          results.add(await _evaluateStream(owner, wal, identity, file.parent, stream,
+              shadow: shadow, auditedDigests: auditedDigests));
         }
         return results;
       });
     } catch (_) {
+      onJournalUnavailable?.call();
       return List.filled(list.length, _unknownDecision, growable: false);
     }
   }
@@ -201,12 +238,13 @@ class CaptureCommittedJournal {
     _WalIdentity identity,
     Directory parent,
     _ManifestIndex stream, {
+    Map<Wal, String>? auditedDigests,
     required bool shadow,
   }) async {
     final covered = stream.covers(identity.start, identity.start + identity.count, identity.session);
     bool? audited;
     try {
-      audited = await _audit(parent, wal, identity, stream, shadow: shadow);
+      audited = await _audit(parent, wal, identity, stream, shadow: shadow, auditedDigests: auditedDigests);
     } on FileSystemException {
       // The compact predicate remains meaningful when local audio is unavailable.
     } catch (_) {
@@ -289,9 +327,11 @@ _WalIdentity? _identity(String owner, Wal wal) {
       owner == 'legacy' ||
       owner != wal.ownerUid ||
       wal.holdForUser ||
-      wal.onDeviceOnly ||
+      // A linked copy the allowance kept here is still worth proving: proof keeps it from uploading.
+      wal.onDeviceOnly && !wal.isLinkedAudioKept ||
       wal.isSyncing ||
-      (wal.status != WalStatus.miss && (wal.status != WalStatus.synced || wal.syncedAt != 0)) ||
+      (wal.status != WalStatus.miss &&
+          (wal.status != WalStatus.synced || wal.syncedAt != 0 && !wal.releasedByTranscriptOnly)) ||
       (wal.storage != WalStorage.disk && wal.storage != WalStorage.mem) ||
       !captureEvidenceWalClaimable(wal)) {
     return null;
@@ -488,7 +528,7 @@ class _ManifestIndex {
   final _conflicts = SplayTreeMap<int, bool>();
   // Weak keys release cached decisions with their WAL or the proof index.
   // Serving always walks the current file before changing retention.
-  final shadowAudits = Expando<({_WalIdentity identity, int revision, FileStat stat, bool matched})>();
+  final shadowAudits = Expando<({_WalIdentity identity, int revision, FileStat stat, bool matched, String digest})>();
   int revision = 0;
   int lastOrdinal = -1;
 
@@ -540,7 +580,7 @@ bool _sameStat(FileStat before, FileStat after) =>
     before.changed == after.changed;
 
 Future<bool?> _audit(Directory directory, Wal wal, _WalIdentity identity, _ManifestIndex stream,
-    {required bool shadow}) async {
+    {required bool shadow, Map<Wal, String>? auditedDigests}) async {
   // With too few indexed coordinates, an independent payload walk cannot
   // certify this WAL. Avoid reopening a pending copy for each arriving frame.
   final end = identity.start + identity.count;
@@ -581,16 +621,15 @@ Future<bool?> _audit(Directory directory, Wal wal, _WalIdentity identity, _Manif
         cached.identity == identity &&
         cached.revision == stream.revision &&
         _sameStat(cached.stat, before)) {
+      if (cached.matched) auditedDigests?[wal] = cached.digest;
       return cached.matched;
     }
     Digest? fileDigest;
-    final digestSink = identity.fileSha256 == null
-        ? null
-        : sha256.startChunkedConversion(
-            ChunkedConversionSink<Digest>.withCallback((digests) => fileDigest = digests.single));
+    final digestSink = sha256
+        .startChunkedConversion(ChunkedConversionSink<Digest>.withCallback((digests) => fileDigest = digests.single));
     var decodedBytes = 0;
     final chunks = file.openRead().map((chunk) {
-      digestSink?.add(chunk);
+      digestSink.add(chunk);
       return chunk;
     });
     await for (final payload in readLengthPrefixedFrames(chunks)) {
@@ -598,17 +637,20 @@ Future<bool?> _audit(Directory directory, Wal wal, _WalIdentity identity, _Manif
       decodedBytes += 4 + payload.length;
       compare(payload);
     }
-    digestSink?.close();
+    digestSink.close();
     // The playback decoder yields complete frames before a torn tail.
     // Requiring exact byte consumption prevents such a prefix proving custody.
     if (ordinal != end ||
         decodedBytes != before.size ||
-        (digestSink != null && fileDigest.toString() != identity.fileSha256) ||
+        (identity.fileSha256 != null && fileDigest.toString() != identity.fileSha256) ||
         !_sameStat(before, await file.stat())) {
       return null;
     }
+    final digest = fileDigest!.toString();
+    if (!missing && !mismatch) auditedDigests?[wal] = digest;
     if (shadow && !missing) {
-      stream.shadowAudits[wal] = (identity: identity, revision: stream.revision, stat: before, matched: !mismatch);
+      stream.shadowAudits[wal] =
+          (identity: identity, revision: stream.revision, stat: before, matched: !mismatch, digest: digest);
     }
   }
   return mismatch ? false : (missing ? null : true);

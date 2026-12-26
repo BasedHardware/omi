@@ -2,10 +2,10 @@
 package docstoretest
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"os"
 	"testing"
 
@@ -42,7 +42,14 @@ func Open(tb testing.TB) Bench {
 	return open(tb)
 }
 
-func open(tb testing.TB) Bench {
+// OpenAccounted is Open with accounting on the fenced store, so a test can
+// count the reads and writes one operation bills. The raw client is not counted.
+func OpenAccounted(tb testing.TB, accounting docstore.Accounting) Bench {
+	tb.Helper()
+	return open(tb, accounting)
+}
+
+func open(tb testing.TB, accounting ...docstore.Accounting) Bench {
 	tb.Helper()
 	host := os.Getenv(HostEnv)
 	if host == "" {
@@ -57,21 +64,39 @@ func open(tb testing.TB) Bench {
 	}
 	project := "demo-" + hex.EncodeToString(suffix)
 	ctx := context.Background()
-	store, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host})
+	if len(accounting) > 0 {
+		// The client dials the emulator variable itself and drops the accounting
+		// interceptors; an explicit endpoint keeps them.
+		tb.Setenv(HostEnv, "")
+	}
+	store, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, accounting...)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	raw, err := firestore.NewClient(ctx, project, option.WithEndpoint(host), option.WithoutAuthentication(),
+	raw := Raw(tb, docstore.Config{Project: project, Emulator: host})
+	tb.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			tb.Error(err)
+		}
+	})
+	return Bench{Store: store, Raw: raw}
+}
+
+// Raw opens an unfenced client for the emulator database that cfg names.
+func Raw(tb testing.TB, cfg docstore.Config) *firestore.Client {
+	tb.Helper()
+	client, err := firestore.NewClientWithDatabase(context.Background(), cfg.Project, cmp.Or(cfg.Database, firestore.DefaultDatabaseID),
+		option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
 		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
 	if err != nil {
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() {
-		if err := errors.Join(store.Close(), raw.Close()); err != nil {
+		if err := client.Close(); err != nil {
 			tb.Error(err)
 		}
 	})
-	return Bench{Store: store, Raw: raw}
+	return client
 }
 
 // Mark writes owner's deletion marker with the given fields.

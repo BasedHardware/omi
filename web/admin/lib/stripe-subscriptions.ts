@@ -167,9 +167,10 @@ export function isAnnual(subscription: Stripe.Subscription): boolean {
   return items.every((item) => priceOf(item)?.recurring?.interval === "year");
 }
 
+// No `price` filter: listing by price ID silently drops products launched later (see the header).
 export async function listSubscriptions(
   stripe: Stripe,
-  params: Stripe.SubscriptionListParams
+  params: Omit<Stripe.SubscriptionListParams, "price">
 ): Promise<Stripe.Subscription[]> {
   const all: Stripe.Subscription[] = [];
   let startingAfter: string | undefined;
@@ -199,7 +200,7 @@ export async function listSubscriptions(
 export async function fetchOmiSubscriptions(
   stripe: Stripe,
   statuses: Stripe.SubscriptionListParams.Status[] = MRR_STATUSES,
-  params: Omit<Stripe.SubscriptionListParams, "status"> = {}
+  params: Omit<Stripe.SubscriptionListParams, "status" | "price"> = {}
 ): Promise<SubscriptionFetch> {
   const results = await Promise.allSettled(
     statuses.map((status) => listSubscriptions(stripe, { ...params, status }))

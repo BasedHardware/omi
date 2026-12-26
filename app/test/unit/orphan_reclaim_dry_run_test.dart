@@ -67,6 +67,41 @@ void main() {
   });
   tearDown(() async => docs.delete(recursive: true));
 
+  test('one aggregate per installation and version after a clean, consented pass', () async {
+    final reports = <Map<String, Object>>[];
+    var day = 0;
+    Future<void> observe(String version, {bool interrupted = false, bool stable = true, bool complete = true}) async {
+      final reporter = OrphanDryRunReporter();
+      final at = now.add(Duration(days: day++));
+      expect(await reporter.begin(docs, prefs, at), isTrue);
+      final report = {
+        'schema_version': 1,
+        'census_complete': complete,
+        'sources_stable': stable,
+        'offline_sync_coverage': {'proven_unsent': 0, 'ambiguous': 5, 'unknown_owner': 2, 'sqlite_rows': 0},
+      };
+      await reporter.finish(docs, prefs, at, report,
+          interrupted: interrupted,
+          emit: (_) async {},
+          appVersion: () async => version,
+          emitCoverage: (event) => reports.add(event.properties));
+    }
+
+    await observe('1.0.1', interrupted: true);
+    await observe('1.0.1', complete: false);
+    await observe('1.0.1', stable: false);
+    await prefs.setBool('product_analytics_enabled', false);
+    await observe('1.0.1');
+    expect(reports, isEmpty);
+    await prefs.setBool('product_analytics_enabled', true);
+    await observe('1.0.1');
+    await prefs.clear();
+    await observe('1.0.1');
+    expect(reports.single, {'proven_unsent': 0, 'ambiguous': 5, 'unknown_owner': 2, 'sqlite_rows': 0});
+    await observe('1.0.2');
+    expect(reports, hasLength(2));
+  });
+
   test('evaluation preserves every listing, mtime and byte and reports bounded categories', () async {
     final ref = name(past, 'reserved');
     await write(
@@ -270,8 +305,8 @@ void main() {
     }
   });
 
-  test('oldest 200 are considered and a non-file sidecar excludes its candidate', () async {
-    for (var i = 0; i < 201; i++) {
+  test('oldest 2000 are considered and a non-file sidecar excludes its candidate', () async {
+    for (var i = 0; i < 2001; i++) {
       final file = await write(name(past + i), 'x');
       await file.setLastModified(old.add(Duration(seconds: i)));
     }
@@ -280,6 +315,6 @@ void main() {
     final reasons = report['file_predicate'] as Map;
     expect(reasons['pass_cap']['files'], 1);
     expect(reasons['sidecar_type']['files'], 1);
-    expect(reasons['candidate']['files'], 199);
+    expect(reasons['candidate']['files'], 1999);
   });
 }

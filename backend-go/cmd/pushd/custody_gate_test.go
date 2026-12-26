@@ -58,3 +58,47 @@ func TestShadowAndCustodyOffNeverReadTheCoverageKey(t *testing.T) {
 		t.Fatalf("shadow refused on coverage key: %v", err)
 	}
 }
+
+func TestRegionalRawLiveOptInLiftsOnlyItsOwnGate(t *testing.T) {
+	t.Parallel()
+	values := custodyEnv(map[string]string{
+		"PUSHD_REGIONAL_RAW_LIVE":                   "on",
+		"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": "true",
+		"BUCKET_AUDIO_CANONICAL_REGIONAL":           "regional",
+		"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "25",
+	})
+	var a adapterConfig
+	if err := a.readCustody(env(values)); err != nil {
+		t.Fatalf("regional opt-in refused: %v", err)
+	}
+	if a.regionalBucket != "regional" || a.regionalPercent != 25 {
+		t.Fatal("regional routing configuration lost")
+	}
+	for key, value := range map[string]string{
+		"BUCKET_AUDIO_CANONICAL_REGIONAL":    "private",
+		"BUCKET_AUDIO_DERIVED":               "regional",
+		"PUSHD_REGIONAL_RAW_LIVE":            "off",
+		producerProofCoverageKey:             "pusher",
+		"AUDIO_CUSTODY_FRAMED_PERCENT":       "1",
+		"LIVE_PRIVACY_LEASE":                 "serve",
+		"PUSHER_STORAGE_PCM_BUDGET_MB":       "1",
+		"PUSHER_RECORD_CLOSE_NOTIFY_ENABLED": "true",
+	} {
+		old := values[key]
+		values[key] = value
+		if err := a.readCustody(env(values)); err == nil {
+			t.Errorf("accepted %s=%q", key, value)
+		}
+		values[key] = old
+	}
+	for _, pct := range []string{"0", "NaN", "101", "bad"} {
+		values["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"] = pct
+		if err := a.readCustody(env(values)); err != nil || a.regionalBucket != "regional" || a.regionalPercent != 0 {
+			t.Fatalf("percent %q should preserve discovery only, err=%v", pct, err)
+		}
+	}
+	values["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED"] = "false"
+	if err := a.readCustody(env(values)); err != nil || a.regionalBucket != "" {
+		t.Fatalf("Python switch off must disable raw-live reservations, err=%v", err)
+	}
+}

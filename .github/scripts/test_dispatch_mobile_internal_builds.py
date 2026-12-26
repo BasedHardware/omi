@@ -3,12 +3,16 @@
 
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
+import textwrap
+import zipfile
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -270,6 +274,101 @@ class TestNewestBuiltSha(unittest.TestCase):
             )
 
 
+class TestCodemagicReceipts(unittest.TestCase):
+    def setUp(self):
+        self.time = "2026-12-15T09:00:00Z"
+        self.pin = "c" * 40
+        self.variables = {"OMI_RELEASE_SOURCE_SHA": self.pin, "OMI_RELEASE_PLATFORM": "ios"}
+        self.verify = {"name": "Verify dispatcher source pin", "status": "success"}
+        self.publish = {"name": "Publishing", "type": "publishing", "status": "success",
+                        "subactions": [], "finishedAt": self.time}
+        self.task = {"name": "App Store Connect distribution", "status": "finished", "buildId": "id",
+                     "finishedAt": self.time, "errorMessage": None}
+        self.build = {
+            "_id": "id", "appId": "app", "branch": "main", "createdAt": self.time, "status": "finished",
+            "commit": {"hash": IOS_SHA}, "dynamicConfig": {"environment": {"variables": self.variables}},
+            "buildActions": [self.verify, self.publish], "appStoreConnectTasks": [self.task],
+        }
+
+    def baseline(self, *rows, platform="ios"):
+        with patch.object(mod, "_api_get", return_value={"builds": list(rows)}):
+            return mod.last_built("app", platform + "-internal-auto", "token", platform=platform)
+
+    def test_only_checkout_pin_counts_when_clone_was_newer(self):
+        older = dict(self.build, createdAt="2026-12-14", dynamicConfig=None, buildActions=[self.publish])
+        failed = dict(self.build, createdAt="2026-12-16", appStoreConnectTasks=[dict(self.task, status="failed")])
+        selected = self.baseline(older, failed, self.build)
+        self.assertEqual(mod.build_sha(selected), self.pin)
+        self.assertEqual(selected["distribution_evidence"]["source_sha"], self.pin)
+        self.assertEqual(mod.build_sha(self.build), IOS_SHA)
+
+    def test_invalid_asc_tasks_stay_pending(self):
+        for change in ({"status": "failed"}, {"errorMessage": "failed"}, {"finishedAt": None}, {"finishedAt": "invalid"},
+                       {"buildId": "other"}, {"subactions": [{"status": "failed"}]}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.baseline(dict(self.build, appStoreConnectTasks=[dict(self.task, **change)])))
+        del self.task["errorMessage"]
+        self.assertIsNone(self.baseline(self.build))
+
+    def test_wrong_source_cannot_advance_baseline(self):
+        for change in ({"branch": "release/backport"}, {"appId": "other"}, {"fileWorkflowId": "other"},
+                       {"dynamicConfig": None}, {"buildActions": [self.publish]}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.baseline(dict(self.build, **change)))
+        for row, change in [(self.variables, {"OMI_RELEASE_PLATFORM": "android"}),
+                            (self.variables, {"OMI_RELEASE_SOURCE_SHA": "bad"}),
+                            (self.verify, {"status": "failed"}), (self.publish, {"finishedAt": ""})]:
+            with self.subTest(change=change), patch.dict(row, change):
+                self.assertIsNone(self.baseline(self.build))
+
+    def bundle(self, mode="normal", track="internal"):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
+            receipt = {"schema": "omi-play-internal-publish/v1", "mode": mode, "track": track}
+            archive.writestr(f"build/play-internal-publish/play-internal-publish-{mode}.json", json.dumps(receipt))
+        raw = data.getvalue()
+        uuid = "12345678-1234-1234-1234-123456789012"
+        self.artifact = {"type": "bundle", "size": len(raw), "name": "Omi_4628_artifacts.zip",
+                         "url": f"https://api.codemagic.io/artifacts/{uuid}/{uuid}/Omi_4628_artifacts.zip"}
+        self.variables["OMI_RELEASE_PLATFORM"] = "android"
+        self.build["artefacts"] = [self.artifact]
+        self.build["buildActions"] = [self.verify, self.publish, {
+            "name": "Publish to Google Play internal (self-healing review mode)", "status": "success",
+            "subactions": [{"status": "success"}],
+        }]
+        return raw
+
+    def test_android_mode_requires_valid_receipt(self):
+        for mode in ("normal", "held"):
+            raw = self.bundle(mode)
+            with patch.object(mod.urllib.request, "urlopen", return_value=io.BytesIO(raw)) as fetch:
+                selected = self.baseline(self.build, platform="android")
+                self.assertEqual(selected["play_review_mode"], mode)
+                self.assertEqual(mod.build_sha(selected), self.pin)
+                self.assertNotIn("X-auth-token", fetch.call_args.args[0].headers)
+
+    def test_invalid_bundle_keeps_android_pending(self):
+        raw = self.bundle(track="production")
+        for data in (raw, raw[:-1], bytes(len(raw))):
+            with patch.object(mod.urllib.request, "urlopen", return_value=io.BytesIO(data)):
+                self.assertIsNone(self.baseline(self.build, platform="android"))
+        with patch.object(mod.urllib.request, "urlopen", side_effect=TimeoutError):
+            self.assertIsNone(self.baseline(self.build, platform="android"))
+
+    def test_do_not_download_untrusted_ambiguous_or_oversized_artifacts(self):
+        self.bundle()
+        for changes in ({"url": "https://example.org/Omi_4628_artifacts.zip"}, {"size": 65537}):
+            with patch.dict(self.artifact, changes), patch.object(mod.urllib.request, "urlopen") as fetch:
+                self.assertIsNone(self.baseline(self.build, platform="android"))
+                fetch.assert_not_called()
+        with patch.object(mod.urllib.request, "urlopen") as fetch:
+            self.build["artefacts"].append(self.artifact)
+            self.assertIsNone(self.baseline(self.build, platform="android"))
+            self.build["buildActions"].pop()
+            self.assertIsNone(self.baseline(self.build, platform="android"))
+            fetch.assert_not_called()
+
+
 class TestPendingCommits(unittest.TestCase):
     def test_no_known_baseline_counts_as_pending(self):
         # First ever build, or a pruned SHA: never silently stop building.
@@ -386,11 +485,112 @@ class TestGithubAndroidDistribution(unittest.TestCase):
         ):
             self.assertEqual(mod.last_github_android_build("token"), (ANDROID_SHA, "normal"))
 
+    def test_android_app_config_uses_only_runtime_secrets(self):
+        workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
+        self.assertNotIn("secrets.OPENAI_API_KEY", workflow)
+        step = workflow.split("- name: Prepare Firebase and production app configuration", 1)[1].split("- name:", 1)[0]
+        bindings, script = step.split("run: |", 1)
+        keys = ("INTERCOM_APP_ID", "INTERCOM_ANDROID_API_KEY", "POSTHOG_API_KEY")
+        self.assertCountEqual(
+            [line.strip() for line in bindings.split("env:", 1)[1].strip().splitlines()],
+            [f"{key}: ${{{{ secrets.{key} }}}}" for key in keys],
+        )
+        self.assertIn("API_BASE_URL=https://api.omi.me/", script)
+        self.assertIn(f"for key in {' '.join(keys)}; do", script)
+
     def test_workflow_declares_the_receipt_names_consumed_by_the_dispatcher(self):
         workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
         self.assertIn(f"run-name: {mod.ANDROID_RUN_TITLE_PREFIX}" + "${{ inputs.source_sha }}", workflow)
         for name in (mod.ANDROID_BUILD_JOB, mod.ANDROID_RECEIPT_STEP, mod.ANDROID_HELD_STEP):
             self.assertIn(f"name: {name}\n", workflow)
+
+    def _step(self, name):
+        workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
+        return workflow.split(f"- name: {name}\n", 1)[1].split("\n      - name:", 1)[0]
+
+    def _run_step(self, name, cwd, **env):
+        script = textwrap.dedent(self._step(name).split("run: |\n", 1)[1])
+        return subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+            cwd=cwd, env={"PATH": f"{cwd}/bin:{os.environ['PATH']}", **env}, capture_output=True, text=True,
+        )
+
+    def test_build_only_skips_the_upload_and_its_receipt(self):
+        for name in ("Publish to Google Play internal", mod.ANDROID_RECEIPT_STEP):
+            self.assertIn("        if: ${{ !inputs.build_only }}\n", self._step(name))
+
+    def test_a_paused_android_runs_only_without_an_upload(self):
+        step = self._step("Verify and check out the source pin")
+        self.assertIn("          BUILD_PAUSED: ${{ vars.ANDROID_INTERNAL_BUILD_PAUSED }}\n", step)
+        self.assertIn("          BUILD_ONLY: ${{ inputs.build_only }}\n", step)
+        with tempfile.TemporaryDirectory() as cwd:
+            for paused, build_only, refused in (
+                ("true", "false", True), ("true", "", True), ("true", "true", False), ("false", "false", False), ("", "false", False),
+            ):
+                with self.subTest(paused=paused, build_only=build_only):
+                    result = self._run_step(
+                        "Verify and check out the source pin", cwd, DIRECT_BUILD_ENABLED="true", BUILD_PAUSED=paused,
+                        BUILD_ONLY=build_only, OMI_RELEASE_SOURCE_SHA="stops here",
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual("ANDROID_INTERNAL_BUILD_PAUSED" in result.stdout, refused)
+
+    def test_only_a_bundle_with_the_play_upload_certificate_reaches_the_upload(self):
+        name = "Verify the upload certificate"
+        workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
+        self.assertLess(workflow.index("- name: Build and sign the production AAB"), workflow.index(f"- name: {name}"))
+        self.assertLess(workflow.index(f"- name: {name}"), workflow.index("- name: Publish to Google Play internal"))
+        self.assertNotIn("        if:", self._step(name))
+        self.assertNotIn("continue-on-error", self._step(name))
+        # Google Play named this certificate when it refused build 1931 on 2026-12-23.
+        expected = "B7:A8:0E:1E:3F:15:7A:05:28:92:26:A2:44:5B:2D:AE:6D:E6:E9:5A"
+        self.assertIn(f"          PLAY_UPLOAD_CERT_SHA1: '{expected}'\n", self._step(name))
+        good, bad = f"\t SHA1: {expected}\n", f"\t SHA1: {'8D' + expected[2:]}\n"
+        for output, code, bundles, passes in (
+            (good, 0, 1, True), (bad, 0, 1, False), (good + bad, 0, 1, False), ("Not a signed jar file\n", 0, 1, False),
+            (good, 1, 1, False), (good, 0, 0, False), (good, 0, 2, False),
+        ):
+            with self.subTest(output=output, code=code, bundles=bundles), tempfile.TemporaryDirectory() as cwd:
+                root = pathlib.Path(cwd)
+                (root / "bin").mkdir()
+                (root / "bin/keytool").write_text(f"#!/bin/sh\nprintf '%s' '{output}'\nexit {code}\n", encoding="utf-8")
+                (root / "bin/keytool").chmod(0o755)
+                out = root / "build/app/outputs/bundle/prodRelease"
+                out.mkdir(parents=True)
+                for index in range(bundles):
+                    (out / f"{index}.aab").touch()
+                result = self._run_step(
+                    name, cwd, PLAY_UPLOAD_CERT_SHA1=expected, OMI_RELEASE_SOURCE_SHA=ANDROID_SHA, BUILD_NAME="1.0.0",
+                    BUILD_NUMBER="1", GITHUB_STEP_SUMMARY=f"{cwd}/summary",
+                )
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
+
+    def test_version_lookup_takes_a_bundle_list_above_the_linux_variable_limit(self):
+        outputs = {
+            "get-latest-testflight-build-number": '{"version": "1.0.621", "buildNumber": "1958"}',
+            "get-latest-app-store-build-number": '{"version": "1.0.620", "buildNumber": "1900"}',
+            "get-latest-build-number": "1927",
+            "bundles": json.dumps([{"versionCode": code, "sha256": "a" * 64} for code in range(1, 2000)]),
+            "tracks": '{"track": "production", "releases": []}',
+        }
+        self.assertGreater(len(outputs["bundles"]), 128 * 1024)
+        with tempfile.TemporaryDirectory() as cwd:
+            root = pathlib.Path(cwd)
+            (root / "bin").mkdir()
+            for name, output in outputs.items():
+                (root / name).write_text(output, encoding="utf-8")
+            for name in ("app-store-connect", "google-play"):
+                (root / "bin" / name).write_text(f'#!/bin/sh\ncat "{cwd}/$1"\n', encoding="utf-8")
+                (root / "bin" / name).chmod(0o755)
+            (root / "scripts").symlink_to(REPO_ROOT / "app/scripts")
+            (root / "pubspec.yaml").write_text("version: 1.0.600+1\n", encoding="utf-8")
+            result = self._run_step(
+                "Resolve the version from TestFlight, App Store and Play", cwd, APP_STORE_CONNECT_ISSUER_ID="x",
+                APP_STORE_CONNECT_KEY_IDENTIFIER="x", APP_STORE_CONNECT_PRIVATE_KEY="x",
+                GCLOUD_SERVICE_ACCOUNT_CREDENTIALS="x", APP_ID="1", PACKAGE_NAME="p", GITHUB_ENV=f"{cwd}/env",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / "env").read_text(encoding="utf-8").splitlines()[1], "BUILD_NUMBER=2000")
 
     def test_dispatch_pins_source_as_input(self):
         with patch.object(mod, "_github_request", return_value={"workflow_run_id": 123}) as request:
@@ -405,6 +605,115 @@ class TestGithubAndroidDistribution(unittest.TestCase):
                 with self.subTest(branch=branch, sha=sha), self.assertRaises(mod.DispatchError):
                     mod.dispatch_github_android("token", branch, sha)
         request.assert_not_called()
+
+
+class TestBetaWait(unittest.TestCase):
+    def setUp(self):
+        self.latest = {
+            "_id": "cm", "appId": "app", "fileWorkflowId": "ios-internal-auto", "branch": "main",
+            "status": "finished", "commit": ANDROID_SHA,
+            "dynamicConfig": {"environment": {"variables": {"OMI_RELEASE_SOURCE_SHA": IOS_SHA, "OMI_RELEASE_PLATFORM": "ios"}}},
+            "buildActions": [{"name": "Verify dispatcher source pin", "status": "success"}],
+            "appStoreConnectTasks": [{"buildId": "cm", "name": "App Store Connect distribution", "status": "failed"}],
+            "artefacts": [{"type": "ipa", "version": "1.0.612", "versionCode": "1786"}],
+        }
+        self.builds = [
+            {"id": n, "attributes": {"version": n, "expired": False, "processingState": "VALID"},
+             "relationships": {"preReleaseVersion": {"data": {"id": "release"}}, "buildBetaDetail": {"data": {"id": n}}}}
+            for n in ("1786", "1780")
+        ]
+        self.current = {"internalBuildState": "IN_BETA_TESTING", "externalBuildState": "READY_FOR_BETA_SUBMISSION"}
+        self.other = {"externalBuildState": "WAITING_FOR_BETA_REVIEW"}
+        data = {"data": self.builds, "included": [
+            {"type": "preReleaseVersions", "id": "release", "attributes": {"version": "1.0.612"}},
+            {"type": "buildBetaDetails", "id": "1786", "attributes": self.current},
+            {"type": "buildBetaDetails", "id": "1780", "attributes": self.other},
+        ]}
+        self.asc = unittest.mock.Mock(return_value=(200, data))
+        for mock in (
+            patch.dict(mod.os.environ, {"APP_STORE_CONNECT_ISSUER_ID": "issuer"}),
+            patch.dict(sys.modules, {"mobile_daily_train": SimpleNamespace(APP_ID="id", _asc_rest_json=self.asc)}),
+            patch.object(mod, "_api_get", return_value={"builds": [self.latest]}),
+            patch.object(mod, "is_ancestor", return_value=True),
+            patch.object(mod.subprocess, "run", return_value=SimpleNamespace(returncode=0)),
+        ):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_same_source_beta_wait_is_read_only(self):
+        self.assertEqual(mod.ios_beta_wait("app", "token"), "1.0.612/1786")
+        self.assertEqual(self.asc.call_args.args[0], "GET")
+        self.assertEqual(mod.subprocess.run.call_args.args[0][3:], [IOS_SHA, "HEAD", "--", "app", "codemagic.yaml"])
+
+    def test_different_inputs_or_unverified_pin_never_defer(self):
+        mod.subprocess.run.return_value.returncode = 1
+        self.assertIsNone(mod.ios_beta_wait("app", "token"))
+        mod.subprocess.run.return_value.returncode = 0
+        self.latest["buildActions"][0]["status"] = "failed"
+        self.assertIsNone(mod.ios_beta_wait("app", "token"))
+        self.asc.assert_not_called()
+
+    def test_only_retry_a_failed_task_bound_to_the_exact_pinned_archive(self):
+        for obj, change in (
+            (self.latest, {"branch": "other"}),
+            (self.latest["appStoreConnectTasks"][0], {"buildId": "other"}),
+            (self.latest["appStoreConnectTasks"][0], {"status": "finished"}),
+            (self.latest["dynamicConfig"]["environment"]["variables"], {"OMI_RELEASE_SOURCE_SHA": ""}),
+        ):
+            with self.subTest(change=change), patch.dict(obj, change):
+                self.assertIsNone(mod.ios_beta_wait("app", "token"))
+        self.asc.assert_not_called()
+
+    def test_require_current_internal_installability_and_another_review(self):
+        for obj, change in (
+            (self.current, {"internalBuildState": "PROCESSING"}),
+            (self.current, {"externalBuildState": "IN_BETA_TESTING"}),
+            (self.other, {"externalBuildState": "IN_BETA_TESTING"}),
+            (self.builds[0]["attributes"], {"version": "1788"}),
+            (self.builds[0]["attributes"], {"expired": True}),
+            (self.builds[1]["relationships"]["preReleaseVersion"]["data"], {"id": "other"}),
+        ):
+            with self.subTest(change=change), patch.dict(obj, change):
+                self.assertIsNone(mod.ios_beta_wait("app", "token"))
+
+
+def queued_ios():
+    return {
+        "appId": "app", "fileWorkflowId": "ios-internal-auto", "branch": "main", "status": "queued",
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "dynamicConfig": {"environment": {"variables": {"OMI_RELEASE_PLATFORM": "ios", "OMI_RELEASE_SOURCE_SHA": IOS_SHA}}},
+    }
+
+
+class TestActiveSource(unittest.TestCase):
+    def test_only_equivalent_recent_main_builds_can_defer(self):
+        def check(**fields):
+            return mod.active_source({**queued_ios(), **fields}, "app", "ios-internal-auto")
+
+        with patch.object(mod, "is_ancestor", return_value=True), patch.object(
+            mod.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+        ) as diff:
+            self.assertEqual(check(), IOS_SHA)
+            self.assertEqual(check(status="building"), IOS_SHA)
+            self.assertEqual(diff.call_args.args[0], [
+                "git", "diff", "--quiet", IOS_SHA, "HEAD", "--", "app/", "codemagic.yaml", ".github/scripts",
+            ])
+            overrides = queued_ios()["dynamicConfig"]
+            variables = overrides["environment"]["variables"]
+            for key, value in (("OMI_RELEASE_PLATFORM", "android"), ("OMI_RELEASE_SOURCE_SHA", "bad"), ("OTHER", "1")):
+                with patch.dict(variables, {key: value}):
+                    self.assertIsNone(check(dynamicConfig=overrides))
+            for changed in ({"status": "failed"}, {"status": "finished"}, {"status": "canceled"}, {"branch": "dev"},
+                            {"appId": "other"}, {"tag": "test"}, {"fileWorkflowId": "android-internal-auto"},
+                            {"createdAt": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()},
+                            {"createdAt": "invalid"}, {"createdAt": None}, {"dynamicConfig": None}):
+                self.assertIsNone(check(**changed))
+            diff.return_value.returncode = 1
+            self.assertIsNone(check())
+            diff.return_value.returncode = 128
+            self.assertIsNone(check())
+        with patch.object(mod, "is_ancestor", return_value=False):
+            self.assertIsNone(check())
 
 
 class TestProviderRouting(unittest.TestCase):
@@ -423,6 +732,49 @@ class TestProviderRouting(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(mod.main(["--event", event, "--app-id", "app", "--source-sha", ANDROID_SHA]), 0)
         return output.getvalue()
+
+    def test_android_pause_preserves_ios_and_skips_both_android_providers(self):
+        for direct in ("false", "true"):
+            for event in ("schedule", "workflow_dispatch"):
+                with self.subTest(direct=direct, event=event), patch.dict(
+                    mod.os.environ, ANDROID_INTERNAL_BUILD_PAUSED="true", ANDROID_INTERNAL_BUILD_DIRECT_GHA=direct
+                ), patch.object(mod, "last_built", return_value=None), patch.object(
+                    mod, "last_github_android_build"
+                ) as baseline, patch.object(mod, "app_commits_since", return_value=["HEAD"]), patch.object(
+                    mod, "ios_beta_wait", return_value=None
+                ), patch.object(mod, "dispatch") as cm, patch.object(mod, "dispatch_github_android") as gh:
+                    self.assertIn("android-internal-auto paused", self._main(event))
+                    cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", "main", ANDROID_SHA)
+                    baseline.assert_not_called()
+                    gh.assert_not_called()
+
+    def test_queued_ios_keeps_pending_count_and_dispatches_android(self):
+        with patch.object(mod, "_api_get", return_value={"builds": [queued_ios()]}), patch.object(
+            mod, "app_commits_since", return_value=["HEAD"]
+        ), patch.object(mod.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=ANDROID_SHA)), patch.object(
+            mod, "ios_beta_wait"
+        ) as beta, patch.object(mod, "dispatch") as cm:
+            output = self._main("schedule")
+        self.assertIn("ios-internal-auto_pending=1", output)
+        self.assertIn("ios-internal-auto in flight", output)
+        beta.assert_not_called()
+        cm.assert_called_once_with("app", "android-internal-auto", "cm-token", "main", ANDROID_SHA)
+
+    def test_wait_keeps_ios_pending_without_blocking_android(self):
+        for android in ([], ["HEAD"]):
+            with patch.object(mod, "last_built", return_value=None), patch.object(
+                mod, "app_commits_since", side_effect=[["HEAD"], android]
+            ), patch.object(mod, "ios_beta_wait", return_value="1.0.612/1786"), patch.object(mod, "dispatch") as cm:
+                output = self._main("schedule")
+                self.assertIn("ios-internal-auto_pending=1", output)
+                self.assertEqual([call.args[1] for call in cm.call_args_list], ["android-internal-auto"] if android else [])
+
+    def test_unavailable_wait_check_preserves_retry(self):
+        with patch.object(mod, "last_built", return_value=None), patch.object(
+            mod, "app_commits_since", side_effect=[["HEAD"], []]
+        ), patch.object(mod, "ios_beta_wait", side_effect=TimeoutError), patch.object(mod, "dispatch") as cm:
+            self.assertIn("unconfirmed", self._main("schedule"))
+            cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", "main", ANDROID_SHA)
 
     def test_default_manual_routes_both_platforms_to_codemagic(self):
         for toggle in (None, "false", "TRUE"):
@@ -456,7 +808,7 @@ class TestProviderRouting(unittest.TestCase):
             mod, "dispatch_github_android"
         ) as dispatch:
             output = self._main("schedule")
-        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", platform="ios")
+        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", platform="ios", in_flight={})
         gh.assert_called_once_with("gh-token")
         self.assertEqual([item.args[0] for item in pending.call_args_list], [IOS_SHA, ANDROID_SHA])
         dispatch.assert_not_called()
@@ -471,7 +823,7 @@ class TestProviderRouting(unittest.TestCase):
             mod, "dispatch", return_value="cm-run"
         ) as cm_dispatch, patch.object(mod, "dispatch_github_android", return_value=None) as gh_dispatch:
             self._main("schedule")
-        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", platform="ios")
+        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", platform="ios", in_flight={})
         cm_dispatch.assert_not_called()
         gh_dispatch.assert_called_once_with("gh-token", "main", ANDROID_SHA)
 
@@ -532,9 +884,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 PIN_SCRIPT = REPO_ROOT / "app/scripts/checkout_release_source_pin.sh"
 
 
-class TestCodemagicSourcePinCheckout(unittest.TestCase):
-    """The Codemagic side of the pin: build the evaluated commit or fail closed."""
-
+class _GitFixture(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -554,6 +904,36 @@ class TestCodemagicSourcePinCheckout(unittest.TestCase):
     def _commit(self, message):
         self._git("commit", "--quiet", "--allow-empty", "-m", message)
         return self._git("rev-parse", "HEAD")
+
+
+class TestScheduledBuildPaths(_GitFixture):
+    def test_release_checks_alone_do_not_restart_the_soak(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.repo)
+        scripts = self.repo / "app/scripts"
+        scripts.mkdir(parents=True)
+        (self.repo / "app/AGENTS.md").touch()
+        for name in ("mobile_daily_train.py", "mobile_release_health.py", "mobile_release_health_test.py"):
+            (scripts / name).touch()
+        self._git("add", "app")
+        baseline = self._commit("release checks only")
+        self.assertEqual(mod.app_commits_since(self.first), [])
+
+        (scripts / "mobile_daily_train.py").write_text("# rollout change")
+        (self.repo / "app/lib").mkdir()
+        (self.repo / "app/lib/main.dart").touch()
+        self._git("add", "app")
+        mixed = self._commit("app and rollout change")
+        self.assertEqual(mod.app_commits_since(baseline), [mixed])
+
+        (scripts / "shorebird_release.sh").touch()
+        self._git("add", "app")
+        script = self._commit("change the binary builder")
+        self.assertEqual(mod.app_commits_since(mixed), [script])
+
+
+class TestCodemagicSourcePinCheckout(_GitFixture):
+    """The Codemagic side of the pin: build the evaluated commit or fail closed."""
 
     def _run(self, pin, **extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "CM_"))}

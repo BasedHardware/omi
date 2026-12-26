@@ -91,6 +91,31 @@ void main() {
     expect(heldAudioPhoneEligible(phone(phase: OnDeviceModelPhase.unsupported)), isFalse);
   });
 
+  testWidgets('Always enables local custody on a paid phone with the model installed', (tester) async {
+    final controller = phone()..updateEntitlement(atCap: false, paid: true);
+    await pump(tester, SaveLiveHoursRow(controller: controller, paid: true));
+    expect(controller.shouldKeepAudioLocal, isFalse);
+    await tester.tap(find.text('Always transcribe on this phone'));
+    await tester.pumpAndSettle();
+    expect(controller.settings.enabled, isTrue);
+    expect(controller.shouldKeepAudioLocal, isTrue);
+    await tester.tap(find.text('Always transcribe on this phone'));
+    await tester.pumpAndSettle();
+    expect(controller.shouldKeepAudioLocal, isFalse);
+    expect(controller.settings.enabled, isTrue);
+  });
+
+  testWidgets('canceling required model setup leaves Always off', (tester) async {
+    final controller = phone(phase: OnDeviceModelPhase.notDownloaded);
+    await pump(tester, SaveLiveHoursRow(controller: controller, paid: true));
+    await tester.tap(find.text('Always transcribe on this phone'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(controller.settings.enabled, isFalse);
+    expect(controller.settings.saveLiveHours, isFalse);
+  });
+
   testWidgets('save-live-hours stays for a paid owner on a capable phone', (tester) async {
     await pump(tester, SaveLiveHoursRow(controller: phone(), paid: true, onChanged: (_) {}));
     expect(find.byKey(const Key('held_audio_usage_toggle')), findsOneWidget);

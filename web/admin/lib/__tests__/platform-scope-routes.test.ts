@@ -18,6 +18,7 @@ vi.mock("@/lib/auth", () => ({
   requireScope: vi.fn(async () => testIdentity(undefined, "test")),
 }));
 vi.mock("@/lib/payload-cache", () => ({
+  MAX_PRECOMPUTED_AGE_MS: 3 * 60 * 60 * 1000,
   getPayload: vi.fn(async () => null),
   setPayload: vi.fn(async () => undefined),
   withFreshness: (data: Record<string, unknown>, freshAt: number) => ({

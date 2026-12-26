@@ -80,7 +80,8 @@ CLAIMABLE_RULE_LIVE: dict[str, Any] = {
   (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
 )""",
 }
-CLAIMABLE_RULE: dict[str, Any] = {
+# Rev 30 form: capacity freshness cutoff 60 s (superseded by CLAIMABLE_RULE).
+CLAIMABLE_RULE_60: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_admissible_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
     'name': {
@@ -120,6 +121,43 @@ and on (namespace, worker_release) (
   ) == 3
 )""",
 }
+# A 45 s capacity refresh plus reads and scrape lands at 60-80 s, so a 60 s
+# cutoff dropped the metric (FailedGetExternalMetric); 120 s keeps it served.
+CAPACITY_GUARD_60 = 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)'
+CAPACITY_GUARD = 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)'
+CLAIMABLE_RULE: dict[str, Any] = {
+    **CLAIMABLE_RULE_60,
+    'metricsQuery': CLAIMABLE_RULE_60['metricsQuery'].replace(CAPACITY_GUARD_60, CAPACITY_GUARD),
+}
+# SCA-5987: the same rule over FRESH and RECENT only, a pinned addition. DEEP is
+# idle-only work the pump already keeps out of the chain metric; the batch HPA
+# reads this rule only when the chart sets autoscaling.claimableExcludesDeep.
+FOREGROUND_CLAIMABLE_RULE: dict[str, Any] = {
+    **CLAIMABLE_RULE,
+    'name': {**CLAIMABLE_RULE['name'], 'as': 'omi_batch_pipeline_foreground_claimable_ready_units'},
+    'metricsQuery': CLAIMABLE_RULE['metricsQuery']
+    .replace('priority=~"fresh|recent|deep",<<', 'priority=~"fresh|recent",<<')
+    .replace(') == 3', ') == 2'),
+}
+ADMISSIBLE_QUERY_60 = """sum by (namespace, worker_release) (
+  max by (namespace, worker_release, priority) (
+    omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
+    and on (namespace, worker_release, pod)
+    (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+  )
+)
+and on (namespace, worker_release) (
+  count by (namespace, worker_release) (
+    max by (namespace, worker_release, priority) (
+      omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
+      and on (namespace, worker_release, pod)
+      (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+    )
+  ) == 3
+)"""
+ADMISSIBLE_QUERY = ADMISSIBLE_QUERY_60.replace(
+    'capacity_refreshed_at_seconds < 60)', 'capacity_refreshed_at_seconds < 120)'
+)
 # The worker heartbeat keeps non-leader pods in the GPU busy-time HPA metric.
 BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
@@ -160,6 +198,64 @@ BATCH_PIPELINE_CHAIN_RULE_LIVE: dict[str, Any] = {
         ')'
     ),
 }
+# SCA-5987 (David, 2026-12-17): GPU leaf stage time, deep-split per process, with a
+# worker_flight lock backstop and a fleet fail-to-max branch. A pinned addition: the
+# batch HPA reads it only when the chart sets autoscaling.useGpuStageBusy.
+GPU_STAGE_LOCK_BACKSTOP = 0.66  # HPA chain target 0.56 / 0.85 queueing lock occupancy
+GPU_STAGE_FAIL_TO_MAX_SHARE = 0.05  # fleet GPU share of flight time; 7d min 0.17
+BATCH_PIPELINE_GPU_STAGE_RULE: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {
+        'matches': '^omi_batch_pipeline_stage_seconds_sum$',
+        'as': 'omi_batch_pipeline_gpu_stage_busy_seconds',
+    },
+    'metricsQuery': """(
+  sum by (namespace) (
+    max by (namespace, pod) (
+      (
+        sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}) < 60)))
+        * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+        / clamp_min(sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}) < 60))), 1e-9)
+        >= 0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+      )
+      or
+      0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+    )
+    and on (namespace, pod)
+    (
+      (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+      and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+    )
+  )
+  and on (namespace)
+  (
+    sum by (namespace) (
+      (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}) < 60))
+      and on (namespace, pod) (
+        (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+        and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+      )
+    )
+    >= 0.05 * sum by (namespace) (
+      (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}) < 60))
+      and on (namespace, pod) (
+        (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+        and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+      )
+    )
+  )
+)
+or
+count by (namespace) (
+  max by (namespace, pod) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+  and on (namespace, pod)
+  (
+    (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+    and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+  )
+)""",
+}
 # Parakeet queue-age rules (50737e86a7), held back from prod for the Listen-only
 # render; dev serves them already.
 PARAKEET_QUEUE_RULES: list[dict[str, Any]] = [
@@ -199,19 +295,73 @@ LISTEN_WS_QUERIES = {
         'pod!~"prod-omi-backend-listen-slot-b-.*"})',
     ),
 }
-# Reviewed listen HPA change (BasedHardware/omi#27963): count only 101 upgrades
-# and keep the metric present at zero so the HPA can still scale down.
-LISTEN_REQUESTS_QUERIES = {
-    'metricsQuery': (
-        'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:])',
-        'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)',
-    ),
+# SCA-5987 (David, 2026-12-19): a time-of-day batch GPU floor, a pinned addition. A
+# zonal L4 stockout can last all day (12-19: 13 Pending runs 07:35-22:50Z) and a node
+# lands about once an hour while short, so the weekday fleet is held from before the
+# US day instead of bought on demand. Peak: Mon-Fri 08:00Z to Tue-Sat 04:00Z, i.e.
+# 03:00-23:00 US Eastern standard time (an hour later in EDT). The batch HPA reads it
+# with target 1 when the chart sets autoscaling.scheduledFloor, so the value is the
+# replica floor; the HPA takes the max with the demand metrics.
+SCHEDULED_FLOOR_OFF_PEAK = 6
+SCHEDULED_FLOOR_PEAK = 10
+SCHEDULED_FLOOR_STATIC = f"""{SCHEDULED_FLOOR_OFF_PEAK} + {SCHEDULED_FLOOR_PEAK - SCHEDULED_FLOOR_OFF_PEAK} * (
+    (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+    + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
+  )"""
+SCHEDULED_FLOOR_ANCHOR = """max by (namespace, worker_release) (
+  0 * omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>}
+)
+"""
+# #29349 form: the static schedule alone (superseded by SCHEDULED_FLOOR_RULE).
+SCHEDULED_FLOOR_RULE_STATIC: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_claimable_refreshed_at_seconds{namespace!="",worker_release!=""}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {
+        'matches': '^omi_batch_pipeline_claimable_refreshed_at_seconds$',
+        'as': 'omi_batch_pipeline_scheduled_floor_replicas',
+    },
+    'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
+  {SCHEDULED_FLOOR_STATIC}
+)""",
 }
-# Only these changes to existing rules and the pinned shadow addition above
+# David, 2026-12-22 (event:ev-879da04e1736ae72d5ec): the floor follows 7 days of measured
+# demand (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). While that series
+# is absent or its last sample is 15 m old, the static schedule above answers. A range is
+# needed for the age check: an instant read drops the 5 m series between evaluations.
+SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+    **SCHEDULED_FLOOR_RULE_STATIC,
+    'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
+  max(last_over_time(omi:batch_gpu_auto_floor_replicas[15m]))
+  or
+  {SCHEDULED_FLOOR_STATIC}
+)""",
+}
+# Listen HPA request guard: the 101-only form (BasedHardware/omi#27963) served from
+# 2026-12-13, and the SCA-8045 revert restores the all-codes form. Either may be
+# live; the last entry is the reviewed target.
+LISTEN_REQUESTS_ALL_CODES = 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:])'
+LISTEN_REQUESTS_UPGRADES_ONLY = 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)'
+# SCA-8856: listend took /v4/listen at the LB, so the target sums both backends, and the series
+# query is the always-present replica count so a quiet LB series cannot drop the rule.
+LISTEN_REQUESTS_BOTH_BACKENDS = 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=~"custom-domains-api-omi-me-(backend-listen|listend)-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)'
+LISTEN_REQUESTS_SERIES = 'kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}'
+LISTEN_REQUESTS_QUERIES = {
+    'seriesQuery': (
+        'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count'
+        '{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"}',
+        LISTEN_REQUESTS_SERIES,
+    ),
+    'metricsQuery': (LISTEN_REQUESTS_UPGRADES_ONLY, LISTEN_REQUESTS_ALL_CODES, LISTEN_REQUESTS_BOTH_BACKENDS),
+}
+# Only these changes to existing rules and the pinned additions above
 # may differ from the captured live rules.
 REVIEWED_TRANSITIONS = {
     'backend_listen_active_ws_connections_per_pod': ('listen', LISTEN_WS_QUERIES),
     'backend_listen_requests_per_pod': ('listen requests', LISTEN_REQUESTS_QUERIES),
+    'omi_batch_pipeline_admissible_ready_units': (
+        'batch capacity freshness',
+        {'metricsQuery': (ADMISSIBLE_QUERY_60, ADMISSIBLE_QUERY)},
+    ),
     'omi_batch_pipeline_gpu_chain_busy_seconds': (
         'batch worker GPU busy',
         {'metricsQuery': (BATCH_PIPELINE_CHAIN_RULE_LIVE['metricsQuery'], BATCH_PIPELINE_CHAIN_RULE['metricsQuery'])},
@@ -246,10 +396,27 @@ def expected_config(live):
     shadow = [r for r in expected['externalRules'] if r['name']['as'] == CLAIMABLE_RULE['name']['as']]
     if not shadow:
         expected['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
-    elif shadow == [CLAIMABLE_RULE_LIVE]:
+    elif shadow in ([CLAIMABLE_RULE_LIVE], [CLAIMABLE_RULE_60]):
         shadow[0].update(copy.deepcopy(CLAIMABLE_RULE))
     elif shadow != [CLAIMABLE_RULE]:
         raise ValueError('Unexpected live claimable shadow rule: reconcile and review first')
+    gpu_stage = [r for r in expected['externalRules'] if r['name']['as'] == BATCH_PIPELINE_GPU_STAGE_RULE['name']['as']]
+    if not gpu_stage:
+        expected['externalRules'].append(copy.deepcopy(BATCH_PIPELINE_GPU_STAGE_RULE))
+    elif gpu_stage != [BATCH_PIPELINE_GPU_STAGE_RULE]:
+        raise ValueError('Unexpected live GPU stage busy rule: reconcile and review first')
+    foreground = [r for r in expected['externalRules'] if r['name']['as'] == FOREGROUND_CLAIMABLE_RULE['name']['as']]
+    if not foreground:
+        expected['externalRules'].append(copy.deepcopy(FOREGROUND_CLAIMABLE_RULE))
+    elif foreground != [FOREGROUND_CLAIMABLE_RULE]:
+        raise ValueError('Unexpected live foreground claimable rule: reconcile and review first')
+    floor = [r for r in expected['externalRules'] if r['name']['as'] == SCHEDULED_FLOOR_RULE['name']['as']]
+    if not floor:
+        expected['externalRules'].append(copy.deepcopy(SCHEDULED_FLOOR_RULE))
+    elif floor == [SCHEDULED_FLOOR_RULE_STATIC]:
+        floor[0].update(copy.deepcopy(SCHEDULED_FLOOR_RULE))
+    elif floor != [SCHEDULED_FLOOR_RULE]:
+        raise ValueError('Unexpected live scheduled floor rule: reconcile and review first')
     for slot_b_rule in SLOT_B_LISTEN_RULES:
         name = slot_b_rule['name']['as']
         existing = [rule for rule in expected['externalRules'] if rule['name']['as'] == name]
@@ -278,13 +445,57 @@ def diff(label, before, after):
     )
 
 
-def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes=True):
+# SCA-10327. Keep the normal rules intact. Render these aliases only for
+# the temporary worker HPA, from the same pinned queries the drift check uses.
+CANARY_TARGETS = (
+    (FOREGROUND_CLAIMABLE_RULE, 41000),
+    (BATCH_PIPELINE_GPU_STAGE_RULE, 560),
+    (SCHEDULED_FLOOR_RULE, 1000),
+)
+
+
+def canary_rules():
+    # HPA compares external AverageValue in milli-units to the current
+    # replica count. Preserve the original 10% dead band too. Simply taking
+    # one target off 11 workers of demand would scale a 9+1 fleet up to 11.
+    replicas = 'kube_deployment_spec_replicas{namespace="prod-omi-backend",deployment="prod-omi-batch-pipeline-worker"}'
+    current = f'max by (namespace) ({replicas} and (time() - timestamp({replicas}) < 60))'
+    for original, unit in CANARY_TARGETS:
+        rule = copy.deepcopy(original)
+        rule['name']['as'] += '_minus_one'
+        demand = f"floor(1000 * ({original['metricsQuery']}))"
+        fleet = f'(({current} + 1) * {unit})'
+        # Inside the band return current primary capacity. Outside it the
+        # same absolute delta exceeds 10% of the smaller primary as well.
+        # Never manufacture a sample when demand or the scale is unavailable.
+        rule['metricsQuery'] = (
+            f'((({current} * {unit}) and on(namespace) '
+            f'(10 * abs({demand} - on(namespace) group_left() {fleet}) <= on(namespace) group_left() {fleet})) '
+            f'or on(namespace) (clamp_min({demand} - {unit}, 0) and on(namespace) {current})) / 1000'
+        )
+        yield rule
+
+
+def canary_overlay(external):
+    for original, _ in CANARY_TARGETS:
+        if [r for r in external if r['name']['as'] == original['name']['as']] != [original]:
+            raise ValueError('Unexpected primary rule, cannot reserve a worker')
+    aliases = list(canary_rules())
+    if any(r['name']['as'].endswith('_minus_one') for r in external):
+        raise ValueError('Reserve a worker only once')
+    return external + aliases
+
+
+def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes=True, phrase_boost=False):
     config = yaml.safe_load(next(obj for obj in rendered if obj['kind'] == 'ConfigMap')['data']['config.yaml'])
     live = yaml.safe_load(configmap['data']['config.yaml'])
     actual = normalized_config(config)
     reports = [diff('config.yaml', normalized_config(live), actual)]
     errors = []
     expected = expected_config(live) if allow_reviewed_changes else normalized_config(live)
+    if phrase_boost:
+        expected['externalRules'] = canary_overlay(expected['externalRules'])
+        expected = normalized_config(expected)
     if expected != actual:
         errors.append('Rules differ from the reviewed expectation')
 
@@ -316,9 +527,18 @@ def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes
 
 
 # The only rules a rollback may drop: the additions this reviewed upgrade
-# introduces (shadow claimable rule and Listen slot B rules).
+# introduces (shadow and foreground claimable rules, GPU stage busy rule,
+# scheduled floor rule and Listen slot B rules).
+# A live HPA that consumes one still blocks dropping it (rollback_errors).
 ROLLBACK_REMOVABLE_RULES = frozenset(
-    {CLAIMABLE_RULE['name']['as'], *(rule['name']['as'] for rule in SLOT_B_LISTEN_RULES)}
+    {
+        CLAIMABLE_RULE['name']['as'],
+        BATCH_PIPELINE_GPU_STAGE_RULE['name']['as'],
+        FOREGROUND_CLAIMABLE_RULE['name']['as'],
+        SCHEDULED_FLOOR_RULE['name']['as'],
+        *(rule['name']['as'] for rule in SLOT_B_LISTEN_RULES),
+        *(rule['name']['as'] for rule in canary_rules()),
+    }
 )
 
 
@@ -394,7 +614,7 @@ def rollback_errors(target, configmap, deployment, apiservices, hpas):
         target_claimable = [
             rule for rule in target_config.get('externalRules', []) if rule.get('name', {}).get('as') == claimable_name
         ]
-        if live_claimable == [CLAIMABLE_RULE] and target_claimable == [CLAIMABLE_RULE_LIVE]:
+        if live_claimable in ([CLAIMABLE_RULE], [CLAIMABLE_RULE_60]) and target_claimable == [CLAIMABLE_RULE_LIVE]:
             errors.append(
                 f'Rollback target downgrades live HPA metric {claimable_name} to claimable-only selector; '
                 'switch the HPA back to admissible first and HOLD the rollback'
@@ -432,7 +652,17 @@ def main():
         action='store_true',
         help='print the kubectl --raw read path for every adapter-served metric a live HPA consumes',
     )
+    parser.add_argument(
+        '--phrase-boost-overlay', type=Path, help='emit temporary external rules from prod adapter values'
+    )
+    parser.add_argument('--phrase-boost', action='store_true', help='verify the reviewed temporary adapter additions')
     args = parser.parse_args()
+    if args.phrase_boost_overlay:
+        external = yaml.safe_load(args.phrase_boost_overlay.read_text())['rules']['external']
+        print(yaml.safe_dump({'rules': {'external': canary_overlay(external)}}))
+        return False
+    if args.phrase_boost and (args.rollback_target or args.require_live_config):
+        parser.error('temporary additions are forward only')
     if args.hpa_reads:
         if args.hpas is None or args.configmap is None:
             parser.error('--hpa-reads requires --hpas and --configmap')
@@ -468,6 +698,7 @@ def main():
         yaml.safe_load(args.deployment.read_text()),
         yaml.safe_load(args.apiservices.read_text()),
         allow_reviewed_changes=not args.require_live_config,
+        phrase_boost=args.phrase_boost,
     )
     for report in reports:
         print(report, end='')

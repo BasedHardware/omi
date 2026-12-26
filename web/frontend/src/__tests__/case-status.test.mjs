@@ -1,88 +1,12 @@
-/**
- * Tests for case status page logic.
- * Run: node --test web/frontend/src/app/case/\[ref\]/case-status.test.mjs
- *
- * Uses Node.js built-in test runner (node:test) — no additional deps needed.
- * Tests pure functions and fetch behavior extracted from page.tsx.
- */
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import postcss from 'postcss';
+import tailwindcss from 'tailwindcss';
+import { fileURLToPath } from 'node:url';
 
-// ── Pure logic copied from page.tsx (same implementation) ──────────────
-
-const SUPPORT_EMAIL = 'team@basedhardware.com';
-const EMAIL_RE = /^[a-zA-Z0-9.!#$&'*+/=^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
-
-function safeEmail(raw) {
-  return raw && EMAIL_RE.test(raw) ? raw : SUPPORT_EMAIL;
-}
-
-function formatDate(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function daysSince(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 0;
-  return Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
-}
-
-const REF_RE = /^FU-[A-Fa-f0-9]{6,12}$/i;
-
-const STAGE_META = {
-  none: {
-    label: 'Normal',
-    dot: 'bg-green-400',
-    text: 'text-green-400',
-    bg: 'bg-green-500/[0.06]',
-  },
-  warning: {
-    label: 'Warning',
-    dot: 'bg-amber-400',
-    text: 'text-amber-400',
-    bg: 'bg-amber-500/[0.06]',
-  },
-  throttle: {
-    label: 'Throttled',
-    dot: 'bg-orange-400',
-    text: 'text-orange-400',
-    bg: 'bg-orange-500/[0.06]',
-  },
-  restrict: {
-    label: 'Restricted',
-    dot: 'bg-red-400',
-    text: 'text-red-400',
-    bg: 'bg-red-500/[0.06]',
-  },
-};
-
-// eslint-disable-next-line no-undef
-async function getCaseStatus(ref, fetchFn = globalThis.fetch) {
-  try {
-    const res = await fetchFn(
-      `https://api.omi.me/v1/fair-use/case/${encodeURIComponent(ref)}/status`,
-      {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (res.status === 404) return { kind: 'not_found' };
-    if (!res.ok) return { kind: 'error' };
-    return { kind: 'ok', data: await res.json() };
-  } catch {
-    return { kind: 'error' };
-  }
-}
-
-// ── Tests ──────────────────────────────────────────────────────────────
+process.env.NEXT_PUBLIC_API_BASE_URL = 'https://cases.example.test';
+const { REF_RE, STAGE_META, SUPPORT_EMAIL, daysSince, formatDate, getCaseStatus, safeEmail } =
+  await import('../app/case/[ref]/case-status.mjs');
 
 describe('ref format validation', () => {
   it('accepts valid 6-char hex ref', () => {
@@ -196,6 +120,20 @@ describe('daysSince', () => {
 });
 
 describe('STAGE_META', () => {
+  it('emits every stage color in compiled Tailwind CSS', async () => {
+    const config = fileURLToPath(new URL('../../tailwind.config.ts', import.meta.url));
+    const result = await postcss([tailwindcss(config)]).process('@tailwind utilities;', {
+      from: undefined,
+    });
+    const selectors = new Set();
+    result.root.walkRules(rule => selectors.add(rule.selector));
+    for (const { dot, text, bg } of Object.values(STAGE_META)) {
+      for (const className of [dot, text, bg]) {
+        const selector = '.' + className.replace(/[^a-zA-Z0-9_-]/g, char => '\\' + char);
+        assert.ok(selectors.has(selector), `missing compiled stage color: ${className}`);
+      }
+    }
+  });
   it('has all four stages', () => {
     for (const stage of ['none', 'warning', 'throttle', 'restrict']) {
       assert.ok(STAGE_META[stage], `missing stage: ${stage}`);
@@ -228,7 +166,10 @@ describe('getCaseStatus', () => {
     const result = await getCaseStatus('FU-ABC123', fakeFetch);
     assert.deepEqual(result, { kind: 'ok', data: mockData });
     assert.equal(fakeFetch.mock.calls.length, 1);
-    assert.ok(fakeFetch.mock.calls[0].arguments[0].includes('FU-ABC123'));
+    assert.equal(
+      fakeFetch.mock.calls[0].arguments[0],
+      'https://cases.example.test/v1/fair-use/case/FU-ABC123/status',
+    );
   });
 
   it('returns not_found for 404', async () => {
@@ -265,11 +206,11 @@ describe('getCaseStatus', () => {
     assert.ok(fakeFetch.mock.calls[0].arguments[0].includes('FU-AB%20CD12'));
   });
 
-  it('passes signal option to fetch', async () => {
-    const fakeFetch = mock.fn(async (_url, opts) => {
-      assert.ok(opts.signal, 'signal should be present');
-      return { ok: false, status: 404 };
-    });
+  it('disables caching and passes a timeout signal', async () => {
+    const fakeFetch = mock.fn(async () => ({ ok: false, status: 404 }));
     await getCaseStatus('FU-ABC123', fakeFetch);
+    const options = fakeFetch.mock.calls[0].arguments[1];
+    assert.equal(options.cache, 'no-store');
+    assert.ok(options.signal instanceof AbortSignal);
   });
 });

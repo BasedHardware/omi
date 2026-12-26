@@ -116,5 +116,20 @@ void main() {
       expect(result, isFalse);
       expect(provider.apps.single.enabled, isTrue);
     });
+
+    test('a catalog refresh that shrinks appLoading mid-toggle does not throw RangeError', () async {
+      provider = AppProvider();
+      provider.appLoading = [false, false];
+      provider.enableAppOverride = (String id) async {
+        // A concurrent catalog refresh rebuilds appLoading for a shorter list.
+        provider.appLoading = [false];
+        return (false, '');
+      };
+
+      final result = await provider.toggleApp('app_123', true, 1);
+
+      expect(result, isFalse);
+      expect(provider.appLoading, [false]);
+    });
   });
 }

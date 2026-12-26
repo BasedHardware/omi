@@ -1,7 +1,14 @@
 """The "Your summary is ready" push: one for each of a new owner's first three summarized conversations.
 
 Runs inside the notifications job (every 15 minutes). ``SUMMARY_READY_PUSH_MODE`` is ``off``
-unless set: ``dry_run`` logs who would get the push and writes nothing, ``on`` sends it.
+unless set: ``dry_run`` logs who would get the push and writes nothing, ``on`` sends it. That env
+var is the hard switch. The Omi rule ``summary-ready-push`` is the normal one (inactive is off,
+variant ``dry_run`` a dry run) and its payload carries what the push says and when: title, plain
+body, whether the body is built from the summary, the tap target, the local hours it may go in,
+the daily cap and text in other languages (utils/other/retention_push_config.py). What is said
+below is the built-in values, used for any field the payload leaves out, for a payload that does
+not read (said at error level and counted as a ``feature_flags`` fallback) and when no rule was
+written.
 
 Who gets it:
 
@@ -53,14 +60,21 @@ from prometheus_client import REGISTRY, Counter as PrometheusCounter
 import database.notifications as notification_db
 import database.summary_ready_push as summary_db
 import database.summary_ready_push_claims as claims
+import utils.other.retention_push_config as push_config
+import utils.other.retention_push_rule as push_rule
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, run_blocking
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
+from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 
 logger = logging.getLogger(__name__)
 
 MODE_ENV = 'SUMMARY_READY_PUSH_MODE'
 MODE_OFF, MODE_DRY_RUN, MODE_ON = 'off', 'dry_run', 'on'
+RULE_KEY = 'summary-ready-push'
+assert RULE_KEY == push_config.SUMMARY_READY_KEY
+# The built-in values: what the push says and when unless the rule's payload says otherwise.
+BUILT_IN = push_config.BUILT_IN_SUMMARY_READY
 
 SIGNUP_LOOKBACK = timedelta(days=28)
 WINDOW = timedelta(days=14)
@@ -74,14 +88,14 @@ FRESH_FOR = timedelta(hours=1)
 
 # Hard ceiling on pushes per UTC day. The prod dry run on 2026-12-08 logged 3 distinct pairs in
 # 45 minutes of the US night (about 100 a day at that rate); this leaves room for daytime and growth.
-MAX_SENDS_PER_DAY = 1000
+MAX_SENDS_PER_DAY = BUILT_IN.daily_cap
 MAX_SIGNUPS_PER_PASS = 20000
 
-QUIET_HOURS_START, QUIET_HOURS_END = 22, 8
+QUIET_HOURS_START, QUIET_HOURS_END = BUILT_IN.send_until_hour, BUILT_IN.send_from_hour
 ONBOARDING_SOURCE = 'onboarding'
 
-PUSH_TITLE = 'Your summary is ready'
-FALLBACK_BODY = 'Tap to read it.'
+PUSH_TITLE = BUILT_IN.title
+FALLBACK_BODY = BUILT_IN.body
 _MAX_TITLE_CHARS = 60
 
 # Same budget discipline as the silent-device pass: the job's task timeout is shared with the
@@ -112,17 +126,31 @@ def _sent_counter() -> PrometheusCounter:
 SENT_TOTAL = _sent_counter()
 
 
-def mode() -> str:
+def env_mode() -> str:
     """off unless the env names dry_run or on; anything unreadable is off."""
     value = os.getenv(MODE_ENV, MODE_OFF).strip().lower()
     return value if value in (MODE_DRY_RUN, MODE_ON) else MODE_OFF
+
+
+def mode() -> str:
+    """The env var is the hard switch; the Omi rule, once written, the normal one."""
+    return push_rule.mode(RULE_KEY, env_mode())
 
 
 def _plural(count: int, word: str) -> str:
     return f'{count} {word}' if count == 1 else f'{count} {word}s'
 
 
-def push_body(conversation: summary_db.EarlyConversation) -> str:
+def push_text(
+    conversation: summary_db.EarlyConversation, plan: push_config.SummaryReadyPlan = BUILT_IN, language: Any = None
+) -> Tuple[str, str, bool]:
+    """(title, body, whether the body is the plain one) for this account's push."""
+    title, plain, from_summary = plan.text(language)
+    body = push_body(conversation, plain) if from_summary else plain
+    return title, body, body == plain
+
+
+def push_body(conversation: summary_db.EarlyConversation, plain: str = FALLBACK_BODY) -> str:
     """For example "3 topics and 2 tasks from Planning with Anna"; plain when the summary says too little."""
     counts = []
     if conversation.topics > 0:
@@ -131,17 +159,17 @@ def push_body(conversation: summary_db.EarlyConversation) -> str:
         counts.append(_plural(conversation.tasks, 'task'))
     title = conversation.title
     if not counts or not title:
-        return FALLBACK_BODY
+        return plain
     if len(title) > _MAX_TITLE_CHARS:
         title = title[: _MAX_TITLE_CHARS - 3].rstrip() + '...'
     return f"{' and '.join(counts)} from {title}"
 
 
-def push_data(conversation_id: str) -> dict:
+def push_data(conversation_id: str, plan: push_config.SummaryReadyPlan = BUILT_IN) -> dict:
     return {
         'type': 'summary_ready',
         'conversation_id': conversation_id,
-        'navigate_to': f'/conversation/{conversation_id}',
+        'navigate_to': plan.navigate_to(conversation_id),
     }
 
 
@@ -154,14 +182,20 @@ def _local_hour(time_zone: Any, now: datetime) -> Optional[int]:
         return None
 
 
-def account_refusal(user: Mapping[str, Any], now: datetime) -> Optional[str]:
+def _quiet(local_hour: int, plan: push_config.SummaryReadyPlan) -> bool:
+    return local_hour >= plan.send_until_hour or local_hour < plan.send_from_hour
+
+
+def account_refusal(
+    user: Mapping[str, Any], now: datetime, plan: push_config.SummaryReadyPlan = BUILT_IN
+) -> Optional[str]:
     """Why this account gets no push now, from its user document alone; None when it may."""
     if user.get('notifications_enabled') is False:
         return 'notifications_off'
     local_hour = _local_hour(user.get('time_zone'), now)
     if local_hour is None:
         return 'time_zone_unknown'
-    if local_hour >= QUIET_HOURS_START or local_hour < QUIET_HOURS_END:
+    if _quiet(local_hour, plan):
         return 'quiet_hours'
     return None
 
@@ -199,6 +233,8 @@ class _PassClock:
     """The pass's own clock: ``now`` at its start plus the time since, and its cutoff for taking a push."""
 
     def __init__(self, now: datetime, started: float) -> None:
+        # What the push says and when, as its rule read at the start of the pass.
+        self.plan = BUILT_IN
         self._now = now
         self._started = started
         self._claim_until = started + PASS_BUDGET_SECONDS + _CLAIM_GRACE_SECONDS
@@ -211,12 +247,18 @@ class _PassClock:
         return self._now + timedelta(seconds=at - self._started)
 
 
-def _still_admitted(at: Optional[datetime], day: str, time_zone: Any, row: summary_db.EarlyConversation) -> bool:
+def _still_admitted(
+    at: Optional[datetime],
+    day: str,
+    time_zone: Any,
+    row: summary_db.EarlyConversation,
+    plan: push_config.SummaryReadyPlan = BUILT_IN,
+) -> bool:
     """Clock-only checks, no I/O: inside the cutoff, same UTC day as the slot, not quiet hours, still fresh."""
     if at is None or _utc_day(at) != day:
         return False
     local_hour = _local_hour(time_zone, at)
-    if local_hour is None or local_hour >= QUIET_HOURS_START or local_hour < QUIET_HOURS_END:
+    if local_hour is None or _quiet(local_hour, plan):
         return False
     return conversation_refusal(row, at) is None
 
@@ -300,10 +342,11 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     at = clock.admission_time()
     if at is None:
         return PAST_CUTOFF
-    refusal = account_refusal(fresh_user, at) or conversation_refusal(fresh, at)
+    plan = clock.plan
+    refusal = account_refusal(fresh_user, at, plan) or conversation_refusal(fresh, at)
     if refusal is not None or fresh is None:
         return refusal or 'conversation_gone'
-    body = push_body(fresh)
+    title, body, plain_body = push_text(fresh, plan, fresh_user.get('language'))
     if dry_run:
         if not _dry_run_owns(fresh, now):
             return WOULD_SEND_REPEAT
@@ -312,11 +355,11 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
             uid,
             fresh.id,
             slot,
-            body == FALLBACK_BODY,
+            plain_body,
         )
         return WOULD_SEND
     day = _utc_day(at)
-    if not claims.reserve_daily_slot(day, MAX_SENDS_PER_DAY):
+    if not claims.reserve_daily_slot(day, plan.daily_cap):
         return DAILY_CAP
     if not claims.claim_conversation(uid, fresh.id):
         return 'already_sent'
@@ -330,7 +373,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     # never adds one.
     time_zone = fresh_user.get('time_zone')
     fresh = summary_db.get_early_conversation(uid, candidate.id)
-    if fresh is None or not _still_admitted(clock.admission_time(), day, time_zone, fresh):
+    if fresh is None or not _still_admitted(clock.admission_time(), day, time_zone, fresh, plan):
         return PAST_CUTOFF
     # The dispatcher reads the deletion marker and the tokens itself; it asks this once more
     # after them, right before FCM.
@@ -339,7 +382,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     checked = fresh
 
     def still_admitted() -> bool:
-        admitted = _still_admitted(clock.admission_time(), day, time_zone, checked)
+        admitted = _still_admitted(clock.admission_time(), day, time_zone, checked, plan)
         if not admitted:
             declined.append(True)
         return admitted
@@ -347,11 +390,11 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     outcome = dispatch_notification(
         NotificationIntent(
             user_id=uid,
-            title=PUSH_TITLE,
+            title=title,
             body=body,
             source='summary_ready_push',
             kind=NotificationKind.SUMMARY_READY,
-            data=push_data(fresh.id),
+            data=push_data(fresh.id, plan),
             before_send=still_admitted,
         )
     )
@@ -360,6 +403,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     if not outcome.delivered:
         return NOT_DELIVERED
     SENT_TOTAL.inc()
+    record_custody_cohort_signal(uid, 'summary_ready_push_sent')
     logger.info('summary_ready_push sent uid=%s conversation_id=%s slot=%d', uid, fresh.id, slot)
     return SENT
 
@@ -375,7 +419,8 @@ def _tick_order(uid: str, now: datetime) -> str:
 
 async def run_summary_ready_push(now: Optional[datetime] = None) -> Optional[Counter[str]]:
     """One pass over recently signed-up accounts. None when the switch is off."""
-    current_mode = mode()
+    # The rule is read off the event loop: the first read of a process goes to the flag store.
+    current_mode = await run_blocking(db_executor, mode)
     if current_mode == MODE_OFF:
         return None
     now = now if now is not None else datetime.now(timezone.utc)
@@ -384,8 +429,19 @@ async def run_summary_ready_push(now: Optional[datetime] = None) -> Optional[Cou
     clock = _PassClock(now, started)
     outcomes: Counter[str] = Counter()
     day = _utc_day(now)
+    plan = clock.plan = await run_blocking(db_executor, push_rule.plan, RULE_KEY, 'summary_ready_push', logger)
+    # What this pass says and when, and whether the rule's payload or the built-in values said so.
+    logger.info(
+        'summary_ready_push config %s send_hours_local=%d-%d daily_cap=%d body_from_summary=%s languages=%d',
+        push_rule.config_line(RULE_KEY, plan),
+        plan.send_from_hour,
+        plan.send_until_hour,
+        plan.daily_cap,
+        plan.body_from_summary,
+        len(plan.texts),
+    )
     # A Redis error here ends the pass: no confirmed room under the cap, no push.
-    room = MAX_SENDS_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
+    room = plan.daily_cap - await run_blocking(db_executor, claims.daily_count, day)
     if room <= 0:
         logger.info('summary_ready_push pass mode=%s skipped reason=daily_cap day=%s', current_mode, day)
         outcomes['daily_cap_reached'] = 1
@@ -396,7 +452,7 @@ async def run_summary_ready_push(now: Optional[datetime] = None) -> Optional[Cou
         logger.error('summary_ready_push signups_truncated limit=%d', MAX_SIGNUPS_PER_PASS)
     due: List[Tuple[str, Mapping[str, Any]]] = []
     for uid, user in users:
-        refusal = account_refusal(user, now)
+        refusal = account_refusal(user, now, plan)
         if refusal is None:
             due.append((uid, user))
         else:
@@ -410,7 +466,7 @@ async def run_summary_ready_push(now: Optional[datetime] = None) -> Optional[Cou
         if today != day:
             # The pass crossed UTC midnight: the room left is the new day's.
             day = today
-            room = MAX_SENDS_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
+            room = plan.daily_cap - await run_blocking(db_executor, claims.daily_count, day)
         if room <= 0:
             outcomes[DAILY_CAP] += len(due) - start
             break
@@ -452,7 +508,7 @@ async def run_summary_ready_push(now: Optional[datetime] = None) -> Optional[Cou
 async def run_summary_ready_pass(run_locked: bool) -> None:
     """The job's entry: no pass without the job's run lock, off reads nothing, and neither a
     failure nor a hang escapes (the pass is given up at its timeout)."""
-    if not run_locked or mode() == MODE_OFF:
+    if not run_locked or env_mode() == MODE_OFF:
         return
     try:
         await asyncio.wait_for(run_summary_ready_push(), timeout=PASS_TIMEOUT_SECONDS)

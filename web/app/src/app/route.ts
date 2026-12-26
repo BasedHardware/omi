@@ -8,9 +8,10 @@
  * bundle. In a deployed image, where the source tree is not shipped, that made
  * `/` the only route returning 500 while every client-shell route was fine.
  */
-export function GET(request: Request): Response {
+export function GET(_request: Request): Response {
   return new Response(null, {
     status: 302,
-    headers: { location: new URL('/login', request.url).toString() },
+    // TLS terminates upstream, so the server can see an HTTP request for an HTTPS visit.
+    headers: { location: '/login' },
   });
 }

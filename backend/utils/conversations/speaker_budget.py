@@ -31,7 +31,10 @@ NOTES_RESERVE_SECONDS = 90.0
 # Someone may be waiting on a v3 summary, a finalization job (the first summary of a silence-ended conversation), the
 # processing backlog (the first summary of a held conversation its owner chose to process) and the auto-retry (whose
 # request deadline also covers people, persist and apps after the notes).
-EXTRA_TIME_PATHS = frozenset(('backfill',))
+# The background labels-only rerun (``speaker_label_rerun``) runs after the summary, nobody waits on it, and it has no
+# notes to keep.
+LABELS_PATH = 'labels'
+EXTRA_TIME_PATHS = frozenset(('backfill', LABELS_PATH))
 
 _PATH: ContextVar[str] = ContextVar('speaker_resolution_path', default='other')
 
@@ -77,6 +80,7 @@ def limit_seconds(now: float, budget_seconds: Optional[float] = None) -> float:
     limit = min(configured, DEFAULT_SECONDS)
     if configured > DEFAULT_SECONDS and current_path() in EXTRA_TIME_PATHS:
         outer = [deadline for deadline in (pass_budget.deadline(), request_deadline_absolute()) if deadline is not None]
-        room = min(outer) - NOTES_RESERVE_SECONDS - now if outer else configured
+        reserve = 0.0 if current_path() == LABELS_PATH else NOTES_RESERVE_SECONDS
+        room = min(outer) - reserve - now if outer else configured
         limit = max(limit, min(configured, room))
     return limit if budget_seconds is None else min(limit, budget_seconds)

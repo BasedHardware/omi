@@ -75,3 +75,55 @@ def test_utils_chat_has_no_raw_message_comprehension():
     ]
 
     assert offenders == [], f'raw Message(**record) comprehensions reintroduced at lines {offenders}'
+
+
+class _HistoryRead(Exception):
+    pass
+
+
+def _voice_history_kwargs(monkeypatch, session):
+    import asyncio
+
+    import database.voice_chat_wake as voice_chat_wake
+
+    seen = {}
+
+    async def run_blocking(executor, func, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    def get_messages(*args, **kwargs):
+        seen.update(kwargs)
+        raise _HistoryRead
+
+    async def publish_voice_message(uid, message_id):
+        return None
+
+    monkeypatch.setattr(chat_util, 'run_blocking', run_blocking)
+    monkeypatch.setattr(chat_util, 'transcribe_voice_message_segment', lambda *a, **k: ('hello', 'en'))
+    monkeypatch.setattr(chat_util.chat_db, 'get_chat_session', lambda uid: session)
+    monkeypatch.setattr(chat_util.chat_db, 'add_message_to_chat_session', lambda *a, **k: None)
+    monkeypatch.setattr(chat_util.chat_db, 'add_message', lambda *a, **k: None)
+    monkeypatch.setattr(chat_util.chat_db, 'get_messages', get_messages)
+    monkeypatch.setattr(voice_chat_wake, 'publish_voice_message', publish_voice_message)
+
+    async def drive():
+        stream = chat_util.process_voice_message_segment_stream('a.wav', 'uid', 'en', register_answer=lambda *_: None)
+        assert (await stream.__anext__()).startswith('message: ')
+        try:
+            await stream.__anext__()
+        except _HistoryRead:
+            return
+        raise AssertionError('voice stream did not read chat history')
+
+    asyncio.run(drive())
+    return seen
+
+
+def test_voice_history_reads_only_the_active_chat_session(monkeypatch):
+    session = {'id': 'sess-1', 'created_at': datetime(2026, 1, 1, tzinfo=timezone.utc)}
+
+    assert _voice_history_kwargs(monkeypatch, session)['chat_session_id'] == 'sess-1'
+
+
+def test_voice_history_without_session_reads_unscoped(monkeypatch):
+    assert _voice_history_kwargs(monkeypatch, None).get('chat_session_id') is None

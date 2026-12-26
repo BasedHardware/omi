@@ -3,6 +3,7 @@
 import atexit
 from contextlib import contextmanager
 import importlib.util
+import logging
 import os
 import shutil
 import tempfile
@@ -28,9 +29,45 @@ import types
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
+
+from testing.import_isolation import restore_sys_modules_snapshot
+from testing.protobuf_collection_guard import (  # noqa: F401
+    pytest_pycollect_makemodule,
+    snapshot_guarded_protobuf_modules,
+)
+
+snapshot_guarded_protobuf_modules(origin="tests/unit/conftest.py")
+
+
+def _use_libyaml_for_safe_loads():
+    """Parse ``yaml.safe_load``/``safe_load_all`` with libyaml when PyYAML was built with it.
+
+    Pure-Python tokenization of the runtime manifest alone costs about a third of the
+    1.0 s per-test CPU limit. ``CSafeLoader`` shares SafeLoader's resolver and constructor and
+    raises the same ``yaml.YAMLError`` subclasses; only message wording and end-of-file marks differ.
+    """
+
+    def loader():
+        # Read per call: a test that clears ``__with_libyaml__`` still gets the Python parser.
+        return yaml.CSafeLoader if yaml.__with_libyaml__ else yaml.SafeLoader
+
+    yaml.safe_load = lambda stream: yaml.load(stream, Loader=loader())
+    yaml.safe_load_all = lambda stream: yaml.load_all(stream, Loader=loader())
+
+
+_use_libyaml_for_safe_loads()
 
 # Capture the pure resolver boundary before legacy suites replace package objects.
 import config.rollout_cohorts as _rollout_cohorts
+
+
+@pytest.fixture
+def no_regional_merge_routes(monkeypatch):
+    """Non-audio merge scenarios have no regional uploads. Keep the route lookup offline."""
+    from database import raw_live_routes
+
+    monkeypatch.setattr(raw_live_routes, 'committed_and_pending_routes', lambda uid, cid, *, limit, timeout: [])
 
 
 @pytest.fixture(scope='session', autouse=True)
@@ -46,6 +83,8 @@ def legacy_offline_spend_policy():
 # Legacy suites exercise the shipped episode/capture shape. V3 contracts opt
 # in explicitly and verify the per-owner stage/kill-switch matrix.
 os.environ.setdefault('CONVERSATIONS_V3', 'off')
+# Scheduled Dream passes run without the evidence-reuse shadow; test_dream_reuse opts in explicitly.
+os.environ.setdefault('DREAM_EVIDENCE_REUSE_MODE', 'off')
 
 from tests.unit.memory_import_isolation import (  # noqa: F401 — re-export for test modules
     AutoMockModule as _AutoMockModule,
@@ -250,6 +289,25 @@ _install_cachetools_stub()
 
 
 @pytest.fixture(autouse=True)
+def _restore_sys_modules_per_test():
+    """Undo function-scope ``sys.modules``, ``sys.meta_path``, and root logging mutations."""
+    root_logger = logging.getLogger()
+    saved_disable = root_logger.manager.disable
+    saved_level = root_logger.level
+    saved_handlers = list(root_logger.handlers)
+    with restore_sys_modules_snapshot():
+        try:
+            yield
+        finally:
+            if root_logger.manager.disable != saved_disable:
+                logging.disable(saved_disable)
+            if root_logger.level != saved_level:
+                root_logger.setLevel(saved_level)
+            if root_logger.handlers != saved_handlers:
+                root_logger.handlers[:] = saved_handlers
+
+
+@pytest.fixture(autouse=True)
 def _reset_live_stt_fleet_health():
     """Reset the module-level live STT fleet-health singleton in place.
 
@@ -316,6 +374,30 @@ def _restore_logging_disable():
     previous = logging.root.manager.disable
     yield
     logging.disable(previous)
+
+
+@pytest.fixture(autouse=True)
+def _restore_runtime_stage():
+    """Undo ``OMI_ENV_STAGE`` left by an operator script's ``main()`` under test.
+
+    Left at ``prod``, it makes every later test in the same process read a production
+    runtime (``test_llm_gateway_client_config`` fails on it).
+    """
+    previous = os.environ.get('OMI_ENV_STAGE')
+    yield
+    if previous is None:
+        os.environ.pop('OMI_ENV_STAGE', None)
+    else:
+        os.environ['OMI_ENV_STAGE'] = previous
+
+
+@pytest.fixture(autouse=True)
+def no_deleted_conversations(monkeypatch):
+    """Unit tests have no Firestore, so conversation processing sees nothing deleted unless a test says so."""
+    for name in ('process_conversation', 'lazy_enrichment', 'export_marker'):
+        module = sys.modules.get(f'utils.conversations.{name}')
+        if hasattr(module, 'deleted_ids'):
+            monkeypatch.setattr(module, 'deleted_ids', lambda uid, ids: set())
 
 
 @pytest.fixture(autouse=True)

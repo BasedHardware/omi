@@ -64,10 +64,10 @@ func (s *Service) Conversations(ctx context.Context, call apix.Call, folderID st
 }
 
 // Move files one conversation and returns it as served afterwards. The conversation must
-// be servable before anything is written, as in Python; the move itself decides again on
+// be visible before anything is written, as in Python; the move itself decides again on
 // the stored row inside its transaction.
 func (s *Service) Move(ctx context.Context, call apix.Call, conversationID string, target *string) (View, error) {
-	if _, err := s.ports.Views.One(ctx, call, conversationID); err != nil {
+	if err := s.ports.Views.CheckMove(ctx, call, conversationID); err != nil {
 		return View{}, refused(err)
 	}
 	if err := s.ports.Membership.Move(ctx, call, conversationID, target); err != nil {

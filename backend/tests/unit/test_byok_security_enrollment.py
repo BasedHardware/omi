@@ -147,7 +147,7 @@ class TestBYOKSubscriptionEntitlements:
             'get_plan_limits',
             lambda _plan: PlanLimits(transcription_seconds=37, words_transcribed=50, insights_gained=3),
         )
-        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, simplified: [])
+        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, **_kwargs: [])
         monkeypatch.setattr(users, 'should_show_new_plans', lambda _platform, _version: True)
         monkeypatch.setattr(users, 'get_monthly_usage_for_subscription', lambda _uid: {})
         monkeypatch.setattr(users, 'get_paid_plan_definitions', lambda: [])
@@ -204,7 +204,7 @@ class TestBYOKSubscriptionEntitlements:
             'get_plan_limits',
             lambda _plan: PlanLimits(transcription_seconds=37, words_transcribed=50, insights_gained=3),
         )
-        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, simplified: [])
+        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, **_kwargs: [])
         monkeypatch.setattr(users, 'should_show_new_plans', lambda _platform, _version: True)
         monkeypatch.setattr(users, 'get_monthly_usage_for_subscription', lambda _uid: {})
         monkeypatch.setattr(users, 'get_paid_plan_definitions', lambda: [])
@@ -365,7 +365,7 @@ class TestBYOKMiddlewareValidation:
     def test_validated_keys_survive_async_middleware_boundary(self, monkeypatch):
         from utils.byok import BYOKMiddleware, get_byok_keys, has_validated_byok_keys
 
-        async def run_blocking(_executor, function, *args):
+        async def run_blocking(_executor, function, *args, **_kwargs):
             if function.__name__ == 'verify_token':
                 return 'middleware-user'
             if function.__name__ == '_validated_byok_keys':
@@ -386,7 +386,7 @@ class TestBYOKMiddlewareValidation:
     def test_mismatched_keys_are_rejected_before_route(self, monkeypatch):
         from utils.byok import BYOKMiddleware
 
-        async def run_blocking(_executor, function, *args):
+        async def run_blocking(_executor, function, *args, **_kwargs):
             if function.__name__ == 'verify_token':
                 return 'middleware-user'
             return {}, 'BYOK key fingerprint mismatch for provider: openai'
@@ -413,7 +413,7 @@ class TestBYOKMiddlewareValidation:
     def test_mismatched_keys_reach_byok_recovery_routes_without_keys(self, monkeypatch, path, header):
         from utils.byok import BYOKMiddleware, get_byok_keys, get_byok_key
 
-        async def run_blocking(_executor, function, *args):
+        async def run_blocking(_executor, function, *args, **_kwargs):
             if function.__name__ == 'verify_token':
                 return 'middleware-user'
             return {}, 'BYOK key fingerprint mismatch for provider: openai'

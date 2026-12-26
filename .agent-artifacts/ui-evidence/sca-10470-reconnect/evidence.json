@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-reconnect-light.png",
+      "platform": "mobile-ios",
+      "description": "HomePage in light mode with the dismissible reconnect row under Today, a disconnected pendant and synthetic conversations. Flutter widget render at 390 \u00d7 844 logical pixels.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-reconnect-dark.png",
+      "platform": "mobile-ios",
+      "description": "HomePage in dark mode with the dismissible reconnect row under Today, a disconnected pendant and synthetic conversations. Flutter widget render at 390 \u00d7 844 logical pixels.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

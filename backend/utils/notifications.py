@@ -1,7 +1,10 @@
+"""Push notification dispatch, token status tracking, and reminder scheduling."""
+
 import asyncio
 import hashlib
 import json
 import math
+import time
 import uuid
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
@@ -53,6 +56,9 @@ def _generate_tag(content: str) -> str:
 
 def _generate_notification_tag(user_id: str, title: str, body: str, data: Optional[Dict[str, Any]] = None) -> str:
     """Generate a tag for notification deduplication based on content."""
+    if data and data.get('_wear_morning') == '1':
+        # Different daily tips share one notification slot on this account's phones.
+        return _generate_tag(f'{user_id}:wear_morning')
     content = f"{user_id}:{title}:{body}"
     if data:
         unique_id: str = str(data.get('action_item_id') or data.get('app_id') or data.get('type', ''))
@@ -196,13 +202,18 @@ def _build_message(
     title = cast(Any, notification).title if notification else None
     body = cast(Any, notification).body if notification else None
 
+    android = _build_android_config(tag, priority, is_data_only=(notification is None))
+    apns = _build_apns_config(tag, is_background)
+    webpush = _build_webpush_config(tag, title, body, link)
+    if data and data.get('_wear_morning') == '1':
+        # An offline phone should not receive this morning's reminder in the evening.
+        data = {k: v for k, v in data.items() if k != '_wear_morning'}
+        ttl = 3600
+        android.ttl = ttl
+        apns.headers = {**(apns.headers or {}), 'apns-expiration': str(int(time.time()) + ttl)}
+        webpush.headers = {**(webpush.headers or {}), 'TTL': str(ttl)}
     return messaging.Message(
-        token=token,
-        notification=notification,
-        data=data,
-        android=_build_android_config(tag, priority, is_data_only=(notification is None)),
-        apns=_build_apns_config(tag, is_background),
-        webpush=_build_webpush_config(tag, title, body, link),
+        token=token, notification=notification, data=data, android=android, apns=apns, webpush=webpush
     )
 
 
@@ -211,9 +222,9 @@ def _send_messages(messages: List[messaging.Message]) -> Any:
     return cast(Any, messaging.send_each(messages))  # type: ignore[reportUnknownMemberType]
 
 
-def _collect_send_results(response: Any, tokens: List[str]) -> Tuple[int, List[str]]:
-    """Return the successful-send count and permanently invalid tokens."""
-    invalid_tokens: List[str] = []
+def _collect_send_results(response: Any, tokens: List[str]) -> Tuple[int, Dict[str, str]]:
+    """Return the successful-send count and permanently invalid tokens with their error code."""
+    invalid_tokens: Dict[str, str] = {}
     success_count = 0
 
     for idx, result in enumerate(response.responses):
@@ -222,7 +233,7 @@ def _collect_send_results(response: Any, tokens: List[str]) -> Tuple[int, List[s
         elif result.exception:
             error_code = getattr(result.exception, 'code', None)
             if error_code in PERMANENT_FAILURE_CODES:
-                invalid_tokens.append(tokens[idx])
+                invalid_tokens[tokens[idx]] = error_code
                 logger.error(f'Invalid token removed - Error: {error_code}')
             else:
                 logger.error('FCM send failed error_type=%s', type(result.exception).__name__[:64])
@@ -298,18 +309,21 @@ def _send_to_user(
     try:
         response = _send_messages(messages)
         success_count, invalid_tokens = _collect_send_results(response, tokens)
-
-        # Remove invalid tokens in bulk
-        if invalid_tokens:
-            notification_db.remove_bulk_tokens(invalid_tokens)
-            _emit_tokens_invalidated(user_id, len(invalid_tokens))
-
-        logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
-        return success_count
-
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
         return 0
+
+    # Token cleanup failure must not turn delivered messages into a reported failure.
+    if invalid_tokens:
+        try:
+            removed = notification_db.remove_bulk_tokens(invalid_tokens)
+            if removed:
+                _emit_tokens_invalidated(user_id, removed)
+        except Exception as e:
+            logger.error('FCM invalid token cleanup error_type=%s', type(e).__name__[:64])
+
+    logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
+    return success_count
 
 
 async def _send_to_user_async(
@@ -354,21 +368,24 @@ async def _send_to_user_async(
         for token in tokens
     ]
 
-    success_count = 0
     try:
         response = await run_blocking(postprocess_executor, _send_messages, messages)
         success_count, invalid_tokens = _collect_send_results(response, tokens)
-
-        if invalid_tokens:
-            await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)
-            _emit_tokens_invalidated(user_id, len(invalid_tokens))
-
-        logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
-        return success_count
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
-        # Token cleanup failure must not erase provider receipts already read.
-        return success_count
+        return 0
+
+    # Token cleanup failure must not erase provider receipts already read.
+    if invalid_tokens:
+        try:
+            removed = await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)
+            if removed:
+                _emit_tokens_invalidated(user_id, removed)
+        except Exception as e:
+            logger.error('FCM invalid token cleanup error_type=%s', type(e).__name__[:64])
+
+    logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
+    return success_count
 
 
 def send_notification(
@@ -598,17 +615,17 @@ async def send_bulk_notification(user_tokens: List[str], title: str, body: str) 
         tag = _generate_tag(f"bulk:{title}:{body}")
         notification = messaging.Notification(title=title, body=body)
 
-        def send_batch(batch_tokens: List[str]) -> Tuple[Any, List[str]]:
+        def send_batch(batch_tokens: List[str]) -> Tuple[Any, Dict[str, str]]:
             messages = [_build_message(token, tag, notification=notification) for token in batch_tokens]
             response = _send_messages(messages)
 
             # Collect permanently invalid tokens
-            invalid_tokens: List[str] = []
+            invalid_tokens: Dict[str, str] = {}
             for idx, result in enumerate(response.responses):
                 if not result.success and result.exception:
                     error_code = getattr(result.exception, 'code', None)
                     if error_code in PERMANENT_FAILURE_CODES:
-                        invalid_tokens.append(batch_tokens[idx])
+                        invalid_tokens[batch_tokens[idx]] = error_code
                         logger.error(f"Invalid token found - Error: {error_code}")
 
             return response, invalid_tokens
@@ -620,7 +637,7 @@ async def send_bulk_notification(user_tokens: List[str], title: str, body: str) 
         results = await asyncio.gather(*tasks)
 
         # Remove invalid tokens
-        invalid_tokens = [token for _, batch_invalid in results for token in batch_invalid]
+        invalid_tokens = {token: code for _, batch_invalid in results for token, code in batch_invalid.items()}
         if invalid_tokens:
             logger.error(f"Removing {len(invalid_tokens)} invalid tokens")
             await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)
@@ -681,37 +698,32 @@ def send_action_item_data_message(
     _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
 
 
-def _build_apple_reminders_sync_message(
-    user_id: str, action_items: List[Dict[str, Any]]
-) -> Optional[Tuple[str, Dict[str, str]]]:
-    """Build the shared Apple Reminders payload and collapse tag."""
-    if not action_items:
-        return None
+# FCM rejects data payloads over 4096 bytes; leave headroom for keys and envelope.
+APPLE_REMINDERS_SYNC_MAX_DATA_BYTES = 3400
 
-    items_payload: List[Dict[str, Any]] = []
-    for item in action_items:
-        due_at = item.get('due_at')
-        due_at_str: str = ''
-        if due_at:
-            if hasattr(due_at, 'isoformat'):
-                due_at_str = due_at.isoformat()
-            else:
-                due_at_str = str(due_at)
 
-        items_payload.append(
-            {
-                'id': item['id'],
-                'description': item['description'],
-                'due_at': due_at_str,
-            }
-        )
+def _apple_reminders_item_payload(item: Dict[str, Any]) -> Dict[str, Any]:
+    due_at = item.get('due_at')
+    due_at_str: str = ''
+    if due_at:
+        if hasattr(due_at, 'isoformat'):
+            due_at_str = due_at.isoformat()
+        else:
+            due_at_str = str(due_at)
+    return {
+        'id': item['id'],
+        'description': item['description'],
+        'due_at': due_at_str,
+    }
 
+
+def _apple_reminders_sync_data(items_payload: List[Dict[str, Any]]) -> Dict[str, str]:
     # FCM data values must be strings, so JSON-encode the items list
     # Include first item's fields at top level for backwards compatibility with old app versions
     # that expect action_item_id/description as top-level keys (single-item format).
     # Old apps will create only the first item; new apps read the full 'items' JSON array.
     first = items_payload[0]
-    data = {
+    return {
         'type': 'apple_reminders_sync',
         'items': json.dumps(items_payload),
         'action_item_id': first['id'],
@@ -719,44 +731,76 @@ def _build_apple_reminders_sync_message(
         'due_at': first['due_at'],
     }
 
-    # Use a unique tag per batch based on all item IDs to avoid collapsing different batches
-    item_ids = ':'.join(item['id'] for item in action_items)
-    tag = _generate_tag(f"{user_id}:apple_reminders_sync:{item_ids}")
-    return tag, data
+
+def _apple_reminders_data_bytes(data: Dict[str, str]) -> int:
+    return sum(len(k.encode('utf-8')) + len(v.encode('utf-8')) for k, v in data.items())
+
+
+def _build_apple_reminders_sync_messages(
+    user_id: str, action_items: List[Dict[str, Any]]
+) -> List[Tuple[str, Dict[str, str]]]:
+    """Build Apple Reminders payloads, split so each stays under FCM's 4 KB data limit.
+
+    Each chunk holds at least one item, so a single oversized item is still sent
+    (and rejected by FCM) rather than silently dropped here.
+    """
+    chunks: List[List[Dict[str, Any]]] = []
+    for item in action_items:
+        payload = _apple_reminders_item_payload(item)
+        if chunks and (
+            _apple_reminders_data_bytes(_apple_reminders_sync_data(chunks[-1] + [payload]))
+            <= APPLE_REMINDERS_SYNC_MAX_DATA_BYTES
+        ):
+            chunks[-1].append(payload)
+        else:
+            chunks.append([payload])
+
+    messages: List[Tuple[str, Dict[str, str]]] = []
+    for chunk in chunks:
+        # Use a unique tag per batch based on all item IDs to avoid collapsing different batches
+        item_ids = ':'.join(item['id'] for item in chunk)
+        tag = _generate_tag(f"{user_id}:apple_reminders_sync:{item_ids}")
+        messages.append((tag, _apple_reminders_sync_data(chunk)))
+    return messages
 
 
 def send_apple_reminders_sync_push(user_id: str, action_items: List[Dict[str, Any]]) -> bool:
     """
-    Sends a single silent push notification with a batch of action items to sync to Apple Reminders.
-    This avoids iOS throttling that occurs when sending multiple rapid silent pushes.
+    Sends silent push notifications with batches of action items to sync to Apple Reminders.
+    Items share as few pushes as FCM's 4 KB data limit allows, which avoids the iOS
+    throttling that occurs when sending one rapid silent push per item.
 
     Args:
         user_id: The user's Firebase UID
         action_items: List of dicts, each with 'id', 'description', and optional 'due_at'
 
     Returns:
-        bool: True if notification was sent successfully
+        bool: True if at least one batch was delivered
     """
-    message = _build_apple_reminders_sync_message(user_id, action_items)
-    if message is None:
+    messages = _build_apple_reminders_sync_messages(user_id, action_items)
+    if not messages:
         return False
 
-    logger.info(f'send_apple_reminders_sync_push to user {user_id}, {len(action_items)} items')
-    tag, data = message
-    success_count = _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
-    return success_count > 0
+    logger.info(f'send_apple_reminders_sync_push to user {user_id}, {len(action_items)} items, {len(messages)} pushes')
+    delivered = False
+    for tag, data in messages:
+        if _send_to_user(user_id, tag, data=data, is_background=True, priority='high') > 0:
+            delivered = True
+    return delivered
 
 
 async def send_apple_reminders_sync_push_async(user_id: str, action_items: List[Dict[str, Any]]) -> bool:
     """Async Apple Reminders push boundary for event-loop callers."""
-    message = _build_apple_reminders_sync_message(user_id, action_items)
-    if message is None:
+    messages = _build_apple_reminders_sync_messages(user_id, action_items)
+    if not messages:
         return False
 
-    logger.info(f'send_apple_reminders_sync_push to user {user_id}, {len(action_items)} items')
-    tag, data = message
-    success_count = await _send_to_user_async(user_id, tag, data=data, is_background=True, priority='high')
-    return success_count > 0
+    logger.info(f'send_apple_reminders_sync_push to user {user_id}, {len(action_items)} items, {len(messages)} pushes')
+    delivered = False
+    for tag, data in messages:
+        if await _send_to_user_async(user_id, tag, data=data, is_background=True, priority='high') > 0:
+            delivered = True
+    return delivered
 
 
 def send_merge_completed_message(
@@ -781,34 +825,6 @@ def send_merge_completed_message(
         'removed_conversation_ids': ','.join(removed_conversation_ids),
     }
     tag = _generate_tag(f"{user_id}:merge_completed:{merged_conversation_id}")
-    _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
-
-
-def send_important_conversation_message(user_id: str, conversation_id: str):
-    """
-    Sends a data-only FCM message when a long conversation (>30 min) completes.
-
-    The app receives this and:
-    - Shows a local notification: "You just had an important convo, click to share summary"
-    - On tap: navigates to conversation detail with share sheet auto-open
-
-    Args:
-        user_id: The user's Firebase UID
-        conversation_id: ID of the completed conversation
-    """
-    tokens = notification_db.get_all_tokens(user_id)
-    if not tokens:
-        logger.info(f"No notification tokens found for user {user_id} for important conversation notification")
-        return
-
-    # FCM data values must be strings
-    data = {
-        'type': 'important_conversation',
-        'conversation_id': conversation_id,
-        'navigate_to': f'/conversation/{conversation_id}?share=1',
-    }
-
-    tag = _generate_tag(f'{user_id}:important_conversation:{conversation_id}')
     _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
 
 

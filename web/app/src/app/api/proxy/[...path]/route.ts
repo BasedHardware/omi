@@ -8,6 +8,8 @@ const FORWARDED_RESPONSE_HEADERS = [
   'X-Omi-Memory-Device-Scope-Supported',
   'X-Omi-Memory-Next-Cursor',
   'X-Omi-List-Truncated',
+  'X-Omi-Conversation-Page-Size',
+  'X-Omi-Has-More',
 ];
 
 function forwardedResponseHeaders(response: Response, initial?: HeadersInit): Headers {
@@ -30,6 +32,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  return handleRequest(request);
+}
+
+export async function PUT(request: Request) {
   return handleRequest(request);
 }
 
@@ -64,6 +70,15 @@ async function handleRequest(request: Request) {
       Authorization: authHeader,
     };
 
+    if (
+      request.method === 'GET' &&
+      /^v1\/conversations\/[^/]+$/.test(path) &&
+      !requestUrl.searchParams.has('status_poll') &&
+      request.headers.get('X-Omi-Recording-Detail') === '1'
+    ) {
+      headers['X-Omi-Recording-Detail'] = '1';
+    }
+
     // Forward custom headers for FCM token registration and create retries
     const appPlatform = request.headers.get('X-App-Platform');
     const deviceIdHash = request.headers.get('X-Device-Id-Hash');
@@ -87,9 +102,10 @@ async function handleRequest(request: Request) {
       headers,
     };
 
-    // Include body for POST/PATCH/DELETE requests
+    // Include body for POST/PUT/PATCH/DELETE requests
     if (
       request.method === 'POST' ||
+      request.method === 'PUT' ||
       request.method === 'PATCH' ||
       request.method === 'DELETE'
     ) {
@@ -105,7 +121,22 @@ async function handleRequest(request: Request) {
       }
     }
 
-    const response = await fetch(url, fetchOptions);
+    const response = await fetch(url, fetchOptions).catch((error: unknown) => {
+      // Search is a read despite using POST. Only replay its buffered request
+      // when Bun reports a reset before the upstream response headers arrived.
+      if (
+        path === 'v1/conversations/search' &&
+        request.method === 'POST' &&
+        typeof fetchOptions.body === 'string' &&
+        !request.signal.aborted &&
+        error instanceof Error &&
+        'code' in error &&
+        error.code === 'ECONNRESET'
+      ) {
+        return fetch(url, fetchOptions);
+      }
+      throw error;
+    });
 
     // Handle 204 No Content responses (common for DELETE)
     if (response.status === 204) {
@@ -122,6 +153,12 @@ async function handleRequest(request: Request) {
         'Content-Type': responseContentType || 'application/octet-stream',
         'Content-Disposition': contentDisposition,
       });
+      if (
+        path.startsWith('v1/sync/audio/') &&
+        response.headers.get('cache-control') === 'private, no-store'
+      ) {
+        downloadHeaders.set('Cache-Control', 'private, no-store');
+      }
       if (
         path === 'v1/users/export' &&
         requestUrl.searchParams.get('stream') === 'true'

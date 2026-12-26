@@ -23,7 +23,7 @@ import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 import httpx
 
@@ -32,6 +32,7 @@ from database import users as users_db
 from database import x_posts as x_posts_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import db
+from database.live_account_writes import set_for_account
 from database.vector_db import upsert_x_post_vectors_batch
 from models.memories import MemoryDB
 from models.memory_contracts import MemoryExtractionError
@@ -103,35 +104,18 @@ def _gen_pkce() -> Tuple[str, str]:
     return verifier, challenge
 
 
-# Schemes a post-OAuth deep link may use: the desktop app's own URL scheme plus
-# a dev build, and plain web redirects. Everything else — javascript:, data:,
-# vbscript:, file:, etc. — is rejected so a crafted success_redirect_url cannot
-# become a stored-XSS or open-redirect vector.
-_ALLOWED_REDIRECT_SCHEMES = frozenset({'omi', 'omi-computer', 'omi-computer-dev', 'http', 'https'})
-_MAX_REDIRECT_URL_LEN = 2048
+# The desktop supplies its registered X callback. Windows omits the target.
+_ALLOWED_REDIRECT_TARGETS = frozenset(
+    {'omi://x/callback', 'omi-computer://x/callback', 'omi-computer-dev://x/callback'}
+)
 
 
 def sanitize_redirect_url(url: Optional[str]) -> Optional[str]:
-    """Return *url* if it is a safe post-OAuth redirect target, else ``None``.
-
-    The URL round-trips through Redis as a ``\\n``-delimited state field, so it
-    must also be free of CR/LF/control characters — a newline there would
-    desynchronize state unpacking.
-    """
+    """Return the canonical URL for a registered application callback."""
     if not isinstance(url, str):
         return None
     url = url.strip()
-    if not url or len(url) > _MAX_REDIRECT_URL_LEN:
-        return None
-    if any(c in url for c in '\r\n\t\x00\x0b\x0c'):
-        return None
-    try:
-        scheme = urlsplit(url).scheme.lower()
-    except ValueError:
-        return None
-    if scheme not in _ALLOWED_REDIRECT_SCHEMES:
-        return None
-    return url
+    return url if url in _ALLOWED_REDIRECT_TARGETS else None
 
 
 def build_authorize_url(uid: str, success_redirect_url: Optional[str] = None) -> str:
@@ -140,22 +124,17 @@ def build_authorize_url(uid: str, success_redirect_url: Optional[str] = None) ->
     if not is_oauth_configured():
         raise RuntimeError('X OAuth is not configured (missing X_OAUTH_CLIENT_ID/SECRET/REDIRECT_URI)')
 
-    if success_redirect_url is not None and sanitize_redirect_url(success_redirect_url) is None:
-        # Fail closed: refuse to stash (and later emit) a redirect we cannot vouch for.
+    redirect = sanitize_redirect_url(success_redirect_url)
+    if success_redirect_url is not None and redirect is None:
         raise ValueError('success_redirect_url is not an allowed redirect target')
 
     verifier, challenge = _gen_pkce()
     state = secrets.token_urlsafe(32)
 
-    payload = {'uid': uid, 'verifier': verifier}
-    if success_redirect_url:
-        payload['success_redirect_url'] = success_redirect_url
-    # store as a simple delimited string to avoid json import churn; the sanitized
-    # URL above is guaranteed newline-free so the third field stays atomic.
     redis_db.r.setex(
         f'{_STATE_PREFIX}{state}',
         OAUTH_STATE_TTL,
-        f"{uid}\n{verifier}\n{success_redirect_url or ''}",
+        f"{uid}\n{verifier}\n{redirect or ''}",
     )
 
     params = {
@@ -171,18 +150,15 @@ def build_authorize_url(uid: str, success_redirect_url: Optional[str] = None) ->
 
 
 def consume_oauth_state(state: str) -> Optional[Dict[str, str]]:
-    raw = redis_db.r.get(f'{_STATE_PREFIX}{state}')
+    raw = redis_db.r.getdel(f'{_STATE_PREFIX}{state}')
     if not raw:
         return None
-    redis_db.r.delete(f'{_STATE_PREFIX}{state}')
     if isinstance(raw, bytes):
         raw = raw.decode('utf-8')
     parts = raw.split('\n')
     if len(parts) < 2:
         return None
-    # A stored redirect is re-validated on the way out: an older or tampered state
-    # holding a newline, an unsafe scheme, or a control char must not reach the
-    # redirect page.
+    # Revalidate states created by older versions during a rolling deployment.
     stored_redirect = sanitize_redirect_url(parts[2]) if len(parts) > 2 else None
     return {
         'uid': parts[0],
@@ -225,7 +201,14 @@ async def _refresh(refresh_token: str) -> Dict:
         return resp.json()
 
 
-def _store_tokens(uid: str, token_resp: Dict, handle: Optional[str] = None, x_user_id: Optional[str] = None):
+def _store_tokens(
+    uid: str,
+    token_resp: Dict,
+    handle: Optional[str] = None,
+    x_user_id: Optional[str] = None,
+    *,
+    during_grace: bool = False,
+):
     expires_in = int(token_resp.get('expires_in', 7200))
     data = {
         'connected': True,
@@ -239,15 +222,15 @@ def _store_tokens(uid: str, token_resp: Dict, handle: Optional[str] = None, x_us
         data['handle'] = handle
     if x_user_id:
         data['x_user_id'] = x_user_id
-    users_db.set_integration(uid, INTEGRATION_KEY, data)
+    users_db.set_integration(uid, INTEGRATION_KEY, data, during_grace=during_grace)
     _register_user(uid)
 
 
 def _register_user(uid: str) -> None:
     try:
-        db.collection(_REGISTRY_COLLECTION).document(uid).set(
-            {'uid': uid, 'updated_at': datetime.now(timezone.utc)}, merge=True
-        )
+        fields = {'uid': uid, 'updated_at': datetime.now(timezone.utc)}
+        registry_ref = db.collection(_REGISTRY_COLLECTION).document(uid)
+        set_for_account(uid, registry_ref, fields, client=db, merge=True, during_grace=True)
     except Exception as e:
         logger.warning('x_connector: failed to register user %s for sync (error_type=%s)', uid, type(e).__name__)
 
@@ -289,6 +272,8 @@ async def get_valid_access_token(uid: str) -> Optional[str]:
             token_resp,
             handle=integ.get('handle'),
             x_user_id=integ.get('x_user_id'),
+            # X replaces the refresh token on use, so a cancelled deletion needs the new one kept.
+            during_grace=True,
         )
         emit_auth_refresh_succeeded(telemetry_context)
         return token_resp['access_token']
@@ -479,6 +464,11 @@ def _extract_and_index(
 # ----------------------------------------------------------------------------
 
 
+def _save_sync_state(uid: str, fields: Dict[str, Any]) -> None:
+    """Kept while the owner can still cancel a deletion, so a running sync closes its own bookkeeping."""
+    users_db.set_integration(uid, INTEGRATION_KEY, fields, during_grace=True)
+
+
 async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRunRouter] = None) -> Dict:
     """Pull new X posts, store raw, extract memories. Returns a summary dict."""
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
@@ -488,7 +478,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
     # Mark syncing so the desktop can show live progress while this runs in the
     # background (the OAuth callback kicks this off as a background task).
-    await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': True})
+    await run_blocking(db_executor, _save_sync_state, uid, {'syncing': True})
     since_id = await run_blocking(db_executor, x_posts_db.get_newest_tweet_id, uid)
 
     new_posts: List[Dict] = []
@@ -506,9 +496,8 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                 if x_user_id:
                     await run_blocking(
                         db_executor,
-                        users_db.set_integration,
+                        _save_sync_state,
                         uid,
-                        INTEGRATION_KEY,
                         {'x_user_id': x_user_id, 'handle': handle},
                     )
             if x_user_id:
@@ -534,14 +523,14 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     if source is None:
         handle = integ.get('handle')
         if not handle:
-            await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
             emit_sync_failed(sync_context, 'not_connected')
             return {'success': False, 'error': 'not_connected', 'new_posts': 0, 'memories_created': 0}
         if not social.is_rapid_api_configured():
             # Unset RapidAPI credentials are a permanent condition for this
             # deployment, not a fetch error: skip the fallback instead of
             # burning retries per user on a guaranteed failure.
-            await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
             logger.info('x_connector: RapidAPI fallback skipped for uid=%s: credentials are not configured', uid)
             emit_sync_failed(sync_context, 'rapidapi_not_configured')
             return {'success': False, 'error': 'rapidapi_not_configured', 'new_posts': 0, 'memories_created': 0}
@@ -559,7 +548,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             source = 'rapidapi'
         except Exception as e:
             logger.error('x_connector: RapidAPI fallback failed for uid=%s (error_type=%s)', uid, type(e).__name__)
-            await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
             emit_sync_failed(
                 IntegrationTelemetryContext(
                     integration_name=X,
@@ -626,9 +615,8 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
 
         await run_blocking(
             db_executor,
-            users_db.set_integration,
+            _save_sync_state,
             uid,
-            INTEGRATION_KEY,
             {
                 'last_synced_at': datetime.now(timezone.utc).isoformat(),
                 'last_sync_source': source,
@@ -639,7 +627,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
         )
     except PromotionFlexDeferred:
         try:
-            await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
         except Exception as cleanup_error:
             logger.warning(
                 'x_connector: failed to clear syncing after Flex deferral for uid=%s (error_type=%s)',
@@ -650,7 +638,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
         raise
     except Exception as e:
         try:
-            await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
         except Exception as cleanup_error:
             logger.warning(
                 'x_connector: failed to clear syncing after sync failure for uid=%s (error_type=%s)',

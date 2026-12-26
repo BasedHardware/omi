@@ -356,7 +356,6 @@ class TestTheMarkerMustCoverTheCurrentWindow:
 
 def _process_after_wait(monkeypatch, *, reloaded_status, outcome='arrived'):
     """Run the finalizer to process_conversation with a transcript that grows during the wait."""
-    monkeypatch.setenv('CALLS_RECAP_MODE', 'off')
     before = dict(MEETING, id='c', status='processing', segments=['hello'])
     after = dict(MEETING, id='c', status=reloaded_status, segments=['hello', 'tail said during the wait'])
     reads = iter([before, after])
@@ -375,8 +374,6 @@ def _process_after_wait(monkeypatch, *, reloaded_status, outcome='arrived'):
             return next(reads)
         if function is finalizer.reserve_recording:
             return function(*args, **kwargs)
-        if function is finalizer.apply_call_metadata:
-            return function(*args, **kwargs)
         if function is finalizer.get_cached_user_geolocation:
             return None
         if function is finalizer.process_conversation:
@@ -390,7 +387,6 @@ def _process_after_wait(monkeypatch, *, reloaded_status, outcome='arrived'):
     monkeypatch.setattr(finalizer, 'run_blocking', fake_run_blocking)
     monkeypatch.setattr(finalizer, 'deserialize_conversation', _Conversation)
     monkeypatch.setattr(finalizer, 'await_meeting_evidence', fake_admission)
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', lambda *a: None)
     try:
         asyncio.run(
             finalizer.finalize_persisted_conversation(

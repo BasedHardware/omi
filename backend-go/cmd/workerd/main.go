@@ -11,10 +11,12 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	_ "time/tzdata" // Resolve recorded capture timezones even without host zoneinfo.
 
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/idtoken"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncjobs"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -33,23 +35,32 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) > 0 && args[0] == "summary-cohort" {
+		return runSummaryCohort(ctx, args[1:], os.LookupEnv, os.Stdout)
+	}
 	if len(args) == 1 && args[0] == "preflight" {
 		return runPreflight(ctx, os.LookupEnv, os.Stdout, livePreflightProbes())
 	}
+	if len(args) == 1 && (args[0] == "migration-plan" || args[0] == "migrate-additive") {
+		return installSchema(ctx, args[0], os.LookupEnv, os.Stdout)
+	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate|preflight]")
+		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight|summary-cohort <S>]")
 	}
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {
 		return err
 	}
 
-	kinds := workerdKinds()
+	kinds := cfg.session.profile.kinds()
 	registry := prometheus.NewRegistry()
 	metrics := newQueueMetrics(registry, kinds, cfg.policy.GateAbandoned)
 
 	startup, endStartup := context.WithTimeout(ctx, startupTimeout)
+	// Session vendors pin a Tenant connection across storage and HTTP.
+	// The concurrency limit is zero when the session runtime is disabled.
+	cfg.policy.ExtraConns = cfg.session.vendorConcurrency
 	store, err := queue.Open(startup, cfg.databaseURL, cfg.policy, kinds, metrics, clock.System{})
 	if err != nil {
 		reportQueueError(logger, "open", err)
@@ -70,6 +81,9 @@ func migrateWorkerd(ctx context.Context, store *queue.Store, databaseURL string,
 		return errors.New("could not migrate PostgreSQL queue")
 	}
 	if err := migrateSession(ctx, databaseURL); err != nil {
+		if errors.Is(err, errPrivacyMigrationLock) {
+			return errPrivacyMigrationLock
+		}
 		return errors.New("could not migrate PostgreSQL session log")
 	}
 	return nil
@@ -125,7 +139,9 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 	// can let them finish for SHUTDOWN_SECONDS.
 	workerCtx, cancelWorkers := workerParent(ctx)
 	defer cancelWorkers()
-	workers, err := queue.Start(workerCtx, store, workerdHandlers(maintenance.family), func(err error) {
+	handlers := cfg.session.profile.bind(sessionLog, maintenance, cfg.session.summaryBasisPoints)
+	registerBatchAdmission(registry, sessionLog)
+	workers, err := queue.Start(workerCtx, store, handlers, func(err error) {
 		reportQueueError(logger, "worker", err)
 	})
 	if err != nil {
@@ -133,15 +149,19 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		store.Close()
 		return errors.New("could not start queue workers")
 	}
-	registry.MustRegister(newStrandedCollector(workers), newCustomerWaitCollector(store))
+	customerWait := newCustomerWaitCollector(store)
+	registry.MustRegister(newStrandedCollector(workers), customerWait)
 
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
-		runWorkerMaintenance(ctx, logger, &maintenance, sessionLog)
+		runWorkerMaintenance(ctx, logger, &maintenance, sessionLog, customerWait)
 	}, func(mux *http.ServeMux) {
 		if status := maintenance.finalizationStatusHandler(cfg); status != nil {
 			mux.Handle("POST "+finalizationStatusPath, status)
 		}
 		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
+		if cfg.syncJobs != nil {
+			mux.Handle("POST "+syncjobs.Path, cfg.syncJobs)
+		}
 	}, tlsListener{server: eraseServer, name: "queue erase", cert: cfg.erase.cert, key: cfg.erase.key}, intake)
 }
 
@@ -152,9 +172,16 @@ func workerParent(signal context.Context) (context.Context, context.CancelFunc) 
 	return context.WithCancel(context.WithoutCancel(signal))
 }
 
-func runWorkerMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime) {
+func runWorkerMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime, customerWait *customerWaitCollector) {
 	var group sync.WaitGroup
 	group.Go(func() { maintenance.run(ctx, logger) })
+	group.Go(func() {
+		runMaintenance(ctx, time.Minute, func() {
+			if err := customerWait.refresh(ctx); err != nil && ctx.Err() == nil {
+				logger.Warn("queue metrics pass failed", "operation", "customer_wait")
+			}
+		})
+	})
 	session.run(ctx, logger)
 	group.Wait()
 }

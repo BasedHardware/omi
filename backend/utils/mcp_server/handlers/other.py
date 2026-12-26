@@ -3,9 +3,10 @@
 from collections import Counter
 from datetime import datetime, timedelta
 import logging
+import time
 from typing import Any, Dict, List, Optional, TypedDict
 
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition
 
 import database.chat as chat_db
 import database.daily_summaries as daily_summaries_db
@@ -13,9 +14,11 @@ import database.goals as goals_db
 import database.screen_activity as screen_activity_db
 import database.users as users_db
 from database._client import db
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.person_aliases import normalized_person_alias
 import database.vector_db as vector_db
 import database.x_posts as x_posts_db
+from config.llm_spend import pinecone_enabled
 from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
@@ -23,9 +26,16 @@ from utils.memory.product_authorization import (
 from utils.mcp_data import clean_chat_message, clean_person, clean_screen_activity_row
 from utils.mcp_memories import parse_mcp_bool, parse_mcp_int
 from utils.daily_summary_read_contract import redact_daily_summary_memories_dict, summary_read_payload
-from utils.other.recap_window import MAX_SPAN, parse_utc
+from utils.other.list_budget import (
+    LIST_READ_DEFAULT_BUDGET_SECONDS,
+    LIST_READ_DEFAULT_MAX_DOCUMENTS,
+    ListReadBudget,
+    ListReadBudgetExhausted,
+)
+from utils.other.recap_window import LOOKBACK, parse_utc
 from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone, offset_timestamp
 from utils.mcp_server.constants import (
+    MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     MCP_SCREEN_ACTIVITY_OBSERVATION_GAP_SECONDS,
     MCP_SCREEN_ACTIVITY_TOP_TITLES,
 )
@@ -37,8 +47,17 @@ from utils.mcp_server.cursors import (
     resolve_offset_cursor,
 )
 from utils.mcp_server.errors import ToolExecutionError, raise_screen_activity_index_error
+from utils.mcp_server.helpers import list_fields
+from utils.mcp_server.payloads import admitted_row_count
+from utils.retrieval.token_overlap import rank_by_overlap
 
 logger = logging.getLogger(__name__)
+
+_LEXICAL_X_POST_SCAN = 200
+
+
+# Stored recaps can span up to seven days back.
+_LONGEST_RECAP_SPAN = timedelta(days=7)
 
 
 def _mcp_can_read_memories(auth_context: Optional[ProductAuthorizationContext]) -> bool:
@@ -71,12 +90,20 @@ def search_x_posts(
 
     timezone_name = arguments.get("timezone")
     zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
-    matches = vector_db.find_similar_x_posts(uid, query, limit=limit)
-    if not matches:
-        return {"posts": []}
-
-    score_map = {str(m['post_id']): m.get('score', 0) for m in matches}
-    posts = x_posts_db.get_x_posts_by_ids(uid, [m['post_id'] for m in matches])
+    if pinecone_enabled():
+        matches = vector_db.find_similar_x_posts(uid, query, limit=limit)
+        if not matches:
+            return {"posts": []}
+        score_map = {str(m['post_id']): m.get('score', 0) for m in matches}
+        posts = x_posts_db.get_x_posts_by_ids(uid, [m['post_id'] for m in matches])
+    else:
+        # Pinecone Exit: rank the newest posts by query-term coverage (bounded read, no embedding).
+        recent = x_posts_db.get_x_posts(uid, limit=_LEXICAL_X_POST_SCAN)
+        ranked = rank_by_overlap(str(query), recent, lambda post: post.get('text'), limit=limit)
+        if not ranked:
+            return {"posts": []}
+        score_map = {str(post.get('id')): score for post, score in ranked}
+        posts = [post for post, _score in ranked]
     results: List[Dict[str, Any]] = []
     for p in posts:
         results.append(
@@ -138,9 +165,18 @@ def get_chat_messages(
         raise ToolExecutionError(str(e), code=-32602)
     filters: Dict[str, Any] = {}
     offset = resolve_offset_cursor(arguments, kind="get_chat_messages", uid=uid, filters=filters, offset=offset)
-    # The backend counts offset in visible (non-reported) rows, so a limit+1
-    # lookahead answers has_more exactly.
-    fetched = chat_db.get_messages(uid, limit=limit + 1, offset=offset)
+    # The backend scans visible offsets, which can exceed the default document allowance.
+    budget = ListReadBudget(
+        deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS,
+        max_documents=offset + LIST_READ_DEFAULT_MAX_DOCUMENTS,
+    )
+    try:
+        fetched = chat_db.get_messages(uid, limit=limit + 1, offset=offset, budget=budget)
+        budget.check()
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        raise ToolExecutionError(
+            'Chat messages temporarily unavailable. Retry shortly.', code=-32009, http_status=503
+        ) from exc
     page, consumed, has_more = offset_page(fetched, limit)
     result: Dict[str, Any] = {"messages": [clean_chat_message(m) for m in page]}
     if has_more:
@@ -356,6 +392,7 @@ def get_screen_activity(
         timezone_name=str(zone),
         timestamp_format=arguments.get("timestamp_format"),
         use_iso_offset=arguments.get("timezone") is not None,
+        max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     )
 
 
@@ -373,12 +410,14 @@ def screen_activity_core(
     timezone_name: str = "UTC",
     timestamp_format: Optional[str] = None,
     use_iso_offset: bool = False,
+    max_response_chars: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Shared screen-activity read for the MCP tool and the REST endpoint.
 
     ``cursor_kind`` binds the keyset cursor to the calling surface. Callers
     validate/parse their own inputs (dates arrive as datetimes; REST always
-    passes ``group_by="none"``).
+    passes ``group_by="none"``). ``max_response_chars`` caps a row page's
+    serialized size; the cursor then resumes after the last emitted row.
     """
     zone = resolve_timezone(uid, timezone_name)
     if timestamp_format not in (None, "legacy", "iso_offset"):
@@ -487,30 +526,64 @@ def screen_activity_core(
     except FailedPrecondition as e:
         raise_screen_activity_index_error(e)
 
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            kind=cursor_kind,
-            uid=uid,
-            position={
-                "ts": str(last.get("timestamp") or ""),
-                "id": str(last.get("id") or ""),
-                "app": last.get("appName"),
-            },
-            filters=filters,
-        )
+    cleaned = [clean_screen_activity_row(r) for r in rows]
 
-    result: Dict[str, Any] = {"screen_activity": [clean_screen_activity_row(r) for r in rows]}
-    if next_cursor is not None:
-        result["next_cursor"] = next_cursor
-    return localize_timestamps(result, zone) if use_iso_offset else result
+    def build(count: int) -> Dict[str, Any]:
+        result: Dict[str, Any] = {"screen_activity": cleaned[:count]}
+        if count < len(rows) or (has_more and rows):
+            last = rows[count - 1]
+            result["next_cursor"] = encode_cursor(
+                kind=cursor_kind,
+                uid=uid,
+                position={
+                    "ts": str(last.get("timestamp") or ""),
+                    "id": str(last.get("id") or ""),
+                    "app": last.get("appName"),
+                },
+                filters=filters,
+            )
+        if count < len(rows):
+            result["has_more"] = True
+            result["truncated_by"] = "response_size"
+        return localize_timestamps(result, zone) if use_iso_offset else result
+
+    if max_response_chars is None:
+        return build(len(rows))
+    return build(admitted_row_count(len(rows), build, max_response_chars))
+
+
+DAILY_FIELDS = tuple(
+    (
+        "id date status timezone covered_by_date headline overview day_emoji created_at window_start window_end generated_at "
+        "covers_until coverage_basis read_contract_version action_items_coverage stats highlights action_items unresolved_questions "
+        "decisions_made knowledge_nuggets locations conversation_refs memories_learned memories_learned_count memories_learned_coverage"
+    ).split()
+)
 
 
 def get_daily_summaries(
     uid: str,
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
+    *,
+    max_response_chars: Optional[int] = None,
+) -> Dict[str, Any]:
+    deadline = time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS
+    try:
+        return _list_daily_summaries(uid, arguments, auth_context, max_response_chars, deadline)
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        # A missing recap becomes a status stub. Failed verification must never look like a missing day.
+        raise ToolExecutionError(
+            'Daily summaries temporarily unavailable. Retry shortly.', code=-32009, http_status=503
+        ) from exc
+
+
+def _list_daily_summaries(
+    uid: str,
+    arguments: Dict[str, Any],
+    auth_context: Optional[ProductAuthorizationContext],
+    max_response_chars: Optional[int],
+    deadline: float,
 ) -> Dict[str, Any]:
     try:
         limit = parse_mcp_int(arguments.get("limit"), "limit", default=30, minimum=1, maximum=100)
@@ -521,7 +594,13 @@ def get_daily_summaries(
     end_date = arguments.get('end_date')
     _start, _end, zone = local_date_window(uid, start_date, end_date, arguments.get('timezone'))
     filters = {'start': start_date, 'end': end_date, **({'timezone': str(zone)} if arguments.get('timezone') else {})}
+    fields = list_fields(arguments.get('fields'), DAILY_FIELDS)
+    if fields is not None:
+        filters['fields'] = fields
     offset = resolve_offset_cursor(arguments, kind='get_daily_summaries', uid=uid, filters=filters, offset=offset)
+    # Only the ordered scan reads skipped summaries and their source markers.
+    skipped = 0 if start_date and end_date else offset
+    budget = ListReadBudget(deadline_monotonic=deadline, max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * skipped)
     if start_date and end_date:
         # Offsets count calendar days when a bounded window is requested, so a
         # missing record cannot disappear between two generated summaries.
@@ -529,7 +608,9 @@ def get_daily_summaries(
         first = datetime.strptime(start_date, '%Y-%m-%d').date()
         available = max(0, (last - first).days + 1 - offset)
         dates = [(last - timedelta(days=offset + index)).isoformat() for index in range(min(limit, available))]
-        rows_by_date = {date: daily_summaries_db.get_daily_summary_by_date(uid, date) for date in dates}
+        rows_by_date = {
+            date: daily_summaries_db.get_daily_summary_by_date(uid, date, read_budget=budget) for date in dates
+        }
         later_windows = {
             date: window for date, row in rows_by_date.items() if (window := _generated_recap_start(row)) is not None
         }
@@ -538,6 +619,7 @@ def get_daily_summaries(
         page = []
         include_memories: Optional[bool] = None
         for date in dates:
+            budget.check()
             row = rows_by_date[date]
             day_start, day_end, _ = local_date_window(uid, date, date, str(zone))
             assert day_start is not None and day_end is not None
@@ -546,21 +628,21 @@ def get_daily_summaries(
                     include_memories = _mcp_can_read_memories(auth_context)
                 page.append(
                     _mcp_daily_summary_payload(
-                        uid, row, str(zone), day_start, day_end, include_memories=include_memories
+                        uid, row, str(zone), day_start, day_end, include_memories=include_memories, read_budget=budget
                     )
                 )
                 continue
-            stored = daily_summaries_db.get_daily_summary_generation_status(uid, date)
+            stored = daily_summaries_db.get_daily_summary_generation_status(uid, date, read_budget=budget)
             status = stored.get('status') if isinstance(stored, dict) else None
             stub = {'date': date, 'generated_at': None, 'timezone': str(zone)}
             date_key = datetime.strptime(date, '%Y-%m-%d').date()
             if status not in {'pending', 'failed', 'no_recordings'}:
                 if date_key >= today:
                     status = 'pending'
-                elif daily_summaries_db.get_day_recording_count(uid, day_start, day_end) == 0:
+                elif daily_summaries_db.get_day_recording_count(uid, day_start, day_end, read_budget=budget) == 0:
                     status = 'no_recordings'
                 else:
-                    horizon = (date_key + MAX_SPAN + timedelta(days=1)).isoformat()
+                    horizon = (date_key + _LONGEST_RECAP_SPAN + timedelta(days=1)).isoformat()
                     if not looked_ahead and horizon > dates[0]:
                         # Page rows already cover all in-page candidates. Fetch
                         # the eight dates beyond the newest row once.
@@ -569,7 +651,8 @@ def get_daily_summaries(
                             uid,
                             limit=8,
                             start_date=(newest + timedelta(days=1)).isoformat(),
-                            end_date=(newest + MAX_SPAN + timedelta(days=1)).isoformat(),
+                            end_date=(newest + _LONGEST_RECAP_SPAN + timedelta(days=1)).isoformat(),
+                            read_budget=budget,
                         )
                         later_windows |= {
                             candidate['date']: start
@@ -589,23 +672,47 @@ def get_daily_summaries(
                         status = 'covered_by_later_recap'
                         stub['covered_by_date'] = covered
                     else:
-                        status = 'pending_next_recap' if today - date_key <= MAX_SPAN else 'not_generated'
+                        status = 'pending_next_recap' if today - date_key <= LOOKBACK else 'not_generated'
             page.append({**stub, 'status': status})
         has_more = available > limit
         consumed = len(dates)
     else:
         fetched = daily_summaries_db.get_daily_summaries(
-            uid, limit=limit + 1, offset=offset, start_date=start_date, end_date=end_date
+            uid, limit=limit + 1, offset=offset, start_date=start_date, end_date=end_date, read_budget=budget
         )
+        budget.check()
         raw_page, consumed, has_more = offset_page(fetched, limit)
         include_memories = _mcp_can_read_memories(auth_context) if raw_page else False
-        page = [_mcp_daily_summary_payload(uid, row, str(zone), include_memories=include_memories) for row in raw_page]
-    result = {'daily_summaries': localize_timestamps(page, zone)}
-    if has_more:
+        page = [
+            _mcp_daily_summary_payload(uid, row, str(zone), include_memories=include_memories, read_budget=budget)
+            for row in raw_page
+        ]
+    budget.check()
+    if fields is not None:
+        keep = {"date", *(fields or ["id", "status"])}
+        page = [{key: value for key, value in row.items() if key in keep} for row in page]
+    localized = localize_timestamps(page, zone)
+
+    def build(count: int) -> Dict[str, Any]:
+        # Every page entry advances the offset by one unit (a summary row, or
+        # one calendar day in a bounded window), so a prefix resumes at +count.
+        result: Dict[str, Any] = {'daily_summaries': localized[:count]}
+        if count < len(localized):
+            result['has_more'] = True
+            result['truncated_by'] = 'response_size'
+            position = offset + count
+        elif has_more:
+            position = offset + consumed
+        else:
+            return result
         result['next_cursor'] = encode_cursor(
-            kind='get_daily_summaries', uid=uid, position={'offset': offset + consumed}, filters=filters
+            kind='get_daily_summaries', uid=uid, position={'offset': position}, filters=filters
         )
-    return result
+        return result
+
+    if max_response_chars is None:
+        return build(len(localized))
+    return build(admitted_row_count(len(localized), build, max_response_chars))
 
 
 def _generated_recap_start(row: Optional[Dict[str, Any]]) -> Optional[datetime]:
@@ -621,6 +728,7 @@ def _mcp_daily_summary_payload(
     day_start: Optional[datetime] = None,
     day_end: Optional[datetime] = None,
     *,
+    read_budget: ListReadBudget,
     include_memories: bool = False,
 ) -> Dict[str, Any]:
     payload = summary_read_payload(row)
@@ -632,7 +740,7 @@ def _mcp_daily_summary_payload(
     if day_start is None and row.get('date'):
         day_start, day_end, _ = local_date_window(uid, row['date'], row['date'], zone)
     if day_start is not None and day_end is not None:
-        count = daily_summaries_db.get_day_recording_count(uid, day_start, day_end)
+        count = daily_summaries_db.get_day_recording_count(uid, day_start, day_end, read_budget=read_budget)
         if since_last:
             stats['conversations_started_in_local_day'] = count
         else:

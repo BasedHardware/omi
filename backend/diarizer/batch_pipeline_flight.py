@@ -26,6 +26,9 @@ its two model-feature hooks read the precomputed values.
 With packing off, ``install_shared_trunk`` gives the serial chain the same
 per-chunk trunk forward, one unit at a time, and ``VadSegmentationReuse``
 hands a full-unit diarization the raw segmentation scores its own VAD computed.
+Its kernel fast path (SCA-5987) also runs that trunk in TF32 and settles a
+one-speaker unit from two anchor chunks without embedding every chunk or
+running VBx.
 """
 
 from collections.abc import Mapping
@@ -40,6 +43,7 @@ import weakref
 from typing import Any, Callable, Sequence
 
 import numpy as np
+from prometheus_client import Counter
 
 try:
     import torch as _torch  # type: ignore[reportMissingImports]  # GPU runtime dependency
@@ -71,6 +75,19 @@ EMBEDDINGS_KEY = 'omi_flight_embeddings'
 # releases; any other pyannote.audio keeps its stock per-pair forward.
 SHARED_TRUNK_PYANNOTE_VERSIONS = ('4.0.',)
 VAD_SEGMENTATION_KEY = 'omi_vad_segmentation'
+# Two-anchor single-speaker bypass (dev-L4 Bench A, 2026-12-17): units with more
+# than two active chunks and at most one active local speaker per chunk whose
+# first and last active chunks embed at or above this cosine get one cluster.
+SINGLE_SPEAKER_ANCHOR_COSINE = 0.85
+
+SINGLE_SPEAKER_ANCHORS = Counter(
+    'omi_batch_diarize_single_speaker_anchor_total',
+    'Serial-chain units checked by the two-anchor single-speaker bypass: bypassed skips the other chunk '
+    'embeddings and VBx, rejected embeds every chunk and clusters as stock',
+    ['outcome'],
+    registry=None,
+)
+COLLECTORS = (SINGLE_SPEAKER_ANCHORS,)
 
 
 def is_out_of_memory(exc) -> bool:
@@ -194,11 +211,12 @@ def _shared_trunk_supported(diarizer) -> bool:
         return False
 
 
-def trunk_embedding_rows(diarizer, file, binarized, exclude_overlap):
+def trunk_embedding_rows(diarizer, file, binarized, exclude_overlap, *, only=None):
     """SpeakerDiarization.get_embeddings' crops and masks, one row per chunk.
 
     Lazy like the serial generator: only one model batch of 10s crops is
-    materialized at a time, never the whole group.
+    materialized at a time, never the whole group. ``only`` keeps just those
+    chunk indices, in order, without cropping the others.
     """
     embedding = diarizer._embedding
     duration = binarized.sliding_window.duration
@@ -212,7 +230,9 @@ def trunk_embedding_rows(diarizer, file, binarized, exclude_overlap):
     else:
         min_num_frames = -1
         clean = SlidingWindowFeature(binarized.data, binarized.sliding_window)
-    for (chunk, masks), (_, clean_masks) in zip(binarized, clean):
+    for index, ((chunk, masks), (_, clean_masks)) in enumerate(zip(binarized, clean)):
+        if only is not None and index not in only:
+            continue
         waveform, _ = diarizer._audio.crop(file, chunk, mode='pad')
         masks = np.nan_to_num(masks, nan=0.0).astype(np.float32)
         clean_masks = np.nan_to_num(clean_masks, nan=0.0).astype(np.float32)
@@ -223,10 +243,44 @@ def trunk_embedding_rows(diarizer, file, binarized, exclude_overlap):
         yield waveform, np.stack(used)
 
 
-def shared_trunk_embeddings(diarizer, files, binarized_list, *, exclude_overlap=None):
+@contextmanager
+def wespeaker_tf32(enabled: bool):
+    """TF32 matmul and cuDNN convolutions for the WeSpeaker trunk only; restored after.
+
+    Never pyannote-wide or global: TF32 segmentation changed pooling masks
+    (minimum cosine 0.8977) and global TF32 changed 33/244 transcripts on the
+    dev-L4 replay. WeSpeaker alone kept minimum cosine 0.99998 over 12,246 rows.
+    The chain's single model-owning thread makes the process-wide flags scoped.
+    """
+    if not enabled:
+        yield
+        return
+    matmul, cudnn = torch.backends.cuda.matmul, torch.backends.cudnn
+    previous = (matmul.allow_tf32, cudnn.allow_tf32)
+    matmul.allow_tf32 = cudnn.allow_tf32 = True
+    try:
+        yield
+    finally:
+        matmul.allow_tf32, cudnn.allow_tf32 = previous
+
+
+def _trunk_forward(embedding, pulled, *, tf32: bool):
+    """(rows, speakers, dimension) pooled embeddings of (waveform, masks) rows."""
+    model = embedding.model_
+    waveforms = torch.vstack([waveform[None] for waveform, _ in pulled])
+    masks = torch.from_numpy(np.stack([mask for _, mask in pulled]))
+    with torch.inference_mode(), warnings.catch_warnings(), wespeaker_tf32(tf32):
+        warnings.simplefilter('ignore')
+        # The trunk depends only on the waveform; pool it once per
+        # local speaker exactly as the per-pair forward does.
+        frames = model.forward_frames(waveforms.to(embedding.device))
+        pooled = model.forward_embedding(frames, weights=masks.to(embedding.device))
+    return pooled.cpu().numpy()
+
+
+def shared_trunk_embeddings(diarizer, files, binarized_list, *, exclude_overlap=None, tf32=False):
     """(chunks, speakers, dimension) embeddings per file, one trunk forward per chunk."""
     embedding = diarizer._embedding
-    model = embedding.model_
     if exclude_overlap is None:
         exclude_overlap = diarizer.embedding_exclude_overlap
     rows = [trunk_embedding_rows(diarizer, f, b, exclude_overlap) for f, b in zip(files, binarized_list)]
@@ -235,21 +289,77 @@ def shared_trunk_embeddings(diarizer, files, binarized_list, *, exclude_overlap=
     for batch in packed_batches(counts, int(diarizer.embedding_batch_size)):
         # packed_batches visits owners and their rows strictly in order.
         pulled = [next(rows[owner]) for owner, _ in batch]
-        waveforms = torch.vstack([waveform[None] for waveform, _ in pulled])
-        masks = torch.from_numpy(np.stack([mask for _, mask in pulled]))
-        with torch.inference_mode(), warnings.catch_warnings():
-            warnings.simplefilter('ignore')
-            # The trunk depends only on the waveform; pool it once per
-            # local speaker exactly as the per-pair forward does.
-            frames = model.forward_frames(waveforms.to(embedding.device))
-            pooled = model.forward_embedding(frames, weights=masks.to(embedding.device))
-        pooled = pooled.cpu().numpy()
+        pooled = _trunk_forward(embedding, pulled, tf32=tf32)
         for row, (owner, _) in enumerate(batch):
             outputs[owner].append(pooled[row])
     return [np.stack(rows_out) for rows_out in outputs]
 
 
-def install_shared_trunk(diarizer) -> bool:
+class SingleSpeakerEmbeddings(np.ndarray):
+    """Marker from the two-anchor bypass: every row is the anchors' mean, not a per-chunk embedding.
+
+    Only ``SingleSpeakerClustering`` may consume it; it assigns one cluster and
+    never hands these placeholder rows to VBx (that prototype failed 13 units).
+    """
+
+
+def single_speaker_anchors(binarized) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """(chunk, local speaker) of the first and last active chunk, if the unit qualifies.
+
+    Qualifies with more than two active chunks and at most one active local
+    speaker in every chunk; a chunk is active when any frame of any speaker is.
+    """
+    active = np.nan_to_num(np.asarray(binarized.data, dtype=np.float64)).sum(axis=1) > 0
+    chunks = np.flatnonzero(active.any(axis=1))
+    if len(chunks) <= 2 or int(active.sum(axis=1).max()) != 1:
+        return None
+    first, last = int(chunks[0]), int(chunks[-1])
+    return (first, int(np.flatnonzero(active[first])[0])), (last, int(np.flatnonzero(active[last])[0]))
+
+
+def anchor_bypass_embeddings(diarizer, file, binarized, exclude_overlap, *, tf32: bool):
+    """Marker embeddings when the unit's two anchors agree on one speaker, else None."""
+    anchors = single_speaker_anchors(binarized)
+    if anchors is None:
+        return None
+    (first, first_speaker), (last, last_speaker) = anchors
+    rows = list(trunk_embedding_rows(diarizer, file, binarized, exclude_overlap, only=(first, last)))
+    pooled = _trunk_forward(diarizer._embedding, rows, tf32=tf32)
+    a, b = pooled[0, first_speaker].astype(np.float64), pooled[1, last_speaker].astype(np.float64)
+    norms = float(np.linalg.norm(a) * np.linalg.norm(b))
+    cosine = float(np.dot(a, b) / norms) if norms > 0 else float('nan')
+    if not (math.isfinite(cosine) and cosine >= SINGLE_SPEAKER_ANCHOR_COSINE):
+        SINGLE_SPEAKER_ANCHORS.labels(outcome='rejected').inc()
+        return None
+    SINGLE_SPEAKER_ANCHORS.labels(outcome='bypassed').inc()
+    chunks, _, speakers = binarized.data.shape
+    centroid = ((a + b) / 2).astype(pooled.dtype)
+    return np.broadcast_to(centroid, (chunks, speakers, centroid.shape[0])).view(SingleSpeakerEmbeddings)
+
+
+class SingleSpeakerClustering:
+    """pyannote's clustering, except a ``SingleSpeakerEmbeddings`` unit gets one cluster.
+
+    Same return contract as VBxClustering's own fewer-than-two-embeddings case:
+    hard clusters all zero (apply then marks inactive speakers -2, keeping the
+    segmented activity), unit soft scores, and one centroid.
+    """
+
+    def __init__(self, clustering):
+        self.__dict__['clustering'] = clustering
+
+    def __call__(self, *args, embeddings, **kwargs):
+        if isinstance(embeddings, SingleSpeakerEmbeddings):
+            chunks, speakers, _ = embeddings.shape
+            centroid = np.asarray(embeddings[0, 0])[None]
+            return np.zeros((chunks, speakers), dtype=np.int8), np.ones((chunks, speakers, 1)), centroid
+        return self.__dict__['clustering'](*args, embeddings=embeddings, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self.__dict__['clustering'], name)
+
+
+def install_shared_trunk(diarizer, *, fastpath: bool = False) -> bool:
     """Serial chain: one trunk forward per chunk of one unit, pooled per local speaker.
 
     Rows never pack across units, so a unit's embeddings do not depend on the
@@ -257,18 +367,30 @@ def install_shared_trunk(diarizer) -> bool:
     per-(chunk, speaker) forward; a CUDA out-of-memory error or any non-fatal
     failure recomputes that call with it. Other fatal CUDA errors propagate to
     the chain's quarantine.
+
+    ``fastpath`` (BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED) runs the trunk in
+    TF32 and installs the two-anchor single-speaker bypass. The per-pair
+    fallback stays FP32 and stock.
     """
     if not _shared_trunk_supported(diarizer):
         logger.warning('event=batch_shared_trunk outcome=disabled reason=unsupported')
         return False
     original = diarizer.get_embeddings
+    if fastpath:
+        # Same bookkeeping bypass as get_embeddings: pyannote keeps the real
+        # clustering registered; only apply's attribute read sees the wrapper.
+        object.__setattr__(diarizer, 'clustering', SingleSpeakerClustering(diarizer.clustering))
 
     def get_embeddings(file, binary_segmentations, exclude_overlap=False, hook=None):
         # The chain passes pyannote's no-op progress hook; the shared trunk does not call it per pair.
         if isinstance(file, Mapping):
             try:
+                if fastpath:
+                    single = anchor_bypass_embeddings(diarizer, file, binary_segmentations, exclude_overlap, tf32=True)
+                    if single is not None:
+                        return single
                 embeddings = shared_trunk_embeddings(
-                    diarizer, [file], [binary_segmentations], exclude_overlap=exclude_overlap
+                    diarizer, [file], [binary_segmentations], exclude_overlap=exclude_overlap, tf32=fastpath
                 )
                 return embeddings[0]
             except Exception as exc:
@@ -286,7 +408,7 @@ def install_shared_trunk(diarizer) -> bool:
 
     # Same bookkeeping bypass as FlightPyannote's feature hooks.
     object.__setattr__(diarizer, 'get_embeddings', get_embeddings)
-    logger.info('event=batch_shared_trunk outcome=enabled')
+    logger.info('event=batch_shared_trunk outcome=enabled kernel_fastpath=%s', fastpath)
     return True
 
 

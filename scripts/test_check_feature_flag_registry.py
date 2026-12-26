@@ -20,11 +20,18 @@ from check_feature_flag_registry import (
     MAX_UNRAMPED_PER_OWNER,
     RULINGS_PATH,
     check,
+    check_fast,
+    check_expiry,
+    check_settlements,
+    check_record_route,
+    check_go_batch_cap,
     normalize_owner,
     owner_backlog,
     owner_tokens,
 )
 from feature_flag_registry import (
+    ADMISSION_BASELINE_PATH,
+    DEFAULT_OFF_HELP,
     effective_due,
     load_registry,
     ramp_due,
@@ -61,6 +68,8 @@ def flag(key: str = "EXAMPLE_ENABLED", **overrides: object) -> dict[str, object]
         "decision": "pending",
         "terminal": terminal,
     }
+    if lifecycle == "rollout":
+        entry["auto_action"] = "revert"
     entry.update(overrides)
     return entry
 
@@ -85,6 +94,16 @@ def extension(**overrides: object) -> dict[str, object]:
     }
     fields.update(overrides)
     return fields
+
+
+class GoBatchCap(unittest.TestCase):
+    def test_one_in_one_out(self):
+        keys = {f"GO_BATCH_{i}" for i in range(12)} | {"OTHER"}
+        errors = []
+        check_go_batch_cap(keys, errors)
+        self.assertEqual(errors, [])
+        check_go_batch_cap(keys | {"GO_BATCH_NEW"}, errors)
+        self.assertIn("13/12", errors[0])
 
 
 class RegistryFixture(unittest.TestCase):
@@ -321,6 +340,18 @@ class RegistryFixture(unittest.TestCase):
         self.write("backend/consumer.py", "import os\nNAME = 'EXAMPLE_ENABLED'\nos.getenv(NAME)\n")
         self.assertIn("EXAMPLE_ENABLED decided kill but code still reads it", self.delta_errors())
 
+    def test_shorter_notes_do_not_reopen_an_overdue_row(self) -> None:
+        row = dict(self.overdue_base(), notes="Read once. The arm had an invented result.")
+        self.write("config/feature-flags.yaml", self.yaml([row]))
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        self.write("config/feature-flags.yaml", self.yaml([dict(row, notes="Read once.")]))
+        self.assertEqual("", self.delta_errors())
+        for edit in ({"notes": row["notes"] + " More."}, {"notes": "Read once.", "summary": "Changed ramp behavior"}):
+            with self.subTest(edit):
+                self.write("config/feature-flags.yaml", self.yaml([dict(row, **edit)]))
+                self.assertIn("overdue beyond the 7-day grace: EXAMPLE_ENABLED", self.delta_errors())
+
     def test_touched_baseline_row_requires_a_current_ruling_for_its_key(self) -> None:
         row = self.overdue_base()
         other = flag("OTHER_ENABLED", review_by="2026-11-01")
@@ -343,11 +374,16 @@ class RegistryFixture(unittest.TestCase):
         )
         active = self.delta_errors("2026-12-12")
         self.assertIn("review overdue beyond the 7-day grace: OTHER_ENABLED", active)
-        self.assertNotIn("EXAMPLE_ENABLED", active)
+        self.assertNotIn("review overdue beyond the 7-day grace: EXAMPLE_ENABLED", active)
+        self.assertNotIn("retire EXAMPLE_ENABLED", active)
         self.write("config/feature-flags.yaml", self.yaml([dict(row, summary="Changed ramp behavior")]))
         self.write("backend/service.py", source)
+        # While the ruling is current (on/before done_by), editing the row passes; once past done_by,
+        # the expiry ratchet fires even during the 7-day grace window.
         self.assertEqual("", self.delta_errors("2026-12-12"))
-        self.assertEqual("", self.delta_errors("2026-12-19"))
+        grace_errors = self.delta_errors("2026-12-19")
+        self.assertIn("retire EXAMPLE_ENABLED", grace_errors)
+        self.assertNotIn("overdue beyond", grace_errors)
         errors = self.delta_errors("2026-12-20")
         self.assertIn("review overdue beyond the 7-day grace: EXAMPLE_ENABLED", errors)
         self.assertIn("ramp overdue beyond the 7-day grace: EXAMPLE_ENABLED", errors)
@@ -431,7 +467,7 @@ class RegistryFixture(unittest.TestCase):
         rows = self.backlog_base()
         self.write_flags(rows + [flag("NEW_ENABLED", decision="ship")])
         self.commit_fixture()
-        self.assertIn("NEW_ENABLED: owner=tester had 5 unramped flags", "\n".join(self.errors()))
+        self.assertIn("NEW_ENABLED: owner=tester had 2 unramped flags", "\n".join(self.errors()))
         self.assertIn("ramp or retire before adding", "\n".join(self.errors()))
         # Existing merge-base debt still gates new rollout rows; additions in
         # this diff must also fit within the remaining debt allowance.
@@ -442,15 +478,15 @@ class RegistryFixture(unittest.TestCase):
         self.write_flags(rows + [flag("UNDER_CAP_ENABLED")])
         self.assertEqual([], self.errors())
         self.write_flags(rows + [flag("UNDER_CAP_ENABLED"), flag("ANOTHER_ENABLED")])
-        self.assertIn("would have 6 unramped flags after this diff", "\n".join(self.errors()))
+        self.assertIn("would have 3 unramped flags after this diff", "\n".join(self.errors()))
 
     def test_multiple_additions_cannot_bypass_owner_cap(self) -> None:
         self.backlog_base(count=0)
-        rows = [flag(f"NEW_{index}_ENABLED") for index in range(6)]
-        self.write_flags(rows[:5])
+        rows = [flag(f"NEW_{index}_ENABLED") for index in range(3)]
+        self.write_flags(rows[:2])
         self.assertEqual([], self.errors())
         self.write_flags(rows)
-        self.assertIn("would have 6 unramped flags after this diff", "\n".join(self.errors()))
+        self.assertIn("would have 3 unramped flags after this diff", "\n".join(self.errors()))
 
     def test_multiple_live_ramps_do_not_consume_owner_debt_cap(self) -> None:
         self.backlog_base(count=0)
@@ -464,7 +500,7 @@ class RegistryFixture(unittest.TestCase):
         output = StringIO()
         with redirect_stdout(output):
             self.assertEqual([], self.errors())
-        self.assertIn("FLAG_OWNER_BACKLOG owner=tester unramped=6", output.getvalue())
+        self.assertIn("FLAG_OWNER_BACKLOG owner=tester unramped=3", output.getvalue())
 
     def test_only_new_rollouts_for_the_capped_owner_are_blocked(self) -> None:
         rows = self.backlog_base()
@@ -520,8 +556,8 @@ class RegistryFixture(unittest.TestCase):
         output = StringIO()
         with redirect_stdout(output):
             errors = self.errors()
-        self.assertIn("FLAG_OWNER_BACKLOG owner=tester unramped=6\n", output.getvalue())
-        self.assertIn("NEW_ENABLED: owner=tester had 5 unramped flags", "\n".join(errors))
+        self.assertIn("FLAG_OWNER_BACKLOG owner=tester unramped=3\n", output.getvalue())
+        self.assertIn("NEW_ENABLED: owner=tester had 2 unramped flags", "\n".join(errors))
 
     def test_normalize_owner_collapses_whitespace_left_by_annotations(self) -> None:
         self.assertEqual("alice bob", normalize_owner("Alice (team) Bob"))
@@ -816,12 +852,72 @@ class RegistryFixture(unittest.TestCase):
         direct["shadow"] = {"readout_by": "2026-12-01", "metric": "omi_thing_total"}
         self.assertIn("only for config.refactor_modes", self._shadow_errors(direct))
 
+    def test_keep_cannot_remove_shadow_or_partial_deadline(self):
+        kept = flag("TEST_MODE", decision="keep", terminal="keep", created="2026-12-01", review_by="2026-12-15")
+        self.assertIn("shadow is required", self._shadow_errors(kept))
+        kept["shadow"] = {"readout_by": "2026-12-03", "metric": "test_total"}
+        errors = []
+        check_settlements({"flags": [kept]}, date(2026, 12, 8), errors)
+        self.assertIn("promote or delete", errors[0])
+        for lifecycle in ("rollout", "experiment"):
+            old = flag("CUSTOM", lifecycle=lifecycle, partial=True, created="2026-12-01")
+            new = dict(old, decision="keep", terminal="keep")
+            del new["partial"]
+            errors = []
+            check_settlements({"flags": [new]}, date(2026, 12, 2), errors, base={"flags": [old]})
+            self.assertIn("cannot drop partial", errors[0])
+
+    def test_settlement_mirror_drift_fails_registry_check(self):
+        self.write_flags([flag("TEST_PERCENT", created="2026-11-07", ramp=ramp_plan(done_by="2026-11-15"))])
+        self.write("config/feature-flag-settlements.json", "{}")
+        self.assertIn("settlement drift", "\n".join(self.errors()))
+
+    def test_settlement_deadline_includes_day_seven_without_review_grace(self):
+        for row in (
+            flag("TEST_MODE", shadow={"readout_by": "2026-12-03", "metric": "test_total"}),
+            flag("TEST_PERCENT"),
+            flag("direct-shadow"),
+            flag("CUSTOM", partial=True),
+            flag("RAMP", ramp=ramp_plan(initial_percent=5)),
+            flag("CHANNEL", intent="cohort_feature"),
+        ):
+            row.update(created="2026-12-01", review_by="2027-01-01", extension={"until": "2027-01-10"})
+            for day, expected in ((7, False), (8, True), (9, True)):
+                errors = []
+                check_settlements({"flags": [row]}, date(2026, 12, day), errors)
+                self.assertEqual(bool(errors), expected, row)
+            for rows in ([], [dict(row, decision="graduate")], [dict(row, decision="kill")]):
+                errors = []
+                check_settlements({"flags": rows}, date(2026, 12, 9), errors)
+                self.assertEqual(errors, [])
+
+    def test_only_reasoned_bounded_ruling_extends_runtime_and_check(self):
+        key = "TEST_MODE"
+        row = flag(key, created="2026-12-01", shadow={"readout_by": "2026-12-03", "metric": "test_total"})
+        registry = {"flags": [row]}
+        with mock.patch.dict("feature_flag_registry.EXPIRY_RULINGS", {key: ("R-20261201-01", "Finish readout", date(2026, 12, 10))}):
+            self.assertEqual(shadow_expiry(registry)[key], "2026-12-10")
+            errors = []
+            check_settlements(registry, date(2026, 12, 9), errors)
+            self.assertEqual(errors, [])
+        for reason, end in (("", 10), ("Finish readout", 23)):
+            with mock.patch.dict("feature_flag_registry.EXPIRY_RULINGS", {key: ("R-20261201-01", reason, date(2026, 12, end))}):
+                with self.assertRaises(ValueError):
+                    shadow_expiry(registry)
+
+    def test_settlement_refuses_reset_or_unmarked_partial(self):
+        row = flag("CUSTOM", created="2026-12-01", partial=True)
+        for change in ({"created": "2026-12-08"}, {"partial": False}):
+            errors = []
+            check_settlements({"flags": [{**row, **change}]}, date(2026, 12, 9), errors, base={"flags": [row]})
+            self.assertTrue(errors)
+
     def test_shadow_block_bounds_readout_and_names_metric(self) -> None:
         base = dict(created="2026-11-28", review_by="2026-12-20", ramp=ramp_plan(done_by="2026-12-20"))
-        ok = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-19", "metric": "omi_new_path_agree_total"}, **base)
+        ok = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-05", "metric": "omi_new_path_agree_total"}, **base)
         self.assertEqual("", self._shadow_errors(ok))
-        late = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-20", "metric": "omi_new_path_agree_total"}, **base)
-        self.assertIn("0 to 21 days after created", self._shadow_errors(late))
+        late = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-06", "metric": "omi_new_path_agree_total"}, **base)
+        self.assertIn("0 to 7 days after created", self._shadow_errors(late))
         unnamed = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-01", "metric": "the agree rate"}, **base)
         self.assertIn("shadow.metric", self._shadow_errors(unnamed))
         extra = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-01", "metric": "m", "forever": True}, **base)
@@ -837,11 +933,11 @@ class RegistryFixture(unittest.TestCase):
             created="2026-11-28",
             review_by="2026-12-20",
             ramp=ramp_plan(done_by="2026-12-20"),
-            shadow={"readout_by": "2026-12-10", "metric": "omi_new_path_agree_total"},
+            shadow={"readout_by": "2026-12-01", "metric": "omi_new_path_agree_total"},
         )
         registry = {"flags": [entry], "ignore": [], "retired": []}
         self.assertEqual(
-            {"NEW_PATH_LEGACY_MODE": "2026-12-17", "NEW_PATH_MODE": "2026-12-17"}, shadow_expiry(registry)
+            {"NEW_PATH_LEGACY_MODE": "2026-12-05", "NEW_PATH_MODE": "2026-12-05"}, shadow_expiry(registry)
         )
         self.write_flags([entry])
         self.write("backend/service.py", "import os\nos.getenv('NEW_PATH_MODE')\nos.getenv('NEW_PATH_LEGACY_MODE')\n")
@@ -1004,6 +1100,15 @@ class RegistryFixture(unittest.TestCase):
         self.write_flags(rows)
         self.assertEqual([], self.errors())
 
+    def test_graduating_an_extended_row_may_drop_its_extension(self) -> None:
+        rows = self.backlog_base(count=1, extension=extension())
+        row = {
+            key: value for key, value in rows[0].items() if key not in {"extension", "ramp", "review_by"}
+        }
+        row.update(lifecycle="config_switch", decision="keep", terminal="keep")
+        self.write_flags([row])
+        self.assertNotIn(f"{row['key']}: second extension refused: ramp or retire", self.errors())
+
     def test_original_dates_cannot_be_moved_later_even_with_extension(self) -> None:
         rows = self.backlog_base(count=1, ramp=ramp_plan(done_by="2026-11-01"))
         key = rows[0]["key"]
@@ -1103,12 +1208,20 @@ class RegistryFixture(unittest.TestCase):
         self.assertEqual({"tester": 2}, owner_backlog({"flags": rows}, date(2026, 11, 9)))
         self.assertEqual({"tester": 4}, owner_backlog({"flags": rows}, date(2026, 11, 23)))
 
+    def test_one_overdue_ramp_blocks_only_its_owners_new_rollout(self) -> None:
+        rows = self.backlog_base(count=1, ramp=ramp_plan(done_by="2026-11-01"))
+        self.write_flags(rows + [flag("OTHER_ENABLED", owner="other")])
+        self.assertEqual([], check(self.root, check_render=False, as_of=date(2026, 11, 9))[0])
+        self.write_flags(rows + [flag("NEW_ENABLED", owner="other / tester", ramp=ramp_plan(done_by="2026-11-15"))])
+        errors, _ = check(self.root, check_render=False, as_of=date(2026, 11, 9))
+        self.assertIn("owner=tester has an overdue rollout", "\n".join(errors))
+
     def test_owner_gate_uses_live_ramps_at_the_requested_date(self) -> None:
         rows = self.backlog_base(ramp=ramp_plan(done_by="2026-11-01"))
         self.write_flags(rows + [flag("NEW_ENABLED")])
         self.assertEqual([], check(self.root, check_render=False, as_of=date(2026, 11, 8))[0])
         errors, _ = check(self.root, check_render=False, as_of=date(2026, 11, 9))
-        self.assertIn("NEW_ENABLED: owner=tester had 5 unramped flags", "\n".join(errors))
+        self.assertIn("NEW_ENABLED: owner=tester had 2 unramped flags", "\n".join(errors))
 
     def test_new_rows_with_account_owner_tokens_are_refused(self) -> None:
         rows = self.backlog_base(count=1, owner="auditfix")
@@ -1150,10 +1263,10 @@ class RegistryFixture(unittest.TestCase):
     def test_shared_owner_cap_checks_base_and_new_rows_by_lane_token(self) -> None:
         rows = self.backlog_base(owner="other / auditfix")
         self.write_flags(rows + [flag("NEW_ENABLED", owner="fresh and auditfix")])
-        self.assertIn("NEW_ENABLED: owner=auditfix had 5 unramped flags", "\n".join(self.errors()))
-        rows = self.backlog_base(count=4, owner="other / auditfix")
+        self.assertIn("NEW_ENABLED: owner=auditfix had 2 unramped flags", "\n".join(self.errors()))
+        rows = self.backlog_base(count=1, owner="other / auditfix")
         self.write_flags(rows + [flag("NEW_ENABLED", owner="fresh / auditfix"), flag("ANOTHER_ENABLED", owner="auditfix, fresh")])
-        self.assertIn("owner=auditfix would have 6 unramped flags", "\n".join(self.errors()))
+        self.assertIn("owner=auditfix would have 3 unramped flags", "\n".join(self.errors()))
 
     def test_unrelated_ops_kill_must_default_on_before_and_after_november_29(self) -> None:
         row = flag(lifecycle="ops_kill", decision="keep", fail="closed")
@@ -1161,9 +1274,11 @@ class RegistryFixture(unittest.TestCase):
         registry = {"flags": [row], "ignore": [], "retired": []}
         for as_of in (date(2026, 11, 29), date(2026, 11, 30)):
             self.assertIn(
-                "EXAMPLE_ENABLED: ops_kill must default on (off is the kill); use rollout or config_switch",
+                f"EXAMPLE_ENABLED: ops_kill must default on (fail: open; off is the kill); {DEFAULT_OFF_HELP}",
                 validate_registry(registry, root=self.root, as_of=as_of),
             )
+        # The remedy never points at the config_switch escape hatch (dark-code ruling, David 2026-12-18).
+        self.assertNotIn("config_switch", DEFAULT_OFF_HELP)
         for fail in ("open", "inverted"):
             registry["flags"][0]["fail"] = fail
             self.assertEqual([], validate_registry(registry, root=self.root))
@@ -1345,7 +1460,11 @@ class RegistryFixture(unittest.TestCase):
         )
         self.write(
             "config/feature-flags.yaml",
-            self.yaml([flag(), flag("EXAMPLE_PERCENT"), flag("EXAMPLE_UID_ALLOWLIST")]),
+            self.yaml([
+                flag(),
+                flag("EXAMPLE_PERCENT", created="2026-09-30"),
+                flag("EXAMPLE_UID_ALLOWLIST", created="2026-09-30"),
+            ]),
         )
         self.write(
             "backend/deploy/runtime_env/_base.yaml",
@@ -1364,7 +1483,7 @@ class RegistryFixture(unittest.TestCase):
         self.assertIn("duplicate declaration: EXAMPLE_UID_ALLOWLIST for backend-listen/prod", "\n".join(errors))
 
     def duplicate_fixture(self, key="EXAMPLE_PERCENT") -> None:
-        self.write_flags([flag(key)])
+        self.write_flags([flag(key, created="2026-11-07", ramp=ramp_plan(done_by="2026-11-15"))])
 
     def manifest_flag(
         self,
@@ -1784,6 +1903,428 @@ class RegistryFixture(unittest.TestCase):
         duplicate = dict(hardcoded, key="EXAMPLE_ENABLED")
         self.write("config/feature-flags.yaml", self.yaml([flag()], retired=[duplicate]))
         self.assertIn("duplicate key or alias: EXAMPLE_ENABLED", "\n".join(self.errors()))
+
+
+# Rows replayed from real history (config/feature-flags.yaml at 2026-12-17/18).
+AUTO_FOLDER_ROW = {
+    "key": "OMI_AUTO_FOLDER_ENABLED", "aliases": [], "kind": "env", "lifecycle": "config_switch",
+    "surfaces": ["backend"], "fail": "closed", "owner": "Goal: Margin", "created": "2026-12-17",
+    "terminal": "keep", "decision": "keep",
+    "summary": "Default off; set true to restore the automatic LLM folder pick after conversation processing",
+}
+ADMISSION_DAY = date(2026, 12, 18)
+
+
+def admitted(key: str, **overrides: object) -> dict[str, object]:
+    """A fresh rollout row that passes everything but the admission gate."""
+    entry = flag(key, owner="Goal: Pipeline", created="2026-12-18", review_by="2027-01-31",
+                 ramp=ramp_plan(done_by="2027-01-15"))
+    entry.update(overrides)
+    return entry
+
+
+def activation_ramp(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "done_by": "2027-01-15",
+        "activation": "auto_open_on_deploy",
+        "samples": 'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h])) > 0',
+    }
+    fields.update(overrides)
+    return ramp_plan(**fields)
+
+
+class AdmissionGate(unittest.TestCase):
+    """The dark-code admission gate (David 2026-12-18): every check fails on the mistake it was built for."""
+
+    write = RegistryFixture.write
+    yaml = staticmethod(RegistryFixture.yaml)
+    commit_fixture = RegistryFixture.commit_fixture
+
+    def setUp(self) -> None:
+        git_env = mock.patch.dict(os.environ, clean_git_env(), clear=True)
+        git_env.start()
+        self.addCleanup(git_env.stop)
+        temp = tempfile.TemporaryDirectory(prefix="omi-flag-admission-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True, env=clean_git_env())
+        legacy = flag("LEGACY_ENABLED", lifecycle="config_switch", decision="keep", owner="auditfix")
+        legacy.pop("review_by")
+        self.rows = [legacy]
+        self.reads = ["LEGACY_ENABLED"]
+        self.baseline = {
+            "fail_closed": {"LEGACY_ENABLED": "config_switch"},
+            "owners": {"LEGACY_ENABLED": "auditfix"},
+            "unregistered_reads": ["GO_LEGACY_ENABLED"],
+        }
+        self.write("backend-go/cmd/legacy/main.go", 'package main\nimport "os"\nvar _ = os.Getenv("GO_LEGACY_ENABLED")\n')
+        self.save()
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+
+    def save(self) -> None:
+        self.write("config/feature-flags.yaml", self.yaml(self.rows))
+        self.write("backend/service.py", "import os\n" + "".join(f"os.getenv({key!r})\n" for key in self.reads))
+        self.write(ADMISSION_BASELINE_PATH, json.dumps(self.baseline, indent=1))
+
+    def add(self, *rows: dict[str, object]) -> str:
+        self.rows += rows
+        self.reads += [row["key"] for row in rows]
+        self.save()
+        return self.errors()
+
+    def errors(self) -> str:
+        with redirect_stdout(StringIO()):
+            errors, _ = check(self.root, check_render=False, as_of=ADMISSION_DAY)
+        return "\n".join(errors)
+
+    def fast_errors(self, *paths: str) -> str:
+        return "\n".join(check_fast(self.root, list(paths), "origin/main", as_of=ADMISSION_DAY))
+
+    def test_base_fixture_is_clean(self) -> None:
+        self.assertEqual("", self.errors())
+        self.assertEqual("", self.fast_errors("config/feature-flags.yaml", "backend-go/cmd/legacy/main.go"))
+
+    # --- replayed mistakes: each must fail ---
+
+    def test_replayed_dec17_auto_folder_config_switch_fail_closed_fails(self) -> None:
+        errors = self.add(dict(AUTO_FOLDER_ROW))
+        self.assertIn("OMI_AUTO_FOLDER_ENABLED: a new fail: closed config_switch is refused", errors)
+        self.assertIn("OMI_AUTO_FOLDER_ENABLED", self.fast_errors("config/feature-flags.yaml"))
+        # Grandfathering it in the same diff is baseline growth.
+        self.baseline["fail_closed"]["OMI_AUTO_FOLDER_ENABLED"] = "config_switch"
+        self.save()
+        self.assertIn("fail_closed growth is forbidden (OMI_AUTO_FOLDER_ENABLED)", self.errors())
+        # Relabelling a grandfathered row keeps nothing: a rollout row cannot become a dark config_switch.
+        self.baseline["fail_closed"].pop("OMI_AUTO_FOLDER_ENABLED")
+        self.rows = [row for row in self.rows if row["key"] != "OMI_AUTO_FOLDER_ENABLED"]
+        self.rows[0] = dict(self.rows[0], lifecycle="rollout", decision="pending", terminal="on",
+                            review_by="2027-01-31", ramp=ramp_plan(done_by="2027-01-15"))
+        self.save()
+        self.assertIn("fail_closed LEGACY_ENABLED no longer matches the registry; delete it", self.errors())
+
+    def test_replayed_unregistered_backend_go_flag_fails(self) -> None:
+        path = "backend-go/cmd/apid/syncupload.go"
+        self.write(path, 'package main\nimport "os"\nfunc on() bool { return os.Getenv("GO_BATCH_ROUTE_METRICS_ENABLED") == "true" }\n')
+        self.assertIn(f"{path}:3: unregistered feature flag: GO_BATCH_ROUTE_METRICS_ENABLED", self.errors())
+        self.assertIn("unregistered feature flag: GO_BATCH_ROUTE_METRICS_ENABLED", self.fast_errors(path))
+        self.baseline["unregistered_reads"].append("GO_BATCH_ROUTE_METRICS_ENABLED")
+        self.save()
+        self.assertIn("unregistered_reads growth is forbidden (GO_BATCH_ROUTE_METRICS_ENABLED)", self.errors())
+        # Tests and non-flag names stay out of scope; a grandfathered read passes.
+        self.write(path, 'package main\nimport "os"\nvar _ = os.Getenv("FIRESTORE_PROJECT")\n')
+        self.write("backend-go/cmd/apid/syncupload_test.go", 'package main\nvar _ = os.Getenv("GO_TEST_ONLY_ENABLED")\n')
+        self.baseline["unregistered_reads"].remove("GO_BATCH_ROUTE_METRICS_ENABLED")
+        self.save()
+        self.assertEqual("", self.errors())
+
+    def test_unregistered_dart_and_firestore_lever_flags_fail(self) -> None:
+        dart = "app/lib/pages/home/home_page.dart"
+        self.write(dart, "const on = bool.fromEnvironment('OMI_NEW_HOME_CARD_ENABLED');\nconst kill = 'x';\n"
+                         "class K { static const killSwitchFlag = 'home_card_off'; }\n")
+        levers = "backend/config/firestore_read_levers.py"
+        self.write(levers, "KNOWN_LEVERS = frozenset({'new_dark_lever'})\nDEFAULT_PERCENTAGES = {'new_dark_lever': 0}\n")
+        errors = self.errors()
+        self.assertIn(f"{dart}:1: unregistered feature flag: OMI_NEW_HOME_CARD_ENABLED", errors)
+        self.assertIn(f"{dart}:3: unregistered feature flag: home_card_off", errors)
+        self.assertIn(f"{levers}:1: unregistered feature flag: FIRESTORE_READ_LEVERS.new_dark_lever", errors)
+        self.assertIn("FIRESTORE_READ_LEVERS.new_dark_lever", self.fast_errors(levers))
+
+    def test_replayed_fragmented_owner_on_new_row_fails(self) -> None:
+        row = flag("NEW_CACHE_ENABLED", lifecycle="ops_kill", decision="keep", fail="open",
+                   owner="Goal: Margin (Firestore)", created="2026-12-18")
+        row.pop("review_by")
+        errors = self.add(row)
+        self.assertIn("NEW_CACHE_ENABLED: owner 'Goal: Margin (Firestore)' is not canonical", errors)
+        # A grandfathered row may keep its old owner, but cannot move to another free-text one.
+        self.rows[0]["owner"] = "margin"
+        self.rows[1]["owner"] = "Goal: Margin"
+        self.save()
+        errors = self.errors()
+        self.assertIn("LEGACY_ENABLED: owner 'margin' is not canonical", errors)
+        self.assertNotIn("NEW_CACHE_ENABLED", errors)
+
+    def test_replayed_prose_only_rollout_fail_closed_fails(self) -> None:
+        errors = self.add(admitted("NEW_ROUTE_ENABLED"))
+        self.assertIn(
+            "NEW_ROUTE_ENABLED: fail: closed rollout outside config/feature-flag-admission-baseline.json lacks "
+            "ramp.activation: auto_open_on_deploy or ramp.initial_percent >= 1, ramp.samples (PromQL)",
+            errors,
+        )
+        self.rows[-1]["ramp"] = activation_ramp(samples="watch the dashboard for a day")
+        self.save()
+        self.assertIn("ramp.samples must be a PromQL query", self.errors())
+        self.rows[-1]["ramp"] = activation_ramp(initial_percent=0)
+        del self.rows[-1]["ramp"]["activation"]
+        self.save()
+        self.assertIn("ramp.initial_percent must be a number from 1 to 100", self.errors())
+
+    def test_intent_without_verifiable_approval_or_with_a_past_date_fails(self) -> None:
+        self.add(admitted("NEW_DARK_ENABLED", intent="human_dark", approval_ref="David said ok in chat"))
+        self.assertIn("NEW_DARK_ENABLED: approval_ref must be event:ev-", self.errors())
+        self.rows[-1].pop("approval_ref")
+        self.save()
+        self.assertIn("NEW_DARK_ENABLED: intent human_dark requires approval_ref", self.errors())
+        self.rows[-1].update(intent="agent_safety", approval_ref="R-20261218-01")
+        self.save()
+        self.assertIn("NEW_DARK_ENABLED: intent must be one of", self.errors())
+        self.rows[-1].update(intent="human_dark", review_by="2026-12-17", ramp=ramp_plan(done_by="2026-12-17"))
+        self.save()
+        self.assertIn("NEW_DARK_ENABLED: intent review_by/expires_at 2026-12-17 is in the past", self.errors())
+
+    # --- legitimate launches: each must pass ---
+
+    def test_default_on_ops_kill_passes(self) -> None:
+        row = flag("NEW_KILL_ENABLED", lifecycle="ops_kill", decision="keep", fail="open", owner="Goal: Margin",
+                   created="2026-12-18")
+        row.pop("review_by")
+        self.assertEqual("", self.add(row))
+        self.assertEqual("", self.fast_errors("config/feature-flags.yaml", "backend/service.py"))
+
+    def test_human_intent_cohort_and_dark_launches_pass(self) -> None:
+        self.assertEqual("", self.add(
+            admitted("NEW_COHORT_ENABLED", intent="cohort_feature", approval_ref="event:ev-5d61e0b08ea2369a30ba"),
+            admitted("NEW_COHORT_PR_ENABLED", intent="cohort_feature",
+                     approval_ref="https://github.com/BasedHardware/omi/pull/29135"),
+            admitted("NEW_HUMAN_DARK_ENABLED", intent="human_dark",
+                     approval_ref="event:ev-5d61e0b08ea2369a30ba"),
+            admitted("NEW_RULED_ENABLED", intent="human_dark", approval_ref="R-20261218-01"),
+            admitted("NEW_RULED_PREFIX_ENABLED", intent="human_dark", approval_ref="ruling:R-20261218-02"),
+            admitted("NEW_BETA_ENABLED", intent="cohort_feature", cohort="macOS beta channel, 5% of accounts"),
+        ))
+
+    def test_human_dark_rejects_coarse_card_or_pr_ref_on_new_rows_only(self) -> None:
+        # Grandfathered untouched human_dark row with a legacy PR URL stays green.
+        self.add(admitted("GRANDFATHERED_DARK", intent="human_dark",
+                          approval_ref="https://github.com/BasedHardware/omi/pull/29135"))
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        self.assertEqual("", self.errors())
+
+        # New/touched human_dark rows must cite an individual event:ev-* or (ruling:)R-*.
+        for bad_ref in ("anx:card:foo-bar", "https://github.com/BasedHardware/omi/pull/29999"):
+            row = admitted("NEW_COARSE_DARK", intent="human_dark", approval_ref=bad_ref)
+            self.rows = [r for r in self.rows if r["key"] != "NEW_COARSE_DARK"]
+            self.assertIn("intent human_dark requires an individual approval_ref", self.add(row), bad_ref)
+
+        # Bare card: also fails validation.
+        self.rows = [r for r in self.rows if r["key"] != "NEW_COARSE_DARK"]
+        self.assertIn("approval_ref must be", self.add(admitted("NEW_COARSE_DARK", intent="human_dark", approval_ref="card:foo")))
+
+    def test_executable_rollout_with_canonical_owner_passes(self) -> None:
+        self.assertEqual("", self.add(admitted("NEW_ROUTE_ENABLED", owner="Platform", ramp=activation_ramp())))
+        percent = activation_ramp(
+            initial_percent=5,
+            samples='sum(increase(omi_flag_evaluations_total{flag="NEW_PERCENT_ENABLED",outcome="on"}[1h])) > 0',
+        )
+        del percent["activation"]
+        self.assertEqual("", self.add(admitted("NEW_PERCENT_ENABLED", ramp=percent)))
+        # Once merged, a lapsed date on an untouched row never turns other branches red.
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        with redirect_stdout(StringIO()):
+            errors, _ = check(self.root, check_render=False, as_of=date(2027, 1, 16))
+        self.assertNotIn("is in the past", "\n".join(errors))
+
+    def test_admission_baseline_is_shrink_only_and_required_to_stay(self) -> None:
+        self.rows[0]["fail"] = "open"
+        self.save()
+        self.assertIn("fail_closed LEGACY_ENABLED no longer matches the registry; delete it", self.errors())
+        self.baseline["fail_closed"].pop("LEGACY_ENABLED")
+        self.save()
+        self.assertEqual("", self.errors())
+        (self.root / ADMISSION_BASELINE_PATH).unlink()
+        self.assertIn("removing the admission baseline is forbidden", self.errors())
+
+    def test_seeding_baseline_is_capped_by_the_merge_base_registry(self) -> None:
+        (self.root / ADMISSION_BASELINE_PATH).unlink()
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        self.rows.append(dict(AUTO_FOLDER_ROW))
+        self.reads.append("OMI_AUTO_FOLDER_ENABLED")
+        self.baseline["fail_closed"]["OMI_AUTO_FOLDER_ENABLED"] = "config_switch"
+        self.save()
+        errors = self.errors()
+        self.assertIn("fail_closed growth is forbidden (OMI_AUTO_FOLDER_ENABLED)", errors)
+        self.assertNotIn("LEGACY_ENABLED", errors)
+
+    def test_seeding_baseline_cannot_grandfather_a_read_the_same_diff_adds(self) -> None:
+        (self.root / ADMISSION_BASELINE_PATH).unlink()
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        path = "backend-go/cmd/apid/syncupload.go"
+        self.write(path, 'package main\nimport "os"\nvar _ = os.Getenv("GO_SEEDED_DARK_ENABLED")\n')
+        self.baseline["unregistered_reads"].append("GO_SEEDED_DARK_ENABLED")
+        self.save()
+        for errors in (self.errors(), self.fast_errors(ADMISSION_BASELINE_PATH, path)):
+            self.assertIn("unregistered_reads growth is forbidden (GO_SEEDED_DARK_ENABLED)", errors)
+            # The read the merge-base tree already carried is still grandfathered by the seed.
+            self.assertNotIn("GO_LEGACY_ENABLED", errors)
+
+    def test_unregistered_go_flag_read_through_a_local_helper_fails(self) -> None:
+        gateway = "backend-go/cmd/gatewayd/config.go"
+        self.write(gateway, 'package main\nfunc load(get func(string) string) bool {\n'
+                            '\treturn get("LLM_GATEWAY_DARK_ENABLED") == "true"\n}\n')
+        apid = "backend-go/cmd/apid/syncupload.go"
+        self.write(apid, 'package main\nconst (\n\tEnvHomeDark = "HOME_CONST_DARK_ENABLED"\n\tEnvDormant = "DORMANT_CONST_ENABLED"\n)\n'
+                         'func on(env func(string) string) bool { _ = env(EnvHomeDark); return env("SYNC_DARK_MODE") == "serve" }\n'
+                         'var _ = lookupEnv("FIRESTORE_PROJECT")\nvar _ = envPercent("SYNC_DARK_PERCENT", 0)\n'
+                         'var _ = intEnv(lookup, "PUSHD_DARK_PERCENT", 0)\nvar _ = defaultOn(env, "HOME_DARK_ENABLED")\n'
+                         'var _ = env["MAP_DARK_MODE"]\n')
+        errors = self.errors()
+        self.assertIn(f"{gateway}:3: unregistered feature flag: LLM_GATEWAY_DARK_ENABLED", errors)
+        self.assertIn(f"{apid}:3: unregistered feature flag: HOME_CONST_DARK_ENABLED", errors)
+        self.assertNotIn("DORMANT_CONST_ENABLED", errors)
+        self.assertIn(f"{apid}:6: unregistered feature flag: SYNC_DARK_MODE", errors)
+        self.assertIn(f"{apid}:8: unregistered feature flag: SYNC_DARK_PERCENT", errors)
+        self.assertIn(f"{apid}:9: unregistered feature flag: PUSHD_DARK_PERCENT", errors)
+        self.assertIn(f"{apid}:10: unregistered feature flag: HOME_DARK_ENABLED", errors)
+        self.assertIn(f"{apid}:11: unregistered feature flag: MAP_DARK_MODE", errors)
+        self.assertNotIn("FIRESTORE_PROJECT", errors)
+        fast = self.fast_errors(gateway, apid)
+        self.assertIn("unregistered feature flag: LLM_GATEWAY_DARK_ENABLED", fast)
+        self.assertIn("unregistered feature flag: HOME_CONST_DARK_ENABLED", fast)
+        self.assertNotIn("DORMANT_CONST_ENABLED", fast)
+        self.assertIn("unregistered feature flag: SYNC_DARK_MODE", fast)
+        self.assertIn("unregistered feature flag: PUSHD_DARK_PERCENT", fast)
+        self.assertIn("unregistered feature flag: HOME_DARK_ENABLED", fast)
+        self.assertIn("unregistered feature flag: MAP_DARK_MODE", fast)
+
+    def test_generic_or_unrelated_ramp_samples_fail_and_exact_flag_series_passes(self) -> None:
+        for samples in (
+            "sum(up)",
+            'sum(rate(http_requests_total{job="backend"}[5m]))',
+            "sum(rate(omi_http_requests_total[5m])) > 0",
+            'sum(increase(omi_flag_evaluations_total{flag="OTHER_ENABLED",outcome="on"}[1h]))',
+            'sum(increase(omi_flag_evaluations_total{flag=~".*",outcome="on"}[1h]))',
+            'sum(up{flag="NEW_ROUTE_ENABLED"}) or sum(omi_flag_evaluations_total{flag="OTHER_ENABLED"})',
+            'sum(up{flag="NEW_ROUTE_ENABLED"}) + sum(omi_flag_evaluations_total{flag="OTHER_ENABLED"})',
+            'sum(up) + (sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h])) * 0)',
+            'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h])) * 0',
+            'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="off"}[1h]))',
+            'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on",nonexistent="x"}[1h]))',
+            'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[0s]))',
+            'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h])) >= 0',
+            'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED"}[1h]))',
+            'sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h])) or vector(1)',
+        ):
+            self.rows = self.rows[:1]
+            errors = self.add(admitted("NEW_ROUTE_ENABLED", ramp=activation_ramp(samples=samples)))
+            self.assertIn("ramp.samples must be a PromQL query that reads the activated path", errors, samples)
+            self.assertIn("ramp.samples must be a PromQL query", self.fast_errors("config/feature-flags.yaml"))
+        self.rows = self.rows[:1]
+        self.assertEqual(
+            "",
+            self.add(
+                admitted(
+                    "NEW_ROUTE_ENABLED",
+                    ramp=activation_ramp(
+                        samples='sum(increase(omi_flag_evaluations_total{flag="NEW_ROUTE_ENABLED",outcome="on"}[1h]))'
+                    ),
+                )
+            ),
+        )
+
+
+class StructuralFenceTests(unittest.TestCase):
+    def test_expired_rows(self):
+        row = {"key": "OLD", "review_by": "2026-12-18"}
+        extended = {"key": "EXT", "review_by": "2026-11-30", "extension": {"until": "2026-12-31"}}
+        expired_ext = {"key": "EXT_PAST", "review_by": "2026-11-30", "extension": {"until": "2026-12-19"}}
+        for before, after, fail in [
+            ([], [row], True),
+            ([row], [dict(row, owner="new")], True),
+            ([row], [row], False),
+            ([row], [], False),
+            ([], [{"key": "NEW", "delete_after": "2026-12-19"}], True),
+            ([], [dict(row, review_by="2026-12-20")], False),
+            ([extended], [dict(extended, owner="new")], False),
+            ([], [expired_ext], True),
+        ]:
+            errors = []
+            check_expiry({"flags": before}, {"flags": after}, date(2026, 12, 20), errors)
+            self.assertEqual(bool(errors), fail, after)
+            if fail:
+                self.assertIn("config/feature-flags.yaml", errors[0])
+                self.assertIn("+d", errors[0])
+        # Active ruling extends review_by; expired ruling still fails.
+        ruling_row = {"key": "LIVE_PRIVACY_LEASE", "review_by": "2026-12-10"}
+        errors = []
+        check_expiry(
+            {"flags": [ruling_row]},
+            {"flags": [dict(ruling_row, owner="new")]},
+            date(2026, 12, 21),
+            errors,
+            rulings={"LIVE_PRIVACY_LEASE": ("R-20261210-01", date(2026, 12, 24))},
+        )
+        self.assertEqual(errors, [])
+        check_expiry(
+            {"flags": [ruling_row]},
+            {"flags": [dict(ruling_row, owner="new")]},
+            date(2026, 12, 26),
+            errors,
+            rulings={"LIVE_PRIVACY_LEASE": ("R-20261210-01", date(2026, 12, 24))},
+        )
+        self.assertTrue(errors)
+        self.assertIn("LIVE_PRIVACY_LEASE", errors[0])
+
+    def test_untouched_calendar_rollover_does_not_break_unrelated_prs(self):
+        rows = {"flags": [{"key": str(i), "review_by": "2026-12-21"} for i in range(205)]}
+        errors = []
+        check_expiry(rows, rows, date(2026, 12, 22), errors)
+        self.assertEqual(errors, [])
+        # Adding one expired row on top of grandfathered debt still fails.
+        after = {"flags": [*rows["flags"], {"key": "NEW_EXPIRED", "review_by": "2026-12-21"}]}
+        check_expiry(rows, after, date(2026, 12, 22), errors)
+        self.assertTrue(errors)
+        self.assertIn("NEW_EXPIRED", errors[0])
+
+    def test_only_new_rollouts_require_deadline_action(self):
+        legacy = {"key": "OLD", "lifecycle": "rollout"}
+        base = {"flags": [legacy]}
+        rows = [{**legacy, "owner": "new owner"}, {"key": "KILL", "lifecycle": "ops_kill"}]
+        for action in (None, "hold", "advance", "revert", "retire"):
+            with self.subTest(action=action):
+                new = {"key": "NEW", "lifecycle": "rollout"}
+                if action is not None:
+                    new["auto_action"] = action
+                errors = []
+                check_expiry(base, {"flags": [*rows, new]}, date(2026, 12, 21), errors)
+                if action in (None, "hold"):
+                    self.assertEqual(len(errors), 1)
+                    self.assertIn("NEW: new rollout needs auto_action", errors[0])
+                else:
+                    self.assertEqual(errors, [])
+
+    def test_settlement_matches_python_kill_switch(self):
+        root = Path(__file__).resolve().parents[1]
+        for value in ("1", "TRUE", "On", "yes", " true", "on "):
+            env = {
+                "GO_BATCH_RECORD_WAL_ROUTE": {"value": "on"},
+                "GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED": {"value": value},
+            }
+            overlay = {"overlay": {"cloud_run": {"services": {"backend-sync": {"env": env}}}}}
+            with self.subTest(value=value), mock.patch.object(Path, "read_text", return_value=json.dumps(overlay)):
+                errors = []
+                check_record_route(root, errors)
+                self.assertEqual(bool(errors), value in ("yes", " true", "on "))
+
+    def test_wal_route_requires_external_settlement(self):
+        root = Path(__file__).resolve().parents[1]
+        errors = []
+        check_record_route(root, errors)
+        self.assertEqual(errors, [])
+        # Before #29401 the route was on and the default-off settlement binding absent.
+        with mock.patch.object(Path, "read_text", return_value="""
+overlay:
+  cloud_run:
+    services:
+      backend-sync:
+        env:
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on'}
+"""):
+            check_record_route(root, errors)
+        self.assertIn("backend-sync must enable", errors[0])
 
 
 if __name__ == "__main__":

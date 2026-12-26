@@ -2,6 +2,7 @@ package conversationviews
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path"
 	"time"
@@ -11,24 +12,10 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 var _ folders.Views = (*Store)(nil)
-
-// One renders the current owner view for a folder move.
-func (s *Store) One(ctx context.Context, call apix.Call, id string) (folders.View, error) {
-	row, err := s.ReadDetail(ctx, call, id, true)
-	switch {
-	case errors.Is(err, ErrMissing), errors.Is(err, ErrUnsupported), errors.Is(err, crypt.ErrUnreadable):
-		return folders.View{}, &folders.ConversationNotFoundError{ID: id}
-	case errors.Is(err, ErrLocked):
-		return folders.View{}, folders.ErrConversationLocked
-	case err != nil:
-		return folders.View{}, err
-	default:
-		return folders.View{Body: conversations.Render(row)}, nil
-	}
-}
 
 // InFolder reads one bounded folder window.
 func (s *Store) InFolder(ctx context.Context, call apix.Call, folderID string, page folders.Page) ([]folders.View, error) {
@@ -63,26 +50,34 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 	scan.Fields = []string{
 		"id", "created_at", "updated_at", "arrival_at", "recorded_start", "recorded_end", "clock",
 		"language", "apps_results", "has_photos", "record_lane_owner", "deferred", "started_at", "finished_at", "folder_id", "source", "status",
-		"sync_relevance_user_kept", "folder_user_set", "photos", "home_hidden", "dream_duplicate_of", "v3_derived", "sync_merged_into", "deleted", "recording", "starred",
+		"sync_relevance_user_kept", "folder_user_set", "photos", "home_hidden", "home_hidden_reason", "pre_pairing_quarantined", "dream_duplicate_of", "v3_derived", "sync_merged_into", "deleted", "recording", "starred",
 		"visibility", "is_locked", "discarded", "data_protection_level", "structured",
 		"user_title", "transcript_segments", "transcript_segments_compressed",
+		"manual_speaker_assignments", "manual_speaker_assignments_compressed",
 		"sync_bridge_pending", "relevance_decision", "home_transcription_deadline_at",
 		"episode_transcription_deadline_at", "home_transcription_pending_at", "episode_transcription_pending_at",
 		"record_projection_revision", "record_upload_failed", "finalization_status", "record_audio_closed",
 		"server_batch_audio_closed", "record_admitted_at", "home_transcription_queue_observed_at",
 		"summary_completed_at", "summary_output_present", "summary_retryable", "capture_evidence", "capture_coverage", "client_processing",
+		"client_device_id", "client_platform", "call_id", "uses_custom_stt", "private_cloud_sync_enabled", "external_data",
+		"has_content", "record_audio_partial", "record_upload_sessions", "summary_due_at", "sync_content_revision",
+		"server_batch_audio_start", "server_batch_audio_end", "server_batch_audio_received",
 	}
 	return scan
 }
 
 type pageOptions struct {
-	pending                             map[string]string
-	now                                 time.Time
-	archive, hideHome, captures, folder bool
+	budget                    *viewBudget
+	pending                   map[string]string
+	now                       time.Time
+	archive, hideHome, folder bool
 }
 
 func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.GroupScan, opts pageOptions) (conversations.Page, error) {
 	owner := call.Tenant()
+	ctx, cancel, budget := s.viewContext(ctx)
+	defer cancel()
+	opts.budget = budget
 	var result conversations.Page
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		result = conversations.Page{Rows: make([]Detail, 0, scan.Limit)}
@@ -94,6 +89,9 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 		return nil
 	})
 	if err != nil {
+		return conversations.Page{}, err
+	}
+	if err := budget.charge(0); err != nil {
 		return conversations.Page{}, err
 	}
 	return result, nil
@@ -108,15 +106,17 @@ func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.G
 	if visibleOffset || scan.Offset > 500 {
 		skip, scan.Offset = scan.Offset, 0
 	}
-	check := true
+	// Python's list query reads no tombstones: a deleted row carries `deleted`. Folder pages keep the check.
+	check := opts.folder
+	refills := 0
 	scan.Limit = min(500, limit+min(skip, 500))
 	for {
-		rows, err := tx.ScanChildren(nil, scan)
+		rows, err := opts.budget.window(tx, &scan)
 		if err != nil {
 			return err
 		}
-		if scan.AfterPath == "" {
-			check, err = pageNeedsTombstoneChecks(tx, len(rows))
+		if check && scan.AfterPath == "" {
+			check, err = pageNeedsTombstoneChecks(tx, len(rows), opts.budget)
 			if err != nil {
 				return err
 			}
@@ -132,8 +132,23 @@ func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.G
 		if err != nil {
 			return err
 		}
-		scan.Limit = min(500, max(2*scan.Limit, limit-len(page.Rows)))
+		refills++
+		scan.Limit = opts.refill(scan.Limit, limit, refills, page)
 	}
+}
+
+// refill sizes the next window. List pages follow Python's _PageFill: the missing slots
+// first, then doubling, within the hidden-row cap.
+func (opts pageOptions) refill(previous, limit, refills int, page *conversations.Page) int {
+	missing := limit - len(page.Rows)
+	next := max(2*previous, missing)
+	if !opts.folder {
+		if refills == 1 {
+			next = missing
+		}
+		next = min(next, missing+hiddenLimit-(page.Scanned-len(page.Rows)))
+	}
+	return min(500, next)
 }
 
 func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, check bool, skip *int, page *conversations.Page, limit int) (bool, error) {
@@ -166,9 +181,12 @@ func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []doc
 
 // An empty tombstone collection in this snapshot rules out every marker on the page.
 // Limit the probe to one document so an owner with tombstones adds at most one read.
-func pageNeedsTombstoneChecks(tx docstore.TenantReadTx, scanned int) (bool, error) {
+func pageNeedsTombstoneChecks(tx docstore.TenantReadTx, scanned int, budget *viewBudget) (bool, error) {
 	if scanned < 2 {
 		return true, nil
+	}
+	if err := budget.charge(1); err != nil {
+		return false, err
 	}
 	rows, err := tx.ScanChildren(nil, docstore.GroupScan{
 		Collection: "deleted_conversations", Fields: []string{"__name__"}, Limit: 1,
@@ -176,11 +194,12 @@ func pageNeedsTombstoneChecks(tx docstore.TenantReadTx, scanned int) (bool, erro
 	return len(rows) != 0, err
 }
 
+const hiddenLimit = 512 // Python _HIDDEN_ROW_PAGE_SKIP_CAP
+
 func (opts pageOptions) done(page *conversations.Page, limit int) bool {
 	if opts.folder {
 		return page.Scanned == limit
 	}
-	const hiddenLimit = 512 // Python _HIDDEN_ROW_PAGE_SKIP_CAP
 	page.More = len(page.Rows) == limit || page.Scanned-len(page.Rows) >= hiddenLimit
 	return page.More
 }
@@ -192,7 +211,7 @@ func dreamDuplicate(fields map[string]any) bool {
 
 func (opts pageOptions) hidden(fields map[string]any) bool {
 	if fields["status"] == "failed" || opts.hideHome && fields["home_hidden"] == true ||
-		opts.captures && fields["v3_derived"] == true || !opts.captures && fields["recording"] == true {
+		fields["recording"] == true {
 		return true
 	}
 	if opts.archive {
@@ -205,13 +224,16 @@ func (opts pageOptions) hidden(fields map[string]any) bool {
 func visibleCandidate(tx docstore.TenantReadTx, candidate docstore.ScanRow, opts pageOptions, check bool) error {
 	fields := candidate.Fields
 	merged, ok := fields["sync_merged_into"].(string)
-	if fields["deleted"] == true || ok && merged != "" {
+	if playback.Quarantined(fields) || fields["deleted"] == true || ok && merged != "" {
 		return ErrMissing
 	}
 	if !opts.folder && opts.hidden(fields) {
 		return ErrMissing
 	}
 	if check {
+		if err := opts.budget.charge(1); err != nil {
+			return err
+		}
 		deleted, err := hasTombstone(tx, path.Base(candidate.Path))
 		if err != nil {
 			return err
@@ -254,10 +276,7 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	}
 	row.ID = id
 	if opts.folder {
-		if err = applyVisibility(&row, opts.now, opts.archive); err != nil {
-			return Detail{}, err
-		}
-		return s.decodeFolderRow(owner, row, opts.archive)
+		return s.decodeFolderRow(tx, owner, row, opts)
 	}
 	if candidate.UpdateTime.IsZero() {
 		return Detail{}, ErrUnsupported
@@ -268,15 +287,31 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	}
 	row.BridgePending, row.RelevanceDecision = nil, nil
 	if !row.Locked {
-		if err = hydrateDetailMultipart(tx, id, &row, opts.archive); err != nil {
+		if err = s.hydrateDetailMultipart(tx, owner, id, &row, opts.archive, opts.budget); err != nil {
 			return Detail{}, err
 		}
+	}
+	_, opened := row.Transcript.(openedEnhancedParts)
+	enhanced, compressed, locked := row.Protection == "enhanced" && !row.Locked && !opened, row.Compressed, row.Locked
+	if enhanced {
+		row.Transcript, row.Compressed, row.Protection = s.openEnhanced(owner, row), false, ""
 	}
 	wait := row.wait
 	row.wait = captureWait{}
 	detail, err := s.decodeListRow(owner, row, candidate.UpdateTime, opts.archive)
 	if err == nil {
 		row.ownerFields(&detail, wait)
+		err = emptyCaptureNoise(&detail, fields, row, opts.now)
+	}
+	if enhanced {
+		detail.Protection = "enhanced"
+	}
+	if enhanced || locked {
+		// Python's list keeps the stored flag, even over a redacted transcript.
+		detail.Compressed = compressed
+	}
+	if err == nil {
+		detail.Stored, err = storedWire(fields)
 	}
 	if err == nil && wait.present(&detail, row, opts.now) {
 		opts.pending[id] = row.UserTitle
@@ -284,13 +319,55 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 	return detail, err
 }
 
-func (s *Store) decodeFolderRow(owner string, row storedDetail, includeDiscarded bool) (Detail, error) {
-	if row.Compressed && !row.Locked {
+// emptyCaptureNoise presents an expired empty capture as Python's home_step projection does.
+func emptyCaptureNoise(d *Detail, fields map[string]any, row storedDetail, now time.Time) error {
+	noise, unsure := staleEmptyCapture(fields, row, len(d.Segments), now)
+	if unsure {
+		return ErrUnsupported
+	}
+	if noise {
+		d.Status, d.Title, d.Noise, d.SummaryRetryable = "completed", "No summary", true, new(false)
+	}
+	return nil
+}
+
+// openEnhanced decrypts a sealed transcript as Python's list read does: a transcript it
+// cannot open reads as empty. Other stored forms pass through unchanged.
+func (s *Store) openEnhanced(owner string, row storedDetail) any {
+	sealed, ok := row.Transcript.(string)
+	if !ok {
+		return row.Transcript
+	}
+	raw, err := json.Marshal(sealed)
+	if err != nil {
+		return []any{}
+	}
+	segments, err := s.codec.Decode(owner, crypt.Transcript{Segments: raw, Compressed: row.Compressed})
+	if err != nil {
+		return []any{}
+	}
+	decoded := make([]any, len(segments))
+	for i, segment := range segments {
+		decoded[i] = segment
+	}
+	return decoded
+}
+
+func (s *Store) decodeFolderRow(tx docstore.TenantReadTx, owner string, row storedDetail, opts pageOptions) (Detail, error) {
+	if err := applyVisibility(&row, opts.now, opts.archive); err != nil {
+		return Detail{}, err
+	}
+	if row.Protection == "enhanced" {
+		if err := s.hydrateDetailMultipart(tx, owner, row.ID, &row, opts.archive, opts.budget); err != nil {
+			return Detail{}, err
+		}
+	}
+	if _, opened := row.Transcript.(openedEnhancedParts); row.Compressed && !row.Locked && !opened {
 		return Detail{}, crypt.ErrUnreadable
 	}
 	userTitle, wait := row.UserTitle, row.wait
 	row.UserTitle, row.wait = "", captureWait{}
-	detail, err := s.decodeListRow(owner, row, row.UpdatedAt, includeDiscarded)
+	detail, err := s.decodeListRow(owner, row, row.UpdatedAt, opts.archive)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -328,6 +405,7 @@ func storedProjection(fields map[string]any) (storedDetail, error) {
 		Recording: projectedField[bool](fields, "recording", &valid), Starred: flag("starred"), Visibility: str("visibility"),
 		Locked: flag("is_locked"), Discarded: flag("discarded"),
 		Protection: valueOr(str("data_protection_level"), ""), UserTitle: valueOr(str("user_title"), ""),
+		assignments: fields["manual_speaker_assignments"], assignmentsCompressed: fields["manual_speaker_assignments_compressed"],
 		Transcript: fields["transcript_segments"], Compressed: flag("transcript_segments_compressed"),
 		BridgePending: object("sync_bridge_pending"), RelevanceDecision: object("relevance_decision"),
 		wait:     readWait(fields),

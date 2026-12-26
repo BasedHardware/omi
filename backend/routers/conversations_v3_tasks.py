@@ -1,5 +1,6 @@
 """Authenticated internal builder/sweep routes; no public or client control plane."""
 
+import asyncio
 import logging
 import os
 from typing import Literal
@@ -19,6 +20,7 @@ from utils.conversations.v3 import (
     memory,
     metrics,
     pass_budget,
+    recovery_sweep,
     service,
     triggers,
     wake_attribution,
@@ -51,6 +53,8 @@ class ReconcileRequest(BaseModel):
     lane: Literal['user'] | None = None
     finish_landed_at: AwareDatetime | None = None
     card_wake_ms: tuple[int, int] | None = None
+    c1_cohort: Literal['on', 'passes'] | None = None
+    c1_wake_ms: int | None = Field(default=None, ge=0, le=2**63 - 1)
 
     @field_validator('trigger', mode='wrap')
     @classmethod
@@ -102,27 +106,38 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
     # SCA-6050 Phase 0: count each delivery by its class, how it was answered, and whether it
     # committed no write, only lease bookkeeping, or work. Observation only; the answer is unchanged.
     seen = {'outcome': 'error'}
-    with count_delivery_writes() as writes:
+    task_name = request.headers.get('x-cloudtasks-taskname')
+    with count_delivery_writes() as writes, wake_attribution.delivery(task_name, body.c1_cohort, body.c1_wake_ms):
         try:
             return await _reconcile(body, request, _retry, seen)
         finally:
             wake_attribution.delivered(
-                request.headers.get('x-cloudtasks-taskname'),
+                task_name,
                 seen['outcome'],
                 writes,
                 outline_open=body.stage == 'outline_open',
+                c1_cohort=body.c1_cohort,
             )
 
 
-async def _continue_now(body: ReconcileRequest, request: Request, retry: int) -> bool:
-    """Re-create this task, due now, on the queue that delivered it. False keeps the queue's retry."""
+async def _continue_now(
+    body: ReconcileRequest, request: Request, retry: int, *, hand_back_to_builder: bool = False
+) -> bool:
+    """Re-create this task after a short unwind delay on the delivering queue, or hand background back to
+    ``conversations-v3`` (without ``lane='user'``) when a user-queue delivery yielded after its manual Ends."""
+    queue_name = request.headers.get('x-cloudtasks-queuename')
+    # Charge the extra delivery to the original cohort. Only the write wake supplies latency.
+    payload = body.model_dump(mode='json', exclude_none=True, exclude={'c1_wake_ms'})
+    if hand_back_to_builder and queue_name == triggers.queue(handoff.USER):
+        queue_name = triggers.queue()
+        payload.pop('lane', None)
     try:
         return await run_blocking(
             db_executor,
             triggers.enqueue_continuation,
             body.uid,
-            body.model_dump(mode='json', exclude_none=True),
-            queue_name=request.headers.get('x-cloudtasks-queuename'),
+            payload,
+            queue_name=queue_name,
             task_name=request.headers.get('x-cloudtasks-taskname'),
             retry=retry,
         )
@@ -153,9 +168,13 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
         # No work is detached: the next delivery starts after this pass unwound its leases.
         seen['outcome'] = 'budget_yield'
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('budget_yield').inc())
-        # A pass that settled a summary made progress: the same task runs again at once instead of
-        # after the queue's backoff. A refused name or a failed create keeps the 409 retry.
-        if budget is not None and budget.progressed and await _continue_now(body, request, _retry):
+        # A pass that settled a summary made progress: re-queue after a short unwind delay instead of
+        # waiting for the queue's backoff. A refused name or a failed create keeps the 409 retry.
+        if (
+            budget is not None
+            and budget.progressed
+            and await _continue_now(body, request, _retry, hand_back_to_builder=budget.background_continuation)
+        ):
             seen['outcome'] = 'continued'
             return {'outcome': 'continued'}
         return retry_response(RetryReason.POLICY_DEFER)
@@ -207,24 +226,42 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
     except pass_budget.PassBudgetSpent:
         return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
-        # A typed answer from the composition boundary is re-raised as is; a provider 5xx from the
-        # extraction's model call answers the retryable contract instead of an unhandled 500.
+        # Contract (d): a task target answers an expected retry with 409, never 503. Cloud Tasks
+        # slows the whole queue's dispatch rate on 503, so a provider fault or a busy owner must
+        # not throttle every other owner's memory work. An already-typed provider 503 was counted
+        # at the composition boundary; translate it without recording the failure twice.
         if isinstance(error, HTTPException):
+            if is_retryable_processing_http_exception(error):
+                return retry_response(RetryReason.DEPENDENCY_WARMING)
             raise
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_memory')
         if retryable is None:
             raise
-        raise retryable from error
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
     if outcome in ('lock', 'claim'):
         metrics.safe_metric(lambda: metrics.MEMORY_BUSY.labels(outcome).inc())
-        raise HTTPException(503, 'Owner busy; retry')
+        return retry_response(RetryReason.LOCKED)
     return {'outcome': outcome}
+
+
+async def _start_planned():
+    try:
+        async with asyncio.timeout(recovery_sweep.BACKFILL_SECONDS):
+            return await backfill.start_planned()
+    except TimeoutError as error:
+        recovery_sweep.failure('backfill', error)
+        raise service.SweepIncomplete('v3 planned backfills timed out') from error
 
 
 @router.post('/v1/conversations-v3/sweep', include_in_schema=False)
 async def sweep(_retry: int = Depends(verify_cloud_tasks_oidc)):
-    enqueued = await service.sweep()
-    return {'enqueued': enqueued, 'backfill_started': await backfill.start_planned()}
+    try:
+        enqueued = await service.sweep()
+    except service.SweepIncomplete:
+        # Planned backfills still get their turn; the scheduler still sees the failure.
+        await _start_planned()
+        raise
+    return {'enqueued': enqueued, 'backfill_started': await _start_planned()}
 
 
 class BackfillRequest(BaseModel):

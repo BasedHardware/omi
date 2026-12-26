@@ -218,6 +218,8 @@ class CaptureTimeline:
     compacted_below_sample: Optional[int] = None
     # Snapshot admission at construction; runtime toggles affect new clocks.
     max_anchors: int = field(default_factory=capture_anchor_limit)
+    # Latest arrival stamped on an archived zero-sample frame before the clock was anchored.
+    leading_empty_wall: Optional[float] = None
 
     def accept(self, pcm: bytes, arrival_wall: float, arrival_monotonic: float) -> Tuple[int, int, bool]:
         """Account one accepted decoded frame; returns (start, end, new_anchor)."""
@@ -231,6 +233,9 @@ class CaptureTimeline:
         first_sample_wall = arrival_wall - samples / self.sample_rate
         new_anchor = False
         if not self.anchors:
+            if self.leading_empty_wall is not None:
+                # Never project the first audio frame behind an already archived empty frame.
+                first_sample_wall = max(first_sample_wall, self.leading_empty_wall)
             self.anchors.append((start, first_sample_wall))
             new_anchor = True
         else:
@@ -283,6 +288,21 @@ class CaptureTimeline:
             else:
                 break
         return anchor_wall + (sample - anchor_sample) / self.sample_rate
+
+    def empty_frame_wall(self, arrival_wall: float) -> float:
+        """Wall time for an archived frame with no decoded audio (a diagnostic row).
+
+        Empty frames share the pack frame table with decoded frames, whose positions come from
+        ``wall``; stamping an empty frame with its arrival time can place it past the next
+        decoded frame's projected start and make the custody frame table overlap. Position it
+        at the current projected end once the clock is anchored; before the first decoded frame
+        keep arrival order and remember it so the first anchor cannot project behind it.
+        """
+        if not self.anchors:
+            timestamp = arrival_wall if self.leading_empty_wall is None else max(arrival_wall, self.leading_empty_wall)
+            self.leading_empty_wall = timestamp
+            return timestamp
+        return self.wall(self.next_sample)
 
     def wall_strict(self, sample: int) -> Optional[float]:
         """``wall`` that refuses samples whose anchors compaction evicted.

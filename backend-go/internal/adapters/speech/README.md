@@ -8,7 +8,10 @@ for the rest. See `backend/utils/batch_pipeline/provider_stt_admission.py`,
 route, resolves audio to WAV or FLAC, and supplies its declared step and language
 fallback. The adapter's input cap is 200 MB, matching `_MAX_UPLOAD_BYTES`
 in `backend/routers/stt.py`. Velma detects the language itself, as in the Python
-client. Speaker diarization defaults to on, and callers can set
+client, unless a caller sets `LanguageHint`. Velma treats a `language` field as a
+hard instruction, so `ModulateLanguageHint` sends one only for the languages batch
+Parakeet cannot serve, as Python's `modulate_language_hint` does; `Language` alone
+is never sent. Speaker diarization defaults to on, and callers can set
 `DisableDiarization` to opt out. The adapter returns timed turns and preserves
 Python's batch speaker-fallback signal.
 
@@ -99,3 +102,5 @@ propagates to the caller. Errors contain closed causes, with no vendor payload o
 | Language voting breaks ties on duration and then first occurrence | `TestModulateLanguageUsesWordCountThenDurationThenFirstSeen` |
 | Reserved sends authenticate with the managed key, even for BYOK-funded chunks | `TestReservedSendsUseTheManagedCredential` |
 | Reserved sends refuse owner keys unbilled, with no request and no key in the error | `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` |
+| The upload carries `language` only for a `LanguageHint` batch Parakeet cannot serve, with Python's aliases | `TestReservedSendsLanguageOnlyWhenGated`, `TestModulateLanguageHintMatchesPython` |
+| The hintable codes and aliases match `backend/config/stt_provider_policy.py` | `TestModulateHintCodesMatchPython` |

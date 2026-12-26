@@ -100,7 +100,10 @@ extension SyncRecordingActions on SyncProvider {
     for (final target in standalone) {
       if (!_isCurrent(generation)) return (complete: false, answers: const <SyncJobCancelResult>[]);
       final wal = target.wal;
-      if (!target.unchanged || !derivedWals.rowsForIds({target.id}).any((w) => identical(w, wal))) {
+      // A loaded history row lives only in SQLite; deleteWal reads it in and matches it there.
+      final listed =
+          derivedWals.rowsForIds({target.id}).any((w) => identical(w, wal)) || syncedHistory?.holds(wal) == true;
+      if (!target.unchanged || !listed) {
         complete = false;
         continue;
       }

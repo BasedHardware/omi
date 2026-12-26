@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import Redis from 'ioredis';
 import { authorizeUid } from '@/lib/server/request-auth.mjs';
+import { buildRedisOptions } from '@/lib/server/redis-options.mjs';
 
 // Configure Redis client - credentials should be in environment variables
 console.log('Initializing Redis client configuration...');
@@ -10,12 +11,9 @@ console.log(
   }, REDIS_PASSWORD: ${process.env.REDIS_PASSWORD ? 'Set' : 'Not Set'}`,
 );
 
+// REDIS_TLS / REDIS_TLS_CA_CERT: see buildRedisOptions. A bad value throws here.
 const redisClient = new Redis({
-  host: process.env.REDIS_HOST,
-  port: parseInt(process.env.REDIS_PORT || '6379', 10),
-  // Named ACL user. Unset or blank keeps the password-only login.
-  username: process.env.REDIS_USERNAME?.trim() || undefined,
-  password: process.env.REDIS_PASSWORD,
+  ...buildRedisOptions(),
   lazyConnect: true, // Connect only when needed
   showFriendlyErrorStack: process.env.NODE_ENV === 'development',
   retryStrategy(times) {

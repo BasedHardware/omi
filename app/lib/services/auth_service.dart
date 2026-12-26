@@ -21,6 +21,7 @@ import 'package:omi/env/environment_profile.dart';
 import 'package:omi/flavors.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/siri_integration.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -141,6 +142,8 @@ class AuthService {
         _localDevProfileBuild = kLocalDevProfileBuild,
         _localDevCustomTokenOverride = null,
         _localDevTokenSignInOverride = null,
+        _signInWithGoogle = (() => GoogleSignIn(scopes: ['profile', 'email']).signIn()),
+        _signOutOfGoogle = _productionGoogleSignOut,
         _clock = DateTime.now;
 
   @visibleForTesting
@@ -157,6 +160,8 @@ class AuthService {
     bool localDevProfileBuild = false,
     LocalDevCustomTokenFetcher? localDevCustomToken,
     LocalDevTokenSignIn? localDevTokenSignIn,
+    Future<GoogleSignInAccount?> Function()? signInWithGoogle,
+    Future<void> Function()? signOutOfGoogle,
     DateTime Function()? clock,
   })  : _tokenGateway = tokenGateway,
         _refreshAttemptTimeout = refreshAttemptTimeout ?? _defaultRefreshAttemptTimeout,
@@ -170,6 +175,8 @@ class AuthService {
         _localDevProfileBuild = localDevProfileBuild,
         _localDevCustomTokenOverride = localDevCustomToken,
         _localDevTokenSignInOverride = localDevTokenSignIn,
+        _signInWithGoogle = signInWithGoogle ?? (() async => null),
+        _signOutOfGoogle = signOutOfGoogle ?? (() async {}),
         _clock = clock ?? DateTime.now;
 
   /// Replaces the production Firebase token gateway on the **singleton** for
@@ -231,6 +238,34 @@ class AuthService {
   final LocalDevCustomTokenFetcher? _localDevCustomTokenOverride;
   final LocalDevTokenSignIn? _localDevTokenSignInOverride;
   final DateTime Function() _clock;
+
+  /// Native Google Sign-In: account selection and clearing its cached default account.
+  final Future<GoogleSignInAccount?> Function() _signInWithGoogle;
+  final Future<void> Function() _signOutOfGoogle;
+
+  /// Sign-out only. Sign-in uses a fresh instance: a timed-out sign-out stays
+  /// queued on its instance and must never hold the next sign-in behind it.
+  static final GoogleSignIn _productionGoogleSignIn = GoogleSignIn(scopes: ['profile', 'email']);
+
+  static Future<void> _productionGoogleSignOut() async {
+    if (kIsWeb || (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
+    await _productionGoogleSignIn.signOut();
+  }
+
+  /// Clears the native Google Sign-In session so the next sign-in shows the
+  /// account picker instead of silently reusing the cached account. Never
+  /// `disconnect()`: that revokes the grant and forces re-consent. A Play
+  /// Services failure must never block Firebase sign-out or sign-in.
+  Future<void> _clearGoogleSignInBestEffort() async {
+    try {
+      await _signOutOfGoogle().timeout(const Duration(seconds: 2));
+    } catch (error) {
+      Logger.debug('Google Sign-In session clear skipped: ${error.runtimeType}');
+    }
+  }
+
   FirebaseAuth get _firebaseAuth => _firebaseAuthOverride ?? FirebaseAuth.instance;
 
   Future<void> _prepareSiriBestEffort() async {
@@ -275,6 +310,17 @@ class AuthService {
         _sessionGeneration == snapshot.generation;
   }
 
+  /// The live session of the account cached on this phone. Null while signed out, anonymous or expired,
+  /// and while Firebase, the last auth event and the cached uid name different accounts: a null auth
+  /// event keeps the cached uid. Only reads, so a build can call it; [captureSessionSnapshot] may reset
+  /// the account's stores. Firebase is not asked before the first auth event.
+  AuthSessionSnapshot? get cachedAccountSession {
+    final uid = SharedPreferencesUtil().uid;
+    if (uid.isEmpty || _refreshUserUid != uid) return null;
+    final session = AuthSessionSnapshot(ownerUid: uid, generation: _sessionGeneration);
+    return isSessionSnapshotCurrent(session) ? session : null;
+  }
+
   /// Profile data belongs to this exact authenticated session, not a cache left by another account.
   AuthUserSnapshot? userForSession(AuthSessionSnapshot snapshot) {
     return isSessionSnapshotCurrent(snapshot) ? _tokenGateway.currentUser : null;
@@ -299,6 +345,15 @@ class AuthService {
     return user != null && !user.isAnonymous;
   }
 
+  /// The account Firebase signs requests with. On a sign-in the saved uid follows a moment later.
+  String? get signingUid {
+    try {
+      return _tokenGateway.currentUser?.uid;
+    } on FirebaseException {
+      return null; // Firebase has not started.
+    }
+  }
+
   static const _pkceCodeVerifierLength = 64;
   static const _pkceCharset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
 
@@ -307,7 +362,10 @@ class AuthService {
   }
 
   Future<AuthCredential?> _requestGoogleMobileCredential() async {
-    final googleUser = await GoogleSignIn(scopes: ['profile', 'email']).signIn();
+    // Users who signed out on an older build, whose session expired, or who are
+    // linking Google still hold a cached account; clear it so the picker shows.
+    await _clearGoogleSignInBestEffort();
+    final googleUser = await _signInWithGoogle();
     final googleAuth = await googleUser?.authentication;
     if (googleAuth == null || (googleAuth.accessToken == null && googleAuth.idToken == null)) return null;
     return GoogleAuthProvider.credential(accessToken: googleAuth.accessToken, idToken: googleAuth.idToken);
@@ -373,7 +431,7 @@ class AuthService {
 
     // Extract name from Apple credential (only available on first sign-in)
     if (appleCredential.givenName != null && appleCredential.givenName!.isNotEmpty) {
-      Logger.debug('Apple provided name: ${appleCredential.givenName} ${appleCredential.familyName ?? ""}');
+      Logger.debug('Apple provided a name');
       SharedPreferencesUtil().givenName = appleCredential.givenName!;
       if (appleCredential.familyName != null && appleCredential.familyName!.isNotEmpty) {
         SharedPreferencesUtil().familyName = appleCredential.familyName!;
@@ -411,27 +469,31 @@ class AuthService {
         _invalidateRefreshes();
         _clearCachedIdentityAndAuth();
         await _tokenGateway.signOut();
+        await _clearGoogleSignInBestEffort();
       });
 
-  /// Credential collision and provider switching preserve their existing
-  /// non-Siri cache behavior, while fencing native Siri before Firebase exits.
+  /// Before a sign-in that may be cancelled: nothing saved names the previous account any more.
   Future<void> signOutForAccountSwitch() => runAccountMutation(() async {
         await _prepareSiriBestEffort();
         handleAuthUserChanged(null);
+        _clearCachedIdentityAndAuth();
         await _tokenGateway.signOut();
+        await _clearGoogleSignInBestEffort();
       });
 
-  void _invalidateRefreshes() {
+  void _invalidateRefreshes({bool clearPhoneFirstAllowance = true}) {
     PendingWorkStore.instance.reset();
     _sessionGeneration++;
+    unawaited(PhoneFirst.resetSession(clearAllowance: clearPhoneFirstAllowance));
     _refreshInFlight = null;
     _sessionGenerationController.add(_sessionGeneration);
   }
 
   void handleAuthUserChanged(String? uid) {
     if (_refreshUserUid == uid) return;
+    final restoringSameAccount = _refreshUserUid == null && uid == SharedPreferencesUtil().uid;
     _refreshUserUid = uid;
-    _invalidateRefreshes();
+    _invalidateRefreshes(clearPhoneFirstAllowance: !restoringSameAccount);
   }
 
   void markAuthenticatedUser(String uid) {
@@ -574,10 +636,7 @@ class AuthService {
       return Future<AuthTokenResult>.value(const AuthTokenMissingUser());
     }
     final currentUid = _tokenGateway.currentUser?.uid;
-    if (_refreshUserUid != currentUid) {
-      _refreshUserUid = currentUid;
-      _invalidateRefreshes();
-    }
+    handleAuthUserChanged(currentUid);
     final inFlight = _refreshInFlight;
     if (inFlight != null) return inFlight;
 
@@ -724,8 +783,11 @@ class AuthService {
       await runAccountMutation(() async {
         if (_sessionGeneration != generation ||
             _tokenGateway.currentUser?.uid != ownerUid ||
-            !identical(_expirationOwner, owner)) return;
+            !identical(_expirationOwner, owner)) {
+          return;
+        }
         await _tokenGateway.signOut();
+        await _clearGoogleSignInBestEffort();
       });
     } catch (e) {
       // Local session state is already terminal and cleared. A platform sign-
@@ -740,10 +802,18 @@ class AuthService {
     }
   }
 
-  Future<UserCredential?> authenticateWithProvider(String provider) async {
+  /// Null when the flow failed, or when [authorization] was cancelled before Firebase was asked to
+  /// sign in. Once it is dispatched it can no longer be cancelled.
+  Future<UserCredential?> authenticateWithProvider(String provider, {ProviderLinkAuthorization? authorization}) async {
     try {
-      final oauthCredentials = await _requestOAuthCredentials(provider, useCustomToken: Env.useAuthCustomToken);
+      final oauthCredentials = await _requestOAuthCredentials(
+        provider,
+        useCustomToken: Env.useAuthCustomToken,
+        selectAccount: provider == 'google',
+        authorization: authorization,
+      );
       if (oauthCredentials == null) return null;
+      if (authorization != null && !authorization._dispatch()) return null;
       final credential = await _signInWithOAuthCredentials(oauthCredentials);
       await _updateUserPreferences(credential, provider);
       Logger.debug('Firebase authentication successful');
@@ -800,6 +870,10 @@ class AuthService {
       final pendingCallback = authorization?._untilCancelled(callback.future) ?? callback.future;
       final uri = await pendingCallback.timeout(const Duration(minutes: 5));
       if (uri == null || authorization?._isCancelled == true) return null;
+      // iOS leaves the in-app browser on top of the app after the callback.
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        unawaited(closeInAppWebView().catchError((Object e) => Logger.debug('Closing sign-in page failed: $e')));
+      }
       final code = uri.queryParameters['code'];
       if (code == null) throw StateError('No authorization code received');
       final exchange = _exchangeCodeForOAuthCredentials(
@@ -1019,9 +1093,6 @@ class AuthService {
       }
 
       Logger.debug('Updated user preferences:');
-      Logger.debug('Email: ${SharedPreferencesUtil().email}');
-      Logger.debug('Given Name: ${SharedPreferencesUtil().givenName}');
-      Logger.debug('Family Name: ${SharedPreferencesUtil().familyName}');
       Logger.debug('UID: ${SharedPreferencesUtil().uid}');
 
       // Restore onboarding state from server
@@ -1033,19 +1104,32 @@ class AuthService {
   }
 
   /// Restore onboarding state from server. Call this on app startup when using cached credentials.
-  Future<void> restoreOnboardingState() async {
+  /// `true` when the server answered.
+  Future<bool> restoreOnboardingState() async {
     return _restoreOnboardingState();
   }
 
-  Future<void> _restoreOnboardingState() async {
+  Future<bool> _restoreOnboardingState() async {
+    var answered = false;
     try {
       OnboardingSyncRuntime.wake();
-      final session = captureSessionSnapshot();
-      if (session == null) return;
+      final prefs = SharedPreferencesUtil();
+      final session = captureSessionSnapshot(expectedUid: prefs.uid);
+      if (session == null) return false;
       final pendingSourceAtStart = OnboardingSyncRuntime.hasPendingAcquisitionSource;
-      final localSourceAtStart = SharedPreferencesUtil().foundOmiSource;
+      final localSourceAtStart = prefs.foundOmiSource;
+      final pendingLanguage = prefs.pendingPrimaryLanguage;
+      // Session expiry clears the display cache while retaining pending choices.
+      // Restore this account's local selection even if the server is unavailable.
+      if (pendingLanguage.isNotEmpty &&
+          (!prefs.hasSetPrimaryLanguage || prefs.userPrimaryLanguage != pendingLanguage)) {
+        await prefs.savePrimaryLanguage(pendingLanguage);
+        if (!isSessionSnapshotCurrent(session)) return false;
+      }
+      final languageRevisionAtStart = prefs.primaryLanguageWriteRevision;
       final state = await getUserOnboardingState();
       if (state != null && isSessionSnapshotCurrent(session)) {
+        answered = true;
         if (state['completed'] == true) {
           SharedPreferencesUtil().onboardingCompleted = true;
         }
@@ -1058,16 +1142,25 @@ class AuthService {
             SharedPreferencesUtil().foundOmiSource == localSourceAtStart) {
           SharedPreferencesUtil().foundOmiSource = acquisitionSource;
         }
-        // Restore language from server if not already set locally
+        // A stale GET can return after the pending choice has already synced.
+        bool canRestoreLanguage() =>
+            pendingLanguage.isEmpty &&
+            prefs.pendingPrimaryLanguage.isEmpty &&
+            prefs.primaryLanguageWriteRevision == languageRevisionAtStart;
+        if (!canRestoreLanguage()) return answered;
         final serverLanguage = await getUserPrimaryLanguage();
-        if (serverLanguage != null && serverLanguage.isNotEmpty && isSessionSnapshotCurrent(session)) {
-          SharedPreferencesUtil().userPrimaryLanguage = serverLanguage;
-          SharedPreferencesUtil().hasSetPrimaryLanguage = true;
+        if (serverLanguage != null &&
+            serverLanguage.isNotEmpty &&
+            isSessionSnapshotCurrent(session) &&
+            canRestoreLanguage()) {
+          prefs.userPrimaryLanguage = serverLanguage;
+          prefs.hasSetPrimaryLanguage = true;
         }
       }
     } catch (e) {
       Logger.debug('restoreOnboardingState failed: $e');
     }
+    return answered;
   }
 
   Future<void> updateGivenName(String fullName) async {

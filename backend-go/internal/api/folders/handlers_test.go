@@ -23,7 +23,7 @@ type ports struct {
 	listing, ensured folders.Listing
 	folder           folders.Folder
 	err              error
-	viewErrs         []error
+	checkErr         error
 	log              []string
 }
 
@@ -65,14 +65,14 @@ func (p *ports) BulkMove(_ context.Context, _ apix.Call, _ string, ids []string)
 
 func (p *ports) Delete(context.Context, apix.Call, string, string) error { return p.err }
 
+func (p *ports) CheckMove(context.Context, apix.Call, string) error {
+	p.note("check")
+	return p.checkErr
+}
+
 func (p *ports) One(context.Context, apix.Call, string) (folders.View, error) {
 	p.note("view")
-	if len(p.viewErrs) == 0 {
-		return folders.View{Body: map[string]any{"id": "c1"}}, nil
-	}
-	err := p.viewErrs[0]
-	p.viewErrs = p.viewErrs[1:]
-	return folders.View{Body: map[string]any{"id": "c1"}}, err
+	return folders.View{Body: map[string]any{"id": "c1"}}, nil
 }
 
 func (p *ports) InFolder(context.Context, apix.Call, string, folders.Page) ([]folders.View, error) {
@@ -282,15 +282,15 @@ func TestMutationsAnswerWithPythonsBodies(t *testing.T) {
 	}
 }
 
-func TestMoveRendersBeforeItWritesAndAgainAfter(t *testing.T) {
+func TestMoveChecksBeforeWritingAndRendersOnceAfter(t *testing.T) {
 	t.Parallel()
 	p := &ports{}
-	if _, err := unit(p).Move(t.Context(), apitest.CallForTest(t, tenant), "c1", nil); err != nil || !slices.Equal(p.log, []string{"view", "move", "view"}) {
-		t.Fatalf("want view, move, view; got %v %v", p.log, err)
+	if _, err := unit(p).Move(t.Context(), apitest.CallForTest(t, tenant), "c1", nil); err != nil || !slices.Equal(p.log, []string{"check", "move", "view"}) {
+		t.Fatalf("want check, move, view; got %v %v", p.log, err)
 	}
-	hidden := &ports{viewErrs: []error{&folders.ConversationNotFoundError{ID: "c1"}}}
+	hidden := &ports{checkErr: &folders.ConversationNotFoundError{ID: "c1"}}
 	_, err := unit(hidden).Move(t.Context(), apitest.CallForTest(t, tenant), "c1", nil)
-	if refusalOf(t, err).Status != 404 || !slices.Equal(hidden.log, []string{"view"}) {
+	if refusalOf(t, err).Status != 404 || !slices.Equal(hidden.log, []string{"check"}) {
 		t.Fatalf("a conversation that cannot be served is refused before anything is written: %v", hidden.log)
 	}
 }

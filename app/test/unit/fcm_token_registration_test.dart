@@ -34,6 +34,7 @@ void main() {
     Future<String?> Function()? tokenRead,
     FcmTokenPersistence? persist,
     bool requiresApns = true,
+    Future<void> Function()? requestApns,
     void Function(PushRegistrationStage, PushRegistrationResult)? diagnostic,
   }) =>
       FcmTokenRegistration(
@@ -52,6 +53,7 @@ void main() {
               return accept;
             },
         requiresApns: requiresApns,
+        requestApns: requestApns,
         onDiagnostic: diagnostic ?? (stage, result) => diagnostics.add((stage, result)),
         deadline: const Duration(seconds: 2),
         retryDelays: const [Duration(seconds: 1), Duration(seconds: 2), Duration(seconds: 4), Duration(seconds: 8)],
@@ -95,6 +97,43 @@ void main() {
     token = 'new-sdk-token';
     await service.refresh();
     expect(saves.map((row) => row.$1), ['synthetic-fcm', 'new-sdk-token']);
+  });
+
+  test('a missing APNs token asks the OS to deliver it again, and the next retry registers', () {
+    fakeAsync((clock) {
+      apns = null;
+      var requests = 0;
+      final service = registrar(requestApns: () async {
+        requests++;
+        // The re-requested delivery now reaches a configured Firebase.
+        apns = 'redelivered-apns';
+      });
+      unawaited(service.refresh());
+      clock.flushMicrotasks();
+      expect(requests, 1);
+      expect(saves, isEmpty);
+      clock.elapse(const Duration(seconds: 1));
+      clock.flushMicrotasks();
+      expect(saves, [('synthetic-fcm', 'Asia/Tokyo', 'alice')]);
+      expect(requests, 1, reason: 'a present token is not requested again');
+      expect(diagnostics.where((event) => event.$2 == PushRegistrationResult.exhausted), isEmpty);
+      service.dispose();
+      expect(clock.pendingTimers, isEmpty);
+    });
+  });
+
+  test('a failing APNs re-request does not stop the retry schedule', () {
+    fakeAsync((clock) {
+      apns = null;
+      final service = registrar(requestApns: () => Future<void>.error(StateError('no native channel')));
+      unawaited(service.refresh());
+      clock.flushMicrotasks();
+      apns = 'late-apns';
+      clock.elapse(const Duration(seconds: 1));
+      clock.flushMicrotasks();
+      expect(saves, hasLength(1));
+      service.dispose();
+    });
   });
 
   test('APNs arriving after the former ten-second window retries without rotation', () {

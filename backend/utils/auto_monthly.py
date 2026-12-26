@@ -48,6 +48,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
@@ -60,8 +61,9 @@ import database.users as users_db
 from config.plan_catalog import PLAN_DISPLAY_NAMES, PlanType
 from models.users import MonthlyMove, PaymentIssue, PaymentIssueAutoMonthly
 from utils import auto_monthly_rule, monthly_switch, offer_redemption, omi_flags, yearly_switch_price_test
-from utils.auto_monthly_push import NOTICE_LEAD_SECONDS
+from utils.auto_monthly_push import NOTICE_LEAD_SECONDS, emit
 from utils.observability.fallback import record_fallback
+from utils.product_telemetry import AUTO_MONTHLY_ASSIGNED
 
 logger = logging.getLogger(__name__)
 
@@ -263,7 +265,8 @@ def decide(uid: str, sub: Any, invoice: Any, issue: Optional[PaymentIssue], now:
         users_db.set_paywall_test_arm(
             uid, STORED_FIELD, {'arm': arm, 'assigned_at': datetime.now(timezone.utc), 'invoice': _id(invoice)}
         )
-        logger.info('yearly decline test assigned uid=%s arm=%s', uid, arm)
+        # Only after persistence. Concurrent first webhooks share one PostHog event UUID.
+        emit(uid, AUTO_MONTHLY_ASSIGNED, arm=arm, **{'$insert_id': str(uuid.uuid5(uuid.NAMESPACE_URL, f'{KEY}:{uid}'))})
     return Decision(arm=arm, reason='eligible', settings=rule_settings)
 
 

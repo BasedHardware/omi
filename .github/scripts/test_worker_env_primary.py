@@ -97,6 +97,7 @@ class Cluster:
         self.t4_reads = 0
         self.wait_results = []
         self.write_errors = []
+        self.canaries = []
 
     @property
     def t4(self):
@@ -106,6 +107,8 @@ class Cluster:
         self.commands.append(args)
         # Fail the test outright on any mutating call that names the T4 fallback, whatever the guard did.
         assert not (args[0] in MUTATING and any(env.T4 in str(a) for a in args)), args
+        if args == env.PB_LIST:
+            return {"items": copy.deepcopy(self.canaries)}
         if args[:3] == ("get", "deployment", env.TARGET):
             return copy.deepcopy(self.primary)
         if args[:3] == ("get", "deployment", env.T4):
@@ -218,6 +221,18 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
         self.assertEqual(len(receipt["preserved_sibling_templates"]), 4)
         self.assertNoT4Write(cluster)
 
+    def test_active_phrase_boost_canary_refuses_before_any_dry_run(self):
+        # SCA-9157: Helm copies the primary's live env onto <target>-pb; this writer never moves it.
+        cluster = Cluster()
+        canary = workload("Deployment", f"{env.TARGET}-pb")
+        cluster.canaries = [canary]
+        with self.assertRaisesRegex(ValueError, "active phrase-boost canary"):
+            cluster.execute(operation="apply")
+        self.assertEqual((cluster.previews, cluster.writes), ([], []))
+        canary["spec"]["replicas"] = 0
+        cluster.execute()  # a canary scaled to 0 never blocks
+        self.assertEqual(len(cluster.previews), 2)
+
     def test_apply_writes_the_rehearsed_patch_waits_and_changes_only_the_env_entry(self):
         cluster = Cluster()
         before = copy.deepcopy(cluster.primary)
@@ -326,6 +341,97 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cluster.execute(**kwargs)
                 self.assertEqual(cluster.commands, [])
+
+    def test_admission_url_rollback_moves_only_between_unset_and_the_reviewed_host(self):
+        # SCA-5987 Track 1A rollback: the CAS writer returns authorize-compute to backend-sync.
+        key = "BATCH_PIPELINE_ADMISSION_API_URL"
+        integration = "https://backend-integration-hhibjajaja-uc.a.run.app"
+        for change in ({"key": key, "from": integration, "to": None}, {"key": key, "from": "", "to": integration}):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for bad in (
+            {"key": key, "from": integration, "to": "https://backend-sync-hhibjajaja-uc.a.run.app"},
+            {"key": key, "from": "", "to": "https://attacker.example"},
+        ):
+            with self.assertRaises(ValueError):
+                env.reviewed_change(bad, reviewed)
+
+    def test_dispatch_grant_window_moves_only_to_a_reviewed_0_15_or_60(self):
+        # SCA-5987 PR C: David's recorded window (60 s) is the reviewed production value, so the writer
+        # moves only unset <-> "60"; any other reviewed value would allow only unset <-> itself.
+        key = "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS"
+        for change in ({"key": key, "from": None, "to": "60"}, {"key": key, "from": "60", "to": None}):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for to in ("15", "0"):
+            with self.assertRaises(ValueError):
+                env.reviewed_change({"key": key, "from": None, "to": to}, reviewed)
+        prod = "".join(
+            line
+            for line in reviewed(env.PROD_VALUES).splitlines(keepends=True)
+            if not line.startswith("dispatchGrantMaxAgeSeconds:")
+        )
+        for value in ("0", "15", "60"):
+            read = lambda path, value=value: (
+                prod + f'dispatchGrantMaxAgeSeconds: "{value}"\n' if path == env.PROD_VALUES else reviewed(path)
+            )
+            for change in ({"key": key, "from": None, "to": value}, {"key": key, "from": value, "to": None}):
+                self.assertEqual(env.reviewed_change(change, read), (key, change["from"], change["to"]))
+            with self.assertRaises(ValueError):
+                env.reviewed_change({"key": key, "from": None, "to": "30" if value != "30" else "15"}, read)
+        for bad in ("30", "120", "true", " 15", "15 ", "060"):
+            read = lambda path, bad=bad: (
+                prod + f'dispatchGrantMaxAgeSeconds: "{bad}"\n' if path == env.PROD_VALUES else reviewed(path)
+            )
+            with self.assertRaises(ValueError):
+                env.reviewed_change({"key": key, "from": None, "to": bad}, read)
+
+    def test_phrase_boosting_arms_only_from_a_reviewed_true(self):
+        key = "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED"
+        prod = "".join(
+            line
+            for line in reviewed(env.PROD_VALUES).splitlines(keepends=True)
+            if not line.startswith("parakeetPhraseBoostingEnabled:")
+        )
+        with self.assertRaises(ValueError):
+            env.reviewed_change(
+                {"key": key, "from": None, "to": "true"}, lambda path: prod if path == env.PROD_VALUES else reviewed(path)
+            )
+        for value, admitted in (("true", True), ("false", False), ("1", False), ("True", False)):
+            read = lambda path, value=value: (
+                prod + f'parakeetPhraseBoostingEnabled: "{value}"\n' if path == env.PROD_VALUES else reviewed(path)
+            )
+            for change in ({"key": key, "from": None, "to": value}, {"key": key, "from": value, "to": ""}):
+                if admitted:
+                    self.assertEqual(env.reviewed_change(change, read), (key, change["from"], change["to"]))
+                else:
+                    with self.assertRaises(ValueError):
+                        env.reviewed_change(change, read)
+
+    def test_cloud_admission_gate_moves_between_false_and_true(self):
+        # SCA-10944 / R-20261223-01: the prod chart and the live primary hold literal "false" when off.
+        key = "CLOUD_ADMISSION_GATE_ENABLED"
+        for change in (
+            {"key": key, "from": "false", "to": "true"},
+            {"key": key, "from": "true", "to": "false"},
+            {"key": key, "from": "", "to": "true"},
+            {"key": key, "from": None, "to": "true"},
+        ):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for bad in (
+            {"key": key, "from": "false", "to": "True"},
+            {"key": key, "from": "false", "to": "1"},
+            {"key": key, "from": "0", "to": "true"},
+            {"key": key, "from": "true", "to": "True"},
+            {"key": key, "from": "", "to": "false"},
+        ):
+            with self.assertRaises(ValueError):
+                env.reviewed_change(bad, reviewed)
+
+    def test_private_archive_bucket_moves_only_between_unset_and_the_reviewed_value(self):
+        key, value = "BUCKET_PRIVATE_CLOUD_SYNC", "omi-private-cloud-sync"
+        change = {"key": key, "from": None, "to": value}
+        self.assertEqual(env.reviewed_change(change, reviewed), (key, None, value))
+        with self.assertRaises(ValueError):
+            env.reviewed_change({"key": key, "from": None, "to": "other-bucket"}, reviewed)
 
     def test_value_comes_only_from_the_reviewed_chart(self):
         def chart(**files):

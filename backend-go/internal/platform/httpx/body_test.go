@@ -7,12 +7,15 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
-type failingBody struct{ readErr, closeErr error }
+type failingBody struct {
+	io.Reader
+	closeErr error
+}
 
-func (b failingBody) Read([]byte) (int, error) { return 0, b.readErr }
-func (b failingBody) Close() error             { return b.closeErr }
+func (b failingBody) Close() error { return b.closeErr }
 func (b failingBody) RoundTrip(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: b}, nil
 }
@@ -25,9 +28,9 @@ func TestResponseBodyTransportCause(t *testing.T) {
 		out  any
 		want error
 	}{
-		{"decode", failingBody{readErr: context.Canceled}, new(string), context.Canceled},
-		{"drain", failingBody{readErr: context.DeadlineExceeded}, nil, context.DeadlineExceeded},
-		{"close", failingBody{readErr: io.EOF, closeErr: context.Canceled}, nil, context.Canceled},
+		{"decode", failingBody{Reader: iotest.ErrReader(context.Canceled)}, new(string), context.Canceled},
+		{"drain", failingBody{Reader: iotest.ErrReader(context.DeadlineExceeded)}, nil, context.DeadlineExceeded},
+		{"both", failingBody{Reader: iotest.ErrReader(context.DeadlineExceeded), closeErr: context.Canceled}, nil, context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -37,5 +40,15 @@ func TestResponseBodyTransportCause(t *testing.T) {
 				t.Fatalf("fault=%v cause=%v", f, f.Cause())
 			}
 		})
+	}
+}
+
+func TestCompletedResponseSurvivesCloseFailure(t *testing.T) {
+	t.Parallel()
+	body := failingBody{Reader: strings.NewReader(`"done"`), closeErr: context.Canceled}
+	c := Client{base: "https://example.com", http: &http.Client{Transport: body}}
+	var out string
+	if fault := c.Do(t.Context(), Request{Out: &out}); fault != nil || out != "done" {
+		t.Fatalf("completed request returned %q, fault %v", out, fault)
 	}
 }

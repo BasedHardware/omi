@@ -25,6 +25,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from models.users import PlanType as PlanTypeForDefinitions
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("subscription_locks")
 
 PAYMENT_SOURCE = Path(__file__).resolve().parents[2] / "routers" / "payment.py"
 _MISSING = object()
@@ -59,6 +62,7 @@ def _install_stub_modules() -> None:
         "database.fsr_read_cache",
         "database.redis_db",
         "database.locked_content",
+        "database.stripe_checkout",
         "database.users",
         "database.conversations",
         "database.memories",
@@ -74,6 +78,7 @@ def _install_stub_modules() -> None:
         "utils.overage",
         "utils.executors",
         "utils.log_sanitizer",
+        "utils.superwall_revenue",
     ]:
         sys.modules[mod_name] = types.ModuleType(mod_name)
 
@@ -95,6 +100,8 @@ def _install_stub_modules() -> None:
     db_mod.conversations = _shared_mock()
     db_mod.memories = _shared_mock()
     db_mod.action_items = _shared_mock()
+    db_mod.promotion_redemptions = _shared_mock()
+    db_mod.promotion_redemptions.get.return_value = None
 
     redis_mod = sys.modules["database.redis_db"]
     redis_mod.bounded_redis = nullcontext
@@ -131,6 +138,7 @@ def _install_stub_modules() -> None:
     sub_mod.retired_plan_change_error = _shared_mock(return_value=None)
 
     fallback_mod = types.ModuleType("utils.observability.fallback")
+    fallback_mod.bucket_outcome = fallback_mod.bucket_reason = fallback_mod.safe_label = str
     fallback_mod.record_fallback = _shared_mock()
     sys.modules["utils.observability.fallback"] = fallback_mod
 
@@ -173,13 +181,22 @@ def _install_stub_modules() -> None:
     overage_mod.get_user_overage = _shared_mock()
     overage_mod.is_overage_plan = _shared_mock()
 
+    # The onboarding paywall test compares app versions through database.announcements.
+    sys.modules["database._client"].db = _shared_mock()
+
     exec_mod = sys.modules["utils.executors"]
     exec_mod.db_executor = _shared_mock()
     exec_mod.stripe_executor = _shared_mock()
     exec_mod.run_blocking = _shared_mock()
+    exec_mod.start_background_task = _shared_mock()
 
     sanitizer_mod = sys.modules["utils.log_sanitizer"]
     sanitizer_mod.sanitize = lambda x: x
+
+    # Nothing here is Superwall-sold.
+    superwall_mod = sys.modules["utils.superwall_revenue"]
+    superwall_mod.checkout_metadata = lambda uid, platform, superwall_paywall: {}
+    superwall_mod.wants = lambda event: False
 
     users_db_mod = sys.modules["database.users"]
     users_db_mod.get_stripe_connect_account_id = _shared_mock()

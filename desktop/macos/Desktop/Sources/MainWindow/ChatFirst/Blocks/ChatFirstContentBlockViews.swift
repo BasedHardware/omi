@@ -758,7 +758,7 @@ struct ConversationLinkView: View {
     Task { @MainActor in
       defer { isOpening = false }
       do {
-        let conversation = try await APIClient.shared.getConversation(id: conversationID)
+        let conversation = try await APIClient.shared.openSourceConversation(id: conversationID)
         guard
           let conversation = ChatFirstConversationLinkPolicy.validatedConversation(
             conversation,

@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
 
 // Activity records the two independently throttled authentication effects.
@@ -28,16 +29,35 @@ func NewActivity(store *Store, redis *redisx.Client, clock clock.Clock, log *slo
 
 // RecordClientActivity keeps this telemetry best-effort while fencing both writes.
 func (a *Activity) RecordClientActivity(ctx context.Context, call apix.Call, client usernotifications.ClientActivity) {
-	prefix := "users:" + call.Tenant() + ":"
-	if client.Platform != "" && a.acquire(ctx, prefix+"platform_write:"+client.Platform) {
-		if err := a.writePlatform(ctx, call, client); err != nil {
-			a.log.WarnContext(ctx, "notification client platform write failed")
-		}
+	a.Record(ctx, call, client)
+}
+
+// Record is RecordClientActivity for a caller holding the request's liveness but no
+// apix.Call: apid's admission ActivityHook.
+func (a *Activity) Record(ctx context.Context, live docstore.Live, client usernotifications.ClientActivity) {
+	prefix := "users:" + live.Tenant() + ":"
+	if client.Platform != "" {
+		a.once(ctx, prefix+"platform_write:"+client.Platform, writeacct.ActivityUser, func() error {
+			return a.writePlatform(ctx, live, client)
+		})
 	}
-	if client.DeviceID != "" && a.acquire(ctx, prefix+"client_device_write:"+client.DeviceID) {
-		if err := a.writeDevice(ctx, call, client); err != nil {
-			a.log.WarnContext(ctx, "notification client device write failed")
-		}
+	if client.DeviceID != "" {
+		a.once(ctx, prefix+"client_device_write:"+client.DeviceID, writeacct.ActivityDevice, func() error {
+			return a.writeDevice(ctx, live, client)
+		})
+	}
+}
+
+// once writes if this request takes the throttle key, and counts the outcome either way.
+func (a *Activity) once(ctx context.Context, key string, effect writeacct.Effect, write func() error) {
+	if !a.acquire(ctx, key) {
+		writeacct.Record(ctx, effect, writeacct.SkippedThrottle)
+		return
+	}
+	err := write()
+	writeacct.Record(ctx, effect, writeacct.Result(err))
+	if err != nil {
+		a.log.WarnContext(ctx, "notification client activity write failed", "effect", string(effect))
 	}
 }
 
@@ -49,9 +69,9 @@ func (a *Activity) acquire(ctx context.Context, key string) bool {
 	return err != nil || acquired
 }
 
-func (a *Activity) writePlatform(ctx context.Context, call apix.Call, client usernotifications.ClientActivity) error {
+func (a *Activity) writePlatform(ctx context.Context, live docstore.Live, client usernotifications.ClientActivity) error {
 	now := a.clock.Now().UTC()
-	return a.store.write(ctx, call, func(tx *docstore.Tx, ref docstore.Ref) error {
+	return a.store.write(ctx, live, func(tx *docstore.Tx, ref docstore.Ref) error {
 		var user map[string]any
 		exists, err := tx.Get(ref, &user)
 		if err != nil {
@@ -82,13 +102,13 @@ func (a *Activity) writePlatform(ctx context.Context, call apix.Call, client use
 	})
 }
 
-func (a *Activity) writeDevice(ctx context.Context, call apix.Call, client usernotifications.ClientActivity) error {
-	ref, err := docstore.Doc("users", call.Tenant(), "client_devices", client.DeviceID)
+func (a *Activity) writeDevice(ctx context.Context, live docstore.Live, client usernotifications.ClientActivity) error {
+	ref, err := docstore.Doc("users", live.Tenant(), "client_devices", client.DeviceID)
 	if err != nil {
 		return err
 	}
 	now := a.clock.Now().UTC()
-	return a.store.docs.Fenced(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
+	return a.store.docs.Fenced(ctx, live, live.Tenant(), func(tx *docstore.Tx) error {
 		var device map[string]any
 		exists, err := tx.Get(ref, &device)
 		if err != nil {

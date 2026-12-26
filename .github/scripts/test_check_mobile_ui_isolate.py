@@ -20,6 +20,7 @@ from check_mobile_ui_isolate import (
     RULE_IDS,
     SEMANTICS_ALLOWLIST,
     _mask,
+    _mask_swift,
     check_semantics,
     check_provider_graph,
     compare,
@@ -55,12 +56,19 @@ VIOLATIONS: dict[str, str] = {
     "blur-filter": "child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18), child: box),",
     "unsized-network-image": "child: CachedNetworkImage(imageUrl: app.image, width: 15, height: 15),",
     "shrink-wrap-list": "ListView.builder(shrinkWrap: true, itemCount: n, itemBuilder: build)",
+    # iOS Swift main-thread I/O (app/ios/Runner/**/*.swift).
+    "swift-userdefaults-write-on-main": 'try? SafeDefaults.store(.bool(true), forKey: "ble_diagnostics_run_open", in: defaults)',
+    "swift-sync-json-on-main": "if let data = try? SafeJSON.data(withJSONObject: snapshot) {",
+    "swift-sync-disk-space-on-main": "let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])",
 }
 # blur-filter's snippet holds two hits (the widget and the filter).
 EXPECTED_COUNT = {"blur-filter": 2}
+SWIFT = "app/ios/Runner/Ble/OmiBleManager.swift"
 
 
 def fixture_path(rule_id: str) -> str:
+    if rule_id.startswith("swift-"):
+        return SWIFT
     if rule_id == "wal-index-sha256":
         return "app/lib/utils/wal_index_worker.dart"
     return WAL_INDEX if rule_id == "history-json-on-ui" else PROVIDER
@@ -171,6 +179,172 @@ class RuleTests(unittest.TestCase):
         self.assertFalse(is_contract_source("app/test/foo_test.dart"))
 
 
+def swift_count(text: str, rule_id: str) -> int:
+    return count_hits(text, SWIFT)[rule_id]
+
+
+class SwiftMainThreadIoTests(unittest.TestCase):
+    WRITES = (
+        'UserDefaults.standard.set(true, forKey: "k")',
+        "defaults.set(data, forKey: key)",
+        "self.defaults.set(data, forKey: key)",
+        'try? SafeDefaults.store(.int(1), forKey: "k")',
+        "try SafeDefaults.setPlistRecords(records, forKey: key, in: defaults)",
+    )
+    JSON = (
+        "let data = try SafeJSON.data(withJSONObject: body)",
+        "let data = try JSONSerialization.data(withJSONObject: body)",
+        "let obj = try JSONSerialization.jsonObject(with: data)",
+        "let data = try JSONEncoder().encode(record)",
+        "let value = try JSONDecoder().decode(Record.self, from: data)",
+    )
+    DISK = (
+        "let v = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])",
+        "let v = try? url.resourceValues(forKeys: [URLResourceKey.volumeAvailableCapacityKey])",
+        "let attributes = try? FileManager.default.attributesOfFileSystem(forPath: path)",
+    )
+    CASES = (
+        ("swift-userdefaults-write-on-main", WRITES),
+        ("swift-sync-json-on-main", JSON),
+        ("swift-sync-disk-space-on-main", DISK),
+    )
+    # Shapes taken from app/ios/Runner (AppDelegate, OmiBleManager, OmiLockedParkUploader,
+    # LivePreviewNotesPlugin, SiriSnapshotStore) plus the common GCD/structured-concurrency forms.
+    OFF_MAIN_WRAPPERS = (
+        "DispatchQueue.global(qos: .utility).async {{\n    {body}\n}}",
+        "DispatchQueue.global(qos: .utility)\n    .async {{\n    {body}\n}}",
+        "DispatchQueue.global().async {{ [weak self] in\n    {body}\n}}",
+        "batteryHistoryQueue.async {{\n    {body}\n}}",
+        "self.queue.async {{\n    {body}\n}}",
+        "queue.async(flags: .barrier) {{\n    {body}\n}}",
+        "queue.asyncAfter(deadline: .now() + 1) {{\n    {body}\n}}",
+        "io.async(execute: {{\n    {body}\n}})",
+        'DispatchQueue(label: "omi.io", qos: .utility).async {{\n    {body}\n}}',
+        "Task.detached {{\n    {body}\n}}",
+        "work = Task.detached(priority: .utility) {{ [weak self] in\n    {body}\n}}",
+        "expiryTask = _Concurrency.Task.detached {{ [weak self] in\n    {body}\n}}",
+        "queue.async {{\n    if ok {{\n        {body}\n    }}\n}}",
+        "queue.async {{\n    queue2.sync {{\n        {body}\n    }}\n}}",
+    )
+    MAIN_WRAPPERS = (
+        "{body}",
+        "func persist() {{\n    {body}\n}}",
+        "DispatchQueue.main.async {{\n    {body}\n}}",
+        "DispatchQueue.main.asyncAfter(deadline: .now() + 1) {{\n    {body}\n}}",
+        "DispatchQueue.main.sync {{\n    {body}\n}}",
+        "Task {{\n    {body}\n}}",
+        "Task {{ @MainActor in\n    {body}\n}}",
+        "Task.detached {{ @MainActor in\n    {body}\n}}",
+        "Task.detached(priority: .utility) {{ [weak self] @MainActor in\n    {body}\n}}",
+        "queue.async {{\n    Task(priority: .userInitiated) {{ @MainActor in\n        {body}\n    }}\n}}",
+        "queue.async {{\n    Task<Void, Never> {{ @MainActor in\n        {body}\n    }}\n}}",
+        "queue.async {{\n    DispatchQueue.main\n        .async {{\n        {body}\n    }}\n}}",
+        "queue.async {{\n    DispatchQueue\n        .main\n        .async {{\n        {body}\n    }}\n}}",
+        # `.sync` blocks its caller (here: main) until the work finishes.
+        "queue.sync {{\n    {body}\n}}",
+        # Hopping back to main inside a background closure is main again.
+        "queue.async {{\n    DispatchQueue.main.async {{\n        {body}\n    }}\n}}",
+        "Task.detached {{\n    await MainActor.run {{\n        {body}\n    }}\n}}",
+        # Work after a background closure closes is back in the caller's context.
+        "queue.async {{ prepare() }}\n{body}",
+        "queue.async(execute: workItem)\n{body}",
+    )
+
+    def test_each_call_counts_on_main(self) -> None:
+        for rule_id, calls in self.CASES:
+            for call in calls:
+                for wrapper in self.MAIN_WRAPPERS:
+                    with self.subTest(rule=rule_id, call=call, wrapper=wrapper):
+                        self.assertEqual(swift_count(wrapper.format(body=call), rule_id), 1)
+
+    def test_explicit_background_queue_closures_are_exempt(self) -> None:
+        for rule_id, calls in self.CASES:
+            for call in calls:
+                for wrapper in self.OFF_MAIN_WRAPPERS:
+                    with self.subTest(rule=rule_id, call=call, wrapper=wrapper):
+                        self.assertEqual(swift_count(wrapper.format(body=call), rule_id), 0)
+
+    def test_property_read_and_lookalikes_are_clean(self) -> None:
+        clean = (
+            "let bytes = values?.volumeAvailableCapacityForImportantUsage",
+            'let flag = defaults.bool(forKey: "k")',
+            "let data = UserDefaults.standard.data(forKey: key)",
+            "let encoder = JSONEncoder()",
+            "settings.set(value)",
+        )
+        for text in clean:
+            for rule_id, _ in self.CASES:
+                with self.subTest(text=text, rule=rule_id):
+                    self.assertEqual(swift_count(text, rule_id), 0)
+
+    def test_comments_and_strings_do_not_count(self) -> None:
+        texts = (
+            "// try JSONEncoder().encode(record) used to block here",
+            "/* outer /* nested */ defaults.set(x, forKey: k) */",
+            'let s = "UserDefaults.standard.set(true, forKey: k)"',
+            'let s = #"SafeJSON.data(withJSONObject: x)"#',
+            'let s = """\nattributesOfFileSystem(forPath: p)\n"""',
+        )
+        for text in texts:
+            for rule_id, _ in self.CASES:
+                with self.subTest(text=text, rule=rule_id):
+                    self.assertEqual(swift_count(text, rule_id), 0)
+
+    def test_interpolated_code_counts(self) -> None:
+        text = 'log("payload \\(String(data: try JSONEncoder().encode(record), encoding: .utf8) ?? "")")'
+        self.assertEqual(swift_count(text, "swift-sync-json-on-main"), 1)
+
+    def test_queue_names_in_strings_or_comments_do_not_exempt(self) -> None:
+        text = '// queue.async {\nlet s = "Task.detached {"\ndefaults.set(x, forKey: k)\n'
+        self.assertEqual(swift_count(text, "swift-userdefaults-write-on-main"), 1)
+
+    def test_escape_hatch_on_line_and_above(self) -> None:
+        for rule_id, calls in self.CASES:
+            call = calls[0]
+            with self.subTest(rule=rule_id):
+                inline = f"{call} // omi-perf-allow: {rule_id} -- tiny flag, measured"
+                above = f"// omi-perf-allow: {rule_id} -- tiny flag, measured\n{call}"
+                several = f"// omi-perf-allow: sync-file-io, {rule_id} -- tiny flag, measured\n{call}"
+                self.assertEqual(swift_count(inline, rule_id), 0)
+                self.assertEqual(swift_count(above, rule_id), 0)
+                self.assertEqual(swift_count(several, rule_id), 0)
+                self.assertEqual(swift_count(f"{call} // omi-perf-allow: {rule_id}", rule_id), 1, "reason is required")
+                self.assertEqual(swift_count(f"{call} // omi-perf-allow: blur-filter -- unrelated", rule_id), 1)
+
+    def test_swift_rules_only_apply_to_swift_and_dart_rules_skip_swift(self) -> None:
+        swift_ids = {rule_id for rule_id, _ in self.CASES}
+        dart_hits = count_hits("final d = jsonEncode(SafeJSON.data(x)); dir.listSync();", PROVIDER)
+        self.assertTrue(all(dart_hits[rule_id] == 0 for rule_id in swift_ids), dart_hits)
+        swift_hits = count_hits("let v = Opacity(x); dir.listSync(); ListView(shrinkWrap: true)", SWIFT)
+        self.assertTrue(all(count == 0 for rule_id, count in swift_hits.items() if rule_id not in swift_ids), swift_hits)
+
+    def test_ratchet_semantics(self) -> None:
+        base = "func a() {\n    defaults.set(x, forKey: k)\n}\n"
+        self.assertEqual(compare(SWIFT, base, base), [], "unchanged debt passes")
+        self.assertEqual(compare(SWIFT, "func a() {}\n", base), [], "a decrease passes")
+        grown = base + "func b() {\n    defaults.set(y, forKey: k)\n}\n"
+        self.assertEqual(len(compare(SWIFT, grown, base)), 1, "an increase fails")
+        self.assertEqual(len(compare(SWIFT, base, None)), 1, "a new file starts at zero")
+        moved = "func a() {\n    queue.async {\n        defaults.set(x, forKey: k)\n    }\n}\n"
+        self.assertEqual(compare(SWIFT, moved, base), [], "moving debt off main passes")
+        self.assertEqual(len(compare(SWIFT, base, moved)), 1, "moving work back onto main fails")
+
+    def test_mask_preserves_offsets(self) -> None:
+        text = 'let s = "a\\(b)c" // x\n/* y */ z'
+        masked = _mask_swift(text)
+        self.assertEqual(len(masked), len(text))
+        self.assertIn("b", masked)
+        self.assertNotIn("x", masked)
+        self.assertNotIn("y", masked)
+
+    def test_scope(self) -> None:
+        self.assertTrue(is_contract_source("app/ios/Runner/AppDelegate.swift"))
+        self.assertTrue(is_contract_source("app/ios/Runner/Ble/OmiBleManager.swift"))
+        self.assertFalse(is_contract_source("app/ios/Runner/PigeonCommunicator.g.swift"))
+        self.assertFalse(is_contract_source("app/ios/OmiWidget/Widget.swift"))
+        self.assertFalse(is_contract_source("app/ios/Runner/Info.plist"))
+
+
 class ReviewRegressionTests(unittest.TestCase):
     def test_selected_guard_must_compare_selected_and_stored_value(self):
         template = """CaptureProvider capture;
@@ -277,7 +451,8 @@ class ScopedRatchetTests(unittest.TestCase):
         for rule, snippet in VIOLATIONS.items():
             with self.subTest(rule=rule):
                 # A comment starts on a different line; ordinary per-line regex masking misses this.
-                for masked in (f"/* outer\n /* nested */\n{snippet}\n*/", f"final s = r'''\n{snippet}\n''';", f'final s = """\n{snippet}\n""";'):
+                raw = f"let s = #\"\"\"\n{snippet}\n\"\"\"#" if rule.startswith("swift-") else f"final s = r'''\n{snippet}\n''';"
+                for masked in (f"/* outer\n /* nested */\n{snippet}\n*/", raw, f'final s = """\n{snippet}\n""";'):
                     self.assertEqual(count_hits(masked, fixture_path(rule))[rule], 0)
         text = "final url = 'https://example.com';\nfinal s = '${SemanticsBinding.instance.ensureSemantics()}';"
         self.assertEqual(len(_mask(text)), len(text))
@@ -633,6 +808,34 @@ class CliTests(unittest.TestCase):
             changed.write_text("app/lib/providers/capture.dart\n")
             self.assertEqual(main(["--root", str(root), "--changed-files", str(changed), "--base", "HEAD"]), 1)
             self.assertEqual(main(["--root", str(root), "--graph"]), 1)
+
+    def test_swift_ratchet_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._repo(tmp)
+            source = root / SWIFT
+            source.parent.mkdir(parents=True)
+            source.write_text("func a() {\n    defaults.set(x, forKey: k)\n}\n")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "swift"], cwd=root, check=True
+            )
+            changed = root / "changed.txt"
+            changed.write_text(SWIFT + "\n")
+            argv = ["--root", str(root), "--changed-files", str(changed), "--base", "HEAD"]
+            self.assertEqual(main(argv), 0, "existing debt passes")
+            source.write_text(
+                "func a() {\n    defaults.set(x, forKey: k)\n    queue.async { defaults.set(y, forKey: k) }\n}\n"
+            )
+            self.assertEqual(main(argv), 0, "an off-main write is not an increase")
+            source.write_text("func a() {\n    defaults.set(x, forKey: k)\n    defaults.set(y, forKey: k)\n}\n")
+            self.assertEqual(main(argv), 1, "a new main-thread write fails")
+            (root / "app/ios/Runner/New.swift").write_text("let d = try JSONEncoder().encode(x)\n")
+            changed.write_text("app/ios/Runner/New.swift\n")
+            self.assertEqual(main(argv), 1, "a new Swift file starts at zero")
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(_main(["--root", str(root), "--report", "app/ios/Runner/New.swift"]), 0)
+            self.assertIn("'swift-sync-json-on-main': 1", stdout.getvalue())
 
     def test_semantics_in_an_unchanged_file_fails_even_without_changed_dart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

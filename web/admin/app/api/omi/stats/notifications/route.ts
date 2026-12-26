@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/firebase/admin";
 import { requireScope } from "@/lib/auth";
 import { cachedPosthogFetch } from "@/lib/posthog";
-import { getPayload, setPayload, withFreshness } from "@/lib/payload-cache";
+import {
+  getPayload,
+  MAX_PRECOMPUTED_AGE_MS,
+  setPayload,
+  withFreshness,
+} from "@/lib/payload-cache";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 3600;
@@ -513,7 +518,7 @@ export async function GET(request: NextRequest) {
 
     const cached = await getPayload<
       Awaited<ReturnType<typeof computeNotifications>>
-    >(key);
+    >(key, { maxAgeMs: MAX_PRECOMPUTED_AGE_MS });
     if (cached) {
       return authResult.json(withFreshness(cached.data, cached.freshAt));
     }

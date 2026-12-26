@@ -1,8 +1,7 @@
 """Capture-mode retry caps (dependency-free core).
 
-Enforcement is OFF by default: the cap enforces for every uid only with
-CAPTURE_RETRY_CAP_ENFORCED=true (see config/backlog_state_machine.py). With the
-switch off (the default), the legacy CAPTURE_COVERAGE_MODE cohort decides, and
+Batch lease expiry enforces for every uid by default. With
+CAPTURE_RETRY_CAP_ENFORCED=false the legacy CAPTURE_COVERAGE_MODE cohort decides, and
 shadow decisions never consume or terminalize work. Kept free of Cloud Tasks and other sync-only
 imports so the GPU batch worker image can use it (its dependency closure has no google-cloud-tasks).
 """

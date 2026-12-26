@@ -1,58 +1,104 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/backend/schema/gen/subscription_usage_wire.g.dart' as subscription_wire;
 import 'package:omi/env/env.dart';
+import 'package:omi/services/billing/checkout_failure.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/storefront_region.dart';
 import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/paywall_decline_offer.dart';
 
-Future<Map<String, dynamic>?> createCheckoutSession({
+/// The body of `POST /v1/payments/checkout-session`. `superwall_paywall` says whether a Superwall
+/// paywall started this checkout; every build that knows the field sends it, true or false, so the
+/// server can tell "not Superwall" from a build that cannot say.
+@visibleForTesting
+Map<String, dynamic> checkoutSessionBody({
   required String priceId,
   String? promotionCode,
   int? trialDays,
   String? currency,
-}) async {
-  final body = <String, dynamic>{'price_id': priceId};
+  bool superwallPaywall = false,
+}) {
+  final body = <String, dynamic>{'price_id': priceId, 'superwall_paywall': superwallPaywall};
   if (promotionCode != null && promotionCode.trim().isNotEmpty) {
     body['promotion_code'] = promotionCode.trim();
   }
   if (trialDays != null && trialDays > 0) body['trial_days'] = trialDays;
   // The currency the reader was shown; the server refuses a checkout in any other.
   if (currency != null && currency.isNotEmpty) body['currency'] = currency.toLowerCase();
-  var response = await makeApiCall(
+  return body;
+}
+
+Future<Map<String, dynamic>?> createCheckoutSession({
+  required String priceId,
+  String? promotionCode,
+  int? trialDays,
+  String? currency,
+  bool superwallPaywall = false,
+  ApiExecutionSeams? execution,
+  void Function(CheckoutFailure)? onFailure,
+}) async {
+  void fail(CheckoutFailureCode code, [int? status]) {
+    final failure = CheckoutFailure(code, superwall: superwallPaywall, status: status);
+    if (onFailure != null) {
+      onFailure(failure);
+    } else {
+      failure.report();
+    }
+  }
+
+  final body = checkoutSessionBody(
+    priceId: priceId,
+    promotionCode: promotionCode,
+    trialDays: trialDays,
+    currency: currency,
+    superwallPaywall: superwallPaywall,
+  );
+  final response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/checkout-session',
     headers: {},
     method: 'POST',
     body: jsonEncode(body),
+    execution: execution,
+    onNoResponse: (cause) => fail(switch (cause) {
+      ApiNoResponse.authUnavailable => CheckoutFailureCode.authUnavailable,
+      ApiNoResponse.connection => CheckoutFailureCode.connection,
+      ApiNoResponse.timeout => CheckoutFailureCode.timeout,
+      ApiNoResponse.unexpected => CheckoutFailureCode.requestFailed,
+    }),
   );
   if (response == null) return null;
-  if (response.statusCode == 409 || response.statusCode == 400 || response.statusCode == 403) {
-    return _paymentError(response);
+  final status = response.statusCode;
+  if (status != 200) {
+    final refusal = _paymentError(response);
+    fail(CheckoutFailureCode.refusal(refusal['code']), status);
+    return status == 409 || status == 400 || status == 403 || refusal['code'] != null ? refusal : null;
   }
-  if (response.statusCode == 200) {
-    final jsonResponse = jsonDecode(response.body) as Map<String, dynamic>;
-    final generated = wire.GeneratedPaymentCheckoutSessionResponse.fromJson(jsonResponse);
-    Logger.debug('createCheckoutSession response: ${response.body}');
-
-    // Check if this is a reactivation response
-    if (generated.status == 'reactivated') {
-      if (generated.message == null || generated.nextBillingDate == null) {
-        return null;
-      }
-      return {'status': generated.status, 'message': generated.message, 'next_billing_date': generated.nextBillingDate};
-    }
-
-    // Otherwise, it's a checkout session
-    if (generated.url == null || generated.sessionId == null) {
+  final wire.GeneratedPaymentCheckoutSessionResponse generated;
+  try {
+    generated =
+        wire.GeneratedPaymentCheckoutSessionResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  } catch (_) {
+    fail(CheckoutFailureCode.invalidBody, status);
+    return null;
+  }
+  if (generated.status == 'reactivated') {
+    if (generated.message == null || generated.nextBillingDate == null) {
+      fail(CheckoutFailureCode.missingReactivation, status);
       return null;
     }
-    return {'url': generated.url, 'session_id': generated.sessionId};
+    return {'status': generated.status, 'message': generated.message, 'next_billing_date': generated.nextBillingDate};
   }
-  return _codedRefusal(response);
+  if (generated.url == null || generated.sessionId == null) {
+    fail(CheckoutFailureCode.missingSession, status);
+    return null;
+  }
+  return {'url': generated.url, 'session_id': generated.sessionId};
 }
 
 /// Any other status that still carries a coded refusal (e.g. a retryable Google Play check); else null.
@@ -109,16 +155,24 @@ const useGooglePlayCode = 'use_google_play';
 String? paymentRefusalMessage(Map<String, dynamic>? result) =>
     result != null && result['error'] == true && result['code'] is String ? result['detail'] as String? : null;
 
+/// The body of `POST /v1/payments/superwall-transaction`.
+@visibleForTesting
+Map<String, dynamic> superwallTransactionBody(String customTransactionId, {String? sessionId}) => {
+      'custom_transaction_id': customTransactionId,
+      if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
+    };
+
 /// Tells the backend which Superwall transaction a finished checkout was, so the revenue events
-/// it sends Superwall can name it. Fire and forget: every failure (the route missing included) is
-/// ignored and nothing waits on the answer.
-Future<void> reportSuperwallTransaction(String customTransactionId) async {
+/// it sends Superwall can name it; [sessionId] is that checkout's Stripe Checkout session when the
+/// app still holds it. Fire and forget: every answer and every failure (the route missing
+/// included) is ignored, nothing waits on it and the reader is never shown it.
+Future<void> reportSuperwallTransaction(String customTransactionId, {String? sessionId}) async {
   try {
     await makeApiCall(
       url: '${Env.apiBaseUrl}v1/payments/superwall-transaction',
       headers: {},
       method: 'POST',
-      body: jsonEncode({'custom_transaction_id': customTransactionId}),
+      body: jsonEncode(superwallTransactionBody(customTransactionId, sessionId: sessionId)),
     );
   } catch (_) {} // omi-ux-allow: silent-catch -- attribution only; the purchase is already complete
 }
@@ -166,10 +220,12 @@ Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/paymen
 /// This reader's onboarding paywall test arms (`backend/utils/onboarding_paywall_tests.py`). [assign]
 /// enrolls an eligible reader when an active rule says so (onboarding only); false reads a stored arm.
 /// An older backend without this route has no experiments. Null means the read failed.
-Future<wire.GeneratedOnboardingPaywallTestsResponse?> getOnboardingPaywallTests({required bool assign}) async {
+/// `paywall_plan=true` says this build places and locks the onboarding paywall as the answer tells
+/// it; the server assigns the hard/soft, start/end test only to builds that say so.
+Future<OnboardingPaywallTestsAnswer?> getOnboardingPaywallTests({required bool assign}) async {
   try {
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign',
+      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign&paywall_plan=true',
       headers: {},
       method: 'POST',
       body: '',
@@ -181,12 +237,33 @@ Future<wire.GeneratedOnboardingPaywallTestsResponse?> getOnboardingPaywallTests(
   }
 }
 
-wire.GeneratedOnboardingPaywallTestsResponse? onboardingPaywallTestsFromResponse(int status, String body) {
+/// One answer of the onboarding paywall tests endpoint. The last three are the hard/soft, start/end
+/// fields. They are read from the body here, not from [arms]: a Dart patch runs on store builds
+/// whose generated response model predates them.
+typedef OnboardingPaywallTestsAnswer = ({
+  wire.GeneratedOnboardingPaywallTestsResponse arms,
+  String? hardPosition,
+  String? paywallPosition,
+  bool? paywallDismissible,
+});
+
+OnboardingPaywallTestsAnswer? onboardingPaywallTestsFromResponse(int status, String body) {
   if (status != 200 && status != 404) return null;
   final decoded = jsonDecode(body);
   if (decoded is! Map<String, dynamic>) return null;
-  if (status == 200) return wire.GeneratedOnboardingPaywallTestsResponse.fromJson(decoded);
-  return decoded['detail'] == 'Not Found' ? const wire.GeneratedOnboardingPaywallTestsResponse() : null;
+  if (status != 200 && decoded['detail'] != 'Not Found') return null;
+  final arms = wire.GeneratedOnboardingPaywallTestsResponse.fromJson(status == 200 ? decoded : const {});
+  T? field<T>(String name) {
+    final value = status == 200 ? decoded[name] : null;
+    return value is T ? value : null;
+  }
+
+  return (
+    arms: arms,
+    hardPosition: field<String>('hard_position'),
+    paywallPosition: field<String>('paywall_position'),
+    paywallDismissible: field<bool>('paywall_dismissible'),
+  );
 }
 
 /// The decline-moment arm for this reader, asked once they are back from the yearly checkout without
@@ -477,6 +554,33 @@ Future<ApiResult<PrepaidCodeRedemption>> redeemPrepaidCode(String code, {ApiSend
       if (decoded is! Map<String, dynamic>) throw const FormatException('prepaid code response');
       final response = subscription_wire.GeneratedRedeemPrepaidCodeResponse.fromJson(decoded);
       if (response.status != 'redeemed') throw const FormatException('Expected redeemed prepaid code');
+      return PrepaidCodeRedemption(
+        plan: response.plan,
+        endsAt: DateTime.fromMillisecondsSinceEpoch(response.endsAt * 1000),
+        months: response.months,
+      );
+    },
+  );
+}
+
+/// Claims the signed-in buyer's grant. Keep the token in the POST body only.
+Future<ApiResult<PrepaidCodeRedemption>> claimShopifyGrant(String token, {ApiSend? send}) async {
+  final trimmed = token.trim();
+  if (trimmed.isEmpty) {
+    return const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'invalid_token'));
+  }
+  return executeApi<PrepaidCodeRedemption>(
+    request: ApiRequest(
+      url: '${Env.apiBaseUrl}v1/payments/shopify-grant/claim',
+      method: 'POST',
+      body: jsonEncode({'token': trimmed}),
+    ),
+    send: send,
+    decode: (body) {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) throw const FormatException('shopify grant claim response');
+      final response = subscription_wire.GeneratedShopifyGrantClaimResponse.fromJson(decoded);
+      if (response.status != 'claimed') throw const FormatException('Expected claimed grant');
       return PrepaidCodeRedemption(
         plan: response.plan,
         endsAt: DateTime.fromMillisecondsSinceEpoch(response.endsAt * 1000),

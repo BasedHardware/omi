@@ -1,10 +1,19 @@
-# Run from backend/ with the backend Python environment:
-# PYTHONPATH=. python ../backend-go/internal/pushd/testdata/window/generate.py > ../backend-go/internal/pushd/testdata/window/golden.json
-"""Build synthetic boundary fixtures with Python's append_window_run."""
+# Run from backend/ of origin/main with the backend Python environment. The secret is a
+# throwaway the import requires; nothing is encrypted or stored:
+# PYTHONPATH=. ENCRYPTION_SECRET=omi-test-secret-0123456789abcdefghijklmnop \
+#   python ../backend-go/internal/pushd/testdata/window/generate.py > ../backend-go/internal/pushd/testdata/window/golden.json
+"""Build synthetic fixtures with Python's append_window_run and commit_pcm_window.
 
+buffer: window boundaries from append_window_run. seal: one window and its mutations, each
+put through commit_pcm_window framed (the frame/payload check) and unframed (the production
+path), with commit_capture replaced by a probe that counts storage calls.
+"""
+
+import copy
 import hashlib
 import json
 
+import utils.other.audio_outbox as audio_outbox
 from utils.pusher_audio_window import append_window_run
 from utils.pusher_protocol import BUFFERED_AUDIO_MAX_BYTES, ByteBudget
 
@@ -99,4 +108,96 @@ fixtures = {
         ],
     ),
 }
-print(json.dumps(fixtures, indent=2))
+
+SEAL_RATE = 16000
+SEAL_FIRST_SEQUENCE = 7
+
+
+def seal_base():
+    buffer = bytearray()
+    frames = []
+    budget = ByteBudget(BUFFERED_AUDIO_MAX_BYTES)
+    start = 100.0
+    for i, samples in enumerate((3, 5, 2)):
+        audio = bytes((37 * i + 11 * k + 1) % 256 for k in range(2 * samples))
+        checkpoint, stored = append_window_run(
+            durable=True,
+            sequence=SEAL_FIRST_SEQUENCE + i,
+            buffer=buffer,
+            audio_data=audio,
+            start=start,
+            budget=budget,
+        )
+        assert stored
+        frames.append(checkpoint)
+        start += samples / SEAL_RATE
+    return dict(first_sequence=SEAL_FIRST_SEQUENCE, pcm=bytes(buffer), frames=frames)
+
+
+def mutate(change):
+    window = copy.deepcopy(seal_base())
+    window['pcm'] = bytearray(window['pcm'])
+    change(window)
+    window['pcm'] = bytes(window['pcm'])
+    return window
+
+
+def flip_pcm(window):
+    window['pcm'][7] ^= 1
+
+
+SEAL_CASES = {
+    'valid': lambda w: None,
+    'byte_offset': lambda w: w['frames'][1].update(byte_offset=w['frames'][1]['byte_offset'] + 2),
+    'frame_hash': lambda w: w['frames'][2].update(sha256=hashlib.sha256(b'other').hexdigest()),
+    'pcm_byte': flip_pcm,
+    'frame_samples': lambda w: w['frames'][0].update(samples=w['frames'][0]['samples'] - 1),
+    'frame_missing': lambda w: w['frames'].pop(),
+    'no_frames': lambda w: w['frames'].clear(),
+    'pcm_extra': lambda w: w['pcm'].extend(b'\x00\x00'),
+    'pcm_short': lambda w: w['pcm'].__delitem__(slice(-2, None)),
+    'sequence_repeat': lambda w: w['frames'][2].update(sequence=w['frames'][1]['sequence']),
+    'sequence_hole': lambda w: w['frames'][2].update(sequence=w['frames'][2]['sequence'] + 1),
+    'first_sequence': lambda w: w.update(first_sequence=w['first_sequence'] - 1),
+    'frame_bytes_field': lambda w: w['frames'][0].update(bytes=w['frames'][0]['bytes'] + 2),
+}
+
+
+def python_commit(window, framed):
+    """commit_pcm_window's verdict, and how many storage commits it reached."""
+    calls = []
+    real = audio_outbox.commit_capture
+    audio_outbox.commit_capture = lambda *args, **kwargs: calls.append(args)
+    try:
+        audio_outbox.commit_pcm_window(
+            'uid-synthetic',
+            window['pcm'],
+            'c-seal',
+            window['frames'][0]['start'] if window['frames'] else 100.0,
+            SEAL_RATE,
+            '0123456789abcdef0123456789abcdef',
+            window['first_sequence'],
+            copy.deepcopy(window['frames']),
+            data_protection_level='standard',
+            framed=framed,
+        )
+        error = None
+    except (ValueError, KeyError, IndexError) as exc:
+        error = str(exc) or type(exc).__name__
+    finally:
+        audio_outbox.commit_capture = real
+    return dict(error=error, storage_calls=len(calls))
+
+
+seal = {}
+for name, change in SEAL_CASES.items():
+    window = mutate(change)
+    seal[name] = dict(
+        first_sequence=window['first_sequence'],
+        pcm=window['pcm'].hex(),
+        frames=window['frames'],
+        python_framed=python_commit(window, True),
+        python_unframed=python_commit(window, False),
+    )
+
+print(json.dumps(dict(sample_rate=SEAL_RATE, buffer=fixtures, seal=seal), indent=2))

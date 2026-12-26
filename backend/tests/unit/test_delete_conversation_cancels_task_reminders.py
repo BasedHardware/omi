@@ -118,7 +118,7 @@ def test_donor_inventory_read_only_when_canonical_bucket_configured(monkeypatch,
         return {'sync_merged_from': ['donor']}
 
     _delete_with_tasks(monkeypatch, [], source_lookup=lookup)
-    expected = [(UID, 'conv-1', ['id'])]
+    expected = [(UID, 'conv-1', ['id', 'sync_merged_into'])]
     if configured:
         expected.append((UID, 'conv-1', ['sync_merged_from']))
     assert reads == expected

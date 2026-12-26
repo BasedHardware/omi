@@ -136,7 +136,7 @@ func readConversationVersion(tx *docstore.Tx, ref finalization.Ref, path docstor
 func (s Store) admit(tx *docstore.Tx, ref docstore.Ref, req finalization.AdmissionRequest, now time.Time, decide func(rules.AdmissionFacts) rules.AdmissionAction) (finalization.Intent, error) {
 	var row document
 	version, err := readConversationVersion(tx, req.Ref, ref, &row)
-	if err != nil || version.IsZero() {
+	if err != nil || version.IsZero() || (req.Trigger == rules.ServerRecovery && retainedCapture(row)) {
 		return finalization.Intent{}, err
 	}
 	binding := field[string](row, "finalization_job_id")

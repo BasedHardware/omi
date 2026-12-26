@@ -34,7 +34,13 @@ def _checkout(trial_days, existing_customer_id):
     captured = {}
 
     def create_session(
-        uid, price_id, idempotency_key, customer_id=None, promotion_code_id=None, trial_period_days=None
+        uid,
+        price_id,
+        idempotency_key,
+        customer_id=None,
+        promotion_code_id=None,
+        trial_period_days=None,
+        checkout_platform=None,
     ):
         captured['trial_period_days'] = trial_period_days
         captured['customer_id'] = customer_id
@@ -73,7 +79,13 @@ def test_first_time_buyer_omi_pro_trial_through_the_single_plan_guard(monkeypatc
     captured = {}
 
     def create_session(
-        uid, price_id, idempotency_key, customer_id=None, promotion_code_id=None, trial_period_days=None
+        uid,
+        price_id,
+        idempotency_key,
+        customer_id=None,
+        promotion_code_id=None,
+        trial_period_days=None,
+        checkout_platform=None,
     ):
         captured['trial_period_days'] = trial_period_days
         captured['customer_id'] = customer_id

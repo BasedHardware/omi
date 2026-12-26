@@ -1,5 +1,7 @@
 # Quiet-Omi Home row for every owner and pendant wear time
 
+**Closed 2026-12-25 by Nik: successful, goes to everyone.** The outcome is in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 Home's quiet row ("No recordings in 5 days", "Check your Omi.", a chevron, tap opens the device
 page; `QuietPayerRow`) shows today only to paying monthly readers. This test shows the same row to
 half of every other owner in the same situation. No new card, copy, dismiss control, push or email.
@@ -43,12 +45,11 @@ and on older builds, which show the row only to them. The event registry admits 
 integer additions to released events, so `owner_audience=1` stands for audience `owner` and its
 absence for `payer`.
 
-**Other Home tests.** The quiet row is the fallback of the Home discovery prompts
-([pre-registration](home-discovery-prompts.md)): their control and ineligible slots fall through to
-it, and their test-arm cards take the slot on their days. The two assignments are independent hashes
-of different keys, so a discovery card pre-empts both arms of this test equally and both tests stay
-balanced. Earlier Home prompts and the yearly-switch row decide before either arm. Server pushes do
-not read this key.
+**Other Home prompts.** The quiet row is the fallback of the Home discovery cards
+([record](home-discovery-prompts.md)), which shipped to every eligible account on 2026-12-21: a card
+takes the slot on its day and ineligible slots fall through to this row. The cards do not read this
+key, so a card pre-empts both arms of this test equally and the test stays balanced. Earlier Home
+prompts and the yearly-switch row decide before either arm. Server pushes do not read this key.
 
 **Primary metric:** mean pendant-connected hours per exposed account over the 14 days after
 exposure, including accounts with zero hours. Use `Mobile Device Health Daily` and sum
@@ -66,8 +67,8 @@ hour in the 7 days after exposure (same readout).
 (Crashlytics against the previous build, with no new crash in `quiet_payer_row.dart`).
 Taps by audience come from `subscription-quiet-row-by-audience.sql` and are descriptive only.
 
-**Why this audience:** of about 5,700 owners whose app sent a health report Dec 7-11, 1,713 wore
-the pendant 0 hours; 901 of those wore it in Oct-Nov.
+**Why this audience:** many owners whose app sends a health report wore the pendant 0 hours that week,
+and most of those wore it in the two months before. The counts are private.
 
 **Production hold:** the production rule stays off until Nik confirms the 50/50 split for this
 test (Chief of staff for Nik, 2026-12-13). Development, QA-only rules and readout preparation
