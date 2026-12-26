@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import sys
 import zlib
 from datetime import datetime, timezone, timedelta
 
@@ -13,7 +14,7 @@ from objects import admission, codec, objects, repair, uploaded, pcm_limits, rec
 from parity.port_goldens.app import _Blocked, _hermetic_app, ProviderStub
 from parity.port_goldens.snapshot import compact, loopback_emulator_host
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent
 UID = 'uid-test-pushd'
 
 

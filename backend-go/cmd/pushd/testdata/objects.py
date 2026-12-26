@@ -68,6 +68,7 @@ def objects(reject=False):
 
 
 def codec():
+    import subprocess
     from contextlib import ExitStack
     import hashlib
     from unittest.mock import patch
@@ -92,6 +93,11 @@ def codec():
             before = counter.get()
             raw, representation = storage.compact_pcm(pcm, 16000, 1)
             assert counter.get() == before + 1, mode
+            if mode == 'flac':
+                decoded = subprocess.check_output(
+                    ['ffmpeg', '-v', 'error', '-f', 'flac', '-i', '-', '-f', 's16le', '-'], input=raw, timeout=5
+                )
+                assert decoded == pcm, 'FLAC round trip'
             rows.append(dict(mode=mode, size=len(pcm), stored=len(raw), representation=representation,
                              sha256=hashlib.sha256(raw).hexdigest()))
     return rows

@@ -88,6 +88,7 @@ proof_weight() {
     "v3 locked-closure save stopped"*) echo 108 ;;
     "batch projection follow-up"*) echo 72 ;;
     "v3 outline_keep_stored"*) echo 71 ;;
+    "pushd Python recordings"*) echo 64 ;; # Local emulator run, excluding startup.
     "job-store conformance"*) echo 61 ;;
     "lifecycle properties"*) echo 59 ;;
     "record replay"*) echo 42 ;;
@@ -451,6 +452,9 @@ run_proof "claims and messages survive a lost commit reply" \
 run_proof "record dead-letter and retry conformance (PL-487/482)" \
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" OMI_ENV_STAGE=offline \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/record_dead_letter_emulator_test.py
+
+run_proof "pushd Python recordings" \
+  "$PYTHON" scripts/pushd_recordings_emulator_test.py
 
 }
 
