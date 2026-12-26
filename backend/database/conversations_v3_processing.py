@@ -1120,9 +1120,8 @@ def finish_memory(uid, cid, attempt, content_hash, *, extracted, fenced=False, f
     return run_preloaded_transaction_with_contention_retry(client, finish, fenced)
 
 
-def _keep_notes(pending):
+def _ready_note_fields(pending):
     return {
-        'status': 'completed',
         'tile_state': 'done',
         'summary_retryable': False,
         'v3_process_pending': pending,
@@ -1281,7 +1280,7 @@ def begin_processing(
                     or current.get('v3_process_pending')
                     or current.get('summary_retryable')
                 ):
-                    tx.update(ref, _keep_notes(False))
+                    tx.update(ref, {'status': 'completed', **_ready_note_fields(False)})
                 return 'terminal'
             exhausted = failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted')
             if any(current.get(field) != value for field, value in exhausted.items()):
@@ -1388,7 +1387,7 @@ def fail_processing(
                 or row.get('v3_process_pending') != pending
                 or row.get('summary_retryable')
             ):
-                tx.update(ref, _keep_notes(pending))
+                tx.update(ref, {'status': 'completed', **_ready_note_fields(pending)})
             return False if pending else TERMINAL
         if edit_refused and pending:
             return False
