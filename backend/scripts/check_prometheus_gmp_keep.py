@@ -23,7 +23,7 @@ metric, or moving a backend-only metric out of these packages, then remove it he
 list may only shrink: an entry that is now kept, or no longer defined, fails as stale.
 
 A keep branch that another branch of the same profile already covers also fails: it changes
-nothing in production and conflicts with every other PR that edits the same regex line.
+nothing in production. Add new full-name patterns to the appropriate .keep file.
 ``--check METRIC`` says whether a sample name is already kept before anyone edits a profile.
 """
 
@@ -39,8 +39,14 @@ from pathlib import Path
 
 import yaml
 
+if __package__:
+    from .attach_cloud_run_gmp_sidecar import read_run_monitoring_config
+else:
+    from attach_cloud_run_gmp_sidecar import read_run_monitoring_config
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 METRIC_PACKAGES = ('backend/utils/batch_pipeline', 'backend/utils/sync')
+SIDECAR_PROFILE = 'backend/deploy/cloud_run_gmp_sidecar.yaml'
 SYNC_FAMILY_PROFILES = (
     'backend/deploy/cloud_run_gmp_backend_integration.yaml',
     'backend/deploy/cloud_run_gmp_backend_sync.yaml',
@@ -490,7 +496,7 @@ def findings(defined: list[Metric], profiles: dict[str, Rules], baseline=BASELIN
         if metric.name not in baseline:
             problems.append(
                 f'{metric.path}:{metric.line}: {metric.kind} {metric.name!r} is dropped by every sync-family '
-                f'GMP profile ({", ".join(Path(p).name for p in profiles)}); add it to the keep regex of '
+                f'GMP profile ({", ".join(Path(p).name for p in profiles)}); add it to the .keep file for '
                 'the service that emits it'
             )
     for name in sorted(baseline - unkept):
@@ -576,6 +582,9 @@ def redundant_keep_branches(profiles: dict[str, Rules]) -> list[str]:
             live = dict(enumerate(branches))
             for index in reversed(range(len(branches))):  # of two equal branches, report the later one
                 branch = branches[index]
+                # The broad sidecar deliberately pins this readout even if omi_.* is narrowed.
+                if path == SIDECAR_PROFILE and branch == 'omi_listen_server_batch_suppression_total':
+                    continue
                 names = _expand(branch)
                 covering = [
                     other
@@ -587,7 +596,7 @@ def redundant_keep_branches(profiles: dict[str, Rules]) -> list[str]:
                     del live[index]
                     problems.append(
                         f'{path}: keep branch {branch!r} is already covered by {covering[0]!r} — '
-                        "already covered, don't edit cloud_run_gmp_*.yaml"
+                        "already covered, don't edit cloud_run_gmp_*.keep"
                     )
     return problems
 
@@ -608,7 +617,7 @@ def coverage(profiles: dict[str, Rules], sample: str) -> list[str]:
 
 
 def load_profiles(root: Path) -> dict[str, Rules]:
-    return {path: profile_rules((root / path).read_text(encoding='utf-8')) for path in SYNC_FAMILY_PROFILES}
+    return {path: profile_rules(read_run_monitoring_config(root / path)) for path in SYNC_FAMILY_PROFILES}
 
 
 def run(root: Path) -> list[str]:
@@ -621,7 +630,10 @@ def run(root: Path) -> list[str]:
             found, unresolved = metrics(source, file.relative_to(root).as_posix(), root)
             defined.extend(found)
             problems.extend(unresolved)
-    return problems + findings(defined, profiles) + redundant_keep_branches(profiles)
+    problems.extend(findings(defined, profiles))
+    # Validate the sidecar too, without letting its omi_.* vouch for sync metrics.
+    profiles[SIDECAR_PROFILE] = profile_rules(read_run_monitoring_config(root / SIDECAR_PROFILE))
+    return problems + redundant_keep_branches(profiles)
 
 
 def main(argv: list[str] | None = None) -> int:

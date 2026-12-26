@@ -18,6 +18,8 @@ from tests.unit.test_record_partial import source as partial_source, finish, pen
 from utils.batch_pipeline import record_seal_cluster_repair as cluster, record_producer_proof
 from utils.batch_pipeline.record_seal_budget import SweepBudget, BudgetExhausted
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 
 @pytest.fixture(autouse=True)
 def legacy_jobs_order(monkeypatch):
@@ -507,7 +509,6 @@ def test_both_discovery_legs_share_worker_budget_and_checkpoint_only_attempts(so
 def test_blocker_log_metric_has_closed_labels_and_cloud_run_keep_coverage():
     from pathlib import Path
     import re
-    import yaml
 
     backend = Path(__file__).resolve().parents[2]
     metrics = json.loads((backend / 'deploy/record-seal-repair/log-metrics.json').read_text())
@@ -519,7 +520,7 @@ def test_blocker_log_metric_has_closed_labels_and_cloud_run_keep_coverage():
         assert re.search(pattern, json.dumps({'blocker': blocker})).group(1) == blocker
     for private in ['private@example.invalid', 'users/private/conversations/private', 'A' * 28]:
         assert re.search(pattern, json.dumps({'blocker': private})) is None
-    gmp = yaml.safe_load((backend / 'deploy/cloud_run_gmp_sidecar.yaml').read_text())
+    gmp = load_cloud_run_gmp(backend / 'deploy/cloud_run_gmp_sidecar.yaml')
     keep = gmp['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     assert re.fullmatch(keep, counter['name'])
 

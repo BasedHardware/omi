@@ -199,7 +199,7 @@ class PrometheusGmpKeepTest(unittest.TestCase):
             self.assertEqual(
                 [
                     f"sync.yaml: keep branch 'omi_{archive}' is already covered by 'omi_sync_.*' — "
-                    "already covered, don't edit cloud_run_gmp_*.yaml"
+                    "already covered, don't edit cloud_run_gmp_*.keep"
                 ],
                 self._redundant(regex),
             )

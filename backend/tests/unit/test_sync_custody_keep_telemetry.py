@@ -8,7 +8,6 @@ import re
 import string
 
 import pytest
-import yaml
 
 from config.sync_finalize import (
     ADMISSIONS,
@@ -19,6 +18,8 @@ from config.sync_finalize import (
     sync_bridge_custody_keeps_source,
 )
 from utils.sync import custody_keep_metrics as keep_metrics
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 ENV = CUSTODY_KEEPS_SOURCE_OWNERS_ENV
 TAG_U = hashlib.sha256(b'u').hexdigest()[:12]  # owner 'u' sits in hash bucket 46
@@ -206,8 +207,8 @@ def _keep_regexes(node):
     ],
 )
 def test_cloud_run_profiles_keep_all_counters_wherever_they_keep_the_bridge_counters(profile):
-    docs = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
-    keeping = [r for doc in docs for r in _keep_regexes(doc) if re.fullmatch(r, 'omi_sync_bridge_retraction_total')]
+    doc = load_cloud_run_gmp(BACKEND / 'deploy' / profile)
+    keeping = [r for r in _keep_regexes(doc) if re.fullmatch(r, 'omi_sync_bridge_retraction_total')]
     assert keeping, f'{profile} no longer keeps the bridge counters; update this test'
     for regex in keeping:
         for name in NAMES:

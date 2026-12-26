@@ -51,7 +51,24 @@ The public port 8080 `/metrics` route stays fail-closed with bearer authenticati
 
 The application therefore starts a second Prometheus HTTP listener bound specifically to `127.0.0.1:9090` when `PROMETHEUS_SIDECAR_PORT=9090`. Cloud Run containers in one instance share a network namespace, so the collector can reach it. Cloud Run ingress cannot. This avoids weakening the public route or trusting proxy-derived client IPs.
 
-`backend/deploy/cloud_run_gmp_sidecar.yaml` keeps only `omi_.*`, includes only the service metadata label (the per-instance label is mandatory), and sets scrape limits. The deploy helper pins the collector image by digest, uses the service allocation below, preserves existing containers and ingress settings, refuses a service whose traffic follows `latestRevision`, and creates the final sidecar revision at zero traffic. Candidate acceptance still happens before any traffic shift.
+`backend/deploy/cloud_run_gmp_sidecar.yaml` keeps `omi_.*` and selected other families, includes service and revision metadata, and sets scrape limits. The deploy helper pins the collector image by digest, uses the service allocation below, preserves existing containers and ingress settings, refuses a service whose traffic follows `latestRevision`, and creates the final sidecar revision at zero traffic. Candidate acceptance still happens before any traffic shift.
+
+## Adding a Cloud Run metric
+
+Run `python3 backend/scripts/check_prometheus_gmp_keep.py --check <sample_name>`
+from the repository root to check sync coverage first. Under `backend/deploy/`,
+add one complete metric-name regex per line, including any `omi_` prefix.
+
+- Use `cloud_run_gmp_sync_family.keep` for all three sync services.
+- For one service, use `cloud_run_gmp_backend_sync.keep`, `cloud_run_gmp_backend_integration.keep`,
+  or `cloud_run_gmp_sync.keep` (backfill).
+- Use `cloud_run_gmp_sidecar.keep` for the broad backend, desktop and notifications profile.
+  It already covers all `omi_` names.
+
+The YAML files are templates. The attachment script replaces each `keepFiles`
+list with one regex before delivery. Git unions concurrent additions, so line
+order is immaterial. The renderer sorts and deduplicates the branches.
+Review removals and replacements explicitly when resolving concurrent edits.
 
 ## Backend collector CPU
 
@@ -142,9 +159,8 @@ proposal.
 
 ## Sync fleet cost profile
 
-Only `backend-sync`, `backend-sync-backfill`, and `backend-integration` use
-`backend/deploy/cloud_run_gmp_sync.yaml` as revision-local, non-secret collector
-configuration. Their collectors use **0.08 vCPU / 128Mi**,
+`backend-sync`, `backend-sync-backfill`, and `backend-integration` use their
+respective sync-family templates as revision-local, non-secret collector configuration. Their collectors use **0.08 vCPU / 128Mi**,
 scrape every **60s**, and keep the existing sync exporter families plus direct
 sentinel consumers: `omi_batch_pipeline_*`, `omi_accept_to_summary_seconds*`,
 `omi_summary_terminal_total`, `omi_summary_debt_*`, and

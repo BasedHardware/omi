@@ -9,7 +9,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-import yaml
 from prometheus_client import REGISTRY
 
 from database.batch_pipeline_upload_metrics import FULL_COMPLETIONS, observe_full_completion
@@ -18,6 +17,8 @@ from utils.conversations.v3 import metrics as v3_metrics
 from utils.conversations.v3 import service as v3_service
 from utils.sync import designed_refusal, staging_bytes
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 BACKEND = Path(__file__).resolve().parents[2]
 TRIAL_PROFILE = BACKEND / 'deploy' / 'cloud_run_gmp_backend_sync.yaml'
 SYNC_PROFILE = BACKEND / 'deploy' / 'cloud_run_gmp_sync.yaml'
@@ -25,7 +26,7 @@ TRACE = '0af7651916cd43dd8448eb211c80319c'
 
 
 def _relabels(profile):
-    return yaml.safe_load(profile.read_text(encoding='utf-8'))['spec']['endpoints'][0]['metricRelabeling']
+    return load_cloud_run_gmp(profile)['spec']['endpoints'][0]['metricRelabeling']
 
 
 def _kept(name, relabels, component=''):
@@ -41,7 +42,7 @@ def _kept(name, relabels, component=''):
 
 
 def _trial_config():
-    return yaml.safe_load(TRIAL_PROFILE.read_text(encoding='utf-8'))
+    return load_cloud_run_gmp(TRIAL_PROFILE)
 
 
 def test_trial_profile_adds_revision_attribution_and_keeps_service():
@@ -52,7 +53,7 @@ def test_trial_profile_adds_revision_attribution_and_keeps_service():
 
 @pytest.mark.parametrize('profile', [BACKEND / 'deploy/cloud_run_gmp_sidecar.yaml', TRIAL_PROFILE])
 def test_go_finalization_signals_are_scraped_with_the_receiving_revision(profile):
-    spec = yaml.safe_load(profile.read_text(encoding='utf-8'))['spec']
+    spec = load_cloud_run_gmp(profile)['spec']
     assert 'revision' in spec['targetLabels']['metadata']
     endpoint = spec['endpoints'][0]
     assert (endpoint['port'], endpoint['path'], endpoint['interval']) == (9090, '/metrics', '120s')
@@ -94,42 +95,33 @@ def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync(name):
 
 
 def test_the_other_sync_services_keep_the_unchanged_profile():
-    config = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
+    config = load_cloud_run_gmp(SYNC_PROFILE)
     assert config['spec']['targetLabels']['metadata'] == ['service']
     assert not _kept('process_resident_memory_bytes', _relabels(SYNC_PROFILE))
 
 
 def test_trial_profile_stays_within_the_sync_sample_budget():
     trial = _trial_config()
-    sync = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
+    sync = load_cloud_run_gmp(SYNC_PROFILE)
     assert trial['spec']['limits'] == sync['spec']['limits']
     # Only backend-sync consumes C1 telemetry. Conversation counts, wake and age histograms,
     # and three finish events plus seconds per arm/class add 2 + 2*23 + 4*24 + 4*4 = 160 samples.
     # The shared Sync profile also keeps long Finish telemetry as a fallback.
-    trial_regex = trial['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
-    sync_regex = sync['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
-    assert (
-        trial_regex
-        == '(process_resident_memory_bytes|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
-        + sync_regex.replace('|pending_age_seconds|', '|pending_age_seconds|live_pending_age_seconds|', 1)
-        .replace(
-            '|late_follow_up_presence)_total|',
-            '|late_follow_up_presence|c1_conversations|c1_finish_events|c1_finish_delay_seconds)_total|'
-            'c1_(wake|finish)_seconds_(bucket|sum|count)|',
-            1,
-        )
-        .replace('|batch_pipeline_.*|', '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|', 1)
-        .replace(
-            'conversations_v3_fast_finish_(scrape_ready|provider_audio_seconds_total|provider_requests_total)|', '', 1
-        )
-        # The audio resend paths run only on backend-sync.
-        .replace(
-            'omi_(batch_orphaned_receipts_total|',
-            'omi_(batch_orphaned_receipts_total|audio_resend_(pieces|windows)_total|',
-            1,
-        )
-        + ')'
-    )
+    for name in (
+        'omi_conversations_v3_c1_conversations_total',
+        'omi_conversations_v3_c1_finish_events_total',
+        'omi_conversations_v3_c1_finish_delay_seconds_total',
+        'omi_conversations_v3_c1_wake_seconds_bucket',
+        'omi_conversations_v3_c1_finish_seconds_sum',
+        'omi_audio_resend_pieces_total',
+        'omi_audio_resend_windows_total',
+        'omi_batch_realtime_webhook_dispatch_total',
+    ):
+        assert _kept(name, _relabels(TRIAL_PROFILE))
+        assert not _kept(name, _relabels(SYNC_PROFILE))
+    fast_finish = 'omi_conversations_v3_fast_finish_scrape_ready'
+    assert _kept(fast_finish, _relabels(SYNC_PROFILE))
+    assert not _kept(fast_finish, _relabels(TRIAL_PROFILE))
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
