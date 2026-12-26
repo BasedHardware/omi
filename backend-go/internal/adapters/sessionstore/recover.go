@@ -261,6 +261,21 @@ func (s *Store) recoverPiece(ctx context.Context, conn *pgx.Conn, a queue.Admitt
 	return outcome, nil
 }
 
+// mayStore says whether the owner still lets Omi keep audio: storage on, no change of
+// protection level under way, a level this engine knows, and no legal hold.
+func mayStore(tx docstore.TenantReadTx) (bool, error) {
+	var user map[string]any
+	if ok, err := tx.Get(nil, &user); err != nil || !ok {
+		return false, err
+	}
+	sync, set := user["private_cloud_sync_enabled"]
+	level, configured := user["data_protection_level"]
+	if set && sync != true || user["migration_status"] != nil || configured && level != "standard" && level != "enhanced" {
+		return false, nil
+	}
+	return tx.HoldClear()
+}
+
 // ownerSees reads the conversation the words would join. For a live recording that is the
 // finished card around the piece. The write that adds the words checks the same card again
 // (batchconv.SessionWriter.withoutHomeless).
@@ -268,20 +283,10 @@ func (s *Store) ownerSees(ctx context.Context, a queue.Admitting, p *RecoveryPie
 	seen := RecoveryNotShown
 	err := s.Plans.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
 		if p.extra {
-			seen = RecoveryRefused
-			var user map[string]any
-			if ok, err := tx.Get(nil, &user); err != nil || !ok {
+			if allowed, err := mayStore(tx); err != nil || !allowed {
+				seen = RecoveryRefused
 				return err
 			}
-			sync, set := user["private_cloud_sync_enabled"]
-			level, configured := user["data_protection_level"]
-			if set && sync != true || user["migration_status"] != nil || configured && level != "standard" && level != "enhanced" {
-				return nil
-			}
-			if holdClear, err := tx.HoldClear(); err != nil || !holdClear {
-				return err
-			}
-			seen = RecoveryNotShown
 		}
 		var row, card map[string]any
 		found, err := tx.Get([]string{"conversations", p.conversation}, &row)

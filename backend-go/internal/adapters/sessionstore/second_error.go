@@ -3,6 +3,7 @@ package sessionstore
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
@@ -21,8 +22,9 @@ const (
 )
 
 // RetrySecondErrors runs on the leader connection. A failed piece does not
-// hold the session open while it waits. Retire refusals, rotate unknown reads
-// and leave over-budget audio due while its staged copy lasts.
+// hold the session open while it waits. Retire refusals, rotate unknown reads,
+// ask again hourly while a live recording has no finished conversation around the
+// piece, and leave over-budget audio due. The staged copy's end stops all of them.
 func (s *Store) RetrySecondErrors(ctx context.Context, conn *pgx.Conn) error {
 	if !s.SecondError {
 		return nil
@@ -55,10 +57,18 @@ func (s *Store) RetrySecondErrors(ctx context.Context, conn *pgx.Conn) error {
 			used += p.Seconds
 			continue
 		}
+		wait := time.Duration(0)
+		if outcome == RecoveryUnknown {
+			wait = time.Minute
+		}
+		if outcome == RecoveryRecording {
+			wait = time.Hour
+		}
 		_, err = conn.Exec(ctx, `UPDATE session_chunks SET
  metadata=CASE WHEN $3 THEN metadata ELSE metadata-'second_error_due' END,
- ready_at=CASE WHEN $3 THEN statement_timestamp()+interval '1 minute' ELSE ready_at END
- WHERE uid=$1 AND chunk_key=$2 AND state='failed' AND metadata ? 'second_error_due' AND ready_at<=statement_timestamp()`, k.UID, k.Key, outcome == RecoveryUnknown)
+ ready_at=CASE WHEN $3 THEN statement_timestamp()+$4::interval ELSE ready_at END
+ WHERE uid=$1 AND chunk_key=$2 AND state='failed' AND metadata ? 'second_error_due' AND ready_at<=statement_timestamp()`,
+			k.UID, k.Key, wait > 0, wait)
 		if err != nil {
 			return err
 		}
