@@ -11,6 +11,7 @@ from google.cloud import firestore
 from database import conversation_merge_jobs as jobs, legal_holds, raw_live_routes
 from database.conversation_finalization_schema import FINALIZATION_HISTORY_TTL
 from database.conversation_merge_policy import TARGET_JOB, MergeTargetTaken
+from scripts import merge_leftovers_owe
 from tests.unit.test_audio_durable_outbox import Blob, remote  # noqa: F401 (fixture)
 from tests.unit.test_merge_carries_raw_audio import checksums, heard  # noqa: F401 (checksums is a fixture)
 from tests.unit.test_merge_keeps_skipped_audio import UID, world  # noqa: F401 (fixture)
@@ -114,14 +115,14 @@ def test_an_original_or_a_route_that_names_the_merged_id_keeps_every_copy(cleanu
 
 
 def test_a_session_that_opens_after_the_list_still_keeps_the_copies(cleanup, monkeypatch):
-    listed = merge_leftovers._listed
+    listed = merge_leftovers.listed
 
     def then_opened(uid, target):
         copies = listed(uid, target)
         cleanup.rows[cleanup.row('recording_sessions')] = {'lifecycle_phase': 'in_progress'}
         return copies
 
-    monkeypatch.setattr(merge_leftovers, '_listed', then_opened)
+    monkeypatch.setattr(merge_leftovers, 'listed', then_opened)
     assert cleanup.run() == 'referenced' and cleanup.copies == cleanup.stopped.copies
 
 
@@ -284,3 +285,32 @@ def test_the_merge_never_writes_over_a_row_it_did_not_make(monkeypatch):
         conversations.upsert_conversation_with_lifecycle(UID, {'id': 'merged', 'status': 'processing', TARGET_JOB: 'j'})
     store.transaction().set.assert_not_called()
     store.transaction().update.assert_not_called()
+
+
+def before_the_release(cleanup):
+    """The job row as finish_recovery left it before rollbacks owed their own cleanup."""
+    del cleanup.job[jobs.LEFTOVERS], cleanup.job['reconcile_after_at']
+    cleanup.job['expires_at'] = cleanup.job['updated_at'] + FINALIZATION_HISTORY_TTL
+    rows, found = cleanup.stopped.rows, MagicMock()
+    found.document = rows.collection(jobs.COLLECTION).document
+    found.where.return_value.where.return_value.limit.return_value.stream.side_effect = lambda: [
+        SimpleNamespace(id=cleanup.stopped.job['job_id'], to_dict=lambda: dict(cleanup.job))
+    ]
+    return SimpleNamespace(collection=lambda name: found, transaction=rows.transaction)
+
+
+def test_a_merge_stopped_since_the_first_release_is_owed_once(cleanup):
+    client, closed = before_the_release(cleanup), cleanup.job['updated_at']
+    dry = merge_leftovers_owe.run(closed, False, firestore_client=client)
+    assert dry['owed'] == 0 and jobs.LEFTOVERS not in cleanup.job
+    assert dry['since']['objects'] == len(cleanup.copies) and dry['since']['jobs_with_copies'] == 1
+    assert merge_leftovers_owe.run(closed, True, firestore_client=client)['owed'] == 1
+    assert cleanup.run() == 'done' and cleanup.copies == {}
+    assert merge_leftovers_owe.run(closed, True, firestore_client=client)['owed'] == 0
+
+
+def test_older_leftovers_are_counted_and_never_owed(cleanup):
+    client, closed = before_the_release(cleanup), cleanup.job['updated_at']
+    totals = merge_leftovers_owe.run(closed + timedelta(seconds=1), True, firestore_client=client)
+    assert totals['owed'] == 0 and totals['before']['objects'] == len(cleanup.copies)
+    assert cleanup.run() == 'not_due' and cleanup.copies == cleanup.stopped.copies

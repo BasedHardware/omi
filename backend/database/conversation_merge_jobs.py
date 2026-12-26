@@ -31,6 +31,7 @@ KIND = 'conversation_merge'
 LEASE = timedelta(minutes=10)
 # On a rolled-back job: copies may still lie under its merged ID (utils/conversations/merge_leftovers.py).
 LEFTOVERS = 'leftovers_owed'
+LEFTOVERS_SETTLED = 'leftovers_settled_at'
 # A stopped worker can still finish a copy: its task ends after 25 minutes, and one storage call later.
 LEFTOVERS_AFTER = timedelta(minutes=30)
 logger = logging.getLogger(__name__)
@@ -497,6 +498,34 @@ def claim_leftovers(job_id: str, *, firestore_client: Any = None) -> dict | None
     return commit(client.transaction())
 
 
+def owe_leftovers(job_id: str, since: datetime, *, firestore_client: Any = None) -> bool:
+    """Owe the cleanup of a merge that was rolled back at or after ``since``, before rollbacks owed it themselves."""
+    client = client_for(firestore_client)
+    ref = client.collection(COLLECTION).document(job_id)
+
+    @firestore.transactional
+    def commit(transaction: Any) -> bool:
+        row = ref.get(transaction=transaction).to_dict() or {}
+        if not unowed(row) or row['updated_at'] < since:
+            return False
+        due = row['updated_at'] + LEFTOVERS_AFTER
+        transaction.update(ref, {LEFTOVERS: True, 'reconcile_after_at': due, 'expires_at': firestore.DELETE_FIELD})
+        return True
+
+    return commit(client.transaction())
+
+
+def unowed(row: dict) -> bool:
+    """A rolled-back merge that no cleanup has looked at or will. One whose merged row was kept isn't one."""
+    return (
+        row.get('kind') == KIND
+        and row.get('phase') == 'rolled_back'
+        and row.get('failure_code') != 'merge_target_unproven'
+        and not row.get(LEFTOVERS)
+        and not row.get(LEFTOVERS_SETTLED)
+    )
+
+
 def leftovers_named_by(job: dict, *, firestore_client: Any = None) -> str | None:
     """What names the merged ID now: ``row`` for a recording, ``other`` for anything else. A failed read raises."""
     client = client_for(firestore_client)
@@ -531,6 +560,7 @@ def settle_leftovers(
         if retry_in is None:
             patch = {
                 LEFTOVERS: firestore.DELETE_FIELD,
+                LEFTOVERS_SETTLED: now,
                 'reconcile_after_at': firestore.DELETE_FIELD,
                 'expires_at': now + FINALIZATION_HISTORY_TTL,
             }

@@ -17,8 +17,9 @@ Now the rolled-back job stays owed (`leftovers_owed`, no `expires_at`), and the 
 
 A legal hold or a busy account is a wait. A failure repeats after 10 minutes, and daily after the fifth.
 `omi_conversation_merge_leftover_objects_total` counts `removed`, `kept_older`, `kept_referenced`, `kept_changed` and
-`failed`. `MERGE_LEFTOVER_CLEANUP_ENABLED=false` stops all deletes and keeps the jobs owed. Jobs closed before this
-shipped are not touched.
+`failed`. `MERGE_LEFTOVER_CLEANUP_ENABLED=false` stops all deletes and keeps the jobs owed. Merges
+stopped before this shipped are owed only by `scripts/merge_leftovers_owe.py --since`, from the time #30781 began to
+serve. It counts older ones and never owes them.
 
 **A merged row belongs to its job.** Listen accepts an ID the client names, and the merge endpoint returns the merged ID
 before its row exists. So the row now carries `merge_target_job_id`, and a merge never writes over a row without its own

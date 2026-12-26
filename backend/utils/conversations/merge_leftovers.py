@@ -78,7 +78,7 @@ def _clean(job: dict, firestore_client: Any) -> tuple[str, timedelta | None]:
     if not all(isinstance(part, str) and part and '/' not in part for part in (uid, target)):
         raise ValueError('merge job has no valid merged ID')
     # Listed first, checked second: whoever else stores sound under this ID says so before it stores any.
-    copies = _listed(uid, target)
+    copies = listed(uid, target)
     if not copies:
         return 'done', None
     if named_by := store.leftovers_named_by(job, firestore_client=firestore_client):
@@ -102,7 +102,7 @@ def _clean(job: dict, firestore_client: Any) -> tuple[str, timedelta | None]:
     return 'done', None
 
 
-def _listed(uid: str, target: str) -> list[Any]:
+def listed(uid: str, target: str) -> list[Any]:
     names = {
         storage.private_cloud_sync_bucket,
         os.getenv('BUCKET_AUDIO_DERIVED', '').strip(),
