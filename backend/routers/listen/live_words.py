@@ -646,9 +646,10 @@ def _admit_fallback(uid: str, websocket: WebSocket) -> None:
 async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sample_rate: int, codec: str) -> None:
     """The accepted-socket body of ``/v4/live-words``. Refuses before accepting when it cannot serve."""
     await reliability_experiments.warm(uid)
-    fallback_mode = not reliability_experiments.enabled(EXPERIMENT, uid)
-    if fallback_mode:
+    fallback_mode = False
+    if not reliability_experiments.enabled(EXPERIMENT, uid):
         await run_blocking(db_executor, _admit_fallback, uid, websocket)
+        fallback_mode = True
     if codec not in CODECS or sample_rate != SAMPLE_RATE or (codec == 'opus' and opuslib is None):
         raise WebSocketException(code=1008, reason='Unsupported audio format')
     device = device_key(websocket)
