@@ -316,6 +316,7 @@ class _FreeMinutesRowState extends State<FreeMinutesRow> {
       const TypedEvents().emit(PlanMinutesWarningTapped(threshold: warning.threshold));
     } else {
       _dismissed = warning.threshold;
+      PaywallPacing.markOfferDeclined();
     }
     // Looked at again at the tap: the plan, the month or the pacing may have changed since the row
     // was built. A row that no longer applies leaves without opening a paywall.

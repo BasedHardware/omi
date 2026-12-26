@@ -201,12 +201,14 @@ async def modulate_batch_async(
     try:
         body = response.json()
         words, detected = cast(Tuple[List[Dict[str, Any]], str], modulate_batch_words(body, True, language))
-        if mark_fallback and any(
-            str(utt.get('text') or '').strip() and not (type(utt.get('speaker')) is int and utt['speaker'] >= 1)
-            for utt in body['utterances']
-        ):
-            # The shared parser defaults a missing speaker to SPEAKER_00; that is not diarization.
-            words = [{**word, 'speaker_fallback': True} for word in words]
+        if mark_fallback:
+            # The shared parser keeps exactly the utterances with text, in order.
+            spoken = [utt for utt in body['utterances'] if str(utt.get('text') or '').strip()]
+            # ``detected`` falls back to the requested language; only this says what Velma reported.
+            words = [{**word, 'language': utt.get('language')} for word, utt in zip(words, spoken, strict=True)]
+            if any(not (type(utt.get('speaker')) is int and utt['speaker'] >= 1) for utt in spoken):
+                # The shared parser defaults a missing speaker to SPEAKER_00; that is not diarization.
+                words = [{**word, 'speaker_fallback': True} for word in words]
         return words, detected
     except Exception:
         raise ModulateBatchError('invalid_response', posted=True) from None

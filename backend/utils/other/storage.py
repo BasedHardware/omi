@@ -586,25 +586,11 @@ def download_postprocessing_audio(file_path: str, destination_file_path: str) ->
 # ************************************************
 
 
-def upload_conversation_recording(file_path: str, uid: str, conversation_id: str) -> str:
-    bucket = _get_storage_client().bucket(memories_recordings_bucket)
-    path = f'{uid}/{conversation_id}.wav'
-    blob = bucket.blob(path)
-    with owner_storage_write_gate(uid, bucket):
-        blob.upload_from_filename(file_path)
-    return _blob_public_url(blob, memories_recordings_bucket, path)
-
-
-def get_conversation_recording_if_exists(uid: str, memory_id: str) -> Optional[str]:
-    logger.info(f'get_conversation_recording_if_exists {uid} {memory_id}')
-    bucket = _get_storage_client().bucket(memories_recordings_bucket)
-    path = f'{uid}/{memory_id}.wav'
-    blob = bucket.blob(path)
-    if blob.exists():
-        file_path = f'_temp/{memory_id}.wav'
-        blob.download_to_filename(file_path)
-        return file_path
-    return None
+def conversation_recording_exists(uid: str, memory_id: str) -> bool:
+    name = conversation_recordings_bucket()
+    if not name or any(not part or '/' in part or part in ('.', '..') for part in (uid, memory_id)):
+        return False
+    return _get_storage_client().bucket(name).blob(f'{uid}/{memory_id}.wav').exists(timeout=10)
 
 
 def delete_all_conversation_recordings(uid: str) -> int:
