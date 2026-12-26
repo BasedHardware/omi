@@ -686,7 +686,11 @@ def _records(store):
 
 
 @pytest.mark.parametrize('route', ['worker', 'replay', 'queued', 'completed'])
-def test_stored_audio_atomic_handoff(stored_audio, route):
+def test_stored_audio_atomic_handoff(stored_audio, route, monkeypatch):
+    from utils.observability.recovery_metrics import AUDIO_HANDOFFS
+
+    counts = []
+    monkeypatch.setattr(AUDIO_HANDOFFS, 'inc', lambda: counts.append(1))
     store = stored_audio
     if route == 'queued':
         store.rows[JOB_PATH]['status'] = 'queued'
@@ -714,6 +718,7 @@ def test_stored_audio_atomic_handoff(stored_audio, route):
     store.rows[ROW_PATH].update(status='processing', finalization_revision=4)
     assert _fail(store)
     assert _records(store) == [record] and record['state'] == 'completed'
+    assert counts == [1]
 
 
 @pytest.mark.parametrize(

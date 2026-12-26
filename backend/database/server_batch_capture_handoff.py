@@ -3,6 +3,8 @@
 from config import server_batch
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
+from utils.observability.queue_flow_transaction import stage_counter
+from utils.observability.recovery_metrics import AUDIO_HANDOFFS
 
 
 def sealed_native_registration(client, uid, conversation_id, *, closing_capture=True):
@@ -21,6 +23,9 @@ def sealed_native_registration(client, uid, conversation_id, *, closing_capture=
         if not register_recording(uid, current, transaction=batch):
             return False
         batch.flush()
+        # Registration also succeeds when the recording job already exists.
+        if not closing_capture and any(table == 'jobs' for table, _ in batch.writes):
+            stage_counter(transaction, AUDIO_HANDOFFS)
         return True
 
     return register
