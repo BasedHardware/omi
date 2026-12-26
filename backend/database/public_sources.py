@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
-from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable
+from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, MarkerReadUnavailable
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.pre_pairing_quarantine import OPENED_FIELD, PAIRING_READ_FIELDS, is_pairing_pending
 
@@ -95,6 +95,7 @@ class _Behind:
                 raise _Hidden
 
     def _read(self, collection: str, ids: Iterable[str], fields: list[str]) -> dict[str, dict | None]:
+        unreadable = MarkerReadUnavailable if collection == 'deleted_conversations' else ConversationMarkersUnavailable
         keys, rows = sorted(ids), {}
         for start in range(0, len(keys), 100):
             batch = keys[start : start + 100]
@@ -104,10 +105,10 @@ class _Behind:
                     self.client.get_all(refs, field_paths=fields, timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY)
                 )
             except (GoogleAPICallError, RetryError, TimeoutError) as exc:
-                raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+                raise unreadable('Conversation visibility unavailable') from exc
             if sorted(doc.id for doc in docs) != batch:
                 # An answer that leaves one out does not say that it is there.
-                raise ConversationMarkersUnavailable('Conversation visibility unavailable')
+                raise unreadable('Conversation visibility unavailable')
             rows |= {doc.id: (doc.to_dict() or {}) if doc.exists else None for doc in docs}
         return rows
 
