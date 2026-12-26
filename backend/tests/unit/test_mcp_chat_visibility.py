@@ -13,6 +13,7 @@ from utils.mcp_server import transport
 from utils.mcp_server.auth import MCPAuthContext
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import other
+from utils.mcp_server.payloads import tool_response_serialized_chars
 from utils.other.list_budget import ListReadBudget
 
 
@@ -93,6 +94,28 @@ def test_retry_leaves_out_an_answer_from_a_deleted_source_and_preserves_cursor(r
     assert other.get_chat_messages('u', {'limit': 1, 'cursor': page['next_cursor']}) == {
         'messages': [{'id': 'older', 'text': 'older', 'sender': 'ai', 'type': 'text', 'created_at': None}]
     }
+
+
+def test_pages_cut_to_size_skip_an_answer_from_a_deleted_source_and_lose_no_message(reads):
+    stream, markers = reads
+    rows = [
+        _message('gone', 'deleted'),
+        _message('a' * 900),
+        _message('b' * 3000),
+        _message('gone2', 'deleted'),
+        _message('c'),
+    ]
+    stream.side_effect = lambda **_: iter(rows)
+    markers.side_effect = lambda refs, **_: [SimpleNamespace(id=ref.id, exists=True) for ref in refs[:1]]
+    texts, arguments = [], {'limit': 5}
+    for _ in rows:
+        page = other.get_chat_messages('u', arguments, max_response_chars=2000)
+        assert tool_response_serialized_chars(page) <= 2000
+        texts += [row['text'][:1] for row in page['messages']]
+        if 'next_cursor' not in page:
+            break
+        arguments = {'limit': 5, 'cursor': page['next_cursor']}
+    assert texts == ['a', 'b', 'c'] and 'next_cursor' not in page
 
 
 def test_two_marker_timeouts_discard_page_even_when_only_lookahead_is_linked(monkeypatch, reads):
