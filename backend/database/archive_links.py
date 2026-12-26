@@ -11,6 +11,7 @@ from google.api_core.retry import Retry
 from config.policy import kill_switch
 from database._client import get_firestore_client, run_in_transaction
 from database.legal_holds import external_write_fence
+from database.privacy_check_metrics import ORIGINAL_DECISIONS
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
 from utils.sync.stage import collection_name, current_stage
 
@@ -37,20 +38,24 @@ def pending(client, uid, content):
     return collection(client).document(key('upload', uid, content))
 
 
-LINK_LIMIT = 500
+LINK_LIMIT = 2000
 
 
 def open_paths(uid, *, firestore_client=None):
     work = collection(firestore_client if firestore_client is not None else get_firestore_client())
     paths = set()
-    query = work.where(filter=firestore.FieldFilter('owner', '==', uid)).limit(LINK_LIMIT)
+    # Finished receipts last as long as their file, so they must not use up the limit.
+    query = (
+        work.where(filter=firestore.FieldFilter('owner', '==', uid))
+        .where(filter=firestore.FieldFilter('state', 'in', ['waiting', 'ready', 'unresolved']))
+        .limit(LINK_LIMIT)
+    )
     for index, snapshot in enumerate(query.stream(timeout=2, retry=None), 1):
         row = snapshot.to_dict()
-        if index == LINK_LIMIT or row['owner'] != uid:
+        if index == LINK_LIMIT:
+            ORIGINAL_DECISIONS.labels('lookup_limit').inc()
             return None
-        if row['state'] in ('missed', 'covered') and row.get('path') and 'paths' not in row:
-            continue
-        if row['state'] not in ('waiting', 'ready', 'unresolved'):
+        if row['owner'] != uid:
             return None
         names = row['paths']
         if (
@@ -106,7 +111,7 @@ def register(uid, content, path, hint, *, firestore_client=None):
 
         def write(tx):
             with external_write_fence(uid, firestore_client=client, transaction=tx):
-                if ref.get(transaction=tx).exists:
+                if ref.get(transaction=tx, timeout=5).exists:
                     tx.update(ref, {**patch, 'wait_reason': firestore.DELETE_FIELD})
                 else:
                     tx.create(ref, initial)

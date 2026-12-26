@@ -1093,4 +1093,5 @@ Turning the switch off restores inline cleanup and registration while existing q
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
-dispatcher. The existing session audio alert includes overdue open work.
+dispatcher. The existing session audio alert includes a cleanup with no answer an hour after its due
+time, or open for more than 15 days. `lookup_limit` counts accounts with too many pending links to check.

@@ -3250,7 +3250,7 @@ def audio_purge_gate(uid: str):
 def sweep_originals(uid, cid, allowed):
     with audio_purge_gate(uid):
         if not allowed():
-            return 'open'
+            return 'unowned'
         bucket = get_private_cloud_sync_bucket()
         return audio_purge.delete_linked_originals(bucket, uid, cid, real_gcs=uses_real_gcs_bucket(bucket), replay=True)
 

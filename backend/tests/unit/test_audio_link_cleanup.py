@@ -47,8 +47,8 @@ def test_open_rows_are_checked_by_owner_and_path(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
     db = Mock()
     work = db.collection.return_value
-    query = work.where.return_value.limit.return_value
-    for fields in [{'owner': 'different'}, {'paths': []}, {'generation': 'bad'}, {'state': 'other'}]:
+    query = work.where.return_value.where.return_value.limit.return_value
+    for fields in [{'owner': 'different'}, {'paths': []}, {'generation': 'bad'}]:
         row = dict(owner='u', paths=['raw-sync/u/file'], state='waiting')
         query.stream.return_value = [Mock(to_dict=lambda: {**row, **fields})]
         assert purge.archive_links.open_paths('u', firestore_client=db) is None

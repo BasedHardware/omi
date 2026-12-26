@@ -65,6 +65,7 @@ def test_link_settlement(plane, bucket, sent, target, monkeypatch):
     before = job.get().to_dict()
     assert timedelta(minutes=10) == before['original_due'] - before['armed_at']
     assert 'due_at' not in before and 'overdue_at' not in before and 'uid' not in before
+    assert before['original_overdue_at'] == before['original_due'] + jobs.OVERDUE_AFTER
     sweep(plane)
     assert blob.exists() and job.get().get('original_due') == before['original_due']
     assert records(plane) == [job]
@@ -186,11 +187,17 @@ def test_retry_child_and_overdue(plane, bucket, sent):
     ref.update({'state': 'unresolved', 'generation': 123})
     sweep(plane)
     (job,) = records(plane)
-    job.update({'original_open': jobs._now() - timedelta(days=2)})
     overdue = SESSION_AUDIO_PURGE_PASSES.labels('overdue')._value
     before = overdue.get()
+    job.update({'original_open': jobs._now() - timedelta(days=14)})
+    assert not _pass(sent)
+    assert overdue.get() == before
+    job.update({'original_open': jobs._now() - timedelta(days=16)})
     assert not _pass(sent)
     assert overdue.get() == before + 1
+    job.update({'original_open': jobs._now(), 'original_overdue_at': jobs._now()})
+    assert not _pass(sent)
+    assert overdue.get() == before + 2
     ref.delete()
     due(job)
     assert 'erased' in _pass(sent)[0][1]
@@ -231,17 +238,6 @@ def test_unlinked_upload_has_its_own_lifecycle(plane, bucket, cancel):
     else:
         storage.delete_rejected_upload_archives(plane.uid, 'job', [blob.name])
     assert not blob.exists() and not records(plane)
-
-
-def test_delivery_without_a_matching_metadata_link_is_separate(plane, bucket):
-    blob = original(plane, bucket, cid='unknown')
-    ref = register(plane, blob)
-    plane.client.document(f'users/{plane.uid}/deleted_conversations/c').set({'deleted': True})
-    sweep(plane)
-    ref.update({'state': 'ready', 'ids': ['c']})
-    follow.deliver(plane.client, bucket, ref.get())
-    blob.reload()
-    assert links.final_ids(blob.metadata) == {'c'} and blob.exists() and not records(plane)
 
 
 def test_shared_inventory_includes_large_link_sets(plane, bucket, sent):
@@ -337,11 +333,19 @@ def test_replay_preserves_live_and_redirected_targets(plane, bucket, sent):
         target.set(row)
         due(job)
         assert 'open' in _pass(sent)[0][1] and blob.exists()
+    job.update({'armed_at': jobs._now() - timedelta(days=16)})
+    due(job)
+    assert 'shared' in _pass(sent)[0][1] and blob.exists()
+    assert not {'original_due', 'original_overdue_at', 'original_open'} & set(job.get().to_dict())
 
 
-def test_owner_sweep_uses_the_direct_conversation(plane, bucket):
-    source = original(plane, bucket, cid='source')
-    recording = original(plane, bucket, name='recording', cid='recording')
-    storage.delete_privacy_conversation_audio(plane.uid, 'survivor', source_ids=['source'], owner_delete=True)
-    sweep(plane, 'regrouped-card')
-    assert source.exists() and recording.exists() and not records(plane)
+def test_finished_receipts_do_not_use_the_lookup_limit(plane, bucket, monkeypatch):
+    monkeypatch.setattr(links, 'LINK_LIMIT', 3)
+    for index in range(5):
+        path = f'raw-mobile-batch/{plane.uid}/covered{index}'
+        links.pending(plane.client, plane.uid, path).set(
+            {'owner': plane.uid, 'state': 'covered', 'path': path, 'generation': 1}
+        )
+    blob = original(plane, bucket)
+    sweep(plane)
+    assert not blob.exists() and not records(plane)

@@ -69,6 +69,7 @@ ERASURE_SCAN_FACTOR = 4
 # At one pass a minute this sends twice that, with a little over: 2 * 55 = 110.
 # It leaves the other kinds their share of the queue, which starts 5 tasks a second, 300 a minute. With every
 # kind at its limit a pass sends 236: 50 batch purges, 50 erasures, these and at most 16 delayed ones.
+# Archive cleanups are scanned separately, with the same limit; they are few, so a pass stays near that figure.
 MAX_SESSION_AUDIO_PER_PASS = 120
 
 

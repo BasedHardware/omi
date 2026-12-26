@@ -34,7 +34,7 @@ from database.conversation_batch_purge_jobs import (
 )
 from database.go_conversation_purge import merge_end
 from database.legal_holds import LegalHoldActive
-from database.privacy_check_metrics import ORIGINAL_DECISIONS
+from database.privacy_check_metrics import ORIGINAL_DECISIONS, ORIGINAL_OPEN_LIMIT
 
 # When a row runs, counted from when it was written. Only a run that starts after the last one ends it.
 PASSES = (timedelta(hours=1), timedelta(hours=24))
@@ -150,6 +150,10 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
     return user.collection(TOMBSTONES).document(conversation_id).get().exists
 
 
+def _original_schedule(at):
+    return {'original_due': at, 'original_overdue_at': at + OVERDUE_AFTER}
+
+
 def owe_originals(uid, cid, outcome):
     client = get_firestore_client()
     job = hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40]
@@ -157,7 +161,7 @@ def owe_originals(uid, cid, outcome):
     now = _now()
 
     def arm(tx):
-        previous = ref.get(transaction=tx).to_dict() or {}
+        previous = ref.get(transaction=tx, timeout=5).to_dict() or {}
         if previous.get('original_due'):
             # A runner may have released the gate and still be committing its decision.
             tx.update(ref, {'rechecked_at': now})
@@ -167,7 +171,7 @@ def owe_originals(uid, cid, outcome):
         # Distinct payload and clocks: chunk-only consumers cannot retire this row.
         fields = dict(originals=True, original_owner=uid, original_id=cid, armed_at=now, last_outcome=outcome)
         if outcome == 'open':
-            fields.update(original_due=now + timedelta(minutes=10), original_open=now)
+            fields.update(_original_schedule(now + timedelta(minutes=10)), original_open=now)
         tx.set(ref, fields)
         return True
 
@@ -196,13 +200,20 @@ def _run_originals(client, snapshot, row, sweep):
             raise
         outcome, delay = 'busy', BUSY_RETRY_SECONDS
 
+    if outcome == 'unowned':
+        # A replacement may still be in progress. Past the limit, keep the file and stop asking.
+        outcome = 'shared' if (now - row['armed_at']).total_seconds() >= ORIGINAL_OPEN_LIMIT else 'open'
     option = client.write_option(last_update_time=snapshot.update_time)
     if outcome == 'erased':
         snapshot.reference.delete(option=option)
     else:
         snapshot.reference.update(
             {
-                'original_due': firestore.DELETE_FIELD if outcome == 'shared' else now + timedelta(seconds=delay),
+                **(
+                    dict.fromkeys(('original_due', 'original_overdue_at'), firestore.DELETE_FIELD)
+                    if outcome == 'shared'
+                    else _original_schedule(now + timedelta(seconds=delay))
+                ),
                 'original_open': firestore.DELETE_FIELD if outcome in ('held', 'shared') else row['armed_at'],
                 'dispatched_at': firestore.DELETE_FIELD,
                 'last_outcome': outcome,

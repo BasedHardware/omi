@@ -156,6 +156,8 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
 
 ORIGINAL_DECISIONS = Counter('omi_sync_original_cleanup_total', 'Archive cleanup decisions', ['outcome'])
 ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup records', ['state'])
+# The longest upload window plus one daily check.
+ORIGINAL_OPEN_LIMIT = 15 * 86400
 ORIGINAL_AGE = Gauge('omi_sync_original_cleanup_oldest_seconds', 'Oldest open archive cleanup age')
 
 
@@ -174,13 +176,16 @@ def observe_session_audio_overdue(collection, now) -> None:
 
     result = 'error'
     try:
-        late = collection.where(filter=FieldFilter('overdue_at', '<=', now)).limit(1)
-        result = 'overdue' if list(late.stream(timeout=5, retry=None)) else 'clear'
+        result = 'clear'
+        for field in ('overdue_at', 'original_overdue_at'):
+            late = collection.where(filter=FieldFilter(field, '<=', now)).limit(1)
+            if list(late.stream(timeout=5, retry=None)):
+                result = 'overdue'
         active = collection.order_by('original_open')
         oldest = next(iter(active.limit(1).stream(timeout=5, retry=None)), None)
         age = (now - oldest.get('original_open')).total_seconds() if oldest else 0
         ORIGINAL_AGE.set(max(0, age))
-        if age >= 86400:
+        if age >= ORIGINAL_OPEN_LIMIT:
             result = 'overdue'
         shared = collection.where(filter=FieldFilter('last_outcome', '==', 'shared'))
         for label, query in [('open', active), ('shared', shared)]:
