@@ -54,6 +54,9 @@ context, approval or bad input, 409 the shared handler refused (its message is
 content-free), 503 audit or configuration unavailable, 500 anything else (detail
 carries only `action_id`; the audit document has the error type).
 
+The applied `early-recordings open` is always refused (409) until the rule for proving that a
+recording is the owner's own is approved.
+
 ## Legal holds and the staging bucket
 
 `gs://based-hardware-batch-pipeline-staging` no longer deletes the whole bucket

@@ -296,6 +296,8 @@ python scripts/support/ops.py --ticket T --actor A --reason R early-recordings u
   judged by their date as before.
 - List recordings, not the cards made from them. A card opens only when all of its recordings are open; the dry run
   counts the cards that would open and those that stay closed.
+- `open --apply` is always refused for now: the rule for proving that a recording is the owner's own is not approved
+  yet. The change that brings the approved rule opens the command. The dry run, `status` and `undo` work.
 - The dry run prints the checksum of the list. `--apply` needs the same one, so an approval holds for one list only.
 - One entry that is deleted, on hold, a card, or not closed as early refuses the whole list.
 - Opened recordings appear as they are stored: nothing is summarized, sent or indexed for search.
