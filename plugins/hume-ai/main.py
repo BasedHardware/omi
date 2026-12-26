@@ -353,7 +353,6 @@ async def analyze_text_emotion(
 
         print(f"Analyzing text emotion for user: {uid or 'anonymous'}")
         print(f"Text length: {len(text)} characters")
-        print(f"Text preview: {text[:100]}...")
 
         # Analyze text with Hume AI
         hume_results = await analyze_text_with_hume(text)

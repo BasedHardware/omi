@@ -177,7 +177,7 @@ MESSAGE: Hello everyone, this is a test message"""
                 print(f"🔍 Fuzzy matched '{channel_name}' to '{resolved_name}'", flush=True)
             channel_name = resolved_name  # Use exact name from map
 
-            print(f"✅ Extracted - Channel: #{channel_name}, Message: '{message}'", flush=True)
+            print(f"✅ Extracted - Channel: #{channel_name}, Message: {len(message or '')} chars", flush=True)
             return channel_id, channel_name, message
             
         except Exception as e:
