@@ -2,6 +2,8 @@
 
 import hashlib
 import os
+import re
+from functools import lru_cache
 
 from config.refactor_switches import default_on as rollout_default_on
 
@@ -14,6 +16,8 @@ def sync_finalize_target_recovery_enabled() -> bool:
 
 
 CUSTODY_KEEPS_SOURCE_OWNERS_ENV = 'SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS'
+CUSTODY_KEEP_EXCLUDED_OWNERS_ENV = 'SYNC_BRIDGE_CUSTODY_KEEP_EXCLUDED_OWNERS'
+_OWNER_TAG = re.compile(r'[0-9a-f]{12}')
 
 
 def _in_percent_cohort(digest: str, entry: str) -> bool:
@@ -35,16 +39,33 @@ ADMISSIONS = (FIXED_TAG, PERCENT, WILDCARD)
 COHORTS = (*ADMISSIONS, OTHER)
 
 
+@lru_cache(maxsize=4)
+def _excluded_tags(raw: str) -> frozenset[str] | None:
+    """The exclusion list, or None when it cannot be trusted as complete.
+
+    ``count:<N>`` followed by exactly N owner tags, so a truncated or partly pasted
+    value is refused instead of silently admitting whoever fell off its end.
+    """
+    head, *tags = (entry.strip().lower() for entry in raw.split(','))
+    if head != f'count:{len(tags)}' or not all(_OWNER_TAG.fullmatch(tag) for tag in tags):
+        return None
+    return frozenset(tags)
+
+
 def custody_keep_admission(uid: str) -> str | None:
     """Which entry of the keep-source setting admits ``uid``, or None when none does.
 
     The same rule as ``sync_bridge_custody_keeps_source``; the label only names the entry.
+    The exclusion list wins over every entry, and without a readable one nobody is admitted.
     """
     listed = {tag.strip().lower() for tag in os.getenv(CUSTODY_KEEPS_SOURCE_OWNERS_ENV, '').split(',')}
     listed.discard('')
     if not uid or not listed:
         return None
     digest = hashlib.sha256(str(uid).encode()).hexdigest()
+    excluded = _excluded_tags(os.getenv(CUSTODY_KEEP_EXCLUDED_OWNERS_ENV, ''))
+    if excluded is None or digest[:12] in excluded:
+        return None
     if digest[:12] in listed:
         return FIXED_TAG
     if any(_in_percent_cohort(digest, entry) for entry in listed if entry.startswith('pct:')):
@@ -63,6 +84,6 @@ def sync_bridge_custody_keeps_source(uid: str) -> bool:
     Owner tags (sha256(uid)[:12]), ``pct:<N>`` (owners whose ``int(sha256(uid)[:8], 16) % 100``
     is below N) or ``*``, read per call. A malformed ``pct`` entry admits no one. Default empty:
     everyone keeps the re-raise until an owner is admitted, so old stuck receipts move only in
-    pilot steps.
+    pilot steps. ``SYNC_BRIDGE_CUSTODY_KEEP_EXCLUDED_OWNERS`` always wins over this setting.
     """
     return custody_keep_admission(uid) is not None

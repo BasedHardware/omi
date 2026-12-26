@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from config.policy import BatchUnitPolicy, ProjectionPolicy, resolve_batch_policy, resolve_stage_policy
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 import hashlib
 import logging
 
@@ -389,9 +389,9 @@ async def test_private_playback_follows_concurrent_bridge_before_enrichment(foll
         None,
     )
     assert calls == [
-        ('bridge', 'head', {'require_python_owner': True}),
+        ('bridge', 'head', {'require_python_owner': True, 'on_custody_keep': ANY}),
         ('playback', 'head'),
-        ('bridge', 'head', {'audio_source_id': 'head', 'require_python_owner': True}),
+        ('bridge', 'head', {'audio_source_id': 'head', 'require_python_owner': True, 'on_custody_keep': ANY}),
         ('enrichment', 'survivor'),
     ]
 

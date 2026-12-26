@@ -9,6 +9,9 @@ _USAGE_PERIOD = re.compile(r'(\d{4})-(\d{2})')
 # Segments a partial billed as on-time speech. A later close bills each of them the same way, however old it is by
 # then. Separate from the per-period totals, where an older worker would reject a key it does not know.
 ON_TIME_SEGMENTS = 'usage_committed_on_time_segments'
+# Set in the same transaction as the receipt it belongs to, and never cleared: speech this upload has not
+# charged yet is never charged, whichever worker, retry or later close commits it.
+ALLOWANCE_WAIVED = 'allowance_waived'
 
 
 def paid_on_time(ledger: dict, units: list[tuple[str, float | None, float]]):
@@ -118,6 +121,10 @@ def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, s
     hours = accounting.get('billing_hours')
     if hours is None:
         hours = {accounting['hour']: accounting['updates']} if accounting['updates'] else {}
+    fair_use_seconds = accounting.get('fair_use_seconds', seconds)
+    if ledger.get(ALLOWANCE_WAIVED):
+        # Read in this transaction, so accounting prepared before the waiver cannot charge either.
+        hours, fair_use_seconds = {}, 0.0
     owner_ref = client.collection('users').document(binding.owner_id) if hours else None
     for hour_key, updates in hours.items():
         assert owner_ref is not None
@@ -126,9 +133,7 @@ def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, s
     # Every charge boundary and when it committed, so fair use can re-issue
     # each recent step's once-key: a write lost after any earlier commit
     # still lands on a later attempt while that key is live.
-    steps, times = extend_chain(
-        *(charge_chain(ledger) if partial else ([0.0], [])), accounting.get('fair_use_seconds', seconds), now
-    )
+    steps, times = extend_chain(*(charge_chain(ledger) if partial else ([0.0], [])), fair_use_seconds, now)
     # Observer provenance only: the existing hourly write above remains the
     # billing authority. Unknown pre-rollout partials remain unobserved.
     previous_billed = ledger.get('allowance_billed_seconds') if partial else 0

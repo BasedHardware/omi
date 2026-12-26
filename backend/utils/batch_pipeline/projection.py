@@ -1364,6 +1364,7 @@ class Projector:
             )
         if receipt['state'] in {'ready', 'quarantined'}:
             return
+        waiver: dict[str, bool] = {}
         if receipt.get('conversation_id'):
             from utils.sync.bridge import finish_sync_bridges
 
@@ -1377,6 +1378,7 @@ class Projector:
                             receipt['conversation_id'],
                             silent=receipt.get('silent_redrive') is True,
                             require_python_owner=True,
+                            on_custody_keep=lambda: waiver.update(waive_allowance=True),
                         )
                     except SyncAssignmentSuperseded:
                         # The assignment already committed; a user-managed anchor
@@ -1406,9 +1408,10 @@ class Projector:
                         receipt['language'],
                         part_index=index,
                         policy=policy,
+                        **waiver,
                     )
                 return
-        self.store.ready(item.segment_id, binding, self.clock(), part_index=index, policy=policy)
+        self.store.ready(item.segment_id, binding, self.clock(), part_index=index, policy=policy, **waiver)
 
     def persist_playback(self, item: WorkItem, binding, canonical: str, receipt: dict):
         if self.fetch_audio is None:

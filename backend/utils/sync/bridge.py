@@ -41,6 +41,7 @@ from database.legal_holds import (
     DestructiveOperationInProgress,
     LegalHoldActive,
     LegalHoldAuthorityUnavailable,
+    read_legal_hold,
 )
 from database.sync_bridges import mark_sync_bridge_cleaned
 from utils.conversations.action_item_refresh import transfer_donor
@@ -228,7 +229,33 @@ def _shadow_contained_donor(uid: str, source: dict, target_id: str) -> None:
     logger.info('event=sync_bridge_contained_donor_shadow outcome=%s', outcome.value)
 
 
-def _finish_pending_live_bridge(uid: str, conversation_id: str, *, require_python_owner: bool = False) -> str:
+# One attempt: an unreadable hold keeps today's refusal, and the follow-up retries anyway.
+HOLD_READ_SECONDS = 3
+
+
+def _custody_keep_admission(uid: str) -> str | None:
+    """The admitting entry, after a live legal-hold read. An active or unreadable hold keeps the refusal."""
+    admission = custody_keep_admission(uid)
+    if admission is None:
+        return None
+    try:
+        hold = read_legal_hold(uid, timeout=HOLD_READ_SECONDS)
+    except Exception as error:
+        logger.warning(
+            'event=sync_bridge outcome=keep_declined reason=authority_unavailable exception_type=%s',
+            bounded_exception_type(error),
+        )
+        return None
+    return admission if hold is None or hold.get('active') is False else None
+
+
+def _finish_pending_live_bridge(
+    uid: str,
+    conversation_id: str,
+    *,
+    require_python_owner: bool = False,
+    on_custody_keep: Callable[[], None] | None = None,
+) -> str:
     """Retry the ordinary assignment transaction once live recording proof lands.
 
     A pending hint never authorizes a merge by itself. Re-read both records;
@@ -281,12 +308,16 @@ def _finish_pending_live_bridge(uid: str, conversation_id: str, *, require_pytho
         logger.debug('event=sync_bridge outcome=superseded reason=pending_live_anchor')
         return conversation_id
     except SyncAssignmentConflict as error:
-        admission = custody_keep_admission(uid) if error.subtype == SyncAssignmentConflictReason.V3_CUSTODY else None
-        if admission is not None:
+        # A kept source must not charge the upload it lets through, so only a caller that records
+        # that (or has nothing left to charge) may keep. Everyone else retains the refusal.
+        may_keep = on_custody_keep is not None and error.subtype == SyncAssignmentConflictReason.V3_CUSTODY
+        admission = _custody_keep_admission(uid) if may_keep else None
+        if admission is not None and on_custody_keep is not None:
             # Custody refuses to fold this source into the target (any CustodyBlocked
             # reason; most repeat on every retry). Keep the source as its own record, as
             # assignment already does without an explicit target (#28140). The pending
             # marker stays, so a later bridge can still fold it while custody allows.
+            on_custody_keep()
             # Counted before the sampled log line: one increment per keep, by admitting entry.
             record_custody_keep(admission)
             logger.info('event=sync_bridge outcome=kept_source reason=v3_custody admission=%s', admission)
@@ -307,6 +338,7 @@ def finish_sync_bridges(
     audio_source_id: str | None = None,
     silent: bool = False,
     require_python_owner: bool = False,
+    on_custody_keep: Callable[[], None] | None = None,
 ) -> str:
     recovery = sync_finalize_target_recovery_enabled()
     # The legacy hydrated reader can do photo/correction IO after its document
@@ -326,7 +358,9 @@ def finish_sync_bridges(
             conversation_id = row['sync_merged_into']
             continue
         if recovery and row.get(bridge_pending.FIELD):
-            canonical = _finish_pending_live_bridge(uid, conversation_id, require_python_owner=require_python_owner)
+            canonical = _finish_pending_live_bridge(
+                uid, conversation_id, require_python_owner=require_python_owner, on_custody_keep=on_custody_keep
+            )
             if canonical != conversation_id:
                 conversation_id = canonical
                 continue
@@ -486,7 +520,8 @@ def resume_pending(uid: str, conversation_id: str, row: dict, context: dict | No
     if not row.get(bridge_pending.FIELD) or is_user_curated(row):
         return conversation_id, row
     canonical = (
-        finish_sync_bridges(uid, conversation_id, require_python_owner=True)
+        # The upload behind this callback already settled its receipt: nothing is left to charge.
+        finish_sync_bridges(uid, conversation_id, require_python_owner=True, on_custody_keep=lambda: None)
         if sync_finalize_target_recovery_enabled()
         else conversation_id
     )
