@@ -4,7 +4,7 @@ import asyncio
 
 from copy import deepcopy
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -24,6 +24,7 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from tests.unit.test_audio_durable_outbox import remote, host as archive_host  # noqa: F401
 from utils.other import live_audio_archive, storage
 from utils.other.audio_outbox import AudioReceipt, read_pcm
+from utils.batch_pipeline import live
 from utils.batch_pipeline.live import register_recording, record_identity
 from utils.conversations import quiet_finalization as quiet
 
@@ -48,6 +49,29 @@ def batch(store, monkeypatch):
     )
     row['external_data'].update({MARKER: True, 'recording_origin_id': 'origin'})
     store.rows[('users', 'synthetic')] = {'time_zone': 'UTC', 'private_cloud_sync_enabled': True}
+
+    # StrictFirestore has no range queries. listen_lifecycle_emulator_test.py runs the real ones.
+    def under(client, uid, collection, field):
+        rows = [(path[-1], row) for path, row in client.rows.items() if path[:-1] == ('users', uid, collection)]
+        return sorted(((cid, row) for cid, row in rows if row.get(field)), key=lambda item: item[1][field])
+
+    monkeypatch.setattr(
+        server_batch_audio,
+        '_rows_ending_after',
+        lambda client, uid, moment: [
+            (cid, {key: row[key] for key in server_batch_audio._NEIGHBOUR_FIELDS if key in row})
+            for cid, row in under(client, uid, 'conversations', 'finished_at')
+            if row['finished_at'].timestamp() > moment
+        ][: server_batch_audio._NEIGHBOUR_LIMIT],
+    )
+    monkeypatch.setattr(
+        server_batch_audio,
+        '_deletion_starts_between',
+        lambda client, uid, start, end: any(
+            start <= row['started_at'].timestamp() < end
+            for _, row in under(client, uid, 'deleted_conversations', 'started_at')
+        ),
+    )
     return store
 
 
@@ -88,9 +112,7 @@ def test_eighteen_sockets_in_an_hour_keep_one_chapter_and_one_work_obligation(ba
         assert claim(batch, token, at) == 'claimed'
         if previous:
             assert disconnect(batch, previous, at) == 'fenced'
-            assert not server_batch_audio.note_server_batch_audio(
-                'synthetic', 'old', at.timestamp(), at.timestamp() + 1, producer_token=previous, firestore_client=batch
-            )
+            assert batch.rows[ROW][config.FIELD]['token'] == token
         finish = at + timedelta(seconds=120)
         assert server_batch_audio.note_server_batch_audio(
             'synthetic', 'old', at.timestamp(), finish.timestamp(), producer_token=token, firestore_client=batch
@@ -156,7 +178,7 @@ def controller_for(db, token):
         recording_session_ids_by_conversation={'old': 'recording-old'},
         conversation_creation_timeout=1800,
         persistence=SimpleNamespace(call=call),
-        receiver=SimpleNamespace(raw_archive=SimpleNamespace(close=AsyncMock())),
+        receiver=SimpleNamespace(raw_archive=SimpleNamespace(close=AsyncMock()), last_packet_at=lambda: None),
     )
     controller = LiveConversationController(host, clock=lambda: NOW)
     controller._batch_producer_tokens['old'] = token
@@ -208,18 +230,317 @@ def test_competing_socket_and_aba_teardown_are_fenced(batch):
     )
 
 
-def test_expired_producer_late_frames_cannot_mutate_replacement(batch):
+def late_piece(db, start, end, *, uid='synthetic', cid='old', token='a'):
+    """What a socket that no longer owns the recording does once its window is in storage."""
+    at = NOW.timestamp()
+    return server_batch_audio.note_server_batch_audio(
+        uid, cid, at + start, at + end, producer_token=token, firestore_client=db
+    )
+
+
+def bounds(db, row=ROW):
+    at = NOW.timestamp()
+    return tuple(round(db.rows[row][f'server_batch_audio_{edge}'] - at, 3) for edge in ('start', 'end'))
+
+
+def test_expired_producer_cannot_act_for_its_replacement(batch):
     assert claim(batch, 'a') == 'claimed'
     assert claim(batch, 'b', NOW + timedelta(seconds=config.LEASE_SECONDS)) == 'claimed'
     before = deepcopy(batch.rows[ROW])
     assert not server_batch_audio.note_server_batch_audio_received(
         'synthetic', 'old', producer_token='a', firestore_client=batch
     )
-    assert not server_batch_audio.note_server_batch_audio(
-        'synthetic', 'old', NOW.timestamp(), NOW.timestamp() + 5, producer_token='a', firestore_client=batch
-    )
     assert disconnect(batch, 'a') == 'fenced'
     assert batch.rows[ROW] == before
+
+
+# The previous connection still has its token. Android's native socket opens beside the app's one and never gets any.
+@pytest.mark.parametrize('token', ['a', None])
+def test_an_open_recording_keeps_the_window_its_other_socket_stored(batch, token):
+    row = batch.rows[ROW]
+    row.update(server_batch_audio_start=NOW.timestamp() + 4, server_batch_audio_end=NOW.timestamp() + 60)
+    assert claim(batch, 'a') == 'claimed'
+    assert disconnect(batch, 'a', NOW + timedelta(seconds=60)) == 'held'
+    assert claim(batch, 'b', NOW + timedelta(seconds=61)) == 'claimed'
+    before = deepcopy(row)
+
+    assert late_piece(batch, 1, 3, token=token) is True
+    assert bounds(batch) == (1, 60)
+    assert row['started_at'] == NOW + timedelta(seconds=1) and row['finished_at'] == NOW + timedelta(seconds=60)
+    # Only the clocks moved: the new connection still owns the recording, and nothing was queued or closed.
+    clocks = {'server_batch_audio_start', 'started_at', 'finished_at'}
+    assert {key for key in row if row[key] != before.get(key)} <= clocks
+
+    after = deepcopy(batch.rows)
+    assert late_piece(batch, 1, 3, token=token) is True  # A retry of the same window.
+    assert late_piece(batch, 10, 20, token=token) is True  # One the recording already covers.
+    assert batch.rows == after
+    assert late_piece(batch, 58, 62.5, token=token) is True
+    assert bounds(batch) == (1, 62.5)
+
+
+@pytest.mark.parametrize('token', ['a', None])
+@pytest.mark.parametrize(
+    'gone',
+    [
+        'row',
+        'deleted',
+        'marker',
+        'account',
+        'discarded',
+        'is_locked',
+        'deferred',
+        'closed',
+        'job',
+        'completed',
+        'failed',
+    ],
+)
+def test_a_closed_or_deleted_recording_takes_nothing_from_its_other_socket(batch, token, gone):
+    assert claim(batch, 'a') == 'claimed'
+    assert disconnect(batch, 'a') == 'held'
+    assert claim(batch, 'b', NOW + timedelta(seconds=5)) == 'claimed'
+    # The window reached storage before this; the recording ended or was deleted before it was counted.
+    row = batch.rows[ROW]
+    if gone == 'row':
+        del batch.rows[ROW]
+    elif gone == 'marker':  # A deletion that has not removed the row yet.
+        batch.rows[('users', 'synthetic', 'deleted_conversations', 'old')] = {'conversation_id': 'old'}
+    elif gone == 'account':
+        batch.rows[('account_deletions', 'synthetic')] = {'wipe_status': 'pending'}
+    elif gone in ('completed', 'failed'):
+        row['status'] = gone
+    else:
+        row[{'closed': 'server_batch_audio_closed', 'job': 'finalization_job_id'}.get(gone, gone)] = True
+    before = deepcopy(batch.rows)
+    assert late_piece(batch, -3, -1, token=token) is False
+    assert batch.rows == before
+
+
+def test_the_deletion_is_read_by_the_transaction_that_writes(batch, monkeypatch):
+    assert claim(batch, 'a') == 'claimed'
+    assert disconnect(batch, 'a') == 'held'
+    assert claim(batch, 'b', NOW + timedelta(seconds=5)) == 'claimed'
+    allowed, seen, live = server_batch_audio.assert_batch_write_allowed, [], []
+
+    def check(client, transaction, uid, **kwargs):
+        seen.append((transaction, uid, kwargs['conversation_ids']))
+        live.append(kwargs['live'])
+        return allowed(client, transaction, uid, **kwargs)
+
+    monkeypatch.setattr(server_batch_audio, 'assert_batch_write_allowed', check)
+    assert late_piece(batch, -3, -1) is True
+    assert live == [True]  # Never answered from a saved token.
+    # So Firestore orders a deletion that arrives in between: this transaction runs again and sees it.
+    assert [(uid, ids) for _, uid, ids in seen] == [('synthetic', ('old',))] and seen[0][0] is not None
+
+
+def replaced(db):
+    """A recording of 60 s that a newer connection owns."""
+    assert claim(db, 'a') == 'claimed'
+    assert claim(db, 'b', NOW + timedelta(seconds=config.LEASE_SECONDS)) == 'claimed'
+    row, at = db.rows[ROW], NOW.timestamp()
+    row.update(server_batch_audio_start=at, server_batch_audio_end=at + 60)
+    row.update(started_at=NOW, finished_at=NOW + timedelta(seconds=60))
+    return row
+
+
+@pytest.mark.parametrize('token', ['a', None])
+@pytest.mark.parametrize(
+    'window, moved',
+    [
+        ((-122, -120), (-122, 60)),
+        ((-122.5, -120.5), (0, 60)),
+        ((180, 185), (0, 185)),
+        ((180.5, 185), (0, 60)),
+        ((-122.5, -120.5 + 200), (-122.5, 79.5)),  # It touches the recording, so there is no pause.
+    ],
+)
+def test_a_clock_moves_only_over_a_pause_that_would_not_end_the_recording(batch, monkeypatch, token, window, moved):
+    replaced(batch)
+    writes = []
+    update = type(batch.transaction()).update
+    monkeypatch.setattr(type(batch.transaction()), 'update', lambda *args: writes.append(args) or update(*args))
+    before = deepcopy(batch.rows)
+    # Accepted either way: the phone is told the sound is kept and does not send it again.
+    assert late_piece(batch, *window, token=token) is True
+    assert bounds(batch) == moved
+    assert bool(writes) == (moved != (0, 60))
+    if not writes:
+        assert batch.rows == before
+
+
+def at(seconds):
+    return NOW + timedelta(seconds=seconds)
+
+
+@pytest.mark.parametrize('side', ['before', 'after'])
+@pytest.mark.parametrize(
+    'beside, moves',
+    [
+        ({}, False),
+        ({'audio': True}, False),
+        ({'deleted': True}, False),
+        (
+            {'v3_audio_erased': True, 'deleted_spans': [{'conversation_id': 'card', 'start': at(-30), 'end': at(-25)}]},
+            False,
+        ),
+        ({'started_at': None}, False),
+        ({'client_device_id': None}, False),  # Perhaps the same device.
+        ({'finished_at': 'empty', 'status': 'in_progress', 'server_batch_audio_received': True}, False),
+        ({'finished_at': 'empty', 'status': 'processing', 'server_batch_audio_received': True}, False),
+        ({'finished_at': 'empty', 'status': 'in_progress'}, True),
+        ({'client_device_id': 'tablet'}, True),
+        ({'source': 'desktop'}, True),
+        ({'v3_derived': True}, True),
+        ({'finished_at': 'empty'}, True),
+    ],
+)
+def test_a_clock_never_crosses_another_recording_of_the_device(batch, side, beside, moves):
+    row = replaced(batch)
+    first = -30 if side == 'before' else 85
+    other = {'source': 'omi', 'client_device_id': 'phone', 'started_at': at(first), 'finished_at': at(first + 5)}
+    if beside.get('audio'):
+        # Its stored sound decides, not a later edit of its shown times.
+        other.update(server_batch_audio_start=at(first).timestamp(), server_batch_audio_end=at(first + 5).timestamp())
+        other.update(started_at=at(first + 200), finished_at=at(first + 205))
+    other.update({key: value for key, value in beside.items() if key != 'audio'})
+    if beside.get('finished_at') == 'empty':
+        other['finished_at'] = other['started_at']
+    batch.rows[('users', 'synthetic', 'conversations', 'beside')] = other
+    owned = deepcopy(row)
+    assert late_piece(batch, *((-60, -55) if side == 'before' else (110, 115))) is True
+    assert bounds(batch) == (((-60, 60) if side == 'before' else (0, 115)) if moves else (0, 60))
+    assert moves or row == owned
+
+
+@pytest.mark.parametrize('side', ['before', 'after'])
+@pytest.mark.parametrize('removed', ['piece', 'conversation', 'unreadable'])
+def test_a_clock_never_crosses_what_the_person_deleted(batch, side, removed):
+    row = replaced(batch)
+    first = -30 if side == 'before' else 85
+    if removed == 'conversation':  # Erased: only its marker is left, and the marker keeps only the start.
+        batch.rows[('users', 'synthetic', 'deleted_conversations', 'gone')] = {'started_at': at(first)}
+    else:
+        span = {'conversation_id': 'card', 'start': at(first), 'end': at(first + 5)}
+        row['deleted_spans'] = [span if removed == 'piece' else {'start': at(first)}]
+    before = deepcopy(batch.rows)
+    assert late_piece(batch, *((-60, -55) if side == 'before' else (110, 115))) is True
+    assert batch.rows == before
+
+
+def test_a_deletion_elsewhere_in_the_recording_does_not_hold_its_start(batch):
+    row = replaced(batch)
+    row['deleted_spans'] = [{'conversation_id': 'card', 'start': at(20), 'end': at(30)}]
+    batch.rows[('users', 'synthetic', 'deleted_conversations', 'card')] = {'started_at': at(20)}
+    assert late_piece(batch, -10, -5) is True
+    assert bounds(batch) == (-10, 60)
+
+
+@pytest.mark.parametrize('last', [-70, -235])
+@pytest.mark.parametrize('stored', [True, False])
+def test_a_recording_that_is_still_going_holds_the_time_after_its_last_stored_end(batch, stored, last):
+    replaced(batch)
+    other = {'source': 'omi', 'client_device_id': 'phone', 'started_at': at(last), 'finished_at': at(last)}
+    other.update(status='in_progress', server_batch_audio_received=True)
+    if stored:
+        other.update(started_at=at(last - 60), server_batch_audio_start=at(last - 60).timestamp())
+        other.update(server_batch_audio_end=at(last).timestamp())
+    batch.rows[('users', 'synthetic', 'conversations', 'beside')] = other
+    assert late_piece(batch, -60, -55) is True
+    assert bounds(batch) == (0, 60)
+    other['status'] = 'processing' if stored else 'completed'  # Its stored end is now its real one.
+    assert late_piece(batch, -60, -55) is True
+    assert bounds(batch) == (-60, 60)
+
+
+def test_each_window_is_measured_from_where_the_clock_stands(batch):
+    replaced(batch)
+    assert late_piece(batch, -210, -150) is True
+    assert bounds(batch) == (0, 60)
+    assert late_piece(batch, -90, -30) is True
+    assert bounds(batch) == (-90, 60)
+    assert late_piece(batch, -210, -150) is True
+    assert bounds(batch) == (-210, 60)
+
+
+def test_a_recording_without_stored_audio_takes_its_clocks_from_the_first_window(batch):
+    row = replaced(batch)
+    for key in ('server_batch_audio_start', 'server_batch_audio_end'):
+        del row[key]
+    assert late_piece(batch, -300, -290) is True
+    assert bounds(batch) == (-300, -290)
+
+
+def test_a_recording_without_a_device_id_does_not_cross_any_of_its_source(batch):
+    row = replaced(batch)
+    row['client_device_id'] = None
+    batch.rows[('users', 'synthetic', 'conversations', 'beside')] = {
+        'source': 'omi',
+        'client_device_id': 'phone',
+        'started_at': at(-30),
+        'finished_at': at(-25),
+    }
+    assert late_piece(batch, -60, -55) is True
+    assert bounds(batch) == (0, 60)
+
+
+@pytest.mark.parametrize('error', [TimeoutError, AttributeError])
+@pytest.mark.parametrize('read', ['_rows_ending_after', '_deletion_starts_between'])
+def test_a_failed_neighbour_read_does_not_count_the_window(batch, monkeypatch, read, error):
+    # The caller keeps the window and tries again, so the clock is not left behind by one slow read.
+    replaced(batch)
+    before = deepcopy(batch.rows)
+    monkeypatch.setattr(server_batch_audio, read, MagicMock(side_effect=error('synthetic')))
+    with pytest.raises(error):
+        late_piece(batch, -10, -5)
+    assert batch.rows == before
+
+
+@pytest.mark.parametrize(
+    'read, times',
+    [(server_batch_audio._rows_ending_after, (0.0,)), (server_batch_audio._deletion_starts_between, (0.0, 1.0))],
+)
+def test_the_neighbour_reads_are_bounded(read, times):
+    # Live capture waits for them, inside a transaction.
+    client = MagicMock()
+    query = client.collection.return_value.document.return_value.collection.return_value
+    for name in ('where', 'order_by', 'select', 'limit'):
+        getattr(query, name).return_value = query
+    query.stream.return_value = iter(())
+    assert not read(client, 'synthetic', *times)
+    query.stream.assert_called_once_with(timeout=3, retry=server_batch_audio.FIRESTORE_NO_RETRY)
+
+
+def test_too_many_neighbours_to_check_leave_the_clocks_alone(batch, monkeypatch):
+    replaced(batch)
+    monkeypatch.setattr(server_batch_audio, '_NEIGHBOUR_LIMIT', 1)
+    assert late_piece(batch, -10, -5) is True
+    assert bounds(batch) == (0, 60)
+
+
+@pytest.mark.parametrize('token', ['a', None])
+def test_a_frame_clock_moves_with_the_bounds(batch, token):
+    row = replaced(batch)
+    row.update(clock='frame', recorded_start=NOW, recorded_end=at(60))
+    assert late_piece(batch, -10, -5, token=token) is True
+    assert late_piece(batch, 58, 65, token=token) is True
+    assert bounds(batch) == (-10, 65)
+    assert (row['recorded_start'], row['recorded_end']) == (at(-10), at(65))
+
+
+def test_a_window_only_reaches_its_own_recording(batch):
+    assert claim(batch, 'a') == 'claimed'
+    other = ('users', 'synthetic', 'conversations', 'other')
+    stranger = ('users', 'stranger', 'conversations', 'old')
+    batch.rows[other] = deepcopy(batch.rows[ROW])
+    batch.rows[stranger] = {**deepcopy(batch.rows[ROW]), 'private_cloud_sync_enabled': False}
+    before = deepcopy(batch.rows)
+    assert late_piece(batch, -3, -1, token='foreign') is True
+    assert {path for path in batch.rows if batch.rows[path] != before[path]} == {ROW}
+    assert late_piece(batch, -3, -1, uid='stranger') is False
+    assert late_piece(batch, -3, -1, uid='nobody') is False
+    assert batch.rows[stranger] == before[stranger] and batch.rows[other] == before[other]
 
 
 @pytest.mark.parametrize('identity', [{'origin_id': 'other'}, {'device_id': 'other'}, {'source': 'phone'}])
@@ -347,6 +668,7 @@ async def test_real_teardown_routes_close_stop_and_kill(batch, monkeypatch, clos
         flush_multi_channel_tail=AsyncMock(),
         clear=MagicMock(),
         raw_archive=SimpleNamespace(close=AsyncMock()),
+        last_packet_at=lambda: None,
     )
     runtime._flush_usage = AsyncMock()
     runtime.is_multi_channel = False
@@ -543,6 +865,17 @@ def test_renew_updates_session_when_only_updated_at_differs(batch):
     assert batch.rows[SESSION]['updated_at'] == NOW
 
 
+def another_socket(first, db, token):
+    """Another socket of the same recording."""
+    h = archive_host()
+    h.request.uid = first.request.uid
+    h.server_batch_only = True
+    h.conversations = controller_for(db, 'producer')
+    if token:
+        h.conversations._batch_producer_tokens['retired'] = token
+    return h
+
+
 @pytest.fixture
 def late_pack(batch, remote, monkeypatch):
     assert claim(batch, 'producer') == 'claimed'
@@ -649,6 +982,66 @@ async def test_finalized_row_cannot_ack_another_recordings_receipt(batch, late_p
         await controller.disconnect_batch_producer('old', reason=None)
     assert archive.uncommitted and not archive.host.events
     assert claim(batch, 'new') == 'busy'
+
+
+def heard(start, end, rate=16000):
+    """The same instant always sounds the same, whichever socket carries it."""
+    return b''.join((1 + i % 9973).to_bytes(2, 'little') for i in range(round(start * rate), round(end * rate)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('pause', [8, 150])
+async def test_two_sockets_leave_every_second_in_its_place_and_only_once(
+    batch, late_pack, remote, monkeypatch, pause  # noqa: F811
+):
+    _, older, row = late_pack
+    monkeypatch.setattr(live, 'private_cloud_sync_bucket', remote.name)
+    monkeypatch.setenv('RECORD_SEAL_OVERLAP_TRIM_ENABLED', 'true')
+    resumed = 1002 + pause
+    row.update(server_batch_audio_start=resumed + 8, server_batch_audio_end=resumed + 10)
+    row.update(started_at=datetime.fromtimestamp(resumed + 8, timezone.utc))
+    row.update(finished_at=datetime.fromtimestamp(resumed + 10, timezone.utc))
+    row.update(client_device_id='tablet')  # Alone on its device: the fixture's other row stands at another date.
+
+    async def hear(archive, first, last):
+        pcm = heard(first, last)
+        await archive.append(pcm, 'retired', first, len(pcm) // 2, decoded=pcm)
+
+    # The older socket still holds its last two seconds when the newer connection takes over and resumes after a pause.
+    await hear(older, 1000, 1002)
+    row[config.FIELD]['token'] = 'replacement'
+    late = older.packs[0]
+    await older.close()
+    assert len(older.host.events) == 1 and not older.uncommitted  # The phone is told, however long the pause was.
+    noted = deepcopy(row)
+    newer = live_audio_archive.LiveAudioArchive(another_socket(older.host, batch, 'replacement'))
+    await hear(newer, resumed, resumed + 10)
+    await newer.close()
+    # Android's native socket never owns the recording. It is turned away at its first sound, and keeps that sound.
+    native = live_audio_archive.LiveAudioArchive(another_socket(older.host, batch, None))
+    with pytest.raises(RuntimeError, match='before first audio'):
+        await hear(native, resumed + 9.5, resumed + 11)
+    await native.close()
+    assert len(native.host.events) == 1 and not native.uncommitted
+
+    kept = lambda: {name: blob.generation for name, blob in remote.blobs.items() if blob.data is not None}
+    before, settled = kept(), deepcopy(row)
+    await older._write(late, 0)  # The same window again.
+    assert kept() == before and row == settled
+
+    assert noted['server_batch_audio_start'] == (1000 if pause < 120 else resumed + 8)
+    assert row['server_batch_audio_end'] == resumed + 11
+    chunks = storage.list_audio_chunks('synthetic', 'retired', include_raw=True, require_archive=True)
+    client = SimpleNamespace(bucket=lambda name: remote)
+    units = list(live.retained_record_units('synthetic', 'retired', chunks, client, b'x' * 32))
+    placed = [
+        (at_ + ref['start_frame'] / 16000, ref['frames'] / 16000) for at_, _, references in units for ref in references
+    ]
+    assert placed == [(1000, 2), (resumed, 10), (resumed + 10, 1)]  # 13 s of sound, the shared half second once.
+    listed = [chunk['timestamp'] for chunk in storage.list_audio_chunks('synthetic', 'retired')]
+    played = storage.download_audio_chunks_and_merge('synthetic', 'retired', listed)
+    same = played == heard(1000, 1002) + bytes(pause * 32000) + heard(resumed, resumed + 11)
+    assert same  # Compared first: pytest would spend minutes on a diff of this many bytes.
 
 
 def test_crash_lease_matches_capture_session_bound_with_renew_margin():

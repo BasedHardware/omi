@@ -59,7 +59,9 @@ export type {
 // `Memory` and `TranscriptSegment` aliases are defined below as intersections
 // because consumers read client-enriched fields the backend REST schema does
 // not expose (MemoryDB is the REST shape; speaker_name is client-computed).
-export type { MemoryDB as Memory } from '@/lib/omiApi.generated';
+import type { MemoryDB } from '@/lib/omiApi.generated';
+/** `owner_only`: the server returns this row to its signed-in owner and to no other reader. */
+export type Memory = MemoryDB & { owner_only?: boolean };
 
 import type {
   ActionItemResponse,
@@ -138,6 +140,8 @@ export type Conversation = Omit<GeneratedConversation, 'structured'> & {
   structured: Structured;
   /** Optional server Home projection, independent of pipeline status. */
   home_step?: string | null;
+  /** Set when the audio has no transcript yet and a summary retry would be refused. */
+  transcription_wait?: 'overdue' | 'failed' | null;
 };
 
 /**

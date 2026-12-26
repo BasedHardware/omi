@@ -68,6 +68,7 @@ import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/storage_download_checkpoint.dart';
+import 'package:omi/services/wals/storage_packet_spool.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -1354,7 +1355,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final generation = _sessionGeneration;
     List<Wal> loaded;
     try {
-      _deletedOwners.addAll(await readDeletedAccountUids());
+      _deletedOwners.addAll(await readErasableAccountUids());
       await WalFileManager.init(followDiskAuthority: _headlessIndexLoad);
       loaded = !_headlessIndexLoad && _loadWalsOverride != null
           ? await _loadWalsOverride!()
@@ -3046,6 +3047,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<int> purgeAccountWals(String uid) => _pendingRetiredMicrophone.any((w) => w.ownerUid == uid)
       ? _enqueueBuffer(() => _purgeAccountWals(uid))
       : _purgeAccountWals(uid);
+  @override
+  void accountRestored(String uid) {
+    if (_deletedOwners.remove(uid)) unawaited(_rehydrateForCurrentUser());
+  }
+
   @override
   Future<void> rehydrateForCurrentUser() => _rehydrateForCurrentUser();
 
@@ -4865,6 +4871,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           recovered: oldest.recoveredMobileBatchHold,
           journalRecovery: journalRecovery,
           provenance: _uploadProvenance(batchWals),
+          returned: batchWals.where((wal) => wal.recoveredOrphan).length,
         );
         clearEndTagForUncommittedPrefix(batchWals.first, _wals);
         final uploadAbort = Completer<void>();
@@ -5321,6 +5328,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         recovered: walToSync.recoveredMobileBatchHold,
         journalRecovery: mobileBatch ? _journalRecoveryForUpload([walToSync]) : null,
         provenance: _uploadProvenance([walToSync]),
+        returned: walToSync.recoveredOrphan ? 1 : 0,
       );
       clearEndTagForUncommittedPrefix(walToSync, _wals);
       final result = await _uploadGate.upload(

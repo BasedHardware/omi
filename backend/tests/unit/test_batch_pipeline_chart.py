@@ -483,6 +483,28 @@ def render_prod(*extra):
     )
 
 
+def test_chart_source_commit_only_adds_workload_and_pod_annotations():
+    source = '1' * 40
+    key = 'omi.ai/chart-source-commit'
+    original = render_prod()
+    stamped = render_prod('--set-string', f'chartSourceCommit={source}')
+    assert original.returncode == stamped.returncode == 0, stamped.stderr
+    docs = list(yaml.safe_load_all(stamped.stdout))
+    names = set()
+    for doc in docs:
+        if not doc or doc['kind'] not in ('Deployment', 'CronJob'):
+            continue
+        names.add(doc['metadata']['name'])
+        job = doc['spec'].get('jobTemplate', doc)
+        for obj in (doc, job['spec']['template']):
+            metadata = obj['metadata']
+            assert metadata['annotations'].pop(key) == source
+            if not metadata['annotations']:
+                del metadata['annotations']
+    assert {'synthetic-worker', 'synthetic-worker-t4', 'record-seal-worker', 'record-seal-repair'} <= names
+    assert docs == list(yaml.safe_load_all(original.stdout))
+
+
 def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
 
@@ -501,6 +523,29 @@ def test_production_projection_jobs_discover_regional_audio_without_assigning_wr
         assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED'] == 'true'
         assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == '0'
         assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '0'
+
+
+def test_every_batch_container_names_the_private_archive_bucket():
+    projection = ('-f', str(CHART / 'prod_projection_jobs_values.yaml'))
+    dev = (
+        '-f',
+        str(CHART / 'dev_omi_batch-pipeline-worker_values.yaml'),
+        '--set-string',
+        'image.digest=sha256:' + 'b' * 64,
+    )
+    for result, expected in ((render_prod(*projection), 7), (render(*dev), 1)):
+        assert result.returncode == 0, result.stderr
+        checked = 0
+        for doc in yaml.safe_load_all(result.stdout):
+            if not doc or doc['kind'] not in ('Deployment', 'CronJob'):
+                continue
+            spec = doc['spec'] if doc['kind'] == 'Deployment' else doc['spec']['jobTemplate']['spec']
+            for container in spec['template']['spec']['containers']:
+                env = [(entry['name'], entry.get('value')) for entry in container['env']]
+                if any(name == 'BUCKET_BATCH_PIPELINE' for name, _ in env):
+                    assert env.count(('BUCKET_PRIVATE_CLOUD_SYNC', 'omi-private-cloud-sync')) == 1, doc['metadata']
+                    checked += 1
+        assert checked >= expected
 
 
 def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():

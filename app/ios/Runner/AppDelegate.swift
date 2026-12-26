@@ -920,6 +920,11 @@ final class QuickActionsIconPatcher: NSObject {
     OmiLockedParkUploader.shared.reconnect(completionHandler)
   }
 
+  override func application(_ application: UIApplication,
+                            supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+    OmiOrientationRule.mask(for: window?.windowScene)
+  }
+
   override func applicationDidEnterBackground(_ application: UIApplication) {
     OmiBluetoothLaunchDiagnostics.record("background")
     super.applicationDidEnterBackground(application)
@@ -1842,8 +1847,8 @@ enum OmiBluetoothLaunchDiagnostics {
   }
 
   /// Dart's SharedPreferences key ("flutter." prefix). A background relaunch has no Flutter scene; a
-  /// question native could not keep (no audio, or the file write failed) is counted here and Dart
-  /// reports the count once its engine runs.
+  /// question native could not keep (nobody signed in, no audio, or the file write failed) is counted
+  /// here and Dart reports the count once its engine runs.
   static let buttonTapsBeforeFlutterKey = "flutter.pendantButtonTapsBeforeFlutter"
 
   static func recordButtonTapBeforeFlutter() {

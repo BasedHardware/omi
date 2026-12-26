@@ -129,6 +129,8 @@ class MobileBatchBuffer {
     if (uid.isNotEmpty) _deletedOwners.add(uid);
   }
 
+  void allowRestoredOwner(String uid) => _deletedOwners.remove(uid);
+
   /// Read durable journals, including failed seals and prior processes. A
   /// recovered journal may overlap the index: over-count until acceptance,
   /// never discard evidence because an in-memory writer/list lost its WAL.

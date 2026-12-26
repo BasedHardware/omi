@@ -43,7 +43,7 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 			if provisional {
 				return nil
 			}
-			return session.ErrDeleted
+			return lostSession(row, found, fields)
 		}
 		if err := s.retireDeviceBinding(tx, path, row); err != nil {
 			return err
@@ -56,6 +56,20 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 		return tx.Delete(ref)
 	}
 	return s.tx(ctx, a, path, discard)
+}
+
+// lostSession explains why a session's conversation no longer names it. Before the
+// first flush, discardEmpty also leaves a cleared link, or no row where the session had
+// its own. It never removes a recording the session matched: the owner did.
+func lostSession(row session.Session, found bool, fields map[string]any) error {
+	unlinked := !truthy(fields["deleted"]) && fields[sessionBinding] == nil
+	if !found {
+		unlinked = row.ConversationID == row.ID
+	}
+	if kind, _ := row.Kind.Normalize(); kind == session.ExternalUpload && row.Flushed == 0 && unlinked {
+		return session.ErrUnlinked
+	}
+	return session.ErrDeleted
 }
 
 // untouchedPlaceholder recognizes a generated row without words or a user's edit.

@@ -87,6 +87,8 @@
 		6436409A27A31CD800820AF7 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 6436409C27A31CD800820AF7 /* InfoPlist.strings */; };
 		648454527D23C31E3AF5A635 /* LimitlessFlashDrainEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAADF00DF00DF00DF00DF0D9 /* LimitlessFlashDrainEngine.swift */; };
 		69ED47586D3BAD8E9BD57BC5 /* OmiSceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C6263EDCD49BFDBF52353A6 /* OmiSceneDelegate.swift */; };
+		7AA200000000000000000001 /* OmiFlutterViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 7AA200000000000000000003 /* OmiFlutterViewController.m */; };
+		7AA200000000000000000002 /* OmiFlutterViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 7AA200000000000000000003 /* OmiFlutterViewController.m */; };
 		6BD6CBAE7D0C1392AC7DDEFE /* OmiProximitySensor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42BABFCA2F2A81B100E78A3C /* OmiProximitySensor.swift */; };
 		6F05FE70A6EBD0F070295CEC /* SiriBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04725A34C6451C370260A182 /* SiriBridge.swift */; };
 		706F05FDF2E05DA66960E710 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B7E1D0A1B7E1D0A1B7E1D0A1 /* Localizable.xcstrings */; };
@@ -299,6 +301,7 @@
 		17F3C6B9A0FC84C3169B810C /* raybanDatRelease.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = raybanDatRelease.xcconfig; path = Flutter/raybanDatRelease.xcconfig; sourceTree = "<group>"; };
 		1B1B260455B26BF846102B80 /* OmiCaptureLiveActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OmiCaptureLiveActivity.swift; sourceTree = "<group>"; };
 		1C6263EDCD49BFDBF52353A6 /* OmiSceneDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OmiSceneDelegate.swift; sourceTree = "<group>"; };
+		7AA200000000000000000003 /* OmiFlutterViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = OmiFlutterViewController.m; sourceTree = "<group>"; };
 		2091CCAB9CE841AC3CA23A90 /* Pods-Runner.release-prod.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release-prod.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release-prod.xcconfig"; sourceTree = "<group>"; };
 		2901D39C61D71A9D821F20FE /* BatteryWidgetBundle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BatteryWidgetBundle.swift; sourceTree = "<group>"; };
 		31D5B906D56C4FDBBCCFF403 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
@@ -719,6 +722,7 @@
 				407DABA232BF4A9F3B36B206 /* LiveActivity */,
 				5C18084533C28B26479F7275 /* SiriIntegration */,
 				1C6263EDCD49BFDBF52353A6 /* OmiSceneDelegate.swift */,
+				7AA200000000000000000003 /* OmiFlutterViewController.m */,
 				6F972B4450EC1589187A56A5 /* OnDeviceOverflowPlugin.swift */,
 			);
 			path = Runner;
@@ -1275,6 +1279,7 @@
 				1954F61FBABF92ACCFDBFFE4 /* SiriIntents.swift in Sources */,
 				F51480F9BEB79F68A8D7E013 /* SiriDebugProbe.swift in Sources */,
 				B18CDB03AF83DDF556D15E77 /* OmiSceneDelegate.swift in Sources */,
+				7AA200000000000000000001 /* OmiFlutterViewController.m in Sources */,
 				B7883E81CA463D5714C4CF55 /* OnDeviceOverflowPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1348,6 +1353,7 @@
 				46952FC3097F824B13B04DB4 /* SiriIntents.swift in Sources */,
 				971A83B53D79AF7EE1BF4B95 /* SiriDebugProbe.swift in Sources */,
 				69ED47586D3BAD8E9BD57BC5 /* OmiSceneDelegate.swift in Sources */,
+				7AA200000000000000000002 /* OmiFlutterViewController.m in Sources */,
 				E3EBE5F3951B8B2945870160 /* OnDeviceOverflowPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

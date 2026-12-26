@@ -400,7 +400,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		return tx.Commit(ctx)
 	}
 	if errors.Is(err, session.ErrDeleted) {
-		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {
+		if err = endLost(ctx, tx, row, err); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)
@@ -465,7 +465,7 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		}
 		err = discard.DiscardEmpty(ctx, a, row)
 		if errors.Is(err, session.ErrDeleted) {
-			if err = markSessionDeleted(ctx, tx, row.UID, id); err != nil {
+			if err = endLost(ctx, tx, row, err); err != nil {
 				return err
 			}
 			return tx.Commit(ctx)

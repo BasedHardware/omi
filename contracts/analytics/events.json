@@ -4335,6 +4335,16 @@
             "architect",
             "unknown"
           ]
+        },
+        "hasOmi": {
+          "type": "bool",
+          "wire_name": "has_omi",
+          "optional": true
+        },
+        "omiRecording": {
+          "type": "bool",
+          "wire_name": "omi_recording",
+          "optional": true
         }
       },
       "consumers": [

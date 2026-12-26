@@ -6267,6 +6267,12 @@ abstract class AppLocalizations {
   /// **'Public'**
   String get public;
 
+  /// Error shown when an edit of a transcript is refused because the transcript already has the maximum number of edits. Saving again does not help.
+  ///
+  /// In en, this message translates to:
+  /// **'This transcript has reached its edit limit. Your change was not saved.'**
+  String get transcriptEditLimitReached;
+
   /// Error message when saving memory fails
   ///
   /// In en, this message translates to:
@@ -23742,7 +23748,7 @@ abstract class AppLocalizations {
   /// Paywall carousel caption
   ///
   /// In en, this message translates to:
-  /// **'Unlimited summaries, kept forever'**
+  /// **'Unlimited summaries, always open on Pro'**
   String get paywallTrialSlideSummariesTitle;
 
   /// Paywall carousel card body
@@ -23796,7 +23802,7 @@ abstract class AppLocalizations {
   /// Paywall carousel caption
   ///
   /// In en, this message translates to:
-  /// **'Unlimited questions, across every conversation'**
+  /// **'1,000 questions a month, across every conversation'**
   String get paywallTrialSlideAskTitle;
 
   /// Paywall example question
@@ -23874,7 +23880,7 @@ abstract class AppLocalizations {
   /// Paywall feature row
   ///
   /// In en, this message translates to:
-  /// **'Unlimited Ask Omi'**
+  /// **'1,000 questions to Omi a month'**
   String get paywallTrialFeatureAsk;
 
   /// Paywall plan card footnote
@@ -31251,22 +31257,10 @@ abstract class AppLocalizations {
   /// **'Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.'**
   String get phoneHelpProBody;
 
-  /// Switch in a connected agent's sheet. On means the agent receives what the person says to their Omi pendant. Title Case feature name.
+  /// Shown on a connected agent's sheet above the Copy Voice Setup Prompt button. {name} is the AI agent's name.
   ///
   /// In en, this message translates to:
-  /// **'Lead Agent'**
-  String get leadAgentTitle;
-
-  /// Under the Lead Agent switch: what turning it on does. {name} is the agent's product name, such as OpenClaw.
-  ///
-  /// In en, this message translates to:
-  /// **'Tap your pendant and talk. {name} gets what you say and replies in its own chat.'**
-  String leadAgentDescription(String name);
-
-  /// In a connected agent's sheet, above the Copy Voice Setup Prompt button. {name} is the agent's product name, such as OpenClaw.
-  ///
-  /// In en, this message translates to:
-  /// **'{name} hasn\'t set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.'**
+  /// **'{name} hasn\'t set up voice yet. Copy this prompt and paste it to {name} so it can answer your pendant button.'**
   String leadAgentNeedsSetup(String name);
 
   /// Button that copies a prompt the person pastes to their AI agent so it can receive pendant voice messages. Title Case.
@@ -31832,6 +31826,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'We\'ll remind you before your trial ends.'**
   String get freshTrialReminder;
+
+  /// Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask Omi (single tap off)'**
+  String get doubleTapAskOmi;
+
+  /// Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Pendant Button'**
+  String get pendantButtonTitle;
+
+  /// The default choice for who answers the pendant button. Omi is the product name; never translate it.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi (Default)'**
+  String get pendantButtonOmi;
+
+  /// Line under 'Omi (Default)': Omi answers when the person presses the button on their pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'Answers your pendant button'**
+  String get pendantButtonOmiDetail;
+
+  /// Short status under an agent's name: it receives pendant questions at once, through a webhook. Keep the word Webhook and the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Live · Webhook'**
+  String get pendantButtonLiveWebhook;
+
+  /// Short status under an agent's name: the agent is connected and listening for pendant questions right now. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Live · Listening'**
+  String get pendantButtonLiveListening;
+
+  /// Short status under an agent's name: voice is set up but the agent is not listening now, so questions wait for it. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready · Queuing offline'**
+  String get pendantButtonQueuing;
+
+  /// Short warning status under an agent's name: it was chosen for the pendant button but cannot receive voice yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs voice setup'**
+  String get pendantButtonNeedsSetup;
+
+  /// Last row of the sheet that chooses who answers the pendant button. Explains how to make another agent available. Ends with a single … character.
+  ///
+  /// In en, this message translates to:
+  /// **'Set up an agent for voice…'**
+  String get pendantButtonSetUpAgent;
+
+  /// Short message shown over the list of agents after tapping 'Set up an agent for voice…'.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap an agent in this list to connect it or copy its voice setup prompt.'**
+  String get pendantButtonSetUpHint;
+
+  /// Row that sends one test message to the agent chosen for the pendant button. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Send Test'**
+  String get pendantButtonSendTest;
+
+  /// Result of Send Test: the agent received the test message.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivered'**
+  String get pendantButtonTestDelivered;
+
+  /// Result of Send Test: the agent received the test message. {latencyMs} is a whole number of milliseconds, like 143.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivered in {latencyMs} ms'**
+  String pendantButtonTestDeliveredIn(int latencyMs);
+
+  /// Result of Send Test: the agent has not set up a way to receive pendant voice messages (its voice inbox).
+  ///
+  /// In en, this message translates to:
+  /// **'Voice inbox not configured yet'**
+  String get pendantButtonTestNotConfigured;
+
+  /// Result of Send Test: the AI agent is not connected at the moment.
+  ///
+  /// In en, this message translates to:
+  /// **'Agent not listening right now'**
+  String get pendantButtonTestNotListening;
+
+  /// Result of Send Test: Omi's service that wakes the agent did not work.
+  ///
+  /// In en, this message translates to:
+  /// **'Wake service unavailable — try again'**
+  String get pendantButtonTestWakeUnavailable;
+
+  /// Result of Send Test: the agent's webhook did not answer in time. Keep the word webhook.
+  ///
+  /// In en, this message translates to:
+  /// **'Timed out waiting for webhook'**
+  String get pendantButtonTestTimeout;
+
+  /// Result of Send Test: the agent's webhook address is not allowed. Keep the words Webhook URL.
+  ///
+  /// In en, this message translates to:
+  /// **'Webhook URL rejected'**
+  String get pendantButtonTestUrlRejected;
+
+  /// Result of Send Test: the agent's webhook answered with an error. {code} is an HTTP status code like 500. Keep the word Webhook.
+  ///
+  /// In en, this message translates to:
+  /// **'Webhook returned {code}'**
+  String pendantButtonTestStatus(String code);
+
+  /// Result of Send Test: the person sent too many tests in a minute.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many tests. Wait a minute and try again.'**
+  String get pendantButtonTestRateLimited;
+
+  /// Result of Send Test: it failed for another reason.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t send the test. Try again.'**
+  String get pendantButtonTestFailed;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

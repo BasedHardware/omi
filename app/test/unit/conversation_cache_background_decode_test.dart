@@ -91,6 +91,25 @@ void main() {
     expect(prefs.getStringList('cachedConversations'), encoded);
   });
 
+  // Home's battery pill, the Settings dot and the pendant reconnect listen for as long as they are on
+  // screen. The cache work once carried those listeners along and silently ran on the UI isolate.
+  test('the cache is saved, read and evicted off the UI isolate while Home listens for the saved Omi', () async {
+    SharedPreferencesUtil.cachedConversationsBackgroundEncodeThreshold = 20;
+    final prefs = await _prefs({});
+    final listeners = [prefs.accountBtDeviceChanges.listen((_) {}), prefs.deviceChanges.listen((_) {})];
+    addTearDown(() => Future.wait([for (final listener in listeners) listener.cancel()]));
+    var done = offUiIsolateWorkerCompletions;
+
+    await prefs.cacheConversations([for (var i = 0; i < 20; i++) _conversation('fixture-$i')]);
+    expect(offUiIsolateWorkerCompletions, ++done);
+    expect(await prefs.loadCachedConversations(), hasLength(20));
+    expect(offUiIsolateWorkerCompletions, ++done);
+    expect(await prefs.evictCachedConversation('fixture-0'), isTrue);
+    expect(offUiIsolateWorkerCompletions, ++done);
+    expect(prefs.getStringList('cachedConversations'), hasLength(19));
+    expect(offUiIsolateFallbacks, 0);
+  });
+
   test('corrupt rows are skipped in order without rewriting the source cache', () async {
     final encoded = [
       jsonEncode(_conversation('a').toJson()),
