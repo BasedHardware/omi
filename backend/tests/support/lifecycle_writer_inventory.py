@@ -1713,6 +1713,12 @@ FIELD_SITES = {
         ),
         (
             '_dead_letter_finalization_job',
+            'finalization_status',
+            "'completed'",
+            ('finalization_status', 'summary_retryable'),
+        ),
+        (
+            '_dead_letter_finalization_job',
             'status',
             "'dead_letter'",
             (
