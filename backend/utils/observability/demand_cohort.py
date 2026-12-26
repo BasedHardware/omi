@@ -16,7 +16,8 @@ current_transport_origin: ContextVar[str] = ContextVar('stt_transport_origin', d
 VISIBILITY_BUCKETS = ('visible', 'foreground', 'background', 'unreported')
 # Why a local-preview custody promotion fell back to a live transport. ``none`` is
 # every transport that was not opened by a fallback.
-FALLBACK_REASONS = ('none', 'policy', 'archive', 'claim')
+LISTEN_FALLBACK_REASONS = ('none', 'policy', 'archive', 'claim')
+FALLBACK_REASONS = (*LISTEN_FALLBACK_REASONS, 'display_only')
 # A client flapping state is not a reason to grow memory. Past this many
 # transitions the oldest are folded into elapsed seconds per bucket rather than
 # dropped, so the flush that owns that span still counts every second once.
@@ -54,7 +55,7 @@ SONIOX_CONNECTED = Counter(
 # One fixed label set outside the listen custody matrix. Avoid pre-seeding impossible combinations.
 DISPLAY_ONLY_CONNECTED = SONIOX_CONNECTED.labels(
     provider='soniox',
-    demand_cohort='live_words_fallback',
+    demand_cohort='admitted',
     origin='initial',
     visibility='visible',
     fallback_reason='display_only',
@@ -176,7 +177,7 @@ try:
             CAPTURE_AUDIO.labels(demand_cohort=_cohort, visibility=_visibility)
         for _origin in TRANSPORT_ORIGINS:
             for _visibility in VISIBILITY_BUCKETS:
-                for _fallback_reason in FALLBACK_REASONS:
+                for _fallback_reason in LISTEN_FALLBACK_REASONS:
                     SONIOX_CONNECTED.labels(
                         provider='soniox',
                         demand_cohort=_cohort,
@@ -266,7 +267,7 @@ class DemandTelemetry:
 
     def note_fallback_reason(self, reason: str) -> None:
         """Name why a live transport was opened; bounded and sticky for the session."""
-        if reason in FALLBACK_REASONS and reason != 'none':
+        if reason in LISTEN_FALLBACK_REASONS and reason != 'none':
             self.fallback_reason = reason
 
     def _note_visibility(self, bucket: str) -> None:
@@ -498,7 +499,7 @@ class ConnectedSecondsMeter:
 
     def _fallback_reason(self) -> str:
         reason = getattr(self.telemetry, 'fallback_reason', 'none')
-        return reason if reason in FALLBACK_REASONS else 'none'
+        return reason if reason in LISTEN_FALLBACK_REASONS else 'none'
 
     def _split(self, start: float, end: float) -> list[tuple[str, float]]:
         telemetry = self.telemetry
