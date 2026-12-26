@@ -213,7 +213,8 @@ def entries():
             base={'uid': SHAPE_UID, 'head': 'source'},
             domains={'strict': [False, True], 'extend': [False, True]},
             neutrals={
-                'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence')
+                'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence'),
+                'slack': (timedelta(seconds=10), 'moves only the upper timestamp of this same query'),
             },
             setup=_pending_head,
             patchers=(_decode,),

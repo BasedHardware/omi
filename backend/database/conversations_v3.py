@@ -119,6 +119,7 @@ from config.rollout_cohorts import V3_FULL_CARDS_COHORT, RolloutCohortUnavailabl
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
+    CAPTURE_GAP_LIMIT,
     DUPLICATE_OVERLAP_SLACK,
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
@@ -654,6 +655,7 @@ def record_blocked(
     full_card=False,
     head=None,
     size_head=None,
+    group=(),
     pulled=(),
     firestore_client=None,
 ):
@@ -665,7 +667,8 @@ def record_blocked(
 
     A closure-budget head is eligible after five parks over 75 minutes, outside the locked-closure allowance.
     Only a derived budget can also hold a stable group contained within the head's time.
-    A deleted target can hold a group of completed overlapping peers.
+    A deleted target can hold a group of completed overlapping peers. ``group``: the recordings its refused talk
+    was planned from (_deleted_group), held only with every pending recording one talk could join to them.
     Only a proven oversize dependency (``size_head``) can start a size run, never a bare size error.
     Holds pulled back into another failing closure end here (PULLED_BACK).
     ``full_card``: the quarantine feeds a full closed card (v3/full_card), so it is held as that rule holds it.
@@ -685,12 +688,21 @@ def record_blocked(
     stopped_since = None
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
-    extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
+    talk = frozenset(group) if due and reason == 'target_deleted' else frozenset()
+    extend = bool(talk) or (due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid))
     revisions = {} if reason == 'v3_derived_budget' or extend else None
     if due:
         verdict, pended, peers = _head_check(
-            client, uid, head, strict=reason == 'document_too_large', revisions=revisions, extend=extend
+            client,
+            uid,
+            head,
+            strict=reason == 'document_too_large',
+            revisions=revisions,
+            extend=extend,
+            slack=_talk_slack() if talk else SET_ASIDE_SLACK,
         )
+        if not talk <= {head, *peers}:
+            verdict, peers = 'unproven', ()
     else:
         verdict, pended, peers = None, None, ()
 
@@ -760,16 +772,17 @@ def record_blocked(
             ripe = relisted or (passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN)
             ripe = ripe and reasons.get(head) != PULLED_BACK
             # Skipping just the head would immediately pull it back through _heads_met.
-            group = verdict == 'overlap' and bool(peers) and (reason == 'target_deleted' or bool(revisions))
-            added = [head, *peers] if group else [head]
+            overlapping_peers = verdict == 'overlap' and bool(peers)
+            together = bool(talk) or (overlapping_peers and (reason == 'target_deleted' or bool(revisions)))
+            added = [head, *peers] if together else [head]
             others = [rid for rid in (*held, *lapsed) if rid not in added]
             heads = sum(reasons.get(rid) in HEAD_SET_ASIDE_REASONS for rid in others)
-            if ripe and (verdict == 'alone' or group):
+            if ripe and (verdict == 'alone' or (together and peers)):
                 room = len(others) + len(added) <= SIZE_QUARANTINE_MAX and heads + len(added) <= HEAD_SET_ASIDE_MAX
-                if group and any(rid in stored and reasons.get(rid) != reason for rid in added):
+                if together and any(rid in stored and reasons.get(rid) != reason for rid in added):
                     outcome = 'overlap'
                 elif (
-                    group
+                    together
                     and revisions
                     and room
                     and (any(rid in held for rid in added) or not _budget_group_current(client, uid, tx, revisions))
@@ -853,9 +866,14 @@ def _speech_span(row) -> tuple[datetime, datetime] | None:
     return row['started_at'], end
 
 
-def _spans_meet(left, right):
+def _spans_meet(left, right, slack=SET_ASIDE_SLACK):
     """Whether two recordings can hold lines the outline matches to each other (SET_ASIDE_SLACK)."""
-    return left[0] - SET_ASIDE_SLACK <= right[1] and left[1] >= right[0] - SET_ASIDE_SLACK
+    return left[0] - slack <= right[1] and left[1] >= right[0] - slack
+
+
+def _talk_slack():
+    """How far apart two recordings can be and still be planned as one talk (outline.stretches)."""
+    return timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0]) + CAPTURE_GAP_LIMIT
 
 
 def _pending_started_between(coll, left, right, limit):
@@ -891,7 +909,7 @@ def _budget_group_current(client, uid, tx, revisions):
     } == revisions
 
 
-def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False):
+def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False, slack=SET_ASIDE_SLACK):
     """Return the verdict, pending timestamp and ids of completed overlapping peers.
 
     Deleted targets take completed overlaps. Budget groups require a complete, stable set of pending
@@ -908,7 +926,7 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
         span = _speech_span(source)
         if span is None or span[1] == FOREVER:
             return 'unproven', pended, ()
-        right = span[1] + SET_ASIDE_SLACK + (HEAD_PEERS_REACH if extend else timedelta())
+        right = span[1] + slack + (HEAD_PEERS_REACH if extend else timedelta())
         window = _pending_started_between(coll, span[0] - HEAD_PEERS_REACH, right, HEAD_PEERS_LIMIT + 2)
         peers = list(window.stream())
         overlaps = []
@@ -921,7 +939,7 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
             if extend:
                 # Ascending starts let us close the union at the first gap. Even a full page
                 # proves that gap if its final (overflow) document starts beyond it.
-                if (doc.to_dict() or {})['started_at'] > span[1] + SET_ASIDE_SLACK:
+                if (doc.to_dict() or {})['started_at'] > span[1] + slack:
                     break
                 if index > HEAD_PEERS_LIMIT:
                     return 'unproven', pended, ()
@@ -936,14 +954,14 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
             if other is None and not terminal_recording(doc.to_dict() or {}):
                 complete = False
             # A terminal or unreadable peer is never placed; one that becomes readable is checked when loaded.
-            if other is not None and not terminal_recording(doc.to_dict() or {}) and _spans_meet(span, other):
+            if other is not None and not terminal_recording(doc.to_dict() or {}) and _spans_meet(span, other, slack):
                 if truncated or other[1] == FOREVER:
                     return 'overlap', pended, ()
                 overlaps.append(doc.id)
                 # Never extend left into an already scanned interval or beyond the bounded read.
                 # A claimed peer has its own closure and cannot join this group.
                 if extend and other[1] > span[1]:
-                    if other[1] + SET_ASIDE_SLACK > right:
+                    if other[1] + slack > right:
                         return 'unproven', pended, ()
                     span = span[0], other[1]
                 if (
@@ -989,10 +1007,15 @@ def _heads_met(client, uid, coll, state, held, rows, page):
     spans = [span for span in map(_speech_span, rows) if span is not None] if held else []
     if not spans:
         return set()
+    heads = _held_head_spans(client, uid, coll, state, held, page)
+    # Several recordings of a deleted talk: one that could join that talk is not planned without them either.
+    talk = {rid for rid, why in (state.get(SET_ASIDE_REASON_FIELD) or {}).items() if why == 'target_deleted'}
+    talk = talk & heads.keys() if len(talk & heads.keys()) > 1 else set()
+    slack = {rid: _talk_slack() if rid in talk else SET_ASIDE_SLACK for rid in heads}
     return {
         rid
-        for rid, span in _held_head_spans(client, uid, coll, state, held, page).items()
-        if rid in held and (span is None or any(_spans_meet(span, other) for other in spans))
+        for rid, span in heads.items()
+        if rid in held and (span is None or any(_spans_meet(span, other, slack[rid]) for other in spans))
     }
 
 
@@ -2227,6 +2250,28 @@ def _deleted_head(gone, rows, existing, recordings):
     return feeders[0] if (recordings.get(feeders[0]) or {}).get('v3_pending') is True else None
 
 
+def _deleted_group(gone, rows, existing, recordings):
+    """The pending recordings behind the earliest refused talk, oldest first, when no single one feeds every
+    deleted id; () when they cannot be told apart from other work. Every planned window that shares a recording
+    with the talk brings its own recordings in, and none of them may already feed a stored conversation."""
+    if not _deleted_feeders(gone, rows, existing):
+        return ()
+    feeds = {row['id']: _direct_documents(row) - {row['id']} for row in rows}
+    first = min((row for row in rows if row['id'] in gone), key=lambda row: (row['started_at'], row['id']))
+    group, before = set(feeds[first['id']]), None
+    while group != before:
+        before = set(group)
+        joined = [cid for cid, sources in feeds.items() if sources & before]
+        group.update(*(feeds[cid] for cid in joined))
+    members = [recordings.get(rid) or {} for rid in group]
+    if any(cid in existing for cid in joined) or any(
+        row.get('v3_pending') is not True or row.get('claims') or not isinstance(row.get('started_at'), datetime)
+        for row in members
+    ):
+        return ()
+    return tuple(sorted(group, key=lambda rid: (recordings[rid]['started_at'], rid)))
+
+
 def _deleted_targets(gone, rows, existing, recordings):
     """What a ``target_deleted`` park may log about the planned ids that hold a deletion tombstone: how many are
     new windows, stored rows or patched neighbours, and how many recordings (and pending ones) feed them."""
@@ -2811,6 +2856,9 @@ def commit_projection(
                 conflict = Conflict('target_deleted')
                 conflict.feeders = _deleted_feeders(gone, batch_rows, existing)
                 conflict.head = _deleted_head(gone, batch_rows, existing, recordings)
+                if conflict.head is None and _deleted_feeders(gone, batch_rows, existing):
+                    conflict.group = _deleted_group(gone, rows, existing, recordings)
+                    conflict.head = next(iter(conflict.group), None)
                 conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
                 raise conflict
 
