@@ -51,11 +51,13 @@ A terminal deletion marker or soft deletion permits cleanup. A missing card
 without a marker, or a marker with only `kept_by_merge`, leaves publication
 closed and enters `missing`. The worker checks again hourly. An explicit
 notice wakes it immediately. After seven days from enqueue, the shortest
-supported staging lifetime, it also checks for natural expiry. Only an empty
-version listing for a chunk permits retirement of that chunk's database row.
-The worker never deletes a staged object on this evidence. A hold, a failed
-listing or a stalled bucket lifecycle can extend the wait. Account erasure
-and privacy refusals still run independently.
+supported staging lifetime, it also checks for natural expiry. Once all staged
+versions are gone, the worker clears the expired object reference. Only a
+chunk without a result can then be removed. A retained result may be the last
+copy of someone's words. Its row stays fenced in `missing` with no age limit
+until new evidence changes the verdict. The worker never deletes a staged
+object on missing evidence. Account erasure, explicit notices and privacy
+refusals still run independently.
 
 The backlog metric uses the reason saved on the row. `held`, `owner_deleting`,
 `missing` and `restore` are expected waits and retry hourly.

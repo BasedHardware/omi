@@ -505,6 +505,11 @@ or `sum(increase(omi_session_privacy_missing_waits_total[10m])) > 0`.
 The counter counts committed entries into this wait. A later re-entry after
 another reason can count again. The gauge includes rows from before a restart.
 
+`max(omi_session_privacy_missing_results_over_week)` counts result-bearing
+chunk rows in unresolved `missing` cleanups enqueued over seven days ago.
+Both replicas see the same rows. The count includes unpublished text and
+saved replies and does not depend on whether audio has already expired.
+
 `omi_session_privacy_purge_failures_total` counts failed age reads and failed
 cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.
 `omi_go_batch_publication_failures_total` counts deferred publication attempts

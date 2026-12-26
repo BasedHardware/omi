@@ -136,57 +136,6 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 	return s.settle(ctx, err, waitPurgeSQL(), uid, conversation)
 }
 
-// Only a confirmed deletion permits storage deletes. Without proof, the bucket
-// expires audio and results before their database rows can be retired.
-// A wait leaves the transaction usable, as in runPurge.
-func (s Store) verify(ctx context.Context, tx pgx.Tx, e *slice, uid, conversation string, checkStorage bool) (wait, err error) {
-	if e.Verify == nil {
-		return nil, errors.New("missing conversation authority")
-	}
-	verdict, err := e.Verify(ctx, uid, conversation)
-	if err != nil {
-		return nil, err
-	}
-	switch verdict {
-	case VerdictDeleted:
-		return nil, nil
-	case VerdictMissing:
-		// Seven days is the shortest bucket rule. Longer rules, replacement
-		// copies and delayed lifecycle runs are respected by checking every prefix.
-		if !checkStorage {
-			_, err = tx.Exec(ctx, waitRangeSQL, uid, conversation)
-			return errMissing, err
-		}
-		e.Remove = e.requireExpired
-		return nil, nil
-	case VerdictOwnerDeleting:
-		// Until it is fenced, a purge blocks every capture without a target. This one can wait
-		// for days, so give it the recording's own range.
-		_, err = tx.Exec(ctx, waitRangeSQL, uid, conversation)
-		return errOwnerDeleting, err
-	case VerdictLive:
-		// Dropping the row would leave the session marked deleted with nothing to find it by.
-		_, err = tx.Exec(ctx, waitRangeSQL, uid, conversation)
-		return errRestore, err
-	case VerdictUnknown:
-	}
-	return nil, errors.New("unknown conversation state")
-}
-
-func (w *slice) requireExpired(ctx context.Context, uid, key string) error {
-	if w.Expired == nil || key == "" {
-		return errors.New("missing staging expiry check")
-	}
-	expired, err := w.Expired(ctx, uid, key)
-	if err != nil {
-		return err
-	}
-	if !expired {
-		return errMissing
-	}
-	return nil
-}
-
 func (s Store) purgeRefusedStaging(ctx context.Context, e Eraser) (bool, error) {
 	var uid, key string
 	var found bool
@@ -276,7 +225,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	if err = work.permit(ctx, uid); err != nil {
 		return err, nil
 	}
-	done, err := purgeObjects(ctx, tx, uid, conversation, work.remove)
+	done, err := purgeObjects(ctx, tx, uid, conversation, work)
 	if errors.Is(err, ErrStorage) || errors.Is(err, errMissing) {
 		return err, nil
 	}
@@ -375,8 +324,13 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 // purgeChunksSQL lists one page of a conversation's chunks. Each branch is
 // keyed by the owner, so neither joins nor sorts the whole chunk table; an OR
 // across a LEFT JOIN did both and spilled to disk on every page.
-const purgeChunksSQL = `SELECT chunk_key FROM (
-	SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING (uid,session_id) WHERE s.` + matchesPurge + `
+const purgeChunksSQL = boundChunks + silentChunks
+
+// An expired link with a retained result must not take a slot on every page.
+const expiredChunksSQL = boundChunks + ` AND (c.result IS NULL OR c.object_uri IS NOT NULL)` + silentChunks
+const boundChunks = `SELECT chunk_key FROM (
+ SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING (uid,session_id) WHERE s.` + matchesPurge
+const silentChunks = `
 	UNION
 	SELECT c.chunk_key FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
 		AND c.metadata->>'conversation_id'=$2
@@ -422,13 +376,18 @@ const countRemovedSQL = `INSERT INTO session_audio_reservations(uid,request_key,
  AND (k<>'fresh:' OR metadata->'fresh'='true'::jsonb)
  ON CONFLICT(uid,request_key) DO UPDATE SET seconds=session_audio_reservations.seconds+excluded.seconds`
 
-func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
+func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, work *slice) (bool, error) {
+	remove := work.remove
 	if conversation == "" {
 		err := remove(ctx, uid, "")
 		return err == nil, err
 	}
 	const pageSize = 16
-	rows, err := tx.Query(ctx, purgeChunksSQL, uid, conversation, pageSize)
+	query := purgeChunksSQL
+	if work.expiryOnly {
+		query = expiredChunksSQL
+	}
+	rows, err := tx.Query(ctx, query, uid, conversation, pageSize)
 	if err != nil {
 		return false, err
 	}
@@ -446,24 +405,43 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		if err := remove(ctx, uid, key); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(ctx, savePurgeReceiptSQL, uid, key); err != nil {
+		if err := work.retireChunk(ctx, tx, uid, conversation, key); err != nil {
 			return false, err
 		}
-		// The standalone ID fences only the initiating chunk. Preserve exact
-		// replay evidence for each additional key as its last mapping goes
-		// away. Finished, rangeless fences never dispatch a conversation purge.
-		k := session.IdempotencyKey(key)
-		if _, err := tx.Exec(ctx, `WITH removed AS (
+	}
+	if len(keys) == pageSize {
+		return false, nil
+	}
+	if work.expiryOnly {
+		return checkRetained(ctx, tx, uid, conversation)
+	}
+	return true, nil
+}
+
+func (w *slice) retireChunk(ctx context.Context, tx pgx.Tx, uid, conversation, key string) error {
+	if w.expiryOnly {
+		keep, err := expireAudioLink(ctx, tx, uid, key)
+		if err != nil || keep {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, savePurgeReceiptSQL, uid, key); err != nil {
+		return err
+	}
+	// The standalone ID fences only the initiating chunk. Preserve exact
+	// replay evidence for each additional key as its last mapping goes
+	// away. Finished, rangeless fences never dispatch a conversation purge.
+	k := session.IdempotencyKey(key)
+	if _, err := tx.Exec(ctx, `WITH removed AS (
 			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind,state,speech_seconds,metadata
 			), returned AS (`+returnReservedSQL+`), counted AS (`+countRemovedSQL+`)
 			INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at)
 			SELECT $1,$3,clock_timestamp(),clock_timestamp() FROM removed
 			WHERE kind='external_upload' AND session_id=$4 AND session_id<>$5
 			ON CONFLICT DO NOTHING`, uid, key, k.ReplayFence(), conversation, k.SessionID()); err != nil {
-			return false, err
-		}
+		return err
 	}
-	return len(keys) < pageSize, nil
+	return nil
 }
 
 func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {

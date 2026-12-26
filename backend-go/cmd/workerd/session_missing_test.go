@@ -12,7 +12,7 @@ import (
 )
 
 func TestMissingConversationWaitsForEvidence(t *testing.T) {
-	for _, tc := range []string{"own marker", "merged marker", "explicit notice", "restored", "expiry", "held", "account"} {
+	for _, tc := range []string{"own marker", "merged marker", "explicit notice", "restored", "expiry", "expired account", "mixed", "held", "account"} {
 		t.Run(tc, func(t *testing.T) {
 			ctx := t.Context()
 			f := lateWords(t, func(f *recordFixture) {
@@ -56,6 +56,7 @@ func TestMissingConversationWaitsForEvidence(t *testing.T) {
 			}
 			pass()
 			pass()
+			checkMissingResults(t, f, p, 0)
 			if f.count("SELECT count(*) FROM session_privacy_purges WHERE wait_reason='missing' AND retry_at > now() AND finished_at IS NULL") != 1 ||
 				f.count("SELECT count(*) FROM session_chunks WHERE result IS NOT NULL") != 2 || probes != 0 || removals != 0 || metricValue(t, p.missing) != 1 {
 				t.Fatal("missing conversation did not wait once with both parts intact")
@@ -80,7 +81,7 @@ func TestMissingConversationWaitsForEvidence(t *testing.T) {
 				pass()
 				f.checkKept()
 				return
-			case "expiry", "held":
+			case "expiry", "expired account", "mixed", "held":
 				exec("UPDATE session_privacy_purges SET enqueued_at=now()-interval '15 days'")
 				pass()
 				held = tc == "held"
@@ -101,12 +102,36 @@ func TestMissingConversationWaitsForEvidence(t *testing.T) {
 				}
 				e.Expired = check
 				expired = true
-				pass()
-				f.checkErased(f.sid)
-				if removals != 0 {
-					t.Fatal("deleted staged copies without proof")
+				want := 2
+				if tc == "mixed" {
+					exec(`UPDATE session_chunks SET result=NULL, speech_seconds=0 WHERE chunk_key=(SELECT min(chunk_key) FROM session_chunks)`)
+					want = 1
 				}
-				return
+				snapshot := func() string {
+					t.Helper()
+					var text string
+					if err := f.pool.QueryRow(ctx, `SELECT string_agg(result::text,',' ORDER BY chunk_key) FROM session_chunks WHERE result IS NOT NULL`).Scan(&text); err != nil {
+						t.Fatal(err)
+					}
+					return text
+				}
+				before := snapshot()
+				pass()
+				pass()
+				if removals != 0 || f.count("SELECT count(*) FROM session_chunks") != want ||
+					f.count("SELECT count(*) FROM session_chunks WHERE object_uri IS NULL AND object_generation IS NULL AND result IS NOT NULL") != want ||
+					f.count("SELECT count(*) FROM session_privacy_purges WHERE wait_reason='missing' AND finished_at IS NULL AND retry_at>now()") != 1 || before != snapshot() {
+					t.Fatal("expiry changed retained words, retained audio links or ended the wait")
+				}
+				checkMissingResults(t, f, p, want)
+				if tc != "expired account" {
+					f.writeTombstone(f.sid)
+					pass()
+					f.checkErased(f.sid)
+					checkMissingResults(t, f, p, 0)
+					return
+				}
+				fallthrough
 			case "account":
 				if err := f.privacy.Apply(ctx, sessionprivacy.Notice{UID: f.uid, Revision: time.Now().Truncate(time.Microsecond), Refused: true, Deleting: true}); err != nil {
 					t.Fatal(err)
@@ -115,6 +140,7 @@ func TestMissingConversationWaitsForEvidence(t *testing.T) {
 					pass()
 				}
 				f.checkErased("")
+				checkMissingResults(t, f, p, 0)
 				return
 			}
 			pass()
@@ -181,5 +207,17 @@ func TestMergeMarkerFollowsLastTarget(t *testing.T) {
 				f.checkKept()
 			}
 		})
+	}
+}
+
+func checkMissingResults(t *testing.T, f *recordFixture, p sessionPurger, want int) {
+	t.Helper()
+	backlog, err := f.privacy.Backlog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.observe(backlog)
+	if got := metricValue(t, p.missingResults); got != float64(want) {
+		t.Fatalf("waiting results %v, want %d", got, want)
 	}
 }

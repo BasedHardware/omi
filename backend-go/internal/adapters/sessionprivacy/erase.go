@@ -88,9 +88,10 @@ const (
 type slice struct {
 	Eraser
 
-	cancel  context.CancelFunc
-	release func(context.Context) error
-	unknown bool
+	cancel     context.CancelFunc
+	release    func(context.Context) error
+	unknown    bool
+	expiryOnly bool
 }
 
 func (e Eraser) slice(ctx context.Context) (context.Context, *slice) {

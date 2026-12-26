@@ -78,4 +78,18 @@ func TestPurgeChunksPlan(t *testing.T) {
 		}
 	}
 	pgtest.CheckPlan(t, s.pool, "chunks", purgeChunksSQL, "7", "conv", 16)
+	pgtest.CheckPlan(t, s.pool, "expired", expiredChunksSQL, "7", "conv", 16)
+	_, setupErr := s.pool.Exec(ctx, `
+ UPDATE sessions SET target_conversation_id='conv' WHERE uid='7' AND session_id='s2';
+ UPDATE session_chunks SET result='{"text":"fixture"}' WHERE uid IN ('7','8') AND session_id IS NOT NULL;
+ INSERT INTO session_privacy_purges(uid,conversation_id,inferred,wait_reason,enqueued_at)
+ VALUES ('7','conv',true,'missing',now()-interval '8 days')`)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	pgtest.CheckPlan(t, s.pool, "missingResults", "SELECT ("+missingResultsSQL+") FROM session_privacy_purges p")
+	groups, readErr := s.Backlog(ctx)
+	if readErr != nil || len(groups) != 1 || groups[0].MissingResults != 2 {
+		t.Fatalf("expected bound and provisional results for this owner only, got %+v, %v", groups, readErr)
+	}
 }
