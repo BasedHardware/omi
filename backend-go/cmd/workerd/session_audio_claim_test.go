@@ -207,6 +207,12 @@ func TestAudioClaimSharesABatchBetweenNewAndOldest(t *testing.T) {
 		for _, claim := range claims {
 			ids = append(ids, claim.ID)
 		}
+		// The saver may stop early, so the oldest come after every three new ones, not at the end.
+		for i, id := range ids {
+			if strings.HasPrefix(want, "new0") && strings.HasPrefix(id, "old") != (i%4 == 3) {
+				t.Fatalf("order of the claim: %v", ids)
+			}
+		}
 		slices.Sort(ids)
 		if got := strings.Join(ids, " "); got != want {
 			t.Fatalf("claimed %q, want %q", got, want)

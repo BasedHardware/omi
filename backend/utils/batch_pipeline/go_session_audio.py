@@ -72,7 +72,8 @@ SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'sta
 # The owed outcomes are asked for again; the others are final. ``merging``: a merge is running on the target.
 # ``target_changed``: the target was merged away or deleted while the audio was written.
 # ``handed_back``: the saver stored the pieces, and Cloud Run is asked to list them with the conversation's raw audio.
-OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back')
+# ``unplaced``: the v3 builder has not placed the text of an undated recording yet, and may still hide it.
+OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back', 'unplaced')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
 # ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played. Also one
 # that is hidden as from before pairing (``before_pairing``): a hidden recording is not saved.
@@ -166,6 +167,12 @@ def _target(client, uid, session, conversation_id) -> tuple[str, str, dict | Non
 def _live(conversation_id, row) -> tuple[str, str, dict]:
     merging = row.get('status') == 'merging' or row.get('merge_job_id')
     return ('merging' if merging else 'live'), conversation_id, row
+
+
+def _unplaced(row) -> bool:
+    """Only an undated recording can be hidden as from before pairing after its text is published. The builder decides
+    it in the commit that clears ``v3_pending``, which the text itself had set."""
+    return row.get('capture_time_trust') == 'untrusted' and bool(row.get('v3_pending'))
 
 
 def _policy(client, uid, row) -> tuple[str | None, str]:
@@ -323,7 +330,7 @@ def _save_piece(save: '_Save', piece: dict) -> str:
             return refusal
         save.level = level
         save.owe()
-        created = lambda blob: save.unchecked.append((key, blob))
+        created = lambda blob: save.wrote(key, blob)
         results = [piece_audio.store(save.uid, save.target, at, pcm, save.level, created) for at, pcm in cuts]
     except Exception as error:
         if transient(error):
@@ -365,6 +372,7 @@ class _Save:
         self.obligation: str | None = None
         self.states: dict[str, str] = {}  # What is still to be recorded.
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
+        self.written: list[tuple[str, Any]] = []  # Written, and not yet recorded as saved.
 
     def owe(self) -> None:
         """Written before the first upload. A delete and a manual merge owe their own later erasures, but an account
@@ -373,26 +381,34 @@ class _Save:
         if self.obligation is None:
             self.obligation = session_audio_purge_jobs.owe(self.uid, self.target)
 
+    def wrote(self, key: str, blob) -> None:
+        self.unchecked.append((key, blob))
+        self.written.append((key, blob))
+
     def check_owner(self) -> tuple[str | None, str]:
         """``_policy`` now. The owner may have turned sync off while the last piece was uploaded, so what this save
         wrote since the previous look is then erased: those generations only, never an object it found."""
         refusal, level = _policy(self.client, self.uid, self.row)
         if refusal == 'sync_off' and self.unchecked:
-            with storage.audio_purge_gate(self.uid):
-                for _, blob in self.unchecked:
-                    try:
-                        audio_purge.delete_generation(blob)
-                    except NotFound:
-                        pass  # Another erasure was first.
-            relist = self._relist()
-            erased = {key for key, _ in self.unchecked}  # A piece can have written several objects.
-            PIECES.labels('erased').inc(len(erased))
-            logger.info('event=go_session_audio outcome=erased pieces=%d relist=%s', len(erased), relist)
-            for key in erased:
-                if self.states.pop(key, None) == 'saved':
-                    self.counts['stored'] -= 1
+            self._erase(self.unchecked)
         self.unchecked = []
         return refusal, level
+
+    def _erase(self, objects) -> None:
+        with storage.audio_purge_gate(self.uid):
+            for _, blob in objects:
+                try:
+                    audio_purge.delete_generation(blob)
+                except NotFound:
+                    pass  # Another erasure was first.
+        relist = self._relist()
+        erased = {key for key, _ in objects}  # A piece can have written several objects.
+        PIECES.labels('erased').inc(len(erased))
+        logger.info('event=go_session_audio outcome=erased pieces=%d relist=%s', len(erased), relist)
+        for key in erased:
+            if self.states.pop(key, None) == 'saved':
+                self.counts['stored'] -= 1
+        self.written = [(key, blob) for key, blob in self.written if key not in erased]
 
     def _relist(self) -> str:
         """A save running beside this one may have listed what was just erased, and one listed object that is gone
@@ -405,12 +421,18 @@ class _Save:
             return 'failed'
 
     def _moved(self) -> str | None:
-        """Only a target that is still the same live conversation after a write may be recorded."""
+        """Only a target that is still the same live conversation after a write may be recorded. One that was hidden
+        meanwhile loses what this save wrote and did not record: those generations only, and only when the row that was
+        just read says so. The staged copies stay, so a later save can store them again."""
         if self.obligation is None:
             return None
-        state, now, _ = _target(self.client, self.uid, self.session, self.origin)
+        state, now, row = _target(self.client, self.uid, self.session, self.origin)
         if (state, now) == ('live', self.target):
-            return None
+            if not is_pre_pairing_quarantined(row):
+                return None
+            if self.written:
+                self._erase(self.written)
+            return 'before_pairing'
         return 'merging' if state == 'merging' else 'target_changed'
 
     def run(self, pieces) -> tuple[str, dict[str, str]]:
@@ -452,6 +474,7 @@ class _Save:
                     return moved
                 go_session.settle_audio(self.uid, self.session, ready, finished=False)
                 self.states = {key: state for key, state in self.states.items() if key in waiting}
+                self.written = [(key, blob) for key, blob in self.written if key in waiting]
             advanced = advanced or result in FINAL
             if advanced and not self.dry_run and time.monotonic() >= self.deadline:
                 break
@@ -528,6 +551,8 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
         outcome, level = _policy(client, uid, row)
         if outcome is None and is_pre_pairing_quarantined(row):
             outcome, kept = 'row_sync_off', 'before_pairing'
+        elif outcome is None and _unplaced(row):
+            outcome = 'unplaced'
         elif outcome is None and row.get('v3_derived'):
             outcome = 'unlisted_card'
         if outcome is None:
@@ -544,6 +569,8 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
                     work = _Save(client, uid, session, origin, target, row, level, dry_run, deadline, last_try)
                     counts = work.counts
                     outcome, states = work.run(pieces)
+                    if outcome == 'before_pairing':
+                        outcome, kept = 'row_sync_off', outcome
             except legal_holds.DestructiveOperationInProgress:
                 if not dry_run:
                     SESSIONS.labels('gate_busy').inc()

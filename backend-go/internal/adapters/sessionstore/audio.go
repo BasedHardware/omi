@@ -84,6 +84,7 @@ func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget,
 //
 // The saver has a daily budget, so days that went unsaved are caught up beside new recordings, not before them. Three
 // of four places go to what was published in the last day, longest owed first, and the rest to the longest owed of all.
+// They come mixed in that proportion: the saver may stop before the end of its claim, and every part of it loses alike.
 func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]AudioTarget, error) {
 	recent, err := s.claimAudio(ctx, now, now.Add(-24*time.Hour), limit-limit/4)
 	if err != nil {
@@ -91,7 +92,18 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]Aud
 	}
 	// A failure here leaves the leases above to expire.
 	oldest, err := s.claimAudio(ctx, now, time.Time{}, limit-len(recent))
-	return append(recent, oldest...), err
+	return mixAudio(recent, oldest), err
+}
+
+// mixAudio puts one of the oldest after every three recent ones, as far as both reach.
+func mixAudio(recent, oldest []AudioTarget) []AudioTarget {
+	mixed := make([]AudioTarget, 0, len(recent)+len(oldest))
+	for len(recent) > 0 && len(oldest) > 0 {
+		n := min(3, len(recent))
+		mixed = append(append(mixed, recent[:n]...), oldest[0])
+		recent, oldest = recent[n:], oldest[1:]
+	}
+	return append(append(mixed, recent...), oldest...)
 }
 
 // claimAudio leases owed sessions published since then, in retry order.
