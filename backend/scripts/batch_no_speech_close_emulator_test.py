@@ -146,13 +146,14 @@ def test_the_program_plans_closes_checks_and_undoes(plane, monkeypatch, tmp_path
     skipped = run('plan', 'none.json', '--exclude', str(lists['same']))
     assert skipped['uploads'] == {'excluded': 1} and skipped['people'] == 0
     planned = run('plan', 'plan.json', '--exclude', str(lists['other']))
-    assert (planned['pieces'], planned['uploads'], planned['people']) == (
+    assert (planned['pieces_named'], planned['uploads'], planned['people'], planned['closes_pieces']) == (
         {'can_close': 1, 'not_parked': 2},
-        {'closed': 1},
+        {'can_close': 1},
+        1,
         1,
     )
     assert stat.S_IMODE((tmp_path / 'plan.json').stat().st_mode) == 0o600
-    assert planned['reads_an_hour_after_apply_at_most'] == 1 and UID not in json.dumps(planned)
+    assert UID not in json.dumps(planned)
     assert everything(client) == before
     checksum = ('--checksum', planned['checksum'])
 

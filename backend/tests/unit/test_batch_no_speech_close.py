@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
 
 from google.cloud.firestore_v1 import DELETE_FIELD
 import pytest
@@ -17,6 +18,7 @@ from database.batch_pipeline_recovery_fence import NO_SPEECH_CLOSE, RecoveryFenc
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_terminal_empty import EMPTY_FAILURE
 from database.legal_holds import LEGAL_HOLD_SCHEMA_VERSION, LegalHoldActive
+from scripts import batch_no_speech_close as script
 from scripts.batch_no_speech_close import uploads_of
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import intake
@@ -247,6 +249,73 @@ def test_an_upload_whose_talk_changed_is_not_reopened(upload, found):
     assert client.rows == before
 
 
+def _newer(client):
+    return _row(client, 'results', 'talk-1')['result']
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        lambda client: _newer(client).update(outcome='silence'),
+        lambda client: _row(client, 'results', 'talk-1').update(projection_parts={'0': {'state': 'ready'}}),
+        lambda client: _row(client, 'results', 'talk-1')['projection'].update(speech_seconds=9),
+        lambda client: _row(client, 'jobs', 'talk-1').update(speech_redrive={'state': 'prepared'}),
+        lambda client: _row(client, 'jobs', 'talk-1').update(state='result_ready'),
+        lambda client: client.rows.pop((KEYS['intakes'], JOB)),
+        lambda client: _row(client, 'jobs', 'quiet').update(state='quarantined'),
+        lambda client: _row(client, 'jobs', 'quiet')[NO_SPEECH_CLOSE].update(plan='other'),
+    ],
+)
+def test_an_upload_with_something_newer_is_not_reopened(upload, change):
+    """The old summary would come back beside a newer result, or a repair would find its upload open again."""
+    client = upload[0]
+    assert _close(upload) == 'closed'
+    change(client)
+    before = deepcopy(client.rows)
+    assert _reopen(upload) == 'upload_changed'
+    assert client.rows == before
+
+
+@pytest.mark.parametrize(
+    'path, fields',
+    [
+        (('users', UID), {'data_protection_level': 'e2ee'}),
+        ((PRIVACY_COLLECTION, privacy_owner_key(UID)), {'generation': 1}),
+    ],
+)
+def test_nothing_is_reopened_after_a_privacy_change(upload, path, fields):
+    client = upload[0]
+    assert _close(upload) == 'closed'
+    client.rows.setdefault(path, {}).update(fields)
+    before = deepcopy(client.rows)
+    with pytest.raises(BatchPrivacyBlocked):
+        _reopen(upload)
+    assert client.rows == before
+
+
+def test_an_end_within_a_day_is_not_put_back(upload):
+    client = upload[0]
+    for hours, back in ((23, False), (25, True)):
+        end = datetime.fromtimestamp(NOW, timezone.utc) + timedelta(days=2, hours=hours)
+        _ledger(client)['expires_at'] = _row(client, 'intakes', JOB)['expires_at'] = end
+        assert _close(upload) == 'closed' and _reopen(upload, NOW + 2 * DAY) == 'reopened'
+        assert [(_ledger(client)['expires_at'] == end), (_row(client, 'intakes', JOB)['expires_at'] == end)] == [
+            back
+        ] * 2
+
+
+def test_the_copies_of_every_changed_row_are_refreshed(upload, monkeypatch):
+    client, told = upload[0], []
+    monkeypatch.setattr(closing, 'mirror_refresh', lambda _namespace, rows: told.append(set(rows)))
+    before = deepcopy(client.rows)
+    assert _close(upload) == 'closed'
+    once = deepcopy(client.rows)
+    assert _reopen(upload) == 'reopened'
+    for rows, (old, new) in zip(told, ((before, once), (once, client.rows)), strict=True):
+        changed = {path for path in old if old[path] != new[path] and path[0] != 'users'}
+        assert {(KEYS[table], key) for table, key in rows} >= changed and changed
+
+
 def test_an_end_that_has_passed_is_not_put_back(upload):
     """The partial record of an old upload ends by itself. Reopened after that day, it must not go at once."""
     client = upload[0]
@@ -304,12 +373,15 @@ def test_a_talk_whose_parts_are_all_on_a_card_does_not_stop_it(upload):
 def test_asking_writes_nothing_and_a_legal_hold_is_an_answer(upload):
     client, _, close = upload
     before = deepcopy(client.rows)
-    assert close.close(UID, CONTENT, 'plan', NOW, write=False) == 'closed'
+    assert close.ask(UID, CONTENT, NOW) == 1  # the pieces it would close
     assert client.rows == before and client.read_only is True
     hold = {'schema_version': LEGAL_HOLD_SCHEMA_VERSION, 'issuer': 'admin', 'active': True}
     client.rows[('legal_holds', UID)] = hold
     with pytest.raises(LegalHoldActive):
         close.close(UID, CONTENT, 'plan', NOW)
+    assert script.asked(close.ask, UID, CONTENT, NOW) == 'legal_hold'
+    client.rows[('legal_holds', UID)] = {'active': 'broken'}
+    assert script.asked(close.close, UID, CONTENT, 'plan', NOW) == 'legal_hold_unreadable'
     del client.rows[('legal_holds', UID)]
     assert client.rows == before
 
@@ -386,16 +458,19 @@ def _binding(**fields):
         (_set('jobs', 'talk-1', expires_at=NOW), 'has_an_end'),
         (_set('jobs', 'quiet', expires_at=NOW), 'has_an_end'),
         (_set('jobs', 'talk-1', owner_id='someone-else'), 'upload_changed'),
-        (_set('jobs', 'quiet', lease_until=None), 'malformed'),
-        (_set('jobs', 'quiet', projection_binding='broken'), 'malformed'),
+        (_set('jobs', 'quiet', lease_until=None), 'malformed_TypeError'),
+        (_set('jobs', 'quiet', projection_binding='broken'), 'malformed_AttributeError'),
         (_set('results', 'talk-1', projection_state='erased', owner_key='someone-else'), 'sibling_waits'),
         (_binding(content_id=None), 'malformed'),
-        (_set('jobs', 'quiet', capture_at='broken'), 'malformed'),
-        (lambda client: client.rows[(KEYS['jobs'], 'quiet')].pop('capture_at'), 'malformed'),
-        (lambda client: client.rows[(KEYS['jobs'], 'quiet')]['projection_binding'].pop('segment_ids'), 'malformed'),
-        (_binding(unknown='field'), 'malformed'),
-        (_set('results', 'talk-1', projection='broken'), 'malformed'),
-        (_of_ledger(batch_pipeline=None), 'malformed'),
+        (_set('jobs', 'quiet', capture_at='broken'), 'malformed_ValueError'),
+        (lambda client: client.rows[(KEYS['jobs'], 'quiet')].pop('capture_at'), 'malformed_KeyError'),
+        (
+            lambda client: client.rows[(KEYS['jobs'], 'quiet')]['projection_binding'].pop('segment_ids'),
+            'malformed_KeyError',
+        ),
+        (_binding(unknown='field'), 'malformed_TypeError'),
+        (_set('results', 'talk-1', projection='broken'), 'malformed_AttributeError'),
+        (_of_ledger(batch_pipeline=None), 'malformed_TypeError'),
         (_set('jobs', 'talk-1', state='result_ready'), 'sibling_waits'),
         (_set('intakes', JOB, owner_cancelled_at=NOW), 'upload_changed'),
         (_set('intakes', JOB, coalesce_group='group'), 'upload_changed'),
@@ -436,6 +511,18 @@ def test_a_privacy_change_or_a_deletion_stops_it(upload, path, fields):
     assert client.rows == before
 
 
+@pytest.mark.parametrize('told', ['new_memories', 'updated_memories'])
+def test_a_deleted_talk_of_a_piece_beside_it_stops_it(upload, told):
+    client = upload[0]
+    _ledger(client)['result'] = {**PARTIAL, 'updated_memories': [], told: ['beside']}
+    assert upload[2].ask(UID, CONTENT, NOW) == 1
+    client.rows[('users', UID, 'deleted_conversations', 'beside')] = {'deleted': True}
+    before = deepcopy(client.rows)
+    with pytest.raises(BatchPrivacyBlocked):
+        _close(upload)
+    assert client.rows == before
+
+
 def test_the_highest_of_all_measurements_counts(upload):
     job = _row(upload[0], 'jobs', 'quiet')
     assert refusal({**job, 'worker_vad_receipt': _receipt(job, 1.99)}, NOW) is None
@@ -446,13 +533,77 @@ def test_the_highest_of_all_measurements_counts(upload):
 
 
 @pytest.mark.parametrize(
-    'broken', [{'recovery': 'broken'}, {'projection_binding': 'broken'}, {'projection_binding': {}}, {'owner_id': None}]
+    'broken, reason',
+    [
+        ({'recovery': 'broken'}, 'malformed_AttributeError'),
+        ({'projection_binding': 'broken'}, 'malformed_AttributeError'),
+        ({'projection_binding': {}}, 'malformed'),
+        ({'owner_id': None}, 'malformed'),
+        ({'owner_id': 7}, 'malformed'),
+        ({'projection_binding': {'content_id': 7}}, 'malformed'),
+        ({'projection_binding': {'content_id': {'a': 1}}}, 'malformed'),
+    ],
 )
-def test_the_plan_counts_a_malformed_piece_and_goes_on(upload, broken):
+def test_the_plan_counts_a_malformed_piece_and_goes_on(upload, broken, reason):
     client, store, _ = upload
     client.rows[(KEYS['jobs'], 'another')] = {**deepcopy(_row(client, 'jobs', 'quiet')), **broken}
     found, counted = uploads_of(store, ['another', 'quiet'], NOW)
-    assert (found, counted) == ([(UID, CONTENT)], {'can_close': 1, 'malformed': 1})
+    assert (found, counted) == ([(UID, CONTENT)], {'can_close': 1, reason: 1})
+
+
+@pytest.fixture
+def run(upload, monkeypatch, tmp_path):
+    """The program itself on the rows of the test. ``run(step, ...)`` gives what it prints."""
+    client, store, _ = upload
+    monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', 'synthetic')
+    monkeypatch.setattr(script.firestore, 'Client', lambda **_: client)
+    monkeypatch.setattr(script, 'FirestoreStore', lambda *_, **__: store)
+    monkeypatch.setattr(script.logging, 'disable', lambda *_: None)
+    others = tmp_path / 'others.csv'
+    others.write_text('uid\nsomebody-else\n')
+
+    def go(step, *extra, plan='plan.json', named=('quiet',)):
+        pieces = tmp_path / 'pieces.json'
+        pieces.write_text(json.dumps(list(named)))
+        pieces.chmod(0o600)
+        extra += ('--pieces', str(pieces)) if step == 'plan' else ()
+        return script.main([step, '--stage', 'prod', '--plan', str(tmp_path / plan), '--exclude', str(others), *extra])
+
+    return go
+
+
+def _another_waits(client):
+    """A second piece of the same upload waits as well, and the phone was told so."""
+    client.rows[(KEYS['jobs'], 'talk-1')] = {**deepcopy(_row(client, 'jobs', 'quiet')), 'segment_id': 'talk-1'}
+    del client.rows[(KEYS['results'], 'talk-1')]
+    _ledger(client)['result'] = {**PARTIAL, 'held_segments': 2, 'failed_segments': 2}
+
+
+def test_the_plan_counts_every_piece_an_upload_is_closed_with(upload, run, monkeypatch, tmp_path):
+    client = upload[0]
+    _another_waits(client)
+    before = deepcopy(client.rows)
+    said = run('plan')
+    assert (said['pieces_named'], said['uploads'], said['people']) == ({'can_close': 1}, {'can_close': 1}, 1)
+    assert said['closes_pieces'] == 2 and client.rows == before
+    monkeypatch.setattr(script, 'MAX_PIECES', 1)
+    with pytest.raises(SystemExit, match='more waiting pieces'):
+        run('plan', plan='too-many.json')
+    assert not (tmp_path / 'too-many.json').exists()
+
+
+def test_the_program_closes_the_plan_it_was_approved_for_and_undoes_it(upload, run):
+    client = upload[0]
+    name = ('--checksum', run('plan')['checksum'])
+    monday = deepcopy(client.rows)
+    with pytest.raises(SystemExit, match='not the plan'):
+        run('apply', '--checksum', 'another')
+    assert client.rows == monday
+    # The store of this test keeps the marker of a dropped field, and the clock is today's: only the answers are read.
+    assert run('apply', *name) == {'uploads': {'closed': 1}} and client.settled()
+    assert run('apply', *name) == {'uploads': {'already': 1}}
+    assert run('undo', *name) == {'uploads': {'reopened': 1}}
+    assert client.settled() and _ledger(client)['status'] == 'partial'
 
 
 def test_an_upload_with_only_silence_beside_it_says_so(upload):

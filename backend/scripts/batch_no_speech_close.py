@@ -3,7 +3,8 @@
 """Finish old uploads whose last waiting pieces have no words. Counts only in the output, no text or sound is read.
 
 plan   reads the pieces named in ``--pieces`` (a private JSON list of their ids), asks for the upload of each whether it
-       can be closed, writes the private plan, prints counts
+       can be closed, writes the private plan, prints counts of the pieces named, of the uploads,
+       and how many pieces they have
 apply  closes the first ``--limit`` uploads of the plan (default all). Each is one transaction that checks everything
        again, also account deletion and legal hold. A second run skips what is done.
 check  reads every upload of the plan back
@@ -37,14 +38,15 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_recovery_fence import NO_SPEECH_CLOSE
 from database.batch_pipeline_store import FirestoreStore
-from database.legal_holds import LegalHoldActive
+from database.legal_holds import LegalHoldActive, LegalHoldAuthorityUnavailable
 from database.operator_firestore import operator_firestore_database
 from database.sync_ledger import sync_content_ledger_ref
 
 OPERATION = 'batch-no-speech-close-v1'
 WORKERS = 8
 # The hourly count of stuck people reads each closed piece once, for as long as its row is kept (45 days). That pass may
-# read 20,000 rows and uses about 11,500. The runbook: all runs of 45 days together stay below this number.
+# read 20,000 rows, uses about 11,500, and publishes nothing when they run out. ``plan`` refuses more pieces than this.
+# The runbook: all runs of 45 days together stay below it.
 MAX_PIECES = 3_000
 
 
@@ -73,19 +75,21 @@ def excluded(paths: list[str]) -> set[str]:
     return accounts
 
 
-def asked(step, uid: str, content_id: str, plan: str, now: float, **options) -> str:
+def asked(step, *upload) -> int | str:
     """One upload. Only the refusals that belong to an account are answers; anything else ends the run."""
     try:
-        return step(uid, content_id, plan, now, **options)
+        return step(*upload)
     except BatchPrivacyBlocked:
         return 'privacy'
     except LegalHoldActive:
         return 'legal_hold'
+    except LegalHoldAuthorityUnavailable:
+        return 'legal_hold_unreadable'
     except ProjectionBlocked:
         return 'upload_changed'
 
 
-def each(work, uploads) -> list[str]:
+def each(work, uploads) -> list:
     with ThreadPoolExecutor(WORKERS) as pool:
         waiting = [pool.submit(work, *upload) for upload in uploads]
         try:
@@ -140,17 +144,22 @@ def main(argv=None):
         if not 0 < len(named) <= MAX_PIECES:
             raise SystemExit('refused: --pieces names no piece, or more than one run may read')
         uploads, pieces = uploads_of(store, named, now)
-        answers = each(
-            lambda uid, content: 'excluded' if uid in skip else asked(close.close, uid, content, '', now, write=False),
-            uploads,
-        )
-        chosen = [list(upload) for upload, answer in zip(uploads, answers) if answer == 'closed']
-        plan = {'operation': OPERATION, 'namespace': store.namespace, 'uploads': chosen}
+        answers = each(lambda uid, content: 'excluded' if uid in skip else asked(close.ask, uid, content, now), uploads)
+        # An upload is closed with every piece of it that waits, also those --pieces does not name.
+        chosen = [(list(upload), answer) for upload, answer in zip(uploads, answers) if isinstance(answer, int)]
+        closes = sum(waiting for _, waiting in chosen)
+        if closes > MAX_PIECES:
+            raise SystemExit('refused: these uploads have more waiting pieces than one run may close')
+        plan = {'operation': OPERATION, 'namespace': store.namespace, 'uploads': [upload for upload, _ in chosen]}
         with os.fdopen(os.open(args.plan, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as out:
             json.dump(plan, out)
-        report = {'pieces': pieces, 'uploads': Counter(answers), 'people': len({uid for uid, _ in chosen})}
-        report['reads_an_hour_after_apply_at_most'] = pieces['can_close']
-        return {**report, 'checksum': checksum(plan)}
+        return {
+            'pieces_named': pieces,
+            'uploads': Counter('can_close' if isinstance(answer, int) else answer for answer in answers),
+            'people': len({upload[0] for upload, _ in chosen}),
+            'closes_pieces': closes,  # each is one more read an hour in the count of stuck people
+            'checksum': checksum(plan),
+        }
 
     plan = json.loads(read_private(args.plan))
     if checksum(plan) != args.checksum or (plan['operation'], plan['namespace']) != (OPERATION, store.namespace):

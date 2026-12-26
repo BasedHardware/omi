@@ -13,6 +13,8 @@ the conversation or the recording erases it at once, as before.
 """
 
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import math
 from typing import Any
 
@@ -62,15 +64,20 @@ def refusal(job: dict, now: float) -> str | None:
     """Why this piece may not be closed, or None."""
     try:
         return _refusal(job, now)
-    except (AttributeError, KeyError, TypeError, ValueError):
-        return 'malformed'
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        return malformed(error)
+
+
+def malformed(error: BaseException) -> str:
+    """The kind is named because a mistake in this program looks the same as a broken row, but not the same every time."""
+    return f'malformed_{type(error).__name__}'
 
 
 def _refusal(job: dict, now: float) -> str | None:
     binding, recovery = job.get('projection_binding') or {}, job.get('recovery') or {}
     if (job.get('state'), job.get('recovery_state')) != ('quarantine_parked', 'parked'):
         return 'not_parked'
-    if not job.get('owner_id') or not binding.get('content_id'):
+    if not all(value and isinstance(value, str) for value in (job.get('owner_id'), binding.get('content_id'))):
         return 'malformed'
     if binding.get('native_record') or binding.get('record_origin'):
         return 'server_recording'
@@ -114,6 +121,13 @@ def _settled(job: dict, entry: dict, uid: str) -> bool:
     )
 
 
+def _facts(job: dict, entry: dict) -> str:
+    """What the upload's summary rests on for this sibling: its result, its card and any repair that is under way."""
+    kept = {key: job.get(key) for key in ('state', 'result', *OPERATOR_INTENTS)}
+    shown = {key: entry.get(key) for key in ('result', 'projection', 'projection_parts')}
+    return hashlib.sha256(json.dumps([kept, shown], sort_keys=True, default=str).encode()).hexdigest()
+
+
 def completed_result(partial: dict, closed: int, silent: int, total: int) -> dict:
     """What the phone is told: the conversations it was already told about, and nothing left to wait for."""
     empty = partial.get('no_recoverable_speech_segments', 0) + closed
@@ -138,10 +152,10 @@ class NoSpeechClose:
     def _ref(self, table: str, key: str) -> Any:
         return self.store.client.collection(f'{self.store.namespace}_{table}').document(key)
 
-    def _run(self, body: Any, **options: Any) -> str:
+    def _run(self, body: Any, **options: Any) -> Any:
         client, touched = self.store.client, []
 
-        def attempt(transaction: Any) -> str:
+        def attempt(transaction: Any) -> Any:
             touched.clear()
             try:
                 return body(FirestoreTransaction(client, self.store.namespace, transaction), transaction, touched)
@@ -154,8 +168,8 @@ class NoSpeechClose:
                 firestore.transactional(attempt),
                 operation_name='batch_no_speech_close',
             )
-        except Malformed:
-            return 'malformed'
+        except Malformed as error:
+            return malformed(error.__cause__ or error)
         mirror_refresh(self.store.namespace, touched)
         return outcome
 
@@ -163,11 +177,18 @@ class NoSpeechClose:
         client, namespace = self.store.client, self.store.namespace
         return [row for sid in ids for row in segment_artifacts(client, namespace, sid, transaction)]
 
-    def close(self, uid: str, content_id: str, plan: str, now: float, *, write: bool = True) -> str:
-        """``closed``, ``already`` or, with nothing written, the reason why not. ``write=False`` only asks."""
+    def ask(self, uid: str, content_id: str, now: float) -> int | str:
+        """How many pieces ``close`` would close, or the reason why not. Writes nothing."""
+        return self._close(uid, content_id, '', now, write=False)
+
+    def close(self, uid: str, content_id: str, plan: str, now: float) -> str:
+        """``closed``, ``already`` or, with nothing written, the reason why not."""
+        return self._close(uid, content_id, plan, now, write=True)
+
+    def _close(self, uid: str, content_id: str, plan: str, now: float, *, write: bool) -> Any:
         at = datetime.fromtimestamp(now, timezone.utc)
 
-        def body(tx: FirestoreTransaction, transaction: Any, touched: list) -> str:
+        def body(tx: FirestoreTransaction, transaction: Any, touched: list) -> Any:
             assert_legal_hold_inactive_transaction(transaction, self.store.client, uid=uid)
             ledger = tx.get('content', f'{uid}/{content_id}')
             partial, closed = ledger.get('result') or {}, ledger.get(NO_SPEECH_CLOSE) or {}
@@ -202,8 +223,11 @@ class NoSpeechClose:
                 if not entry:
                     if why := refusal(job, now):
                         return why
-                    # The live privacy, deletion and ownership checks of every recovery.
-                    self.fence.checked(tx, sid)
+                    # The live privacy, deletion and ownership checks of every recovery. They read the conversations of
+                    # this piece; those of the pieces beside it are the ones the phone was told about.
+                    _, binding = self.fence.checked(tx, sid)
+                    told = {*partial['new_memories'], *partial['updated_memories']}
+                    tx.check_privacy(uid, told, binding.privacy_generation)
                     pieces.append(sid)
                 elif not _settled(job, entry, uid):
                     return 'sibling_waits'
@@ -211,7 +235,7 @@ class NoSpeechClose:
                     outcome = (entry.get('result') or {}).get('outcome')
                     if outcome == 'no_recoverable_speech' and (why := _spoken(job)):
                         return why
-                    siblings[sid] = entry['projection_state']
+                    siblings[sid] = {'state': entry['projection_state'], 'facts': _facts(job, entry)}
                     silent += outcome == 'silence'
             if len(pieces) != partial['held_segments']:
                 return 'upload_changed'
@@ -223,7 +247,7 @@ class NoSpeechClose:
             if not {row['segment_id'] for row in files if row.get('kind') == 'audio'}.issuperset(pieces):
                 return 'sound_missing'
             if not write:
-                return 'closed'
+                return len(pieces)
             gone_after, forgotten_at = at + SOUND_KEPT, at + RECORDS_KEPT
 
             transaction.update(
@@ -288,17 +312,22 @@ class NoSpeechClose:
             if at >= closed['sound_until'] - REOPEN_MARGIN:
                 return 'too_late'
             ids = ledger['batch_pipeline']['segment_ids']
+            if not tx.get('intakes', ledger['job_id']):
+                return 'upload_changed'
             for sid in closed['pieces']:
                 job, _ = self.fence.checked(tx, sid, allow_no_speech_close=True)
                 if (job.get(NO_SPEECH_CLOSE) or {}).get('plan') != plan or job.get('state') != 'quarantine_parked':
                     return 'upload_changed'
             siblings = {}
-            for sid in closed['siblings']:
-                found = tx.get('results', sid).get('projection_state')
+            for sid, was in closed['siblings'].items():
+                entry = tx.get('results', sid)
+                found = entry.get('projection_state')
                 if found not in {'completed', 'erased', None}:
                     return 'upload_changed'
                 if found == 'completed':  # What was erased meanwhile stays erased.
-                    siblings[sid] = closed['siblings'][sid]
+                    if _facts(tx.get('jobs', sid), entry) != was['facts']:
+                        return 'upload_changed'  # The old summary would stand beside something newer.
+                    siblings[sid] = was['state']
             sound = self._sound(transaction, ids)
             before = closed['before']
 

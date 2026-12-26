@@ -35,16 +35,25 @@ python scripts/batch_no_speech_close.py check --stage prod --plan PLAN --checksu
 python scripts/batch_no_speech_close.py undo  --stage prod --plan PLAN --checksum SUM
 ```
 
+An answer `malformed_…` is an upload with a record that does not read as ours, with the kind of error. Nothing is written for
+it. A few are broken rows. When there are many, or many of one kind, stop: it is more likely a mistake in this program.
+
+`apply` ends with exit code 1 when the database fails or something unexpected happens. Uploads before that point may be closed
+already, each of them whole. Run `check`, then the same `apply` again: it skips what is done.
+
 `plan` writes nothing to the database. `apply` needs an approval of the checksum, and the deploy of the phone's answer
 (`durable_status`) first: without it the phone hears "failed". Start with one upload, read it back, then the rest. A
 second `apply` skips what is done.
 
 **How many.** The hourly count of stuck people reads every closed piece, for 45 days. That pass may read 20,000 rows and
-uses about 11,500. `plan` says how many reads a run adds. Keep all runs of 45 days together below 3,000 pieces.
+uses about 11,500. When they run out, the count is not published at all. An upload is closed with every piece of it that
+waits, also those `--pieces` does not name. `plan` prints that number as `closes_pieces` and refuses more than 3,000. Keep all
+runs of 45 days together below 3,000 as well.
 
 **Undo** puts every row back as it was, for 29 days. The clocks of the finished projection start anew, and a record whose
 old end date has passed keeps the later one. After 29 days the sound may be gone and `undo` answers `too_late`. What was
-erased meanwhile stays erased. When a piece changed in another way, `undo` answers `upload_changed` and writes nothing.
+erased meanwhile stays erased. When a piece or its card changed in another way, or a repair of it began, `undo` answers
+`upload_changed` and writes nothing.
 
 **Deploy and rollback.** A server without this change tells the phone that a closed upload has "failed". The app then marks
 the recording as not uploaded and sends it again. No sound is lost, but the upload comes back. So run `apply` only when
