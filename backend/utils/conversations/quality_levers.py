@@ -347,7 +347,7 @@ class MemoryGate:
         if self.claim_dedupe:
             self._index_claims(field(item, 'content'), _subject_id(item))
         other = quality_text.normalized_text(field(item, 'content'))
-        if len(other.split()) >= quality_text.MEMORY_MIN_TOKENS:
+        if quality_text.long_enough_to_compare(other):
             self.text_pool.add((_subject_id(item), other))
 
     def _load_pool(self) -> None:
@@ -391,7 +391,7 @@ class MemoryGate:
             assert self.structured_pool is not None
             return 'duplicate' if skey in self.structured_pool else None
         norm = quality_text.normalized_text(field(memory, 'content'))
-        if len(norm.split()) < quality_text.MEMORY_MIN_TOKENS:
+        if not quality_text.long_enough_to_compare(norm):
             return None
         self._load_pool()
         assert self.text_pool is not None
@@ -454,7 +454,7 @@ class MemoryGate:
                 self.structured_pool.add(skey)
             else:
                 norm = quality_text.normalized_text(field(memory, 'content'))
-                if len(norm.split()) >= quality_text.MEMORY_MIN_TOKENS:
+                if quality_text.long_enough_to_compare(norm):
                     self.text_pool.add((_subject_id(memory, subject_entity_id), norm))
         if self._claim_eligible(memory, subject_entity_id):
             self._index_claims(field(memory, 'content'), _subject_id(memory, subject_entity_id))

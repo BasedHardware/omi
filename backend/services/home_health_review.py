@@ -40,6 +40,7 @@ METADATA_FIELDS = tuple(
             *(name for name in transcribing_hold.READ_FIELDS if name != 'user_title'),
             'started_at',
             'finished_at',
+            *home_step.WAIT_FIELDS,
             'data_protection_level',
             'private_cloud_sync_enabled',
             'uses_custom_stt',
