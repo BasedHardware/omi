@@ -1961,6 +1961,41 @@ def test_owner_ticks_a_task_and_renames_the_conversation_during_summary(strict, 
     assert saved['overview'] == 'New notes'
 
 
+@pytest.mark.parametrize('latest, expected', [('', 'Generated'), ('New name', 'New name')])
+def test_summary_retry_uses_only_the_latest_title(strict, monkeypatch, latest, expected):
+    card = R[:-1] + ('card',)
+    before = {
+        'id': 'card',
+        'v3_derived': True,
+        'status': 'processing',
+        'user_title': 'Old name',
+        'structured': {'title': 'Old name'},
+    }
+    strict.rows[card] = deepcopy(before)
+    token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
+
+    def retry(client, persist):
+        persist(client.transaction())
+        # Discard the aborted attempt. Only the concurrent title edit committed.
+        strict.rows[card] = {**before, 'user_title': latest, 'structured': {'title': latest}}
+        return persist(client.transaction())
+
+    monkeypatch.setattr(writers, 'run_preloaded_transaction_with_contention_retry', retry)
+    writers.store_summary(
+        'synthetic',
+        'card',
+        token,
+        'earlier',
+        {'title': 'Generated', 'overview': 'Notes'},
+        AT,
+        summary_input=before,
+        firestore_client=strict,
+    )
+    assert strict.rows[card]['user_title'] == latest
+    assert strict.rows[card]['structured']['title'] == expected
+
+
 def test_summary_refresh_keeps_a_task_accepted_during_generation(strict, monkeypatch):
     from database.summary_task_links import read_summary_task_row
     from models.candidate import SummaryTaskReference
