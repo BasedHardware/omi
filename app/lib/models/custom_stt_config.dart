@@ -87,6 +87,22 @@ class CustomSttConfig {
       port: port,
     );
 
+    // The OpenAI provider pointed at some other server (a whisper-compatible self-hosted one) keeps
+    // the request it always sent. gpt-transcribe's request only applies to api.openai.com.
+    final savedUrl = url;
+    if (provider == SttProvider.openai &&
+        savedUrl != null &&
+        savedUrl.trim().isNotEmpty &&
+        !OpenAiTranscribe.isOpenAiTranscriptionUrl(savedUrl)) {
+      final lang = language ?? providerConfig.defaultLanguage;
+      config['params'] = {
+        'model': model != null && model!.isNotEmpty ? model! : 'whisper-1',
+        'language': lang,
+        'response_format': 'verbose_json',
+        'timestamp_granularities[]': 'segment',
+      };
+    }
+
     final defaultParams = Map<String, String>.from(config['params'] ?? {});
     final defaultHeaders = Map<String, String>.from(config['headers'] ?? {});
 
@@ -104,6 +120,13 @@ class CustomSttConfig {
     if (url != null && url!.isNotEmpty) config['url'] = url;
     if (requestType != null) config['request_type'] = requestType;
     if (audioFieldName != null) config['audio_field_name'] = audioFieldName;
+
+    // The custom provider's default `language` param must not travel next to gpt-transcribe's
+    // `languages[]` ("do not send both"), so the final params are fitted to the model they name.
+    final finalParams = config['params'];
+    if (finalParams is Map && OpenAiTranscribe.isOpenAiTranscriptionUrl(config['url']?.toString())) {
+      config['params'] = OpenAiTranscribe.migrateParams(Map<String, String>.from(finalParams));
+    }
 
     return config;
   }
@@ -160,7 +183,7 @@ class CustomSttConfig {
       return null;
     }
 
-    return CustomSttConfig(
+    return _movedOffRetiredOpenAiModels(CustomSttConfig(
       provider: SttProvider.fromString(json['provider'] ?? 'omi'),
       apiKey: json['api_key'],
       language: json['language'],
@@ -174,6 +197,42 @@ class CustomSttConfig {
       audioFieldName: json['audio_field_name'],
       schemaJson: json['schema'] != null ? Map<String, dynamic>.from(json['schema']) : null,
       sendRawAudioToOmi: json['send_raw_audio_to_omi'] != false,
+    ));
+  }
+
+  /// Whether this config sends its audio to OpenAI's own transcription endpoint. A saved URL
+  /// decides; without one only the OpenAI providers go there (the others default to other hosts).
+  bool get _targetsOpenAi {
+    final saved = url;
+    if (saved != null && saved.trim().isNotEmpty) return OpenAiTranscribe.isOpenAiTranscriptionUrl(saved);
+    return provider == SttProvider.openai || provider == SttProvider.openaiDiarize;
+  }
+
+  /// A config saved while `whisper-1` (or a gpt-4o transcribe model) was current names a model that
+  /// OpenAI shuts down on 2027-02-26. Moves it to gpt-transcribe, with the request fitted to it,
+  /// but only for api.openai.com: a self-hosted server that takes the same schema, or happens to
+  /// call its model `whisper-1`, is untouched.
+  static CustomSttConfig _movedOffRetiredOpenAiModels(CustomSttConfig saved) {
+    if (!saved._targetsOpenAi) return saved;
+    final modelRetired = OpenAiTranscribe.isRetiredModel(saved.model);
+    final params = saved.params;
+    final paramsRetired = params != null && OpenAiTranscribe.isRetiredModel(params['model']);
+    if (!modelRetired && !paramsRetired) return saved;
+    return CustomSttConfig(
+      provider: saved.provider,
+      apiKey: saved.apiKey,
+      language: saved.language,
+      model: modelRetired ? OpenAiTranscribe.model : saved.model,
+      url: saved.url,
+      host: saved.host,
+      port: saved.port,
+      requestType: saved.requestType,
+      headers: saved.headers,
+      params: params == null || params.isEmpty ? params : OpenAiTranscribe.migrateParams(params),
+      audioFieldName: saved.audioFieldName,
+      schemaJson: saved.schemaJson,
+      sendRawAudioToOmi: saved.sendRawAudioToOmi,
+      identity: saved.identity,
     );
   }
 

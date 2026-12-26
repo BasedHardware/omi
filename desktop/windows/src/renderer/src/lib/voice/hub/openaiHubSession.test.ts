@@ -10,7 +10,7 @@ vi.mock('../pcmPlayer', () => ({
   base64ToBytes: (s: string) => new TextEncoder().encode(s)
 }))
 
-import { OpenAiHubSession } from './openaiHubSession'
+import { OpenAiHubSession, OPENAI_INPUT_TRANSCRIPTION_MODEL } from './openaiHubSession'
 
 type Json = Record<string, unknown>
 
@@ -141,6 +141,21 @@ describe('OpenAiHubSession — warm config', () => {
     await warm
     expect(h.session.isWarm()).toBe(true)
     expect(h.events.onConnected).toHaveBeenCalledWith('sess-1')
+  })
+
+  it('transcribes committed input with gpt-transcribe, not the retired whisper-1', async () => {
+    const h = harness()
+    const warm = h.session.ensureWarm()
+    await tick()
+    h.getSocket().spec.onOpen()
+    const setup = h.getSocket().frames()[0]
+    const input = ((setup.session as Json).audio as Json).input as Json
+    expect(input.transcription).toEqual({ model: 'gpt-transcribe' })
+    expect(OPENAI_INPUT_TRANSCRIPTION_MODEL).toBe('gpt-transcribe')
+    // whisper-1 shuts down 2027-02-26; `language` is replaced by `languages` for gpt-transcribe.
+    expect(JSON.stringify(setup)).not.toMatch(/whisper-1|"language"/)
+    h.getSocket().spec.onMessage(JSON.stringify({ type: 'session.created' }))
+    await warm
   })
 
   it('projects the provider-neutral catalog into GA function tools (PR-C)', async () => {

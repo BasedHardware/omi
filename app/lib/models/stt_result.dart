@@ -116,6 +116,7 @@ class SttTranscriptionResult {
     Map<String, dynamic> json,
     SttResponseSchema schema, {
     double audioOffsetSeconds = 0,
+    double? audioDurationSeconds,
   }) {
     final segments = <SttSegment>[];
 
@@ -181,13 +182,17 @@ class SttTranscriptionResult {
 
     String? rawText = JsonPathNavigator.getString(json, schema.textPath);
 
-    // Fallback: create single segment from raw text
+    // Fallback: create single segment from raw text. Models that answer text only (gpt-transcribe)
+    // have no timestamps, so the segment spans the audio that was sent when its length is known.
     if (segments.isEmpty && rawText != null && rawText.trim().isNotEmpty) {
+      final duration = audioDurationSeconds != null && audioDurationSeconds > 0
+          ? audioDurationSeconds
+          : schema.defaultSegmentDuration;
       segments.add(
         SttSegment(
           text: rawText.trim(),
           start: audioOffsetSeconds,
-          end: audioOffsetSeconds + schema.defaultSegmentDuration,
+          end: audioOffsetSeconds + duration,
         ),
       );
     }
