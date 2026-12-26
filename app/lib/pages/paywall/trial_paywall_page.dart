@@ -685,9 +685,13 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
         }
         _dismiss();
       },
-      // The paper is always light, so the status bar icons stay dark in dark mode too.
+      // The paper is always light, so the system bars keep dark icons in dark mode too. Android's
+      // navigation bar takes the paper's colour; the stock style paints it black.
       child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle.dark,
+        value: SystemUiOverlayStyle.dark.copyWith(
+          systemNavigationBarColor: _Paper.background,
+          systemNavigationBarIconBrightness: Brightness.dark,
+        ),
         child: Scaffold(
           backgroundColor: _Paper.background,
           body: Consumer<UsageProvider>(
@@ -773,7 +777,12 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                           padding: const EdgeInsets.symmetric(horizontal: 24),
                           // No trial on the selected plan: the trial headline would not be true.
                           child: Text(
-                              terms != _TrialTerms.freeTrial ? l10n.paywallPlanHeadline : l10n.paywallTrialHeadline,
+                              switch (terms) {
+                                _TrialTerms.freeTrial when widget.source == 'phone_calls' =>
+                                  l10n.paywallPhoneCallsHeadline,
+                                _TrialTerms.freeTrial => l10n.paywallTrialHeadline,
+                                _ => l10n.paywallPlanHeadline,
+                              },
                               textAlign: TextAlign.center,
                               style: _Paper.headline(30)),
                         ),

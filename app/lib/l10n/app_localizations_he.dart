@@ -3213,6 +3213,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get public => 'ציבורי';
 
   @override
+  String get transcriptEditLimitReached => 'התמלול הזה הגיע למגבלת העריכות. השינוי שלך לא נשמר.';
+
+  @override
   String get failedToSaveCheckConnection => 'השמירה נכשלה. אנא בדוק את החיבור שלך.';
 
   @override
@@ -13179,10 +13182,13 @@ class AppLocalizationsHe extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'הקליטו את שיחות הטלפון שלכם עם Omi';
+
+  @override
   String get paywallTrialHeadline => 'כך עובד הניסיון החינמי שלך.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'סיכומים ללא הגבלה, נשמרים לנצח';
+  String get paywallTrialSlideSummariesTitle => 'סיכומים ללא הגבלה, תמיד פתוחים ב-Pro';
 
   @override
   String get paywallTrialSlideSummariesBody => 'כל שיחה הופכת לסיכום ברור עם צעדים הבאים, כך ששום דבר לא יתפספס.';
@@ -15981,6 +15987,39 @@ class AppLocalizationsHe extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'שמורות בבטחה · העיבוד הושהה';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count הערות ישנות',
+      one: 'הערה ישנה אחת',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'לפני יותר מ-30 יום · לא נמחק';
+
+  @override
+  String get olderNotesTitle => 'ישנות מ-30 יום';
+
+  @override
+  String get olderNotesPlan => 'התוכנית החינמית מציגה הערות מ-30 הימים האחרונים. Pro מציג שוב את הישנות יותר.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'להערות ישנות יותר יידרש Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'החל מ-$date, התוכנית החינמית מציגה הערות מ-$days הימים האחרונים. הערות ישנות יותר מוסתרות, לא נמחקות. Pro מציג שוב את כולן. אפשר לייצא הכול בכל עת בהגדרות, תחת $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'שום דבר לא נמחק. אפשר לייצא הכול בהגדרות, תחת $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'לוקח יותר זמן מהרגיל';
 
   @override
@@ -18051,4 +18090,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'נזכיר לך לפני שתקופת הניסיון תסתיים.';
+
+  @override
+  String get doubleTapAskOmi => 'שאל את Omi (הקשה בודדת כבויה)';
 }

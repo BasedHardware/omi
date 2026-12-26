@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/pages/action_items/widgets/task_projects_sheet.dart';
 import 'package:omi/providers/action_items_provider.dart';
@@ -171,6 +172,10 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
       if (retryTarget != null && target != retryTarget) {
         OmiFeedback.info(context, context.l10n.tasksExportedOneApp);
         return;
+      }
+      if (retryTarget == null && provider.canExportSelection) {
+        if (!await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration)) return;
+        if (!context.mounted || !identical(read, _destinationRead) || !sameSelection()) return;
       }
       setState(() => _writing = true);
       await provider.bulkExportSelected(context, target,

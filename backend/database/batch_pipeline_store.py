@@ -17,6 +17,7 @@ from typing import Any, Callable, Protocol, TypeVar
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
+from config.capture_retention import RETAINED_AT
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from config.batch_ready_count_cap import effective as ready_count_cap
@@ -74,6 +75,7 @@ from utils.batch_pipeline.input_retention import (
     staged_enqueue,
     sync_input_age_deleted,
 )
+from utils.conversations.recorded_time import SPAN_FIELDS
 from utils.observability.fallback import record_fallback
 
 # Every state an obligation can drain from. Assignment needs only ``pending``;
@@ -115,6 +117,7 @@ class Store(Protocol):
         self, now: float, limit: int, *, due_after: float | None = None
     ) -> list[outbox.DueObligation]: ...
     def due(self, state: str, now: float, limit: int) -> list[str]: ...
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]: ...
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]: ...
     def oldest(self, priority: int, *, ready_only: bool) -> float | None: ...
     def oldest_retry(self, priority: int) -> float | None: ...
@@ -158,6 +161,10 @@ def contention_tables(view: 'FirestoreTransaction') -> tuple[str, str]:
     return ','.join(read) or 'none', ','.join(wrote) or 'none'
 
 
+def _conversation_ref(client: Any, uid: str, conversation_id: str):
+    return client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+
 class FirestoreTransaction:
     def __init__(self, client: Any, namespace: str, transaction: Any, *, read_budget=None):
         self.client = client
@@ -194,7 +201,7 @@ class FirestoreTransaction:
             return self.client.collection('users').document(key)
         if table == 'conversations':
             uid, conversation_id = key.split('/', 1)
-            return self.client.collection('users').document(uid).collection('conversations').document(conversation_id)
+            return _conversation_ref(self.client, uid, conversation_id)
         if table == 'content':
             uid, content_id = key.split('/', 1)
             return (
@@ -397,6 +404,57 @@ class FirestoreTransaction:
             self.transaction.set(ref, value)
 
 
+# Held replay joins a customer document to the same Firestore commit as its jobs.
+# These helpers require a raw Firestore transaction outside the shared job-store protocol.
+def held_replay_snapshot(tx: FirestoreTransaction, uid: str, conversation_id: str):
+    ref = _conversation_ref(tx.client, uid, conversation_id)
+    return ref.get(
+        transaction=tx.transaction,
+        field_paths=[
+            'id',
+            'owner_uid',
+            'owner_id',
+            'uid',
+            'status',
+            'deleted',
+            'sync_merged_into',
+            RETAINED_AT,
+            'has_transcript_corrections',
+            'structured.title',
+            'structured.overview',
+            'data_protection_level',
+            'local_replay_unit_ids',
+        ],
+    )
+
+
+def defer_held_rejoin(tx: FirestoreTransaction, uid: str, conversation_id: str, fields: dict) -> None:
+    # Flush performs privacy reads before staging any writes. Keep the general
+    # patch API closed and use an update (never a set) for this existing row.
+    allowed = {
+        'transcript_segments',
+        'transcript_segments_compressed',
+        'local_replay_unit_ids',
+        'structured.title',
+        'structured.overview',
+        'discarded',
+        'recording',
+        'home_hidden',
+        'home_hidden_reason',
+        'home_list_visible',
+        'has_content',
+        'summary_output_present',
+        *SPAN_FIELDS,
+        'started_at',
+        'finished_at',
+        'language',
+        'data_protection_level',
+    }
+    if fields.keys() - allowed or not fields.get('local_replay_unit_ids'):
+        raise ValueError('invalid held replay patch')
+    tx.patches['conversations', f'{uid}/{conversation_id}'] = deepcopy(fields)
+
+
 class FirestoreStore:
     def packing_candidates(self, owner_key: str) -> list[dict]:
         """One projected owner prefix, including rows that can block a pack."""
@@ -545,6 +603,11 @@ class FirestoreStore:
     def due(self, state: str, now: float, limit: int = 100) -> list[str]:
         return due(self.client, self.namespace, state, now, limit)
 
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]:
+        if above is None:
+            promote_record_recoveries(self.client, self.namespace, now, limit)
+        return due_records(self.client, self.namespace, now, limit, above=above)
+
     def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
         return due_page(self.client, self.namespace, state, now, limit, after)
 
@@ -603,7 +666,7 @@ class FirestoreStore:
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revocation-only write, allowed after privacy rejects ordinary job writes."""
-        from database.batch_pipeline_privacy import BatchPrivacyBlocked
+        from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked
         from database.batch_pipeline_projection_protocol import normalized_binding
 
         ref = self.client.collection(f'{self.namespace}_jobs').document(segment_id)
@@ -631,7 +694,9 @@ class FirestoreStore:
                     from database.pendant_journal_intake import check_journal_generation
 
                     check_journal_generation(self.client, transaction, binding.owner_id, job['journal_generation'])
-            except BatchPrivacyBlocked:
+            except BatchPrivacyBlocked as error:
+                if error.reason in STRUCTURAL_REASONS:
+                    return False
                 batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})
                 return True
@@ -1123,6 +1188,20 @@ def due(
         .stream()
     )
     return [doc.id for doc in docs]
+
+
+def due_records(
+    client: Any, namespace: str, now: float, limit: int = 100, *, above: float | None = None
+) -> list[tuple[str, float]]:
+    """The ``record_pending`` page of ``due`` with each row's ``available_at``, so a drain can see seal wakes (0).
+
+    ``above`` skips rows at or below that clock: a second read past the wakes.
+    """
+    query = client.collection(f'{namespace}_jobs').where('state', '==', 'record_pending')
+    if above is not None:
+        query = query.where('available_at', '>', above)
+    docs = query.where('available_at', '<=', now).order_by('available_at').limit(max(1, min(limit, 500))).stream()
+    return [(doc.id, float((doc.to_dict() or {})['available_at'])) for doc in docs]
 
 
 def due_page(

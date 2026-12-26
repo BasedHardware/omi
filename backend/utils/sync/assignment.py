@@ -21,7 +21,8 @@ from config.conversation_smart_merge import smart_merge_flatten_chain_repair_ena
 from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
-from database import transcript_pointer
+from database import recording_cuts, transcript_pointer
+from database.go_conversation_purge import MAX_MERGE_HOPS, made_by_go
 from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
 from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
@@ -149,6 +150,20 @@ def capture_mismatch(left: dict, right: dict, uid: str | None = None) -> str:
     if not assignment_keys_compatible(left, right, uid):
         fields.append('capture_key')
     return '_'.join(fields) or 'none'
+
+
+def _merged_into(cid: str | None, load: Callable, tombstoned: Callable) -> tuple[str | None, dict | None]:
+    """The living conversation at the end of these redirects, or none: then the audio is matched by time alone."""
+    seen: set[str] = set()
+    while cid and cid not in seen and len(seen) <= MAX_MERGE_HOPS:
+        seen.add(cid)
+        row = load(cid)
+        if tombstoned(cid):
+            raise SyncAssignmentSuperseded('sync target survivor was deleted')
+        if not row or not row.get('sync_merged_into'):
+            return (None, None) if not row or row.get('deleted') else (cid, row)
+        cid = row['sync_merged_into']
+    return None, None
 
 
 def interval_matches(row: dict, incoming: dict) -> bool:
@@ -457,8 +472,6 @@ def assign_in_transaction(
                     raise SyncAssignmentSuperseded('sync target survivor was deleted')
                 target_id, target = redirect_id, nxt
                 redirected = True
-            else:
-                target_id, target = None, None
         elif target and target.get('deleted') and (target.get('smart_merge') or {}).get('role') == 'donor':
             raise SyncAssignmentConflict(
                 'smart merge donor tombstone lacks a redirect', subtype=Reason.DONOR_TOMBSTONE_NO_REDIRECT
@@ -468,6 +481,11 @@ def assign_in_transaction(
         # redirects its late repair audio to the survivor; temporal fallback would
         # recreate the donor as a duplicate row. A deleted survivor supersedes it.
         target_id, target = resolve(target_id)
+    if target and target.get('sync_merged_into'):
+        # Merged by a person or by an earlier sync. Its audio belongs to the living conversation, if it is from that time.
+        target_id, target = _merged_into(target_id, load, tombstoned)
+        if target and not interval_matches(target, incoming):
+            target_id, target = None, None
 
     if discovered_target and target and recording_policy_denies(target, True):
         # A dynamically discovered live target (never an explicit intake target)
@@ -1108,8 +1126,9 @@ def assign_in_transaction(
             # verdict, and a promotion deliberately clears the receipt.
             stamp_terminal_decision(result, path='sync_intake')
         result['is_locked'] = bool(incoming.get('is_locked'))
-        result['private_cloud_sync_enabled'] = any(
-            row.get('private_cloud_sync_enabled') for row in [incoming, *records]
+        # As in a merge, a conversation Go made keeps the stricter setting.
+        result['private_cloud_sync_enabled'] = bool(incoming.get('private_cloud_sync_enabled')) or any(
+            row.get('private_cloud_sync_enabled') and not made_by_go(row) for row in records
         )
         # A codec must never be downgraded when bridge donors have mixed protection.
         result['data_protection_level'] = (
@@ -1182,12 +1201,12 @@ def assign_in_transaction(
         custody_donors = {
             row['id']: row
             for row in records
-            if row['id'] in donor_updates and (row.get('claims') or row.get('deleted_spans'))
+            if row['id'] in donor_updates and (row.get('claims') or recording_cuts.shows_deletion(row))
         }
         custody_updates = {}
         if custody_donors:
             try:
-                if any(row.get('deleted_spans') for row in custody_donors.values()):
+                if any(recording_cuts.shows_deletion(row) for row in custody_donors.values()):
                     raise sync_custody.CustodyBlocked('deletion_custody')
                 custody_updates = sync_custody.transfer(result, custody_donors, custody_card)
                 if any(

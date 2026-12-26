@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_updated_title">Omiが更新されました</string>
+    <string name="app_updated_reconnect">再接続するにはアプリを開いてください。</string>
+</resources>

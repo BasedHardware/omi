@@ -58,23 +58,31 @@ class _Watch {
   Timer? _pieces;
   final calls = <String>[];
 
-  bool get records => calls.lastIndexOf('startRecording') > calls.lastIndexOf('stopRecording');
+  /// Its microphone is on.
+  bool records = false;
+
+  /// It recorded when Omi was opened again: the iPhone hands on none of its sound, and it does not answer a start.
+  bool recordedBeforeLaunch = false;
+
+  /// Omi was closed: what its old parts still send reaches nobody.
+  bool appGone = false;
 
   /// The Watch sends its sound in pieces of 1.5 seconds.
   void _record(WidgetTester tester) {
     _pieces?.cancel();
     _pieces = null;
-    if (!sound || !records) return;
+    if (!sound || !records || recordedBeforeLaunch) return;
     _pieces = Timer.periodic(const Duration(milliseconds: 1500), (piece) {
       _say(tester, 'onAudioChunk', [Uint8List(320), piece.tick, false, 16000.0]);
     });
   }
 
-  /// Stop pressed on the Watch.
-  void stopByHand(WidgetTester tester) {
-    _pieces?.cancel();
-    _pieces = null;
-    _say(tester, 'onRecordingStopped', null);
+  /// Record or Stop pressed on the Watch, or a start by the app.
+  void press(WidgetTester tester, {required bool record}) {
+    records = record;
+    recordedBeforeLaunch = false;
+    _say(tester, record ? 'onRecordingStarted' : 'onRecordingStopped', null);
+    _record(tester);
   }
 
   /// A message of the Watch, as the iPhone hands it to the app.
@@ -103,10 +111,14 @@ class _Watch {
     for (final MapEntry(key: method, value: answer) in answers.entries) {
       final channel = 'dev.flutter.pigeon.omi_pigeon.WatchRecorderHostAPI.$method';
       tester.binding.defaultBinaryMessenger.setMockMessageHandler(channel, (_) async {
+        if (appGone) return WatchRecorderHostAPI.pigeonChannelCodec.encodeMessage(<Object?>[null]);
         calls.add(method);
         final failed = method == 'startRecording' && !starts;
-        if (!failed && method.endsWith('Recording')) _record(tester);
-        if (!failed && method == 'startRecording') scheduleMicrotask(() => _say(tester, 'onRecordingStarted', null));
+        if (!failed && method == 'startRecording' && !records) scheduleMicrotask(() => press(tester, record: true));
+        if (method == 'stopRecording') {
+          records = false;
+          _record(tester);
+        }
         return WatchRecorderHostAPI.pigeonChannelCodec
             .encodeMessage(failed ? <Object?>['failed', 'The Watch did not answer', null] : <Object?>[answer()]);
       });
@@ -243,6 +255,10 @@ class _Pairing {
   /// The app closes and is opened again: only what it wrote to storage is left.
   Future<void> restart() async {
     await tester.pumpWidget(const SizedBox.shrink());
+    watch
+      ..appGone = true
+      .._pieces?.cancel()
+      ..recordedBeforeLaunch = watch.records;
     devices.dispose();
     onboarding.dispose();
     await tester.runAsync(() async {
@@ -255,8 +271,9 @@ class _Pairing {
       await SharedPreferencesUtil.init();
     });
     AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
-    AppleWatchFlutterBridge.stopAsked = false;
-    watch.calls.clear();
+    watch
+      ..appGone = false
+      ..calls.clear();
     capture = _Capture();
     devices = DeviceProvider()..bindProviders(capture, _Recordings());
     onboarding = OnboardingProvider()..setDeviceProvider(devices);
@@ -326,6 +343,7 @@ class _Pairing {
   /// timer of the connected device behind.
   Future<void> close() async {
     await tester.pumpWidget(const SizedBox.shrink());
+    watch._pieces?.cancel();
     await tester.runAsync(() => ServiceManager.instance().device.disconnectDevice(_watchId, userInitiated: true));
     await tester.pump(const Duration(seconds: 10));
     devices.dispose();
@@ -543,52 +561,52 @@ void main() {
       await flow.close();
     });
 
-    testWidgets('a restart at the first recording: the saved Watch comes back and records', (tester) async {
-      final flow = await tapWatch(tester);
-      expect(firstRecording, findsOneWidget);
-
-      watch.reachable = false;
-      await flow.restart();
-      expect(onConnect, findsOneWidget, reason: 'waits for the Watch');
-      expect(tester.widget<DeviceGateStep>(onConnect).mayLeave, isTrue);
-      expect(SharedPreferencesUtil().btDevice.type, DeviceType.appleWatch);
-      expect(firstRecording, findsNothing);
-
-      watch.reachable = true;
-      await flow.restart();
-      await settleRenderFrames(tester, frames: 45);
-      expect(firstRecording, findsOneWidget);
-      expect(watch.records, isTrue, reason: 'asked again: the iPhone takes no sound before the Watch says so');
-      expect(flow.capture.streamed, contains(DeviceType.appleWatch));
-      await flow.close();
-    });
-
-    for (final (reason, silence) in <(String, void Function(WidgetTester))>[
-      ('stopped on the Watch', (tester) => watch.stopByHand(tester)),
-      ('that does not start', (_) => watch.starts = false),
-    ]) {
-      testWidgets('a restart at the first recording with a Watch $reason: Connect waits until it records',
+    for (final (reason, byHand) in [('that records', false), ('stopped on the Watch', true)]) {
+      testWidgets('a restart at the first recording with a Watch $reason: asked nothing, and Connect waits for it',
           (tester) async {
         final flow = await tapWatch(tester);
         expect(firstRecording, findsOneWidget);
-        silence(tester);
+        if (byHand) watch.press(tester, record: false);
         await tester.pump();
 
-        await flow.restart();
-        for (var i = 0; i < 60; i++) {
-          await tester.pump(const Duration(seconds: 1));
-          expect(firstRecording, findsNothing);
+        for (final reachable in [false, true]) {
+          watch.reachable = reachable;
+          await flow.restart();
+          for (var i = 0; i < 60; i++) {
+            await tester.pump(const Duration(seconds: 1));
+            expect(firstRecording, findsNothing);
+          }
+          expect(flow.devices.isConnectedForAccount, reachable);
+          expect(onConnect, findsOneWidget);
+          expect(tester.widget<DeviceGateStep>(onConnect).mayLeave, isTrue);
+          expect(SharedPreferencesUtil().btDevice.type, DeviceType.appleWatch);
+          expect(watch.calls, isNot(contains('startRecording')));
+          expect(watch.calls, isNot(contains('stopRecording')));
+          expect(watch.records, !byHand);
         }
-        expect(flow.devices.isConnectedForAccount, isTrue, reason: 'connected, but silent');
-        expect(onConnect, findsOneWidget);
-        expect(tester.widget<DeviceGateStep>(onConnect).mayLeave, isTrue);
 
-        watch._say(tester, 'onRecordingStarted', null); // started on the Watch
+        if (!byHand) watch.press(tester, record: false);
+        watch.press(tester, record: true);
         await settleRenderFrames(tester, frames: 45);
         expect(firstRecording, findsOneWidget);
         await flow.close();
       });
     }
+
+    testWidgets('a restart at the first recording with a Watch stopped on it: its row starts it', (tester) async {
+      final flow = await tapWatch(tester);
+      watch.press(tester, record: false);
+      await tester.pump();
+      await flow.restart();
+      expect(onConnect, findsOneWidget);
+      await tester.tap(find.byKey(const Key('pairing_wake_next')));
+      await settleRenderFrames(tester, frames: 12);
+      await flow.tapRow();
+      await settleRenderFrames(tester, frames: 45);
+      expect(firstRecording, findsOneWidget);
+      expect(watch.records, isTrue);
+      await flow.close();
+    });
   });
 
   group('the first recording says what listens', () {

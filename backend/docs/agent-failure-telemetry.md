@@ -45,8 +45,8 @@ The seams to extend, all verified present:
   outcomes in each run report; `utils/dream_metrics.py record_pass` emits
   counts-only metrics. Nothing aggregates these across runs.
 - **Search quality in-band** — every agent search returns
-  `counts` (`failed_paths`, …), `complete`, `truncated`, `skipped_refs`,
-  `unavailable_refs` (`utils/agent_capabilities/search.py`); the model sees
+  `counts` (`failed_paths`, `unavailable`, …), `complete`, `truncated`,
+  `skipped_refs` (`utils/agent_capabilities/search.py`); the model sees
   degradation, ops does not.
 - **The job pattern** — Cloud Run Jobs with structured stdout JSON and
   operator-provisioned scheduling: `selfheal_tick` / `selfheal_action`
