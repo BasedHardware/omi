@@ -10,11 +10,7 @@ import { anonymousSpeakerName } from '@/lib/speakerLabel';
 import type { Person } from '@/types/user';
 import { PostHogManager } from '@/lib/analytics/posthog';
 import { selectConversationSummary } from '@/lib/conversationSummarySelection';
-import {
-  isNotTranscribed,
-  NOT_TRANSCRIBED_BODY,
-  NOT_TRANSCRIBED_TITLE,
-} from '@/lib/conversationHome';
+import { transcriptNotice } from '@/lib/conversationHome';
 
 interface ConversationActionsMenuProps {
   conversation: Conversation;
@@ -136,6 +132,7 @@ export function ConversationActionsMenu({
 
   const hasTranscript = (conversation.transcript_segments?.length ?? 0) > 0;
   const hasSummary = Boolean(getSummaryContent(conversation));
+  const canReprocess = !conversation.discarded && !transcriptNotice(conversation);
 
   return (
     <div ref={menuRef} className={cn('relative', className)}>
@@ -205,18 +202,12 @@ export function ConversationActionsMenu({
             )}
 
             {/* Divider */}
-            {(hasTranscript || hasSummary) && (
+            {(hasTranscript || hasSummary) && canReprocess && (
               <div className="my-2 border-t border-bg-tertiary" />
             )}
 
             {/* Reprocess */}
-            {!conversation.discarded && isNotTranscribed(conversation) && (
-              <div className="max-w-[240px] px-4 py-2.5">
-                <p className="text-sm text-text-secondary">{NOT_TRANSCRIBED_TITLE}</p>
-                <p className="mt-1 text-xs text-text-tertiary">{NOT_TRANSCRIBED_BODY}</p>
-              </div>
-            )}
-            {!conversation.discarded && !isNotTranscribed(conversation) && (
+            {canReprocess && (
               <button
                 onClick={handleReprocess}
                 disabled={isReprocessing}
@@ -235,7 +226,9 @@ export function ConversationActionsMenu({
             )}
 
             {/* Divider before delete */}
-            <div className="my-2 border-t border-bg-tertiary" />
+            {(hasTranscript || hasSummary || canReprocess) && (
+              <div className="my-2 border-t border-bg-tertiary" />
+            )}
 
             {/* Delete */}
             {showDeleteConfirm ? (

@@ -67,6 +67,7 @@ import type {
 import { mergeChanges, type ConversationChanges } from '@/lib/conversationChanges';
 import { isFirstPartyNoteSelection, meetingTypeLabel } from '@/lib/meetingNotes';
 import { conversationDisplayTitle } from '@/lib/conversationTitle';
+import { transcriptNotice } from '@/lib/conversationHome';
 import {
   selectConversationSummary,
   type SummarySection,
@@ -886,6 +887,8 @@ export function ConversationDetailPanel({
 
   // Filter to only enabled tabs
   const enabledTabs = tabs.filter((tab) => !tab.disabled);
+  const notice = transcriptNotice(conversation);
+  const emptyNotice = enabledTabs.length === 0 ? notice?.body : undefined;
 
   // Ensure active tab is valid
   if (!enabledTabs.find((t) => t.id === activeTab)) {
@@ -920,7 +923,11 @@ export function ConversationDetailPanel({
             {/* Editable Title */}
             <EditableTitle
               conversationId={conversationId}
-              title={structured.title || 'Untitled Conversation'}
+              title={
+                notice
+                  ? conversationDisplayTitle(conversation)
+                  : structured.title || 'Untitled Conversation'
+              }
               displayTitle={conversationDisplayTitle(conversation)}
               onTitleChange={handleTitleChange}
               className="mb-2 line-clamp-2 font-display text-xl font-semibold text-text-primary"
@@ -1024,13 +1031,23 @@ export function ConversationDetailPanel({
       )}
 
       {/* Tab content */}
-      <div className="flex-1 overflow-y-auto p-4 lg:p-6">
+      <div
+        className={cn(
+          'flex-1 overflow-y-auto p-4 lg:p-6',
+          emptyNotice && 'flex flex-col',
+        )}
+      >
         {originals?.sourceKey === sourceKey && (
           <OriginalAudio
             key={conversationId}
             conversationId={conversationId}
             ids={originals.ids}
           />
+        )}
+        {emptyNotice && (
+          <p className="flex flex-1 items-center justify-center text-center text-sm text-text-tertiary">
+            {emptyNotice}
+          </p>
         )}
         <AnimatePresence mode="wait">
           <motion.div
