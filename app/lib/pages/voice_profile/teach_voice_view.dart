@@ -7,10 +7,12 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -162,6 +164,9 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   /// Connected from this page's own prompt.
   bool _connectedHere = false;
 
+  /// The words come from an Apple Watch, so the page must not say Omi hears through the pendant.
+  bool _throughWatch = false;
+
   /// No Omi to listen through. Tests and the demo bring their own capture.
   bool get _needsDevice =>
       !widget.deviceConnected && !_connectedHere && widget.capture == null && !DemoActivationCapture.enabled;
@@ -181,7 +186,11 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       setState(() => _phase = _Phase.needsDevice);
       return;
     }
-    setState(() => _phase = _Phase.starting);
+    final device = context.read<DeviceProvider?>()?.connectedDevice ?? SharedPreferencesUtil().btDevice;
+    setState(() {
+      _throughWatch = device.type == DeviceType.appleWatch;
+      _phase = _Phase.starting;
+    });
     final result = await _capture.start();
     if (!mounted || _left) return;
     setState(() {
@@ -331,6 +340,8 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       }
     }
     final fresh = OmiFreshScope.of(context);
+    // The sentence names the Omi, and there is none for a Watch yet.
+    final instruction = _throughWatch ? null : l10n.firstMemoryFreeTalkDevice;
     // While another recording runs or the Omi is paused, the talk instructions would contradict the notice below.
     final talk = _phase != _Phase.busy && _phase != _Phase.paused && _phase != _Phase.needsDevice;
     return widget.frame(
@@ -341,16 +352,18 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
           OmiFreshHead(
             kicker: l10n.freshKickerFirstRecording,
             title: l10n.firstMemoryFreeTalkTitle,
-            body: talk ? l10n.firstMemoryFreeTalkDevice : null,
+            body: talk ? instruction : null,
           )
         else
           Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
         if (talk && !fresh) ...[
-          const SizedBox(height: OmiSpacing.xs),
-          Text(
-            l10n.firstMemoryFreeTalkDevice,
-            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
-          ),
+          if (instruction != null) ...[
+            const SizedBox(height: OmiSpacing.xs),
+            Text(
+              instruction,
+              style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
+            ),
+          ],
           const SizedBox(height: OmiSpacing.xs),
           Text(
             l10n.firstMemoryFreeTalkHints,
@@ -382,7 +395,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             text: _capture.liveText,
             level: _capture.level,
             listening: _phase == _Phase.listening,
-            source: l10n.firstMemoryListeningDevice,
+            source: _throughWatch ? l10n.listening : l10n.firstMemoryListeningDevice,
           ),
       ],
       [

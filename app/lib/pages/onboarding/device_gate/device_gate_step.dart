@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
@@ -20,6 +21,7 @@ import 'package:omi/pages/settings/settings_search_index.dart' show SettingsDest
 import 'package:omi/pages/shop/omi_shop.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/services/bridges/apple_watch_bridge.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
@@ -172,7 +174,9 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
     bool mayAdvance() {
       if (!mounted || _done || _covered) return false;
       final pairing = context.read<OnboardingProvider>();
-      return context.read<DeviceProvider>().isConnectedForAccount &&
+      final devices = context.read<DeviceProvider>();
+      return devices.isConnectedForAccount &&
+          !isWatchSilent(devices) &&
           !pairing.isClicked &&
           pairing.connectingToDeviceId == null &&
           !pairing.isSettlingConnection;
@@ -280,8 +284,9 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
         ignoring: _done,
         // The payload can open the gate while a reader waits at it.
         child: ListenableBuilder(
-          listenable: RetentionTuning.changes,
-          // Rebuilds on connection and tap-settle changes, so a delayed reconnect still advances.
+          listenable: Listenable.merge([RetentionTuning.changes, AppleWatchFlutterBridge.recording]),
+          // Rebuilds on connection and tap-settle changes, so a delayed reconnect still advances, and a saved Watch
+          // once it records.
           builder: (context, _) => Consumer2<DeviceProvider, OnboardingProvider>(
             builder: (context, devices, onboarding, _) {
               WidgetsBinding.instance.addPostFrameCallback((_) {

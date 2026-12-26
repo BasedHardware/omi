@@ -70,6 +70,10 @@ class _Phone {
   Completer<void>? infoHeld;
   final calls = <String>[];
 
+  /// Its sound reaches the iPhone.
+  bool sound = true;
+  Timer? _pieces;
+
   /// The Watch's microphone is on.
   bool records = false;
 
@@ -79,6 +83,16 @@ class _Phone {
 
   /// The app was closed or killed: what its old parts still send reaches nobody.
   bool appGone = false;
+
+  /// The Watch sends its sound in pieces of 1.5 seconds.
+  void _record(WidgetTester tester) {
+    _pieces?.cancel();
+    _pieces = null;
+    if (!sound || !records || recordedBeforeLaunch) return;
+    _pieces = Timer.periodic(const Duration(milliseconds: 1500), (piece) {
+      watchSays(tester, 'onAudioChunk', [Uint8List(320), piece.tick, false, 16000.0]);
+    });
+  }
 
   /// A message of the Watch, as the iPhone hands it to the app.
   void watchSays(WidgetTester tester, String method, [List<Object?>? args]) {
@@ -103,8 +117,10 @@ class _Phone {
       case _Answer.started:
         records = true;
         watchSays(tester, 'onRecordingStarted');
+        _record(tester);
       case _Answer.soundOnly:
         watchSays(tester, 'onAudioChunk', [Uint8List(8), 0, false, 16000.0]);
+        _record(tester);
       case _Answer.microphoneDenied:
         watchSays(tester, 'onRecordingError', ['Microphone permission denied']);
       case _Answer.otherError:
@@ -147,6 +163,7 @@ class _Phone {
       'startRecording': () => scheduleMicrotask(() => _answerStart(tester)),
       'stopRecording': () {
         records = false;
+        _record(tester);
         return null;
       },
       'requestWatchBatteryUpdate': () => null,
@@ -340,7 +357,9 @@ void main() {
   /// The app closes and is opened again: only what it wrote to storage is left.
   Future<void> restart(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
-    phone.appGone = true;
+    phone
+      ..appGone = true
+      .._pieces?.cancel();
     devices.dispose();
     onboarding.dispose();
     await tester.runAsync(() async {
@@ -393,7 +412,9 @@ void main() {
   /// Leaves no timer of a connected device behind. Outside the fake clock, as closing a device's streams
   /// completes on the real event loop.
   Future<void> close(WidgetTester tester) async {
-    phone.latency = Duration.zero;
+    phone
+      ..latency = Duration.zero
+      .._pieces?.cancel();
     await tester.pumpWidget(const SizedBox.shrink());
     devices.dispose();
     onboarding.dispose();
@@ -433,7 +454,7 @@ void main() {
     watchTest('a reachable Watch connects and the app streams it', (tester) async {
       final connected = await pumpConnectPage(tester);
       await tapWatch(tester);
-      await settleRenderFrames(tester, frames: 25);
+      await settleRenderFrames(tester, frames: 45);
       expectWatchStreamed(connected);
 
       await tester.runAsync(() => _service.disconnectDevice(_watchId, userInitiated: true));
@@ -483,6 +504,28 @@ void main() {
       });
     }
 
+    watchTest('a Watch that records but whose sound does not arrive is let go, and the saved Omi is back',
+        (tester) async {
+      phone.sound = false;
+      await haveOmi(tester, near: false);
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 60);
+      expect(capture.streamed, [DeviceType.appleWatch]);
+      expect(connected, isEmpty, reason: 'streamed, but still silent');
+
+      await tester.pump(const Duration(seconds: 30));
+      for (var i = 0; i < 3; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await settleRenderFrames(tester, frames: 4);
+      }
+      expect(find.text(_l10n.appleWatchNotReachable), findsOneWidget);
+      expect(phone.records, isFalse);
+      expect(devices.isConnected, isFalse);
+      expect(connected, isEmpty);
+      expect(SharedPreferencesUtil().btDevice.id, _omiId);
+    });
+
     watchTest('a slow network: the Watch is kept until its stream starts', (tester) async {
       await haveOmi(tester, near: true);
       capture.delay = const Duration(seconds: 20); // the transcription socket gives up after 15
@@ -493,7 +536,7 @@ void main() {
       expect(connected, isEmpty);
       expect(phone.records, isTrue);
       await tester.pump(const Duration(seconds: 4));
-      await settleRenderFrames(tester);
+      await settleRenderFrames(tester, frames: 45);
       expectWatchStreamed(connected);
     });
 
@@ -611,7 +654,7 @@ void main() {
       await haveOmi(tester, near: false);
       final connected = await pumpConnectPage(tester);
       await tapWatch(tester);
-      await settleRenderFrames(tester, frames: 25);
+      await settleRenderFrames(tester, frames: 45);
       expectWatchStreamed(connected);
       await restart(tester);
       expect(SharedPreferencesUtil().btDevice.id, _watchId);
@@ -758,7 +801,7 @@ void main() {
         ..records = true;
       final connected = await pumpConnectPage(tester);
       await tapWatch(tester);
-      await settleRenderFrames(tester, frames: 25);
+      await settleRenderFrames(tester, frames: 45);
       expectWatchStreamed(connected);
       expect(phone.calls, isNot(contains('stopRecording')));
     });
@@ -832,7 +875,7 @@ void main() {
       await haveOmi(tester, near: false);
       final before = await pumpConnectPage(tester);
       await tapWatch(tester);
-      await settleRenderFrames(tester, frames: 25);
+      await settleRenderFrames(tester, frames: 45);
       expectWatchStreamed(before);
       await _service.connectionFor(_watchId)!.transport.disconnect();
       await tester.pump(const Duration(seconds: 1));
@@ -846,7 +889,7 @@ void main() {
       expect(devices.capturedDeviceId, _watchId);
       final connected = await pumpConnectPage(tester);
       await tapWatch(tester);
-      await settleRenderFrames(tester, frames: 25);
+      await settleRenderFrames(tester, frames: 45);
       expect(connected, [DeviceType.appleWatch]);
       await tester.pump(const Duration(seconds: 50));
       expect(devices.capturedDeviceId, _watchId);
@@ -886,7 +929,7 @@ void main() {
     watchTest('a Watch that drops and links again is connected only once it streams again', (tester) async {
       await pumpConnectPage(tester);
       await tapWatch(tester);
-      await settleRenderFrames(tester, frames: 25);
+      await settleRenderFrames(tester, frames: 45);
       expect(devices.capturedDeviceId, _watchId);
 
       capture.stuck = true;
@@ -1027,7 +1070,7 @@ void main() {
 
       phone.reachable = true;
       await tester.tap(find.text(_l10n.iveInstalledAndOpenedTheApp));
-      await settleRenderFrames(tester, frames: 25);
+      await settleRenderFrames(tester, frames: 45);
       expectWatchStreamed(connected);
     });
 
@@ -1044,7 +1087,7 @@ void main() {
       expect(phone.calls, contains('requestMainAppMicrophonePermission'));
       phone.mic = true;
       await tester.tap(find.text(_l10n.continueButton));
-      await settleRenderFrames(tester, frames: 25);
+      await settleRenderFrames(tester, frames: 45);
       expectWatchStreamed(connected);
       expect(find.text(_l10n.microphonePermission), findsNothing);
     });

@@ -72,6 +72,8 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   @override
   bool isClicked = false;
   @override
+  bool get isConnectingWatch => false;
+  @override
   bool hasBluetoothPermission = true;
   @override
   String deviceName = '';

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/accessory_device_list.dart';
+import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
@@ -135,6 +136,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // Also a connect of the Watch, or of a page that was left: one connect at a time.
+    final held = context.select<OnboardingProvider?, bool>((pairing) => pairing?.isConnectingWatch ?? false);
     final phase = _flow.phase;
     final connected = phase == AccessoryPairingPhase.connected;
     final retry = phase == AccessoryPairingPhase.cancelled || phase == AccessoryPairingPhase.failed;
@@ -214,7 +217,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           )
         : null;
     // In the scrolling content, so a long list never pushes the actions off screen.
-    final list = listing ? AccessoryDeviceList(flow: _flow) : null;
+    final list = listing ? AccessoryDeviceList(flow: _flow, enabled: !held) : null;
     final buttons = [
       const SizedBox(height: OmiSpacing.xl),
       if (empty) ...[
@@ -223,7 +226,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           label: l10n.pairingAddDevice,
           expand: true,
           maxLines: null,
-          onPressed: () => unawaited(_flow.pairNew()),
+          onPressed: held ? null : () => unawaited(_flow.pairNew()),
         ),
         const SizedBox(height: OmiSpacing.xxs),
       ] else if (listing) ...[
@@ -245,7 +248,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           icon: Icons.add,
           expand: true,
           maxLines: null,
-          onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
+          onPressed: _flow.isBusy || held ? null : () => unawaited(_flow.pairNew()),
         ),
         // Apple's sheet never shows a device listed above: say so before it opens.
         if (!_flow.isBusy)
@@ -265,7 +268,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           label: l10n.pairingChooseDifferentDevice,
           expand: true,
           maxLines: null,
-          onPressed: _flow.chooseDifferent,
+          onPressed: held ? null : _flow.chooseDifferent,
         ),
         const SizedBox(height: OmiSpacing.xxs),
         OmiButton.secondary(
@@ -273,7 +276,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           label: l10n.tryAgain,
           expand: true,
           maxLines: null,
-          onPressed: () => unawaited(_flow.retrySame()),
+          onPressed: held ? null : () => unawaited(_flow.retrySame()),
         ),
         const SizedBox(height: OmiSpacing.xxs),
       ] else if (retry) ...[
@@ -282,7 +285,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           label: l10n.tryAgain,
           expand: true,
           maxLines: null,
-          onPressed: _flow.start,
+          onPressed: held ? null : _flow.start,
         ),
         const SizedBox(height: OmiSpacing.xxs),
       ] else if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
@@ -296,6 +299,10 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
         const SizedBox(height: OmiSpacing.xxs),
       ],
       if (!connected) ...[
+        AppleWatchConnectRow(
+          enabled: !_flow.isBusy,
+          onConnected: () => _leave(widget.onConnected),
+        ),
         // Connect-first onboarding has Help in the top corner.
         if (gate == null)
           OmiButton.tertiary(

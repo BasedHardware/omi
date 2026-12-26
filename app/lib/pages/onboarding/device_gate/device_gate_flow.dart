@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/pages/onboarding/about_you/about_you_step.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
@@ -162,7 +163,7 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
 
   bool get _omiConnected {
     final devices = context.read<DeviceProvider>();
-    return devices.isConnected && devices.connectedDevice != null;
+    return devices.isConnected && devices.connectedDevice != null && !isWatchSilent(devices);
   }
 
   /// The first-memory step listens through an Omi (the phone microphone no longer records,
