@@ -388,3 +388,21 @@ def test_a_purge_finishes_the_conversations_the_request_did_not_look_at(
     else:
         assert _run(armed, 1) == 'purged' and woken == [(UID, ['c1'])]
     assert set(map(str, asked)) == {str((UID, ['c1']))}
+
+
+def test_the_last_pass_finishes_those_beside_every_deletion_of_its_batch(
+    monkeypatch, owner, tombstone_db, gate_client, armed, dispatch
+):
+    from database import conversations_v3_beside_deletion as beside
+    from database.conversation_disclosure import UNCHECKED
+
+    asked = []
+    monkeypatch.setattr(beside, 'finish_neighbours', lambda uid, ids, firestore_client: asked.append(ids) or True)
+    monkeypatch.setattr(beside, 'wake_neighbours', lambda uid, ids, firestore_client: asked.append(ids))
+    monkeypatch.setattr(purge_jobs, 'owner_batch', lambda *a, **kw: {'j2': {'conversation_id': 'c2'}})
+    owner.plane()
+    markers = f'users/{UID}/deleted_conversations'
+    tombstone_db.docs[f'{markers}/c2'] = {**tombstone_db.docs[f'{markers}/c1'], UNCHECKED: {'recordings': ['r']}}
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    tombstone_db.docs[f'{purge_jobs.COLLECTION}/{armed}'].update(post_window=True, owner_batch={})
+    assert _run(armed, 1) == 'purged' and asked == [['c2'], ['c2']]

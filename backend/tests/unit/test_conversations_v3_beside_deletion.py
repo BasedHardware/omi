@@ -1343,7 +1343,7 @@ async def test_a_pass_whose_notes_a_deletion_took_away_leaves_new_ones_owed(worl
 @pytest.mark.parametrize('live, kept', [('live_summary', 'v3_live_summary'), ('v3_live_summary', 'live_summary')])
 @pytest.mark.parametrize('title, again', [('About kept', False), (f'The {SECRET}', True)])
 async def test_an_untouched_neighbour_loses_only_the_texts_that_hold_a_deleted_word(world, title, again, live, kept):
-    clean, named = {'app_id': 'gone', 'content': 'Lunch'}, {'app_id': 'b', 'content': f'Lunch and the {SECRET}'}
+    clean, named = {'app_id': SECRET, 'content': 'Lunch'}, {'app_id': 'b', 'content': f'Lunch and the {SECRET}'}
     other = {'plugins_results': [named], live: {'text': SECRET}, kept: {'text': 'Lunch'}}
     apart(world, title=title, apps_results=[clean, named], **other)
     world.cards['kept']['structured']['action_items'] = deepcopy(TASKS)
@@ -1412,11 +1412,11 @@ async def test_a_line_right_after_the_deletion_on_the_same_recording_stays(world
         [recording('live', *said)],
         [
             conversation('gone', 0, 50, [('live', *said[0])]),
-            conversation('kept', 51, 95, [('live', *line) for line in said[1:]]),
+            conversation('kept', 51, 95, [('live', *line) for line in said[1:]], title=f'The {SECRET}'),
         ],
     )
     world.delete('gone')
-    assert len(world.cards['kept']['transcript_segments']) == 2 and world.shown() == ('About kept', 'Summary of kept')
+    assert len(world.cards['kept']['transcript_segments']) == 2 and world.shown()[0] == f'The {SECRET}'
 
 
 async def test_a_title_from_another_device_is_compared_without_a_common_line(world):
@@ -1429,6 +1429,7 @@ async def test_a_title_from_another_device_is_compared_without_a_common_line(wor
     'start, end, text, own',
     [
         (54, 56, f'the {SECRET}', False),  # the clocks of two devices differ a little
+        (30, 40, f'the {SECRET} garden', False),  # one word heard differently
         (58, 62, f'the {SECRET}', True),
         (49, 70, f'the {SECRET}', True),  # it only began while the deleted one was still going
         (30, 40, f'the {SECRET}, synthetic paint and garden colours', True),  # most of it is something else
