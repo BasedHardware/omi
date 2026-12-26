@@ -689,6 +689,7 @@ async def transcribe_voice_message(
         scope = current_allowance_operation.get()
         if scope is not None:
             scope.seconds = duration_ms / 1000
+        billed_seconds = duration_ms / 1000
         attempt = TranscriptionAttempt(
             route='voice_rest_pcm',
             provider=stt_provider,
@@ -731,13 +732,14 @@ async def transcribe_voice_message(
         except Exception as error:
             failure = failure_from_exception(error, provider=stt_provider)
             attempt.finish(failure.outcome)
+            billed_seconds = 0  # The person got no text: nothing counts against the free allowance either.
             await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, duration_ms), 0)
             raise _transcription_http_error(failure, error=error) from error
         finally:
             if not attempt.finished:
                 attempt.finish(TranscriptionOutcome.UPSTREAM_ERROR)
             if scope is not None:
-                await run_blocking(db_executor, scope.billed, duration_ms / 1000, daily_ptt=True)
+                await run_blocking(db_executor, scope.billed, billed_seconds, daily_ptt=True)
             parity_capture.persist()
             del audio_bytes
 
@@ -865,6 +867,7 @@ async def transcribe_voice_message(
                 if is_multi and detected_language:
                     detected_languages.append(detected_language)
         except Exception:
+            daily_budget_seconds = 0
             await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, total_duration_ms), 0)
             raise
 

@@ -1,6 +1,7 @@
 """Refunded PTT streams release shadow holds even when the daily budget failed open."""
 
 import asyncio
+import io
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -226,3 +227,36 @@ async def test_words_that_arrive_during_the_final_drain_still_reach_the_person(m
     assert route.done() and route.cancelled() is (case == 'cancelled_while_recording')
     client.send_json.assert_any_await(words)
     assert settle.call_args.args[2] > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failed', [True, False])
+@pytest.mark.parametrize('upload', ['linear16', 'multipart'])
+async def test_a_sent_recording_that_failed_costs_no_allowance(monkeypatch, ptt_modules, upload, failed):
+    """The daily time came back, but the free allowance was still charged for the whole recording."""
+    chat, Operation, _, _ = ptt_modules
+    monkeypatch.setattr(chat, 'resolve_voice_message_language', lambda *a: 'en')
+    monkeypatch.setattr(chat, 'get_prerecorded_service', lambda *a: ('modulate', 'en', 'test'))
+    monkeypatch.setattr(chat, 'try_consume_budget', lambda uid, ms: (True, ms, 0))
+    monkeypatch.setattr(chat, 'read_wav_duration_ms', lambda path: 2_000)
+    settle, billed = Mock(), Mock()
+    monkeypatch.setattr(chat, 'settle_reserved_duration', settle)
+    monkeypatch.setattr(Operation, 'billed', billed)
+    supplier = Mock(side_effect=RuntimeError('synthetic') if failed else None, return_value=('hello', 'en'))
+    monkeypatch.setattr(chat, 'transcribe_pcm_bytes', supplier)
+    monkeypatch.setattr(chat, 'transcribe_voice_message_segment', supplier)
+    clip = Mock(filename='note.wav', file=io.BytesIO(b'invented'))
+    form = Mock(getlist=lambda name: [clip], get=lambda name: 'en')
+    monkeypatch.setattr(chat, 'parse_multipart_form', AsyncMock(return_value=form))
+    kind = 'application/octet-stream' if upload == 'linear16' else 'multipart/form-data'
+    request = Mock(headers={'content-type': kind}, query_params={}, body=AsyncMock(return_value=bytes(64_000)))
+
+    route = chat.transcribe_voice_message(request, uid='synthetic', x_app_platform='desktop')
+    if failed:
+        with pytest.raises(chat.HTTPException):
+            await route
+        settle.assert_called_once_with('synthetic', 2_000, 0)
+    else:
+        assert (await route)['transcript'] == 'hello'
+        settle.assert_not_called()
+    billed.assert_called_once_with(0 if failed else 2.0, daily_ptt=True)
