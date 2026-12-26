@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from database import memory_apply_store, review_memory_hygiene, users
+from database import memory_apply_store, memory_ledger, review_memory_hygiene, users
 from database.chat_context import ChatContextStore
 from database.conversation_effect_fence import AccountUnavailable
 from models.product_memory import MemoryItem
@@ -55,6 +55,12 @@ def test_peer_cascade_cannot_consume_unfinished_deletes(merged, cascade, monkeyp
     delete.side_effect = remove
     with pytest.raises(RuntimeError, match=provider):
         cascade(client, "one")
+    # A rolling deployment can send the next cascade to a worker which
+    # drops every receipt and operation naming its target, plus all their events.
+    receipt = next(row for path, row in client.docs.items() if "/memory_source_replacements/" in path)
+    operation = client.docs[USER + "memory_operations/" + receipt["operation_id"]]
+    assert not memory_ledger._value_references_memory_id(receipt, {"fact_two"})
+    assert not memory_ledger._value_references_memory_id(operation, {"fact_two"})
     blocked = False
     assert cascade(client, "two").status_code == 204
     receipts = [row for path, row in client.docs.items() if "/memory_source_replacements/" in path]
@@ -181,19 +187,24 @@ def test_daily_reconciliation_and_single_source_boundary(merged, cascade, monkey
     client, _, tail = merged(citations=False)
     item = MemoryItem.model_validate(client.docs[ITEM + tail])
     assert item.write_reason == "daily_reconciliation"
-    assert not memory_apply_store.is_combined_ledger_fact(item.model_copy(update={"evidence": item.evidence[:1]}))
     assert cascade(client, "one").status_code == 204
     assert client.docs[ITEM + "fact_two"]["content"] == TEXT["two"]
 
 
-def test_mixed_sources_require_a_verifiable_journal(merged, cascade):
+@pytest.mark.parametrize("missing_original", [False, True])
+def test_missing_journal_requires_complete_lineage(merged, cascade, missing_original):
     client, _, tail = merged()
     for path in list(client.docs):
         if "/review_changes/" in path:
             del client.docs[path]
-    assert cascade(client, "one").status_code == 503
-    assert client.docs[ITEM + tail]["status"] == "active"
-    assert client.docs[ITEM + "fact_two"]["status"] == "superseded"
+    if missing_original:
+        del client.docs[ITEM + "fact_two"]
+        assert cascade(client, "one").status_code == 503
+        assert client.docs[ITEM + tail]["status"] == "active"
+    else:
+        assert cascade(client, "one").status_code == 204
+        assert ITEM + tail not in client.docs
+        assert client.docs[ITEM + "fact_two"]["status"] == "active"
 
 
 @pytest.mark.parametrize("duplicate", [True, False])
@@ -210,3 +221,132 @@ def test_incomplete_journal_cannot_authorize_withdrawal(merged, cascade, duplica
     client.docs[path] = review_store.encode_doc(UID, data)
     assert cascade(client, "one").status_code == 503
     assert path in client.docs and client.docs[ITEM + tail]["status"] == "active"
+
+
+def test_one_citation_merge_preserves_person_edit(merged, cascade):
+    client, _, tail = merged(manual=True, authored=True, citations=False)
+    assert len(client.docs[ITEM + tail]["evidence"]) == 1
+    for _ in range(2):
+        assert cascade(client, "two").status_code == 204
+    assert ITEM + tail not in client.docs
+    for cid in ("one", "two"):
+        row = client.docs[ITEM + "fact_" + cid]
+        assert (row["content"], row["status"]) == (TEXT[cid], "active")
+        assert "two" not in row["source_ids"]
+
+
+def test_unpublished_duplicate_with_backup(merged, cascade, duplicate_writer):
+    client, _, tail = merged(duplicate=True)
+    raw = next(v for k, v in client.docs.items() if "/review_changes/" in k)
+    assert raw.pop("active_memory_ids") == [tail]
+    raw["phase"] = "applying"
+    assert cascade(client, "one").status_code == 204
+    assert client.docs[ITEM + "fact_two"]["status"] == "active"
+    assert not any("/review_changes/" in path for path in client.docs)
+
+
+@pytest.mark.parametrize("undo", [True, False])
+def test_later_dream_history(merged, cascade, hygiene, monkeypatch, undo):
+    from tests.unit.fixtures.canonical_memory_fakes import _FakeDb
+    from tests.unit.test_dream_memory_hygiene import edit
+    from utils.agent_capabilities.change_view import edit_change
+
+    client, _, tail = merged()
+    with monkeypatch.context() as writer:
+        writer.setattr(memory_apply_store, "_firestore_transactional", lambda fn: fn)
+        if undo:
+            review_memory_hygiene.set_undone(UID, "change_fact_two", True)
+        else:
+            target = "memory_items/" + tail
+            op = edit("retire_memory", target=target, evidence=["conversations/two"])
+            change = edit_change(UID, op, {target: client.docs[ITEM + tail]}, "dream:retired")
+            review_memory_hygiene.record_change(UID, change, op, "dream:retired")
+    client = _FakeDb({"/".join(k): v for k, v in hygiene[0].rows.items() if k[:2] == ("users", UID)})
+    original = deepcopy(client.docs[ITEM + "fact_two"])
+    assert sum("/review_changes/" in k for k in client.docs) == (1 if undo else 2)
+    for _ in range(2):
+        assert cascade(client, "one").status_code == 204
+    assert not any("/review_changes/" in k for k in client.docs)
+    assert client.docs[ITEM + "fact_two"]["status"] == "active"
+    if undo:
+        assert client.docs[ITEM + "fact_two"] == original
+    assert ITEM + tail not in client.docs
+
+
+@pytest.mark.parametrize("corrected", [False, True])
+def test_agent_rewrite_and_portability_export(merged, cascade, monkeypatch, corrected):
+    from fastapi import HTTPException
+    from google.cloud.firestore_v1.transaction import transactional
+    from database import review_changes, review_store
+    from database.review_memory_changes import MemoryEdit
+    from models.review import ReviewChange
+    from services.users.data_export_sources import ExportSources
+    from tests.unit.test_dream_memory_hygiene import NOW
+    from utils.memory.memory_service import MemoryService
+
+    client, _, tail = merged()
+    monkeypatch.setattr(review_store, "client", lambda: client)
+    monkeypatch.setattr(review_store.firestore, "transactional", transactional)
+    text = "Home is in North Hill by the lake."
+    change = ReviewChange(
+        change_id="refinement",
+        kind="other",
+        title="Refine memory",
+        edit_kind="memory",
+        before=client.docs[ITEM + tail]["content"],
+        after=text,
+        created_at=NOW,
+    )
+    review_changes.record_agent_change(
+        UID, change, [], edit_key="agent:refinement", memory_edit=MemoryEdit(memory_id=tail, content=text)
+    )
+    rewrite = client.docs[ITEM + tail]["superseded_by"]
+    service = MemoryService(db_client=client)
+    assert service.fetch(UID, rewrite).content == text
+    personal = service.update_content(UID, rewrite, "My new address.") if corrected else None
+    for _ in range(2):
+        assert cascade(client, "one").status_code == 204
+    with pytest.raises(HTTPException) as error:
+        service.fetch(UID, rewrite)
+    assert error.value.status_code == 404
+    for delete in (adapter.delete_canonical_memory_vector, atom_keyword_index.delete_atom_keyword_doc):
+        assert rewrite in {call.args[1] for call in delete.call_args_list}
+    assert not any("/review_changes/" in path for path in client.docs)
+    client.docs[USER + "deleted_conversations/one"] = {"id": "one"}
+    client.get_all = lambda refs, **kw: [r.get() for r in refs]
+    monkeypatch.setattr(service.history, "iter_all_live", lambda *a, **kw: iter([]))
+    sources = ExportSources()
+    sources.settle(["one"], [], ["two"])
+    exported = sources.memories(m.model_dump(mode="python") for m in service.iter_portability_export_memories(UID))
+    assert {row["content"] for row in exported} == ({TEXT["two"], personal.content} if personal else {TEXT["two"]})
+
+
+def test_confirmed_merge_with_later_personal_correction(merged, cascade):
+    from utils.memory.memory_service import MemoryService
+
+    client, _, tail = merged()
+    correction = MemoryService(db_client=client).update_content(UID, tail, "My corrected address.")
+    # Confirmation alone does not make the older wording a personal edit.
+    client.docs[ITEM + tail].update(user_asserted=True, promotion={"review_decision": "accept"})
+    assert cascade(client, "one").status_code == 204
+    assert ITEM + tail not in client.docs
+    assert client.docs[ITEM + correction.id]["content"] == "My corrected address."
+    assert client.docs[ITEM + "fact_two"]["status"] == "active"
+
+
+def test_retry_existing_receipt_that_also_names_restored_original(merged, cascade):
+    client, _, tail = merged()
+    delete = atom_keyword_index.delete_atom_keyword_doc
+    delete.side_effect = lambda uid, mid, **kw: mid != tail
+    with pytest.raises(RuntimeError, match="keyword"):
+        cascade(client, "one")
+    receipt = next(row for path, row in client.docs.items() if "/memory_source_replacements/" in path)
+    receipt["reactivated_memory_ids"] = ["fact_two"]
+    operation = client.docs[USER + "memory_operations/" + receipt["operation_id"]]
+    operation["committed_memory_item_ids"].append("fact_two")
+    delete.side_effect = None
+    assert cascade(client, "two").status_code == 204
+    assert any("/memory_outbox/" in path and row.get("memory_id") == tail for path, row in client.docs.items())
+    delete.reset_mock()
+    assert cascade(client, "one").status_code == 204
+    assert tail in {call.args[1] for call in delete.call_args_list}

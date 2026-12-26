@@ -3246,14 +3246,34 @@ _add(DriverEntry('database.memories.unlock_all_memories', base={'uid': UID}, dom
 
 _add(
     DriverEntry(
-        'database.merged_memory_retraction.withdrawal_journals',
+        'database.merged_memory_retraction.verified_journal_keys',
         base={
             'transaction': ref_transaction(),
             'owner': ref_document(f'users/{UID}'),
             'uid': UID,
-            'memory_id': 'mem-1',
-            'accounted_for': {'mem-2'},
+            'withdrawn': {
+                'mem-1': SimpleNamespace(
+                    memory_id='mem-1',
+                    ledger_schema_version='knowledge_ledger.v1',
+                    kind='fact',
+                    write_reason='agent_reusable_conclusion',
+                    canonical_memory_id=None,
+                    superseded_by=None,
+                    evidence=[
+                        SimpleNamespace(source_type='agent_conclusion', conversation_id=None, evidence_id='ev-1')
+                    ],
+                )
+            },
+            'restored': [],
+            'mixed_source_ids': set(),
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.merged_memory_retraction.withdrawal_journals',
+        ('database.merged_memory_retraction.verified_journal_keys',),
+        'The transaction checks both Review formats, including a merge pending publication.',
     )
 )
 _add(

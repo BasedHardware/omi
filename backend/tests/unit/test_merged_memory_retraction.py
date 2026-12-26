@@ -66,6 +66,8 @@ def merged(hygiene, monkeypatch):
                 source_ids=[cid],
                 content_hash=memory_content_hash(content=content, evidence_ids=[ev.evidence_id]),
             )
+            if manual and authored and cid == "two":
+                row.update(user_asserted=True, promotion={"person_edited": True}, write_reason="direct_user_statement")
             if graph and cid == "two":
                 plan = PromotionGraphPlan(subject_entity_id="user", predicate="lives_near", arguments={"place": "lake"})
                 row.update(promotion={"graph_plan": plan.model_dump(mode="json")}, graph_ready=True)
@@ -253,7 +255,7 @@ def test_retry_after_provider_interruption(merged, cascade, monkeypatch):
 def test_retry_an_intent_from_the_single_source_writer(merged, cascade, monkeypatch):
     client, _, tail = merged(citations=False)
     with monkeypatch.context() as old:
-        old.setattr(memory_apply_store, "is_combined_ledger_fact", lambda item: False)
+        old.setattr(memory_apply_store, "review_fact", lambda item: False)
         assert cascade(client, "two").status_code == 503
     assert conversations.conversation_tombstones.is_deleted(UID, "two")
     assert client.docs[ITEM + tail]["status"] == "active"

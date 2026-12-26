@@ -44,6 +44,7 @@ from utils.memory.canonical_visibility_filter import filter_canonical_default_vi
 from utils.memory.decision_path_telemetry import classify_model_about
 from database.document_ids import document_id_from_seed
 from database.memory_collections import MemoryCollections
+from database.merged_memory_retraction import review_fact, review_lineage
 from database.conversation_effect_fence import ConversationEffectSource
 from database.memory_apply_store import (
     CanonicalApplyWrite,
@@ -57,7 +58,6 @@ from database.memory_apply_store import (
     apply_long_term_patch_firestore,
     replace_conversation_source_firestore,
     replacement_lineage_targets,
-    is_combined_ledger_fact,
     tombstone_memory_items_firestore,
     privacy_deletion_receipt_id,
 )
@@ -2689,6 +2689,12 @@ def replace_conversation_sourced_memories(
                 }
         replacement_digest = _conversation_replacement_digest(uid, conversation_id, items)
         replacement_id = f"replace_{replacement_digest[:32]}"
+        if not items and claim_destructive_gate:
+            expected_source_items = review_lineage(
+                expected_source_items,
+                lambda key: read_canonical_memory_item(uid, key, db_client=client, include_inactive=True),
+            )
+        source_ids = {item.memory_id for item in expected_source_items}
         lineage_targets = replacement_lineage_targets(
             expected_source_items, deleting=not items and claim_destructive_gate
         )
@@ -2699,7 +2705,9 @@ def replace_conversation_sourced_memories(
                 lineage_targets,
                 db_client=client,
             )
-            if item.source_state == SourceState.active and not _item_sourced_from_conversation(item, conversation_id)
+            if item.source_state == SourceState.active
+            and item.memory_id not in source_ids
+            and not _item_sourced_from_conversation(item, conversation_id)
         ]
         if not items and not expected_source_items:
             # Nothing extracted, and nothing of this conversation's already in
@@ -4034,7 +4042,7 @@ def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, cla
         for item in fetch_authoritative_product_memory_items_for_source(uid, conversation_id, db_client=db_client)
         if item.status != MemoryItemStatus.tombstoned and _item_sourced_from_conversation(item, conversation_id)
     ]
-    merged_ids = {item.memory_id for item in cohort if claim_destructive_gate and is_combined_ledger_fact(item)}
+    merged_ids = {item.memory_id for item in cohort if claim_destructive_gate and review_fact(item)}
     kept = [item for item in cohort if person_wrote(item, merged_ids=merged_ids)]
     if not kept:
         return
