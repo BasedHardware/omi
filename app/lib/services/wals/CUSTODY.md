@@ -756,7 +756,7 @@ the status: at launch, at sign-in and after a restore):
 
 | Server's answer | What the phone does |
 |---|---|
-| Active: no deletion, or a cancelled one | Takes the account off the list, and ends the in-memory fences and the pendant journal's tombstone |
+| Active: no deletion, or a cancelled one | Takes the account off the list and ends the in-memory fences |
 | The deletion stands | Erases the account's audio, as at launch for an account that is not signed in |
 | `billing_failed`: the account works, and its deletion may still finish | Nothing. The list stays, and the recordings too while the account is signed in |
 | No answer, an older server, or a value the app does not know | Nothing. The recordings and the list stay |
@@ -942,7 +942,7 @@ there is no startup census, separate timer, uploader or UI.
 A complete #25573 census reserves every file named by every current/backup/tmp/quarantined
 index generation, live/retired/foreign/held memory row, live receipt sidecar, ring
 checkpoint/download receipt, batch journal, native owner receipt and legacy file/job
-preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The separate
+preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The legacy
 `omi-pendant-v1.sqlite` stores active and stored packets inline, with no external file references.
 Neither database nor its companion files can be candidates. Working `.part`,
 `.torn`, `omibatch`, `omilocked` and `omimobilebatch` files stay intact. The filename capture time
