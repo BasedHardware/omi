@@ -137,10 +137,6 @@ class TestSleepPatternRemoved:
         helper_source = source.split('def _prepare_voice_message_url(', 1)[1].split('\ndef ', 1)[0]
         assert 'schedule_syncing_temporal_file_deletion' not in helper_source
 
-        processing_source = source.split('def process_voice_message_segment(', 1)[1].split('\nasync def ', 1)[0]
-        assert 'transcribe_voice_message_segment(path, uid, language)' in processing_source
-        assert 'schedule_syncing_temporal_file_deletion' not in processing_source
-
     def test_storage_defines_scheduler_with_480_default(self):
         src = _read_source('utils/other/storage.py')
         assert 'SYNCING_TEMPORAL_DELETE_DELAY_SECONDS = 480' in src

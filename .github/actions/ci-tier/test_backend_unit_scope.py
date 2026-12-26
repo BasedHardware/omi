@@ -273,7 +273,7 @@ class Workflow(unittest.TestCase):
             )
             self.assertIsNotNone(block, job_name)
             self.assertIn(draft_guard, block.group(1))
-        self.assertEqual(TEXT.count("needs.ci-tier.outputs.applies == 'true'"), 3)
+        self.assertEqual(TEXT.count("needs.ci-tier.outputs.applies == 'true'"), 4)
         gate = TEXT[TEXT.index("  backend-unit-suite:"):]
         self.assertIn("always() && !cancelled()", gate)
         self.assertIn('[ "$TIER_RESULT" = "success" ] && [ "$APPLIES" = "false" ]', gate)

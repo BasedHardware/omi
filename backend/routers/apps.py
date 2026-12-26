@@ -1395,9 +1395,6 @@ def get_persona_details(uid: str = Depends(auth.get_current_user_uid)):
         raise HTTPException(status_code=404, detail='Persona not found')
     if app.uid != uid:
         raise HTTPException(status_code=404, detail='Persona not found')
-    if app.private is not None:
-        if app.private and app.uid != uid:
-            raise HTTPException(status_code=403, detail='You are not authorized to view this Persona')
 
     return app
 
@@ -1799,9 +1796,6 @@ def reply_to_review(app_id: str, data: ReplyToReviewRequest, uid: str = Depends(
         raise HTTPException(status_code=404, detail='App not found')
 
     if app.uid != uid:
-        raise HTTPException(status_code=403, detail='You are not authorized to reply to this app review')
-
-    if app.private and app.uid != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to reply to this app review')
 
     if not data.reviewer_uid:

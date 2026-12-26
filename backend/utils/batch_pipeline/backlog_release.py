@@ -15,14 +15,15 @@ from cachetools import TTLCache, cached
 from google.api_core.exceptions import Aborted
 from prometheus_client import Counter, Gauge
 
-from config import historical_tier
 from config.batch_pipeline import Priority, provider_backlog_release_closed
 from config.batch_pipeline_backlog_release import MIN_REACH_SECONDS, pause_on_fresh, valid_owner_keys
 from config.plan_catalog import PAID_PLAN_TYPES
 from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
 from database._client import get_data_plane_firestore_client
+from database.backlog_release_reads import READ_TIMEOUT_SECONDS
 from models.users import Subscription
 from utils.marketplace_reviewers import is_marketplace_reviewer
+from utils.batch_pipeline import backlog_release_checks as checks
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,10 @@ REFUSED = Counter('omi_batch_pipeline_backlog_refused_total', 'Backlog gate refu
 
 FIELDS = ('state', 'rate_per_hour', 'reach_seconds', 'window', 'tokens_used', 'updated_at')
 POLICY_FIELDS = ('schema_version', 'mode', 'owner_keys')
+# An open gate has its own version. A committer from before the per-piece checks knows only version 2 and reads
+# this one as invalid, which it treats as closed: a rollback or a late old revision releases nothing. The other way
+# round, an open gate an older heartbeat wrote stays readable, so its count carries over, but releases nothing.
+CLOSED_VERSION, OPEN_VERSION = 2, 3
 HEARTBEAT_AGE = Gauge('omi_batch_pipeline_backlog_heartbeat_age_seconds', 'Age at last gate observation')
 TOKENS_GRANTED = Counter('omi_batch_pipeline_backlog_tokens_granted_total', 'Observed durable token grants')
 ALLOWLIST_HITS = Counter('omi_batch_pipeline_backlog_allowlist_hits_total', 'Observed commits for allowlisted owners')
@@ -51,6 +56,9 @@ HELD_POLL_MS = {
 }
 OBSERVED_SECONDS = 60
 OBSERVE_TIMEOUT_SECONDS = 2
+HINT_SECONDS = 60
+# Namespace -> (monotonic read time, why nobody releases, who is on the list).
+_hints: dict[str, tuple[float, str | None, tuple[str, ...]]] = {}
 _observed: dict[str, tuple[float, str | None]] = {}  # Namespace -> (monotonic read time, gate state).
 TOKENS_PER_DOCUMENT_MIN = 60  # One release a minute does not contend, so a small rate keeps one exact count.
 PLAN_TTL_SECONDS = 300  # One users/{uid} read per owner per process in this window; a downgrade holds after it.
@@ -65,7 +73,9 @@ def paid_owner(owner_id: str) -> bool:
         # CPU intake's upload_entitlement imports account deletion and Cloud Tasks. The GPU
         # committer only needs the stored subscription and its promotional floor, never provisioning.
         user = get_data_plane_firestore_client().collection('users').document(owner_id)
-        fields = user.get(field_paths=['subscription', PROMO_FIELD]).to_dict() or {}
+        # Inside the merge transaction: one bounded attempt.
+        row = user.get(field_paths=['subscription', PROMO_FIELD], timeout=READ_TIMEOUT_SECONDS, retry=None)
+        fields = row.to_dict() or {}
         stored = fields.get('subscription', {})
         if stored.get('status') == 'trialing':
             return False
@@ -107,7 +117,7 @@ class Gate:
             return None
         if versioned and (
             type(row['schema_version']) is not int
-            or row['schema_version'] != 2
+            or row['schema_version'] not in (CLOSED_VERSION, OPEN_VERSION)
             or row['mode'] not in ('all', 'allowlist_only')
             or not valid_owner_keys(row['owner_keys'])
         ):
@@ -119,7 +129,7 @@ class Gate:
             window=row['window'],
             tokens_used=row['tokens_used'],
             updated_at=row['updated_at'],
-            schema_version=2 if versioned else 1,
+            schema_version=row['schema_version'] if versioned else 1,
             mode=row['mode'] if versioned else 'all',
             owner_keys=tuple(row['owner_keys']) if versioned else (),
         )
@@ -137,25 +147,40 @@ class Gate:
     def debited(self, count: int) -> dict:
         """Preserve the legacy gate schema, policy and heartbeat clock on refill."""
         row = {name: getattr(self, name) for name in FIELDS}
-        if self.schema_version == 2:
-            row.update(schema_version=2, mode=self.mode, owner_keys=list(self.owner_keys))
+        if self.schema_version != 1:
+            row.update(schema_version=self.schema_version, mode=self.mode, owner_keys=list(self.owner_keys))
         return {**row, 'window': self.hour(), 'tokens_used': self.used() + count}
 
-    def refusal(self, job: dict, now: float) -> str | None:
-        if self.state != 'open':
+    def standing(self, now: float) -> str | None:
+        """Why nobody may release now."""
+        if not self.opened():
             return 'closed'
         if not 0 <= now - self.updated_at < HEARTBEAT_SECONDS:
             return 'stale'
-        if self.mode == 'allowlist_only' and job.get('owner_key') not in self.owner_keys:
+        # Only named accounts are ever released. Every other mode releases nothing.
+        return None if self.mode == 'allowlist_only' else 'allowlist'
+
+    def refusal(self, owner_key: str, now: float) -> str | None:
+        """Why this account may not release now. What belongs to one piece is judged by the checks, not here."""
+        if reason := self.standing(now):
+            return reason
+        if owner_key not in self.owner_keys:
             return 'allowlist'
-        capture, duration = job.get('capture_at'), job.get('duration_seconds')
-        if not (_number(capture) and _number(duration) and duration >= 0):
-            return 'job'
-        if self.reach_seconds and now - capture - duration > self.reach_seconds:
-            return 'reach'
-        if self.used() > self.rate_per_hour or not self.rate_per_hour:
+        used = self.used()
+        # A small rate keeps one exact count, so a spent hour is refused before any check is read. At a larger
+        # one, tokens paid for in advance may be left.
+        if used > self.rate_per_hour or (used >= self.rate_per_hour and self.exact()):
             return 'rate'
         return None
+
+    def opened(self) -> bool:
+        return self.state == 'open' and self.schema_version == OPEN_VERSION
+
+    def exact(self) -> bool:
+        return self.rate_per_hour < 2 * TOKENS_PER_DOCUMENT_MIN
+
+    def beyond_reach(self, job: dict, now: float) -> bool:
+        return bool(self.reach_seconds) and now - job['capture_at'] - job['duration_seconds'] > self.reach_seconds
 
     def hour(self) -> int:
         """The heartbeat is the one clock for the budget hour, so a committer's fast or slow clock cannot roll it."""
@@ -165,7 +190,9 @@ class Gate:
         return self.tokens_used if self.window == self.hour() else 0
 
 
-def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tuple[Gate | None, str | None]:
+def read(
+    tx, owner_key: str, owner_id: str, now: Callable[[], float], source: str, *, store
+) -> tuple[Gate | None, str | None]:
     """Return the open gate, or a bounded refusal. Never refresh the operator heartbeat."""
     if provider_backlog_release_closed():
         return None, 'closed'
@@ -195,7 +222,7 @@ def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tupl
         return None, 'closed'
     observed_at = now()
     HEARTBEAT_AGE.set(max(0, observed_at - gate.updated_at))
-    reason = gate.refusal(job, observed_at)
+    reason = gate.refusal(owner_key, observed_at)
     if reason:
         return None, reason
     if pause_on_fresh():
@@ -212,14 +239,33 @@ def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tupl
             return None, 'error'
         if waiting:
             return None, 'fresh'
-        reason = gate.refusal(job, now())
+        reason = gate.refusal(owner_key, now())
         if reason:
             return None, reason
-    if not _transcript_only(job, observed_at):
-        return None, 'recent'  # A release does no model work, so this waits until the age rule covers it.
-    if not paid_owner(job.get('owner_id', '')):
+    if not paid_owner(owner_id):
         return None, 'unpaid'
     return gate, None
+
+
+def hint(store, owner_key: str, now: float) -> str | None:
+    """Why a release transaction for this account is not worth opening now, or None. Never authority to commit.
+
+    Most accounts with held speech are not on the list. One shared read a minute answers for all of them; the
+    transaction reads the live gate again. A failed read answers None, and the transaction then decides.
+    """
+    try:
+        checked = _hints.get(store.namespace)
+        if checked is None or not 0 <= time.monotonic() - checked[0] < HINT_SECONDS:
+            row = store.run_read_only(
+                lambda tx: tx.get('backlog_release', 'gate'), deadline=time.monotonic() + OBSERVE_TIMEOUT_SECONDS
+            )
+            gate = Gate.parse(row) if row else None
+            refusal = 'missing' if not row else 'closed' if gate is None else gate.standing(now)
+            checked = _hints[store.namespace] = (time.monotonic(), refusal, gate.owner_keys if gate else ())
+    except Exception as error:
+        logger.warning('event=batch_merge outcome=backlog_hint_unavailable exception_type=%s', type(error).__name__)
+        return None
+    return checked[1] or (None if owner_key in checked[2] else 'allowlist')
 
 
 def observed_state(store) -> str | None:
@@ -239,6 +285,8 @@ def observed_state(store) -> str | None:
         )
         gate = Gate.parse(row) if row else None
         state = gate.state if gate and 0 <= time.time() - gate.updated_at < HEARTBEAT_SECONDS else None
+        if state == 'open' and gate and gate.mode == 'allowlist_only':
+            state = 'closed'  # Open for a few named accounts: everyone else's uploads still wait.
     except Exception:
         record_fallback(
             component='firestore_read',
@@ -259,6 +307,35 @@ def held_poll_ms(state: str, job_id: str) -> int:
     return shortest + zlib.crc32(job_id.encode()) % (longest - shortest)
 
 
+def pick(
+    tx, gate: Gate, owner: dict, key: str, owner_id: str, now: Callable[[], float], facts, *, placement
+) -> tuple[dict | None, str | None]:
+    """The piece this commit releases. An unreadable check refuses, and passes nothing over."""
+    try:
+        job, reason = checks.next_piece(
+            tx, owner, key, owner_id, now(), facts, placement=placement, beyond_reach=gate.beyond_reach
+        )
+    except Aborted:
+        raise
+    except Exception as error:
+        logger.warning('event=batch_merge outcome=backlog_check_unavailable exception_type=%s', type(error).__name__)
+        record_fallback(
+            component='firestore_read',
+            from_mode='backlog_checks',
+            to_mode='backlog_hold',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return None, 'unavailable'
+    # The checks take time: judge the gate and the picked piece by the live clock.
+    if job is not None:
+        reason = gate.refusal(key, now()) or ('reach' if gate.beyond_reach(job, now()) else None)
+        if reason:
+            return None, reason
+    return job, reason
+
+
 def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str | None:
     """Spend after the last other read, in the transaction that read the live gate and commits the result.
 
@@ -266,9 +343,9 @@ def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str 
     see the entire debit, even on rollback. No heartbeat or worker refunds it.
     """
     hour, rate, used = gate.hour(), gate.rate_per_hour, gate.used()
-    if gate.state != 'open' or used > rate:
+    if not gate.opened() or used > rate:
         return 'closed'
-    if rate < 2 * TOKENS_PER_DOCUMENT_MIN:
+    if gate.exact():
         # Keep small pilots exact without an extra read or any stranded capacity.
         if used >= rate:
             return 'rate'
@@ -323,32 +400,6 @@ def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str 
     return None
 
 
-def _transcript_only(job: dict, now: float) -> bool:
-    """An untrusted clock proves no age, so it needs an explicit non-fresh admission stamp."""
-    if job.get('capture_time_trust') == historical_tier.UNTRUSTED:
-        return job.get('fresh_capture') is False
-    return historical_tier.applies(job.get('capture_at'), None, now)
-
-
-def mark(entry: dict, owner: dict, job: dict, gate: Gate | None, now: float) -> None:
-    """Stamp speech the closed gate held, which gets a transcript and no model work.
-
-    Everything the gate releases is marked: ``read`` refused the rest. Of the pieces that commit without a
-    token behind a released head, only those queued before the owner's release first started are, and a
-    recent one keeps its summary.
-    """
-    if gate is not None:
-        owner.setdefault('backlog_release_started_at', now)
-        entry['backlog_release'] = True
-        return
-    if job.get('idle_backlog'):  # Parked by the allowance, not by this gate.
-        return
-    if job.get('enqueued_at', 0) >= owner.get('backlog_release_started_at', 0):
-        return
-    if _transcript_only(job, now):
-        entry['backlog_release'] = True
-
-
 def projection_refusal(tx, owner: dict, depth: int, *, owner_key: str, owner_id: str) -> str | None:
     """Reuse the owner log/projection watermark, but uncertainty cannot grant backlog headroom."""
     from config.batch_pipeline import MERGE_CATCH_UP_DEPTH_DEFAULT
@@ -374,5 +425,7 @@ def projection_refusal(tx, owner: dict, depth: int, *, owner_key: str, owner_id:
             or ((done == sequence) != (owner['log_tail'] == projected))
         ):
             return 'projection'
-    # Turning off fresh-first depth must never turn off the backlog flood guard.
-    return 'projection' if sequence - done >= (depth or MERGE_CATCH_UP_DEPTH_DEFAULT) else None
+    # Turning off fresh-first depth must never turn off the backlog flood guard. Every released piece that is
+    # not yet in a conversation must also still be among the spans the checks compare with.
+    limit = min(depth or MERGE_CATCH_UP_DEPTH_DEFAULT, checks.SPANS_KEPT)
+    return 'projection' if sequence - done >= limit else None

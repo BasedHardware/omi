@@ -104,8 +104,8 @@ def test_new_listen_only_key_fails(gate: SimpleNamespace, chart_fixture: Path) -
     values = chart_fixture / "backend/charts/backend-listen/prod_omi_backend_listen_values.yaml"
     replace_once(
         values,
-        "  - name: REFERRAL_PUBLIC_BASE_URL\n",
-        "  - name: OMI_ENV_DIFF_PROBE\n    value: \"1\"\n  - name: REFERRAL_PUBLIC_BASE_URL\n",
+        "  - name: TTS_PROVIDER\n",
+        "  - name: OMI_ENV_DIFF_PROBE\n    value: \"1\"\n  - name: TTS_PROVIDER\n",
     )
 
     errors = gate.validate_preflight(chart_fixture)

@@ -115,13 +115,6 @@ scrape_jobs:
     coverage_status: enforced
     coverage_modes: [down, absent, empty]
 
-  - name: dg_engine_metrics
-    mechanism: additionalScrapeConfigs
-    auth: null
-    coverage_alert: omi-scrape-dg_engine_metrics
-    coverage_status: enforced
-    coverage_modes: [down, absent, empty]
-
   - name: prometheus-stackdriver-metrics
     mechanism: additionalScrapeConfigs
     auth: null
