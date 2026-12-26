@@ -19,13 +19,15 @@ import (
 // the same words into a second conversation and can charge them twice, so a covered
 // release sets it aside. already_recorded is how many of its seconds were there.
 // Zero is an operator's answer that the chunk is wanted after all: it is not checked again.
-const alreadyRecorded = `COALESCE((c.metadata->>'already_recorded')::float8>0,false)`
+const recordedSeconds = `c.metadata->>'already_recorded'`
+const alreadyRecorded = `COALESCE((` + recordedSeconds + `)::float8>0,false)`
 
 // setAside is a repeat that a release closed. Its upload reads as held, not failed, so
 // the phone keeps its copy and does not send it again. One that was taken up after all and
 // failed is a failure: a release that does not know the key reopens the chunk with it, which
 // clears the deadline.
-const setAside = `(c.state='failed' AND c.authorized_at IS NULL AND c.allowance_deadline IS NOT NULL AND ` + alreadyRecorded + `)`
+const setAsideCandidate = `c.state='failed' AND c.authorized_at IS NULL AND c.allowance_deadline IS NOT NULL`
+const setAside = `(` + setAsideCandidate + ` AND ` + alreadyRecorded + `)`
 
 // oneIPhone is a chunk whose device ID names one phone. An Android ID is a hash of the firmware label, which
 // any phone of that model can share, and an iPhone that was not unlocked yet has the hash of an empty name.
