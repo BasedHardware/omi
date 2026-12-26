@@ -479,7 +479,7 @@ def test_first_hundred_sources_are_checked_in_answer_order():
     assert result.triples[0].memory_ids == ("first", "boundary", "again")
     refs = db.get_all.call_args.args[0]
     assert len(refs) == 101 and refs[-1].endswith("/s99")
-    assert db.get_all.call_args.kwargs["timeout"] <= 0.05
+    assert db.get_all.call_args.kwargs["timeout"] == 0.25
     requests.labels.assert_called_once_with("101+")
     hidden.labels.assert_called_once_with("unchecked")
 
@@ -539,3 +539,27 @@ def test_graph_requires_chat_eligibility_before_any_source_check(update):
     result, db = _traverse([_with_sources("mid", "source").model_copy(update=update)])
     assert not result.triples and not result.memory_citations
     assert db.get_all.call_count == 1
+
+
+@pytest.mark.parametrize("missing", ["head", "legacy_head", "item"])
+def test_unversioned_memory_still_checks_each_source(missing):
+    items = [_with_sources("keep", "kept"), _with_sources("hide", "deleted")]
+    db = _chat_access_db(items, deleted={"deleted"}, generation=2)
+    read = db.get_all.side_effect
+
+    def legacy(refs, **kwargs):
+        rows = read(refs, **kwargs)
+        if missing == "head":
+            rows[-1].exists = False
+        elif missing == "legacy_head":
+            rows[-1].to_dict.return_value = {}
+        return rows
+
+    if missing == "item":
+        items = [MemoryItem.model_validate(item.model_dump(exclude={"account_generation"})) for item in items]
+    db.get_all.side_effect = legacy
+    with patch.object(kg_chat_access, "_UNVERSIONED") as count, patch.object(kg_chat_access, "_LATENCY") as elapsed:
+        assert kg_chat_access.visible_citations(CANONICAL_UID, items, client=db) == {"keep": items[0]}
+    count.labels.assert_called_once_with("item" if missing == "item" else "head")
+    elapsed.observe.assert_called_once()
+    db.get_all.assert_called_once()
