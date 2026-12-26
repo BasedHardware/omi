@@ -52,18 +52,9 @@ from tests.unit.test_pre_pairing_quarantine_export import _doc, export_env
         ({'v3_audio_purge_pending': True}, True, True),
     ],
 )
-def test_account_export_preserves_existing_completion(export_env, monkeypatch, stream, patch, listed, complete):
-    now = datetime(2026, 12, 23, tzinfo=timezone.utc)
-    iterate = conversations.iter_all_conversations
-    export_env(now, {}, [])
-    db = _Firestore(2)
-    for doc in db.query.docs:
-        doc.fields.update(_doc(doc.id, started_at=now, quarantined=False))
-    del db.query.docs[1].fields['uid']
-    db.query.docs[1].fields.update(patch)
-    monkeypatch.setattr(conversations, 'db', db)
-    monkeypatch.setattr(conversations, 'iter_all_conversations', iterate)
-    monkeypatch.setattr(conversations, 'export_deleted_ids', lambda uid, ids: set())
+def test_account_export_preserves_existing_completion(account, stream, patch, listed, complete):
+    del account[1].fields['uid']
+    account[1].fields.update(patch)
     reader = data_export.iter_user_data_export_streaming if stream else data_export.iter_user_data_export
     payload = json.loads(''.join(reader('owner-synth')))
     assert [row['id'] for row in payload['conversations']] == (['doc-0', 'doc-1'] if listed else ['doc-0'])
