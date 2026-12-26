@@ -44,6 +44,7 @@ from config.conversations_v3 import (
     bounded_pending_enabled,
     outline_tail_bleed_guard_enabled,
     outline_policy,
+    released_audio_purge_paused,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
     SPEECH_LANDED_FIELD,
@@ -3261,6 +3262,9 @@ async def sweep():
         ('transcript_parts', partial(_sweep_transcript_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
+        if phase == 'audio_purges' and released_audio_purge_paused():
+            recovery_sweep.paused(phase)
+            continue
         failures += await recovery_sweep.run_phase(phase, run)
     if failures:
         raise SweepIncomplete(f'v3 sweep finished with {failures} failures')

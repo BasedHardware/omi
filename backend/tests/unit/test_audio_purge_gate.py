@@ -1,6 +1,7 @@
 """Process loss and late-owner races on the real deletion gate and prefix sweep."""
 
 import asyncio
+import json
 from contextvars import Context
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
@@ -171,6 +172,40 @@ def test_live_sweep_renews_across_every_prefix(db, monkeypatch):
     assert not pending and seen == {gate['token']}
     assert gate['finished_at'] - gate['started_at'] > holds.AUDIO_RECOVERY_DELAY
     assert gate['state'] == 'completed' and 'audio_recover_at' not in gate
+
+
+@pytest.mark.parametrize('kept', [True, False])
+def test_a_delete_can_leave_an_original_that_other_conversations_are_linked_to(db, monkeypatch, kept):
+    """Without the option, as account erasure and operator erasures call it, every linked original goes."""
+    links = {
+        'chunks/owner/c/pack': None,
+        'chunks/owner/other/pack': None,
+        'raw-sync/owner/own': ['c'],
+        'raw-sync/owner/shared': ['c', 'other'],
+        'raw-mobile-batch/owner/shared': ['c', 'other'],
+        'raw-sync/owner/foreign': ['other'],
+    }
+    items = {}
+    for path, ids in links.items():
+        items[path] = blob(path)
+        items[path].metadata = (
+            {} if ids is None else {'conversation_id': 'multiple', 'conversation_ids': json.dumps(ids)}
+        )
+    bucket = Mock()
+    bucket.name = 'private'
+    bucket.list_blobs.side_effect = lambda prefix, **_: [
+        item for path, item in items.items() if path.startswith(prefix) and not item.delete.called
+    ]
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
+    db.gcs.bucket.return_value = bucket
+
+    storage.delete_privacy_conversation_audio(UID, 'c', **({'keep_shared_originals': True} if kept else {}))
+
+    erased = {path for path, item in items.items() if item.delete.called}
+    shared = {'raw-sync/owner/shared', 'raw-mobile-batch/owner/shared'}
+    assert erased == {'chunks/owner/c/pack', 'raw-sync/owner/own'} | (set() if kept else shared)
+    # What a kept original still owes can be read from its own links.
+    assert all(json.loads(items[path].metadata['conversation_ids']) == ['c', 'other'] for path in shared)
 
 
 def test_stale_scan_cannot_send_next_delete_or_finish_successor(db):
