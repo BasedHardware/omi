@@ -10,6 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from config.open_loops import open_loops_enabled
 from database import candidates, notifications as notification_db, review_changes, review_store
 from database.canonical_apply_errors import CanonicalApplyStateUnavailable
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.open_loops import get_cards as get_open_loop_cards
 from models.entity_pages import EntitiesResponse, EntityCorrection, EntityPage
 from models.memory_apply import WriterAdmissionError
@@ -195,6 +196,8 @@ def _projection(request, response, uid, key, reader, ceiling):
             detail='entity_read_budget_exhausted',
             headers={OMI_LIST_TRUNCATED_HEADER: OMI_LIST_TRUNCATED_VALUE},
         ) from exc
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
     finish_list_budget(response, budget)
     return result
 

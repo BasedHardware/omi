@@ -776,7 +776,7 @@ are reported. Empty receipt directories do not trigger an index-reference scan.
 A listed deleted account can be restored: on this phone, on another one or by support. So a listed
 account that is signed in again keeps its recordings at launch (`readErasableAccountUids`), and the
 server's deletion status settles it (`settleDeletedAccount`, whenever `AuthenticationProvider` reads
-the status: at launch, at sign-in and after a restore):
+the status: at launch, or later when the launch got no answer, at sign-in and after a restore):
 
 | Server's answer | What the phone does |
 |---|---|
@@ -910,8 +910,11 @@ supported pass. The automatic drain excludes
 held pending rows; a clean-phone plain `miss` follows the existing automatic
 drain. Normal server confirmation and retention govern uploaded copies.
 
-PostHog `orphan_audio_recovery_off` is a kill switch: only true stops recovery;
-unknown/false keeps it on. This is safe to default on because adoption preserves
+Recovery starts only after the server allows it: `orphan_audio_recovery_on` must
+read true and the kill switch `orphan_audio_recovery_off` must not. Flags not
+loaded, a failed request, a missing key or an error keep recovery off, and a pass
+that is off reads no recording, writes no row and leaves the budget file alone.
+Reclaim keeps its own switch. Adoption preserves
 all bytes, a foreign-account trace retains, local-only history/choices preserve a
 hold, and held rows cannot automatically upload. Local caps bound the backlog;
 existing server backfill pacing bounds processed-speech cost. This stage makes no storage

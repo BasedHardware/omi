@@ -1,6 +1,21 @@
 """Reviewed payload sites, including values/keys and duplicate sites. Never refresh in a test."""
 
 FIELD_SITES = {
+    # Archive delivery receipts use state for follow-up scheduling.
+    'utils/batch_pipeline/archive_followup.py': [
+        (
+            'settle.commit',
+            'state',
+            "'unresolved'",
+            ('due', 'edges', 'generation', 'offset', 'paths', 'state', 'unresolved_since'),
+        ),
+        (
+            'settle.commit',
+            'state',
+            "cause; literal aliases=[('cause', ('covered', 'missed'))]",
+            ('deleted', 'due', 'generation', 'owner', 'path', 'since', 'state', 'uncertain'),
+        ),
+    ],
     'scripts/repair_live_archive.py': [
         (
             'Recording.repair',
@@ -854,6 +869,11 @@ FIELD_SITES = {
         ('run_transactional', 'status', "'exhausted'", ('status',)),
         ('run_transactional', 'status', "'retried_ok'", ('status',)),
     ],
+    # The account's deletion status in a refusal, not a conversation's lifecycle.
+    'database/account_deletion_policy.py': [
+        ('account_deletion_refusal', 'status', 'status', ('code', 'retryable', 'status'))
+    ],
+    'database/conversation_effect_fence.py': [('AccountUnavailable.__init__', 'status', 'status', ('status',))],
     'database/action_item_codec.py': [
         (
             'prepare_action_item_for_read',
@@ -880,18 +900,31 @@ FIELD_SITES = {
         )
     ],
     'database/apps.py': [
-        ('_oauth_completion_status', 'status', "'under-review'", ('approved', 'status')),
-        (
-            '_oauth_completion_status',
-            'status',
-            "'under-review' if is_public and (not current.get('approved')) else 'approved'",
-            ('status',),
-        ),
-        ('apply_versioned_app_review', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),
         (
             'change_app_approval_status.change',
             'status',
             "'approved' if approved else 'rejected'",
+            ('approved', 'status'),
+        )
+    ],
+    'database/marketplace_drafts.py': [
+        ('moderate.commit', 'status', "'approved'", ('approved', 'baseline_revision', 'has_draft', 'status')),
+        ('moderate.commit', 'status', "'rejected'", ('app_id', 'fields', 'revision', 'status', 'uid')),
+        ('moderate.commit', 'status', "'rejected'", ('status',)),
+        ('resolve', 'status', "app['status']", ('status',)),
+        ('resolve', 'status', "draft['status']", ('approved', 'status')),
+        ('stage', 'status', "'approved'", ('status',)),
+        ('stage', 'status', "current['status']", ('status',)),
+        (
+            'stage',
+            'status',
+            "status; literal aliases=[('status', ('private', 'rejected', 'under-review'))]",
+            ('app_id', 'fields', 'revision', 'status', 'uid'),
+        ),
+        (
+            'stage',
+            'status',
+            "status; literal aliases=[('status', ('private', 'rejected', 'under-review'))]",
             ('approved', 'status'),
         ),
     ],
@@ -4234,6 +4267,7 @@ FIELD_SITES = {
         ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
         ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
         ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
+        ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
         (
             '_run_limitless_job',
             'status',
@@ -4736,9 +4770,6 @@ FIELD_SITES = {
     ],
     'utils/other/daily_recap.py': [
         ('finish_legacy_stub', 'status', "'generated'", ('generated_at', 'status')),
-    ],
-    'utils/other/endpoints.py': [
-        ('enforce_account_deletion_http_access', 'status', 'status', ('code', 'retryable', 'status'))
     ],
     'utils/processing_backlog.py': [
         ('allowance_increased.limit', 'status', "'active'", ('current_period_end', 'status'))
