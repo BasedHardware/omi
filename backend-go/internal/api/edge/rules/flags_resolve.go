@@ -59,6 +59,13 @@ type ResolveRequest struct {
 	Buckets map[string]float64
 }
 
+// refusedRule names the keys that must never get a rule (config/refused_flag_rules.py). A stored
+// rule for one is left out of the answer, never listed as disabled: false is what lets a phone
+// remove recordings.
+func refusedRule(key string) bool {
+	return key == "orphan_audio_reclaim_off" || key == "synced_audio_retention_existing_off"
+}
+
 // ResolveSurface lists the flags the store owns for a surface, in key order
 // (utils/omi_flags.py:243-261). The legacy receipt alias is never listed from the store;
 // on mobile it is appended as a copy of receipt_long_poll. The upload hold is disabled on
@@ -69,7 +76,7 @@ func ResolveSurface(rules []FlagRule, req ResolveRequest) []ClientFlag {
 	flags := make([]ClientFlag, 0, len(sorted))
 	var longPoll *Resolved
 	for _, rule := range sorted {
-		if !slices.Contains(rule.Surfaces, string(req.Surface)) || rule.Key == legacyReceiptFinishedNote {
+		if !slices.Contains(rule.Surfaces, string(req.Surface)) || rule.Key == legacyReceiptFinishedNote || refusedRule(rule.Key) {
 			continue
 		}
 		resolved := Evaluate(rule, req.UID, req.Platform, req.Buckets[rule.Key])

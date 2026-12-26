@@ -12,6 +12,8 @@ def flag_vectors() -> None:
     from dataclasses import dataclass, field, replace
     from typing import Any, Mapping
 
+    refused: dict[str, Any] = {}
+    lift('backend/config/refused_flag_rules.py', {'REFUSED_FLAG_RULES'}, refused)
     ns: dict[str, Any] = {
         'hashlib': hashlib,
         'dataclass': dataclass,
@@ -20,6 +22,8 @@ def flag_vectors() -> None:
         'Any': Any,
         'Mapping': Mapping,
         'RECEIPT_LONG_POLL_FLAG_KEY': 'receipt_long_poll',
+        'record_evaluation': lambda *_args, **_kwargs: None,
+        **refused,
     }
     lift('backend/database/omi_flags.py', {'FLAG_PLATFORMS', 'InvalidFlagPlatformsError', 'parse_platforms'}, ns)
     lift(
@@ -32,6 +36,7 @@ def flag_vectors() -> None:
             'Resolved',
             'Snapshot',
             'rollout_hash',
+            '_evaluate',
             'evaluate',
             '_build_number',
             'resolve_surface',
@@ -92,6 +97,7 @@ def flag_vectors() -> None:
         'receipt_long_poll': {'active': True, 'rollout_percentage': 30, 'surfaces': ['mobile', 'macos']},
         'receipt_finished_note': {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile']},
         'z-no-surface': {'active': True, 'rollout_percentage': 100},
+        **{key: {'active': False, 'surfaces': ['mobile']} for key in refused['REFUSED_FLAG_RULES']},
     }
     rules = {key: ns['FlagRule'].from_doc(key, doc) for key, doc in docs.items()}
     ns['snapshot'] = lambda: ns['Snapshot'](7, rules)

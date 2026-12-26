@@ -1105,6 +1105,12 @@ def test_write_rule_still_deletes_a_rule_for_a_refused_key(monkeypatch, key):
     assert writes[0][0] == 'delete'
 
 
+@pytest.mark.parametrize('rule', [{'active': False}, {'active': True, 'rollout_percentage': 100, 'platforms': ['bad']}])
+def test_a_stored_rule_for_a_refused_key_is_left_out_not_answered_as_disabled(store, rule):
+    store.docs = {key: {**rule, 'surfaces': ['mobile']} for key in (*REFUSED_KEYS, 'other')}
+    assert list(omi_flags.resolve_surface('u', 'mobile', 'ios')[1]) == ['other']
+
+
 @pytest.mark.parametrize('key', REFUSED_KEYS)
 @pytest.mark.parametrize(
     'command',

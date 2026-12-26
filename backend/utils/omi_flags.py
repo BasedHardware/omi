@@ -24,6 +24,7 @@ from threading import Lock
 from typing import Any, Mapping
 
 from config.flag_evaluations import record as record_evaluation
+from config.refused_flag_rules import REFUSED_FLAG_RULES
 from config.reliability_experiments import RECEIPT_LONG_POLL_FLAG_KEY
 from database import omi_flags as store
 from database.omi_flags import FLAG_PLATFORMS, InvalidFlagPlatformsError, parse_platforms
@@ -283,6 +284,9 @@ def resolve_surface(
     resolved = {}
     for key, rule in sorted(snap.rules.items()):
         if surface not in rule.surfaces or key == LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY:
+            continue
+        if key in REFUSED_FLAG_RULES:
+            # Left out, never answered as disabled: false is what lets a phone remove recordings.
             continue
         if key == MOBILE_BATCH_UPLOAD_HOLD and platform == 'ios':
             minimum = _build_number(os.getenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD'))

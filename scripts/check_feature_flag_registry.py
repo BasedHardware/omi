@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -84,6 +85,9 @@ RULINGS_PATH = "config/feature-flag-registry-rulings.json"
 # Pipeline flag budget (backend/docs/adr/0009-flag-budget-review-dates-reported.md): owned exceptions carry a
 # review_by date.
 BUDGET_PATH = "backend/config/flag_budget.json"
+# Keys that must never get a rule. The flag writers refuse the same list; do not copy it here.
+REFUSED_RULES_PATH = "backend/config/refused_flag_rules.py"
+RULE_SOURCES = ("config", "scripts", "backend/scripts", "backend/deploy", "backend/charts", ".github/workflows", ".github/actions")
 # Allow the reviewed seed once, when the merge-base predates the baseline file.
 BASELINE_SEED_SHA256 = "7758f495bb0461a7060bf90cb091b260332d609ceda5ced922975ce7afcf1ea0"
 RETIRE_DECISIONS = {"graduate", "ship", "kill", "kill_after_readout"}
@@ -552,6 +556,45 @@ def check_go_batch_cap(keys: set[str], errors: list[str]) -> None:
         errors.append(f"GO_BATCH_* flag cap exceeded ({count}/{GO_BATCH_CAP}): retire an existing flag and its reads")
 
 
+def refused_rule_keys() -> dict[str, str]:
+    """REFUSED_FLAG_RULES by file path: a plain ``config`` import would depend on the caller's sys.path."""
+    spec = importlib.util.spec_from_file_location("refused_flag_rules", ROOT / REFUSED_RULES_PATH)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.REFUSED_FLAG_RULES
+
+
+def check_refused_rules(root: Path, registry: dict[str, Any], errors: list[str]) -> None:
+    """No registry row, seed, sync or deploy setting may plan a rule for a refused key."""
+    refused = refused_rule_keys()
+    for entry in registry["flags"]:
+        for key in sorted({entry["key"], *entry.get("aliases", [])} & refused.keys()):
+            if entry.get("posthog", {}).get("row") != "absent":
+                errors.append(
+                    f"{key}: posthog row must be absent; a rule reads as false on every phone outside it, "
+                    f"even when inactive, and {refused[key]} ({REFUSED_RULES_PATH})"
+                )
+            if "ramp" in entry:
+                errors.append(f"{key}: ramp plans a rule that must not exist ({REFUSED_RULES_PATH})")
+    search = subprocess.run(
+        ["git", "grep", "-n", "--untracked", "-I", "-F", *(f"-e{key}" for key in refused), "--", *RULE_SOURCES],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+    )
+    if search.returncode > 1:
+        errors.append(f"cannot search for refused flag keys: {search.stderr.strip()}")
+    for hit in search.stdout.splitlines():
+        path, line, text = hit.split(":", 2)
+        if path in {REGISTRY_PATH, ADMISSION_BASELINE_PATH} or Path(path).name.startswith("test_"):
+            continue
+        for key in refused:
+            if key in text:
+                errors.append(f"{path}:{line}: names {key}, which must never get a rule ({REFUSED_RULES_PATH})")
+
+
 def known_keys(registry: dict[str, Any]) -> set[str]:
     return (
         {entry["key"] for entry in registry["flags"]}
@@ -578,6 +621,7 @@ def check_fast(root: Path, changed_files: list[str], base: str, *, as_of: date |
     errors = validate_registry(registry, root=root, as_of=current_date)
     if errors:
         return errors
+    check_refused_rules(root, registry, errors)
     admission = load_admission(root, errors)
     try:
         base_sha = git(root, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
@@ -627,6 +671,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     errors = validate_registry(registry, root=root, as_of=current_date)
     if errors:
         return errors, []
+    check_refused_rules(root, registry, errors)
     check_record_route(root, errors)
     for owner, count in sorted(owner_backlog(registry, current_date).items()):
         print(f"FLAG_OWNER_BACKLOG owner={owner} unramped={count}")
