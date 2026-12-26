@@ -67,6 +67,36 @@ class _DelayedConversationCache extends InMemorySharedPreferencesStore {
   }
 }
 
+/// Runs [during] once, right after one step of saving the list reached the disk: storage keeps the
+/// order writes were sent in.
+class _InterruptedConversationCache extends InMemorySharedPreferencesStore {
+  _InterruptedConversationCache(super.data, {required this.step, required this.during}) : super.withData();
+
+  final String step;
+  final Future<void> Function() during;
+  bool _ran = false;
+
+  Future<void> _at(String reached) async {
+    if (_ran || reached != step) return;
+    _ran = true;
+    await during();
+  }
+
+  @override
+  Future<bool> remove(String key) async {
+    final removed = await super.remove(key);
+    if (key == 'flutter.cachedConversationsOwner') await _at('owner mark removed');
+    return removed;
+  }
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    final saved = await super.setValue(valueType, key, value);
+    if (key == 'flutter.cachedConversations') await _at('list written');
+    return saved;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
@@ -176,6 +206,8 @@ void main() {
       'migratedMemories': true,
       'cachedMemories': [jsonEncode(legacy), 'not-json']
     });
+    final listener = prefs.accountBtDeviceChanges.listen((_) {});
+    addTearDown(listener.cancel);
     final restored = await prefs.loadCachedConversations();
     expect(restored.map((row) => row.toJson()).toList(), prefs.cachedConversations.map((row) => row.toJson()).toList());
     expect(restored.single.siriVisibilityValid, prefs.cachedConversations.single.siriVisibilityValid);
@@ -274,6 +306,85 @@ void main() {
     final persisted =
         prefs.getStringList('cachedConversations').map((value) => ServerConversation.fromJson(jsonDecode(value)));
     expect(persisted.map((row) => row.id), ['fresh']);
+  });
+
+  for (final step in ['encoding', 'owner mark removed', 'list written']) {
+    Future<(SharedPreferencesUtil, _InterruptedConversationCache)> open(
+      Future<void> Function(SharedPreferencesUtil prefs) during,
+    ) async {
+      final store = _InterruptedConversationCache(
+        {
+          'flutter.uid': 'fixture-owner',
+          'flutter.cachedConversationsOwner': 'fixture-owner',
+          'flutter.cachedConversations': [
+            for (final id in ['deleted', 'old']) jsonEncode(_conversation(id).toJson()),
+          ],
+        },
+        step: step,
+        during: () => during(SharedPreferencesUtil()),
+      );
+      SharedPreferences.setMockInitialValues({});
+      SharedPreferencesStorePlatform.instance = store;
+      await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+      return (SharedPreferencesUtil(), store);
+    }
+
+    Future<List<String>> afterRestart(_InterruptedConversationCache store) async {
+      SharedPreferences.setMockInitialValues(await store.getAll());
+      await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+      final rows = await SharedPreferencesUtil().loadCachedConversations(expectedOwnerUid: 'fixture-owner');
+      return [for (final row in rows) row.id];
+    }
+
+    final fetched = [
+      for (final id in ['new', 'deleted', 'old']) _conversation(id),
+    ];
+
+    test('a delete confirmed during a save keeps the saved list for the next start ($step)', () async {
+      Future<void> delete(SharedPreferencesUtil prefs) => prefs.recordConfirmedConversationDelete('deleted');
+      final (prefs, store) = await open(delete);
+      final save = prefs.cacheConversations(fetched);
+      if (step == 'encoding') await delete(prefs);
+      await save;
+      // The reader hides a deleted row too: look at what is stored.
+      expect(prefs.getStringList('cachedConversations').map((row) => jsonDecode(row)['id']), ['new', 'old']);
+      expect(await afterRestart(store), ['new', 'old']);
+    });
+
+    test('a newer save or a sign-out still ends a save that met a delete ($step)', () async {
+      Future<void> replace(SharedPreferencesUtil prefs) async {
+        unawaited(prefs.recordConfirmedConversationDelete('deleted'));
+        prefs.cachedConversations = [_conversation('newest')];
+      }
+
+      var (prefs, store) = await open(replace);
+      var save = prefs.cacheConversations(fetched);
+      if (step == 'encoding') await replace(prefs);
+      await save;
+      expect(await afterRestart(store), ['newest']);
+
+      Future<void> signOut(SharedPreferencesUtil prefs) async {
+        unawaited(prefs.recordConfirmedConversationDelete('deleted'));
+        prefs.clearUserDisplayCache();
+      }
+
+      (prefs, store) = await open(signOut);
+      save = prefs.cacheConversations(fetched);
+      if (step == 'encoding') await signOut(prefs);
+      await save;
+      expect(await afterRestart(store), isEmpty);
+    });
+  }
+
+  test('removing a row while a save runs loses neither the save nor the removal', () async {
+    final prefs = await _prefs({
+      'cachedConversations': [jsonEncode(_conversation('deleted').toJson())],
+    });
+    final save = prefs.cacheConversations([_conversation('new'), _conversation('deleted')]);
+    await prefs.recordConfirmedConversationDelete('deleted');
+    final removal = prefs.evictCachedConversation('deleted');
+    await Future.wait([save, removal]);
+    expect(prefs.cachedConversations.map((row) => row.id), ['new']);
   });
 
   test('background cache writes cannot cross preference reinitialization or owner change', () async {

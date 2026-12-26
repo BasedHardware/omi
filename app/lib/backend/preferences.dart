@@ -1469,6 +1469,7 @@ class SharedPreferencesUtil {
 
   set cachedConversations(List<ServerConversation> value) {
     _cachedConversationsGeneration++;
+    _cachedConversationsSave++;
     final conversations = encodeConversationCacheSnapshot(_excludeConfirmedConversationDeletes(value));
     saveStringList('cachedConversations', conversations);
     saveString(_cachedConversationsOwnerKey, uid);
@@ -1489,6 +1490,10 @@ class SharedPreferencesUtil {
   /// Bumped by every cache write and by [clear]; an older background write
   /// never lands over a newer write or a sign-out clear.
   static int _cachedConversationsGeneration = 0;
+
+  /// Bumped only by a save of the whole list. A save whose generation passed without a newer save
+  /// met a confirmed delete.
+  static int _cachedConversationsSave = 0;
   // Clear/init invalidate reads even while their asynchronous cleanup is still
   // running. Ordinary cache refreshes may instead retry the latest snapshot.
   static int _conversationCacheReadSession = 0;
@@ -1615,29 +1620,35 @@ class SharedPreferencesUtil {
 
   /// Same as the [cachedConversations] setter, but encodes a large list off the
   /// UI isolate. Rows are stored as Home draws them, without transcripts.
+  /// A delete confirmed meanwhile does not drop the save: it runs again without that row, so the
+  /// next start still shows this list. A newer save, a clear or another account ends it.
   Future<void> cacheConversations(List<ServerConversation> value) async {
-    final generation = ++_cachedConversationsGeneration;
+    final rows = List<ServerConversation>.of(value);
+    final save = ++_cachedConversationsSave;
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
-    bool current() => session == _conversationCacheReadSession && uid == ownerUid;
-    final snapshot = List<ServerConversation>.of(_excludeConfirmedConversationDeletes(value));
-    final encoded =
-        await encodeConversationCacheOffUi(snapshot, threshold: cachedConversationsBackgroundEncodeThreshold);
-    if (generation != _cachedConversationsGeneration || !current()) return;
-    // Remove the old account's stamp before replacing the shared rows. If the app stops after
-    // this point, the rows are unowned and cannot be painted by either account.
-    if (cachedConversationsOwner.isNotEmpty) {
-      if (!await remove(_cachedConversationsOwnerKey) || cachedConversationsOwner.isNotEmpty) {
-        return;
+    bool wanted() => save == _cachedConversationsSave && session == _conversationCacheReadSession && uid == ownerUid;
+    while (wanted()) {
+      final generation = ++_cachedConversationsGeneration;
+      bool current() => generation == _cachedConversationsGeneration && wanted();
+      final encoded = await encodeConversationCacheOffUi(
+        _excludeConfirmedConversationDeletes(rows),
+        threshold: cachedConversationsBackgroundEncodeThreshold,
+      );
+      if (!current()) continue;
+      // Remove the old account's stamp before replacing the shared rows. If the app stops after
+      // this point, the rows are unowned and cannot be painted by either account.
+      if (cachedConversationsOwner.isNotEmpty) {
+        if (!await remove(_cachedConversationsOwnerKey) || cachedConversationsOwner.isNotEmpty) {
+          return;
+        }
       }
-    }
-    if (generation != _cachedConversationsGeneration || !current()) return;
-    if (!await saveStringList('cachedConversations', encoded) ||
-        generation != _cachedConversationsGeneration ||
-        !current()) {
+      if (!current()) continue;
+      final saved = await saveStringList('cachedConversations', encoded);
+      if (!current()) continue;
+      if (saved && ownerUid.isNotEmpty) await saveString(_cachedConversationsOwnerKey, ownerUid);
       return;
     }
-    if (ownerUid.isNotEmpty) await saveString(_cachedConversationsOwnerKey, ownerUid);
   }
 
   /// Removes a confirmed deletion from both the current cache and any legacy
