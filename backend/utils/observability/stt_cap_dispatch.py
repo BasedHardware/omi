@@ -39,7 +39,7 @@ def record_cloud_admission_refusal(reason: str, answer: str, scope: str) -> None
         CLOUD_ADMISSION_REFUSALS.labels(
             reason=reason_label(ReasonFamily.CLOUD_ADMISSION, reason, CloudAdmissionReason),
             answer=answer if answer in _REFUSAL_ANSWERS else 'unknown',
-            scope=scope if scope in ('named', 'percent') else 'unknown',
+            scope=scope if scope in ('named', 'percent', 'full') else 'unknown',
         ).inc()
     except Exception:
         logger.warning('event=cloud_admission_refusal outcome=metric_unavailable')
