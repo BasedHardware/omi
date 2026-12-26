@@ -176,7 +176,7 @@ abstract final class OmiFeedback {
   static VoidCallback? _commitUndo;
 
   /// Ends an [undo] offer at once as "not undone", so its caller commits. For the app leaving the
-  /// screen or the account signing out: the held delete lives in memory and would be lost.
+  /// screen: the held delete lives in memory and would be lost.
   static void commitUndo() => _commitUndo?.call();
 
   /// Hides whatever feedback is showing.
