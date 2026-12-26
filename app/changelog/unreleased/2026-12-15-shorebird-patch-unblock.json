@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Release tooling only: Shorebird patch admission, build identity, release-floor allocation, patch failure alerts, and pinning the Intercom Android SDK to the version intercom_flutter already requires. No app behavior changes."
+}

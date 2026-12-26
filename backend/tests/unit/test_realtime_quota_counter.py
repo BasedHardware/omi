@@ -25,9 +25,10 @@ import json
 import os
 from datetime import datetime, timezone
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, WebSocketException
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -371,6 +372,7 @@ async def _run_relay(
     store: _Store | None = None,
     before_accept: Any = None,
     upstream: Any = None,
+    account_check: Any = lambda _uid: None,
 ) -> tuple[_Socket, list[str]]:
     """Drive the relay end to end. `snapshots` feeds the connect gate first, then each re-check.
 
@@ -391,16 +393,18 @@ async def _run_relay(
     validated = {provider: 'sk-user'} if byok else {}
     monkeypatch.setattr(omni_relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _s: None)
     monkeypatch.setattr(omni_relay, 'run_blocking', _passthrough)
-    monkeypatch.setattr(omni_relay, '_verify_ws_auth', lambda _authz: UID)
-    monkeypatch.setattr(omni_relay, 'extract_byok_from_websocket', lambda _ws: dict(validated))
-    monkeypatch.setattr(omni_relay, 'validate_byok_websocket_keys', lambda _uid, keys: (dict(keys), None))
-    monkeypatch.setattr(omni_relay, 'set_validated_byok_keys', lambda _keys, _uid: None)
-    monkeypatch.setattr(omni_relay, 'is_trial_paywalled', lambda *_a, **_k: False)
+    monkeypatch.setattr(omni_relay, 'get_current_user_uid_ws_listen', AsyncMock(return_value=UID))
+    monkeypatch.setattr(omni_relay, 'enforce_account_deletion_ws_access', account_check)
+    monkeypatch.setattr(omni_relay, 'get_byok_keys', lambda: dict(validated))
     monkeypatch.setattr(omni_relay.users_db, 'is_byok_active', lambda _uid: byok)
     monkeypatch.setattr(omni_relay, 'get_chat_quota_snapshot', snapshot)
+    monkeypatch.setattr(omni_relay, 'get_customer_firestore_client', lambda: store)
     # The relay's own persisted response count and its reader run for real against `store`;
     # the only writer that must never fire is the question writer (the chat request owns it).
-    monkeypatch.setattr(omni_relay, 'get_customer_firestore_client', lambda: store)
+    # Both resolve "this month" through llm_usage/user_usage's own clocks, so freeze them
+    # here as well: tests that seed September buckets must not drift with the real calendar.
+    monkeypatch.setattr(llm_usage_db, 'datetime', _FrozenDatetime)
+    monkeypatch.setattr(user_usage_db, 'datetime', _FrozenDatetime)
     monkeypatch.setattr(llm_usage_db, 'record_chat_quota_question', lambda *a, **k: writes.append('question'))
     monkeypatch.setattr(omni_relay, 'schedule_managed_attempt', lambda _attempt: True)
     monkeypatch.setattr(omni_relay, '_upstream', lambda _p, _m: upstream or (('wss://upstream.invalid', {}), None))
@@ -420,6 +424,59 @@ def _relay_responses_this_month(store: _Store) -> int:
 
 def _seed_relay_responses(store: _Store, count: int) -> None:
     store.rows[('users', UID, 'llm_usage', '2026-09-01')] = {'realtime_relay': {'call_count': count}}
+
+
+@pytest.mark.parametrize('byok', [False, True])
+@pytest.mark.parametrize('code, reason', [(4005, 'Account deletion in progress'), (1013, 'state unavailable')])
+@pytest.mark.asyncio
+async def test_the_relay_closes_at_the_next_answer_once_a_deletion_is_requested(
+    monkeypatch, byok, code, reason
+) -> None:
+    """The first answer is served; the second is neither counted nor delivered, whoever pays the provider."""
+    checks: list[str] = []
+
+    def account_check(uid: str) -> None:
+        checks.append(uid)
+        if len(checks) > 1:
+            raise WebSocketException(code=code, reason=reason)
+
+    store = _Store()
+    socket, _ = await _run_relay(
+        monkeypatch,
+        frames=[_done(30, 'a'), _done(30, 'b'), _done(30, 'c')],
+        snapshots=[_allowed(PlanType.basic)],
+        byok=byok,
+        store=store,
+        account_check=account_check,
+    )
+    assert socket.forwarded == 1
+    assert socket.closes == [{'code': code, 'reason': reason}]
+    assert checks == [UID, UID]
+    assert _relay_responses_this_month(store) == (0 if byok else 1)
+
+
+@pytest.mark.asyncio
+async def test_the_relay_stops_when_the_owner_is_put_on_the_no_server_text_list(monkeypatch) -> None:
+    listed: set[str] = set()
+    sent: list[Any] = []
+    frames = iter([b'before', b'after'])
+
+    async def receive(_self) -> dict[str, Any]:
+        frame = next(frames)
+        if frame == b'after':
+            listed.add(UID)
+        return {'type': 'websocket.receive', 'bytes': frame}
+
+    async def send(_self, message) -> None:
+        sent.append(message)
+
+    monkeypatch.setattr(omni_relay.server_text, 'refused', lambda uid: uid in listed)
+    monkeypatch.setattr(_Socket, 'receive', receive)
+    monkeypatch.setattr(_FakeUpstream, 'send', send)
+    socket, _ = await _run_relay(monkeypatch, frames=[], snapshots=[_allowed(PlanType.operator)])
+
+    assert sent == [b'before']
+    assert socket.closes == [{'code': 1008, 'reason': omni_relay.server_text.OFF_MESSAGE}]
 
 
 @pytest.mark.asyncio
@@ -632,11 +689,8 @@ async def test_a_cancelled_handler_drains_its_pumps_and_releases_its_slot(monkey
     upstream = HoldingUpstream([], drained)
     monkeypatch.setattr(omni_relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _s: None)
     monkeypatch.setattr(omni_relay, 'run_blocking', _passthrough)
-    monkeypatch.setattr(omni_relay, '_verify_ws_auth', lambda _authz: UID)
-    monkeypatch.setattr(omni_relay, 'extract_byok_from_websocket', lambda _ws: {})
-    monkeypatch.setattr(omni_relay, 'validate_byok_websocket_keys', lambda _uid, keys: ({}, None))
-    monkeypatch.setattr(omni_relay, 'set_validated_byok_keys', lambda _keys, _uid: None)
-    monkeypatch.setattr(omni_relay, 'is_trial_paywalled', lambda *_a, **_k: False)
+    monkeypatch.setattr(omni_relay, 'get_current_user_uid_ws_listen', AsyncMock(return_value=UID))
+    monkeypatch.setattr(omni_relay, 'get_byok_keys', lambda: {})
     monkeypatch.setattr(omni_relay.users_db, 'is_byok_active', lambda _uid: False)
     monkeypatch.setattr(omni_relay, 'get_chat_quota_snapshot', lambda *_a, **_k: _allowed(PlanType.basic))
     monkeypatch.setattr(omni_relay, 'get_customer_firestore_client', lambda: _Store())
@@ -968,7 +1022,6 @@ async def test_minting_a_session_debits_nothing(monkeypatch) -> None:
 @pytest.mark.parametrize('byok_active', [False, True])
 def test_no_mint_at_zero_remaining_on_a_hard_capped_plan_byok_or_not(monkeypatch, byok_active) -> None:
     """The hub hands out Omi's key; a user's Anthropic BYOK must not buy a managed OpenAI session past the cap."""
-    monkeypatch.setattr(subscription, 'is_trial_paywalled', lambda *_a, **_k: False)
     monkeypatch.setattr(subscription.users_db, 'is_byok_active', lambda *_a, **_k: byok_active)
     monkeypatch.setattr(subscription, 'request_has_byok_provider', lambda *_a, **_k: True)
     monkeypatch.setattr(subscription, 'get_customer_firestore_client', lambda: object())
@@ -993,7 +1046,6 @@ def test_no_mint_at_zero_remaining_on_a_hard_capped_plan_byok_or_not(monkeypatch
 
 
 def test_an_overage_plan_still_mints(monkeypatch) -> None:
-    monkeypatch.setattr(subscription, 'is_trial_paywalled', lambda *_a, **_k: False)
     monkeypatch.setattr(subscription.users_db, 'is_byok_active', lambda *_a, **_k: False)
     monkeypatch.setattr(subscription, 'get_customer_firestore_client', lambda: object())
     monkeypatch.setattr(

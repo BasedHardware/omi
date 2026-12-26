@@ -48,8 +48,6 @@ class RewindViewModel: ObservableObject {
   /// user with months of history that they have none.
   @Published private(set) var didSurveyHistory = false
 
-  @Published var stats: (total: Int, indexed: Int, storageSize: Int64)? = nil
-
   /// The active search query (trimmed, non-empty) for highlighting
   @Published var activeSearchQuery: String? = nil
 
@@ -141,14 +139,6 @@ class RewindViewModel: ObservableObject {
       }
       .store(in: &cancellables)
 
-    // Listen for new frame captures to update stats live
-    NotificationCenter.default.publisher(for: .rewindFrameCaptured)
-      .throttle(for: .seconds(2), scheduler: DispatchQueue.main, latest: true)
-      .sink { [weak self] _ in
-        Task { await self?.updateStatsOnly() }
-      }
-      .store(in: &cancellables)
-
     NotificationCenter.default.publisher(for: .runtimeOwnerDidChange)
       .sink { [weak self] _ in
         Task { @MainActor [weak self] in
@@ -176,7 +166,6 @@ class RewindViewModel: ObservableObject {
     activeSearchQuery = nil
     selectedApp = nil
     availableApps = []
-    stats = nil
     capturedDays = []
     historyRange = nil
     visibleTimelineRange = nil
@@ -244,15 +233,6 @@ class RewindViewModel: ObservableObject {
     await silentlyRefreshNewestFrames()
   }
 
-  /// Update only the stats (for live frame count updates)
-  private func updateStatsOnly() async {
-    guard let ownerSnapshot = RewindCaptureOwnerSnapshot.capture() else { return }
-    if let indexerStats = await RewindIndexer.shared.getStats() {
-      guard ownerSnapshot.isCurrent() else { return }
-      stats = indexerStats
-    }
-  }
-
   // MARK: - Loading
 
   func loadInitialData() async {
@@ -315,14 +295,6 @@ class RewindViewModel: ObservableObject {
     // frame. The overlay's first paint and rewindPageDidLoad must not wait
     // on it, so it loads after the page reports ready.
     Task { await self.loadAvailableApps(ownerSnapshot: ownerSnapshot) }
-
-    // Load stats asynchronously (includes storage size calculation which can be slow)
-    Task {
-      if let indexerStats = await RewindIndexer.shared.getStats() {
-        guard ownerSnapshot.isCurrent() else { return }
-        stats = indexerStats
-      }
-    }
   }
 
   /// Populate the app filter list without gating the overlay's open path.
@@ -441,41 +413,10 @@ class RewindViewModel: ObservableObject {
 
     searchTask = Task {
       do {
-        // Run FTS and vector search in parallel
-        async let ftsResults = RewindDatabase.shared.search(
-          query: trimmedQuery,
-          appFilter: selectedApp,
-          startDate: nil,
-          endDate: nil,
-          limit: 100
-        )
-        async let vectorResults = OCREmbeddingService.shared.searchSimilar(
-          query: trimmedQuery,
-          startDate: nil,
-          endDate: nil,
-          appFilter: selectedApp,
-          topK: 50
-        )
-
-        let fts = try await ftsResults
-        // Vector search failures are non-fatal — FTS results still show
-        let vector = (try? await vectorResults) ?? []
-        guard ownerSnapshot.isCurrent() else { return }
-
-        if !Task.isCancelled {
-          // Merge: FTS first, then add vector-only results above threshold
-          let ftsIds = Set(fts.compactMap { $0.id })
-          var merged = fts
-          for result in vector where result.similarity > 0.5 && !ftsIds.contains(result.screenshotId) {
-            if let screenshot = try? await RewindDatabase.shared.getScreenshot(id: result.screenshotId) {
-              guard ownerSnapshot.isCurrent() else { return }
-              merged.append(screenshot)
-            }
-          }
-          guard ownerSnapshot.isCurrent() else { return }
-          screenshots = merged
-          emitRewindSearchAnalytics(query: trimmedQuery, resultsCount: merged.count)
-        }
+        let merged = try await RewindScreenSearch.search(query: trimmedQuery, appFilter: selectedApp)
+        guard ownerSnapshot.isCurrent(), !Task.isCancelled else { return }
+        screenshots = merged
+        emitRewindSearchAnalytics(query: trimmedQuery, resultsCount: merged.count)
       } catch {
         if !Task.isCancelled {
           logError("RewindViewModel: Search failed: \(error)")
@@ -888,14 +829,6 @@ class RewindViewModel: ObservableObject {
 
     } catch {
       logError("RewindViewModel: Failed to delete screenshot: \(error)")
-    }
-  }
-
-  // MARK: - Stats
-
-  func refreshStats() async {
-    if let indexerStats = await RewindIndexer.shared.getStats() {
-      stats = indexerStats
     }
   }
 }

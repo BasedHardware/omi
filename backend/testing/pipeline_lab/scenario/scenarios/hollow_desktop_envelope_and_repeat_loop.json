@@ -1,0 +1,61 @@
+{
+  "name": "hollow_desktop_envelope_and_repeat_loop",
+  "description": "A ten-minute desktop envelope contains three identical short phrases near its end.",
+  "origins": [
+    {
+      "id": "Pendant",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "Clip",
+      "origin": "Pendant",
+      "audio": [
+        0,
+        22
+      ],
+      "transcript_at": 30,
+      "speech": [
+        {
+          "at": 1,
+          "end": 3,
+          "text": "lantern maple orchard",
+          "is_user": true
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "quality": {
+        "hollow_envelope_shown_count": 0
+      },
+      "label": "no_hollow_home_card"
+    },
+    {
+      "quality": {
+        "consecutive_repeat_loops_shown": 0
+      },
+      "label": "no_repeat_loop_on_home"
+    },
+    {
+      "recording": "Clip",
+      "fast_finish": "none"
+    }
+  ],
+  "seed": [
+    {
+      "kind": "desktop_hollow",
+      "count": 1
+    }
+  ],
+  "expected_failure": {
+    "reason": "Baseline Home still returns the sparse legacy desktop row with its repeated speech.",
+    "checks": [
+      "no_hollow_home_card",
+      "no_repeat_loop_on_home"
+    ],
+    "strict": false
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "speech-speakers",
+  "id": "sp-ignored-visibility",
+  "rules": [
+    "sp.ignored"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "id_seed": 7,
+    "firestore": {
+      "users/uid-test-speakers/conversations/visible": {"fields": {"created_at": {"timestampValue": "2026-01-02T01:00:00Z"}, "structured": {"mapValue": {"fields": {"title": {"stringValue": " Sample conversation "}}}}}},
+      "users/uid-test-speakers/conversations/deleted": {"fields": {"created_at": {"timestampValue": "2026-01-02T01:00:00Z"}, "structured": {"mapValue": {"fields": {"title": {"stringValue": " Sample conversation "}}}}, "deleted": {"booleanValue": true}}},
+      "users/uid-test-speakers/conversations/discarded": {"fields": {"created_at": {"timestampValue": "2026-01-02T01:00:00Z"}, "structured": {"mapValue": {"fields": {"title": {"stringValue": " Sample conversation "}}}}, "discarded": {"booleanValue": true}}},
+      "users/uid-test-speakers/conversations/recording": {"fields": {"created_at": {"timestampValue": "2026-01-02T01:00:00Z"}, "structured": {"mapValue": {"fields": {"title": {"stringValue": " Sample conversation "}}}}, "recording": {"booleanValue": true}}},
+      "users/uid-test-speakers/conversations/failed": {"fields": {"created_at": {"timestampValue": "2026-01-02T01:00:00Z"}, "structured": {"mapValue": {"fields": {"title": {"stringValue": " Sample conversation "}}}}, "status": {"stringValue": "failed"}}},
+      "users/uid-test-speakers/speaker_tag_prompts/state": {"fields": {"ignored_voices": {"mapValue": {"fields": {"visible": {"mapValue": {"fields": {"conversation_id": {"stringValue": "visible"}, "speaker_id": {"integerValue": "1"}, "ignored_at": {"timestampValue": "2026-01-02T01:00:00Z"}}}}, "deleted": {"mapValue": {"fields": {"conversation_id": {"stringValue": "deleted"}, "speaker_id": {"integerValue": "1"}, "ignored_at": {"timestampValue": "2026-01-02T01:00:01Z"}}}}, "discarded": {"mapValue": {"fields": {"conversation_id": {"stringValue": "discarded"}, "speaker_id": {"integerValue": "1"}, "ignored_at": {"timestampValue": "2026-01-02T01:00:02Z"}}}}, "recording": {"mapValue": {"fields": {"conversation_id": {"stringValue": "recording"}, "speaker_id": {"integerValue": "1"}, "ignored_at": {"timestampValue": "2026-01-02T01:00:03Z"}}}}, "failed": {"mapValue": {"fields": {"conversation_id": {"stringValue": "failed"}, "speaker_id": {"integerValue": "1"}, "ignored_at": {"timestampValue": "2026-01-02T01:00:04Z"}}}}}}}}}
+    },
+    "redis": {},
+    "providers": [],
+    "faults": []
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/speaker-tag-prompts/ignored-voices",
+    "query": [],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-speakers"
+      ]
+    ]
+  },
+  "normalize": [],
+  "then": null
+}

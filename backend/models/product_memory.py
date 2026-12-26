@@ -2,6 +2,7 @@ import json
 import hashlib
 import unicodedata
 import uuid
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -9,10 +10,30 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from config.memory_secret_text import UNSURE_REASONS, secret_text_reason
 from models.memory_evidence import MemoryEvidence, SourceState
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON
 
 DEFAULT_SHORT_TERM_TTL = timedelta(hours=48)
 DEFAULT_SHORT_TERM_TTL_DAYS = 2
+
+
+def undecided_visible() -> bool:
+    """Keep owed decisions visible; explicit false is the operational rollback."""
+    return os.getenv('MEMORY_UNDECIDED_VISIBLE', 'true').strip().lower() not in {'0', 'false', 'off', 'no'}
+
+
+def awaiting_memory_decision(item: 'MemoryItem') -> bool:
+    return (item.promotion or {}).get('route') in {None, 'review'}
+
+
+def visible_memory_tier(item: 'MemoryItem') -> 'MemoryLayer':
+    """Project historical Review archives without rewriting their audit trail."""
+    if undecided_visible() and item.tier == MemoryLayer.archive and (item.promotion or {}).get('route') == 'review':
+        return MemoryLayer.short_term
+    return item.tier
+
+
 RESTRICTED_SENSITIVITY_LABELS = frozenset(
     {
         "credential",
@@ -26,6 +47,10 @@ RESTRICTED_SENSITIVITY_LABELS = frozenset(
         "identity_authentication",
     }
 )
+# Never listed, not even for the owner.
+NEVER_LISTED_LABELS = frozenset({"credential", "identity_authentication"})
+# Labels a later step may add to a memory the owner typed; these never hide it from the owner.
+_OWN_TOPIC_LABELS = frozenset({"financial", "health"})
 
 
 class MemoryLayer(str, Enum):
@@ -124,39 +149,17 @@ class MemoryAccessPolicy:
     app_has_default_memory_grant: bool = False
     archive_capability: bool = False
     raw_provenance_capability: bool = False
+    # The signed-in owner reading their own list; no other reader may set it.
+    own_sensitive: bool = False
 
     @classmethod
-    def for_omi_chat(cls, archive_capability: bool = False) -> "MemoryAccessPolicy":
+    def for_omi_chat(cls, archive_capability: bool = False, own_sensitive: bool = False) -> "MemoryAccessPolicy":
         return cls(
-            consumer=MemoryConsumer.omi_chat, app_has_default_memory_grant=True, archive_capability=archive_capability
-        )
-
-    @classmethod
-    def for_third_party(
-        cls, app_has_default_memory_grant: bool = False, archive_capability: bool = False
-    ) -> "MemoryAccessPolicy":
-        return cls(
-            consumer=MemoryConsumer.third_party,
-            app_has_default_memory_grant=app_has_default_memory_grant,
+            consumer=MemoryConsumer.omi_chat,
+            app_has_default_memory_grant=True,
             archive_capability=archive_capability,
+            own_sensitive=own_sensitive,
         )
-
-
-class MemoryItemAlias(BaseModel):
-    old_memory_id: str
-    canonical_memory_id: str
-    uid: str
-    reason: str
-    created_at: datetime
-
-    @model_validator(mode="after")
-    def validate_alias(self):
-        if self.old_memory_id == self.canonical_memory_id:
-            raise ValueError("alias cannot point to self")
-        return self
-
-
-MemoryItemAlias = MemoryItemAlias
 
 
 class MemoryItem(BaseModel):
@@ -191,8 +194,6 @@ class MemoryItem(BaseModel):
     primary_capture_device: Optional[str] = None
     corroboration_count: int = 0
     last_corroborated_at: Optional[datetime] = None
-    half_life_days: Optional[float] = None
-    belief_class: Optional[str] = None
     confidence: Optional[float] = None
     superseded_by: Optional[str] = None
     subject_entity_id: Optional[str] = None
@@ -342,12 +343,6 @@ class MemoryItem(BaseModel):
 MemoryItem = MemoryItem
 
 
-def memory_item_has_lifecycle_metadata(item: MemoryItem) -> bool:
-    """Return whether a row still carries legacy lifecycle audit metadata."""
-
-    return item.promotion is not None
-
-
 def new_memory_id() -> str:
     return f"mem_{uuid.uuid4().hex}"
 
@@ -375,6 +370,18 @@ def effective_short_term_expiry(item: MemoryItem) -> datetime:
 
 
 def _base_policy_checks(item: MemoryItem, policy: MemoryAccessPolicy, now: datetime) -> Optional[AccessDecision]:
+    promotion = item.promotion or {}
+    if (
+        promotion.get(QUARANTINE_FIELD) is True
+        or promotion.get('home_hidden_reason') == QUARANTINE_REASON
+        or promotion.get('suppressed') is True
+        or promotion.get('hidden') is True
+    ):
+        return AccessDecision(False, 'pre_pairing_quarantined')
+    if promotion.get('chat_deleted') is True:
+        return AccessDecision(False, 'owner_removed_from_chat')
+    if promotion.get('user_review') is False:
+        return AccessDecision(False, 'owner_rejected')
     if item.status != MemoryItemStatus.active:
         return AccessDecision(False, "not_active")
     if item.processing_state == ProcessingState.blocked:
@@ -383,15 +390,37 @@ def _base_policy_checks(item: MemoryItem, policy: MemoryAccessPolicy, now: datet
         return AccessDecision(False, "source_not_active")
     if policy.consumer == MemoryConsumer.unknown:
         return AccessDecision(False, "unknown_consumer")
-    if _has_restricted_sensitivity(item):
+    if not sensitivity_allows(item, policy):
         return AccessDecision(False, "restricted_sensitivity")
     if item.visibility not in {"private", "public", "shared"}:
         return AccessDecision(False, "unknown_visibility")
     return None
 
 
-def _has_restricted_sensitivity(item: MemoryItem) -> bool:
+def has_restricted_sensitivity(item: MemoryItem) -> bool:
     return bool(set(item.sensitivity_labels).intersection(RESTRICTED_SENSITIVITY_LABELS))
+
+
+def sensitivity_allows(item: MemoryItem, policy: MemoryAccessPolicy) -> bool:
+    return not has_restricted_sensitivity(item) or (policy.own_sensitive and _listed_for_owner(item))
+
+
+def memory_secret_text_reason(item: MemoryItem) -> Optional[str]:
+    """Run the secret-text check over everything a memory row can display."""
+    tags = (item.promotion or {}).get('tags') or []
+    trigger = json.dumps(item.trigger_condition, ensure_ascii=False) if item.trigger_condition else ''
+    reasons = [secret_text_reason(str(text)) for text in (item.content, item.body, item.slot, trigger, *tags) if text]
+    return next((reason for reason in reasons if reason and reason not in UNSURE_REASONS), None) or next(
+        filter(None, reasons), None
+    )
+
+
+def _listed_for_owner(item: MemoryItem) -> bool:
+    restricted = set(item.sensitivity_labels).intersection(RESTRICTED_SENSITIVITY_LABELS)
+    if restricted & NEVER_LISTED_LABELS:
+        return False
+    reason = memory_secret_text_reason(item)
+    return reason is None or (item.user_asserted and restricted <= _OWN_TOPIC_LABELS and reason in UNSURE_REASONS)
 
 
 def is_default_access_eligible(
@@ -401,17 +430,18 @@ def is_default_access_eligible(
     base = _base_policy_checks(item, policy, current_time)
     if base is not None:
         return base
-    if item.tier == MemoryLayer.archive:
+    tier = visible_memory_tier(item)
+    if tier == MemoryLayer.archive:
         return AccessDecision(False, "archive_requires_explicit_query")
     if policy.consumer in {MemoryConsumer.third_party, MemoryConsumer.developer_api, MemoryConsumer.mcp}:
         if not policy.app_has_default_memory_grant:
             return AccessDecision(False, "missing_default_memory_grant")
-    if item.tier == MemoryLayer.short_term and effective_short_term_expiry(item) <= current_time:
+    if tier == MemoryLayer.short_term and effective_short_term_expiry(item) <= current_time:
         # Time alone is not a terminal lifecycle decision. Active Short-term
         # rows remain readable until canonical apply records promote/archive/
         # review/reject and moves them out of this state.
         return AccessDecision(True, "short_term_expired_pending_adjudication")
-    if item.tier in {MemoryLayer.short_term, MemoryLayer.long_term}:
+    if tier in {MemoryLayer.short_term, MemoryLayer.long_term}:
         return AccessDecision(True, "default_memory_allowed")
     return AccessDecision(False, "unsupported_tier")
 
@@ -430,14 +460,6 @@ def is_archive_access_eligible(
     return AccessDecision(True, "archive_explicit_allowed")
 
 
-def derived_default_access_allowed(item: MemoryItem, consumer: str) -> bool:
-    try:
-        policy = MemoryAccessPolicy(consumer=MemoryConsumer(consumer), app_has_default_memory_grant=True)
-    except ValueError:
-        policy = MemoryAccessPolicy(consumer=MemoryConsumer.unknown)
-    return is_default_access_eligible(item, policy).allowed
-
-
 __all__ = [
     "AccessDecision",
     "DEFAULT_SHORT_TERM_TTL",
@@ -445,15 +467,12 @@ __all__ = [
     "MemoryAccessPolicy",
     "MemoryConsumer",
     "MemoryItem",
-    "MemoryItemAlias",
     "MemoryItemStatus",
     "MemoryLayer",
     "MemoryTier",
     "ProcessingState",
     "MemoryItem",
-    "MemoryItemAlias",
     "default_short_term_expiry",
-    "derived_default_access_allowed",
     "effective_short_term_expiry",
     "is_archive_access_eligible",
     "is_default_access_eligible",

@@ -5,9 +5,13 @@ Covers: Enrollment, subscription entitlements, middleware validation, cache rout
 
 import hashlib
 from typing import Dict
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from tests.support.billing_stripe import read_subscription_endpoint
 
 import pytest
+from fastapi import Request
 
 from tests.unit._byok_fixtures import _SHA256_HEX_RE
 from tests.unit._byok_fixtures import _byok_isolation  # noqa: F401
@@ -136,14 +140,14 @@ class TestBYOKSubscriptionEntitlements:
         monkeypatch.setattr(users.users_db, 'is_byok_active', lambda _uid: True)
         monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: False)
         monkeypatch.setattr(users, 'get_user_subscription', lambda _uid: subscription, raising=False)
-        monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', lambda _uid, _subscription: None)
+        monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
         monkeypatch.setattr(users, 'get_user_valid_subscription', lambda _uid: subscription, raising=False)
         monkeypatch.setattr(
             users,
             'get_plan_limits',
             lambda _plan: PlanLimits(transcription_seconds=37, words_transcribed=50, insights_gained=3),
         )
-        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, simplified: [])
+        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, **_kwargs: [])
         monkeypatch.setattr(users, 'should_show_new_plans', lambda _platform, _version: True)
         monkeypatch.setattr(users, 'get_monthly_usage_for_subscription', lambda _uid: {})
         monkeypatch.setattr(users, 'get_paid_plan_definitions', lambda: [])
@@ -161,12 +165,13 @@ class TestBYOKSubscriptionEntitlements:
             lambda _uid, platform: {'used': 0, 'unit': 'questions', 'limit': 30, 'allowed': True, 'reset_at': None},
         )
         monkeypatch.setattr(users, 'neo_grandfather_until', lambda _subscription: None)
-        monkeypatch.setattr(users, 'wire_plan_for_client', lambda plan, _platform, _version: plan)
+        monkeypatch.setattr(users, 'wire_plan_for_client', lambda plan, _platform, _version, _identity_version: plan)
 
-        response = users.get_user_subscription_endpoint(uid='llm-byok-user')
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='llm-byok-user')
 
         assert response.subscription.plan == PlanType.basic
-        assert response.transcription_seconds_limit == 37
+        assert response.transcription_seconds_limit == 18000
+        assert response.subscription.limits.transcription_seconds == 18000
 
     def test_validated_llm_byok_gets_unlimited_subscription(self, monkeypatch):
         from models.users import PlanType
@@ -175,7 +180,11 @@ class TestBYOKSubscriptionEntitlements:
         monkeypatch.setattr(users.users_db, 'is_byok_active', lambda _uid: True)
         monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: True)
 
-        response = users.get_user_subscription_endpoint(uid='validated-byok-user')
+        monkeypatch.setattr(users.users_db, 'get_user_valid_subscription', lambda *a, **k: None)
+
+        response = read_subscription_endpoint(
+            request=Request({'type': 'http', 'headers': []}), uid='validated-byok-user'
+        )
 
         assert response.subscription.plan == PlanType.unlimited
         assert response.subscription.features == ['byok']
@@ -188,14 +197,14 @@ class TestBYOKSubscriptionEntitlements:
         monkeypatch.setattr(users.users_db, 'is_byok_active', lambda _uid: True)
         monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: False)
         monkeypatch.setattr(users, 'get_user_subscription', lambda _uid: subscription, raising=False)
-        monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', lambda _uid, _subscription: None)
+        monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
         monkeypatch.setattr(users, 'get_user_valid_subscription', lambda _uid: subscription, raising=False)
         monkeypatch.setattr(
             users,
             'get_plan_limits',
             lambda _plan: PlanLimits(transcription_seconds=37, words_transcribed=50, insights_gained=3),
         )
-        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, simplified: [])
+        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, **_kwargs: [])
         monkeypatch.setattr(users, 'should_show_new_plans', lambda _platform, _version: True)
         monkeypatch.setattr(users, 'get_monthly_usage_for_subscription', lambda _uid: {})
         monkeypatch.setattr(users, 'get_paid_plan_definitions', lambda: [])
@@ -213,12 +222,45 @@ class TestBYOKSubscriptionEntitlements:
             lambda _uid, platform: {'used': 0, 'unit': 'questions', 'limit': 30, 'allowed': True, 'reset_at': None},
         )
         monkeypatch.setattr(users, 'neo_grandfather_until', lambda _subscription: None)
-        monkeypatch.setattr(users, 'wire_plan_for_client', lambda plan, _platform, _version: plan)
+        monkeypatch.setattr(users, 'wire_plan_for_client', lambda plan, _platform, _version, _identity_version: plan)
 
-        response = users.get_user_subscription_endpoint(uid='deepgram-only-user')
+        response = read_subscription_endpoint(
+            request=Request({'type': 'http', 'headers': []}), uid='deepgram-only-user'
+        )
 
         assert response.subscription.plan == PlanType.basic
-        assert response.transcription_seconds_limit == 37
+        assert response.transcription_seconds_limit == 18000
+        assert response.subscription.limits.transcription_seconds == 18000
+
+    @pytest.mark.parametrize('plan,cap', [('plus', 90000), ('unlimited_v2', None)])
+    @pytest.mark.parametrize('used', [1200, 96000])
+    def test_llm_byok_snapshot_preserves_access_and_enforced_transcription_budget(self, monkeypatch, plan, cap, used):
+        from models.users import PlanType, Subscription, SubscriptionStatus
+        from routers import users
+        from utils import subscription as enforcement
+
+        paid = Subscription(plan=PlanType(plan), status=SubscriptionStatus.active)
+        monkeypatch.setattr(users.users_db, 'is_byok_active', lambda _uid: True)
+        monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: True)
+        monkeypatch.setattr(users, 'get_byok_key', lambda _provider: None)
+        monkeypatch.setattr(enforcement, 'get_byok_key', lambda _provider: None)
+        monkeypatch.setattr(enforcement, 'is_marketplace_reviewer', lambda _uid: False)
+        monkeypatch.setattr(enforcement.users_db, 'get_user_valid_subscription', lambda _uid, **kwargs: paid)
+        monkeypatch.setattr(users, 'get_monthly_usage_for_subscription', lambda _uid: {'transcription_seconds': used})
+        monkeypatch.setattr(users, 'resolve_transcription_allowance', enforcement.resolve_transcription_allowance)
+        # A divergent free-tier overlay must not replace the actual paid budget.
+        monkeypatch.setattr(users, 'get_basic_plan_limits', lambda: users.PlanLimits(transcription_seconds=18000))
+
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='synthetic')
+        assert response.subscription.plan == PlanType.unlimited
+        assert response.subscription.features == ['byok']
+        assert response.subscription.limits.insights_gained is None
+        assert response.phone_call_quota.has_access and response.phone_call_quota.is_paid
+        assert response.available_plans == [] and not response.show_subscription_ui
+        assert response.transcription_seconds_used == used
+        assert response.transcription_seconds_limit == (cap or 0)
+        assert response.subscription.limits.transcription_seconds == cap
+        assert response.transcription_allowance.remaining_seconds == (None if cap is None else max(0, cap - used))
 
     def test_usage_quota_requires_validated_desktop_provider_capability(self, monkeypatch):
         from models.users import PlanType
@@ -290,7 +332,6 @@ class TestRequestHasLLMByokKey:
         from models.users import PlanType
         from utils import subscription
 
-        monkeypatch.setattr(subscription, 'is_trial_paywalled', lambda *args, **kwargs: False)
         monkeypatch.setattr(subscription.users_db, 'get_user_valid_subscription', lambda *args, **kwargs: None)
         monkeypatch.setattr(
             subscription.user_usage_db,
@@ -324,7 +365,7 @@ class TestBYOKMiddlewareValidation:
     def test_validated_keys_survive_async_middleware_boundary(self, monkeypatch):
         from utils.byok import BYOKMiddleware, get_byok_keys, has_validated_byok_keys
 
-        async def run_blocking(_executor, function, *args):
+        async def run_blocking(_executor, function, *args, **_kwargs):
             if function.__name__ == 'verify_token':
                 return 'middleware-user'
             if function.__name__ == '_validated_byok_keys':
@@ -345,7 +386,7 @@ class TestBYOKMiddlewareValidation:
     def test_mismatched_keys_are_rejected_before_route(self, monkeypatch):
         from utils.byok import BYOKMiddleware
 
-        async def run_blocking(_executor, function, *args):
+        async def run_blocking(_executor, function, *args, **_kwargs):
             if function.__name__ == 'verify_token':
                 return 'middleware-user'
             return {}, 'BYOK key fingerprint mismatch for provider: openai'
@@ -365,10 +406,14 @@ class TestBYOKMiddlewareValidation:
         assert response.status_code == 403
         assert not called
 
-    def test_mismatched_keys_reach_byok_recovery_routes_without_keys(self, monkeypatch):
-        from utils.byok import BYOKMiddleware, get_byok_keys
+    @pytest.mark.parametrize(
+        'path', ['/v1/users/me/subscription', '/v1/payments/available-plans', '/v1/users/budget-choice']
+    )
+    @pytest.mark.parametrize('header', ['X-BYOK-OpenAI', 'X-BYOK-Deepgram'])
+    def test_mismatched_keys_reach_byok_recovery_routes_without_keys(self, monkeypatch, path, header):
+        from utils.byok import BYOKMiddleware, get_byok_keys, get_byok_key
 
-        async def run_blocking(_executor, function, *args):
+        async def run_blocking(_executor, function, *args, **_kwargs):
             if function.__name__ == 'verify_token':
                 return 'middleware-user'
             return {}, 'BYOK key fingerprint mismatch for provider: openai'
@@ -376,12 +421,13 @@ class TestBYOKMiddlewareValidation:
         monkeypatch.setattr('utils.byok.run_blocking', run_blocking)
         middleware = BYOKMiddleware(MagicMock())
         request = self._request(
-            {'Authorization': 'Bearer token', 'X-BYOK-OpenAI': 'sk-invalid'},
-            path='/v1/users/me/subscription',
+            {'Authorization': 'Bearer token', header: 'invalid-key'},
+            path=path,
         )
 
         async def call_next(_request):
             assert get_byok_keys() == {}
+            assert get_byok_key('deepgram') is None
             return 'recovery'
 
         assert __import__('asyncio').run(middleware.dispatch(request, call_next)) == 'recovery'
@@ -430,21 +476,37 @@ class TestCacheRouting:
         assert inst1 is inst2
         constructor.assert_called_once_with(model='gpt-4.1-mini', api_key=api_key)
 
-    def test_cached_anthropic_no_raw_key_in_cache(self):
-        from utils.llm.clients import _anthropic_cache, _cached_anthropic
+    @staticmethod
+    def _stub_anthropic_constructor(monkeypatch):
+        from utils.llm import clients
 
+        # Cache/hash behavior is ours; importing/constructing the provider SDK is
+        # not. Keep the real cache functions and key derivation under test.
+        constructor = MagicMock(return_value=object())
+        clients._anthropic_cache.clear()
+        monkeypatch.setattr(clients, '_anthropic_module', lambda: SimpleNamespace(AsyncAnthropic=constructor))
+        return clients, constructor
+
+    def test_cached_anthropic_no_raw_key_in_cache(self, monkeypatch):
+        clients, constructor = self._stub_anthropic_constructor(monkeypatch)
         api_key = 'sk-ant-secret-key-for-cache-test'
-        _cached_anthropic(api_key)
-        for k in _anthropic_cache.keys():
+        client = clients._cached_anthropic(api_key)
+        for k in clients._anthropic_cache.keys():
             assert api_key not in k, f"Raw API key found in cache key: {k}"
+        # Fixed SHA-256 of the public fixture above: this verifies cache indexing,
+        # not password storage. Keep the exact digest and cached-object checks.
+        expected_cache_key = '556b1dd19cbebf91a8551fd2008123805d81f76534d8ef0a38c847ef15d090cd'
+        assert list(clients._anthropic_cache) == [expected_cache_key]
+        assert clients._anthropic_cache[expected_cache_key] is client
+        constructor.assert_called_once_with(api_key=api_key, timeout=120.0, max_retries=1)
 
-    def test_cached_anthropic_returns_same_instance(self):
-        from utils.llm.clients import _cached_anthropic
-
+    def test_cached_anthropic_returns_same_instance(self, monkeypatch):
+        clients, constructor = self._stub_anthropic_constructor(monkeypatch)
         api_key = 'sk-ant-deterministic-key'
-        inst1 = _cached_anthropic(api_key)
-        inst2 = _cached_anthropic(api_key)
+        inst1 = clients._cached_anthropic(api_key)
+        inst2 = clients._cached_anthropic(api_key)
         assert inst1 is inst2
+        constructor.assert_called_once_with(api_key=api_key, timeout=120.0, max_retries=1)
 
     def test_gemini_byok_routes_to_gemini_endpoint(self, monkeypatch):
         from utils.llm.clients import _GEMINI_OPENAI_BASE_URL
@@ -472,7 +534,6 @@ class TestCacheRouting:
             clients, 'get_byok_key', lambda provider: 'sk-ant-user-key' if provider == 'anthropic' else None
         )
         monkeypatch.setattr(clients, 'should_route_features_through_gateway', lambda: False)
-        monkeypatch.setattr(clients, 'maybe_wrap_dev_gateway_shadow', lambda **kwargs: kwargs['legacy_model'])
 
         assert clients.get_llm('memories') is client
         create_client.assert_called_once()
@@ -491,7 +552,6 @@ class TestCacheRouting:
             clients, 'get_byok_key', lambda provider: 'sk-ant-user-key' if provider == 'anthropic' else None
         )
         monkeypatch.setattr(clients, 'should_route_features_through_gateway', lambda: False)
-        monkeypatch.setattr(clients, 'maybe_wrap_dev_gateway_shadow', lambda **kwargs: kwargs['legacy_model'])
 
         assert clients.get_llm('memories', streaming=True) is client
         create_client.assert_called_once()
@@ -518,29 +578,21 @@ class TestCacheRouting:
         result = _create_byok_client('anthropic/claude-3.5-sonnet', 'openrouter', 'sk-or-key')
         assert result is not None
 
-    def test_legacy_openai_key_never_pairs_with_gemini_resolved_model(self, monkeypatch):
-        """A legacy OpenAI key must not be paired with a Gemini-resolved model.
-
-        'followup' resolves to a Gemini model in the BYOK QoS profile. When only a
-        legacy OpenAI key is present (no Gemini key), the fallback must select the
-        OpenAI-compatible fallback model — never hand the OpenAI credential to the
-        resolved Gemini model, which would be an incompatible model/provider
-        request at the provider.
-        """
+    def test_legacy_openai_key_uses_the_paid_luna_route(self, monkeypatch):
+        """A legacy OpenAI key must stay paired with an OpenAI-compatible model."""
         from utils.llm import clients
 
         create_client = MagicMock(return_value=MagicMock())
         monkeypatch.setattr(clients, '_create_byok_client', create_client)
-        # Only a legacy Gemini-resolved feature, but only an OpenAI key is attached.
+        # The managed feature is now Luna/OpenAI; only an OpenAI key is attached.
         monkeypatch.setattr(
             clients, 'get_byok_key', lambda provider: 'sk-legacy-openai' if provider == 'openai' else None
         )
         monkeypatch.setattr(clients, 'should_route_features_through_gateway', lambda: False)
-        monkeypatch.setattr(clients, 'maybe_wrap_dev_gateway_shadow', lambda **kwargs: kwargs['legacy_model'])
 
         assert clients.get_llm('followup') is not None
         args = create_client.call_args.args
-        assert args[0] == 'gpt-4o-mini', f"model must be OpenAI fallback, got {args[0]}"
+        assert args[0] == clients.get_model('followup'), f"model must stay on the Luna route, got {args[0]}"
         assert args[1] == 'openai', f"provider must stay openai, got {args[1]}"
         assert args[2] == 'sk-legacy-openai'
 
@@ -563,7 +615,6 @@ class TestCacheRouting:
             ),
         )
         monkeypatch.setattr(clients, 'should_route_features_through_gateway', lambda: False)
-        monkeypatch.setattr(clients, 'maybe_wrap_dev_gateway_shadow', lambda **kwargs: kwargs['legacy_model'])
 
         assert clients.get_llm('followup') is not None
         args = create_client.call_args.args

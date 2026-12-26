@@ -135,7 +135,6 @@ def integration_harness() -> Iterator[SimpleNamespace]:
     """Load the production coordinator fresh, with every blocking dependency
     stubbed, mirroring the sanctioned isolation harness used by
     test_realtime_integrations_usage_tracking.py."""
-    process_mentor_notification = MagicMock(return_value=None)
     get_available_apps = MagicMock(return_value=[])
     add_app_message = MagicMock(return_value={'id': 'msg-1'})
     send_notification_async = AsyncMock(return_value=None)
@@ -156,6 +155,12 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         'utils.llms': _package('utils.llms', BACKEND_DIR / 'utils' / 'llms'),
         'utils.conversations': _package('utils.conversations', BACKEND_DIR / 'utils' / 'conversations'),
         'database': _package('database', BACKEND_DIR / 'database'),
+        'database.pushd_app_integration_claims': _module(
+            'database.pushd_app_integration_claims',
+            guarded_incr=MagicMock(),
+            guarded_set=MagicMock(),
+            publish_proactive_message=MagicMock(),
+        ),
         'models': _package('models', BACKEND_DIR / 'models'),
         'langchain_core': _package('langchain_core', BACKEND_DIR),
         'langchain_core.callbacks': _module(
@@ -256,7 +261,7 @@ def integration_harness() -> Iterator[SimpleNamespace]:
             postprocess_executor=object(),
             run_blocking=run_blocking,
         ),
-        'utils.async_tasks': _module('utils.async_tasks', gather_safe=gather_safe),
+        'utils.async_tasks': _module('utils.async_tasks', gather_safe=gather_safe, create_named_task=MagicMock()),
         'utils.dev_cache': _auto_module(
             'utils.dev_cache',
             get_cached_developer=MagicMock(return_value=None),
@@ -264,11 +269,14 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         ),
         'utils.subscription': _module(
             'utils.subscription',
-            is_trial_paywalled=MagicMock(return_value=False),
         ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
             deserialize_conversations=MagicMock(return_value=[]),
+        ),
+        'utils.conversations.search': _module(
+            'utils.conversations.search',
+            keyword_search_conversation_ids=MagicMock(return_value=[]),
         ),
         'utils.conversations.render': _module(
             'utils.conversations.render',
@@ -290,10 +298,6 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         ),
         'utils.llm.proactive_notification': _auto_module(
             'utils.llm.proactive_notification',
-            evaluate_relevance=MagicMock(),
-            generate_notification=MagicMock(),
-            validate_notification=MagicMock(),
-            FREQUENCY_TO_BASE_THRESHOLD={1: 0.5, 2: 0.4, 3: 0.3},
             MAX_DAILY_NOTIFICATIONS=10,
         ),
         'utils.llm.temporal': _auto_module(
@@ -308,10 +312,6 @@ def integration_harness() -> Iterator[SimpleNamespace]:
             'utils.log_sanitizer',
             sanitize=MagicMock(side_effect=lambda value: value),
             sanitize_pii=MagicMock(side_effect=lambda value: value),
-        ),
-        'utils.mentor_notifications': _module(
-            'utils.mentor_notifications',
-            process_mentor_notification=process_mentor_notification,
         ),
     }
 
@@ -387,7 +387,7 @@ async def test_no_notification_response_does_not_log_error(integration_harness, 
 @pytest.mark.asyncio
 async def test_present_valid_notification_still_dispatches(integration_harness):
     """A present, dict notification payload dispatches to the processor with
-    the same arguments as before the fix — the happy path is unchanged."""
+    the current coordinator arguments, including its optional ownership context."""
     app = integration_harness.app
     harness_app = _realtime_app('app-yes')
     integration_harness.get_available_apps.return_value = [harness_app]
@@ -398,7 +398,7 @@ async def test_present_valid_notification_still_dispatches(integration_harness):
     ):
         await app.trigger_realtime_integrations('uid-yes', [{'text': 'hi'}], 'conv-1')
 
-    integration_harness.proactive_processor.assert_called_once_with('uid-yes', harness_app, {'prompt': 'Help'})
+    integration_harness.proactive_processor.assert_called_once_with('uid-yes', harness_app, {'prompt': 'Help'}, None)
 
 
 @pytest.mark.asyncio

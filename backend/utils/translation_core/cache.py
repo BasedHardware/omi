@@ -3,18 +3,39 @@
 from __future__ import annotations
 
 import json
-import os
+import logging
 import hashlib
 from collections import OrderedDict
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any, Callable, Protocol, cast
 
-import redis
-from redis.exceptions import RedisError
+from redis.exceptions import OutOfMemoryError, RedisError
 
 from config.translation import TranslationProfile
+from database.redis_connection import create_shared_redis_client, redis_connection_kwargs
 from utils.translation_core.metrics import TranslationMetrics
+from utils.llm.model_config import LUNA_MODEL
+
+logger = logging.getLogger(__name__)
+
+
+def _record_write_skipped(exc: RedisError) -> None:
+    reason = 'capacity_full' if isinstance(exc, OutOfMemoryError) else 'other'
+    logger.warning('translation cache write skipped reason=%s', reason)
+    try:
+        from utils.observability.fallback import record_fallback
+
+        record_fallback(
+            component='other',
+            from_mode='cache_write',
+            to_mode='skip',
+            reason=reason,
+            outcome='degraded',
+            log=logger,
+        )
+    except Exception:
+        pass
 
 
 @dataclass(frozen=True)
@@ -90,7 +111,8 @@ class RedisTranslationStore:
                 encoded,
                 ex=ttl_seconds,
             )
-        except RedisError:
+        except RedisError as exc:
+            _record_write_skipped(exc)
             return None
 
     def is_negative(self, fingerprint: str, target_language: str) -> bool:
@@ -112,7 +134,8 @@ class RedisTranslationStore:
                 '1',
                 ex=ttl_seconds,
             )
-        except RedisError:
+        except RedisError as exc:
+            _record_write_skipped(exc)
             return None
 
     def _get_configured_client(self) -> Any | None:
@@ -215,15 +238,7 @@ def get_default_translation_store() -> RedisTranslationStore:
 
 
 def _create_redis_client() -> Any:
-    host = os.getenv('REDIS_DB_HOST')
-    port_raw = os.getenv('REDIS_DB_PORT')
-    return redis.Redis(
-        host=cast(str, host),
-        port=int(port_raw) if port_raw is not None else 6379,
-        username='default',
-        password=os.getenv('REDIS_DB_PASSWORD'),
-        health_check_interval=30,
-    )
+    return create_shared_redis_client(**redis_connection_kwargs())
 
 
 def _translation_key(fingerprint: str, target_language: str) -> str:
@@ -246,7 +261,7 @@ def viewed_cache_fingerprint(
         [
             'viewed',
             policy_version,
-            'gemini-2.5-flash-lite',
+            LUNA_MODEL,
             'prompt-v1',
             source_language.strip().lower() or 'detect-v1',
             target_language.strip().lower(),

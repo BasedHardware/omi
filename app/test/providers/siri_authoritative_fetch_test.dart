@@ -8,6 +8,7 @@ import 'package:omi/backend/http/api/action_items.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/memory.dart';
@@ -87,9 +88,11 @@ class _SnapshotHost extends SiriIndexApi {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {
+    Env.overrideApiBaseUrl('http://127.0.0.1:1/');
     SharedPreferences.setMockInitialValues({'uid': 'siri-fetch-owner'});
     await SharedPreferencesUtil.init();
   });
+  tearDown(Env.clearApiBaseUrlOverrideForTesting);
 
   _SnapshotHost hostForTest() {
     final host = _SnapshotHost();
@@ -227,13 +230,15 @@ void main() {
     expect(host.conversations, contains(row.id));
   });
 
-  test('complete unfiltered memory fetch removes remotely deleted ids', () async {
+  test('complete current and history fetch removes remotely deleted ids', () async {
     final host = hostForTest();
     host.memories['remote-deleted'] =
         SiriMemory(id: 'remote-deleted', content: 'private', createdAtMs: DateTime.now().millisecondsSinceEpoch);
     final provider = MemoriesProvider(
       fetchMemoriesRequest: ({int limit = 100, int offset = 0, bool thisDeviceOnly = false}) async =>
           const GetMemoriesResult([], true),
+      fetchLedgerHistoryRequest: ({int limit = 500, int offset = 0}) async =>
+          const GetLedgerHistoryResult([], supported: true),
     );
     addTearDown(provider.dispose);
 
@@ -259,19 +264,15 @@ void main() {
         updatedAt: now,
         visibility: MemoryVisibility.private);
     await SiriIntegration.current.upsertMemories([row('outside-useful-now')]);
-    final requestedViews = <MemoryReadView?>[];
     final provider = MemoriesProvider(
-      fetchMemoriesCursorRequest: ({limit = 100, offset = 0, thisDeviceOnly = false, cursor, view}) async {
-        requestedViews.add(view);
-        return GetMemoriesResult([row('useful-now')], true, beliefEnabled: true);
-      },
+      fetchMemoriesCursorRequest: ({limit = 100, offset = 0, thisDeviceOnly = false, cursor}) async =>
+          GetMemoriesResult([row('useful-now')], true),
       fetchLedgerHistoryRequest: ({limit = 500, offset = 0}) async =>
           const GetLedgerHistoryResult([], supported: false),
     );
     addTearDown(provider.dispose);
     await provider.loadMemories();
     await SiriIntegration.current.drainIndexForTest();
-    expect(requestedViews, contains(MemoryReadView.usefulNow));
     expect(host.memories.keys, contains('outside-useful-now'));
   });
 
@@ -543,6 +544,21 @@ void main() {
     expect(host.memories.containsKey('outside-page'), isTrue);
   });
 
+  for (final shortened in ['none', 'tasks', 'tasks in the body', 'conversations', 'memories']) {
+    test('an owner-wide refresh counts for the day only when nothing was shortened: $shortened', () async {
+      final siri = SiriIntegration.forTest(_SnapshotHost(), 'siri-fetch-owner',
+          taskPageFetcher: ({required limit, required offset, required completed}) async => ApiSuccess(
+              ActionItemsResponse(actionItems: const [], hasMore: false, truncated: shortened == 'tasks in the body'),
+              truncated: shortened == 'tasks'),
+          conversationPageFetcher: ({required limit, required offset, required startDate}) async =>
+              ApiSuccess<List<ServerConversation>>(const [], truncated: shortened == 'conversations'),
+          memoryPageFetcher: ({required limit, required offset, cursor}) async =>
+              GetMemoriesResult(const [], true, truncated: shortened == 'memories'));
+
+      expect(await siri.refreshOwnerWideIndex(), shortened == 'none');
+    });
+  }
+
   test('stale owner-wide refresh cannot reindex a deleted memory before undo', () async {
     final host = _SnapshotHost();
     final row = Memory(
@@ -694,6 +710,38 @@ void main() {
     expect(taskOffsets, ['false:0', 'false:100', 'true:0']);
     expect(conversationOffsets, [0, 100]);
     expect(memoryCursors, [null, 'second']);
+  });
+
+  testWidgets('Siri retries the same conversation page after a late 429 and accepts a slow retry', (tester) async {
+    final host = _SnapshotHost();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    host.conversations['stale'] =
+        SiriConversation(id: 'stale', title: 'Old', summary: 'Private', startedAtMs: now, updatedAtMs: now);
+    final requests = <(int, int)>[];
+    final siri = SiriIntegration.forTest(host, 'siri-fetch-owner',
+        conversationPageFetcher: ({required limit, required offset, required startDate}) async {
+          requests.add((limit, offset));
+          await Future<void>.delayed(const Duration(seconds: 27));
+          return requests.length == 1
+              ? const ApiFailure<List<ServerConversation>>(
+                  ApiProblem(ApiProblemKind.rateLimited, statusCode: 429, retryAfter: Duration(seconds: 3)))
+              : const ApiSuccess<List<ServerConversation>>([]);
+        },
+        taskPageFetcher: ({required limit, required offset, required completed}) async =>
+            const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
+        memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true));
+
+    final refresh = siri.refreshOwnerWideIndex();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 27));
+    await tester.pump(const Duration(seconds: 2));
+    expect(requests, [(100, 0)]);
+    expect(host.conversations, contains('stale'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(requests, [(100, 0), (100, 0)]);
+    await tester.pump(const Duration(seconds: 27));
+    await refresh;
+    expect(host.conversations, isEmpty);
   });
 
   test('owner-wide conversation refresh backs off on 429 and never prunes an incomplete window', () async {

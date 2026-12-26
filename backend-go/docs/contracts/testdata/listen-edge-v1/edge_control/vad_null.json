@@ -1,0 +1,6 @@
+{
+  "description": "null is not a boolean.",
+  "text": "{\"type\": \"edge_control\", \"version\": 1, \"coalesce_ms\": 200, \"vad\": null}",
+  "result": "error",
+  "error": "bad_field"
+}

@@ -61,10 +61,46 @@ def test_real_check_lists_provider_credentials(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setenv("OMI_LOCAL_STATE_ROOT", str(tmp_path / "state"))
     cfg = config.load_config(repo)
 
-    missing, _warnings = cli.prerequisite_report(cfg)
+    missing, warnings = cli.prerequisite_report(cfg)
 
     assert any("OPENAI_API_KEY" in item for item in missing)
-    assert any("DEEPGRAM_API_KEY" in item for item in missing)
+    # Only OpenAI blocks real mode; Deepgram is retired and Gemini/Anthropic are optional.
+    assert not any(key in item for item in missing for key in ("DEEPGRAM", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"))
+    assert any(item.startswith("GEMINI_API_KEY not set") for item in warnings)
+    assert any(item.startswith("ANTHROPIC_API_KEY not set") for item in warnings)
+
+
+def _real_cfg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> config.HarnessConfig:
+    for key in ("OMI_LOCAL_STT", "SONIOX_API_KEY", "OMI_HARNESS_PROFILE"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PROVIDER_MODE", "real")
+    monkeypatch.setenv("OMI_LOCAL_STATE_ROOT", str(tmp_path / "state"))
+    repo = tmp_path / "repo"
+    (repo / "backend").mkdir(parents=True)
+    (repo / "AGENTS.md").write_text("agents", encoding="utf-8")
+    (repo / ".git").mkdir()
+    return config.load_config(repo)
+
+
+def test_real_mode_needs_a_live_stt_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The backend refuses to start with Soniox in its default chain and no key; say so before dev-up."""
+    cfg = _real_cfg(monkeypatch, tmp_path)
+    blocker = cli._live_stt_unconfigured(cfg)
+    assert blocker is not None and "OMI_LOCAL_STT=parakeet" in blocker and "SONIOX_API_KEY" in blocker
+
+    monkeypatch.setenv("OMI_LOCAL_STT", "parakeet")
+    assert cli._live_stt_unconfigured(cfg) is None
+
+    monkeypatch.delenv("OMI_LOCAL_STT")
+    monkeypatch.setenv("SONIOX_API_KEY", "soniox-test-key")
+    assert cli._live_stt_unconfigured(cfg) is None
+
+
+def test_offline_mode_has_no_live_stt_blocker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _real_cfg(monkeypatch, tmp_path)
+    monkeypatch.setenv("PROVIDER_MODE", "offline")
+    cfg = config.load_config(tmp_path / "repo")
+    assert cli._live_stt_unconfigured(cfg) is None
 
 
 def _fake_java(returncode: int, stderr: str = "") -> object:
@@ -296,8 +332,19 @@ def test_app_services_bind_to_the_resolved_dev_bind_host(monkeypatch: pytest.Mon
 
     cli._start_app_services(cfg)
 
-    assert {service for service, _ in started} == {"llm-gateway", "backend", "desktop-backend"}
+    # task-queue listens nowhere; the offline fake LLM (when started) is reached on loopback only.
+    # local-stripe binds there too: the phone opens its checkout page.
+    assert {service for service, _ in started} - {"fake-llm"} == {
+        "local-stripe",
+        "task-queue",
+        "llm-gateway",
+        "backend",
+        "desktop-backend",
+    }
     for service, command in started:
+        if service in ("task-queue", "fake-llm"):
+            assert "--host" not in command
+            continue
         host_index = command.index("--host") + 1
         assert command[host_index] == "0.0.0.0", f"{service} did not bind to the resolved dev_bind_host"
 
@@ -322,6 +369,9 @@ def test_wait_health_returns_services_that_exhaust_their_deadlines(
         "llm-gateway: not healthy after 60s at http://127.0.0.1:9080/health",
         "desktop-backend: not healthy after 60s at http://127.0.0.1:10201/health",
         "redis: not healthy after 30s at 127.0.0.1:6380",
+        "fake-llm: not healthy after 45s at http://127.0.0.1:8007/health",
+        "local-stripe: not healthy after 45s at http://127.0.0.1:8006/health",
+        "task-queue: not healthy after 45s at its process",
     ]
 
 
@@ -334,9 +384,10 @@ def test_wait_health_discards_transient_failure_after_recovery(
     ticks = iter((0.0, 1.0, 2.0))
     monkeypatch.setattr(cli.time, "time", lambda: next(ticks))
     monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
-    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [])
+    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [{"service": "task-queue", "pid": 4242}])
+    monkeypatch.setattr(cli.safety, "process_exists", lambda _pid: True)
     monkeypatch.setattr(cli, "_port_open", lambda _host, _port: True)
-    outcomes = iter([(False, "connection refused")] * 6 + [(True, "ok")] * 6)
+    outcomes = iter([(False, "connection refused")] * 8 + [(True, "ok")] * 8)
     monkeypatch.setattr(cli, "_http_ok", lambda _url, headers=None: next(outcomes))
 
     assert cli._wait_health(cfg) == []
@@ -563,3 +614,140 @@ def test_down_reaps_a_detached_child_still_holding_the_service_port(
                 os.kill(pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
+
+
+def test_restart_stops_application_services_and_keeps_the_data_services(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.setenv("OMI_LOCAL_STATE_ROOT", str(tmp_path / "state"))
+    monkeypatch.setenv("PROVIDER_MODE", "offline")
+    cfg = config.load_config(REPO_ROOT, create_layout=True)
+    records = [
+        {"service": name, "pid": os.getpid()} for name in ("firestore", "redis", "typesense", "backend", "pusher")
+    ]
+    signalled: list[str] = []
+    saved: list[list[str]] = []
+    monkeypatch.setattr(cli, "_process_records", lambda _cfg: records)
+    monkeypatch.setattr(safety, "validate_owned_pid", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(safety, "descendant_pids", lambda _pid: ())
+    monkeypatch.setattr(cli, "_signal_owned_process_group", lambda _pid, service: signalled.append(service))
+    monkeypatch.setattr(cli.os, "killpg", lambda _pid, _sig: None)
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
+    clock = iter(range(0, 10_000, 5))
+    monkeypatch.setattr(cli.time, "time", lambda: next(clock))
+    monkeypatch.setattr(cli, "_save_manifests", lambda _cfg, items: saved.append([str(r["service"]) for r in items]))
+
+    cli._stop_owned(cfg, keep=cli.INFRASTRUCTURE_SERVICES)
+
+    assert signalled == ["backend", "pusher"]
+    # Kept services stay in the manifest, so the next `up` reuses them instead of starting new ones.
+    assert saved == [["firestore", "redis", "typesense", "backend", "pusher"]]
+
+
+def test_docker_app_is_started_and_awaited_on_macos(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "OrbStack.app").mkdir()
+    monkeypatch.setattr(cli, "_APPLICATIONS_DIR", tmp_path)
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.delenv("OMI_DEV_NO_DOCKER_AUTOSTART", raising=False)
+    monkeypatch.delenv("OMI_TYPESENSE_RUNTIME", raising=False)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None if name == "typesense-server" else f"/bin/{name}")
+    monkeypatch.delenv("OMI_TYPESENSE_SERVER_BIN", raising=False)
+    opened: list[list[str]] = []
+    health = iter([False, False, True])
+
+    def fake_run(cmd, **_kwargs):
+        opened.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    def fake_healthy() -> bool:
+        return next(health)
+
+    fake_healthy.cache_clear = lambda: None  # type: ignore[attr-defined]
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(cli, "_docker_daemon_healthy", fake_healthy)
+    monkeypatch.setattr(cli.time, "sleep", lambda _s: None)
+
+    assert cli.start_docker_app_if_installed(timeout_s=30) == "OrbStack"
+    assert opened == [["open", "-a", "OrbStack"]]
+
+
+def test_docker_autostart_leaves_a_native_typesense_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "OrbStack.app").mkdir()
+    monkeypatch.setattr(cli, "_APPLICATIONS_DIR", tmp_path)
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.delenv("OMI_DEV_NO_DOCKER_AUTOSTART", raising=False)
+    monkeypatch.delenv("OMI_TYPESENSE_RUNTIME", raising=False)
+    monkeypatch.delenv("OMI_TYPESENSE_SERVER_BIN", raising=False)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(cli, "_docker_daemon_healthy", lambda: False)
+    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: pytest.fail("must not open an app"))
+
+    assert cli.start_docker_app_if_installed() is None
+
+
+def test_docker_autostart_can_be_turned_off(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "OrbStack.app").mkdir()
+    monkeypatch.setattr(cli, "_APPLICATIONS_DIR", tmp_path)
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.setenv("OMI_DEV_NO_DOCKER_AUTOSTART", "1")
+    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: pytest.fail("must not open an app"))
+
+    assert cli.start_docker_app_if_installed() is None
+
+
+def test_reset_onboarding_clears_the_users_onboarding_field_and_admission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("OMI_LOCAL_STATE_ROOT", str(tmp_path / "state"))
+    config.load_config(REPO_ROOT).layout.state_root.mkdir(parents=True)
+    monkeypatch.setattr(cli.safety, "read_and_validate_sentinel", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_http_ok", lambda *_a, **_k: (True, "HTTP 200"))
+    calls: list[tuple[str, str, bytes | None]] = []
+
+    def fake_request(url: str, method: str, body: bytes | None = None) -> int:
+        calls.append((url, method, body))
+        return 200
+
+    monkeypatch.setattr(cli, "_firestore_emulator_request", fake_request)
+
+    assert cli.main(["reset-onboarding", "--uid", "tester-1"]) == 0
+    patch, delete = calls
+    assert patch[1] == "PATCH"
+    assert "/documents/users/tester-1?updateMask.fieldPaths=onboarding&currentDocument.exists=true" in patch[0]
+    assert patch[0].startswith("http://127.0.0.1:")
+    assert delete[1] == "DELETE"
+    assert delete[0].endswith("/documents/users/tester-1/onboarding_admission/current")
+
+
+def test_reset_onboarding_refuses_a_path_like_uid(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("OMI_LOCAL_STATE_ROOT", str(tmp_path / "state"))
+    config.load_config(REPO_ROOT).layout.state_root.mkdir(parents=True)
+    monkeypatch.setattr(cli.safety, "read_and_validate_sentinel", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_firestore_emulator_request", lambda *a, **k: pytest.fail("must not write"))
+
+    assert cli.main(["reset-onboarding", "--uid", "../users/other"]) == 2
+
+
+def test_reset_onboarding_encodes_the_uid_as_one_path_segment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("OMI_LOCAL_STATE_ROOT", str(tmp_path / "state"))
+    config.load_config(REPO_ROOT).layout.state_root.mkdir(parents=True)
+    monkeypatch.setattr(cli.safety, "read_and_validate_sentinel", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_http_ok", lambda *_a, **_k: (True, "HTTP 200"))
+    urls: list[str] = []
+    monkeypatch.setattr(cli, "_firestore_emulator_request", lambda url, *_a, **_k: urls.append(url) or 200)
+
+    assert cli.main(["reset-onboarding", "--uid", "a?b#c"]) == 0
+    assert "/documents/users/a%3Fb%23c?updateMask" in urls[0]
+    assert urls[1].endswith("/documents/users/a%3Fb%23c/onboarding_admission/current")
+
+
+def test_reset_onboarding_without_a_stack_names_the_remedy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OMI_LOCAL_STATE_ROOT", str(tmp_path / "missing"))
+    monkeypatch.setattr(cli, "_firestore_emulator_request", lambda *a, **k: pytest.fail("must not write"))
+
+    assert cli.main(["reset-onboarding"]) == 1
+    assert "make dev-up" in capsys.readouterr().out

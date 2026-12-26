@@ -81,11 +81,11 @@ class _FakeDatabase:
     def _user_collection(self, name: str) -> Any:
         if name == 'messages':
             return self._messages
-        assert name == 'conversations'
+        assert name in ('conversations', 'files')
         return _FakeConversationsCollection()
 
     def get_all(self, doc_refs: list[SimpleNamespace]) -> list[_FakeDocument]:
-        self.requested_conversation_ids = [ref.id for ref in doc_refs]
+        self.requested_conversation_ids.extend(ref.id for ref in doc_refs)
         return [self._conversations[ref.id] for ref in doc_refs if ref.id in self._conversations]
 
 
@@ -129,7 +129,7 @@ def test_reported_middle_row_does_not_shorten_app_history_and_only_visible_rows_
         },
     )
 
-    with patch.object(chat_db, 'db', database):
+    with patch.object(chat_db, 'db', database), patch('database.conversation_sources.deleted_ids', return_value=set()):
         messages = chat_db.get_app_messages('uid-1', 'app-1', limit=2, include_conversations=True)
 
     assert [message['id'] for message in messages] == ['visible-a', 'visible-b']
@@ -203,3 +203,57 @@ def test_non_positive_app_history_limit_returns_without_a_firestore_read():
         assert chat_db.get_app_messages('uid-1', 'app-1', limit=-1) == []
 
     assert collection.streamed == 0
+
+
+def test_chat_preserves_answer_and_filters_sources_before_hydration():
+    for app in (True, False):
+        for hydrate in (True, False):
+            doc = _message('answer', memories_id=['removed', 'alive'])
+            doc._data['evidence'] = {
+                'schema_version': 1,
+                'references': [
+                    {
+                        'id': 'r',
+                        'kind': 'conversation_summary',
+                        'conversation_id': 'other-removed',
+                        'summary': 'private',
+                    },
+                    {'id': 'a', 'kind': 'conversation_summary', 'conversation_id': 'alive'},
+                ],
+            }
+            database = _FakeDatabase(
+                _FakeMessageCollection([doc]), {key: _FakeDocument(key, {'id': key}) for key in ['removed', 'alive']}
+            )
+            with patch.object(chat_db, 'db', database), patch(
+                'database.conversation_sources.deleted_ids', return_value={'removed', 'other-removed'}
+            ) as check:
+                if app:
+                    rows = chat_db.get_app_messages('uid-1', 'app-1', include_conversations=hydrate)
+                else:
+                    rows = chat_db.get_messages('uid-1', app_id='app-1', include_conversations=hydrate)
+            assert rows[0]['text'] == 'answer'
+            assert rows[0]['memories_id'] == ['alive']
+            assert [ref['id'] for ref in rows[0]['evidence']['references']] == ['a']
+            assert [m['id'] for m in rows[0].get('memories', [])] == (['alive'] if hydrate else [])
+            assert check.call_count == 1
+            assert set(check.call_args.args[1]) == {'removed', 'other-removed', 'alive'}
+
+
+def test_chat_block_references_are_filtered_in_current_and_legacy_shapes():
+    import json
+    from database.conversation_sources import filter_chat_sources, visible_records
+
+    removed = [
+        {'type': 'itemLink', 'kind': 'conversation', 'id': 'removed', 'title': 'private'},
+        {'type': 'captureLink', 'conversation_id': 'removed'},
+        {'type': 'conversationLink', 'conversation_id': 'removed'},
+    ]
+    keep = [{'type': 'itemLink', 'kind': 'task', 'id': 'removed'}, {'type': 'text', 'text': 'ordinary'}]
+    current = {'content_blocks': keep + removed}
+    legacy = {'metadata': json.dumps({'other': 7, 'content_blocks': keep + removed})}
+    with patch('database.conversation_sources.deleted_ids', return_value={'removed'}) as check:
+        assert visible_records('owner', [current, legacy, {'id': 'unlinked'}], client=None) == [{'id': 'unlinked'}]
+        assert filter_chat_sources('owner', [current, legacy], client=None) == set()
+        assert check.call_args.args[1] == {'removed'}
+    assert current['content_blocks'] == keep
+    assert json.loads(legacy['metadata']) == {'other': 7, 'content_blocks': keep}

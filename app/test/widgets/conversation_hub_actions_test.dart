@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -107,6 +110,28 @@ void main() {
       expect(deleted, ['a']);
     });
 
+    testWidgets('a refused delete restores the row and shows an error', (tester) async {
+      final a = _conversation('a');
+      provider.conversations = [a];
+      provider.conversationDeleteFetcherOverride = (_) async => false;
+      await pump(
+        tester,
+        Consumer<ConversationProvider>(
+          builder: (_, current, __) => current.conversations.isEmpty ? const SizedBox.shrink() : deleteButton([a]),
+        ),
+      );
+
+      await tester.tap(find.text('delete'));
+      await tester.pumpAndSettle();
+      expect(find.text('delete'), findsNothing);
+
+      await tester.pump(OmiFeedbackTiming.undo);
+      await tester.pumpAndSettle();
+
+      expect(provider.conversations.map((c) => c.id), ['a']);
+      expect(find.text('Unable to Delete Conversation'), findsOneWidget);
+    });
+
     testWidgets('a bulk delete shows one toast that counts and restores them all', (tester) async {
       final a = _conversation('a');
       final b = _conversation('b');
@@ -120,6 +145,36 @@ void main() {
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
       expect(provider.conversations.map((c) => c.id).toSet(), {'a', 'b'});
+    });
+
+    testWidgets('a bulk delete sends its server deletes one at a time', (tester) async {
+      // The server answers overlapping deletes on one account with 409.
+      final rows = ['a', 'b', 'c', 'd'].map(_conversation).toList();
+      final responses = <String, Completer<bool>>{};
+      var inFlight = 0;
+      var maxInFlight = 0;
+      provider.conversationDeleteFetcherOverride = (id) {
+        deleted.add(id);
+        maxInFlight = max(maxInFlight, ++inFlight);
+        return (responses[id] = Completer<bool>()).future.whenComplete(() => inFlight--);
+      };
+      provider.conversations = [...rows];
+      await pump(tester, deleteButton(rows));
+
+      await tester.tap(find.text('delete'));
+      await tester.pumpAndSettle();
+      await tester.pump(OmiFeedbackTiming.undo);
+      await tester.pumpAndSettle();
+
+      for (final row in rows) {
+        expect(deleted.last, row.id);
+        expect(inFlight, 1);
+        responses[row.id]!.complete(true);
+        await tester.pumpAndSettle();
+      }
+      expect(deleted, ['a', 'b', 'c', 'd']);
+      expect(maxInFlight, 1);
+      expect(provider.conversations, isEmpty);
     });
   });
 
@@ -156,7 +211,10 @@ void main() {
       captureGroup: const CaptureGroup(
         id: 'event-1',
         primaryId: 'a',
-        members: [CaptureGroupMember(id: 'a', source: 'desktop'), CaptureGroupMember(id: 'b', source: 'omi')],
+        members: [
+          CaptureGroupMember(id: 'a', source: 'desktop'),
+          CaptureGroupMember(id: 'b', source: 'omi'),
+        ],
       ),
     );
     provider.conversations = [grouped];
@@ -178,10 +236,12 @@ void main() {
 
   testWidgets('Separate… from a grouped row separates on confirm and reloads the list', (tester) async {
     final separated = <String>[];
-    rowSeparationController = () => CaptureGroupSeparationController(separate: (id) async {
-          separated.add(id);
-          return CaptureGroupSeparationResult.separated;
-        });
+    rowSeparationController = () => CaptureGroupSeparationController(
+          separate: (id) async {
+            separated.add(id);
+            return CaptureGroupSeparationResult.separated;
+          },
+        );
     addTearDown(() => rowSeparationController = CaptureGroupSeparationController.new);
     final grouped = ServerConversation(
       id: 'a',
@@ -191,7 +251,10 @@ void main() {
       captureGroup: const CaptureGroup(
         id: 'event-1',
         primaryId: 'a',
-        members: [CaptureGroupMember(id: 'a', source: 'desktop'), CaptureGroupMember(id: 'b', source: 'omi')],
+        members: [
+          CaptureGroupMember(id: 'a', source: 'desktop'),
+          CaptureGroupMember(id: 'b', source: 'omi'),
+        ],
       ),
     );
     provider.conversations = [grouped];
@@ -220,11 +283,15 @@ void main() {
   });
 
   group('row titles (hub audit #21)', () {
-    testWidgets('a blank title reads Untitled Conversation; a discarded one says so with its length', (tester) async {
+    testWidgets('a blank title uses its recording date; a discarded one says so with its length', (tester) async {
       late BuildContext captured;
       await pump(tester, Builder(builder: (context) => (captured = context, const SizedBox()).$2));
 
-      expect(conversationRowTitle(captured, _conversation('a', title: '  ')), 'Untitled Conversation');
+      final blankTitle = _conversation('a', title: '  ');
+      expect(
+        conversationRowTitle(captured, blankTitle),
+        OmiDateFormat.of(captured).dateTime(blankTitle.createdAt.toLocal()),
+      );
       final start = DateTime(2026, 9, 20, 10);
       final discarded = _conversation(
         'b',

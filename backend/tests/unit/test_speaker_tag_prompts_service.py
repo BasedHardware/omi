@@ -1,6 +1,9 @@
 import asyncio
+import contextvars
+import logging
 import threading
 import time
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -14,11 +17,14 @@ from models.speaker_tag_prompts import (
     SpeakerTagPromptOrigin as O,
     SpeakerTagPromptQualityOutcome as Q,
 )
+from database.legal_holds import DestructiveOperationInProgress
 from utils import executors
 from utils import speaker_sample
 from utils.speaker_tag_prompts import service
 from utils.stt import pre_recorded
 from utils.executors import ExecutorSaturatedError, MonitoredThreadPoolExecutor
+from utils.other import storage
+from tests.unit.fixtures.audio_chunk_storage import memory_bucket
 
 NOW = datetime(2026, 9, 24, 12, 0, tzinfo=timezone.utc)
 
@@ -45,14 +51,24 @@ class World:
         monkeypatch.setattr(service.users_db, 'create_person', lambda uid, data: self.created.append(data) or data)
         monkeypatch.setattr(service.users_db, 'get_people', lambda uid: list(self.people.values()))
         monkeypatch.setattr(service.conversations_db, 'get_conversations', lambda *a, **k: [])
+        monkeypatch.setattr(service.conversations_db, 'get_conversation', lambda *a, **k: {})
         monkeypatch.setattr(
             service, 'emit_product_event', lambda **kwargs: self.events.append((kwargs['event'], kwargs['properties']))
         )
 
         def assign(uid, conversation_id, **kwargs):
+            if kwargs.get('person_to_create') is not None:
+                self.created.append(dict(kwargs['person_to_create']))
             self.assignments.append(kwargs)
-            segments = [{'id': 's1', 'start': 0, 'end': 9}, {'id': 's2', 'start': 9, 'end': 12}]
-            return {'transcript_segments': segments}, ['s1', 's2'], [], []
+            segments = [
+                {'id': 's1', 'speaker_id': 1, 'start': 0, 'end': 9},
+                {'id': 's2', 'speaker_id': 1, 'start': 9, 'end': 12},
+            ]
+            raw = {'id': conversation_id, 'transcript_segments': segments}
+            raw['_speaker_learning_queued'] = bool(kwargs.get('owner_segment_ids')) or bool(
+                kwargs.get('person_id') and kwargs.get('use_for_speech_training')
+            )
+            return raw, ['s1', 's2'], [], []
 
         monkeypatch.setattr(service.conversations_db, 'assign_conversation_speaker', assign)
 
@@ -74,33 +90,19 @@ def _request(kind, origin, answer, **extra):
     return SpeakerTagPromptAnswerRequest(**payload)
 
 
-def test_thats_me_labels_owner_and_queues_owner_voice_sample(monkeypatch):
+def test_legacy_owner_card_without_excerpt_evidence_cannot_label_or_learn(monkeypatch):
     world = World(monkeypatch, paid=False)
-    response = service.apply_answer('u', _request(K.owner_check, O.unnamed, A.me), world.schedule, NOW)
-    assert world.assignments == [
-        {
-            'person_id': None,
-            'is_user': True,
-            'speaker_id': 1,
-            'use_for_speech_training': False,
-            'evidence_source': 'card',
-        }
-    ]
-    assert world.scheduled[0][0] is service.store_owner_voice_sample
-    assert response.voice_sample_queued and response.quality_outcome == Q.owner_missed
-    assert world.answered == ['pid']
-    name, properties = world.events[-1]
-    assert name == 'Speaker Tag Prompt Answered'
-    assert set(properties) == {'kind', 'origin', 'answer', 'quality_outcome', 'first_time', 'voice_sample_queued'}
+    with pytest.raises(service.StaleOwnerConfirmation):
+        service.apply_answer('u', _request(K.owner_check, O.unnamed, A.me), world.schedule, NOW)
+    assert not world.assignments and not world.scheduled
 
 
-def test_free_user_cannot_name_other_people(monkeypatch):
+def test_free_user_names_a_person_on_a_served_card(monkeypatch):
     world = World(monkeypatch, paid=False)
-    with pytest.raises(service.TagPromptForbidden):
-        service.apply_answer('u', _request(K.identify, O.unnamed, A.person, person_id='p1'), world.schedule, NOW)
-    with pytest.raises(service.TagPromptForbidden):
+    service.apply_answer('u', _request(K.identify, O.unnamed, A.person, person_id='p1'), world.schedule, NOW)
+    with pytest.raises(service.TagPromptInvalid):
         service.apply_answer('u', _request(K.owner_check, O.unnamed, A.new_person, name='Ana'), world.schedule, NOW)
-    assert world.assignments == []
+    assert world.assignments[0]['person_id'] == 'p1' and not world.created
 
 
 def test_naming_a_person_teaches_voice_when_allowed(monkeypatch):
@@ -108,7 +110,12 @@ def test_naming_a_person_teaches_voice_when_allowed(monkeypatch):
     response = service.apply_answer('u', _request(K.identify, O.unnamed, A.person, person_id='p1'), world.schedule, NOW)
     assert world.assignments[0]['person_id'] == 'p1' and world.assignments[0]['use_for_speech_training'] is True
     fn, kwargs = world.scheduled[0]
-    assert fn is service.extract_speaker_samples and kwargs['segment_ids'] == ['s1', 's2']
+    assert fn is service.run_authorized_person_learning and kwargs == {
+        'uid': 'u',
+        'person_id': 'p1',
+        'conversation_id': 'c1',
+        'segment_ids': ['s1', 's2'],
+    }
     assert response.quality_outcome == Q.person_missed_known
 
 
@@ -121,9 +128,63 @@ def test_saving_other_voices_off_labels_without_teaching(monkeypatch):
     assert response.quality_outcome == Q.person_not_enrolled
 
 
-def test_rejecting_an_automatic_label_clears_it(monkeypatch):
+def test_new_person_answer_does_not_create_person_during_destructive_gate(monkeypatch):
     world = World(monkeypatch)
-    response = service.apply_answer('u', _request(K.owner_check, O.auto_user, A.not_me), world.schedule, NOW)
+
+    def assignment_is_fenced(uid, conversation_id, **kwargs):
+        assert uid == 'u' and conversation_id == 'c1'
+        assert kwargs['person_to_create']['name'] == 'Ana'
+        raise DestructiveOperationInProgress('external data write blocked by destructive operation')
+
+    monkeypatch.setattr(service.conversations_db, 'assign_conversation_speaker', assignment_is_fenced)
+
+    with pytest.raises(DestructiveOperationInProgress):
+        service.apply_answer('u', _request(K.identify, O.unnamed, A.new_person, name='Ana'), world.schedule, NOW)
+
+    assert world.created == []
+    assert world.assignments == []
+    assert world.scheduled == []
+
+
+def test_declined_durable_admission_still_queues_immediate_teaching(monkeypatch):
+    world = World(monkeypatch)
+
+    def assign(uid, conversation_id, **kwargs):
+        raw = {'id': conversation_id, 'transcript_segments': [{'id': 's1', 'start': 0, 'end': 9}]}
+        raw['_speaker_learning_queued'] = False
+        return raw, ['s1'], [], []
+
+    monkeypatch.setattr(service.conversations_db, 'assign_conversation_speaker', assign)
+    recorded = []
+
+    class _Counter:
+        def labels(self, **labels):
+            recorded.append(labels)
+            return SimpleNamespace(inc=lambda: None)
+
+    monkeypatch.setattr(service, 'SPEAKER_TAG_PROMPT_VOICE_SAMPLES', _Counter())
+    response = service.apply_answer('u', _request(K.identify, O.unnamed, A.person, person_id='p1'), world.schedule, NOW)
+    assert response.voice_sample_queued
+    assert world.scheduled == [
+        (
+            service.run_authorized_person_learning,
+            {'uid': 'u', 'person_id': 'p1', 'conversation_id': 'c1', 'segment_ids': ['s1']},
+        )
+    ]
+    assert any(labels.get('outcome') == 'queued' for labels in recorded)
+
+
+def test_rejecting_owner_without_played_evidence_fails_closed(monkeypatch):
+    world = World(monkeypatch)
+    with pytest.raises(service.StaleOwnerConfirmation):
+        service.apply_answer('u', _request(K.owner_check, O.auto_user, A.not_me), world.schedule, NOW)
+    assert not world.assignments
+
+
+def test_unknown_voice_writes_an_anonymous_decision_and_skip_writes_nothing(monkeypatch):
+    world = World(monkeypatch)
+    service.apply_answer('u', _request(K.identify, O.unnamed, A.someone_else), world.schedule, NOW)
+    service.apply_answer('u', _request(K.identify, O.unnamed, A.skip), world.schedule, NOW)
     assert world.assignments == [
         {
             'person_id': None,
@@ -133,14 +194,7 @@ def test_rejecting_an_automatic_label_clears_it(monkeypatch):
             'evidence_source': 'card',
         }
     ]
-    assert response.quality_outcome == Q.owner_auto_rejected
-
-
-def test_unknown_voice_and_skip_write_nothing(monkeypatch):
-    world = World(monkeypatch)
-    service.apply_answer('u', _request(K.identify, O.unnamed, A.someone_else), world.schedule, NOW)
-    service.apply_answer('u', _request(K.identify, O.unnamed, A.skip), world.schedule, NOW)
-    assert world.assignments == [] and world.answered == ['pid', 'pid']
+    assert world.answered == ['pid', 'pid']
 
 
 def test_invalid_answer_for_kind(monkeypatch):
@@ -418,6 +472,82 @@ def test_list_verification_pool_is_bounded_and_dedupes_inflight(monkeypatch):
     assert queued.done()
 
 
+def test_list_verification_deadline_logs_info_not_error(monkeypatch, caplog):
+    pool = MonitoredThreadPoolExecutor(name='tag-deadline', max_workers=1)
+    monkeypatch.setattr(service, 'speaker_tag_verify_executor', pool)
+    caplog.set_level(logging.INFO)
+
+    def timed_out(uid, row, start, end, text, *, verification_deadline):
+        raise service.FutureTimeoutError()
+
+    monkeypatch.setattr(service, 'verified_clip_pcm', timed_out)
+    try:
+        future = service._submit_list_verification('u', {'id': 'late'}, 0, 5, 'one two', time.monotonic() + 1)
+        cleared = threading.Event()
+        future.add_done_callback(lambda _: cleared.set())
+        with pytest.raises(service.FutureTimeoutError):
+            future.result(timeout=2)
+        assert cleared.wait(timeout=2)
+        verification_key = service._verification_cache_key('u', {'id': 'late'}, 0, 5, 'one two')
+        assert 'speaker tag list verification deadline reached' in [record.getMessage() for record in caplog.records]
+        assert not any(
+            record.levelno >= logging.ERROR and 'speaker tag list verification' in record.getMessage()
+            for record in caplog.records
+        )
+        assert verification_key not in service._inflight_verifications
+    finally:
+        pool.shutdown(wait=True)
+
+
+def test_list_verification_unexpected_error_logs_error_with_traceback(monkeypatch, caplog):
+    pool = MonitoredThreadPoolExecutor(name='tag-failure', max_workers=1)
+    monkeypatch.setattr(service, 'speaker_tag_verify_executor', pool)
+    caplog.set_level(logging.INFO)
+
+    def boom(uid, row, start, end, text, *, verification_deadline):
+        raise RuntimeError('doomed')
+
+    monkeypatch.setattr(service, 'verified_clip_pcm', boom)
+    try:
+        future = service._submit_list_verification('u', {'id': 'doom'}, 0, 5, 'one two', time.monotonic() + 1)
+        cleared = threading.Event()
+        future.add_done_callback(lambda _: cleared.set())
+        with pytest.raises(RuntimeError):
+            future.result(timeout=2)
+        assert cleared.wait(timeout=2)
+        verification_key = service._verification_cache_key('u', {'id': 'doom'}, 0, 5, 'one two')
+        [failure] = [
+            record
+            for record in caplog.records
+            if record.levelno >= logging.ERROR and 'speaker tag list verification failed' in record.getMessage()
+        ]
+        assert 'error_type=RuntimeError' in failure.getMessage()
+        assert failure.exc_info
+        assert verification_key not in service._inflight_verifications
+    finally:
+        pool.shutdown(wait=True)
+
+
+def test_list_verification_propagates_contextvars(monkeypatch):
+    pool = MonitoredThreadPoolExecutor(name='tag-context', max_workers=1)
+    monkeypatch.setattr(service, 'speaker_tag_verify_executor', pool)
+    marker = contextvars.ContextVar('speaker_tag_marker', default='absent')
+    observed = []
+
+    def verify(uid, row, start, end, text, *, verification_deadline):
+        observed.append(marker.get())
+        return b'ok'
+
+    monkeypatch.setattr(service, 'verified_clip_pcm', verify)
+    try:
+        marker.set('byok-marker')
+        future = service._submit_list_verification('u', {'id': 'ctx'}, 0, 5, 'one two', time.monotonic() + 1)
+        assert future.result(timeout=2) == b'ok'
+        assert observed == ['byok-marker']
+    finally:
+        pool.shutdown(wait=True)
+
+
 def test_verification_stt_runs_inline_with_one_budgeted_provider_attempt(monkeypatch):
     def forbidden_shared_pool(*args, **kwargs):
         pytest.fail('verification submitted STT to a shared executor')
@@ -573,11 +703,16 @@ def test_owner_sample_verifies_only_text_inside_the_clip(monkeypatch):
         ],
     }
     clipped = []
+    conversation['manual_speaker_assignments'] = {
+        'generation': 1,
+        'segments': {s['id']: {'generation': 1, 'is_user': True} for s in conversation['transcript_segments']},
+    }
     monkeypatch.setattr(service.conversations_db, 'get_conversation', lambda uid, cid: conversation)
     monkeypatch.setattr(
         service,
         'conversation_clip_pcm',
-        lambda uid, conv, start, end: clipped.append((start, end)) or b'\x01\x00' * 16000,
+        lambda uid, conv, start, end, **kwargs: clipped.append((start, end))
+        or b'\x01\x00' * (service.CLIP_SAMPLE_RATE * 6),
     )
 
     async def verify(wav, rate, text, language=None):
@@ -587,38 +722,28 @@ def test_owner_sample_verifies_only_text_inside_the_clip(monkeypatch):
     monkeypatch.setattr(service, 'verify_and_transcribe_sample', verify)
     monkeypatch.setattr(service, 'extract_embedding_from_bytes', lambda *a: np.array([[1.0, 0.0]], dtype=np.float32))
     monkeypatch.setattr(
-        service.voice_profiles_db, 'add_owner_voice_confirmation', lambda uid, embedding, pool, conversation_id: 1
+        service.voice_profiles_db,
+        'add_owner_voice_confirmation',
+        lambda uid, embedding, pool, **kwargs: 1,
     )
     assert asyncio.run(service.store_owner_voice_sample('u', 'c1', ['a', 'b', 'c'])) == 'stored'
     assert clipped == [(5.0, 15.0)]
 
 
-def test_owner_sample_gets_only_prompt_segments_still_assigned(monkeypatch):
+def test_stale_owner_card_never_schedules_partial_learning(monkeypatch):
     world = World(monkeypatch, paid=False)
-
-    def assign(uid, conversation_id, **kwargs):
-        return {'transcript_segments': [{'id': 's1', 'start': 0, 'end': 9}]}, ['s1', 's9'], [], []
-
-    monkeypatch.setattr(service.conversations_db, 'assign_conversation_speaker', assign)
-    response = service.apply_answer(
-        'u', _request(K.owner_check, O.unnamed, A.me, segment_ids=['s1', 'stale']), world.schedule, NOW
-    )
-    fn, kwargs = world.scheduled[0]
-    assert fn is service.store_owner_voice_sample and kwargs['segment_ids'] == ['s1']
-    assert response.voice_sample_queued
+    with pytest.raises(service.StaleOwnerConfirmation):
+        service.apply_answer(
+            'u', _request(K.owner_check, O.unnamed, A.me, segment_ids=['s1', 'stale']), world.schedule, NOW
+        )
+    assert not world.scheduled
 
 
 def test_owner_sample_not_queued_when_prompt_segments_are_gone(monkeypatch):
     world = World(monkeypatch, paid=False)
-
-    def assign(uid, conversation_id, **kwargs):
-        return {'transcript_segments': [{'id': 's9', 'start': 0, 'end': 9}]}, ['s9'], [], []
-
-    monkeypatch.setattr(service.conversations_db, 'assign_conversation_speaker', assign)
-    response = service.apply_answer(
-        'u', _request(K.owner_check, O.unnamed, A.me, segment_ids=['s1']), world.schedule, NOW
-    )
-    assert world.scheduled == [] and not response.voice_sample_queued
+    with pytest.raises(service.StaleOwnerConfirmation):
+        service.apply_answer('u', _request(K.owner_check, O.unnamed, A.me), world.schedule, NOW)
+    assert not world.scheduled
 
 
 def test_owner_sample_is_verified_then_pooled(monkeypatch):
@@ -628,8 +753,14 @@ def test_owner_sample_is_verified_then_pooled(monkeypatch):
         'transcript_segments': [{'id': 'a', 'start': 0, 'end': 8, 'is_user': True, 'text': 'hello there friend'}],
     }
     pooled = []
+    conversation['manual_speaker_assignments'] = {
+        'generation': 1,
+        'segments': {s['id']: {'generation': 1, 'is_user': True} for s in conversation['transcript_segments']},
+    }
     monkeypatch.setattr(service.conversations_db, 'get_conversation', lambda uid, cid: conversation)
-    monkeypatch.setattr(service, 'conversation_clip_pcm', lambda *a: b'\x01\x00' * 16000)
+    monkeypatch.setattr(
+        service, 'conversation_clip_pcm', lambda *a, **kwargs: b'\x01\x00' * (service.CLIP_SAMPLE_RATE * 6)
+    )
 
     async def verify(wav, rate, text, language=None):
         assert text == 'hello there friend' and language == 'en'
@@ -640,12 +771,46 @@ def test_owner_sample_is_verified_then_pooled(monkeypatch):
     monkeypatch.setattr(
         service.voice_profiles_db,
         'add_owner_voice_confirmation',
-        lambda uid, embedding, pool, conversation_id: pooled.append((embedding, pool([embedding]))) or 1,
+        lambda uid, embedding, pool, **kwargs: pooled.append((embedding, pool([embedding]))) or 1,
     )
     outcome = asyncio.run(service.store_owner_voice_sample('u', 'c1', ['a']))
     assert outcome == 'stored'
     assert pooled[0][0] == [3.0, 4.0]
     assert pooled[0][1] == pytest.approx([0.6, 0.8])
+
+
+@pytest.mark.parametrize('protection', ['standard', 'enhanced'])
+def test_real_live_batches_still_supply_owner_confirmations(memory_bucket, monkeypatch, protection):
+    origin = 1700000000.0
+    uid, cid = 'synthetic-user', 'synthetic'
+    parts = [{'timestamp': origin + offset, 'data': b'\x01\x00' * 64000} for offset in (0, 4)]
+    storage.upload_audio_chunks_batch(parts, uid, cid, data_protection_level=protection)
+    conversation = {
+        'id': cid,
+        'started_at': origin,
+        'language': 'en',
+        'audio_files': [{'chunk_timestamps': [origin, origin + 4], 'duration': 8}],
+        'transcript_segments': [{'id': 'a', 'start': 0, 'end': 8, 'is_user': True, 'text': 'hello there friend'}],
+        'manual_speaker_assignments': {'generation': 1, 'segments': {'a': {'generation': 1, 'is_user': True}}},
+    }
+    monkeypatch.setattr(service.conversations_db, 'get_conversation', lambda *args: conversation)
+
+    async def verify(wav, rate, text, language=None):
+        assert text == 'hello there friend' and language == 'en'
+        assert wav[44:] == b'\x01\x00' * (rate * 8)
+        return text, True, 'ok'
+
+    monkeypatch.setattr(service, 'verify_and_transcribe_sample', verify)
+    monkeypatch.setattr(service, 'extract_embedding_from_bytes', lambda *args: np.array([[3.0, 4.0]]))
+    pooled = []
+    monkeypatch.setattr(
+        service.voice_profiles_db,
+        'add_owner_voice_confirmation',
+        lambda *args, **kwargs: pooled.append(args[1]) or True,
+    )
+    assert asyncio.run(service.store_owner_voice_sample(uid, cid, ['a'])) == 'stored'
+    assert pooled == [[3.0, 4.0]]
+    assert len(memory_bucket.listings) == len(memory_bucket.reads) == 1
 
 
 def test_owner_sample_rejected_by_quality_gate_is_not_pooled(monkeypatch):
@@ -654,8 +819,14 @@ def test_owner_sample_rejected_by_quality_gate_is_not_pooled(monkeypatch):
         'language': 'en',
         'transcript_segments': [{'id': 'a', 'start': 0, 'end': 8, 'is_user': True, 'text': 'hi'}],
     }
+    conversation['manual_speaker_assignments'] = {
+        'generation': 1,
+        'segments': {s['id']: {'generation': 1, 'is_user': True} for s in conversation['transcript_segments']},
+    }
     monkeypatch.setattr(service.conversations_db, 'get_conversation', lambda uid, cid: conversation)
-    monkeypatch.setattr(service, 'conversation_clip_pcm', lambda *a: b'\x01\x00' * 16000)
+    monkeypatch.setattr(
+        service, 'conversation_clip_pcm', lambda *a, **kwargs: b'\x01\x00' * (service.CLIP_SAMPLE_RATE * 6)
+    )
 
     async def verify(wav, rate, text, language=None):
         return None, False, 'multi_speaker: ratio=0.40'
@@ -690,6 +861,7 @@ def test_not_a_person_clears_an_automatic_label_and_is_remembered(monkeypatch):
             'speaker_id': 1,
             'use_for_speech_training': False,
             'evidence_source': 'card',
+            'rejection': {'kind': 'not_a_person', 'person_id': None},
         }
     ]
     assert ignored == [('u', 'c1', 1, NOW)] and world.answered == ['pid']
@@ -699,11 +871,11 @@ def test_not_a_person_clears_an_automatic_label_and_is_remembered(monkeypatch):
     assert len(world.assignments) == 2 and len(ignored) == 2
 
 
-def test_not_a_person_on_owner_check_is_free(monkeypatch):
+def test_owner_question_is_binary_or_skip_on_every_plan(monkeypatch):
     world = World(monkeypatch, paid=False)
-    monkeypatch.setattr(service.voice_profiles_db, 'record_ignored_voice', lambda *args, **kwargs: None)
-    response = service.apply_answer('u', _request(K.owner_check, O.unnamed, A.not_a_person), world.schedule, NOW)
-    assert response.quality_outcome == Q.unknown_voice
+    with pytest.raises(service.TagPromptInvalid):
+        service.apply_answer('u', _request(K.owner_check, O.unnamed, A.not_a_person), world.schedule, NOW)
+    assert not world.assignments
 
 
 def test_not_a_person_rejects_a_conversation_outside_the_authenticated_account(monkeypatch):
@@ -746,3 +918,146 @@ def test_ignored_voices_list_skips_deleted_conversations_and_restore_forgets_ans
     uid, conversation_id, speaker_id, prompt_ids = removed[0]
     assert (uid, conversation_id, speaker_id) == ('u', 'c1', 1)
     assert set(prompt_ids) == {service.prompt_id('c1', 1, kind) for kind in K}
+
+
+def test_ignored_voices_limit_applies_after_missing_and_deleted_conversations(monkeypatch):
+    entries = [
+        {'conversation_id': f'c{i}', 'speaker_id': 1, 'ignored_at': NOW - timedelta(minutes=i)} for i in range(120)
+    ]
+    state = {'ignored_voices': {f"{entry['conversation_id']}:1": entry for entry in entries}}
+    monkeypatch.setattr(service.voice_profiles_db, 'get_tag_prompt_state', lambda uid: state)
+
+    def conversations(uid, ids):
+        assert uid == 'u'
+        return [{'id': cid, 'deleted': int(cid[1:]) < 60} for cid in ids if cid != 'c60']
+
+    monkeypatch.setattr(service.conversations_db, 'get_conversations_by_id_without_photos', conversations)
+    result = service.list_ignored_voices('u').voices
+    assert len(result) == service.IGNORED_VOICES_LIST_LIMIT
+    assert [voice.conversation_id for voice in result] == [f'c{i}' for i in range(61, 111)]
+
+
+def test_ignored_voice_uses_the_merged_survivor_and_resolved_speaker(monkeypatch):
+    World(monkeypatch)
+    markers = []
+
+    def assign(uid, conversation_id, **kwargs):
+        assert uid == 'u' and conversation_id == 'donor' and kwargs['speaker_id'] == 1
+        return (
+            {
+                'id': 'survivor',
+                'manual_speaker_assignments': {'generation': 7},
+                'transcript_segments': [
+                    {'id': 's1', 'speaker_id': 8},
+                    {'id': 's2', 'speaker_id': 8},
+                    {'id': 'other', 'speaker_id': 1},
+                ],
+            },
+            ['s1', 's2'],
+            [],
+            [],
+        )
+
+    monkeypatch.setattr(service.conversations_db, 'assign_conversation_speaker', assign)
+    monkeypatch.setattr(
+        service.voice_profiles_db, 'record_ignored_voice', lambda *args, **kwargs: markers.append((args, kwargs))
+    )
+    service.apply_answer('u', _request(K.identify, O.unnamed, A.not_a_person, conversation_id='donor'), now=NOW)
+    assert markers == [(('u', 'survivor', 8, NOW), {'assignment_generation': 7})]
+
+
+def test_free_user_can_reject_previously_served_paid_card(monkeypatch):
+    world = World(monkeypatch, paid=False)
+    service.apply_answer(
+        'u', _request(K.confirm_person, O.auto_person, A.someone_else, suggested_person_id='p1'), world.schedule, NOW
+    )
+    assert world.assignments and world.assignments[0]['person_id'] is None
+
+
+def test_positive_card_answer_retires_a_prior_live_exclusion_marker(monkeypatch):
+    """A card "Me"/person answer replaces a live not_a_person exclusion, so the
+    ignored-voice marker must retire through the same shared reconciliation the
+    live sheet uses — not leave the positively assigned voice listed as ignored."""
+    world = World(monkeypatch)
+    cleared = []
+    monkeypatch.setattr(
+        service.voice_profiles_db, 'clear_ignored_voices', lambda *args, **kwargs: cleared.append((args, kwargs)) or 0
+    )
+
+    # The card's own assignment writes a receipt the shared helper can read.
+    def assign_with_receipt(uid, conversation_id, **kwargs):
+        world.assignments.append(kwargs)
+        segments = [
+            {'id': 's1', 'speaker_id': 1, 'start': 0, 'end': 9},
+            {'id': 's2', 'speaker_id': 1, 'start': 9, 'end': 12},
+        ]
+        raw = {
+            'id': conversation_id,
+            'transcript_segments': segments,
+            'manual_speaker_assignments': {
+                'generation': 5,
+                'speakers': {
+                    '1': {'generation': 5, 'person_id': kwargs.get('person_id'), 'is_user': kwargs.get('is_user')}
+                },
+            },
+        }
+        return raw, ['s1', 's2'], [], []
+
+    monkeypatch.setattr(service.conversations_db, 'assign_conversation_speaker', assign_with_receipt)
+
+    service.apply_answer('u', _request(K.identify, O.unnamed, A.me), world.schedule, NOW)
+    assert cleared == [(('u', 'c1', [1]), {'assignment_generation': 5})]
+
+
+def test_not_me_card_answer_retires_a_prior_not_a_person_marker(monkeypatch):
+    """A newer non-not_a_person card answer supersedes an earlier exclusion.
+
+    not_me / not_person / unnamed answers commit a newer rejection of a
+    different kind through the same whole-voice branch; the stale not_a_person
+    marker must retire or the voice stays listed under Ignored Voices and
+    prompt suppression keeps treating it as a media exclusion.
+    """
+    world = World(monkeypatch)
+    cleared = []
+    monkeypatch.setattr(
+        service.voice_profiles_db, 'clear_ignored_voices', lambda *args, **kwargs: cleared.append((args, kwargs)) or 0
+    )
+
+    def assign_with_receipt(uid, conversation_id, **kwargs):
+        world.assignments.append(kwargs)
+        segments = [{'id': 's1', 'speaker_id': 1, 'start': 0, 'end': 9}]
+        raw = {
+            'id': conversation_id,
+            'transcript_segments': segments,
+            'manual_speaker_assignments': {
+                'generation': 6,
+                'speakers': {'1': {'generation': 6, 'rejection': {'kind': 'not_me'}, 'person_id': None}},
+            },
+        }
+        return raw, ['s1'], [], []
+
+    monkeypatch.setattr(service.conversations_db, 'assign_conversation_speaker', assign_with_receipt)
+
+    service.apply_answer('u', _request(K.identify, O.unnamed, A.someone_else), world.schedule, NOW)
+    assert cleared == [(('u', 'c1', [1]), {'assignment_generation': 6})]
+
+
+@pytest.mark.parametrize(
+    'kind,answer,extra',
+    [
+        (K.identify, A.person, {'person_id': 'p1'}),
+        (K.owner_check, A.me, {'evidence_id': 'e1'}),
+    ],
+)
+def test_destructive_gate_propagates_from_every_answer_path(monkeypatch, kind, answer, extra):
+    """The fence must surface intact for the HTTP boundary to map; never a stale/500 crash."""
+
+    world = World(monkeypatch)
+
+    def gate_busy(*args, **kwargs):
+        raise DestructiveOperationInProgress('external data write blocked by destructive operation')
+
+    monkeypatch.setattr(service.conversations_db, 'assign_conversation_speaker', gate_busy)
+    with pytest.raises(DestructiveOperationInProgress):
+        service.apply_answer('u', _request(kind, O.unnamed, answer, **extra), world.schedule, NOW)
+    assert world.scheduled == []

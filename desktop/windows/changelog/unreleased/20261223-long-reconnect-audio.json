@@ -1,0 +1,1 @@
+{ "changes": ["Live transcription now keeps up to six minutes of audio while the connection is down and catches up when it returns, instead of keeping only the last five seconds"] }

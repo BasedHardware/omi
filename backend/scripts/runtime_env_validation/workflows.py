@@ -7,11 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from scripts.firestore_workflow_policy import (
+    PUSHD_ROUTE_STOP_GUARD,
     has_direct_firestore_mutation,
     reconciliation_invocations,
+    runtime_database_input,
 )
 from scripts.runtime_env_durable_dispatch_contracts import ValidationError
 from scripts.runtime_env_validation.common import (
+    KEY_CREDENTIAL_ENV_NAMES,
     DEFAULT_MANIFEST,
     ROOT,
     ConfigDict,
@@ -20,20 +23,26 @@ from scripts.runtime_env_validation.common import (
     StringMap,
     _as_config_dict,
     _as_config_list,
+    _declared_service_account,
     _expected_flag_value,
     _get_env_config,
     _is_provisional,
+    _job_remove_env_extra,
     _load_yaml,
     _literal_env_entries_by_name,
     _manifest_env_value,
     _network_flags,
+    _remove_env_extra,
     _substitute_values,
     _validate_cloud_run_secret_entries,
     _validate_env_entries,
     _validate_forbidden_env_entries,
+    _validate_service_identity,
     compute_project,
     data_plane_project,
 )
+
+RUNTIME_ENV_COMPOSITES = ('deploy-backend-stack',)
 
 
 def _composite_step_active_for_caller(nested_step: ConfigDict, caller_with: ConfigDict) -> bool:
@@ -283,7 +292,7 @@ def _backend_deploy_stack_composite_steps(workflow: ConfigDict, *, workflow_root
         if step is None:
             continue
         uses = step.get('uses')
-        if not isinstance(uses, str) or 'deploy-backend-stack' not in uses:
+        if not isinstance(uses, str) or not any(name in uses for name in RUNTIME_ENV_COMPOSITES):
             continue
         action = _load_local_composite_action(uses, workflow_root=workflow_root)
         if action is None:
@@ -337,8 +346,17 @@ def _rendered_runtime_env_outputs(
             if service_config is None:
                 continue
             output_prefix = service.replace('-', '_')
+            outputs[f'{output_prefix}_forbidden_env_names'] = ','.join(sorted(service_config.get('forbidden_env', [])))
+            outputs[f'{output_prefix}_remove_env_extra'] = _remove_env_extra(service, service_config)
             outputs[f'{output_prefix}_env_vars'] = _render_cloud_run_env_vars(service_config.get('env', {}))
             outputs[f'{output_prefix}_secrets'] = _render_cloud_run_secrets(service_config.get('secrets', {}))
+            outputs[f'{output_prefix}_flags'] = _render_cloud_run_flags(service_config.get('flags', {}))
+            service_account = _declared_service_account(service_config)
+            outputs[f'{output_prefix}_identity_flags'] = (
+                f'--service-account={service_account} --remove-secrets={",".join(KEY_CREDENTIAL_ENV_NAMES)}'
+                if service_account
+                else ''
+            )
         jobs = _as_config_dict(cloud_run.get('jobs')) or {}
         for job, raw_job_config in jobs.items():
             job_config = _as_config_dict(raw_job_config)
@@ -348,6 +366,10 @@ def _rendered_runtime_env_outputs(
             outputs[f'{output_prefix}_flags'] = _render_cloud_run_flags(job_config.get('flags', {}))
             outputs[f'{output_prefix}_env_vars'] = _render_cloud_run_env_vars(job_config.get('env', {}))
             outputs[f'{output_prefix}_secrets'] = _render_cloud_run_secrets(job_config.get('secrets', {}))
+            outputs[f'{output_prefix}_secret_names'] = ','.join(
+                (_as_config_dict(job_config.get('secrets')) or {}).keys()
+            )
+            outputs[f'{output_prefix}_remove_env_extra'] = _job_remove_env_extra(job, job_config)
     return outputs
 
 
@@ -380,13 +402,20 @@ def _resolve_step_output_reference(raw_value: object, rendered_outputs: StringMa
         '${{ steps.backfill-runtime.outputs.secrets }}',
         rendered_outputs.get('backend_sync_backfill_secrets', ''),
     )
+    # Static shape only: routing reads the control-source ops queue at runtime.
+    # Execution/selection and differing application/control values are covered
+    # by the real lifecycle-shell regression, not this manifest placeholder.
+    backfill_queue = 'sync-backfill'
+    for line in rendered_outputs.get('backend_sync_backfill_env_vars', '').splitlines():
+        if line.startswith('SYNC_BACKFILL_TASKS_QUEUE=') and line.split('=', 1)[1]:
+            backfill_queue = line.split('=', 1)[1]
     sync_backfill_overlay = (
-        'SYNC_BACKFILL_TASKS_QUEUE=sync-backfill\n'
+        f'SYNC_BACKFILL_TASKS_QUEUE={backfill_queue}\n'
         'SYNC_BACKFILL_TASKS_HANDLER_URL=https://backend-sync-backfill.example.invalid/v2/sync-jobs/run\n'
         'SYNC_BACKFILL_TASKS_OIDC_AUDIENCE=https://backend-sync-backfill.example.invalid/v2/sync-jobs/run'
     )
     resolved = resolved.replace(
-        '${{ steps.sync-backfill.outputs.sync_backfill_env_vars }}',
+        '${{ steps.sync-routing.outputs.sync_backfill_env_vars }}',
         sync_backfill_overlay,
     )
     return resolved
@@ -409,6 +438,7 @@ def _validate_cloud_run_workflows(
     manifest_path: Path,
     manifest: ConfigDict | None = None,
     workflow_root: Path | None = None,
+    integration_canary_source: str | None = None,
 ) -> list[ValidationError]:
     errors: list[ValidationError] = []
     cloud_run = _as_config_dict(env_config.get('cloud_run')) or {}
@@ -446,6 +476,11 @@ def _validate_cloud_run_workflows(
         workflow_jobs.update(extracted['jobs'])
 
     workflow_vars = _workflow_variable_map(env_config, expected_services)
+    if integration_canary_source is not None:
+        # The native caller binds this output through inputs.admitted_sha.
+        # Only the validated canary source resolves that exact provenance chain;
+        # arbitrary expressions and literal mismatches remain visible to checks.
+        workflow_vars['${{ needs.firestore_readiness.outputs.admitted_sha }}'] = integration_canary_source
     for service, service_config in expected_services.items():
         service_state = workflow_services.get(service)
         if service_state is None:
@@ -486,11 +521,12 @@ def _validate_cloud_run_workflows(
         errors.extend(
             _validate_workflow_flags(
                 scope=f'cloud_run_workflow/{service}',
-                expected=_network_flags(env_config),
+                expected={**_network_flags(env_config), **service_config.get('flags', {})},
                 actual=_substitute_values(service_state.get('flags', {}), variables=workflow_vars),
                 strict_provisional=strict_provisional,
             )
         )
+        errors.extend(_validate_workflow_service_identity(service, service_config, service_state))
 
     for job, job_config in expected_jobs.items():
         job_state = workflow_jobs.get(job)
@@ -623,18 +659,32 @@ def _validate_firestore_readiness_workflow_contract(
     if 'firestore_readiness' not in normalized_needs:
         errors.append(ValidationError(scope, 'backend deploy must depend on the isolated Firestore readiness job'))
 
-    expected_path = (
-        '${{ runner.temp }}/firestore-schema-proposal-' '${{ github.run_id }}-${{ github.run_attempt }}.json'
-    )
     is_manual_deploy = Path(workflow_file).name == 'gcp_backend.yml'
+    source_job = readiness_job if is_manual_deploy else _as_config_dict(jobs.get('admit_source')) or {}
     permissions = _as_config_dict(readiness_job.get('permissions')) or {}
-    # Both lanes resolve their source from the Release Eligibility run listing,
-    # which needs actions:read. Neither may hold anything beyond that and the
-    # repository read its checkouts require.
-    expected_permissions = {'actions': 'read', 'contents': 'read'}
+    # Source admission needs actions:read for the Release Eligibility run listing.
+    # The Firestore check needs an id-token for the index-reader identity.
+    # The automatic workflow runs those operations in separate jobs.
+    expected_permissions = {'contents': 'read', 'id-token': 'write'}
+    if is_manual_deploy:
+        expected_permissions['actions'] = 'read'
+    else:
+        source_permissions = _as_config_dict(source_job.get('permissions')) or {}
+        if source_permissions != {'actions': 'read', 'contents': 'read'} or 'environment' in source_job:
+            errors.append(ValidationError(scope, 'automatic source admission must be GitHub read-only'))
+        if readiness_job.get('needs') != ['scope', 'admit_source'] or readiness_job.get('if') != (
+            "needs.scope.outputs.applies == 'true'"
+        ):
+            errors.append(
+                ValidationError(scope, 'automatic Firestore readiness must follow admission for backend deploys')
+            )
     if permissions != expected_permissions:
         errors.append(
-            ValidationError(scope, 'Firestore readiness job permissions must be limited to its release-proof boundary')
+            ValidationError(
+                scope,
+                'Firestore readiness job permissions must be limited to its release-proof boundary '
+                'plus the keyless index check id-token',
+            )
         )
 
     steps = _as_config_list(readiness_job.get('steps')) or []
@@ -642,13 +692,18 @@ def _validate_firestore_readiness_workflow_contract(
     serialized_readiness_job = json.dumps(readiness_job, sort_keys=True)
     if 'secrets.GCP_CREDENTIALS' in serialized_readiness_job:
         errors.append(ValidationError(scope, 'Firestore readiness must not receive backend deployment credentials'))
-    auth_steps = [step for step in parsed_steps if step.get('uses') == 'google-github-actions/auth@v3']
-    if len(auth_steps) != 1 or (_as_config_dict(auth_steps[0].get('with')) or {}).get('credentials_json') != (
-        '${{ secrets.GCP_FIRESTORE_READONLY_CREDENTIALS }}'
-    ):
-        errors.append(ValidationError(scope, 'Firestore readiness must use the dedicated read-only credentials'))
+    resolved_workflow_root = workflow_root or ROOT
     checkout_steps = [step for step in parsed_steps if step.get('uses') == 'actions/checkout@v7']
-    admitted_readiness_ref = '${{ steps.admitted_source.outputs.admitted_sha }}'
+    admitted_readiness_ref = (
+        '${{ steps.admitted_source.outputs.admitted_sha }}'
+        if is_manual_deploy
+        else '${{ needs.admit_source.outputs.admitted_sha }}'
+    )
+    admission_checkouts = [
+        step
+        for step in (_as_config_list(source_job.get('steps')) or [])
+        if isinstance(step, dict) and step.get('uses') == 'actions/checkout@v7'
+    ]
     admission_checkout_name = (
         'Checkout current main for source admission'
         if is_manual_deploy
@@ -658,19 +713,76 @@ def _validate_firestore_readiness_workflow_contract(
         f"{'manual' if is_manual_deploy else 'automatic'} Firestore readiness must check out "
         f"{'main' if is_manual_deploy else 'current main'} then the admitted SHA"
     )
-    admission_checkout = next((step for step in checkout_steps if step.get('name') == admission_checkout_name), None)
+    admission_checkout = next(
+        (step for step in admission_checkouts if step.get('name') == admission_checkout_name), None
+    )
     admitted_checkout = next(
         (step for step in checkout_steps if step.get('name') == 'Checkout admitted Firestore source'), None
     )
+    control_checkout = next(
+        (step for step in checkout_steps if step.get('name') == 'Checkout immutable Firestore gate controls'),
+        None,
+    )
     admission_with = _as_config_dict((admission_checkout or {}).get('with')) or {}
     admitted_with = _as_config_dict((admitted_checkout or {}).get('with')) or {}
+    control_with = _as_config_dict((control_checkout or {}).get('with')) or {}
     if (
-        len(checkout_steps) != 2
+        len(checkout_steps) != (3 if is_manual_deploy else 2)
         or admission_with.get('ref') != 'main'
         or admission_with.get('fetch-depth') != 0
         or admitted_with.get('ref') != admitted_readiness_ref
+        or control_with.get('ref') != '${{ github.workflow_sha }}'
+        or control_with.get('path') != '.github/firestore-workflow'
+        or control_with.get('persist-credentials') is not False
+        or control_checkout is None
+        or admitted_checkout is None
+        or parsed_steps.index(control_checkout) < parsed_steps.index(admitted_checkout)
     ):
         errors.append(ValidationError(scope, admission_error))
+    readiness_uses = './.github/firestore-workflow/.github/actions/firestore-readiness'
+    gate_steps = [(index, step) for index, step in enumerate(parsed_steps) if step.get('uses') == readiness_uses]
+    if len(gate_steps) != 1:
+        errors.append(
+            ValidationError(scope, 'Firestore readiness must call exactly one shared firestore-readiness composite')
+        )
+        return errors
+    gate_index, gate_step = gate_steps[0]
+    gate_with = _as_config_dict(gate_step.get('with')) or {}
+    expected_database = runtime_database_input(deploy_job.get('environment'))
+    if gate_with.get('database') != expected_database:
+        errors.append(ValidationError(scope, f'Firestore readiness must use the runtime database {expected_database}'))
+    if (
+        gate_with.get('source_sha') != admitted_readiness_ref
+        or gate_with.get('project_id') != '${{ vars.RUNTIME_GCP_PROJECT_ID }}'
+        or gate_with.get('service_account') != 'omi-ci-index-check@based-hardware.iam.gserviceaccount.com'
+        or not any(
+            f'workloadIdentityPools/{pool}-' in str(gate_with.get('workload_identity_provider'))
+            for pool in ('omi-gha-deploy', 'omi-gha-notif')
+        )
+        or gate_step.get('if') != (PUSHD_ROUTE_STOP_GUARD if is_manual_deploy else None)
+        or gate_step.get('continue-on-error') not in (None, False)
+        or (control_checkout is not None and gate_index < parsed_steps.index(control_checkout))
+    ):
+        errors.append(
+            ValidationError(
+                scope,
+                'Firestore readiness gate must bind the admitted source, runtime project, '
+                'and the keyless index-check identity',
+            )
+        )
+    if not is_manual_deploy and gate_with.get('verify_credential_project') != 'true':
+        errors.append(
+            ValidationError(scope, 'automatic Firestore readiness must verify the read-only credential project')
+        )
+    errors.extend(
+        _validate_firestore_readiness_composite(
+            scope,
+            _load_local_composite_action(
+                './.github/actions/firestore-readiness',
+                workflow_root=resolved_workflow_root,
+            ),
+        )
+    )
     deploy_steps = [_as_config_dict(step) or {} for step in (_as_config_list(deploy_job.get('steps')) or [])]
     deploy_stack_step = next(
         (step for step in deploy_steps if isinstance(step.get('uses'), str) and 'deploy-backend-stack' in step['uses']),
@@ -678,7 +790,6 @@ def _validate_firestore_readiness_workflow_contract(
     )
     deploy_with = _as_config_dict((deploy_stack_step or {}).get('with')) or {}
     admitted_output_ref = '${{ needs.firestore_readiness.outputs.admitted_sha }}'
-    resolved_workflow_root = workflow_root or ROOT
     deploy_backend_stack = _load_local_composite_action(
         './.github/actions/deploy-backend-stack',
         workflow_root=resolved_workflow_root,
@@ -718,6 +829,39 @@ def _validate_firestore_readiness_workflow_contract(
         )
         errors.append(ValidationError(scope, message))
 
+    return errors
+
+
+def _validate_firestore_readiness_composite(
+    scope: str,
+    action: ConfigDict | None,
+) -> list[ValidationError]:
+    """Pin the shared readiness composite to its read-only check and bounded proposal path."""
+    if action is None:
+        return [ValidationError(scope, 'the shared firestore-readiness composite must exist under .github/actions')]
+    errors: list[ValidationError] = []
+    inputs = _as_config_dict(action.get('inputs')) or {}
+    database_input = _as_config_dict(inputs.get('database')) or {}
+    if database_input.get('required') is not True or 'default' in database_input:
+        errors.append(ValidationError(scope, 'Firestore readiness composite must require an explicit database'))
+    runs = _as_config_dict(action.get('runs')) or {}
+    parsed_steps = [_as_config_dict(step) or {} for step in (_as_config_list(runs.get('steps')) or [])]
+    for step in parsed_steps:
+        run = step.get('run')
+        if isinstance(run, str) and has_direct_firestore_mutation(run):
+            errors.append(ValidationError(scope, 'Firestore readiness composite must stay read-only (--check-only)'))
+    auth_steps = [step for step in parsed_steps if step.get('uses') == 'google-github-actions/auth@v3']
+    auth_with = _as_config_dict(auth_steps[0].get('with')) or {} if auth_steps else {}
+    if (
+        len(auth_steps) != 1
+        or auth_with.get('workload_identity_provider') != '${{ inputs.workload_identity_provider }}'
+        or auth_with.get('service_account') != '${{ inputs.service_account }}'
+    ):
+        errors.append(ValidationError(scope, 'Firestore readiness must use the keyless index-check workload identity'))
+    expected_path = (
+        '${{ runner.temp }}/firestore-schema-proposal-${{ github.run_id }}-${{ github.run_attempt }}'
+        '${{ inputs.artifact_suffix }}.json'
+    )
     readiness_steps: list[tuple[int, ConfigDict, Any]] = []
     validation_steps: list[tuple[int, ConfigDict, Any]] = []
     for index, step in enumerate(parsed_steps):
@@ -742,6 +886,8 @@ def _validate_firestore_readiness_workflow_contract(
         errors.append(ValidationError(scope, 'Firestore proposal path must be unique to the workflow run and attempt'))
     if readiness_invocation.option_values('--proposal-output') != ('$FIRESTORE_PROPOSAL_PATH',):
         errors.append(ValidationError(scope, 'Firestore readiness must write only to FIRESTORE_PROPOSAL_PATH'))
+    if readiness_invocation.option_values('--source-root') != ('${FIRESTORE_SOURCE_ROOT}',):
+        errors.append(ValidationError(scope, 'Firestore readiness must verify the admitted source root'))
 
     expected_validation_if = "${{ failure() && steps.firestore_readiness.outcome == 'failure' }}"
     if len(validation_steps) != 1:
@@ -754,7 +900,7 @@ def _validate_firestore_readiness_workflow_contract(
         or validation_step.get('if') != expected_validation_if
         or (_as_config_dict(validation_step.get('env')) or {}).get('FIRESTORE_PROPOSAL_PATH') != expected_path
         or validation_invocation.option_values('--validate-proposal') != ('$FIRESTORE_PROPOSAL_PATH',)
-        or validation_invocation.project_values != ('${{ vars.RUNTIME_GCP_PROJECT_ID }}',)
+        or validation_invocation.project_values != ('${{ inputs.project_id }}',)
     ):
         errors.append(ValidationError(scope, 'proposal validation must bind the failed gate path, target, and outcome'))
 
@@ -816,6 +962,29 @@ def _validate_sync_backfill_co_deploy(workflow_file: str, services: dict[str, Co
             'deploys backend-sync without backend-sync-backfill',
         )
     ]
+
+
+def _validate_workflow_service_identity(
+    service: str,
+    service_config: ConfigDict,
+    service_state: ConfigDict,
+) -> list[ValidationError]:
+    """The deploy step pins the declared identity and drops every key-credential ref."""
+    if not _declared_service_account(service_config):
+        return []
+    scope = f'cloud_run_workflow/{service}'
+    flags = _as_config_dict(service_state.get('flags')) or {}
+    errors = _validate_service_identity(
+        scope=scope,
+        service_config=service_config,
+        actual_service_account=flags.get('--service-account'),
+        actual_env_names=set((_as_config_dict(service_state.get('secrets')) or {}).keys()),
+    )
+    removed = set(str(flags.get('--remove-secrets', '')).split(','))
+    for name in KEY_CREDENTIAL_ENV_NAMES:
+        if name not in removed:
+            errors.append(ValidationError(scope, f'deploy must remove key credential {name} (--remove-secrets)'))
+    return errors
 
 
 def _validate_workflow_flags(
@@ -899,10 +1068,4 @@ def _workflow_variable_map(env_config: ConfigDict, expected_services: ConfigDict
         ),
         '${{ vars.MEMORY_ENABLED }}': _manifest_env_value(expected_services, 'MEMORY_ENABLED'),
         '${{vars.MEMORY_ENABLED}}': _manifest_env_value(expected_services, 'MEMORY_ENABLED'),
-        '${{ vars.MEMORY_CANONICAL_MAINTENANCE_ENABLED }}': _manifest_env_value(
-            expected_services, 'MEMORY_CANONICAL_MAINTENANCE_ENABLED'
-        ),
-        '${{vars.MEMORY_CANONICAL_MAINTENANCE_ENABLED}}': _manifest_env_value(
-            expected_services, 'MEMORY_CANONICAL_MAINTENANCE_ENABLED'
-        ),
     }

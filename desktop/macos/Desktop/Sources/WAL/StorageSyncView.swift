@@ -270,7 +270,7 @@ struct StorageSyncView: View {
       // Stop button
       if storageSyncService.isSyncing || wifiSyncService.isSyncing {
         Button(action: {
-          stopSync()
+          Task { await stopSync() }
         }) {
           Image(systemName: "stop.fill")
             .scaledFont(size: OmiType.caption)
@@ -377,9 +377,9 @@ struct StorageSyncView: View {
     }
   }
 
-  private func stopSync() {
+  private func stopSync() async {
     if storageSyncService.isSyncing {
-      storageSyncService.stopSync()
+      await storageSyncService.stopSync()
     }
     if wifiSyncService.isSyncing {
       wifiSyncService.stopSync()
@@ -425,54 +425,6 @@ struct StorageSyncView: View {
       let minutes = Int(seconds) / 60
       let secs = Int(seconds) % 60
       return "\(minutes)m \(secs)s"
-    }
-  }
-}
-
-// MARK: - Compact Sync Status Indicator
-
-/// Compact indicator showing sync status in headers/toolbars
-struct StorageSyncIndicator: View {
-  @ObservedObject var storageSyncService = StorageSyncService.shared
-  @ObservedObject var wifiSyncService = WifiSyncService.shared
-  @ObservedObject var walService = WALService.shared
-
-  var body: some View {
-    if storageSyncService.isSyncing || wifiSyncService.isSyncing {
-      // Syncing indicator
-      HStack(spacing: OmiSpacing.xs) {
-        ProgressView()
-          .scaleEffect(0.6)
-          .frame(width: 12, height: 12)
-
-        let progress = storageSyncService.isSyncing ? storageSyncService.progress : wifiSyncService.progress
-
-        Text("\(Int(progress.percentComplete))%")
-          .scaledFont(size: OmiType.caption, weight: .medium)
-          .foregroundColor(Ink.secondary)
-      }
-      .padding(.horizontal, OmiSpacing.sm)
-      .padding(.vertical, OmiSpacing.xxs)
-      .background(
-        Capsule()
-          .fill(Ink.accent.opacity(0.15))
-      )
-    } else if walService.pendingWals.count > 0 {
-      // Pending indicator
-      HStack(spacing: OmiSpacing.xxs) {
-        Image(systemName: "arrow.triangle.2.circlepath")
-          .scaledFont(size: OmiType.micro)
-
-        Text("\(walService.pendingWals.count)")
-          .scaledFont(size: OmiType.caption, weight: .medium)
-      }
-      .foregroundColor(Ink.secondary)
-      .padding(.horizontal, OmiSpacing.sm)
-      .padding(.vertical, OmiSpacing.xxs)
-      .background(
-        Capsule()
-          .fill(Ink.rowFill)
-      )
     }
   }
 }

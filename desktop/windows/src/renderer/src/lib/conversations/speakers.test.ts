@@ -18,6 +18,7 @@ import {
   speakerIdOf,
   speakerLabel
 } from './speakers'
+import { buildTranscriptText } from './transcript'
 
 function seg(over: Partial<TranscriptSegment> = {}): TranscriptSegment {
   return { text: 'hi', start: 0, end: 1, is_user: false, ...over }
@@ -110,14 +111,14 @@ describe('collectSpeakerSegments — "also tag N other segments"', () => {
   ]
 
   it('gathers every segment from that speaker in this conversation', () => {
-    const r = collectSpeakerSegments(segments, 1)
+    const r = collectSpeakerSegments(segments, seg({ speaker: 'SPEAKER_01' }))
     expect(r.ids).toEqual(['s1', 's4'])
     expect(r.total).toBe(2)
     expect(r.unsyncedCount).toBe(0)
   })
 
   it("never sweeps in the user's own segments", () => {
-    const r = collectSpeakerSegments(segments, 0)
+    const r = collectSpeakerSegments(segments, seg({ speaker: 'SPEAKER_00' }))
     expect(r.ids).toEqual(['s0', 's2']) // s3 is is_user
   })
 
@@ -131,7 +132,7 @@ describe('collectSpeakerSegments — "also tag N other segments"', () => {
       seg({ id: undefined, speaker: 'SPEAKER_00' }),
       seg({ id: '', speaker: 'SPEAKER_00' })
     ]
-    const r = collectSpeakerSegments(withUnsynced, 0)
+    const r = collectSpeakerSegments(withUnsynced, seg({ speaker: 'SPEAKER_00' }))
 
     expect(r.ids).toEqual(['s0'])
     expect(r.unsyncedCount).toBe(2)
@@ -144,7 +145,10 @@ describe('collectSpeakerSegments — "also tag N other segments"', () => {
   })
 
   it('yields no ids at all when the whole speaker is unsynced', () => {
-    const r = collectSpeakerSegments([seg({ speaker: 'SPEAKER_02' })], 2)
+    const r = collectSpeakerSegments(
+      [seg({ speaker: 'SPEAKER_02' })],
+      seg({ speaker: 'SPEAKER_02' })
+    )
     expect(r.ids).toEqual([])
     expect(r.unsyncedCount).toBe(1)
   })
@@ -169,5 +173,30 @@ describe('segmentIdsToAssign', () => {
     const unsynced = seg({ speaker: 'SPEAKER_03' })
     expect(segmentIdsToAssign([unsynced], unsynced, false)).toEqual([])
     expect(segmentIdsToAssign([unsynced], unsynced, true)).toEqual([])
+  })
+})
+
+describe('speech placed with no voice', () => {
+  const unplaced = seg({ id: 'u1', speaker: 'BATCH_UNASSIGNED_unit_1' })
+  const segments = [
+    seg({ id: 's1', speaker: 'SPEAKER_01' }),
+    unplaced,
+    seg({ id: 'u2', speaker: 'BATCH_UNASSIGNED_unit_2' })
+  ]
+
+  it('is "Speaker" with no number, whatever digits its label holds', () => {
+    expect(speakerLabel(speakerIdOf(unplaced), false)).toBe('Speaker')
+    expect(avatarInitial(speakerIdOf(unplaced), false)).toBe('?')
+    expect(speakerLabel(speakerIdOf(unplaced), false, 'Chris')).toBe('Chris')
+    expect(SPEAKER_COLORS).toContain(bubbleColor(speakerIdOf(unplaced), false))
+  })
+
+  it('is copied without its internal label', () => {
+    expect(buildTranscriptText([segments[0], unplaced])).toBe('SPEAKER_01: hi\nSpeaker: hi')
+  })
+
+  it('is not renamed along with Speaker 1, nor with other unplaced speech', () => {
+    expect(segmentIdsToAssign(segments, segments[0], true)).toEqual(['s1'])
+    expect(segmentIdsToAssign(segments, unplaced, true)).toEqual(['u1'])
   })
 })

@@ -1,16 +1,29 @@
 """Repository-owned Firestore query and index requirements.
-
-The Firebase manifest is generated from this registry.  Query specs are added
-incrementally: a registered query spec both builds its production query and
-declares the exact composite index that query needs.  Existing index-only
-requirements remain explicit here until their callers are migrated.
+The generated Firebase manifest follows query specs that own their builders and indexes.
+Index-only requirements stay explicit until callers migrate to query specs.
 """
 
 from __future__ import annotations
 
 from typing import Any
-
+from database.mcp_read_queries import (
+    MCP_DAILY_RECORDINGS_QUERY,
+    MCP_MEMORY_FILTER_QUERIES,
+    MCP_CONVERSATION_CARD_QUERY_SPECS,
+    MCP_CONVERSATION_INGEST_QUERY,
+)
+from database.review_queries import REVIEW_QUERY_SPECS
+from database.home_feed_queries import CONVERSATIONS as HOME_FEED_CONVERSATIONS
+from database.sync_pipeline_indexes import SYNC_PIPELINE_INDEX_REQUIREMENTS
+from database.batch_pipeline_indexes import (
+    BATCH_PIPELINE_INDEX_REQUIREMENTS,
+    BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS,
+    BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
+)
+from database.messaging_queries import MESSAGING_INDEX_REQUIREMENTS, MESSAGING_FIELD_REQUIREMENTS
+from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS, RETAINED_AT
 from .firestore_query_types import (
+    FieldIndexRequirement,
     FirestoreIndexField,
     FirestoreIndexRequirement,
     FirestoreQueryFilter,
@@ -33,17 +46,209 @@ def _contains(field_path: str) -> FirestoreIndexField:
 # These explicit requirements preserve the current deployed index set while
 # callers migrate one compound serving query at a time into QUERY_SPECS.
 INDEX_ONLY_REQUIREMENTS = (
+    # Go SessionWriter.findSessionLive uses ScanChildren, which adds document ID ASC.
     FirestoreIndexRequirement(
-        'sync_backfill_pending_uid_sort',
-        'sync_backfill_pending',
+        'go_batch_session_live_overlap',
+        'conversations',
         'COLLECTION',
-        (_asc('uid'), _asc('sort_at'), _asc('__name__')),
+        (_asc('recording'), _desc('started_at'), _asc('__name__')),
     ),
     FirestoreIndexRequirement(
-        'sync_backfill_pending_uid_accepted',
-        'sync_backfill_pending',
+        'go_batch_session_live_overlap_for_device',
+        'conversations',
         'COLLECTION',
-        (_asc('uid'), _asc('accepted_at'), _asc('__name__')),
+        (_asc('recording'), _asc('client_device_id'), _desc('started_at'), _asc('__name__')),
+    ),
+    # Status-only Home count. The status/discarded prefix and any subset of
+    # hidden flags merge over the same duplicate-link range and document ID.
+    FirestoreIndexRequirement(
+        'conversations_count_status_duplicates',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _asc('status'), _asc('dream_duplicate_of'), _asc('__name__')),
+    ),
+    *(
+        FirestoreIndexRequirement(
+            f'conversations_count_{field}_duplicates',
+            'conversations',
+            'COLLECTION',
+            (_asc(field), _asc('dream_duplicate_of'), _asc('__name__')),
+        )
+        for field in ('recording', 'deleted', 'pre_pairing_quarantined')
+    ),
+    # Per-folder counts in database.conversations and database.folders.
+    FirestoreIndexRequirement(
+        'conversations_folder_id_discarded_count',
+        'conversations',
+        'COLLECTION',
+        (_asc('folder_id'), _asc('discarded'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'native_finish_transcript_coverage',
+        'conversation_finalization_jobs',
+        'COLLECTION',
+        (_asc('native_finish_transcript.state'), _asc('native_finish_transcript.updated_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'enrichment_age_gate_unpark_newest',
+        'sync_reprocess_outbox',
+        'COLLECTION',
+        (_asc('age_gate_parked'), _desc('deferred_since'), _desc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        # SCA-4790 close-out: an open first-week row is scanned by outcome and its
+        # stored window end; nothing is inferred from a document's age.
+        'first_week_summary_closeout',
+        'conversations',
+        'COLLECTION_GROUP',
+        (_asc('first_week_outcome'), _asc('first_week_summary.window_end_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_v3_home_list_visible_page',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _asc('status'), _asc('home_list_visible'), _desc('created_at'), _desc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_v3_pending_capture_continuation',
+        'conversations',
+        'COLLECTION',
+        (_asc('v3_pending'), _asc('started_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_v3_pending_oldest_page',
+        'conversations',
+        'COLLECTION',
+        (_asc('v3_pending'), _asc('v3_pending_since'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_v3_pending_age_sweep',
+        'conversations',
+        'COLLECTION_GROUP',
+        (_asc('v3_pending'), _asc('v3_pending_since'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_v3_active_legacy_meter',
+        'conversations',
+        'COLLECTION_GROUP',
+        (_asc('source'), _asc('created_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_v3_derived_window',
+        'conversations',
+        'COLLECTION',
+        (_asc('v3_derived'), _asc('finished_at'), _asc('started_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_v3_geolocation_count',
+        'conversations',
+        'COLLECTION',
+        (_asc('recording'), _asc('geolocation.latitude'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_v3_day_count',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _asc('recording'), _asc('started_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_summary_repair_window',
+        'conversations',
+        'COLLECTION_GROUP',
+        (_asc('summary_first_pending_at'), _asc('summary_due_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_summary_repair_newest',
+        'conversations',
+        'COLLECTION_GROUP',
+        (_desc('summary_first_pending_at'), _asc('summary_due_at'), _asc('__name__')),
+    ),
+    *LIFECYCLE_METRICS_INDEX_REQUIREMENTS,
+    *BATCH_PIPELINE_INDEX_REQUIREMENTS,
+    *SYNC_PIPELINE_INDEX_REQUIREMENTS,
+    *MESSAGING_INDEX_REQUIREMENTS,
+    FirestoreIndexRequirement(
+        'proactivity_followup_source_outcomes',
+        'proactivity_items',
+        'COLLECTION',
+        (_asc('source_id'), _asc('producer'), _asc('state'), _desc('created_at'), _desc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'proactivity_mentor_delivered_history',
+        'proactivity_items',
+        'COLLECTION',
+        (_asc('producer'), _asc('state'), _asc('delivered'), _desc('delivered_at'), _desc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'proactivity_mentor_recent_outcomes',
+        'proactivity_items',
+        'COLLECTION',
+        (_asc('producer'), _asc('state'), _desc('created_at'), _desc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'proactivity_feed_state_created',
+        'proactivity_items',
+        'COLLECTION',
+        (_asc('state'), _desc('created_at'), _desc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'proactivity_producer_cohort',
+        'proactivity_items',
+        'COLLECTION_GROUP',
+        (
+            _asc('producer'),
+            _asc('created_at'),
+            _asc('acted_count'),
+            _asc('charged_micro_usd'),
+            _asc('delivered_count'),
+            _asc('negative_count'),
+            _asc('unknown_count'),
+            _asc('__name__'),
+        ),
+    ),
+    # ADMIN-MESSAGES: web/admin/app/api/omi/stats/notifications/route.ts collectionGroup(messages)
+    # query for app_id + created_at bounds; GET /api/omi/stats/notifications.
+    # Reachability report 871737adf7e87104 (694 prod errors in September).
+    FirestoreIndexRequirement(
+        'admin_messages_app_created_at',
+        'messages',
+        'COLLECTION_GROUP',
+        (_asc('app_id'), _asc('created_at'), _asc('__name__')),
+    ),
+    # GET /v1/advice, category + dismissed=true.
+    # Reachability report 871737adf7e87104, suggestion I001.
+    FirestoreIndexRequirement(
+        'advice_category_created_at',
+        'advice',
+        'COLLECTION',
+        (_asc('category'), _desc('created_at'), _desc('__name__')),
+    ),
+    # GET /v1/advice, category + dismissed=false.
+    # Reachability report 871737adf7e87104, suggestion I002.
+    FirestoreIndexRequirement(
+        'advice_category_dismissed_created_at',
+        'advice',
+        'COLLECTION',
+        (_asc('category'), _asc('is_dismissed'), _desc('created_at'), _desc('__name__')),
+    ),
+    # GET /v1/advice, no category + dismissed=false.
+    # Reachability report 871737adf7e87104, suggestion I003.
+    FirestoreIndexRequirement(
+        'advice_dismissed_created_at',
+        'advice',
+        'COLLECTION',
+        (_asc('is_dismissed'), _desc('created_at'), _desc('__name__')),
+    ),
+    # I070 is declared by PR H as conversations (folder_id ASC, created_at DESC, __name__ DESC).
+    # database.folders.get_conversations_in_folder uses the identical COLLECTION index.
+    # Reachability report 871737adf7e87104, suggestion I070.
+    # database.frame_requests.enqueue_frame_request first transactional query via
+    # POST /v1/frame-requests. Reachability report 871737adf7e87104, suggestion I141.
+    FirestoreIndexRequirement(
+        'frame_requests_enqueue_dedupe_attempt',
+        'frame_requests',
+        'COLLECTION',
+        (_asc('account_generation'), _asc('dedupe_key'), _asc('device_id'), _desc('attempt_number'), _desc('__name__')),
     ),
     FirestoreIndexRequirement(
         'memory_items_collection_group_uid_generation_updated',
@@ -114,13 +319,31 @@ INDEX_ONLY_REQUIREMENTS = (
         (_asc('discarded'), _asc('source'), _asc('status'), _desc('created_at'), _desc('__name__')),
     ),
     FirestoreIndexRequirement(
+        'conversations_source_created',
+        'conversations',
+        'COLLECTION',
+        (_asc('source'), _desc('created_at'), _desc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_starred_created',
+        'conversations',
+        'COLLECTION',
+        (_asc('starred'), _desc('created_at'), _desc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'conversations_folder_created',
+        'conversations',
+        'COLLECTION',
+        (_asc('folder_id'), _desc('created_at'), _desc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'conversations_status_finished',
         'conversations',
         'COLLECTION',
         (_asc('status'), _asc('finished_at'), _asc('__name__')),
     ),
     # Several conversations.py serving reads filter by `status` alone and sort by
-    # `created_at` descending (get_in_progress_conversation, get_action_items,
+    # `created_at` descending (get_in_progress_conversation,
     # get_last_completed_conversation, and explicit `GET /v1/conversations`
     # calls with include_discarded=True). Production has this index only because
     # it was created by hand; a fresh self-host 400s with FailedPrecondition the
@@ -162,12 +385,6 @@ INDEX_ONLY_REQUIREMENTS = (
         'memory_items',
         'COLLECTION',
         (_asc('tier'), _asc('status'), _asc('expires_at'), _asc('__name__')),
-    ),
-    FirestoreIndexRequirement(
-        'memory_items_source_state_updated',
-        'memory_items',
-        'COLLECTION',
-        (_asc('source_state'), _desc('updated_at'), _asc('__name__')),
     ),
     FirestoreIndexRequirement(
         'memory_operations_status_created',
@@ -213,8 +430,8 @@ INDEX_ONLY_REQUIREMENTS = (
     ),
     # GET /v1/action-items?start_date=...&completed=... orders created_at
     # newest-first (``_apply_action_item_date_filters``). The ascending
-    # composite above serves the ``get_scores`` count but not that ordering;
-    # a database provisioned from this manifest alone (isolated jit-qa,
+    # composite above serves unordered counts but not that ordering;
+    # a database provisioned from this manifest alone (an isolated development database,
     # 2026-09-10) failed the read with FailedPrecondition until this existed.
     FirestoreIndexRequirement(
         'action_items_completed_created_newest_first',
@@ -265,25 +482,6 @@ INDEX_ONLY_REQUIREMENTS = (
         (_asc('state'), _asc('expires_at'), _asc('__name__')),
     ),
     FirestoreIndexRequirement(
-        'frame_requests_dedupe_attempt',
-        'frame_requests',
-        'COLLECTION',
-        (
-            _asc('device_id'),
-            _asc('account_generation'),
-            _asc('dedupe_key'),
-            _asc('dedupe_window'),
-            _desc('attempt_number'),
-            _asc('__name__'),
-        ),
-    ),
-    FirestoreIndexRequirement(
-        'frame_requests_dedupe_active_attempt',
-        'frame_requests',
-        'COLLECTION',
-        (_asc('device_id'), _asc('account_generation'), _asc('dedupe_key'), _desc('attempt_number'), _asc('__name__')),
-    ),
-    FirestoreIndexRequirement(
         'frame_requests_conversation_state',
         'frame_requests',
         'COLLECTION',
@@ -294,6 +492,194 @@ INDEX_ONLY_REQUIREMENTS = (
         'frame_requests',
         'COLLECTION',
         (_asc('state'), _asc('cleanup_state'), _asc('cleanup_next_attempt_at'), _asc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'action_items_conversation_id_asc_created_at_desc_name_desc',
+        'action_items',
+        'COLLECTION',
+        (_asc('conversation_id'), _desc('created_at'), _desc('__name__')),
+    ),
+    # caller: database/chat.py plugin-session reads
+    FirestoreIndexRequirement(
+        'chat_sessions_plugin_id_asc_starred_asc_updated_at_desc_name_desc',
+        'chat_sessions',
+        'COLLECTION',
+        (_asc('plugin_id'), _asc('starred'), _desc('updated_at'), _desc('__name__')),
+    ),
+    # caller: database/chat.py plugin-session reads
+    FirestoreIndexRequirement(
+        'chat_sessions_plugin_id_asc_updated_at_desc_name_desc',
+        'chat_sessions',
+        'COLLECTION',
+        (_asc('plugin_id'), _desc('updated_at'), _desc('__name__')),
+    ),
+    # caller: database/conversations.py date-filtered reads
+    FirestoreIndexRequirement(
+        'conversations_created_at_desc_finished_at_desc_started_at_desc_name_desc',
+        'conversations',
+        'COLLECTION',
+        (_desc('created_at'), _desc('finished_at'), _desc('started_at'), _desc('__name__')),
+    ),
+    # caller: database/conversations.py folder-filtered reads
+    FirestoreIndexRequirement(
+        'conversations_discarded_asc_folder_id_asc_starred_asc_status_asc_created_at_desc_name_desc',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _asc('folder_id'), _asc('starred'), _asc('status'), _desc('created_at'), _desc('__name__')),
+    ),
+    # caller: database/conversations.py folder-filtered reads
+    FirestoreIndexRequirement(
+        'conversations_discarded_asc_folder_id_asc_status_asc_created_at_desc_name_desc',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _asc('folder_id'), _asc('status'), _desc('created_at'), _desc('__name__')),
+    ),
+    # caller: database/conversations.py starred-filtered reads
+    FirestoreIndexRequirement(
+        'conversations_discarded_asc_starred_asc_status_asc_created_at_desc_name_desc',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _asc('starred'), _asc('status'), _desc('created_at'), _desc('__name__')),
+    ),
+    # caller: database/conversations.py date-filtered reads
+    FirestoreIndexRequirement(
+        'conversations_discarded_asc_started_at_asc_name_asc',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _asc('started_at'), _asc('__name__')),
+    ),
+    # caller: database/conversations.py date-filtered reads
+    FirestoreIndexRequirement(
+        'conversations_discarded_asc_started_at_desc_name_desc',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _desc('started_at'), _desc('__name__')),
+    ),
+    # caller: database/conversations.py folder-filtered reads
+    FirestoreIndexRequirement(
+        'conversations_folder_id_asc_starred_asc_status_asc_created_at_desc_name_desc',
+        'conversations',
+        'COLLECTION',
+        (_asc('folder_id'), _asc('starred'), _asc('status'), _desc('created_at'), _desc('__name__')),
+    ),
+    # caller: database/conversations.py folder-filtered reads
+    FirestoreIndexRequirement(
+        'conversations_folder_id_asc_status_asc_created_at_desc_name_desc',
+        'conversations',
+        'COLLECTION',
+        (_asc('folder_id'), _asc('status'), _desc('created_at'), _desc('__name__')),
+    ),
+    # caller: database/conversations.py starred-filtered reads
+    FirestoreIndexRequirement(
+        'conversations_starred_asc_status_asc_created_at_desc_name_desc',
+        'conversations',
+        'COLLECTION',
+        (_asc('starred'), _asc('status'), _desc('created_at'), _desc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'conversations_created_at_asc_id_asc_name_asc_collection_group',
+        'conversations',
+        'COLLECTION_GROUP',
+        (_asc('created_at'), _asc('id'), _asc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'fair_use_state_stage_asc_updated_at_desc_name_desc_collection_group',
+        'fair_use_state',
+        'COLLECTION_GROUP',
+        (_asc('stage'), _desc('updated_at'), _desc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'files_id_asc_created_at_desc_name_desc',
+        'files',
+        'COLLECTION',
+        (_asc('id'), _desc('created_at'), _desc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'hourly_usage_month_asc_year_asc_id_asc_name_asc',
+        'hourly_usage',
+        'COLLECTION',
+        (_asc('month'), _asc('year'), _asc('id'), _asc('__name__')),
+    ),
+    # caller: backend/scripts/finops/pull_hourly_usage.py
+    FirestoreIndexRequirement(
+        'hourly_usage_month_asc_year_asc_name_asc_collection_group',
+        'hourly_usage',
+        'COLLECTION_GROUP',
+        (_asc('month'), _asc('year'), _asc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'import_jobs_uid_asc_created_at_desc_name_desc',
+        'import_jobs',
+        'COLLECTION',
+        (_asc('uid'), _desc('created_at'), _desc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'meetings_start_time_asc_end_time_asc_name_asc',
+        'meetings',
+        'COLLECTION',
+        (_asc('start_time'), _asc('end_time'), _asc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'messages_pluginid_asc_timestamp_asc_name_asc',
+        'messages',
+        'COLLECTION',
+        (_asc('pluginId'), _asc('timestamp'), _asc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'messages_rating_asc_created_at_asc_name_asc_collection_group',
+        'messages',
+        'COLLECTION_GROUP',
+        (_asc('rating'), _asc('created_at'), _asc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'plugins_data_private_asc_deleted_asc_name_asc',
+        'plugins_data',
+        'COLLECTION',
+        (_asc('private'), _asc('deleted'), _asc('__name__')),
+    ),
+    # caller: unmapped
+    FirestoreIndexRequirement(
+        'staged_tasks_completed_asc_relevance_score_asc_name_asc',
+        'staged_tasks',
+        'COLLECTION',
+        (_asc('completed'), _asc('relevance_score'), _asc('__name__')),
+    ),
+    # Prod FailedPrecondition 2026-09-23 (6 errors): get_conversations_in_folder in database/folders.py.
+    FirestoreIndexRequirement(
+        'conversations_discarded_folder_created',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _asc('folder_id'), _desc('created_at'), _desc('__name__')),
+    ),
+    # Held-audio page: newest held manifests for one user. The exact total is a
+    # separate summary document, so this query stays bounded.
+    FirestoreIndexRequirement(
+        'stt_cap_holds_state_asc_listed_at_desc',
+        'stt_cap_holds',
+        'COLLECTION',
+        (_asc('state'), _desc('listed_at'), _desc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'stt_cap_holds_group_state_asc_listed_at_asc',
+        'stt_cap_holds',
+        'COLLECTION_GROUP',
+        (_asc('state'), _asc('listed_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'processing_backlog_group_state_asc_count_asc',
+        'processing_backlog',
+        'COLLECTION_GROUP',
+        (_asc('state'), _asc('count'), _asc('__name__')),
     ),
 )
 
@@ -364,6 +750,49 @@ CANONICAL_CONSOLIDATION_QUERY = FirestoreQuerySpec(
         _asc('processing_state'),
         _asc('source_state'),
         _asc('captured_at'),
+        _asc('memory_id'),
+        _asc('__name__'),
+    ),
+)
+
+# Operator scan for the 2026-10 stale-planner archive remediation
+# (scripts/restore_stale_planner_archives.py). Per-user COLLECTION scope:
+# memory_items has no prod collection-group indexes, so the scan iterates one
+# user subcollection at a time under an explicit read budget.
+STALE_PLANNER_ARCHIVE_SCAN_QUERY = FirestoreQuerySpec(
+    identifier='memory_items_stale_planner_archive_scan',
+    collection_group='memory_items',
+    query_scope='COLLECTION',
+    filters=(
+        FirestoreQueryFilter('tier', '==', 'tier'),
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('promotion.processed_at', '>=', 'processed_from'),
+        FirestoreQueryFilter('promotion.processed_at', '<=', 'processed_to'),
+    ),
+    index_fields=(
+        _asc('tier'),
+        _asc('status'),
+        _asc('promotion.processed_at'),
+        _asc('memory_id'),
+        _asc('__name__'),
+    ),
+)
+
+# Reverse path of the same remediation: rows carrying the restore marker are
+# re-archived by tier + marker equality, again per user.
+STALE_PLANNER_RESTORE_REVERT_QUERY = FirestoreQuerySpec(
+    identifier='memory_items_stale_planner_restore_revert',
+    collection_group='memory_items',
+    query_scope='COLLECTION',
+    filters=(
+        FirestoreQueryFilter('tier', '==', 'tier'),
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('promotion.remediation.marker', '==', 'marker'),
+    ),
+    index_fields=(
+        _asc('tier'),
+        _asc('status'),
+        _asc('promotion.remediation.marker'),
         _asc('memory_id'),
         _asc('__name__'),
     ),
@@ -484,6 +913,50 @@ UNIVERSAL_CANONICAL_LIST_SCAN_QUERY = FirestoreQuerySpec(
     query_scope='COLLECTION',
     filters=(),
     index_fields=(_desc('updated_at'), _asc('__name__')),
+)
+
+# Released list candidates use existing required canonical fields. Each branch
+# is a necessary condition, never a replacement for the authority's row policy.
+# In particular processed Short-term remains readable after expiry (§1.3).
+UNIVERSAL_CANONICAL_RELEASED_PROCESSED_QUERY = FirestoreQuerySpec(
+    identifier='memory_items_released_processed_list',
+    collection_group='memory_items',
+    query_scope='COLLECTION',
+    filters=(
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('source_state', 'in', 'source_states'),
+        FirestoreQueryFilter('processing_state', '==', 'processing_state'),
+        FirestoreQueryFilter('tier', 'in', 'tiers'),
+    ),
+    index_fields=(
+        _asc('status'),
+        _asc('source_state'),
+        _asc('processing_state'),
+        _asc('tier'),
+        _desc('updated_at'),
+        _asc('__name__'),
+    ),
+)
+UNIVERSAL_CANONICAL_RELEASED_PENDING_QUERY = FirestoreQuerySpec(
+    identifier='memory_items_released_pending_list',
+    collection_group='memory_items',
+    query_scope='COLLECTION',
+    filters=(
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('source_state', '==', 'source_state'),
+        FirestoreQueryFilter('processing_state', '==', 'processing_state'),
+        FirestoreQueryFilter('tier', '==', 'tier'),
+        FirestoreQueryFilter('promotion.required', '==', 'required'),
+    ),
+    index_fields=(
+        _asc('status'),
+        _asc('source_state'),
+        _asc('processing_state'),
+        _asc('tier'),
+        _asc('promotion.required'),
+        _desc('updated_at'),
+        _asc('__name__'),
+    ),
 )
 
 # Bounded daily-sweep occupant lookups. The sweep must prove the active
@@ -798,6 +1271,18 @@ REVIEW_QUEUE_BY_STATUS_ID_QUERY = FirestoreQuerySpec(
     ),
 )
 
+DUE_IN_PROGRESS_CONTENT_QUERY = FirestoreQuerySpec(
+    identifier='conversations_in_progress_content_due',
+    collection_group='conversations',
+    query_scope='COLLECTION_GROUP',
+    filters=(
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('has_content', '==', 'has_content'),
+        FirestoreQueryFilter('finished_at', '<=', 'content_due_before'),
+    ),
+    index_fields=(_asc('status'), _asc('has_content'), _asc('finished_at'), _asc('__name__')),
+)
+
 STALE_IN_PROGRESS_CONVERSATIONS_QUERY = FirestoreQuerySpec(
     identifier='conversations_in_progress_by_finished_at',
     collection_group='conversations',
@@ -807,6 +1292,18 @@ STALE_IN_PROGRESS_CONVERSATIONS_QUERY = FirestoreQuerySpec(
         _asc('status'),
         _asc('finished_at'),
         _asc('__name__'),
+    ),
+)
+
+STALE_RECOVERY_PAGE_QUERY = FirestoreQuerySpec(
+    identifier='conversations_stale_recovery_newest_page',
+    collection_group='conversations',
+    query_scope='COLLECTION',
+    filters=(FirestoreQueryFilter('status', '==', 'status'), FirestoreQueryFilter('finished_at', '<', 'cutoff')),
+    index_fields=(
+        _asc('status'),
+        _desc('finished_at'),
+        _desc('__name__'),
     ),
 )
 
@@ -864,35 +1361,6 @@ CONVERSATIONS_COUNT_CREATED_RANGE_QUERY = FirestoreQuerySpec(
     index_fields=(_asc('discarded'), _asc('created_at'), _asc('__name__')),
 )
 
-MCP_CONVERSATION_CARD_QUERY_SPECS: dict[tuple[bool, bool, bool], FirestoreQuerySpec] = {}
-for _has_categories in (False, True):
-    for _has_start_date in (False, True):
-        for _has_end_date in (False, True):
-            _suffixes = []
-            _filters = [
-                FirestoreQueryFilter('discarded', '==', 'discarded'),
-                FirestoreQueryFilter('status', '==', 'status'),
-            ]
-            _index_fields = [_asc('discarded'), _asc('status')]
-            if _has_categories:
-                _suffixes.append('category')
-                _filters.append(FirestoreQueryFilter('structured.category', 'in', 'categories'))
-                _index_fields.append(_asc('structured.category'))
-            if _has_start_date:
-                _suffixes.append('start')
-                _filters.append(FirestoreQueryFilter('created_at', '>=', 'start_date'))
-            if _has_end_date:
-                _suffixes.append('end')
-                _filters.append(FirestoreQueryFilter('created_at', '<=', 'end_date'))
-            _variant = '_'.join(_suffixes) or 'all'
-            MCP_CONVERSATION_CARD_QUERY_SPECS[(_has_categories, _has_start_date, _has_end_date)] = FirestoreQuerySpec(
-                identifier=f'mcp_conversation_cards_{_variant}',
-                collection_group='conversations',
-                query_scope='COLLECTION',
-                filters=tuple(_filters),
-                index_fields=tuple((*_index_fields, _desc('created_at'), _desc('__name__'))),
-            )
-
 # Sync safety-WAL binding: the newest rollover generations of one recording that
 # started before the upload's audio ends (utils/sync/recording_lineage.py).
 SYNC_RECORDING_LINEAGE_QUERY = FirestoreQuerySpec(
@@ -912,42 +1380,14 @@ SYNC_RECORDING_LINEAGE_QUERY = FirestoreQuerySpec(
     ),
 )
 
-ENTITY_TIMELINE_CONVERSATIONS_QUERY = FirestoreQuerySpec(
-    identifier='conversations_entity_timeline_completed',
+# Donors waiting on one live capture. The single equality rides the automatic
+# single-field index on the nested marker field.
+SYNC_BRIDGE_PENDING_WAITERS_QUERY = FirestoreQuerySpec(
+    identifier='conversations_sync_bridge_pending_target',
     collection_group='conversations',
     query_scope='COLLECTION',
-    filters=(
-        FirestoreQueryFilter('discarded', '==', 'discarded'),
-        FirestoreQueryFilter('status', '==', 'status'),
-    ),
-    index_fields=(
-        _asc('discarded'),
-        _asc('status'),
-        _desc('created_at'),
-        _desc('__name__'),
-    ),
-)
-
-ENTITY_TIMELINE_MEETINGS_QUERY = FirestoreQuerySpec(
-    identifier='meetings_entity_timeline',
-    collection_group='meetings',
-    query_scope='COLLECTION',
-    filters=(),
-    index_fields=(
-        _desc('start_time'),
-        _desc('__name__'),
-    ),
-)
-
-ENTITY_TIMELINE_SCREEN_ACTIVITY_QUERY = FirestoreQuerySpec(
-    identifier='screen_activity_entity_timeline',
-    collection_group='screen_activity',
-    query_scope='COLLECTION',
-    filters=(),
-    index_fields=(
-        _desc('timestamp'),
-        _desc('__name__'),
-    ),
+    filters=(FirestoreQueryFilter('sync_bridge_pending.target_id', '==', 'target_id'),),
+    index_fields=(_asc('sync_bridge_pending.target_id'),),
 )
 
 SCREEN_ACTIVITY_KEYWORD_RANGE_QUERY = FirestoreQuerySpec(
@@ -1037,7 +1477,7 @@ ACTION_ITEMS_COMPLETED_CREATED_RANGE_QUERY = FirestoreQuerySpec(
         FirestoreQueryFilter('created_at', '<', 'end'),
         FirestoreQueryFilter('completed', '==', 'completed'),
     ),
-    # ``build`` is the ``get_scores`` weekly count aggregation (no ordering),
+    # ``build`` is a count aggregation over a created range (no ordering),
     # which Firestore serves only from the ascending composite; the
     # newest-first list read in ``_apply_action_item_date_filters`` is a
     # different composite, declared as ``action_items_completed_created_newest_first``.
@@ -1196,15 +1636,79 @@ FINALIZATION_OLDEST_NONTERMINAL_QUERY = FirestoreQuerySpec(
     index_fields=(_asc('status'), _asc('created_at'), _asc('__name__')),
 )
 
-FIRST_OPEN_FOLDER_CONVERSATION_COUNT_QUERY = FirestoreQuerySpec(
-    identifier='conversations_first_open_folder_active_count',
-    collection_group='conversations',
+FINALIZATION_DEAD_LETTER_STOCK_QUERY = FirestoreQuerySpec(
+    identifier='finalization_dead_letter_stock',
+    collection_group='conversation_finalization_jobs',
+    query_scope='COLLECTION',
+    filters=(FirestoreQueryFilter('status', '==', 'status'),),
+    index_fields=(),  # The automatic status single-field index serves COUNT.
+)
+
+FINALIZATION_OLDEST_DEAD_LETTER_QUERY = FirestoreQuerySpec(
+    identifier='finalization_oldest_dead_letter',
+    collection_group='conversation_finalization_jobs',
+    query_scope='COLLECTION',
+    filters=(FirestoreQueryFilter('status', '==', 'status'),),
+    index_fields=(_asc('status'), _asc('terminal_at'), _asc('__name__')),
+)
+
+FINALIZATION_BYOK_ABANDONED_WINDOW_QUERY = FirestoreQuerySpec(
+    identifier='finalization_byok_abandoned_window',
+    collection_group='conversation_finalization_jobs',
     query_scope='COLLECTION',
     filters=(
-        FirestoreQueryFilter('folder_id', '==', 'folder_id'),
-        FirestoreQueryFilter('discarded', '==', 'discarded'),
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('last_failure_code', '==', 'failure_code'),
+        FirestoreQueryFilter('terminal_at', '>=', 'after'),
+        FirestoreQueryFilter('terminal_at', '<=', 'before'),
     ),
-    index_fields=(_asc('folder_id'), _asc('discarded'), _asc('__name__')),
+    index_fields=(_asc('status'), _asc('last_failure_code'), _asc('terminal_at'), _asc('__name__')),
+)
+
+# WQ13: candidate filters are read-only and gated independently of loop leases.
+FINALIZATION_BYOK_ABANDONMENT_QUERY = FirestoreQuerySpec(
+    identifier='finalization_byok_active_candidates',
+    collection_group='conversation_finalization_jobs',
+    query_scope='COLLECTION',
+    filters=(
+        FirestoreQueryFilter('requires_byok', '==', 'requires_byok'),
+        FirestoreQueryFilter('status', 'in', 'statuses'),
+    ),
+    index_fields=(_asc('requires_byok'), _asc('status'), _asc('__name__')),
+)
+
+FINALIZATION_BYOK_RECLAIM_QUERY = FirestoreQuerySpec(
+    identifier='finalization_byok_reclaim_candidates',
+    collection_group='conversation_finalization_jobs',
+    query_scope='COLLECTION',
+    filters=(
+        FirestoreQueryFilter('requires_byok', '==', 'requires_byok'),
+        FirestoreQueryFilter('status', '==', 'status'),
+    ),
+    index_fields=(_asc('requires_byok'), _asc('status'), _asc('created_at'), _asc('__name__')),
+)
+
+FINALIZATION_STALE_IN_PROGRESS_QUERY = FirestoreQuerySpec(
+    identifier='finalization_stale_in_progress_candidates',
+    collection_group='conversations',
+    query_scope='COLLECTION_GROUP',
+    filters=(
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('finished_at', '<=', 'finished_before'),
+    ),
+    index_fields=(_asc('status'), _asc('finished_at'), _asc('__name__')),
+)
+
+FINALIZATION_CLOSED_CAPTURE_STOCK_QUERY = FirestoreQuerySpec(
+    identifier='finalization_closed_capture_stock',
+    collection_group='conversations',
+    query_scope='COLLECTION_GROUP',
+    filters=(
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('record_audio_closed', '==', 'audio_closed'),
+        FirestoreQueryFilter('finished_at', '<=', 'finished_before'),
+    ),
+    index_fields=(_asc('status'), _asc('record_audio_closed'), _asc('finished_at'), _asc('__name__')),
 )
 
 CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY = FirestoreQuerySpec(
@@ -1366,6 +1870,24 @@ CONVERSATIONS_SMART_MERGE_PRECEDING_QUERY = FirestoreQuerySpec(
     index_fields=(_asc('discarded'), _asc('source'), _asc('status'), _desc('created_at'), _desc('__name__')),
 )
 
+CONVERSATIONS_SMART_MERGE_PARTITION_QUERY = FirestoreQuerySpec(
+    identifier='conversations_smart_merge_device_preceding',
+    collection_group='conversations',
+    query_scope='COLLECTION',
+    filters=(
+        *CONVERSATIONS_SMART_MERGE_PRECEDING_QUERY.filters,
+        FirestoreQueryFilter('client_device_id', '==', 'client_device_id'),
+    ),
+    index_fields=(
+        _asc('discarded'),
+        _asc('source'),
+        _asc('status'),
+        _asc('client_device_id'),
+        _desc('created_at'),
+        _desc('__name__'),
+    ),
+)
+
 
 CONVERSATION_PHOTOS_NAME_RANGE_QUERY = FirestoreQuerySpec(
     identifier='conversation_photos_name_range_export',
@@ -1379,6 +1901,10 @@ CONVERSATION_PHOTOS_NAME_RANGE_QUERY = FirestoreQuerySpec(
 )
 
 QUERY_SPECS = (
+    HOME_FEED_CONVERSATIONS,
+    MCP_DAILY_RECORDINGS_QUERY,
+    *MCP_MEMORY_FILTER_QUERIES.values(),
+    *REVIEW_QUERY_SPECS,
     ACTION_ITEMS_CANONICAL_COMPLETION_COUNT_QUERY,
     CONVERSATION_PHOTOS_NAME_RANGE_QUERY,
     ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY,
@@ -1397,18 +1923,16 @@ QUERY_SPECS = (
     REVIEW_QUEUE_BY_STATUS_ID_QUERY,
     REQUIRED_MEMORY_PROCESSING_QUERY,
     CANONICAL_CONSOLIDATION_QUERY,
+    STALE_PLANNER_ARCHIVE_SCAN_QUERY,
+    STALE_PLANNER_RESTORE_REVERT_QUERY,
     RECENT_REJECTED_MEMORY_FEEDBACK_QUERY,
     POLICY_EXPIRED_SHORT_TERM_QUERY,
     EXPIRY_URGENT_SHORT_TERM_BY_CAPTURE_QUERY,
     CANONICAL_GRAPH_READ_QUERY,
     CANONICAL_MEMORY_ATLAS_READ_QUERY,
     UNIVERSAL_CANONICAL_LIST_SCAN_QUERY,
-    DAILY_SWEEP_ACTIVE_FACT_SUBJECT_QUERY,
-    DAILY_SWEEP_ACTIVE_FACT_SLOT_QUERY,
-    DAILY_SWEEP_ACTIVE_FACT_ENTITY_QUERY,
-    DAILY_SWEEP_ACTIVE_FACT_ENTITY_SLOT_QUERY,
-    DAILY_SWEEP_ACTIVE_FACT_SUBJECT_CONTENT_QUERY,
-    DAILY_SWEEP_ACTIVE_FACT_ENTITY_CONTENT_QUERY,
+    UNIVERSAL_CANONICAL_RELEASED_PROCESSED_QUERY,
+    UNIVERSAL_CANONICAL_RELEASED_PENDING_QUERY,
     DAILY_SWEEP_ONBOARDING_COMPLETED_USERS_QUERY,
     DAILY_SWEEP_ONBOARDING_DEVICE_COMPLETED_USERS_QUERY,
     DAILY_SWEEP_ONBOARDING_CONVERSATIONS_QUERY,
@@ -1421,11 +1945,10 @@ QUERY_SPECS = (
     EXPIRY_URGENT_SHORT_TERM_BY_STORED_EXPIRY_QUERY,
     ACTIVE_ATTENTION_OVERRIDE_QUERY,
     LEGACY_CONVERSATION_RECOVERY_QUERY,
+    DUE_IN_PROGRESS_CONTENT_QUERY,
     STALE_IN_PROGRESS_CONVERSATIONS_QUERY,
+    STALE_RECOVERY_PAGE_QUERY,
     CONVERSATIONS_BY_STATUS_FINISHED_AFTER_QUERY,
-    ENTITY_TIMELINE_CONVERSATIONS_QUERY,
-    ENTITY_TIMELINE_MEETINGS_QUERY,
-    ENTITY_TIMELINE_SCREEN_ACTIVITY_QUERY,
     SCREEN_ACTIVITY_KEYWORD_RANGE_QUERY,
     CHAT_FIRST_DEFERRALS_DUE_QUERY,
     CHAT_FIRST_DEFERRALS_SUBJECT_QUERY,
@@ -1436,14 +1959,21 @@ QUERY_SPECS = (
     NEGATIVE_FEEDBACK_EVENTS_QUERY,
     HOURLY_USAGE_PLAN_ATTRIBUTION_QUERY,
     HOURLY_USAGE_UTC_DAY_QUERY,
-    FIRST_OPEN_FOLDER_CONVERSATION_COUNT_QUERY,
     MESSAGES_BY_APP_ORDERED_QUERY,
     MESSAGES_BY_SESSION_ORDERED_QUERY,
     CONVERSATIONS_ACTIVE_ORDERED_QUERY,
-    CONVERSATIONS_COUNT_CREATED_RANGE_QUERY,
     *MCP_CONVERSATION_CARD_QUERY_SPECS.values(),
+    MCP_CONVERSATION_INGEST_QUERY,
     SYNC_RECORDING_LINEAGE_QUERY,
+    SYNC_BRIDGE_PENDING_WAITERS_QUERY,
     FINALIZATION_OLDEST_NONTERMINAL_QUERY,
+    FINALIZATION_DEAD_LETTER_STOCK_QUERY,
+    FINALIZATION_OLDEST_DEAD_LETTER_QUERY,
+    FINALIZATION_BYOK_ABANDONED_WINDOW_QUERY,
+    FINALIZATION_BYOK_ABANDONMENT_QUERY,
+    FINALIZATION_BYOK_RECLAIM_QUERY,
+    FINALIZATION_STALE_IN_PROGRESS_QUERY,
+    FINALIZATION_CLOSED_CAPTURE_STOCK_QUERY,
     CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY,
     SCREEN_ACTIVITY_KEYFRAME_QUERY,
     FRAME_VISION_OUTPUT_EXPIRY_QUERY,
@@ -1453,6 +1983,7 @@ QUERY_SPECS = (
     DAY3_REENGAGEMENT_RETURNED_CONVERSATIONS_QUERY,
     DAILY_SUMMARY_RECIPIENTS_QUERY,
     CONVERSATIONS_SMART_MERGE_PRECEDING_QUERY,
+    CONVERSATIONS_SMART_MERGE_PARTITION_QUERY,
 )
 
 _INDEX_ONLY_REQUIREMENT_SIGNATURES = frozenset(requirement.signature for requirement in INDEX_ONLY_REQUIREMENTS)
@@ -1538,30 +2069,211 @@ INDEX_REQUIREMENTS = (
 )
 
 
-# Firestore auto-indexes every field of every document in both directions unless a field is
-# explicitly exempted. For text fields that no query ever filters or orders on, that index is pure
-# storage cost: measured on prod `screen_activity` (964,964 documents, mean 1,052 B), the four
-# originally declared fields carried roughly 2.75x the document bytes in index entries, matching
-# the earlier "about three times" estimate.
-#
-# Only the two text fields are exempted, and the split is deliberate. `ocrText` (mean 899 B, capped
-# at 1,000 characters on write) is ~71% of that index cost and `windowTitle` ~10%; both are only
-# ever read back and rendered, since semantic search runs on Pinecone vectors rather than Firestore.
-# `deviceName` (11 B) and `clientDeviceId` (14 B) are together ~19% of an already small number --
-# under ten cents a month at current volume -- and are the one plausible future filter here:
-# utils/memory/device_scope_filter.py already scopes by device in Python, and pushing that down to
-# a Firestore filter would fail with FAILED_PRECONDITION against a disabled index. Re-enabling has
-# no scripted path (the reconcile workflow is disable-only) and forces a full collection-group
-# backfill, so they stay indexed.
-#
-# Exempting a field only removes single-field indexes — composite indexes declared above are
-# unaffected, so a field named in a composite index can still appear here.
+# Single-field exemptions leave composite indexes intact. On 964,964 screen_activity docs
+# (mean 1,052 B), four fields cost ~2.75x document bytes in index entries. Render-only
+# ocrText and windowTitle accounted for ~71% and ~10%. Semantic search uses Pinecone.
+# Keep deviceName and clientDeviceId for device_scope_filter.py if filtering moves to
+# Firestore. Restoring indexes requires a collection-group backfill outside the reconciler.
 FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
+    ('llm_gateway_attempts', 'keyed_notes_result'),
+    ('llm_gateway_attempts', 'ledger_expires_at'),
+    # Gateway attempt payloads. Filter, order, and aggregation fields stay indexed.
+    ('llm_gateway_attempts', 'actual_model_version'),
+    ('llm_gateway_attempts', 'api_surface'),
+    ('llm_gateway_attempts', 'app_platform'),
+    ('llm_gateway_attempts', 'attempt_id'),
+    ('llm_gateway_attempts', 'cache_field_reported'),
+    ('llm_gateway_attempts', 'cache_mode'),
+    ('llm_gateway_attempts', 'cache_status'),
+    ('llm_gateway_attempts', 'cache_storage_token_seconds'),
+    ('llm_gateway_attempts', 'cache_write_tokens'),
+    ('llm_gateway_attempts', 'cache_write_ttl'),
+    ('llm_gateway_attempts', 'cacheable_prefix_tokens'),
+    ('llm_gateway_attempts', 'cached_input_tokens'),
+    ('llm_gateway_attempts', 'caller'),
+    ('llm_gateway_attempts', 'client_platform'),
+    ('llm_gateway_attempts', 'configured_model'),
+    ('llm_gateway_attempts', 'cost_attribution_status'),
+    ('llm_gateway_attempts', 'cost_basis'),
+    ('llm_gateway_attempts', 'cost_exclusion'),
+    ('llm_gateway_attempts', 'cost_status'),
+    ('llm_gateway_attempts', 'error_class'),
+    ('llm_gateway_attempts', 'estimated_cache_savings_micro_usd'),
+    ('llm_gateway_attempts', 'fallback_reason'),
+    ('llm_gateway_attempts', 'image_count'),
+    ('llm_gateway_attempts', 'image_quality'),
+    ('llm_gateway_attempts', 'image_size'),
+    ('llm_gateway_attempts', 'invocation_id'),
+    ('llm_gateway_attempts', 'lane_id'),
+    ('llm_gateway_attempts', 'occurred_at'),
+    ('llm_gateway_attempts', 'outcome'),
+    ('llm_gateway_attempts', 'output_tokens'),
+    ('llm_gateway_attempts', 'output_tokens_include_reasoning'),
+    ('llm_gateway_attempts', 'plan_attribution_status'),
+    ('llm_gateway_attempts', 'plan_id'),
+    ('llm_gateway_attempts', 'product_lane'),
+    ('llm_gateway_attempts', 'prompt_tokens'),
+    ('llm_gateway_attempts', 'provider_response_id'),
+    ('llm_gateway_attempts', 'rate_card_id'),
+    ('llm_gateway_attempts', 'reasoning_tokens'),
+    ('llm_gateway_attempts', 'request_id'),
+    ('llm_gateway_attempts', 'resolved_model'),
+    ('llm_gateway_attempts', 'retry_ordinal'),
+    ('llm_gateway_attempts', 'route_artifact_id'),
+    ('llm_gateway_attempts', 'subscription_tier'),
+    ('llm_gateway_attempts', 'tool_use_prompt_tokens'),
+    ('llm_gateway_attempts', 'total_tokens'),
+    ('llm_gateway_attempts', 'traffic_type'),
+    ('llm_gateway_attempts', 'uncached_input_tokens'),
+    ('llm_gateway_attempts', 'unit_type'),
+    ('llm_gateway_attempts', 'usage_status'),
+    ('llm_gateway_attempts', 'usage_units_v1'),
+    ('llm_gateway_attempts', 'usage_units_v2'),
+    # Artifact receipt payloads. Keep cleanup, custody, and TTL fields indexed.
+    *(
+        (collection_group, field_path)
+        for collection_group in ('batch_pipeline_prod_artifacts', 'batch_pipeline_dev_artifacts')
+        for field_path in (
+            'capture_at',
+            'conversation_ids',
+            'duration_seconds',
+            'kind',
+            'late_erasure_pending_until',
+            'privacy_generation',
+            'record_lane_owner',
+            'record_origin',
+            'shadow',
+            'uri',
+        )
+    ),
     ('sync_backfill_pending', 'payload'),
     ('sync_backfill_sequencer', 'active_payload'),
     ('screen_activity', 'ocrText'),
     ('screen_activity', 'windowTitle'),
+    ('conversations', 'live_transcript_replay_receipt'),
+    ('transcript_parts', 'parts'),
+    # Immutable transcript bytes are loaded by part ID. Retirement uses its own timestamp.
+    ('transcript_parts', 'blob'),
+    # Internal, bounded metadata read by document ID only; descendants inherit.
+    ('conversations', 'owner_recognition_diagnostics'),
+    # Route lookups use document ID, conversation_id (erase) or published_for (discovery).
+    # Playback projects path/receipt. No filter or sort uses these fields or receipt descendants.
+    ('raw_live_routes', 'bucket'),
+    ('raw_live_routes', 'path'),
+    ('raw_live_routes', 'receipt'),
+    *BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS,
+    ('batch_pipeline_prod_results', 'projection'),
+    # SCA-6847: conversation payloads are read by document ID or field mask only; no query filters,
+    # orders, or aggregates on them. Keep structured.category (category filters + composite),
+    # structured.emoji (backfill_notes_v2_default_emoji equality), structured.action_items
+    # (migration 004 `!=`), and the small enum subfields, which are plausible future filters.
+    ('conversations', 'transcript_segments'),
+    ('conversations', 'apps_results'),
+    ('conversations', 'audio_files'),
+    ('conversations', 'structured.title'),
+    ('conversations', 'structured.overview'),
+    ('conversations', 'structured.gist'),
+    ('conversations', 'structured.sections'),
+    ('conversations', 'structured.events'),
+    ('conversations', 'structured.participants'),
+    ('conversations', 'structured.insights'),
+    ('conversations', 'structured.note_claims'),
 )
+
+FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_REQUIREMENTS + (
+    FieldIndexRequirement(
+        'conversations_record_pushd_tokens_held_group_ascending',
+        'conversations',
+        'record_pushd_tokens_held',
+        ('ASCENDING',),
+    ),
+    FieldIndexRequirement('conversations_v3_pending_sweep', 'conversations', 'v3_pending', ('ASCENDING',)),
+    FieldIndexRequirement('conversations_v3_processing_sweep', 'conversations', 'v3_process_pending', ('ASCENDING',)),
+    FieldIndexRequirement('conversations_v3_memory_sweep', 'conversations', 'v3_memory_pending', ('ASCENDING',)),
+    FieldIndexRequirement(
+        'conversations_v3_audio_purge_sweep', 'conversations', 'v3_audio_purge_pending', ('ASCENDING',)
+    ),
+    FieldIndexRequirement(
+        'v3_transcript_retirement_sweep', 'transcript_parts', 'transcript_retirement_oldest_at', ('ASCENDING',)
+    ),
+    FieldIndexRequirement('record_custody_receipt_expiry', 'record_custody_recoveries', 'recorded_at', ('ASCENDING',)),
+    FieldIndexRequirement('lifecycle_pair_finalization_status', 'conversations', 'finalization_status', ('ASCENDING',)),
+    FieldIndexRequirement('cap_redrive_processing_state', 'processing_backlog', 'state', ('ASCENDING',)),
+    FieldIndexRequirement('cap_redrive_hold_state', 'stt_cap_holds', 'state', ('ASCENDING',)),
+    FieldIndexRequirement('cap_redrive_staging_cleanup', 'stt_cap_holds', 'staging_cleanup', ('ASCENDING',)),
+    FieldIndexRequirement(
+        'conversations_summary_due_group_ascending', 'conversations', 'summary_due_at', ('ASCENDING',)
+    ),
+    FieldIndexRequirement('pipeline_ledger_admitted_group_ascending', 'pipeline_ledger', 'admitted_at', ('ASCENDING',)),
+    # SCA-6950: the automatic summary retry sweep reads armed rows by their writer-maintained due clock.
+    FieldIndexRequirement('summary_auto_retry_due_group_ascending', 'summary_auto_retry', 'due_at', ('ASCENDING',)),
+    # Census stock: stage equality over the collection group needs its own
+    # group-scoped single-field index; automatic indexes are collection-scoped.
+    FieldIndexRequirement('pipeline_ledger_stage_group_ascending', 'pipeline_ledger', 'stage', ('ASCENDING',)),
+    FieldIndexRequirement(
+        'deleted_conversations_deleted_at_group_ascending', 'deleted_conversations', 'deleted_at', ('ASCENDING',)
+    ),
+    FieldIndexRequirement('conversations_id_group_ascending', 'conversations', 'id', ('ASCENDING',)),
+    FieldIndexRequirement('conversations_source_group_ascending', 'conversations', 'source', ('ASCENDING',)),
+    FieldIndexRequirement('conversations_status_group_ascending', 'conversations', 'status', ('ASCENDING',)),
+    # Guard rollback counts every marker, including conversations with no status.
+    FieldIndexRequirement(
+        'conversations_retention_marker_group_ascending', 'conversations', RETAINED_AT, ('ASCENDING',)
+    ),
+    FieldIndexRequirement(
+        'fair_use_events_case_ref_group_both', 'fair_use_events', 'case_ref', ('ASCENDING', 'DESCENDING')
+    ),
+    FieldIndexRequirement(
+        'fcm_tokens_app_version_group_both', 'fcm_tokens', 'app_version', ('ASCENDING', 'DESCENDING')
+    ),
+    FieldIndexRequirement('fcm_tokens_token_group_ascending', 'fcm_tokens', 'token', ('ASCENDING',)),
+    FieldIndexRequirement('llm_usage_date_group_ascending', 'llm_usage', 'date', ('ASCENDING',)),
+    FieldIndexRequirement('memories_tags_group_contains', 'memories', 'tags', ('CONTAINS',)),
+    FieldIndexRequirement(
+        'processing_memories_created_at_group_ascending', 'processing_memories', 'created_at', ('ASCENDING',)
+    ),
+    FieldIndexRequirement(
+        'candidate_integration_outbox_status_group_ascending',
+        'candidate_integration_outbox',
+        'status',
+        ('ASCENDING',),
+    ),
+    FieldIndexRequirement(
+        'chat_first_dead_letters_created_at_group_ascending',
+        'chat_first_dead_letters',
+        'created_at',
+        ('ASCENDING',),
+    ),
+    FieldIndexRequirement(
+        'chat_first_proactive_intents_created_at_group_ascending',
+        'chat_first_proactive_intents',
+        'created_at',
+        ('ASCENDING',),
+    ),
+    FieldIndexRequirement(
+        'chat_first_proactive_intents_delivery_state_group_ascending',
+        'chat_first_proactive_intents',
+        'delivery_state',
+        ('ASCENDING',),
+    ),
+    FieldIndexRequirement('memory_outbox_status_group_ascending', 'memory_outbox', 'status', ('ASCENDING',)),
+    # Legacy dark zero-lost census (finished; the deployed index stays declared).
+    FieldIndexRequirement(
+        'sync_content_ledger_created_at_group_ascending', 'sync_content_ledger', 'created_at', ('ASCENDING',)
+    ),
+    # Legacy dark final-pass re-home sweep (scripts/legacy_dark/final_pass_rehome.py,
+    # the legacy_final_pass_rehomed draining precondition): every conversation still
+    # routed to legacy_final_pass_v1, across users.
+    FieldIndexRequirement(
+        'conversations_record_lane_owner_group_ascending', 'conversations', 'record_lane_owner', ('ASCENDING',)
+    ),
+    FieldIndexRequirement(
+        'task_recurrence_inbox_status_group_ascending', 'task_recurrence_inbox', 'status', ('ASCENDING',)
+    ),
+    *BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
+)
+
+_FIELD_MODES = {'ASCENDING', 'DESCENDING', 'CONTAINS'}
 
 
 def firebase_index_manifest() -> dict[str, list[dict[str, Any]]]:
@@ -1574,13 +2286,37 @@ def firebase_index_manifest() -> dict[str, list[dict[str, Any]]]:
             raise ValueError(f'duplicate Firestore index requirement: {requirement.identifier}')
         signatures.add(requirement.signature)
         indexes.append(requirement.to_manifest())
-    field_overrides = [
-        {
-            'collectionGroup': collection_group,
-            'fieldPath': field_path,
-            'ttl': False,
-            'indexes': [],
-        }
-        for collection_group, field_path in FIELD_INDEXING_EXEMPTIONS
-    ]
+    additive_fields: set[tuple[str, str]] = set()
+    field_overrides: list[dict[str, Any]] = []
+    for requirement in FIELD_INDEX_REQUIREMENTS:
+        key = (requirement.collection_group, requirement.field_path)
+        if key in additive_fields:
+            raise ValueError(f'duplicate Firestore field index requirement: {requirement.identifier}')
+        additive_fields.add(key)
+        if not requirement.collection_group or '/' in requirement.collection_group:
+            raise ValueError(f'invalid collection group in Firestore field requirement: {requirement.identifier}')
+        if not requirement.field_path or '/' in requirement.field_path:
+            raise ValueError(f'invalid field path in Firestore field requirement: {requirement.identifier}')
+        modes = requirement.collection_group_modes
+        if not modes or any(mode not in _FIELD_MODES for mode in modes) or len(set(modes)) != len(modes):
+            raise ValueError(f'invalid modes in Firestore field requirement: {requirement.identifier}')
+        field_overrides.append(requirement.to_manifest())
+    for collection_group, field_path in FIELD_INDEXING_EXEMPTIONS:
+        if (collection_group, field_path) in additive_fields:
+            raise ValueError(
+                f'Firestore field {collection_group}.{field_path} is both an additive requirement and an exemption'
+            )
+        field_overrides.append(
+            {
+                'collectionGroup': collection_group,
+                'fieldPath': field_path,
+                # Release owns this TTL policy separately. Declare only the index change.
+                **(
+                    {}
+                    if (collection_group, field_path) == ('llm_gateway_attempts', 'ledger_expires_at')
+                    else {'ttl': False}
+                ),
+                'indexes': [],
+            }
+        )
     return {'indexes': indexes, 'fieldOverrides': field_overrides}

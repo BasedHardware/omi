@@ -1,0 +1,174 @@
+"""Recap inputs: the finished conversations of the last few days that no earlier recap covered.
+
+Coverage is a fact each recap records (``conversation_refs``, what it summarized), not
+date arithmetic. A recording that syncs or finishes processing after the recap for
+its start time is uncovered, so the next recap takes it.
+
+Recaps written before coverage was recorded cover everything that started before they
+ended, except the rows they carried as unfinished. That rule only matters while such a
+recap is younger than ``LOOKBACK``.
+
+``window_start``/``window_end`` remain on the stored recap: the range its stats count
+(since the previous recap) and the fields shipped clients read.
+"""
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import database.conversations as conversations_db
+import database.daily_summaries as daily_summaries_db
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+
+LOOKBACK = timedelta(days=3)
+MAX_ROWS = 1000
+COVERAGE_BASIS = 'finished_conversations_in_no_earlier_recap'
+_FINISHED = (None, 'completed')
+_STORED_KEYS = (
+    'window_start',
+    'window_end',
+    'window_basis',
+    'covers_until',
+    'carry_conversation_ids',
+    'coverage_basis',
+)
+
+
+def parse_utc(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _completed(row: Dict[str, Any]) -> bool:
+    return row.get('status') in (None, 'generated')
+
+
+def recorded_ids(summary: Dict[str, Any]) -> List[str]:
+    return [str(ref['id']) for ref in summary.get('conversation_refs') or [] if ref.get('id')]
+
+
+def recap_end(row: Dict[str, Any], day_start_utc: datetime, date_str: str) -> Optional[datetime]:
+    """Where a stored recap's input stopped.
+
+    A calendar-day recap stopped at its generation, but never past the end of its own
+    local date: one created on demand today for an older date covered that date only.
+    ``day_start_utc`` is local midnight of ``date_str`` (today); the recap's local day
+    ends that many whole days earlier (a DST change in between moves it by an hour).
+    """
+    stored = parse_utc(row.get('window_end'))
+    if stored:
+        return stored
+    created = parse_utc(row.get('generated_at')) or parse_utc(row.get('created_at'))
+    try:
+        day = datetime.strptime(str(row.get('date')), '%Y-%m-%d').date()
+        today = datetime.strptime(date_str, '%Y-%m-%d').date()
+    except ValueError:
+        return created
+    day_end = day_start_utc - timedelta(days=(today - day).days - 1)
+    return min(created, day_end) if created else day_end
+
+
+def _may_cover(row: Dict[str, Any]) -> bool:
+    return not (row.get('v3_quiet_repair') or is_pre_pairing_quarantined(row))
+
+
+def may_read(row: Dict[str, Any]) -> bool:
+    """What a calendar-day recap someone asks for may use."""
+    return not row.get('is_locked') and _may_cover(row)
+
+
+def read_started_between(
+    uid: str, start: datetime, end: datetime, keep: Callable[[Dict[str, Any]], bool] = lambda row: True
+) -> List[Dict[str, Any]]:
+    """Visible rows a recap may cover that ``keep`` accepts, in start order.
+
+    A projected pass picks the ids, so only the kept rows pay for a full read and their photos.
+    """
+    index = conversations_db.get_conversations(
+        uid, limit=MAX_ROWS, start_date=start, end_date=end, date_field='started_at', metadata_only=True
+    )
+    ids = [str(row['id']) for row in index if keep(row)]
+    rows = conversations_db.get_conversations_by_id(uid, ids) if ids else []
+    rows = [row for row in rows if _may_cover(row)]
+    return sorted(rows, key=lambda row: parse_utc(row.get('started_at')) or end)
+
+
+def uncovered_inputs(
+    uid: str, date_str: str, day_start_utc: datetime, now: datetime
+) -> Tuple[datetime, List[Dict[str, Any]]]:
+    """``(since, rows)``: where the previous recap ended, and the rows no recap has covered."""
+    earliest = (datetime.strptime(date_str, '%Y-%m-%d').date() - LOOKBACK - timedelta(days=1)).isoformat()
+    recaps = [
+        recap
+        for recap in daily_summaries_db.get_daily_summaries(uid, limit=10, start_date=earliest)
+        if _completed(recap) and recap.get('date') != date_str
+    ]
+    covered = {cid for recap in recaps for cid in recorded_ids(recap)}
+    unrecorded = [recap for recap in recaps if recap.get('coverage_basis') != COVERAGE_BASIS]
+    carried = {str(cid) for recap in unrecorded for cid in recap.get('carry_conversation_ids') or []}
+    floor = max(filter(None, (recap_end(r, day_start_utc, date_str) for r in unrecorded)), default=None)
+
+    def uncovered(row: Dict[str, Any]) -> bool:
+        cid = str(row.get('id'))
+        if row.get('status') not in _FINISHED or cid in covered:
+            return False
+        started = parse_utc(row.get('started_at'))
+        return floor is None or cid in carried or started is None or started >= floor
+
+    rows = read_started_between(uid, now - LOOKBACK, now, keep=uncovered)
+
+    ends = list(filter(None, (recap_end(r, day_start_utc, date_str) for r in recaps)))
+    since = max(max(ends), now - LOOKBACK) if ends else day_start_utc
+    if since >= now:
+        since = min(day_start_utc, now - timedelta(minutes=1))
+    return since, rows
+
+
+def recorded_rows(uid: str, summary: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """The rows a recap recorded as its inputs, so regenerate re-reads exactly those.
+
+    None for a calendar-day recap from before coverage was recorded: regenerate reads its day.
+    """
+    ids = recorded_ids(summary)
+    if not ids or not (summary.get('window_start') or summary.get('coverage_basis') == COVERAGE_BASIS):
+        return None
+    rows = conversations_db.get_conversations_by_id(uid, ids) or []
+    return [row for row in rows if _may_cover(row)]
+
+
+def stored_fields(summary: Dict[str, Any]) -> Dict[str, Any]:
+    """What a regenerate must keep: the store overwrites the whole document."""
+    return {key: summary[key] for key in _STORED_KEYS if key in summary}
+
+
+def stored_range(summary: Dict[str, Any]) -> Optional[Tuple[datetime, datetime]]:
+    start, end = parse_utc(summary.get('window_start')), parse_utc(summary.get('window_end'))
+    return (start, end) if start and end else None
+
+
+# Detail a share link must not expose: the hourly screen-use timeline.
+_PRIVATE_STATS = ('watching_by_hour',)
+
+
+def public_projection(summary: Dict[str, Any], fields: set) -> Dict[str, Any]:
+    """The allowlisted fields of a shared recap, without private nested stats."""
+    public = {key: value for key, value in summary.items() if key in fields}
+    if isinstance(public.get('stats'), dict):
+        public['stats'] = {key: value for key, value in public['stats'].items() if key not in _PRIVATE_STATS}
+    return public
+
+
+def window_fields(start: datetime, end: datetime) -> Dict[str, Any]:
+    return {
+        'window_start': start.isoformat(),
+        'window_end': end.isoformat(),
+        'window_basis': 'since_previous_recap',
+        'covers_until': end.isoformat(),
+    }

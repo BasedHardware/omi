@@ -48,6 +48,7 @@ class ShareToContactsBottomSheet extends StatefulWidget {
 
 class _ShareToContactsBottomSheetState extends State<ShareToContactsBottomSheet> {
   final TextEditingController _searchController = TextEditingController();
+  final GlobalKey _headerKey = GlobalKey(debugLabel: 'share contacts header');
   List<ShareableContact> _contacts = [];
   List<ShareableContact> _filteredContacts = [];
   bool _isLoading = true;
@@ -238,91 +239,127 @@ class _ShareToContactsBottomSheetState extends State<ShareToContactsBottomSheet>
   @override
   Widget build(BuildContext context) {
     final selectedCount = _selectedContacts.length;
-    return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.75,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    final header = Column(
+      // It moves between the two layouts below as the keyboard opens; the search field keeps focus.
+      key: _headerKey,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.sm),
+          child: Text(
+            context.l10n.selectContactsToShareSummary,
+            style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
+          child: OmiSearchField(
+            placeholder: context.l10n.searchContactsHint,
+            controller: _searchController,
+            onChanged: _filterContacts,
+          ),
+        ),
+        const SizedBox(height: OmiSpacing.xs),
+        if (selectedCount > 0)
           Padding(
-            padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.sm),
-            child: Text(
-              context.l10n.selectContactsToShareSummary,
-              style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xxs),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
+                  decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
+                  child: Text(
+                    context.l10n.contactsSelectedCount(selectedCount),
+                    style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const Spacer(),
+                OmiButton.tertiary(
+                  label: context.l10n.clearAllSelection,
+                  size: OmiButtonSize.compact,
+                  onPressed: () => setState(() {
+                    for (var contact in _contacts) {
+                      contact.isSelected = false;
+                    }
+                  }),
+                ),
+              ],
             ),
           ),
+        if (_errorMessage != null)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
-            child: OmiSearchField(
-              placeholder: context.l10n.searchContactsHint,
-              controller: _searchController,
-              onChanged: _filterContacts,
-            ),
-          ),
-          const SizedBox(height: OmiSpacing.xs),
-          if (selectedCount > 0)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xxs),
+            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
+            child: Container(
+              padding: const EdgeInsets.all(OmiSpacing.sm),
+              decoration: BoxDecoration(color: OmiColors.dangerSurface, borderRadius: OmiRadius.smAll),
               child: Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
-                    decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
-                    child: Text(
-                      context.l10n.contactsSelectedCount(selectedCount),
-                      style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  const Spacer(),
-                  OmiButton.tertiary(
-                    label: context.l10n.clearAllSelection,
-                    size: OmiButtonSize.compact,
-                    onPressed: () => setState(() {
-                      for (var contact in _contacts) {
-                        contact.isSelected = false;
-                      }
-                    }),
+                  Icon(Icons.error_outline, color: OmiColors.danger, size: 20),
+                  const SizedBox(width: OmiSpacing.xs),
+                  Expanded(
+                    child: Text(_errorMessage!, style: OmiType.footnote.copyWith(color: OmiColors.textPrimary)),
                   ),
                 ],
               ),
             ),
-          if (_errorMessage != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
-              child: Container(
-                padding: const EdgeInsets.all(OmiSpacing.sm),
-                decoration: BoxDecoration(color: OmiColors.dangerSurface, borderRadius: OmiRadius.smAll),
-                child: Row(
-                  children: [
-                    Icon(Icons.error_outline, color: OmiColors.danger, size: 20),
-                    const SizedBox(width: OmiSpacing.xs),
-                    Expanded(
-                      child: Text(_errorMessage!, style: OmiType.footnote.copyWith(color: OmiColors.textPrimary)),
-                    ),
+          ),
+      ],
+    );
+    final contacts = _filteredContacts;
+    final placeholder = _contactsPlaceholder();
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.75,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // The keyboard on a short window leaves no room for a fixed header and button: everything
+          // scrolls together, and Share is back when the keyboard closes.
+          final short = constraints.maxHeight < 320;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!short) header,
+              Expanded(
+                child: CustomScrollView(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  slivers: [
+                    if (short) SliverToBoxAdapter(child: header),
+                    if (placeholder != null)
+                      SliverFillRemaining(hasScrollBody: false, child: placeholder)
+                    else
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        sliver: SliverList.builder(
+                          itemCount: contacts.length,
+                          itemBuilder: (context, index) => _buildContactTile(contacts[index]),
+                        ),
+                      ),
                   ],
                 ),
               ),
-            ),
-          Expanded(child: _buildContactsList(null)),
-          if (!_permissionDenied)
-            Padding(
-              padding: const EdgeInsets.all(OmiSpacing.md),
-              child: OmiButton(
-                expand: true,
-                isLoading: _isPreparingShare,
-                label: selectedCount == 0
-                    ? context.l10n.selectContactsToShare
-                    : selectedCount > 1
-                        ? context.l10n.shareWithContactsCount(selectedCount)
-                        : context.l10n.shareWithContactCount(selectedCount),
-                onPressed: selectedCount == 0 ? null : _openNativeSms,
-              ),
-            ),
-        ],
+              if (!_permissionDenied && !short)
+                Padding(
+                  padding: const EdgeInsets.all(OmiSpacing.md),
+                  child: OmiButton(
+                    expand: true,
+                    isLoading: _isPreparingShare,
+                    label: selectedCount == 0
+                        ? context.l10n.selectContactsToShare
+                        : selectedCount > 1
+                            ? context.l10n.shareWithContactsCount(selectedCount)
+                            : context.l10n.shareWithContactCount(selectedCount),
+                    onPressed: selectedCount == 0 ? null : _openNativeSms,
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildContactsList(ScrollController? scrollController) {
+  /// What stands in for the list while there is none.
+  Widget? _contactsPlaceholder() {
     if (_isLoading) {
       return const OmiLoadingState();
     }
@@ -355,15 +392,7 @@ class _ShareToContactsBottomSheetState extends State<ShareToContactsBottomSheet>
       );
     }
 
-    return ListView.builder(
-      controller: scrollController,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      itemCount: _filteredContacts.length,
-      itemBuilder: (context, index) {
-        final contact = _filteredContacts[index];
-        return _buildContactTile(contact);
-      },
-    );
+    return null;
   }
 
   Widget _buildContactTile(ShareableContact contact) {

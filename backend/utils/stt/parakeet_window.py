@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from config.policy import kill_switch
+from config.policy.listen import current_listen_policy
+from config.parakeet_canary import ShapeRoute
+
 import asyncio
 import logging
 import math
 import os
-import socket
 import threading
 import time
 from collections import deque
-from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Callable, cast
 
@@ -18,10 +20,28 @@ import httpx
 import numpy as np
 
 from utils.async_tasks import wait_for_event
-from utils.executors import start_background_task
+from utils.stt.batch_pressure import BatchPressure
+from config.live_stt_resilience import window_replica_recovery_enabled
+from config.live_stt_gpu_fleet import parakeet_window_endpoint
+from utils.stt.window_replicas import QueueTimeout, can_route_replicas, post_window, window_replicas
+from utils.stt import window_replicas as replica_http
 from utils.http_client import get_stt_client, get_stt_semaphore
-from utils.observability.fallback import ReplayLagDiagnostics, record_fallback
+from utils.executors import run_blocking, db_executor
+from utils.stt.live_metrics import (
+    SHAPE_FIRST_TEXT,
+    SHAPE_POST,
+    SHAPE_OUTCOME,
+    SHAPE_SESSIONS,
+    SHAPE_INFLIGHT,
+    bounded_shape_outcome,
+)
+from utils.observability.fallback import FirstTextDeadlineDiagnostics, ReplayLagDiagnostics, record_fallback
+from utils.observability.reasons import LiveSttReason, ReasonFamily, reason_label
 from utils.stt import streaming as st
+from utils.stt.live_reason import LOCAL_DELIVERY_REPLAY_SEND_STALLED
+from utils.observability.demand_cohort import record_metric
+from utils.observability.demand_cohort import demand_cohort
+from utils.observability.routing_cohort import current_routing_cohort
 from utils.stt.live_metrics import (
     WINDOW_ACTIVE,
     WINDOW_ADMISSION,
@@ -30,12 +50,13 @@ from utils.stt.live_metrics import (
     WINDOW_DECODER_LOOPS,
     WINDOW_EMISSION_DROPS,
     WINDOW_FORCED_CUTS,
+    EDGE_FIRST_TEXT,
+    current_listen_edge,
     WINDOW_FIRST_TEXT,
     WINDOW_HEAD_RECOVERIES,
     WINDOW_LATENCY,
     WINDOW_POSTS,
-    WINDOW_PRESSURE_REFRESH,
-    WINDOW_PRESSURE_REFUSAL,
+    WINDOW_REPLICA_ATTEMPTS,
     WINDOW_SESSION_OUTCOME,
     WINDOW_REPLAY_CUT_REQUESTS,
     WINDOW_REPLAY_CUT_PERFORMED,
@@ -51,7 +72,6 @@ from utils.stt.window_anchor import (
     buffer_cap_seconds,
     collapse_decoder_loops,
     decide_window,
-    parse_tdt_segments,
     read_max_context_seconds,
     read_pace_seconds,
 )
@@ -101,7 +121,21 @@ STRANDED_SILENCE_SECONDS = 5.0
 # Answered-empty context may leave TDT only after the 90s capture replay horizon.
 ANSWERED_CONTEXT_RETENTION_SECONDS = 90.0
 FIRST_TEXT_DEADLINE_SECONDS = 12.0
+FIRST_POST_SECONDS = 8.0
+DEADLINE_CUT_POST_LATENCY_SECONDS = 1.2
+# Three times the observed 280ms admission; never suppress unresolved audio.
+SHORT_SPEECH_EPISODE_SECONDS = 1.0
+# Several short utterances may return empty; only emitted text renews this allowance.
+ANSWERED_EMPTY_SPEECH_BUDGET_SECONDS = 3.0
 MAX_EMPTY_STREAK = 4
+
+
+def stranded_drift_settle_enabled() -> bool:
+    """Kill switch, default on: settle stranded answers whose text was unplaceable."""
+    policy = current_listen_policy.get()
+    return kill_switch(
+        'PARAKEET_WINDOW_STRANDED_DRIFT_SETTLE_ENABLED', policy_id=policy.policy_id if policy is not None else 'control'
+    )
 
 
 def _positive_float_env(name: str, default: float) -> float:
@@ -209,10 +243,6 @@ class SessionPcmGain:
         return out
 
 
-class QueueTimeout(TimeoutError):
-    """Deadline expired while waiting for the shared STT semaphore."""
-
-
 @dataclass(frozen=True)
 class _WindowJob:
     pcm: bytes
@@ -231,6 +261,11 @@ class WindowAdmission:
     def __init__(self) -> None:
         self.active = 0
         self._lock = threading.Lock()
+
+    def available(self) -> bool:
+        cap = max(0, int(os.getenv('PARAKEET_WINDOW_MAX_SESSIONS', '1')))
+        with self._lock:
+            return self.active < cap
 
     def acquire(self) -> Callable[[], None]:
         cap = max(0, int(os.getenv('PARAKEET_WINDOW_MAX_SESSIONS', '1')))
@@ -257,152 +292,15 @@ class WindowAdmission:
 admission = WindowAdmission()
 
 
-class BatchPressure:
-    """Poll the shared GPU batch queue off the session-start path."""
-
-    REFRESH_SECONDS = 5.0
-    STALE_SECONDS = 15.0
-    MAX_REPLICAS = 8
-    MAX_LIVE_PENDING_PER_REPLICA = 4
-    MAX_LIVE_OLDEST_SECONDS = 0.75
-
-    def __init__(self) -> None:
-        self._task: asyncio.Task[None] | None = None
-        self._observed_at = 0.0
-        self._busy = False
-
-    def start_from_env(self) -> None:
-        """Start one poller only on processes configured to serve window sessions."""
-        if os.getenv('STT_CONNECT_ORDER_FROM_CONFIG', 'false').lower() != 'true':
-            return
-        try:
-            allocation = float(os.getenv('PARAKEET_WINDOW_ALLOCATION_PERCENT', '0'))
-            min_replicas = int(os.getenv('PARAKEET_BATCH_PRESSURE_MIN_REPLICAS', '2'))
-        except ValueError:
-            return
-        pool_host = os.getenv('PARAKEET_BATCH_PRESSURE_POOL_HOST', '')
-        if not math.isfinite(allocation) or allocation <= 0 or not pool_host or min_replicas < 1:
-            return
-        self.start(pool_host, min_replicas)
-
-    def start(self, pool_host: str, min_replicas: int) -> None:
-        loop = asyncio.get_running_loop()
-        if self._task is not None and not self._task.done():
-            if self._task.get_loop() is not loop:
-                raise RuntimeError('Batch pressure poller belongs to another running event loop')
-            return
-        self._observed_at = 0.0
-        self._busy = False
-        self._task = start_background_task(self._refresh_forever(pool_host, min_replicas), name='window_batch_pressure')
-
-    async def stop(self) -> None:
-        task = self._task
-        if task is not None:
-            if task.get_loop() is not asyncio.get_running_loop():
-                raise RuntimeError('Batch pressure poller must stop on its owning event loop')
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
-        self._task = None
-        self._observed_at = 0.0
-        self._busy = False
-
-    async def _refresh_forever(self, pool_host: str, min_replicas: int) -> None:
-        while True:
-            try:
-                limits = httpx.Limits(
-                    max_connections=self.MAX_REPLICAS,
-                    max_keepalive_connections=self.MAX_REPLICAS,
-                    keepalive_expiry=30.0,
-                )
-                async with httpx.AsyncClient(timeout=1.0, trust_env=False, limits=limits) as client:
-                    while True:
-                        try:
-                            await self._refresh(pool_host, min_replicas, client)
-                        except Exception:
-                            # Even an unexpected refresh fault invalidates the sample, then retries.
-                            self._observed_at = 0.0
-                            WINDOW_PRESSURE_REFRESH.labels(outcome='unavailable').inc()
-                        await asyncio.sleep(self.REFRESH_SECONDS)
-            except Exception:
-                # Client construction/closure can also fail; retry with a fresh client.
-                self._observed_at = 0.0
-                WINDOW_PRESSURE_REFRESH.labels(outcome='unavailable').inc()
-                await asyncio.sleep(self.REFRESH_SECONDS)
-
-    def allows(self, pool_host: str, min_replicas: int) -> bool:
-        if not pool_host or min_replicas < 1:
-            WINDOW_PRESSURE_REFUSAL.labels(reason='unconfigured').inc()
-            return False
-        now = time.monotonic()
-        # Every listen process stands down when pool telemetry is missing/stale.
-        if self._observed_at <= 0:
-            WINDOW_PRESSURE_REFUSAL.labels(reason='missing').inc()
-            return False
-        if now - self._observed_at > self.STALE_SECONDS:
-            WINDOW_PRESSURE_REFUSAL.labels(reason='stale').inc()
-            return False
-        if self._busy:
-            WINDOW_PRESSURE_REFUSAL.labels(reason='pressure').inc()
-            return False
-        return True
-
-    async def _refresh(self, pool_host: str, min_replicas: int, client: httpx.AsyncClient) -> None:
-        try:
-            if not pool_host or min_replicas < 1:
-                raise ValueError('Parakeet batch pool discovery is not configured')
-            addresses = await asyncio.wait_for(
-                asyncio.get_running_loop().getaddrinfo(pool_host, 8080, family=socket.AF_INET, type=socket.SOCK_STREAM),
-                timeout=1.0,
-            )
-            ips = {address[4][0] for address in addresses}
-            if len(ips) > self.MAX_REPLICAS:
-                raise ValueError('Parakeet batch pool has more replicas than the poll cap')
-            if len(ips) < min_replicas:
-                raise ValueError('Parakeet batch pool has fewer ready replicas than expected')
-            responses = await asyncio.gather(*(client.get(f'http://{ip}:8080/batch/metrics') for ip in ips))
-            busiest_live_replica = 0.0
-            oldest_live_wait = 0.0
-            for response in responses:
-                response.raise_for_status()
-                metrics = response.json()
-                # A mixed-revision pool lacks these fields. Stand down until
-                # every ready GPU replica reports the live lane explicitly.
-                pending = metrics['live_pending_requests']
-                oldest = metrics['live_oldest_pending_seconds']
-                if any(
-                    isinstance(value, bool)
-                    or not isinstance(value, (int, float))
-                    or not math.isfinite(value)
-                    or value < 0
-                    for value in (pending, oldest)
-                ):
-                    raise ValueError('Invalid Parakeet batch pressure sample')
-                if int(pending) != pending:
-                    raise ValueError('Invalid Parakeet live pending count')
-                busiest_live_replica = max(busiest_live_replica, pending)
-                oldest_live_wait = max(oldest_live_wait, oldest)
-            self._busy = (
-                busiest_live_replica >= self.MAX_LIVE_PENDING_PER_REPLICA
-                or oldest_live_wait >= self.MAX_LIVE_OLDEST_SECONDS
-            )
-            self._observed_at = time.monotonic()
-            WINDOW_PRESSURE_REFRESH.labels(outcome='pressure' if self._busy else 'healthy').inc()
-        except Exception:
-            # A failed replica query invalidates the fleet sample; admission stays local and nonblocking.
-            self._observed_at = 0.0
-            WINDOW_PRESSURE_REFRESH.labels(outcome='unavailable').inc()
-
-
 batch_pressure = BatchPressure()
 
 
 class WindowedParakeetSocket(ParakeetStreamingSocket):
-    """One in-flight POST, sentence-anchored growing windows, no retries.
+    """One in-flight POST, sentence-anchored windows, bounded replica recovery.
 
     The owner must supply only actively VAD-gated audio. A gate fault kills the
     socket before any raw audio reaches send(). All shutdown paths release admission.
-    Buffer overflow sheds this pod's TDT circuit so new sessions skip the GPU.
+    Pressure and admission caps own local capacity; buffer overflow fails the leg.
     """
 
     def __init__(
@@ -411,6 +309,8 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         api_url: str,
         sample_rate: int,
         release: Callable[[], None],
+        *,
+        qualification_diarization: bool = False,
     ) -> None:
         pace = read_pace_seconds()
         super().__init__(callback, api_url, sample_rate, window_seconds=pace)
@@ -419,12 +319,33 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         self._health_close: Callable[[], None] = lambda: None
         self._first_speech_at: float | None = None
         self._first_text_recorded = False
+        self._listen_edge = current_listen_edge.get()
+        self._demand_cohort = demand_cohort()
+        # Pin the session arm before POSTs and fallback tasks can change context.
+        self._routing_cohort = current_routing_cohort.get()
+        self._shape_route = (
+            self._routing_cohort.parakeet_shape_route if self._routing_cohort else ShapeRoute(initialized=True)
+        )
+        self._shape_url: str | None = None
+        self.progress_deadline_enabled = False
+        self.allow_no_text_rescue: Callable[[], bool] = lambda: True
         self._first_text_deadline = _positive_float_env(
             'PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS', FIRST_TEXT_DEADLINE_SECONDS
         )
+        self._first_post_seconds = min(
+            pace, _positive_float_env('PARAKEET_WINDOW_FIRST_POST_SECONDS', FIRST_POST_SECONDS)
+        )
+        self._first_text_cut_enabled = os.getenv('PARAKEET_WINDOW_FIRST_TEXT_CUT_ENABLED', 'true').lower() != 'false'
         self._max_empty_streak = _positive_int_env('PARAKEET_WINDOW_MAX_EMPTY_STREAK', MAX_EMPTY_STREAK)
         self._empty_streak = 0
         self._first_text_timer: asyncio.TimerHandle | None = None
+        self._deadline_speech_at: float | None = None
+        self._deadline_speech_bytes = 0
+        self._admitted_speech_bytes = 0
+        self._answered_empty_stranded_flushes = 0
+        self._answered_empty_speech_bytes = 0
+        self._answered_empty_speech_end = 0
+        self.first_text_diagnostics: FirstTextDeadlineDiagnostics | None = None
         self._session_outcome_recorded = False
         self._wake = asyncio.Event()
         self._pause_requested = False
@@ -443,7 +364,7 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         self._last_post_end = -1
         self._next_post = 0.0
         self._post_timeout = max(0.1, float(os.getenv('PARAKEET_WINDOW_POST_TIMEOUT_SECONDS', '8')))
-        self._diarize = self._diarize and os.getenv('PARAKEET_WINDOW_DIARIZATION', 'false').lower() == 'true'
+        self._diarize = qualification_diarization and bool(os.getenv('HOSTED_SPEAKER_EMBEDDING_API_URL'))
         self._embedded_this_window = False
         self._next_send_speech = False
         self._received_bytes = 0
@@ -472,6 +393,13 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         self._beyond_window_repost: int | None = None
         self._agc_peak = 0.0
         self._agc_last_gain = 1.0
+        self._family_endpoint = api_url == os.getenv('HOSTED_PARAKEET_API_URL')
+        # Only the internal HTTP family uses direct GPU identities.
+        self.replica_scoped = window_replica_recovery_enabled() and can_route_replicas(
+            api_url, os.getenv('HOSTED_PARAKEET_API_URL'), batch_pressure.ready_replicas()
+        )
+        self._empty_replica_retry_used = False
+        self._replica_attempted = False
 
     def set_health_callbacks(self, on_success: Callable[[], None], on_close: Callable[[], None]) -> None:
         self._health_success, self._health_close = on_success, on_close
@@ -562,7 +490,9 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         if self._session_outcome_recorded or self._first_speech_at is None:
             return
         self._session_outcome_recorded = True
-        reason = self._dead_reason if self._dead_reason in {'first_text_deadline', 'empty_streak'} else 'none'
+        reason = (
+            self._dead_reason if self._dead_reason in {'first_text_deadline', 'empty_streak', 'cancelled'} else 'none'
+        )
         WINDOW_SESSION_OUTCOME.labels(outcome='text' if self._first_text_recorded else 'no_text', reason=reason).inc()
 
     def _cancel_first_text_timer(self) -> None:
@@ -572,7 +502,30 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
 
     def _expire_first_text(self) -> None:
         self._first_text_timer = None
-        if not self._first_text_recorded and not self._closed and not self._dead:
+        if (
+            self._deadline_speech_at is not None
+            and (not self._first_text_recorded or self.progress_deadline_enabled)
+            and not self._closed
+            and not self._dead
+        ):
+            if self.progress_deadline_enabled and not self.allow_no_text_rescue():
+                # One bounded successor interval already tested this session.
+                # Ambiguous empty audio continues on cheap decoding; transport
+                # errors still follow normal recovery. Never infer fleet noise.
+                self._deadline_speech_at = None
+                self._deadline_speech_bytes = 0
+                return
+            now = time.monotonic()
+            self.first_text_diagnostics = FirstTextDeadlineDiagnostics(
+                admitted_seconds=self._to_seconds(self._admitted_speech_bytes),
+                posts=self._posts_since_anchor,
+                empty_posts=self._empty_posts_since_anchor,
+                answered_empty_stranded_flushes=self._answered_empty_stranded_flushes,
+                seconds_since_first_speech=max(0.0, now - cast(float, self._first_speech_at)),
+                episode_admitted_seconds=self._to_seconds(self._deadline_speech_bytes),
+                seconds_since_deadline_speech=max(0.0, now - self._deadline_speech_at),
+                answered_empty_admitted_seconds=self._to_seconds(self._answered_empty_speech_bytes),
+            )
             self.fail('first_text_deadline')
 
     def replay_accounted_span(self) -> tuple[int, int] | None:
@@ -667,9 +620,18 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         if self._next_send_speech and data:
             if self._first_speech_at is None:
                 self._first_speech_at = time.monotonic()
+            if (
+                (not self._first_text_recorded or self.progress_deadline_enabled)
+                and self._deadline_speech_at is None
+                and (not self.progress_deadline_enabled or self.allow_no_text_rescue())
+            ):
+                self._deadline_speech_at = time.monotonic()
                 self._first_text_timer = asyncio.get_running_loop().call_later(
                     self._first_text_deadline, self._expire_first_text
                 )
+            self._admitted_speech_bytes += len(data)
+            if not self._first_text_recorded or self.progress_deadline_enabled:
+                self._deadline_speech_bytes += len(data)
             end = self._received_bytes + len(data)
             if self._speech_spans and self._speech_spans[-1][1] == self._received_bytes:
                 start, _ = self._speech_spans.pop()
@@ -736,23 +698,59 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         self._agc_last_gain = gain
         return out.tobytes()
 
-    def finalize(self) -> None:
+    def _ordinary_speech_locked(self) -> bool:
+        # Reuse the startup short-episode boundary. Answered-empty retained
+        # context must not turn a fresh blip into an ordinary utterance.
+        start = max(self._anchor_bytes, self._accounted_speech_end)
+        return self._speech_bytes_locked(start, self._received_bytes) >= self._to_bytes(SHORT_SPEECH_EPISODE_SECONDS)
+
+    def finalize(self, *, vad_pause: bool = False) -> None:
+        if vad_pause:
+            with self._lock:
+                if not self._ordinary_speech_locked():
+                    return
         self._pause_requested = True
         self._wake.set()
 
     def fail(self, reason: str, *, capacity_subtype: str | None = None) -> None:
         if self._dead:
             return
-        self._dead, self._dead_reason = True, reason
+        self._dead_reason = reason
         if reason == 'capacity_full':
             self._capacity_subtype = capacity_subtype
-        if reason in {'first_text_deadline', 'empty_streak', 'capacity_full'}:
+        if reason in {
+            'first_text_deadline',
+            'empty_streak',
+            'capacity_full',
+            'replay_ring_overflow',
+            LOCAL_DELIVERY_REPLAY_SEND_STALLED,
+        }:
             self._typed_death_reason = reason
+        if self.replica_scoped and reason in {
+            'provider_5xx',
+            'timeout',
+            'connection_lost',
+            'provider_auth_rejected',
+            'provider_budget_exhausted',
+            'provider_rate_limited',
+        }:
+            self._typed_death_reason = reason
+        # Observers must see the root cause before they see the dead latch.
+        self._dead = True
         self.finish()
 
     def _shed_capacity(self) -> None:
-        st._parakeet_circuit.record_serve_failure()  # type: ignore[reportPrivateUsage]  # shared circuit owner
+        if not self.replica_scoped:
+            self._record_family_failure('capacity_full')
         self.fail('capacity_full', capacity_subtype='buffer_cap')
+
+    def _record_family_failure(self, error_class: str) -> None:
+        # The shared Parakeet circuit describes the default (v3) pool. A failure
+        # on another endpoint, such as the Japanese model, must not open it.
+        if self._family_endpoint:
+            st._parakeet_circuit.record_serve_failure(  # type: ignore[reportPrivateUsage]  # shared circuit owner
+                error_class=error_class
+            )
 
     def finish(self) -> None:
         self._closed = True
@@ -822,6 +820,10 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         except asyncio.CancelledError:
             # A deadline can cancel an in-flight POST through finish(). Preserve
             # that first failure so session telemetry matches the replay reason.
+            # Otherwise listen cancelled this task (owner close, recovery switch,
+            # teardown): bounded, censored 'cancelled' (live_reason), never a
+            # provider connection_lost. The raw death_reason carries it, so a
+            # listen-local cause (send_failed/vad_failed) still takes precedence.
             if not self._dead:
                 self._dead = True
                 self._dead_reason = 'cancelled'
@@ -853,9 +855,19 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         else:
             with self._lock:
                 has_speech = self._speech_bytes_locked(job.start_bytes, job.end_bytes) > 0
+                # POSTs overlap retained context. Count each admitted sample
+                # once, before anchor advancement can prune its VAD span.
+                self._answered_empty_speech_bytes += self._speech_bytes_locked(
+                    max(job.start_bytes, self._answered_empty_speech_end), job.end_bytes
+                )
+                self._answered_empty_speech_end = max(self._answered_empty_speech_end, job.end_bytes)
             if has_speech:
                 self._empty_streak = min(1000000, self._empty_streak + 1)
-                if not self._first_text_recorded and self._empty_streak >= self._max_empty_streak:
+                if (
+                    (not self._first_text_recorded or self.progress_deadline_enabled)
+                    and self._empty_streak >= self._max_empty_streak
+                    and (not self.progress_deadline_enabled or self.allow_no_text_rescue())
+                ):
                     self.fail('empty_streak')
                     return
         segments = await self._recover_skipped_head(job, segments)
@@ -866,6 +878,20 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         has_held_tail = cut_requested and len(
             decide_window(segments, job.duration, job.duration + 1.0, force=job.force, pause=job.pause).emit
         ) < len(segments)
+        # Sentence anchoring can hold valid text past an armed startup or
+        # progress watchdog. Release a wholly held answer while that watchdog
+        # requires text; an ordinary emittable segment keeps its boundary.
+        # Empty answers and in-flight faults retain the deadline and replay.
+        deadline_text_cut = (
+            self._first_text_cut_enabled
+            and self._deadline_speech_at is not None
+            and (not self._first_text_recorded or self.progress_deadline_enabled)
+            and (not self.progress_deadline_enabled or self.allow_no_text_rescue())
+            and not decide_window(
+                segments, job.duration, self._max_context_seconds, force=job.force, pause=job.pause
+            ).emit
+        )
+        deadline_cut = deadline_text_cut
         decision = decide_window(
             segments,
             job.duration,
@@ -877,23 +903,41 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
             # the long held tail only when another pace of audio would leave
             # too little room for the next POST to make progress.
             min_cap_progress=(self._pace_seconds if len(self._buf) >= self._buffer_cap() - self._pace_bytes else 0.0),
-            force_replay_cut=self._replay_cut_requested,
+            force_replay_cut=self._replay_cut_requested or deadline_cut,
         )
         if decision.forced_cut:
             WINDOW_FORCED_CUTS.inc()
         emitted, beyond_window = await self._materialize(decision.emit, job.pcm, job.start, job.duration)
         if emitted and not self._dead:
-            if not self._first_text_recorded and any(str(item.get('text', '')).strip() for item in emitted):
-                self._first_text_recorded = True
-                self._cancel_first_text_timer()
-                if self._first_speech_at is not None:
-                    WINDOW_FIRST_TEXT.observe(max(0.0, time.monotonic() - self._first_speech_at))
-            # Snapshot the emission boundary in this socket's stream seconds
-            # BEFORE the callback: downstream rewrites start/end in place onto
-            # other clocks (the epoch translator projects wall-epoch seconds,
-            # the legacy chain rebases by its own offset), and comparing
-            # those against stream seconds made every later window clamp onto
-            # its own edge as zero-length segments (dev 2026-09-26 v2 collapse).
+            if any(str(item.get('text', '')).strip() for item in emitted):
+                if self.progress_deadline_enabled:
+                    self._cancel_first_text_timer()
+                    self._deadline_speech_at = None
+                    self._deadline_speech_bytes = 0
+                # Parsed but held text cannot renew the allowance. Keep the
+                # counted endpoint so old overlapping PCM is not counted again.
+                self._answered_empty_speech_bytes = 0
+                if not self._first_text_recorded:
+                    self._first_text_recorded = True
+                    self._cancel_first_text_timer()
+                    if self._first_speech_at is not None:
+                        first_text_seconds = max(0.0, time.monotonic() - self._first_speech_at)
+                        # Exclude legs crossing a kill or identity boundary from the next lookback.
+                        if self._routing_cohort is not None and self._shape_route.measured:
+                            SHAPE_FIRST_TEXT.labels(arm=self._shape_route.arm).observe(first_text_seconds)
+                        if getattr(self, '_listen_edge', False):
+                            EDGE_FIRST_TEXT.observe(first_text_seconds)
+                        record_metric(
+                            WINDOW_FIRST_TEXT,
+                            {'demand_cohort': getattr(self, '_demand_cohort', 'ineligible')},
+                            first_text_seconds,
+                            observe=True,
+                        )
+                        cohort = getattr(self, '_routing_cohort', None)
+                        if cohort is not None:
+                            cohort.window_first_text(first_text_seconds)
+            # Save stream seconds before the callback rewrites timestamps to epoch
+            # or rebased time. Mixing clocks collapsed later segments to zero length.
             self._last_emitted_end = max(self._last_emitted_end, max(float(item['end']) for item in emitted))
             self._last_text_at = time.monotonic()
             self._stream_transcript(emitted)
@@ -904,6 +948,11 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         if decision.new_anchor is not None:
             rel_bytes = min(job.end_bytes - job.start_bytes, max(0, self._to_bytes(decision.new_anchor)))
             new_anchor_bytes = job.start_bytes + rel_bytes
+        if self._capture_clock_seen and not segments and not self._closed and job.force:
+            # An ordinary idle answer can still be an empty mid-utterance
+            # decode. Only the long-silence stranded path below may settle
+            # its accounting; retain context and exact fallback replay.
+            new_anchor_bytes = None
         if beyond_window:
             # TDT timestamps at/beyond the posted duration are drift on
             # re-posted audio, not silence: the dropped segments are that
@@ -925,7 +974,17 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
                 self._beyond_window_repost = None
         elif emitted:
             self._beyond_window_repost = None
-        if job.stranded_flush and not segments:
+        # A stranded flush is the last POST this silence selects: its answer
+        # must settle capacity, or a held anchor waits for a repost that never
+        # comes and the near-silent capture ring overflows into failover. Text
+        # whose timestamps fell in the silence envelope cannot be placed, so
+        # settle it like an empty answer: context and replay are retained.
+        unplaced = bool(segments) and beyond_window and stranded_drift_settle_enabled()
+        if job.stranded_flush and unplaced:
+            WINDOW_STRANDED_FLUSHES.labels(outcome='settled_unplaced').inc()
+        if job.stranded_flush and (not segments or unplaced):
+            if not segments:
+                self._answered_empty_stranded_flushes = min(1000000, self._answered_empty_stranded_flushes + 1)
             # Successful empty decoding after a long silence settles capacity
             # only. Keep the POST anchor/PCM and replay copy for later context.
             self._accounted_speech_end = max(self._accounted_speech_end, job.end_bytes)
@@ -933,9 +992,25 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
             self._answered_empty_span = (first, self._accounted_speech_end)
             self._answered_context_ends.append((job.end_bytes, self._capture_seconds))
             self._stranded_fragment_answered = not self._has_unanswered_speech()
-            new_anchor_bytes = None
+            if not emitted:
+                new_anchor_bytes = None
             if self._stranded_fragment_answered:
                 self._replay_cut_requested = False
+                if (
+                    not segments
+                    and not self._first_text_recorded
+                    and self._capture_silence_seconds >= STRANDED_SILENCE_SECONDS
+                    and self._deadline_speech_bytes < self._to_bytes(SHORT_SPEECH_EPISODE_SECONDS)
+                    and self._answered_empty_speech_bytes < self._to_bytes(ANSWERED_EMPTY_SPEECH_BUDGET_SECONDS)
+                ):
+                    # Retire only isolated short, fully answered episodes.
+                    # Their cumulative empty-answered speech never resets on
+                    # cancellation, silence or PCM aging. At 3s, keep the
+                    # current 12s rescue even when each episode was <1s.
+                    self._cancel_first_text_timer()
+                    self._deadline_speech_at = None
+                    self._deadline_speech_bytes = 0
+                    self._empty_streak = 0
         if new_anchor_bytes is not None:
             self._advance_anchor(new_anchor_bytes)
             if emitted:
@@ -979,8 +1054,12 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         return total
 
     def _idle_wait_timeout(self) -> float | None:
-        if self._closed or self._dead or self._idle_flushed or self._capture_clock_seen:
+        if self._closed or self._dead or self._idle_flushed:
             return None
+        if self._capture_clock_seen:
+            with self._lock:
+                if not self._ordinary_speech_locked():
+                    return None
         if not self._has_unemitted_speech():
             return None
         remaining = self._last_accepted_at + IDLE_FLUSH_SECONDS - time.monotonic()
@@ -1006,10 +1085,11 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
             if speech_end is None:
                 self._pause_requested = False
                 return None
-            silence_flush = not self._capture_clock_seen and (received - speech_end) >= self._silence_bytes
+            ordinary_flush = not self._capture_clock_seen or self._ordinary_speech_locked()
+            silence_flush = ordinary_flush and (received - speech_end) >= self._silence_bytes
             at_cap = (received - self._anchor_bytes) >= self._max_context_bytes
             idle_flush = (
-                not self._capture_clock_seen
+                ordinary_flush
                 and not self._idle_flushed
                 and time.monotonic() - self._last_accepted_at >= IDLE_FLUSH_SECONDS
             )
@@ -1017,6 +1097,8 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
             stepped = self._now_bytes + self._pace_bytes
             if self._now_bytes <= self._anchor_bytes:
                 stepped = self._anchor_bytes + self._pace_bytes
+            if self._last_post_end < 0 and not self._first_text_recorded and self._deadline_speech_at is not None:
+                stepped = self._anchor_bytes + self._to_bytes(self._first_post_seconds)
             closing = self._closed
             pause = False
             if silence_flush or idle_flush or stranded_flush:
@@ -1160,49 +1242,174 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
             )
             return self._last_speaker
 
-    async def _post_window(self, pcm: bytes) -> httpx.Response:
-        # Snapshot the uniform scale before the first await so a later send
-        # cannot change this POST's envelope. Overlapping later POSTs may use a
-        # lower gain if the session peak grew; each POST stays internally flat.
+    async def _post_window(
+        self,
+        pcm: bytes,
+        *,
+        url: str | None = None,
+        timeout_seconds: float | None = None,
+        attempt: replica_http.PostAttempt | None = None,
+    ) -> httpx.Response:
+        # Snapshot one flat gain per POST before the first await.
         wav = _pcm16_to_wav_bytes(self._normalize_posted_pcm(pcm), self._sample_rate)
-        acquired = False
+        return await post_window(
+            wav,
+            url=url or (self._shape_url + '/v1/transcribe' if self._shape_url else self._url),
+            budget=self._post_timeout if timeout_seconds is None else timeout_seconds,
+            get_client=get_stt_client,
+            get_semaphore=get_stt_semaphore,
+            attempt=attempt,
+        )
+
+    async def _post_replicas(self, pcm: bytes, dur: float) -> list[RawSegment]:
+        """Two distinct pods share the original POST/first-text budget.
+        One retry per empty episode preserves anchors; silence is not outage.
+        """
+        excluded: set[str] = set()
+        retry_reason: LiveSttReason | None = None
+        last_error: Exception | None = None
         try:
-            async with asyncio.timeout(self._post_timeout):
-                async with get_stt_semaphore():
-                    acquired = True
-                    return await get_stt_client().post(
-                        self._url,
-                        files={'file': ('audio.wav', wav, 'audio/wav')},
-                        headers={'X-Omi-STT-Surface': 'live-window'},
+            budget = self._post_timeout
+            if self._first_text_timer is not None:
+                budget = min(budget, max(0.001, self._first_text_timer.when() - asyncio.get_running_loop().time()))
+            async with asyncio.timeout(budget) as deadline:
+                for attempt in range(2):
+                    ready = batch_pressure.ready_replicas()
+                    replica = window_replicas.claim(
+                        ready, exclude=frozenset(excluded), discovered=batch_pressure.discovered_replicas()
                     )
-        except (TimeoutError, httpx.TimeoutException):
-            if not acquired:
-                raise QueueTimeout() from None
+                    if replica is None:
+                        if not attempt and replica_http.service_snapshot_allows(
+                            batch_pressure,
+                            st.parakeet_family_circuit_state(),
+                            window_replicas,
+                            attempted=self._replica_attempted,
+                        ):
+                            return await replica_http.post_service_window(
+                                self._post_window, self.fail, self._without_loops, pcm, dur
+                            )
+                        if last_error is not None:
+                            raise last_error
+                        if attempt:
+                            return []  # one empty answer; no distinct pod available
+                        self.fail('capacity_full', capacity_subtype='admission')
+                        raise ParakeetConnectionError('capacity_full', capacity_subtype='admission')
+                    excluded.add(replica.ip)
+                    self._replica_attempted = True
+                    failed: bool | None = None
+                    segments: list[RawSegment] = []
+                    post_attempt = replica_http.PostAttempt()
+                    try:
+                        remaining = (deadline.when() or 0) - asyncio.get_running_loop().time()
+                        budget = window_replicas.attempt_budget(remaining, ready, excluded, not attempt)
+                        response = await self._post_window(
+                            pcm, url=replica.url(self._url), timeout_seconds=budget, attempt=post_attempt
+                        )
+                        if response.status_code == 503 and response.headers.get('X-Omi-STT-Error') == 'queue_timeout':
+                            # Preserve capacity refusal without retrying or quarantining.
+                            WINDOW_REPLICA_ATTEMPTS.labels(outcome='queue_timeout').inc()
+                            self.fail('capacity_full', capacity_subtype='queue_timeout')
+                            response.raise_for_status()
+                        response.raise_for_status()
+                        segments = replica_http.parse_window_response(response, dur, self._without_loops)
+                        failed = False  # a valid HTTP/model response proves service health
+                        WINDOW_REPLICA_ATTEMPTS.labels(outcome='text' if segments else 'empty').inc()
+                    except asyncio.CancelledError:
+                        failed = post_attempt.cancelled(
+                            deadline_expired=deadline.expired() or self.death_reason == 'first_text_deadline'
+                        )
+                        raise
+                    except (QueueTimeout, httpx.PoolTimeout):
+                        # Local semaphore pressure says nothing about this GPU.
+                        raise QueueTimeout() from None
+                    except Exception as error:
+                        if self._dead:
+                            raise
+                        replica_http.raise_if_non_replica_error(error, self.fail)
+                        failed = True
+                        timed_out = isinstance(error, (TimeoutError, httpx.TimeoutException))
+                        retry_reason = LiveSttReason.TIMEOUT if timed_out else LiveSttReason.PROVIDER_5XX
+                        WINDOW_REPLICA_ATTEMPTS.labels(
+                            outcome=reason_label(ReasonFamily.LIVE_STT, retry_reason, LiveSttReason)
+                        ).inc()
+                        last_error = error
+                        if attempt:
+                            raise
+                        continue
+                    finally:
+                        window_replicas.settle(replica, failed=failed)
+                    if segments:
+                        self._empty_replica_retry_used = False
+                        if attempt:
+                            record_fallback(
+                                component='stt_selection',
+                                from_mode='parakeet',
+                                to_mode='parakeet',
+                                reason=retry_reason or 'empty_streak',
+                                outcome='recovered',
+                            )
+                        return segments
+                    if attempt or self._empty_replica_retry_used:
+                        return []
+                    self._empty_replica_retry_used = True
+                    retry_reason = LiveSttReason.EMPTY_STREAK
+        except QueueTimeout:
+            self.fail('timeout')
             raise
+        except (TimeoutError, httpx.TimeoutException):
+            self.fail('timeout')
+            raise
+        except Exception:
+            if not self._dead:
+                self.fail('provider_5xx')
+            raise
+        return []
 
     async def _post_and_parse(self, pcm: bytes, dur: float) -> list[RawSegment]:
+        self._shape_url = (
+            await run_blocking(db_executor, self._shape_route.resolve)
+            if os.getenv('PARAKEET_SHAPE_CANARY_FILE')
+            else None
+        )
+        shape_arm = 'canary' if self._shape_url else 'control'
+        shape_measured = self._routing_cohort is not None and self._shape_route.measured
+        if shape_measured and not self._shape_route.counted:
+            SHAPE_SESSIONS.labels(arm=self._shape_route.arm).inc()
+            self._shape_route.counted = True
         started = time.monotonic()
         outcome = 'error'
         self._posts_since_anchor = min(1000000, self._posts_since_anchor + 1)
         self._post_in_flight = True
+        if shape_measured:
+            SHAPE_INFLIGHT.labels(arm=shape_arm).inc()
         try:
+            if self.replica_scoped and self._shape_url is None:
+                try:
+                    segments = await self._post_replicas(pcm, dur)
+                finally:
+                    self._post_in_flight = False
+                outcome = 'success' if segments else 'empty'
+                if not segments:
+                    self._empty_posts_since_anchor = min(1000000, self._empty_posts_since_anchor + 1)
+                self._health_success()
+                return segments
             try:
                 response = await self._post_window(pcm)
             finally:
                 self._post_in_flight = False
-            if response.status_code >= 500:
-                st._parakeet_circuit.record_serve_failure()  # type: ignore[reportPrivateUsage]  # shared circuit owner
+            if response.status_code == 503 and response.headers.get('X-Omi-STT-Error') == 'queue_timeout':
+                outcome = 'queue_timeout'
+                self.fail('capacity_full', capacity_subtype='queue_timeout')
+                response.raise_for_status()
+            if response.status_code >= 500 and self._shape_url is None:
+                self._record_family_failure('provider_5xx')
                 self.fail('provider_5xx')
                 response.raise_for_status()
             if response.status_code == 413:
                 self.fail('provider_5xx')
                 raise ValueError('TDT payload too large')
             response.raise_for_status()
-            data = response.json()
-            if not isinstance(data, dict) or ('text' not in data and 'segments' not in data):
-                self.fail('provider_5xx')
-                raise ValueError('Invalid TDT response')
-            segments = [self._without_loops(seg) for seg in parse_tdt_segments(cast(dict[str, Any], data), dur)]
+            segments = replica_http.parse_window_response(response, dur, self._without_loops)
             outcome = 'success' if segments else 'empty'
             if not segments:
                 self._empty_posts_since_anchor = min(1000000, self._empty_posts_since_anchor + 1)
@@ -1216,7 +1423,8 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
             self.fail('timeout')
             raise
         except (TimeoutError, httpx.TimeoutException):
-            st._parakeet_circuit.record_serve_failure()  # type: ignore[reportPrivateUsage]  # shared circuit owner
+            if not self.replica_scoped and self._shape_url is None:
+                self._record_family_failure('timeout')
             self.fail('timeout')
             raise
         except Exception:
@@ -1224,6 +1432,10 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
                 self.fail('provider_5xx')
             raise
         finally:
+            if shape_measured:
+                SHAPE_INFLIGHT.labels(arm=shape_arm).dec()
+                SHAPE_POST.labels(arm=shape_arm).observe(time.monotonic() - started)
+                SHAPE_OUTCOME.labels(arm=shape_arm, outcome=bounded_shape_outcome(outcome)).inc()
             WINDOW_POSTS.labels(outcome=outcome).inc()
             WINDOW_LATENCY.observe(time.monotonic() - started)
             WINDOW_CONTEXT.observe(dur)
@@ -1304,6 +1516,9 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
 
 
 def connect_window(callback: Callable[[list[dict[str, Any]]], None], sample_rate: int) -> WindowedParakeetSocket:
+    api_url = parakeet_window_endpoint()
+    if not api_url:
+        raise ParakeetConnectionError('config_incomplete')
     try:
         min_replicas = int(os.getenv('PARAKEET_BATCH_PRESSURE_MIN_REPLICAS', '2'))
     except ValueError:
@@ -1316,7 +1531,7 @@ def connect_window(callback: Callable[[list[dict[str, Any]]], None], sample_rate
         raise ParakeetConnectionError('capacity_full', capacity_subtype='admission')
     release = admission.acquire()
     try:
-        socket = WindowedParakeetSocket(callback, os.environ['HOSTED_PARAKEET_API_URL'], sample_rate, release)
+        socket = WindowedParakeetSocket(callback, api_url, sample_rate, release)
         socket.start()
         # Count only a socket whose pump started successfully. Keeping this at the
         # connection boundary makes the accepted outcome describe an actual

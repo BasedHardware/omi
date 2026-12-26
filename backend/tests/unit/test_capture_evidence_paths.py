@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.test_listen_audio_timeline_stack import _Stack, _run_receiver_frames, _disconnect_frame
+
 from utils.capture_evidence import (
     CaptureRoot,
     DeliveryVerdict,
@@ -26,7 +28,7 @@ from utils.capture_evidence import (
     sync_segment_receipt,
 )
 from utils.sync.files import decode_files_to_wav
-from utils.sync import pipeline
+from utils.sync import segment_split as pipeline
 
 ROOT = '12345678-1234-4234-8234-123456789abc'
 NAME = 'audio_phonemic_pcm16_16000_1_fs160_1710000000.bin'
@@ -211,9 +213,7 @@ def test_bounded_receipt_overflow_and_changed_assignment_are_explicit():
 
 @pytest.mark.asyncio
 async def test_listen_receiver_pairs_control_with_actual_binary_frame(monkeypatch):
-    from tests.unit.test_listen_audio_timeline_stack import _Stack, _run_receiver_frames, _disconnect_frame
 
-    monkeypatch.setenv('CAPTURE_EVIDENCE_V1_DARK_WRITE', 'true')
     stack = _Stack(monkeypatch, v2=False, conversation_id='capture-test')
     frame = b'\x01\x00' * 160
     control = {

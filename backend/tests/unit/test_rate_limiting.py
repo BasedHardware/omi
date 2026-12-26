@@ -1,9 +1,9 @@
 """Unit tests for rate limiting config and logic."""
 
 import asyncio
+import ast
 import importlib
 import os
-import sys
 import threading
 import types
 import unittest
@@ -12,7 +12,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from redis.exceptions import RedisError
 
+from database import redis_connection
 from testing.import_isolation import stub_modules
 from utils.rate_limit_config import (
     BOOST_EXEMPT_POLICIES,
@@ -22,13 +24,9 @@ from utils.rate_limit_config import (
 )
 
 
-class _RedisError(Exception):
-    pass
-
-
 @pytest.fixture(scope="module", autouse=True)
 def _rate_limit_stubs():
-    """Install import-time fakes (redis, firebase_admin, database.redis_db, ...).
+    """Install import-time fakes for Firebase and the database modules.
 
     ``database.redis_db`` constructs a ``redis.Redis(...)`` client at import time
     (a Tier-1 import-purity violation), and ``utils.other.endpoints`` transitively
@@ -45,21 +43,6 @@ def _rate_limit_stubs():
     firebase_auth.ExpiredIdTokenError = type("ExpiredIdTokenError", (Exception,), {})
     firebase_auth.InvalidIdTokenError = type("InvalidIdTokenError", (Exception,), {})
     firebase_auth.RevokedIdTokenError = type("RevokedIdTokenError", (Exception,), {})
-
-    google_pkg = ModuleType("google")
-    google_pkg.__path__ = []  # type: ignore[attr-defined]
-    google_cloud_pkg = ModuleType("google.cloud")
-    google_cloud_pkg.__path__ = []  # type: ignore[attr-defined]
-    firestore_stub = ModuleType("google.cloud.firestore")
-    firestore_stub.FieldFilter = MagicMock()
-    fv1_stub = ModuleType("google.cloud.firestore_v1")
-    fv1_stub.FieldFilter = MagicMock()
-
-    redis_pkg = ModuleType("redis")
-    redis_pkg.Redis = MagicMock
-    redis_exceptions = ModuleType("redis.exceptions")
-    redis_exceptions.RedisError = _RedisError
-    redis_pkg.exceptions = redis_exceptions
 
     redis_db_stub = ModuleType("database.redis_db")
     redis_db_stub._RATE_LIMIT_LUA = MagicMock(return_value=[1, 3600])
@@ -84,24 +67,15 @@ def _rate_limit_stubs():
     fakes = {
         "firebase_admin": firebase_admin,
         "firebase_admin.auth": firebase_auth,
-        "google": google_pkg,
-        "google.cloud": google_cloud_pkg,
-        "google.cloud.firestore": firestore_stub,
-        "google.cloud.firestore_v1": fv1_stub,
-        "redis": redis_pkg,
-        "redis.exceptions": redis_exceptions,
         "database.redis_db": redis_db_stub,
         "database.auth": database_auth,
         "database.users": database_users,
+        # Re-import endpoints against the fake redis_db and restore both parent
+        # attributes and cached modules when the fixture exits.
+        "utils.other.endpoints": None,
+        "utils.other": None,
     }
     with stub_modules(fakes):
-        # ``utils.other.endpoints`` binds ``check_rate_limit`` / ``try_acquire_listen_lock``
-        # at import, so it must (re-)exec against the fake ``database.redis_db``.
-        for _cached in (
-            "utils.other.endpoints",
-            "utils.other",
-        ):
-            sys.modules.pop(_cached, None)
         import utils.other.endpoints  # noqa: F401  (re-exec'd against fakes above)
 
         yield
@@ -109,6 +83,10 @@ def _rate_limit_stubs():
 
 class TestRatePolicies(unittest.TestCase):
     """Validate rate limit policy definitions."""
+
+    def test_snapshot_start_and_page_budgets_are_independent(self):
+        self.assertEqual(RATE_POLICIES['spaces:snapshot'], (30, 3600))
+        self.assertEqual(RATE_POLICIES['spaces:snapshot_page'], (600, 60))
 
     def test_all_policies_have_valid_structure(self):
         for name, (max_req, window) in RATE_POLICIES.items():
@@ -123,10 +101,18 @@ class TestRatePolicies(unittest.TestCase):
 
     def test_expensive_endpoints_have_low_limits(self):
         """Expensive endpoints should have lower limits."""
-        expensive = ['knowledge_graph:rebuild', 'wrapped:generate', 'conversations:reprocess']
+        expensive = ['knowledge_graph:rebuild', 'wrapped:generate']
         for name in expensive:
             max_req, _ = RATE_POLICIES[name]
             self.assertLessEqual(max_req, 5, f"{name} should have low base limit")
+
+    def test_reprocess_allows_template_exploration_below_create_ceiling(self):
+        """Reprocess must allow trying several templates but never exceed full-create spend."""
+        max_req, window = RATE_POLICIES['conversations:reprocess']
+        create_max, create_window = RATE_POLICIES['conversations:create']
+        self.assertEqual(window, 3600)
+        self.assertGreaterEqual(max_req, 10)
+        self.assertLessEqual(max_req / window, create_max / create_window)
 
     def test_bursty_endpoints_have_high_limits(self):
         """Agent/MCP endpoints should allow bursts."""
@@ -253,6 +239,15 @@ class TestBoostExemption(unittest.TestCase):
             self.assertEqual(get_effective_limit(name, boost=1.0), (base, window))
 
 
+def test_transcript_upload_budget_ignores_boost():
+    assert 'import:upload' in BOOST_EXEMPT_POLICIES
+    assert get_effective_limit('import:upload', boost=100) == (30, 3600)
+
+
+def test_task_presence_keeps_its_read_budget_under_production_boost():
+    assert get_effective_limit('conversations:task-presence', boost=100) == (120, 3600)
+
+
 class TestShadowMode(unittest.TestCase):
     """Test shadow mode env var parsing."""
 
@@ -362,7 +357,7 @@ class TestEnforceRateLimit(unittest.TestCase):
         # Should not raise even though rate limit exceeded
         self.ep._enforce_rate_limit("uid123", "chat:send_message")
 
-    @patch('utils.other.endpoints.check_rate_limit', side_effect=_RedisError("connection lost"))
+    @patch('utils.other.endpoints.check_rate_limit', side_effect=RedisError("connection lost"))
     def test_fail_open_on_redis_error(self, mock_check):
         # Should not raise — fail open
         self.ep._enforce_rate_limit("uid123", "chat:send_message")
@@ -520,8 +515,15 @@ class TestWithRateLimitWrapper(unittest.TestCase):
         dep_func = self.ep.with_rate_limit(lambda: "test_uid", "chat:send_message")
         # The inner dependency expects uid as a keyword arg (from Depends)
         result = asyncio.run(dep_func(uid="user123"))
-        mock_enforce.assert_called_once_with("user123", "chat:send_message")
+        mock_enforce.assert_called_once_with("user123", "chat:send_message", fail_closed=False)
         self.assertEqual(result, "user123")
+
+    def test_with_rate_limit_can_fail_closed(self):
+        with patch.object(self.ep, 'check_rate_limit', side_effect=self.ep.redis_pkg.exceptions.RedisError('down')):
+            dependency = self.ep.with_rate_limit(lambda: 'uid', 'import:upload', fail_closed=True)
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(dependency(uid='uid'))
+        self.assertEqual(error.exception.status_code, 503)
 
     @patch('utils.other.endpoints._enforce_rate_limit', side_effect=HTTPException(status_code=429, detail="blocked"))
     def test_with_rate_limit_dependency_propagates_429(self, mock_enforce):
@@ -559,14 +561,14 @@ class TestWithRateLimitWrapper(unittest.TestCase):
             entered = asyncio.Event()
             release = threading.Event()
 
-            def blocking_enforce(_uid, _policy):
+            def blocking_enforce(_uid, _policy, *, fail_closed=False):
                 loop.call_soon_threadsafe(entered.set)
                 release.wait()
 
             dep_func = self.ep.with_rate_limit(lambda: "uid", "chat:send_message")
             with patch.object(self.ep, "_enforce_rate_limit", blocking_enforce):
                 dependency_task = asyncio.create_task(dep_func(uid="user123"))
-                await entered.wait()
+                await asyncio.wait_for(entered.wait(), timeout=5)
 
                 # If the Redis/Lua boundary were still running on the event loop,
                 # execution could not reach this assertion until release was set.
@@ -631,6 +633,7 @@ class TestRouterPolicyMapping(unittest.TestCase):
             "voice:message",
             "voice:transcribe",
             "file:upload",
+            "import:upload",
             "agent:execute_tool",
             "mcp:sse",
             "memories:create",
@@ -669,6 +672,7 @@ class TestRouterPolicyMapping(unittest.TestCase):
             "speaker_tag_prompts:list",
             "speaker_tag_prompts:clip",
             "speaker_tag_prompts:answer",
+            "users:lead_agent_test",
         ]
         for policy in used_policies:
             self.assertIn(policy, RATE_POLICIES, f"Policy '{policy}' used in router but missing from config")
@@ -694,13 +698,25 @@ class TestRouterWiring(unittest.TestCase):
 
     def test_conversations_router_has_rate_limits(self):
         matches = self._grep_file("routers/conversations.py", r"with_rate_limit.*conversations:")
-        # create, reprocess, topic, search, merge, and events = 6 endpoints
-        self.assertEqual(len(matches), 6, f"conversations.py expected 6 rate limits, got {len(matches)}")
+        self.assertEqual(len(matches), 5, f"conversations.py expected 5 standard rate limits, got {len(matches)}")
+        self.assertEqual(
+            len(self._grep_file("routers/conversations.py", r"Depends\(_reserve_reprocess_slot\)")),
+            2,
+            "both /reprocess and /reprocess/stream reserve the same reprocess slot",
+        )
+        self.assertEqual(
+            len(
+                self._grep_file(
+                    "routers/conversations.py", r"auth\.reserve_rate_limit_inline\(uid, _REPROCESS_RATE_POLICY\)"
+                )
+            ),
+            1,
+        )
 
     def test_chat_router_has_rate_limits(self):
         matches = self._grep_file("routers/chat.py", r"with_rate_limit.*(?:chat:|voice:|file:)")
-        # send_message, initial(x2), voice_message, voice_transcribe, file_upload(v1+v2) = 7
-        self.assertEqual(len(matches), 7, f"chat.py expected 7 rate limits, got {len(matches)}")
+        # send_message, device_tool_result, initial(x2), voice_message, voice_transcribe, file_upload(v1+v2) = 8
+        self.assertEqual(len(matches), 8, f"chat.py expected 8 rate limits, got {len(matches)}")
 
     def test_legacy_file_upload_rate_limited(self):
         """Legacy v1/files must also be rate limited to prevent bypass."""
@@ -851,7 +867,21 @@ class TestRouterWiring(unittest.TestCase):
     def test_sensitive_read_page_caps(self):
         developer_source = open("routers/developer.py", encoding='utf-8').read()
         mcp_source = open("routers/mcp.py", encoding='utf-8').read()
-        self.assertIn("min(limit, 25 if include_transcript else 100)", developer_source)
+        # Pin the route's shared-clamp cap independently of formatting.
+        # test_external_list_cache exercises its negative/oversized inputs.
+        tree = ast.parse(developer_source)
+        handler = next(
+            node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'get_conversations'
+        )
+        clamps = [
+            node
+            for node in ast.walk(handler)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == 'clamp_list_page'
+        ]
+        self.assertEqual(len(clamps), 1)
+        self.assertEqual(ast.literal_eval(clamps[0].args[2]), 200)
         self.assertIn("min(limit, 200)", mcp_source)
 
     def test_integration_router_has_rate_limits(self):
@@ -888,9 +918,9 @@ class TestRouterWiring(unittest.TestCase):
 
     def test_memories_router_has_rate_limits(self):
         matches = self._grep_file("routers/memories.py", r"with_rate_limit.*memories:")
-        # extract, create, batch, 3 review (list/get/resolve), delete, delete_all, delete_batch,
-        # 6 modify (review/edit/visibility/baseline/read/revert) = 15
-        self.assertEqual(len(matches), 15, f"memories.py expected 15 rate limits, got {len(matches)}")
+        # extract, create, batch, 2 review (list/resolve), delete, delete_all, delete_batch,
+        # 6 modify (review/edit/visibility/baseline/read/revert) = 14
+        self.assertEqual(len(matches), 14, f"memories.py expected 14 rate limits, got {len(matches)}")
 
     def test_memories_create_endpoint_rate_limited(self):
         matches = self._grep_file("routers/memories.py", r"with_rate_limit.*memories:create")
@@ -921,23 +951,14 @@ class TestRealCheckRateLimit(unittest.TestCase):
         mock_lua_callable = MagicMock(return_value=[1, 3600])
         mock_redis_client.register_script.return_value = mock_lua_callable
 
-        # Patch redis.Redis to return our mock
-        original_redis = sys.modules.get('redis')
-        fake_redis = types.ModuleType('redis')
-        fake_redis.Redis = MagicMock(return_value=mock_redis_client)
-        fake_redis.exceptions = types.ModuleType('redis.exceptions')
-        fake_redis.exceptions.RedisError = type('RedisError', (Exception,), {})
-        sys.modules['redis'] = fake_redis
-        sys.modules['redis.exceptions'] = fake_redis.exceptions
-
         # Load redis_db.py directly (bypasses package init chain)
         spec = importlib.util.spec_from_file_location('redis_db_real', 'database/redis_db.py')
         cls.real_module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.real_module)
-
-        # Restore original redis stub
-        if original_redis:
-            sys.modules['redis'] = original_redis
+        with (
+            patch.object(redis_connection, 'create_shared_redis_client', return_value=mock_redis_client),
+            patch.object(redis_connection, 'create_bounded_redis_client', return_value=mock_redis_client),
+        ):
+            spec.loader.exec_module(cls.real_module)
 
         cls.mock_lua = mock_lua_callable
         cls.lua_sources = [
@@ -1003,7 +1024,7 @@ class TestRealCheckRateLimit(unittest.TestCase):
         self.assertTrue(allowed)
         self.assertEqual((remaining, retry), (7, 3600))
         self.real_module._RATE_LIMIT_RESERVE_LUA.assert_called_once_with(
-            keys=["rl:desktop_reasoning:uid1"], args=[3600, 10]
+            keys=["rl:desktop_reasoning:uid1"], args=[3600, 10], client=None
         )
 
         self.real_module._RATE_LIMIT_RESERVE_LUA.return_value = [0, 10, 1200]

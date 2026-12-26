@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Analytics only: skips redundant cold-start PostHog reset and identify when the SDK already holds the same account (SCA-5516). Nothing a person sees or does in the app changes."
+}

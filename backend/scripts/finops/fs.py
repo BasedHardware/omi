@@ -4,12 +4,32 @@ Auth comes from :mod:`gcpauth` (the read-only bot profile), refreshed in-process
 so a long pull never dies on a 60-minute token expiry and no token is written to disk.
 """
 
-import json, os, ssl, sys, time, urllib.request, urllib.error, hashlib
+import json, os, ssl, sys, time, urllib.request, urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gcpauth import TOKEN, PROJECT  # noqa: E402
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+from database.firestore_target import PROD_DATABASE, PROD_PROJECT, resolve_database_id  # noqa: E402
 
-BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents"
+import auth_http  # noqa: E402
+from finops_uid import uid_hash as uid_hash  # noqa: E402
+
+if os.environ.get("FINOPS_AUTH") == "cloudrun":
+    import cloudrun as gcpauth  # noqa: E402
+
+    PROJECT = gcpauth.firestore_project()
+else:
+    import gcpauth  # noqa: E402
+
+    PROJECT = gcpauth.PROJECT
+TOKEN = gcpauth.TOKEN
+
+try:
+    DATABASE = resolve_database_id(PROJECT)
+except ValueError as error:
+    raise SystemExit(str(error)) from error
+if PROJECT == PROD_PROJECT and DATABASE != PROD_DATABASE:
+    raise SystemExit(f"FinOps requires Firestore database {PROD_DATABASE}")
+BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/{DATABASE}/documents"
 
 
 def token(force=False):
@@ -34,8 +54,10 @@ def post(path, body, retries=5):
             },
         )
         try:
-            with urllib.request.urlopen(req, context=_CTX, timeout=180) as r:
+            with auth_http.open_authenticated(req, timeout=180, ssl_context=_CTX) as r:
                 return json.loads(r.read().decode())
+        except auth_http.RedirectRefused:
+            raise RuntimeError("firestore redirect refused") from None
         except urllib.error.HTTPError as e:
             body_txt = e.read().decode()[:4000]
             last = (e.code, body_txt)
@@ -59,8 +81,10 @@ def get(path, params="", retries=5):
     for i in range(retries):
         req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token()})
         try:
-            with urllib.request.urlopen(req, context=_CTX, timeout=180) as r:
+            with auth_http.open_authenticated(req, timeout=180, ssl_context=_CTX) as r:
                 return json.loads(r.read().decode())
+        except auth_http.RedirectRefused:
+            raise RuntimeError("firestore redirect refused") from None
         except urllib.error.HTTPError as e:
             body_txt = e.read().decode()[:4000]
             last = (e.code, body_txt)
@@ -76,10 +100,6 @@ def get(path, params="", retries=5):
             time.sleep(2 * (i + 1))
             continue
     raise RuntimeError(f"exhausted retries: {last}")
-
-
-def uid_hash(uid):
-    return hashlib.sha256(uid.encode()).hexdigest()[:16]
 
 
 def unwrap(v):

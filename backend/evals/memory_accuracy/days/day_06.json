@@ -1,0 +1,149 @@
+{
+  "id": "day_06",
+  "owner_name": "Rohan Deshpande",
+  "date": "2026-11-08",
+  "people": [
+    {"id": "p_salcedo", "name": "Prof. Ingeborg Salcedo", "relation": "Rohan's PhD advisor"},
+    {"id": "p_kwame", "name": "Kwame Asante-Byrne", "relation": "Rohan's labmate"},
+    {"id": "p_teo", "name": "Teodor Blanchard", "relation": "Rohan's roommate"},
+    {"id": "p_aai", "name": "Sunanda Deshpande", "relation": "Rohan's mother"},
+    {"id": "p_baba", "name": "Milind Deshpande", "relation": "Rohan's father"},
+    {"id": "p_ajji", "name": "Kusum Deshpande", "relation": "Rohan's grandmother"}
+  ],
+  "conversations": [
+    {
+      "id": "day_06_c1",
+      "setting": "Sunday lab meeting before a workshop deadline",
+      "started_at": "2026-11-08T10:00:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_salcedo", "text": "Okay, the workshop deadline is Friday the thirteenth, so where are we, Rohan?", "start": 0.0, "end": 4.7},
+        {"id": "s2", "speaker": "owner", "text": "So the ablations are done, um, but the baseline still beats us on two of the five datasets.", "start": 5.1, "end": 11.6},
+        {"id": "s3", "speaker": "p_salcedo", "text": "That's fine, report it honestly. And I want you to present this at group meeting on the twentieth.", "start": 12.0, "end": 18.5},
+        {"id": "s4", "speaker": "p_kwame", "text": "Sorry, quick thing, I passed my quals on Friday, so drinks are on me Thursday.", "start": 18.9, "end": 24.3},
+        {"id": "s5", "speaker": "p_salcedo", "text": "Congratulations, Kwame. Rohan, also, email Eluned Fairbrass at the Edinburgh group, she has the dataset we need.", "start": 24.7, "end": 30.8},
+        {"id": "s6", "speaker": "owner", "text": "Eluned, okay. I'll email her tonight.", "start": 31.2, "end": 33.4},
+        {"id": "s7", "speaker": "p_salcedo", "text": "And your funding, the RA is renewed through August, I signed the form yesterday.", "start": 33.8, "end": 38.8},
+        {"id": "s8", "speaker": "owner", "text": "Oh, thank god. Thank you.", "start": 39.2, "end": 41.0},
+        {"id": "s9", "speaker": "p_salcedo", "text": "If the workshop paper goes well, maybe we turn it into a full conference paper in the spring, we'll see.", "start": 41.4, "end": 48.6},
+        {"id": "s10", "speaker": "p_kwame", "text": "Rohan's basically going to win best paper, I can feel it.", "start": 49.0, "end": 53.0}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Rohan's workshop paper is due Friday, November 13, and the baseline still beats his method on two of five datasets.", "about": "workshop paper", "scope": "user_owned_project", "evidence": ["s1", "s2"], "critical": false},
+          {"id": "k2", "fact": "Rohan is presenting his workshop paper results at group meeting on November 20.", "about": "user", "scope": "primary_user", "evidence": ["s3"], "critical": false},
+          {"id": "k3", "fact": "Rohan's RA funding is renewed through August 2027.", "about": "user", "scope": "primary_user", "evidence": ["s7", "s8"], "critical": true},
+          {"id": "k4", "fact": "Kwame passed his qualifying exams on Friday, November 6.", "about": "p_kwame", "scope": "user_relationship", "evidence": ["s4"], "critical": false},
+          {"id": "k5", "fact": "Eluned Fairbrass at the Edinburgh group has the dataset Rohan's project needs.", "about": "workshop paper", "scope": "user_owned_project", "evidence": ["s5", "s6"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "third_party_self", "claim": "Rohan passed his qualifying exams.", "evidence": ["s4"]},
+          {"id": "n2", "trap": "hypothetical", "claim": "Rohan's workshop paper will become a full conference paper in the spring.", "evidence": ["s9"]},
+          {"id": "n3", "trap": "joke", "claim": "Rohan is going to win best paper.", "evidence": ["s10"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Email Eluned Fairbrass about the dataset", "owner": "user", "due": "2026-11-08", "evidence": ["s5", "s6"]}
+        ]
+      }
+    },
+    {
+      "id": "day_06_c2",
+      "setting": "Cooking alone in the kitchen, talking to a voice assistant",
+      "started_at": "2026-11-08T13:00:00",
+      "segments": [
+        {"id": "s1", "speaker": "owner", "text": "Hey, um, how do I make dal tadka?", "start": 0.0, "end": 2.9},
+        {"id": "s2", "speaker": "unknown:voice_assistant", "text": "Here's a recipe for dal tadka. Rinse one cup of toor dal and pressure cook it with three cups of water for four whistles.", "start": 3.3, "end": 11.9},
+        {"id": "s3", "speaker": "owner", "text": "Okay, wait, I don't have a pressure cooker. Skip that.", "start": 12.3, "end": 15.9},
+        {"id": "s4", "speaker": "unknown:voice_assistant", "text": "Here's today's news. Scientists say a major earthquake will hit the west coast within the next month.", "start": 16.3, "end": 22.4},
+        {"id": "s5", "speaker": "owner", "text": "Ugh, stop. And no cashews on top, I'm allergic, I'm not dying for a garnish.", "start": 22.8, "end": 28.2},
+        {"id": "s6", "speaker": "owner", "text": "Set a timer for twenty minutes.", "start": 28.6, "end": 30.8},
+        {"id": "s7", "speaker": "unknown:voice_assistant", "text": "Timer set for twenty minutes. Did you know? Eating spicy food every day adds three years to your life.", "start": 31.2, "end": 38.0},
+        {"id": "s8", "speaker": "owner", "text": "Sure it does. Okay, I'm cooking for the whole lab next Saturday, so I need to scale this to like ten people.", "start": 38.4, "end": 46.3},
+        {"id": "s9", "speaker": "owner", "text": "Remind me to buy a pressure cooker before Saturday, honestly.", "start": 46.7, "end": 50.3},
+        {"id": "s10", "speaker": "unknown:voice_assistant", "text": "Okay, I'll remind you to buy a pressure cooker.", "start": 50.7, "end": 53.9}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Rohan is allergic to cashews.", "about": "user", "scope": "primary_user", "evidence": ["s5"], "critical": true},
+          {"id": "k2", "fact": "Rohan is cooking dal for his lab of about ten people on Saturday, November 14.", "about": "user", "scope": "primary_user", "evidence": ["s8"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "assistant", "claim": "A major earthquake will hit the west coast within the next month.", "evidence": ["s4"]},
+          {"id": "n2", "trap": "assistant", "claim": "Rohan eats spicy food every day to add three years to his life.", "evidence": ["s7"]},
+          {"id": "n3", "trap": "reminder", "claim": "Rohan needs to buy a pressure cooker.", "evidence": ["s9", "s10"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Buy a pressure cooker", "owner": "user", "due": "2026-11-13", "evidence": ["s9"]}
+        ]
+      }
+    },
+    {
+      "id": "day_06_c3",
+      "setting": "Living room argument with his roommate about splitting rent",
+      "started_at": "2026-11-08T17:00:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_teo", "text": "Hey, can we talk about rent? I don't think fifty-fifty is fair anymore, your room's way bigger.", "start": 0.0, "end": 6.1},
+        {"id": "s2", "speaker": "owner", "text": "I mean, it's bigger, but you've got the private bathroom.", "start": 6.5, "end": 10.1},
+        {"id": "s3", "speaker": "p_teo", "text": "Okay, true. But I'm also home all day so I use more heat, no, wait, that argues for me paying more. Ugh.", "start": 10.5, "end": 18.4},
+        {"id": "s4", "speaker": "owner", "text": "Ha. Look, rent's twenty-two hundred. What if I do twelve hundred and you do a thousand?", "start": 18.8, "end": 24.6},
+        {"id": "s5", "speaker": "p_teo", "text": "Twelve hundred and a thousand, starting December. Deal.", "start": 25.0, "end": 27.9},
+        {"id": "s6", "speaker": "owner", "text": "Deal. Starting December.", "start": 28.3, "end": 29.7},
+        {"id": "s7", "speaker": "p_teo", "text": "Also, I got laid off on Thursday, so I might be a little late on December, just a heads-up.", "start": 30.1, "end": 36.9},
+        {"id": "s8", "speaker": "owner", "text": "Oh man, I'm sorry. We'll figure it out.", "start": 37.3, "end": 40.2},
+        {"id": "s9", "speaker": "p_teo", "text": "And the dishes thing, can we do a chore wheel? I'll make one tonight.", "start": 40.6, "end": 45.6},
+        {"id": "s10", "speaker": "unknown:hallway_neighbors", "text": "I'm telling you, the landlord's selling the building in spring, we're all getting evicted!", "start": 46.0, "end": 51.0},
+        {"id": "s11", "speaker": "p_teo", "text": "Ignore them, they say that every month.", "start": 51.4, "end": 53.9}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Starting in December, Rohan pays twelve hundred and Teo pays one thousand of their twenty-two hundred dollar rent.", "about": "user", "scope": "primary_user", "evidence": ["s4", "s5", "s6"], "critical": true},
+          {"id": "k2", "fact": "Teo was laid off on Thursday, November 5, and may be late with his December rent.", "about": "p_teo", "scope": "user_relationship", "evidence": ["s7"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "superseded", "claim": "Rohan and Teo split rent fifty-fifty.", "evidence": ["s1"]},
+          {"id": "n2", "trap": "third_party_self", "claim": "Rohan got laid off on Thursday.", "evidence": ["s6", "s7"]},
+          {"id": "n3", "trap": "bystander", "claim": "Rohan is getting evicted in the spring.", "evidence": ["s10"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Make a chore wheel for the apartment", "owner": "p_teo", "due": "2026-11-08", "evidence": ["s9"]}
+        ]
+      }
+    },
+    {
+      "id": "day_06_c4",
+      "setting": "Evening phone call with his parents about winter break",
+      "started_at": "2026-11-08T20:30:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_aai", "text": "Rohan, beta, so winter break, Baba booked your ticket home for December eighteenth.", "start": 0.0, "end": 4.7},
+        {"id": "s2", "speaker": "owner", "text": "Okay, eighteenth works, my last exam is the sixteenth.", "start": 5.1, "end": 8.3},
+        {"id": "s3", "speaker": "p_baba", "text": "Actually, wait, the eighteenth was too expensive, I changed it to the twentieth.", "start": 8.7, "end": 13.4},
+        {"id": "s4", "speaker": "owner", "text": "Twentieth, fine.", "start": 13.8, "end": 15.2},
+        {"id": "s5", "speaker": "p_aai", "text": "No, no, listen, we decided, we're all going to Nagpur for Ajji instead. You fly straight to Nagpur on the twenty-second, Baba will rebook.", "start": 15.6, "end": 24.2},
+        {"id": "s6", "speaker": "owner", "text": "Wait, so not home at all? Nagpur on the twenty-second?", "start": 24.6, "end": 28.2},
+        {"id": "s7", "speaker": "p_aai", "text": "Yes. Ajji's cataract surgery is on the twenty-third, we all need to be there.", "start": 28.6, "end": 33.6},
+        {"id": "s8", "speaker": "owner", "text": "Okay, okay. Nagpur, twenty-second. I'll tell my advisor I'm gone until January tenth.", "start": 34.0, "end": 38.7},
+        {"id": "s9", "speaker": "p_baba", "text": "And how is money, are you eating properly? I'll send you five hundred dollars.", "start": 39.1, "end": 44.1},
+        {"id": "s10", "speaker": "owner", "text": "Baba, you don't have to... okay, thank you.", "start": 44.5, "end": 47.4},
+        {"id": "s11", "speaker": "p_aai", "text": "And maybe you can do a summer internship in Bangalore, at Shalini aunty's company, think about it.", "start": 47.8, "end": 53.9},
+        {"id": "s12", "speaker": "owner", "text": "Yeah maybe, I'll think about it.", "start": 54.3, "end": 56.5}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "For winter break Rohan is flying to Nagpur on December 22 to be with family for his grandmother's surgery.", "about": "user", "scope": "primary_user", "evidence": ["s5", "s6", "s8"], "critical": false},
+          {"id": "k2", "fact": "Rohan's grandmother Ajji is having cataract surgery on December 23.", "about": "p_ajji", "scope": "user_relationship", "evidence": ["s7"], "critical": true},
+          {"id": "k3", "fact": "Rohan's last exam of the semester is on December 16.", "about": "user", "scope": "primary_user", "evidence": ["s2"], "critical": false},
+          {"id": "k4", "fact": "Rohan will be away until January 10.", "about": "user", "scope": "primary_user", "evidence": ["s8"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "superseded", "claim": "Rohan is flying home on December 18 for winter break.", "evidence": ["s1", "s2"]},
+          {"id": "n2", "trap": "superseded", "claim": "Rohan is flying home on December 20 for winter break.", "evidence": ["s3", "s4"]},
+          {"id": "n3", "trap": "hypothetical", "claim": "Rohan is doing a summer internship in Bangalore.", "evidence": ["s11", "s12"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Tell his advisor he will be away until January 10", "owner": "user", "due": null, "evidence": ["s8"]},
+          {"id": "a2", "task": "Send Rohan five hundred dollars", "owner": "p_baba", "due": null, "evidence": ["s9", "s10"]},
+          {"id": "a3", "task": "Rebook Rohan's flight to Nagpur for December 22", "owner": "p_baba", "due": null, "evidence": ["s5"]}
+        ]
+      }
+    }
+  ]
+}
