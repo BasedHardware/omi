@@ -53,8 +53,8 @@ extension _FreeDiskBytes on LocalWalSyncImpl {
     final probe = _freeDiskProbes[this] ??= _FreeDiskProbe();
     final generation = _sessionGeneration;
     return probe.inFlight ??= _queryFreeDiskBytes(probe).then((free) {
-      if (_isCurrent(generation) && free != null && free >= lowPhoneStorageWarningBytes) {
-        FullPhoneNotice.instance.onSpaceRecovered();
+      if (_isCurrent(generation) && free != null) {
+        FullPhoneNotice.instance.onSpaceMeasured(free, low: free < lowPhoneStorageWarningBytes);
       }
       return free;
     }).whenComplete(() => probe.inFlight = null);
@@ -89,13 +89,19 @@ extension CaptureStorageNotice on LocalWalSyncImpl {
   bool get storageRefusedFrame =>
       !_lastFrameAccepted && !_stopIngressClosed && _retentionRisk?.reason == 'disk_reserve';
 
+  int requiredFrameSpace(int bytes) {
+    final failed = _refusedRecordingWrite;
+    final row = failed?.row.target;
+    final pending = row != null && row.data.isNotEmpty && _isTrackedWal(row);
+    return minFreeDiskReserveBytes + (pending ? max(bytes, failed!.bytes) : bytes);
+  }
+
   Future<bool> cannotSaveFrame(int bytes) async {
     // Admission refused the encoded chunk. One frame can fit while that write cannot.
     final failed = _refusedRecordingWrite;
     final row = failed?.row.target;
     final pending = row != null && row.data.isNotEmpty && _isTrackedWal(row);
-    final requiredBytes = pending ? max(bytes, failed!.bytes) : bytes;
-    return await _belowAfterWrites(minFreeDiskReserveBytes + requiredBytes) &&
+    return await _belowAfterWrites(requiredFrameSpace(bytes)) &&
         _retentionRisk?.reason == 'disk_reserve' &&
         (!pending || identical(_refusedRecordingWrite?.row.target, row));
   }
@@ -118,8 +124,9 @@ extension CaptureStorageNotice on LocalWalSyncImpl {
     FullPhoneNotice.instance.onSoundRefused(
       capture: ('phone-mic', recording, sessionGeneration, owner),
       microphone: true,
+      requiredFreeBytes: requiredFrameSpace(failed!.bytes),
       stillBlocked: () async =>
-          await cannotSaveFrame(failed!.bytes) &&
+          await cannotSaveFrame(failed.bytes) &&
           identical(_refusedRecordingWrite?.row.target, row) &&
           row.data.isNotEmpty &&
           _isTrackedWal(row),

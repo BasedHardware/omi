@@ -951,12 +951,21 @@ class SharedPreferencesUtil {
   bool get syncAlertsEnabled => getBool('syncAlertsEnabled', defaultValue: true);
 
   Future<bool> setSyncAlertsEnabled(bool value) async {
+    final previous = _preferences?.getBool('syncAlertsEnabled');
     try {
       if (await saveBool('syncAlertsEnabled', value)) return true;
     } catch (_) {
       // SharedPreferences updates its memory cache even when the platform rejects the write.
     }
-    await reload();
+    try {
+      if (previous == null) {
+        await remove('syncAlertsEnabled');
+      } else {
+        await saveBool('syncAlertsEnabled', previous);
+      }
+    } catch (_) {
+      // The cache now holds the original value even if the platform is still unavailable.
+    }
     return false;
   }
 

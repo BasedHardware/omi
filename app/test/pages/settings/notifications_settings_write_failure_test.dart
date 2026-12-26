@@ -87,6 +87,9 @@ void main() {
 
   test('a failed daily reservation prevents a post even after restarting', () async {
     await refuseLocalWrites();
+    // A failed settings write is visible only in the optimistic cache. Failed
+    // alert writes must not replace it by reloading every unrelated key.
+    SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
     var now = DateTime(2026, 12, 26);
     var checks = 0, posts = 0;
     for (var i = 0; i < 2; i++) {
@@ -100,7 +103,10 @@ void main() {
             return true;
           }).onSoundRefused(capture: 'mic', microphone: true, stillBlocked: () async => true);
       await pumpEventQueue();
+      expect(SharedPreferencesUtil().unlimitedLocalStorageEnabled, isTrue);
+      expect(SharedPreferencesUtil().getInt('fullPhoneNoticePausedAt'), 0);
       await SharedPreferencesUtil.reload();
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
       now = now.add(const Duration(minutes: 11));
     }
     expect(checks, 2);
@@ -154,7 +160,9 @@ class _RejectStorageSettings extends InMemorySharedPreferencesStore {
 
   @override
   Future<bool> setValue(String type, String key, Object value) async {
-    if (key == 'flutter.syncAlertsEnabled' || key == 'flutter.fullPhoneNoticePausedAt') return false;
+    if (key == 'flutter.syncAlertsEnabled' ||
+        key == 'flutter.fullPhoneNoticePausedAt' ||
+        key == 'flutter.unlimitedLocalStorageEnabled') return false;
     return super.setValue(type, key, value);
   }
 }

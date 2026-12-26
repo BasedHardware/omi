@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -100,6 +102,68 @@ void main() {
     phone().debugRefusePendantFrames = true;
   }
 
+  for (final pending in [false, true]) {
+    test('storage restored after stopped mic before platform reply=$pending', () async {
+      await boot(connected: false);
+      final gate = Completer<bool>();
+      FullPhoneNotice.instance = FullPhoneNotice(
+          now: () => now,
+          lifecycle: () => AppLifecycleState.paused,
+          show: (t, b, v) async {
+            if (!await v()) return false;
+            shown.add(t);
+            return pending ? await gate.future : true;
+          },
+          clear: (_) async {
+            cancels++;
+          });
+      await world.controller.startPhoneMic();
+      world.freeDiskBytes = 500 << 20;
+      for (int i = 0; i < 600; i++) input.frame(i);
+      input.interrupt();
+      await world.settle();
+      expect(shown, [_full]);
+      expect(cancels, 0);
+      world.freeDiskBytes = 720 << 20;
+      final release = await phone().reserveStorageSpool(2 << 20, admittedGeneration: phone().sessionGeneration);
+      expect(release, isNotNull);
+      release!();
+      expect(phone().retentionRisk, isNull);
+      gate.complete(true);
+      await world.settle();
+      expect(cancels, 1, reason: '720 MiB free, admission works and no storage risk');
+    });
+  }
+  for (final full in [true, false]) {
+    test('recovery during daily timestamp write before dispatch full=$full', () async {
+      await boot(connected: false);
+      final fake = _SlowStore({'flutter.uid': 'owner'});
+      SharedPreferences.setMockInitialValues({});
+      SharedPreferencesStorePlatform.instance = fake;
+      await SharedPreferencesUtil.init();
+      await world.controller.startPhoneMic();
+      world.freeDiskBytes = (full ? 500 : 800) << 20;
+      for (int i = 0; i < 600; i++) input.frame(i);
+      if (full) {
+        input.interrupt();
+      } else {
+        await phone().finalizeCurrentSession();
+      }
+      await world.settle();
+      expect(fake.started, isTrue);
+      expect(shown, isEmpty);
+      world.freeDiskBytes = 2048 << 20;
+      final release = await phone().reserveStorageSpool(2 << 20, admittedGeneration: phone().sessionGeneration);
+      expect(release, isNotNull);
+      release!();
+      expect(phone().retentionRisk, isNull);
+      fake.ack.complete();
+      await world.settle();
+      final key = full ? 'fullPhoneNoticePausedAt' : 'fullPhoneNoticeAlmostFullAt';
+      expect([shown.length, cancels, SharedPreferencesUtil().getInt(key) > 0], [0, 0, false],
+          reason: 'posts, cancels, cap spent at 2 GiB');
+    });
+  }
   for (final manual in [true, false]) {
     test('a final mic save refused below reserve warns even without a later frame, manual=$manual', () async {
       await boot(connected: false);
@@ -327,4 +391,18 @@ void main() {
     await pendantFrame();
     expect(shown, isEmpty);
   });
+}
+
+class _SlowStore extends InMemorySharedPreferencesStore {
+  _SlowStore(super.data) : super.withData();
+  final ack = Completer<void>();
+  bool started = false;
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    if (key.startsWith('flutter.fullPhoneNotice') && value != 0) {
+      started = true;
+      await ack.future;
+    }
+    return super.setValue(type, key, value);
+  }
 }

@@ -105,6 +105,7 @@ extension _CaptureFrameRouting on CaptureController {
           FullPhoneNotice.instance.onSoundRefused(
             capture: (deviceId, recording, phone.sessionGeneration, _preferences.uid),
             microphone: microphone,
+            requiredFreeBytes: phone.requiredFrameSpace(bytes),
             stillBlocked: () async =>
                 await phone.cannotSaveFrame(bytes) && (microphone || (activeRecordingId == recording && !_sendsLive)),
           );

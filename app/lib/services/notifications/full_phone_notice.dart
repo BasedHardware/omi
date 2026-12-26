@@ -38,6 +38,7 @@ class FullPhoneNotice {
   final Future<void> Function(int) _clear;
   final _triedAt = <(FullPhoneNoticeKind, bool), DateTime>{};
   int _spaceRevision = 0;
+  int? _requiredFreeBytes;
   FullPhoneNoticeKind? _active;
   DateTime? _refusedSince;
   DateTime? _lastRefusal;
@@ -50,6 +51,7 @@ class FullPhoneNotice {
   void reset({bool restarting = false}) {
     _refusedSince = _lastRefusal = null;
     _capture = null;
+    _requiredFreeBytes = null;
     _revision++;
     if (_active != null || restarting) _serialize(() => _clear(notificationId));
     _active = null;
@@ -63,9 +65,15 @@ class FullPhoneNotice {
     if (_lastRefusal != null || _active == FullPhoneNoticeKind.recordingPaused) reset();
   }
 
-  // A fresh volume measurement takes precedence over the advisory's transfer reservations.
-  void onSpaceRecovered() {
-    // Invalidate a low warning even while the platform is still accepting it.
+  // An interrupted recording has no next frame to signal recovery. The failed
+  // chunk can fit again before the low-space advisory clears.
+  void onSpaceMeasured(int freeBytes, {required bool low}) {
+    final required = _requiredFreeBytes;
+    if (required != null && freeBytes >= required) {
+      _triedAt.remove((FullPhoneNoticeKind.recordingPaused, _microphone));
+      reset();
+    }
+    if (low) return;
     _spaceRevision++;
     if (_active != FullPhoneNoticeKind.almostFull) return;
     _active = null;
@@ -85,11 +93,13 @@ class FullPhoneNotice {
     required Object capture,
     required bool microphone,
     required Future<bool> Function() stillBlocked,
+    int? requiredFreeBytes,
   }) {
     final now = _now();
     final gap = _lastRefusal == null ? null : now.difference(_lastRefusal!);
     if (gap != null && (gap.isNegative || gap > _maxFrameGap || capture != _capture)) reset();
     _capture = capture;
+    _requiredFreeBytes = requiredFreeBytes;
     _microphone = microphone;
     _lastRefusal = now;
     final since = _refusedSince ??= now;
@@ -157,17 +167,23 @@ class FullPhoneNotice {
       // the platform can accept a post. A failed write must never allow a post.
       final prefs = SharedPreferencesUtil();
       final previous = prefs.getInt(kind.shownAtKey);
+      Future<bool> restore() =>
+          previous == 0 ? prefs.remove(kind.shownAtKey) : prefs.saveInt(kind.shownAtKey, previous);
       var reserved = false;
       final accepted = await _show(title, body, () async {
         if (!current() || !await recheck() || !current()) return false;
-        reserved = await prefs.saveInt(kind.shownAtKey, _now().millisecondsSinceEpoch);
-        if (!reserved) await SharedPreferencesUtil.reload();
-        return reserved && current();
+        try {
+          reserved = await prefs.saveInt(kind.shownAtKey, _now().millisecondsSinceEpoch);
+        } finally {
+          // SharedPreferences cached the attempted write. Restore only this slot.
+          if (!reserved) await restore();
+        }
+        return reserved && current() && await recheck() && current();
       });
       if (!accepted) {
         // A platform refusal should allow another attempt. Keep the reservation
         // when the platform outcome is unknown (throw or process death).
-        if (reserved && !await prefs.saveInt(kind.shownAtKey, previous)) await SharedPreferencesUtil.reload();
+        if (reserved) await restore();
         return;
       }
       // A late cancellation still counts as an accepted notification.
