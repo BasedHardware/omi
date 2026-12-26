@@ -238,6 +238,8 @@ struct ServerMemory: Decodable, Identifiable {
   let userReview: Bool?
   var visibility: String
   let manuallyAdded: Bool
+  /// The person reworded this memory.
+  var edited = false
   let scoring: String?
   let source: String?
   // New fields for parity with Advice
@@ -289,6 +291,7 @@ struct ServerMemory: Decodable, Identifiable {
     case conversationId = "conversation_id"
     case userReview = "user_review"
     case manuallyAdded = "manually_added"
+    case edited
     case sourceApp = "source_app"
     case appId = "app_id"
     case captureConfidence = "capture_confidence"
@@ -406,6 +409,7 @@ struct ServerMemory: Decodable, Identifiable {
     visibility = wire?.visibility ?? (try? container.decode(String.self, forKey: .visibility)) ?? "private"
     manuallyAdded =
       wire?.manuallyAdded ?? (try? container.decode(Bool.self, forKey: .manuallyAdded)) ?? false
+    edited = wire?.edited ?? (try? container.decode(Bool.self, forKey: .edited)) ?? false
     scoring = wire?.scoring ?? (try? container.decode(String.self, forKey: .scoring))
     source = try container.decodeIfPresent(String.self, forKey: .source)
     confidence =

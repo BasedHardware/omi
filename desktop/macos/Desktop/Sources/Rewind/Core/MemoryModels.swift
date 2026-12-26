@@ -261,8 +261,10 @@ extension MemoryRecord {
       inputDeviceName: memory.inputDeviceName,
       headline: memory.headline,
       ledgerMetadataJson: Self.encodeLedgerMetadata(memory.ledgerMetadata),
-      ledgerEvidenceJson: Self.encodeLedgerEvidence(memory.evidence, preserveEmpty: memory.evidenceIsExplicit),
-      ledgerEvidenceRevision: memory.evidenceIsExplicit ? memory.updatedAt : nil,
+      ledgerEvidenceJson: memory.evidenceState == .invalid
+        ? MemoryLedgerEvidence.unreadable
+        : Self.encodeLedgerEvidence(memory.evidence, preserveEmpty: memory.evidenceIsExplicit),
+      ledgerEvidenceRevision: memory.evidenceState == .absent ? nil : memory.updatedAt,
       primaryCaptureDevice: memory.primaryCaptureDevice,
       captureDeviceIdsJson: encodeCaptureDeviceIds(memory.captureDeviceIds),
       isRead: memory.isRead,
@@ -335,6 +337,9 @@ extension MemoryRecord {
         || (ledgerEvidenceRevision.map { memory.updatedAt >= $0 } ?? false)
     {
       self.ledgerEvidenceJson = Self.encodeLedgerEvidence(memory.evidence, preserveEmpty: true)
+      self.ledgerEvidenceRevision = memory.updatedAt
+    } else if memory.evidenceState == .invalid, ledgerEvidenceJson == nil {
+      self.ledgerEvidenceJson = MemoryLedgerEvidence.unreadable
       self.ledgerEvidenceRevision = memory.updatedAt
     }
 
@@ -427,8 +432,7 @@ extension MemoryRecord {
     if ledgerEvidenceJson != nil {
       guard let revision = ledgerEvidenceRevision, memory.updatedAt >= revision else { return false }
     }
-    let current = MemoryLedgerEvidence.decode(ledgerEvidenceJson)
-    let payloadChanged = ledgerEvidenceJson == nil || current != memory.evidence
+    let payloadChanged = MemoryLedgerEvidence.state(ledgerEvidenceJson) != memory.evidenceState
     let revisionChanged = ledgerEvidenceRevision != memory.updatedAt
     guard payloadChanged || revisionChanged else {
       return false
@@ -504,8 +508,7 @@ extension MemoryRecord {
       windowTitle: windowTitle,
       headline: headline,
       ledgerMetadata: ledgerMetadata,
-      evidence: MemoryLedgerEvidence.decode(ledgerEvidenceJson),
-      evidenceIsExplicit: ledgerEvidenceJson != nil,
+      evidenceState: MemoryLedgerEvidence.state(ledgerEvidenceJson),
       primaryCaptureDevice: primaryCaptureDevice,
       captureDeviceIds: captureDeviceIds
     )
