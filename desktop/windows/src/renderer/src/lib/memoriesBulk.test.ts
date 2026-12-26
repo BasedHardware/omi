@@ -451,77 +451,91 @@ describe('deleteMemoriesPaced looks again before every delete', () => {
     expect(omiApiDelete).toHaveBeenCalledTimes(1)
   })
 
-  it.each([409, 503])('tries again after a %i', async (code) => {
+  // Only a 429 proves that nothing happened. Anything else ends with this one try.
+  it.each([
+    [400, 'failed'],
+    [409, 'failed'],
+    [500, 'unclear'],
+    [503, 'unclear']
+  ])('does not try again after a %i, calls it %s and goes on', async (code, outcome) => {
     omiApiDelete.mockRejectedValueOnce(status(code)).mockResolvedValue({})
-    const run = deleteMemoriesPaced(picks('a'), () => {})
+    const onResult = vi.fn()
+    const run = deleteMemoriesPaced(picks('a', 'b'), onResult)
     await vi.runAllTimersAsync()
-    expect(await run).toEqual({
-      deleted: 1,
-      failed: 0,
-      changed: 0,
-      unclear: 0,
-      firstError: undefined
-    })
+    expect(await run).toMatchObject({ deleted: 1, [outcome]: 1, firstError: `HTTP ${code}` })
+    expect(onResult.mock.calls.map((c) => c.slice(0, 2))).toEqual([
+      ['a', outcome],
+      ['b', 'deleted']
+    ])
+    expect(deletedPaths()).toEqual(['/v3/memories/a', '/v3/memories/b'])
   })
 
-  it('gives up on one memory after three server errors and goes on with the next', async () => {
-    omiApiDelete.mockImplementation(async (path: string) => {
-      if (path.endsWith('/a')) throw status(500)
-    })
-    const run = deleteMemoriesPaced(picks('a', 'b'), () => {})
-    await vi.runAllTimersAsync()
-    expect(await run).toEqual({
-      deleted: 1,
-      failed: 0,
-      changed: 0,
-      unclear: 1,
-      firstError: 'HTTP 500'
-    })
-    expect(omiApiDelete).toHaveBeenCalledTimes(4)
-  })
-
-  it('counts a delete that went through although its answer got lost', async () => {
+  it('never calls a delete confirmed or changed when its answer got lost', async () => {
     omiApiDelete.mockImplementation(async () => {
       serve()
       throw new Error('Network Error')
     })
     const run = deleteMemoriesPaced(picks('a'), () => {})
     await vi.runAllTimersAsync()
-    expect(await run).toEqual({
-      deleted: 1,
-      failed: 0,
-      changed: 0,
-      unclear: 0,
-      firstError: undefined
-    })
+    expect(await run).toMatchObject({ deleted: 0, changed: 0, unclear: 1 })
+    expect(omiApiDelete).toHaveBeenCalledTimes(1)
   })
 
-  it('says so when the answer got lost and the memory cannot be looked up after it', async () => {
+  it('does not claim a memory that somebody else deleted after the lookup', async () => {
+    omiApiDelete.mockRejectedValue(status(404))
+    const onResult = vi.fn()
+    await deleteMemoriesPaced(picks('a'), onResult)
+    expect(onResult.mock.calls[0].slice(1)).toEqual([
+      'changed',
+      expect.objectContaining({ deleted: 0, changed: 1 }),
+      undefined
+    ])
+  })
+
+  it('calls it failed when the request never left, for example without a token', async () => {
+    omiApiDelete.mockRejectedValue(Object.assign(new Error('no token'), { notSent: true }))
+    const run = deleteMemoriesPaced(picks('a'), () => {})
+    await vi.runAllTimersAsync()
+    expect(await run).toMatchObject({ failed: 1, unclear: 0, firstError: 'no token' })
+  })
+
+  it.each([
+    ['0', 3000],
+    ['soon', 3000],
+    ['7', 7000]
+  ])('after a 429 with Retry-After %s it waits %i ms', async (header, ms) => {
+    omiApiDelete
+      .mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': header } } })
+      .mockResolvedValue({})
+    const run = deleteMemoriesPaced(picks('a'), () => {})
+    await vi.advanceTimersByTimeAsync(ms - 1)
+    expect(omiApiDelete).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(omiApiDelete).toHaveBeenCalledTimes(2)
+    await run
+  })
+
+  it('names the first reason, not the last', async () => {
+    omiApiDelete.mockRejectedValueOnce(status(400)).mockRejectedValueOnce(status(403))
+    const run = deleteMemoriesPaced(picks('a', 'b'), () => {})
+    await vi.runAllTimersAsync()
+    expect((await run).firstError).toBe('HTTP 400')
+  })
+
+  it('keeps the lost answer in the count when the run ends at the next lookup', async () => {
     omiApiDelete.mockImplementation(async () => {
       omiApiGet.mockReset().mockRejectedValue(new Error('offline'))
       throw new Error('Network Error')
     })
-    const onResult = vi.fn()
-    const run = deleteMemoriesPaced(picks('a', 'b'), onResult)
+    const run = deleteMemoriesPaced(picks('a', 'b'), () => {})
     await vi.runAllTimersAsync()
-    const tally = { deleted: 0, failed: 0, changed: 0, unclear: 1 }
-    expect(await run).toEqual({ ...tally, firstError: 'offline' })
-    expect(onResult.mock.calls).toEqual([['a', 'unclear', tally]])
-  })
-
-  it('keeps a lost answer unclear when Stop is pressed before the next lookup', async () => {
-    let stop = false
-    omiApiDelete.mockImplementation(async () => {
-      stop = true
-      throw new Error('Network Error')
+    expect(await run).toEqual({
+      deleted: 0,
+      failed: 0,
+      changed: 0,
+      unclear: 1,
+      firstError: 'Network Error'
     })
-    const run = deleteMemoriesPaced(
-      picks('a', 'b'),
-      () => {},
-      () => stop
-    )
-    await vi.runAllTimersAsync()
-    expect(await run).toMatchObject({ deleted: 0, failed: 0, unclear: 1 })
   })
 
   it('does not call a delete unclear that was held back before it was sent', async () => {
@@ -553,22 +567,6 @@ describe('deleteMemoriesPaced looks again before every delete', () => {
     await vi.runAllTimersAsync()
     expect(await run).toMatchObject({ deleted: 0, failed: 1, firstError: 'HTTP 429' })
     expect(omiApiDelete).toHaveBeenCalledTimes(30)
-  })
-
-  it('ends the pause after a server error within a poll interval of Stop', async () => {
-    omiApiDelete.mockRejectedValue(status(409))
-    let stop = false
-    let settled = false
-    const run = deleteMemoriesPaced(
-      picks('a'),
-      () => {},
-      () => stop
-    ).then(() => (settled = true))
-    await vi.advanceTimersByTimeAsync(250)
-    stop = true
-    await vi.advanceTimersByTimeAsync(250)
-    expect(settled).toBe(true) // the pause itself takes 1000ms
-    await run
   })
 
   it('looks nothing up for a run that has ended, and gives no reason for it', async () => {

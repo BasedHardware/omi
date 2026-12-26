@@ -37,6 +37,7 @@ vi.mock('./LiveConversation', () => ({ LiveConversation: stub('live') }))
 vi.mock('./ConversationDetail', () => ({ ConversationDetail: stub('detail') }))
 
 import { MainViews } from '../components/layout/MainViews'
+import { reconcileAccountForSignIn } from '../lib/authTeardown'
 
 function Harness(): React.JSX.Element {
   const navigate = useNavigate()
@@ -72,9 +73,9 @@ async function startPausedRun(): Promise<void> {
 describe('Memories — leaving the tab during Delete selected', () => {
   vi.setConfig({ testTimeout: 15_000 })
 
-  beforeEach(() => {
+  beforeEach(async () => {
     h.auth.currentUser = { uid: 'A' }
-    localStorage.setItem('omi.lastSignedInUid', 'A')
+    await reconcileAccountForSignIn('A')
     h.get.mockReset().mockImplementation(async (_path, o?: { params?: { offset?: number } }) => ({
       data: o?.params?.offset ? [] : [mem('a'), mem('b')]
     }))

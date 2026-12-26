@@ -6,16 +6,19 @@ type RefreshOutcome = { status: 'ok'; token: string } | { status: 'dead' } | { s
 
 const h = vi.hoisted(() => ({
   refreshIdToken: vi.fn<() => Promise<RefreshOutcome>>(),
-  forceReauth: vi.fn(async () => {})
+  forceReauth: vi.fn(async () => {}),
+  deviceHash: vi.fn(async () => 'hash')
 }))
 
 vi.mock('./firebase', () => ({ auth: { currentUser: null } }))
+vi.mock('./clientDevice', () => ({ getWindowsDeviceIdHash: h.deviceHash }))
 vi.mock('./authSession', () => ({
   refreshIdToken: h.refreshIdToken,
   forceReauth: h.forceReauth
 }))
 
-import { applyPlatformHeaders, responseErrorHandler, setAppVersion, omiApi } from './apiClient'
+import { applyPlatformHeaders, omiApi, responseErrorHandler, setAppVersion } from './apiClient'
+import { auth } from './firebase'
 
 type HeaderConfig = { headers: Record<string, unknown> }
 
@@ -60,6 +63,42 @@ describe('responseErrorHandler — 401 handling', () => {
       notSent: true
     })
     expect(adapter).not.toHaveBeenCalled()
+  })
+
+  it.each(['token', 'device'])(
+    'asks the owner check again after waiting for the %s',
+    async (at) => {
+      let there = true
+      const signedIn = auth as unknown as { currentUser: unknown }
+      signedIn.currentUser = {
+        getIdToken: async () => {
+          there = at !== 'token'
+          return 'token'
+        }
+      }
+      h.deviceHash.mockImplementationOnce(async () => {
+        there = at !== 'device' // back again after the token: only the check right there sees it
+        return 'hash'
+      })
+      const adapter = vi.fn()
+      const options = { adapter, __canSend: () => there }
+      await expect(omiApi.delete('/v3/memories/a', options as object)).rejects.toMatchObject({
+        notSent: true
+      })
+      expect(adapter).not.toHaveBeenCalled()
+      signedIn.currentUser = null
+    }
+  )
+
+  it('marks a request without a token as never sent, but not one without an answer', async () => {
+    const signedIn = auth as unknown as { currentUser: unknown }
+    signedIn.currentUser = { getIdToken: () => Promise.reject(new Error('no token')) }
+    await expect(omiApi.get('/x')).rejects.toMatchObject({ message: 'no token', notSent: true })
+    signedIn.currentUser = null
+    const adapter = (): Promise<never> => Promise.reject(new Error('Network Error'))
+    const lost = await omiApi.get('/x', { adapter }).catch((e) => e)
+    expect(lost.message).toBe('Network Error')
+    expect(lost.notSent).toBeUndefined()
   })
 
   it('an owner change during refresh cannot reauthenticate the replacement owner', async () => {

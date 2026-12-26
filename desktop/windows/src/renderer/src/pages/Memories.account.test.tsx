@@ -3,7 +3,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { Memory } from '../hooks/useMemories'
+import { reconcileAccountForSignIn } from '../lib/authTeardown'
 import { cache, publish, resetMemoriesCache } from '../lib/memoriesCache'
+import { endSessions } from '../lib/ownerGuard'
 
 // Both accounts hold the same text, so the same ids. Whatever A clicked must never reach B.
 // The page stays mounted here, as it does while the app is still switching accounts.
@@ -13,7 +15,9 @@ const h = vi.hoisted(() => ({
   auth: { currentUser: null as { uid: string } | null },
   listeners: new Set<(user: { uid: string } | null) => void>(),
   sent: [] as string[],
-  onGet: (): void => {},
+  content: {} as Record<string, string>,
+  slow: [] as number[],
+  onGet: (): void | Promise<void> => {},
   toast: vi.fn()
 }))
 vi.mock('../lib/firebase', () => ({
@@ -39,8 +43,14 @@ vi.mock('../lib/apiClient', () => {
       get: async (path: string, config?: Config) => {
         send('GET', path, config)
         const who = h.auth.currentUser?.uid
-        h.onGet()
-        return { data: config?.params?.offset ? [] : [mem('a', who), mem('b', who)] }
+        await h.onGet()
+        const rows = [mem('a', who), mem('b', who)]
+        const wait = config?.params?.offset ? undefined : h.slow.shift()
+        if (wait) {
+          await new Promise((r) => setTimeout(r, wait))
+          return { data: [mem('a', who), mem('b', who)] } // as it is when the answer leaves
+        }
+        return { data: config?.params?.offset ? [] : rows }
       },
       delete: async (path: string, config?: Config) => send('DELETE', path, config)
     }
@@ -51,7 +61,7 @@ import { Memories } from './Memories'
 
 function mem(id: string, uid = 'A'): Record<string, string> {
   const at = '2026-01-01T00:00:00Z'
-  return { id, uid, content: `Memory ${id}`, created_at: at, updated_at: at }
+  return { id, uid, content: h.content[id] ?? `Memory ${id}`, created_at: at, updated_at: at }
 }
 const deletes = (): string[] => h.sent.filter((s) => s.includes('DELETE'))
 const tick = (ms: number): Promise<void> =>
@@ -61,8 +71,8 @@ const tick = (ms: number): Promise<void> =>
 /** `ready`: the app has finished switching this device to the account. */
 async function signIn(uid: string | null, ready = false): Promise<void> {
   h.auth.currentUser = uid ? { uid } : null
-  if (uid && ready) localStorage.setItem('omi.lastSignedInUid', uid)
   await act(async () => h.listeners.forEach((fn) => fn(h.auth.currentUser)))
+  if (uid && ready) await act(() => reconcileAccountForSignIn(uid))
 }
 async function clickDelete(id: string): Promise<void> {
   fireEvent.click(screen.getByText(`Memory ${id}`))
@@ -81,6 +91,8 @@ describe('Memories — what one account chose is never sent for another', () => 
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     localStorage.clear()
     h.sent.length = 0
+    h.slow.length = 0
+    h.content = {}
     h.onGet = () => {}
     h.toast.mockClear()
     resetMemoriesCache()
@@ -126,7 +138,8 @@ describe('Memories — what one account chose is never sent for another', () => 
     async (how) => {
       await clickDelete('a')
       h.auth.currentUser = { uid: 'B' }
-      localStorage.setItem('omi.lastSignedInUid', 'B')
+      await act(() => reconcileAccountForSignIn('B'))
+      act(() => publish([mem('a', 'B'), mem('b', 'B')] as unknown as Memory[]))
       if (how === 'dismissal') fireEvent.click(screen.getByLabelText('Dismiss and delete now'))
       if (how === 'replacement') await clickDelete('b')
       await tick(how === 'replacement' ? 1000 : 6000)
@@ -184,7 +197,7 @@ describe('Memories — what one account chose is never sent for another', () => 
   it('ignores a click on an old selection before the other sign-in is announced', async () => {
     await selectAll()
     h.auth.currentUser = { uid: 'B' }
-    localStorage.setItem('omi.lastSignedInUid', 'B')
+    await act(() => reconcileAccountForSignIn('B'))
     fireEvent.click(screen.getByText('Delete selected (2)'))
     await tick(5000)
     expect(window.confirm).not.toHaveBeenCalled()
@@ -215,5 +228,112 @@ describe('Memories — what one account chose is never sent for another', () => 
       'Deleted 1 of 2',
       expect.objectContaining({ body: '1 not tried, the account was signed out or changed.' })
     )
+  })
+
+  it.each(['a single delete', 'a selection'])(
+    'drops %s when the person starts to sign out',
+    async (what) => {
+      if (what === 'a selection') await selectAll()
+      else {
+        await clickDelete('a')
+        await tick(4000)
+      }
+      let over = (): void => {}
+      act(() => (over = endSessions()))
+      expect(screen.queryByText('Undo')).toBeNull()
+      expect(screen.queryByText('Delete selected (2)')).toBeNull()
+      await tick(6000)
+      act(over)
+      expect(deletes()).toEqual([])
+    }
+  )
+
+  it('keeps an open draft and an open memory from the next account', async () => {
+    fireEvent.click(screen.getByText('New'))
+    const box = (): HTMLElement | null =>
+      screen.queryByPlaceholderText('Something Omi should remember about you…')
+    fireEvent.change(box()!, { target: { value: 'Only for A' } })
+    fireEvent.click(screen.getByText('Memory a'))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    await signIn('B')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(box()).toBeNull()
+    fireEvent.click(screen.getByText('New'))
+    expect((box() as HTMLTextAreaElement).value).toBe('')
+  })
+})
+
+describe('Memories — only the text that was ticked or clicked is deleted', () => {
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    h.sent.length = 0
+    h.slow.length = 0
+    h.content = {}
+    h.onGet = () => {}
+    h.toast.mockClear()
+    await signIn('A', true)
+    act(() => publish([mem('a'), mem('b')] as unknown as Memory[]))
+    cache.loaded = true
+    render(
+      <MemoryRouter>
+        <Memories />
+      </MemoryRouter>
+    )
+  })
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('drops a slow list that arrives after Done and a newer Select', async () => {
+    h.slow.push(2000)
+    fireEvent.click(screen.getByText('Select'))
+    await tick(100)
+    fireEvent.click(screen.getByText('Done'))
+    fireEvent.click(screen.getByText('Select'))
+    await tick(100)
+    fireEvent.click(screen.getByText('Memory a'))
+    h.content.a = 'Unseen text'
+    await tick(3000)
+    expect(screen.queryByText('Unseen text')).toBeNull()
+    expect(screen.queryByText('Loading all…')).toBeNull()
+    fireEvent.click(screen.getByText('Delete selected (1)'))
+    await tick(3000)
+    expect(deletes()).toEqual([])
+    expect(h.toast).toHaveBeenCalledWith(
+      'Nothing was deleted',
+      expect.objectContaining({ body: '1 had changed or were already gone.' })
+    )
+  })
+
+  it('says nothing about a list that failed after Done', async () => {
+    let fail = (_: Error): void => {}
+    h.onGet = () => new Promise((_, reject) => (fail = reject))
+    fireEvent.click(screen.getByText('Select'))
+    fireEvent.click(screen.getByText('Done'))
+    await tick(0)
+    fail(new Error('offline'))
+    await tick(100)
+    expect(h.toast).not.toHaveBeenCalled()
+  })
+
+  it('goes by the text at the time of the tick, also with Select all', async () => {
+    await selectAll()
+    h.content.b = 'Changed on the phone'
+    fireEvent.click(screen.getByText('Delete selected (2)'))
+    await tick(5000)
+    expect(deletes()).toEqual(['A DELETE /v3/memories/a'])
+  })
+
+  it('leaves a single memory alone that was changed during the Undo time', async () => {
+    await clickDelete('a')
+    await tick(2000)
+    h.content.a = 'Changed on the phone'
+    await tick(4000)
+    expect(deletes()).toEqual([])
+    expect(screen.getByText('Changed on the phone')).toBeTruthy()
+    expect(h.toast.mock.calls.map((c) => c[0])).toEqual(['Memory not deleted'])
   })
 })

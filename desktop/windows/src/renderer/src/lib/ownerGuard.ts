@@ -1,7 +1,7 @@
 // Work that outlives one request (timers, paced loops, multi-step jobs) belongs to the
 // account that started it. It captures the owner first and asks again after every wait.
 import { auth, onAuthStateChanged } from './firebase'
-import { LAST_UID_KEY } from './authTeardown'
+import { accountReady, LAST_UID_KEY } from './authTeardown'
 
 /**
  * A check that stays true while the account signed in now is still signed in. It is
@@ -43,18 +43,41 @@ function watchAccount(): void {
   })
 }
 
+// True from the moment the person signs out until that is over. Firebase still reports the
+// account during most of it.
+let signingOut = false
+
+/** Ends every session now, before the local wipe. Returns what to call when it is over. */
+export function endSessions(): () => void {
+  signingOut = true
+  accountChanges++
+  changeListeners.forEach((fn) => fn())
+  return () => {
+    signingOut = false
+  }
+}
+
 /**
- * captureOwner for something a person chose on screen, such as a selection to delete. A
- * sign-out or another account ends it for good, also when the same person signs in again.
+ * For something a person chose on screen, such as a selection to delete, and for lists that
+ * are stored under their account. True only while Firebase, the stored uid and the prepared
+ * local data all name the account it started with. A sign-out or another account ends it for
+ * good, also when the same person signs in again.
  */
 export function captureSession(): () => boolean {
   watchAccount()
-  const sameOwner = captureOwner()
+  const uid = auth.currentUser?.uid
   const start = accountChanges
-  return () => accountChanges === start && sameOwner()
+  const holds = (): boolean =>
+    !!uid &&
+    !signingOut &&
+    accountChanges === start &&
+    auth.currentUser?.uid === uid &&
+    localStorage.getItem(LAST_UID_KEY) === uid &&
+    accountReady(uid)
+  return holds() ? holds : () => false
 }
 
-/** Calls `fn` after each sign-out and each sign-in of another account. */
+/** Calls `fn` when a sign-out starts, and after each sign-out or sign-in of another account. */
 export function onAccountChange(fn: () => void): () => void {
   watchAccount()
   changeListeners.add(fn)

@@ -136,12 +136,12 @@ function makeClient(baseURL: string): AxiosInstance {
   // request doesn't lock the UI in a perpetual loading state.
   const client = axios.create({ baseURL, timeout: 12_000 })
 
-  client.interceptors.request.use(async (config) => {
+  const prepare = async (
+    config: InternalAxiosRequestConfig
+  ): Promise<InternalAxiosRequestConfig> => {
     const canSend = (config as RetryConfig).__canSend
-    // `notSent` tells a caller that this attempt never reached the server.
     const checkOwner = async (): Promise<void> => {
-      if (canSend && !(await canSend()))
-        throw Object.assign(new Error('Request owner changed'), { notSent: true })
+      if (canSend && !(await canSend())) throw new Error('Request owner changed')
     }
     await checkOwner()
     // Platform + version tag on every request — same convention as the macOS/
@@ -164,7 +164,14 @@ function makeClient(baseURL: string): AxiosInstance {
     config.headers['X-Device-Id-Hash'] = await getWindowsDeviceIdHash()
     await checkOwner()
     return config
-  })
+  }
+  // Whatever fails before the request leaves is marked `notSent`, so that a caller can tell
+  // it from a lost answer.
+  client.interceptors.request.use((config) =>
+    prepare(config).catch((e) => {
+      throw Object.assign(e as Error, { notSent: true })
+    })
+  )
 
   client.interceptors.response.use(undefined, (error) => responseErrorHandler(client, error))
 

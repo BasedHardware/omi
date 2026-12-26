@@ -195,7 +195,11 @@ export function Memories(): React.JSX.Element {
   const allOwner = useRef<() => boolean>(() => false)
   const [loadingAll, setLoadingAll] = useState(false)
   const [manageFilter, setManageFilter] = useState('')
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  // By id, each with the row as it was when it was ticked: that text is what may be deleted,
+  // whatever the list shows later.
+  const [selected, setSelected] = useState<Map<string, Memory>>(new Map())
+  // Counts the loads of `all`, so that a slow one is dropped after Done or a newer Select.
+  const allLoad = useRef(0)
   const [deleting, setDeleting] = useState(false)
   const [tally, setTally] = useState({ deleted: 0, failed: 0, changed: 0, unclear: 0 })
   const stopRef = useRef({ stop: false }).current
@@ -216,11 +220,15 @@ export function Memories(): React.JSX.Element {
       onAccountChange(() => {
         setPendingDelete(null)
         committedDeleteIds.current.clear()
+        setComposing(false)
+        setDraft('')
         setDetailMemory(null)
         setManage(false)
         setManageFilter('')
         setAll(null)
-        setSelected(new Set())
+        allLoad.current++
+        setLoadingAll(false)
+        setSelected(new Map())
       }),
     []
   )
@@ -278,20 +286,24 @@ export function Memories(): React.JSX.Element {
 
   // Commit a held delete to the server. Idempotent per id (see
   // committedDeleteIds). Clears the pending slot if it still points at this
-  // memory. Failures revert inside deleteMemory + surface a toast, and release
-  // the id so the delete can be retried.
+  // memory. Without a confirmed delete the row comes back (see deleteMemory), a toast
+  // says why, and the id is released so the delete can be tried again.
   const commitDelete = async (m: Memory, sameOwner: () => boolean): Promise<void> => {
     if (!sameOwner()) return
     if (committedDeleteIds.current.has(m.id)) return
     committedDeleteIds.current.add(m.id)
     setPendingDelete((cur) => (cur?.memory.id === m.id ? null : cur))
-    try {
-      await deleteMemory(m.id, sameOwner)
-    } catch (e) {
-      if (!sameOwner()) return
-      committedDeleteIds.current.delete(m.id)
-      toast('Could not delete memory', { tone: 'error', body: (e as Error).message })
-    }
+    const { outcome, reason } = await deleteMemory(m, sameOwner)
+    if (outcome === 'deleted' || !sameOwner()) return
+    committedDeleteIds.current.delete(m.id)
+    if (outcome === 'changed')
+      toast('Memory not deleted', { tone: 'warn', body: 'It had changed or was already gone.' })
+    else if (outcome === 'unclear')
+      toast('Could not confirm the deletion', {
+        tone: 'warn',
+        body: 'There was no clear answer. The memory may have been deleted.'
+      })
+    else toast('Could not delete memory', { tone: 'error', body: reason })
   }
 
   const requestDelete = (m: Memory): void => {
@@ -318,25 +330,28 @@ export function Memories(): React.JSX.Element {
         toast('Could not load all memories', { tone: 'error', body: ACCOUNT_NOT_READY })
         return
       }
+      const load = ++allLoad.current
       setManage(true)
       setLoadingAll(true)
       try {
         const list = await fetchAllMemories({ canSend: sameOwner })
-        if (!sameOwner()) return
+        if (load !== allLoad.current || !sameOwner()) return
         allOwner.current = sameOwner
         setAll(list)
       } catch (e) {
-        if (!sameOwner()) return
+        if (load !== allLoad.current || !sameOwner()) return
         toast('Could not load all memories', { tone: 'error', body: (e as Error).message })
       } finally {
-        setLoadingAll(false)
+        if (load === allLoad.current) setLoadingAll(false)
       }
     } else setManage(true)
   }
 
   const exitManage = (): void => {
     setManage(false)
-    setSelected(new Set())
+    allLoad.current++
+    setLoadingAll(false)
+    setSelected(new Map())
     setManageFilter('')
   }
 
@@ -393,22 +408,21 @@ export function Memories(): React.JSX.Element {
     : manageSource
   const manageRendered = manageFiltered.slice(0, RENDER_CAP)
 
-  const toggleSel = (id: string): void =>
+  const toggleSel = (m: Memory): void =>
     setSelected((s) => {
-      const n = new Set(s)
-      if (n.has(id)) n.delete(id)
-      else n.add(id)
+      const n = new Map(s)
+      if (!n.delete(m.id)) n.set(m.id, m)
       return n
     })
-  const selectAllFiltered = (): void => setSelected(new Set(manageFiltered.map((m) => m.id)))
-  const clearSel = (): void => setSelected(new Set())
+  const selectAllFiltered = (): void => setSelected(new Map(manageFiltered.map((m) => [m.id, m])))
+  const clearSel = (): void => setSelected(new Map())
 
   const deleteSelected = async (): Promise<void> => {
     const sameOwner = allOwner.current
     if (selected.size === 0 || deleting || !sameOwner()) return
     if (
       !window.confirm(
-        `Delete ${selected.size} selected memories? We check each memory again and skip it if its text differs from what you selected. Edits after that check can still be deleted. Stop or leave this page to prevent further delete requests. A request already sent may finish. This cannot be undone.`
+        `Delete ${selected.size} selected ${selected.size === 1 ? 'memory' : 'memories'}? We check each memory again and skip it if its text differs from what you selected. Edits after that check can still be deleted. Stop or leave this page to prevent further delete requests for this selection. A request already sent may finish. If you only close the window, deleting goes on in the background. This cannot be undone.`
       )
     )
       return
@@ -416,7 +430,7 @@ export function Memories(): React.JSX.Element {
     stopRef.stop = false
     leftPage.current = false
     setTally({ deleted: 0, failed: 0, changed: 0, unclear: 0 })
-    const picked = manageSource.filter((m) => selected.has(m.id))
+    const picked = [...selected.values()]
     const res = await deleteMemoriesPaced(
       picked,
       (id, outcome, t, now) => {
@@ -425,7 +439,7 @@ export function Memories(): React.JSX.Element {
         const stays = outcome === 'changed' && now ? [now] : []
         setAll((prev) => (prev ?? []).flatMap((m) => (m.id === id ? stays : [m])))
         setSelected((s) => {
-          const n = new Set(s)
+          const n = new Map(s)
           n.delete(id)
           return n
         })
@@ -747,7 +761,7 @@ export function Memories(): React.JSX.Element {
               return (
                 <li
                   key={m.id}
-                  onClick={() => !deleting && toggleSel(m.id)}
+                  onClick={() => !deleting && toggleSel(m)}
                   className={`surface-card-interactive group cursor-pointer p-5 ${
                     isSel ? 'ring-2 ring-white/40' : ''
                   }`}
@@ -757,7 +771,7 @@ export function Memories(): React.JSX.Element {
                       type="checkbox"
                       checked={isSel}
                       disabled={deleting}
-                      onChange={() => toggleSel(m.id)}
+                      onChange={() => toggleSel(m)}
                       onClick={(e) => e.stopPropagation()}
                       className="mt-1.5 h-4 w-4 shrink-0"
                     />

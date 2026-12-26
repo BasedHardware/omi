@@ -173,15 +173,12 @@ export type DeleteOutcome = 'deleted' | 'failed' | 'changed' | 'unclear'
 export type BulkDeleteTally = Record<DeleteOutcome, number>
 export type PickedMemory = Pick<Memory, 'id' | 'content'>
 
-// Tries for one memory when the account is busy (409), the server errs or the network drops.
-const TROUBLE_TRIES = 3
-
 // Delete the memories the person picked, one at a time, ~1.1s apart, waiting out 429s
-// (honoring Retry-After). Right before each delete, retries included, the memory is looked
+// (honoring Retry-After). Right before each delete, also after a 429, the memory is looked
 // up again: if it no longer reads the way the person saw it, or is gone, it is left alone
-// and counted as `changed`. If it cannot be looked up, the run ends there. A delete that was
-// sent without a clear answer counts as `unclear`, never as failed or untouched. `onResult`
-// fires after each memory, with its present version when it stays. `shouldStop` is rechecked after
+// and counted as `changed`. If it cannot be looked up, the run ends there. Nothing but a 429
+// is tried again: only that answer proves that the delete did not happen. `onResult` fires
+// after each memory, with its present version when it stays. `shouldStop` is rechecked after
 // every wait and lookup. A memory reached by neither fires no `onResult`: it still exists.
 export async function deleteMemoriesPaced(
   picked: PickedMemory[],
@@ -195,27 +192,17 @@ export async function deleteMemoriesPaced(
     const { id, content } = picked[i]
     let outcome: DeleteOutcome | undefined
     let now: Memory | undefined
-    let troubles = 0
-    let unclear = false
-    const endHere = (): BulkDeleteTally & { firstError?: string } => {
-      if (unclear) {
-        tally.unclear++
-        onResult(id, 'unclear', { ...tally })
-      }
-      return { ...tally, firstError }
-    }
     for (let attempt = 0; attempt < 30 && !outcome; attempt++) {
-      if (shouldStop?.()) return endHere()
+      if (shouldStop?.()) return { ...tally, firstError }
       try {
         now = (await fetchAllMemories({ untilId: id, canSend })).find((m) => m.id === id)
       } catch (e) {
         if (!shouldStop?.()) firstError ??= (e as Error).message
-        return endHere()
+        return { ...tally, firstError }
       }
-      if (shouldStop?.()) return endHere()
+      if (shouldStop?.()) return { ...tally, firstError }
       if (!now || now.content !== content) {
-        // Gone after a try that got no clear answer: that try did delete it.
-        outcome = !now && troubles > 0 ? 'deleted' : 'changed'
+        outcome = 'changed'
         break
       }
       try {
@@ -225,33 +212,30 @@ export async function deleteMemoriesPaced(
         await omiApi.delete(`/v3/memories/${id}`, options as object)
         outcome = 'deleted'
       } catch (e) {
-        const resp = (e as { response?: { status?: number; headers?: Record<string, string> } })
-          .response
-        const status = resp?.status
-        const notSent = (e as { notSent?: boolean }).notSent === true
-        if (!notSent && (status === undefined || status >= 500)) unclear = true
+        const { response, notSent, message } = e as Error & {
+          response?: { status?: number; headers?: Record<string, string> }
+          notSent?: boolean
+        }
+        const status = response?.status
+        if (notSent && shouldStop?.()) return { ...tally, firstError }
         if (status === 404) {
-          outcome = 'deleted' // already gone
+          outcome = 'changed' // somebody else deleted it since the lookup
+          now = undefined
         } else if (status === 429) {
-          const ra = Number(resp?.headers?.['retry-after'])
+          const ra = Number(response?.headers?.['retry-after'])
           await waitInterruptible(
             Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.min(3000 * 1.6 ** attempt, 60_000),
             shouldStop
           )
-        } else if (
-          (status === undefined || status === 409 || status >= 500) &&
-          ++troubles < TROUBLE_TRIES
-        ) {
-          await waitInterruptible(1000 * troubles, shouldStop)
         } else {
-          firstError ??= status ? `HTTP ${status}` : (e as Error).message
-          outcome = unclear ? 'unclear' : 'failed'
+          firstError ??= status ? `HTTP ${status}` : message
+          outcome = notSent || (status && status < 500) ? 'failed' : 'unclear'
         }
       }
     }
     if (!outcome) {
       firstError ??= 'HTTP 429'
-      outcome = unclear ? 'unclear' : 'failed'
+      outcome = 'failed'
     }
     tally[outcome]++
     onResult(id, outcome, { ...tally }, now)

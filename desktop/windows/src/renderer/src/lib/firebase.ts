@@ -10,6 +10,7 @@ import {
   type User
 } from 'firebase/auth'
 import { accountReady, teardownUserData, whenAccountReady } from './authTeardown'
+import { endSessions } from './ownerGuard'
 import { encryptedAuthPersistence, scrubLegacyPlaintextAuth } from './encryptedAuthPersistence'
 import { isByokActive } from '../../../shared/byok'
 import type { SignInProvider } from '../../../shared/types'
@@ -99,6 +100,8 @@ export async function signOutUser(): Promise<void> {
   // "enrolled" with no keys (which would 403 its own next requests). Best-effort.
   // The session may end while we wait, so note first whose data has to go.
   const uid = auth.currentUser?.uid ?? null
+  // Nothing chosen before this moment may still be deleted during the wipe.
+  const signOutOver = endSessions()
   const token = await auth.currentUser?.getIdToken().catch(() => undefined)
   await teardownUserData(uid, 'sign-out')
   if (token) {
@@ -111,6 +114,7 @@ export async function signOutUser(): Promise<void> {
   try {
     await signOut(auth)
   } finally {
+    signOutOver()
     // The wipe paused capture. Resume it if the account is still signed in.
     await window.omi.rewindSetAccount(auth.currentUser?.uid ?? null).catch(() => {})
   }

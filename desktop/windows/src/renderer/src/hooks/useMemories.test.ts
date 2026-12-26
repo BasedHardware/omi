@@ -25,7 +25,8 @@ const auth = vi.hoisted(() => ({ currentUser: null as { uid: string } | null }))
 vi.mock('../lib/firebase', () => ({ auth, onAuthStateChanged: () => () => {} }))
 
 import { useMemories, type Memory } from './useMemories'
-import { resetMemoriesCache } from '../lib/memoriesCache'
+import { reconcileAccountForSignIn } from '../lib/authTeardown'
+import { cache, publish, resetMemoriesCache, subscribers } from '../lib/memoriesCache'
 
 const memory = (id: string, content: string, visibility?: string): unknown => ({
   id,
@@ -36,9 +37,9 @@ const memory = (id: string, content: string, visibility?: string): unknown => ({
   updated_at: '2026-01-01T00:00:00Z'
 })
 
-beforeEach(() => {
+beforeEach(async () => {
   auth.currentUser = { uid: 'A' }
-  localStorage.setItem('omi.lastSignedInUid', 'A')
+  await reconcileAccountForSignIn('A')
   omiApiGet.mockReset().mockResolvedValue({ data: [memory('m1', 'Original content', 'private')] })
   omiApiPost.mockReset()
   omiApiPatch.mockReset().mockResolvedValue({ data: { status: 'ok' } })
@@ -88,9 +89,35 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
     await act(async () => {
       await result.current.createMemory('Added memory', { category: 'manual' })
     })
-    expect(omiApiPost).toHaveBeenCalledWith('/v3/memories', {
-      content: 'Added memory',
-      category: 'manual'
+    expect(omiApiPost).toHaveBeenCalledWith(
+      '/v3/memories',
+      { content: 'Added memory', category: 'manual' },
+      { __canSend: expect.any(Function) }
+    )
+  })
+
+  it('createMemory is never sent, or sent again, for the next account', async () => {
+    const { result } = renderHook(() => useMemories())
+    omiApiPost.mockImplementation(async (_path, _body, o: { __canSend: () => boolean }) => {
+      expect(o.__canSend()).toBe(true)
+      auth.currentUser = { uid: 'B' }
+      expect(o.__canSend()).toBe(false)
+      return { data: {} }
+    })
+    omiApiGet.mockClear()
+    await act(async () => {
+      await result.current.createMemory('Only for A')
+    })
+    expect(omiApiPost).toHaveBeenCalledTimes(1)
+    expect(omiApiGet).not.toHaveBeenCalled()
+  })
+
+  it('createMemory does not fail when the memory is saved and only the reload fails', async () => {
+    const { result } = renderHook(() => useMemories())
+    omiApiPost.mockResolvedValue({ data: {} })
+    omiApiGet.mockRejectedValue(new Error('offline'))
+    await act(async () => {
+      await result.current.createMemory('Saved')
     })
   })
 
@@ -296,52 +323,116 @@ describe('useMemories — pagination and delete', () => {
     expect(result.current.canonicalLifecycleExposed).toBe(true)
   })
 
-  it('deleteMemory drops the row optimistically and reverts on failure', async () => {
+  /** The hook with a loaded list; every later request answers as the test says. */
+  async function loaded() {
     omiApiGet.mockImplementation(fakeBackend(3))
     const { result } = renderHook(() => useMemories())
     await act(async () => {
       await result.current.refresh()
     })
-    expect(result.current.memories).toHaveLength(3)
-
-    await act(async () => {
-      await result.current.deleteMemory('m1', () => true)
-    })
-    expect(omiApiDelete).toHaveBeenCalledWith('/v3/memories/m1', expect.anything())
-    expect(result.current.memories.some((m) => m.id === 'm1')).toBe(false)
-
-    omiApiDelete.mockRejectedValueOnce(new Error('offline'))
-    await expect(
-      act(async () => {
-        await result.current.deleteMemory('m0', () => true)
+    omiApiGet.mockClear()
+    const ids = (): string[] => result.current.memories.map((m) => m.id)
+    const del = async (content = 'c1', sameOwner = () => true): Promise<unknown> => {
+      let answer: unknown
+      await act(async () => {
+        answer = await result.current.deleteMemory({ id: 'm1', content }, sameOwner)
       })
-    ).rejects.toThrow('offline')
-    // The failed delete is walked back — the row is still present.
-    expect(result.current.memories.some((m) => m.id === 'm0')).toBe(true)
+      return answer
+    }
+    return { result, ids, del }
+  }
+
+  it('deleteMemory hides the row at once and keeps it away once confirmed', async () => {
+    const { ids, del } = await loaded()
+    omiApiDelete.mockImplementation(async () => {
+      expect(cache.list?.map((m) => m.id)).toEqual(['m0', 'm2'])
+      publish([...(cache.list ?? []), memory('m1', 'c1') as Memory]) // a reload in between
+    })
+    expect(await del()).toEqual({ outcome: 'deleted' })
+    expect(omiApiDelete).toHaveBeenCalledWith('/v3/memories/m1', expect.anything())
+    expect(ids()).toEqual(['m0', 'm2'])
   })
 
-  it('deleteMemory asks before every try whether the person who clicked is still there', async () => {
-    let there = true
-    const { result } = renderHook(() => useMemories())
-    await act(async () => {
-      await result.current.deleteMemory('m1', () => there)
+  it('deleteMemory leaves a text alone that is no longer the one on screen', async () => {
+    const { ids, del } = await loaded()
+    act(() => publish((cache.list ?? []).map((m) => ({ ...m, content: 'older text' }))))
+    expect(await del('older text')).toMatchObject({ outcome: 'changed' })
+    expect(omiApiDelete).not.toHaveBeenCalled()
+    expect(ids()).toEqual(['m0', 'm1', 'm2'])
+    expect(cache.list?.[1].content).toBe('c1') // what the server has now
+  })
+
+  it('deleteMemory puts only its own row back when it is refused', async () => {
+    const { ids, del } = await loaded()
+    omiApiDelete.mockImplementation(async () => {
+      publish([memory('new', 'added meanwhile') as Memory, ...(cache.list ?? [])])
+      throw { response: { status: 400 } }
     })
-    const { __canSend } = omiApiDelete.mock.calls[0][1] as { __canSend: () => boolean }
-    expect(__canSend()).toBe(true)
+    expect(await del()).toEqual({ outcome: 'failed', reason: 'HTTP 400' })
+    expect(ids().sort()).toEqual(['m0', 'm1', 'm2', 'new'])
+  })
+
+  it('deleteMemory shows a refused row once when a reload brought it back already', async () => {
+    const { ids, del } = await loaded()
+    omiApiDelete.mockImplementation(async () => {
+      publish([...(cache.list ?? []), memory('m1', 'c1') as Memory])
+      throw { response: { status: 400 } }
+    })
+    await del()
+    expect(ids().sort()).toEqual(['m0', 'm1', 'm2'])
+  })
+
+  it('deleteMemory does not put the row into the list of the next account', async () => {
+    const { ids, del } = await loaded()
+    omiApiDelete.mockImplementation(async () => {
+      localStorage.setItem('omi.lastSignedInUid', 'B')
+      publish([memory('b1', 'Only in B') as Memory])
+      throw { response: { status: 400 } }
+    })
+    await del()
+    expect(ids()).toEqual(['b1'])
+  })
+
+  it.each([true, false])('after a lost answer the server decides (there: %s)', async (there) => {
+    const { ids, del } = await loaded()
+    omiApiDelete.mockImplementation(async () => {
+      if (!there) omiApiGet.mockImplementation(fakeBackend(1))
+      throw new Error('Network Error')
+    })
+    expect(await del()).toEqual({ outcome: 'unclear', reason: 'Network Error' })
+    expect(ids()).toEqual(there ? ['m0', 'm1', 'm2'] : ['m0'])
+    expect(omiApiDelete).toHaveBeenCalledTimes(1)
+  })
+
+  it('deleteMemory shows the row again when it cannot be looked up', async () => {
+    const { ids, del } = await loaded()
+    omiApiGet.mockRejectedValue(new Error('offline'))
+    expect(await del()).toEqual({ outcome: undefined, reason: 'offline' })
+    expect(ids()).toEqual(['m0', 'm1', 'm2'])
+  })
+
+  it('deleteMemory asks before every request whether the person who clicked is still there', async () => {
+    const { del } = await loaded()
+    let there = true
+    await del('c1', () => there)
+    const options = [omiApiGet.mock.calls[0][1], omiApiDelete.mock.calls[0][1]] as {
+      __canSend: () => boolean
+    }[]
+    expect(options.map((o) => o.__canSend())).toEqual([true, true])
     there = false
-    expect(__canSend()).toBe(false)
+    expect(options.map((o) => o.__canSend())).toEqual([false, false])
   })
 
   it('deleteMemory neither sends nor hides anything once that person is gone', async () => {
-    const { result } = renderHook(() => useMemories())
-    await act(async () => {
-      await result.current.refresh()
-    })
-    await act(async () => {
-      await result.current.deleteMemory('m1', () => false)
-    })
+    const { ids, del } = await loaded()
+    const shown = vi.fn()
+    subscribers.add(shown)
+    expect(await del('c1', () => false)).toEqual({})
+    subscribers.delete(shown)
+    expect(shown).not.toHaveBeenCalled()
+    expect(omiApiGet).not.toHaveBeenCalled()
     expect(omiApiDelete).not.toHaveBeenCalled()
-    expect(result.current.memories.map((m) => m.id)).toEqual(['m1'])
+    expect(ids()).toEqual(['m0', 'm1', 'm2'])
   })
 })
 
@@ -378,6 +469,19 @@ describe('useMemories — refresh belongs to the account that asked', () => {
     })
     expect(snapshot()).not.toContain('Only in B')
     expect(result.current.memories.some((m) => m.id === 'b1')).toBe(false)
+  })
+
+  it('does not store its list once the stored uid names another account', async () => {
+    const { result } = renderHook(() => useMemories())
+    omiApiGet.mockImplementation(async (_path, o: { params: { offset?: number } }) => {
+      if (!o.params.offset) return { data: [memory('a1', 'Only in A')] }
+      localStorage.setItem('omi.lastSignedInUid', 'B')
+      return { data: [] }
+    })
+    await act(async () => {
+      await result.current.refresh()
+    })
+    expect(localStorage.getItem('omi.cache.memories.B')).toBeNull()
   })
 
   it('ends quietly on a change, and still reports an error to the same account', async () => {

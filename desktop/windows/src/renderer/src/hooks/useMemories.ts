@@ -2,8 +2,11 @@ import { useEffect, useState } from 'react'
 import { omiApi } from '../lib/apiClient'
 import {
   canonicalLifecycleFromResponse,
+  deleteMemoriesPaced,
   fetchAllMemoriesPaged,
-  type MemoriesResponse
+  type DeleteOutcome,
+  type MemoriesResponse,
+  type PickedMemory
 } from '../lib/memoriesBulk'
 import {
   cache,
@@ -78,7 +81,10 @@ export function useMemories(): {
   createMemory: (content: string, extra?: CreateMemoryExtra) => Promise<void>
   editMemory: (id: string, content: string) => Promise<void>
   setMemoryVisibility: (id: string, visibility: 'public' | 'private') => Promise<void>
-  deleteMemory: (id: string, sameOwner: () => boolean) => Promise<void>
+  deleteMemory: (
+    memory: PickedMemory,
+    sameOwner: () => boolean
+  ) => Promise<{ outcome?: DeleteOutcome; reason?: string }>
   refresh: (sameOwner?: () => boolean) => Promise<void>
 } {
   hydrateFromDisk()
@@ -145,8 +151,10 @@ export function useMemories(): {
     const text = content.trim()
     if (!text) return
     const sameOwner = captureSession()
-    await omiApi.post('/v3/memories', { content: text, ...extra })
-    await refresh(sameOwner)
+    const options = { __canSend: sameOwner }
+    await omiApi.post('/v3/memories', { content: text, ...extra }, options as object)
+    // It is saved. If only the reload fails, the list catches up on the next focus.
+    await refresh(sameOwner).catch(() => {})
   }
 
   // Edit a memory's content.
@@ -167,28 +175,38 @@ export function useMemories(): {
     }))
   }
 
-  // Delete a single memory, optimistically dropping it from the cache and
-  // reverting on failure. The Memories page owns the undo window (it keeps the
-  // row hidden locally and only calls this once the countdown elapses), so by
-  // the time this fires the delete is committed — there's no server call to
-  // walk back, only the local list to restore if the request errors.
-  // `sameOwner` comes from the click: the same text has the same id in two accounts, so
-  // neither the first try nor a retry may go out for anyone else.
-  const deleteMemory = async (id: string, sameOwner: () => boolean): Promise<void> => {
-    if (!sameOwner()) return
+  // Delete a single memory, optimistically dropping it from the list. The Memories page
+  // owns the undo window and only calls this once the countdown elapses. `memory` and
+  // `sameOwner` come from the click: the same text has the same id in two accounts, and
+  // the text may have been changed elsewhere since, so it is looked up again first.
+  const deleteMemory = async (
+    memory: PickedMemory,
+    sameOwner: () => boolean
+  ): Promise<{ outcome?: DeleteOutcome; reason?: string }> => {
+    if (!sameOwner()) return {}
     const originUid = getCacheUid()
-    const prev = cache.list ?? []
-    publish(
-      prev.filter((m) => m.id !== id),
-      )
-    const options = { __canSend: sameOwner }
-    try {
-      await omiApi.delete(`/v3/memories/${id}`, options as object)
-    } catch (e) {
-      // Same-account revert only — see patchMemoryOptimistic.
-      if (getCacheUid() === originUid) publish(prev)
-      throw e
+    const at = cache.list?.findIndex((m) => m.id === memory.id) ?? -1
+    const row = cache.list?.[at]
+    publish((cache.list ?? []).filter((m) => m.id !== memory.id))
+    let outcome: DeleteOutcome | undefined
+    const { firstError: reason } = await deleteMemoriesPaced(
+      [memory],
+      (_id, result) => (outcome = result),
+      () => !sameOwner()
+    )
+    if (outcome === 'deleted') {
+      // A reload during a rate-limit pause may have brought the row back meanwhile.
+      if (sameOwner() && cache.list?.some((m) => m.id === memory.id))
+        publish(cache.list.filter((m) => m.id !== memory.id))
+      return { outcome }
     }
+    // Not confirmed: show the row again, in the list as it is now, then ask the server.
+    // Same account only — see patchMemoryOptimistic.
+    const list = cache.list ?? []
+    if (row && getCacheUid() === originUid && !list.some((m) => m.id === row.id))
+      publish([...list.slice(0, at), row, ...list.slice(at)])
+    if (outcome === 'changed' || outcome === 'unclear') await refresh(sameOwner).catch(() => {})
+    return { outcome, reason }
   }
 
   // Re-pull the server list and broadcast to all mounts. Used after a bulk
