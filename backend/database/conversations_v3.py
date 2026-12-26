@@ -685,7 +685,7 @@ def record_blocked(
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     stopped_since = None
-    observation = None
+    observation: dict[str, str] = {}
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
     extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
@@ -699,7 +699,8 @@ def record_blocked(
 
     @firestore.transactional
     def park(tx):
-        nonlocal stopped_since, observation
+        nonlocal stopped_since
+        observation.clear()
         row = ref.get(transaction=tx).to_dict() or {}
         now = datetime.now(timezone.utc)
         if row.get('token') != token or row.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= now:
@@ -743,6 +744,7 @@ def record_blocked(
         lapsed = [rid for rid in stored if rid in listable and rid not in gone and rid not in live]
         lapsed = lapsed if pruning and head_set_aside_enabled() else []
         outcome, added = None, [rid for rid in dict.fromkeys(quarantine) if rid not in held]
+        ripe = False
         # Heads this park's load pulled back in (held then, perhaps lapsed since): released, and kept on the list
         # as not to be set aside again.
         release = {'document_too_large'} if reason == 'document_too_large' else {*HEAD_SET_ASIDE_REASONS, FULL_CARD}
@@ -812,7 +814,7 @@ def record_blocked(
                     rejected_kind if rejected_kind in ('source', 'derived_card', 'indirect_dependency') else 'unknown'
                 )
             update['v3_park_rejected_kind'] = kind
-            observation = (decision, kind or 'none')
+            observation.update(decision=decision, rejected_kind=kind or 'none')
         added = added if outcome == 'set_aside' else []
         listed = [*(rid for rid in stored if rid in (*held, *lapsed) and rid not in added), *added]
         if added:
@@ -843,7 +845,7 @@ def record_blocked(
 
     result = run_preloaded_transaction_with_contention_retry(client, park)
     if result and observation:
-        metrics.safe_metric(lambda: metrics.PARK_DECISIONS.labels(*observation).inc())
+        metrics.safe_metric(lambda: metrics.PARK_DECISIONS.labels(**observation).inc())
     if isinstance(result, str):
         # Count indirect holds separately. Only direct size quarantine proves the recording itself is full.
         kind = 'oversize_dependency' if reason == 'document_too_large' and (heading or pulling) else reason

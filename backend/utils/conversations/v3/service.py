@@ -190,11 +190,13 @@ def _observe_recent_park(reason, recordings):
         metrics.RECENT_SPEECH_BLOCKED.labels(reason).inc()
 
 
-def _count_blocked(reason, since, on_open):
+def _count_blocked(reason, since, on_open, recordings):
     # An open skips the backoff: left out, or one person who opens the app often would count as several.
     counts = since and not on_open and reason != 'account_deletion'
     day = counts and datetime.now(timezone.utc) - since >= timedelta(days=1)
     metrics.safe_metric(lambda: metrics.BLOCKED.labels(reason, 'over_a_day' if day else 'under_a_day').inc())
+    if counts:
+        metrics.safe_metric(lambda: _observe_recent_park(reason, recordings))
 
 
 def _record_account_deletion_blocked(report):
@@ -727,6 +729,24 @@ def _quarantine_park(error, pending_limit, page, *, uid=None):
     # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.
     pulled = error.pulled if filtering else ()
     return {'pulled': pulled} if pulled else {}
+
+
+async def _record_park(uid, token, error, reason, pending_limit, page, recordings, *, on_open, derive):
+    since = None
+    if not derive:
+        # A backfill conflict must not park the owner's live builder.
+        evidence = await run_blocking(db_executor, _quarantine_park, error, pending_limit, page, uid=uid)
+        if not on_open and reason in ('document_too_large', 'request_too_large'):
+            commit, indirect = getattr(error, 'size_commit', None), evidence.get('size_head')
+            metrics.safe_metric(
+                lambda: evidence.update(
+                    rejected_kind=park_observation.rejected_kind(
+                        reason, commit, size_error_document(error.__cause__), indirect
+                    )
+                )
+            )
+        since = await run_blocking(db_executor, store.record_blocked, uid, token, reason, on_open=on_open, **evidence)
+    _count_blocked(reason, since, on_open, recordings)
 
 
 def _lane_without_seed(options, page):
@@ -2462,29 +2482,17 @@ async def reconcile(
                 )
             )
             report['blocked_reason'] = reason
-            since = None
-            if not derive:
-                # A backfill conflict must not park the owner's live builder.
-                evidence = await run_blocking(
-                    db_executor, _quarantine_park, error, bounded_pending_limit, unlocked_page, uid=uid
-                )
-                if not on_open and reason in ('document_too_large', 'request_too_large'):
-                    metrics.safe_metric(
-                        lambda: evidence.update(
-                            rejected_kind=park_observation.rejected_kind(
-                                reason,
-                                getattr(error, 'size_commit', None),
-                                size_error_document(error.__cause__),
-                                evidence.get('size_head'),
-                            )
-                        )
-                    )
-                since = await run_blocking(
-                    db_executor, store.record_blocked, uid, token, reason, on_open=on_open, **evidence
-                )
-                if since and not on_open and reason != 'account_deletion':
-                    metrics.safe_metric(lambda: _observe_recent_park(reason, recordings))
-            _count_blocked(reason, since, on_open)
+            await _record_park(
+                uid,
+                token,
+                error,
+                reason,
+                bounded_pending_limit,
+                unlocked_page,
+                recordings,
+                on_open=on_open,
+                derive=derive,
+            )
             blocked = reason
             primary_failed = False
     except BaseException as error:
