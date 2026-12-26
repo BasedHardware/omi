@@ -74,21 +74,23 @@ void main() {
     ..conversations = [old, keep]
     ..groupConversationsByDate();
 
-  for (final outcome in ['Undo', 'older Undo', 'queued refusal', 'queued success']) {
+  for (final outcome in ['Undo', 'older Undo', 'older Undo after Starred', 'queued refusal', 'queued success']) {
     test('interrupted save keeps unconfirmed rows across two restarts ($outcome)', () async {
-      final older = outcome == 'older Undo';
+      final older = outcome.startsWith('older Undo');
       final queued = outcome.startsWith('queued');
       final confirmed = outcome == 'queued success';
       final reply = Completer<bool>();
       final others = [for (var i = 0; i < 48; i++) _row('item$i')];
+      final starred = others.first..starred = true;
       final accepted = _row('old', 2);
       final server = _row('old', 23);
       final page = [if (!older) server, keep, ...others, _row('fresh')];
       await prefs.cacheConversations([accepted, keep, ...others]);
       final sends = <String>[];
-      final home = ConversationProvider(
+      late final ConversationProvider home;
+      home = ConversationProvider(
         isSignedIn: () => true,
-        conversationListFetcher: () async => (items: page, ok: true),
+        conversationListFetcher: () async => (items: home.showStarredOnly ? [starred] : page, ok: true),
         dailySummariesChecker: () async => false,
       )
         ..conversations = [_row('old', 3), keep, ...others]
@@ -110,6 +112,14 @@ void main() {
       expect(prefs.cachedConversationsRevision, isNot(revision));
       expect(sends, [keep.id]);
       expect(home.conversations.map((r) => r.id), isNot(contains(swiped.id)));
+      if (outcome == 'older Undo after Starred') {
+        expect(swiped.starred, isFalse);
+        home.toggleStarredFilter();
+        for (var i = 0; i < 30 && home.isLoadingConversations; i++) {
+          await Future<void>.value();
+        }
+        expect(home.conversations.map((row) => row.id), [starred.id]);
+      }
       reply.complete(true);
       await deleting;
       if (next != null) {
@@ -118,13 +128,15 @@ void main() {
         await home.undoDeletedConversation(swiped);
       }
       expect(sends, [keep.id, if (queued) swiped.id]);
-      if (!confirmed) {
-        final saved = prefs.cachedConversations.singleWhere((row) => row.id == swiped.id);
-        expect(saved.createdAt.toUtc(), older ? accepted.createdAt : server.createdAt);
-      }
       final saved = await disk.getAll();
-      for (var boot = 0; boot < 2; boot++) {
-        expect(await _restart(saved), unorderedEquals([if (!confirmed) 'old', 'fresh', ...others.map((r) => r.id)]));
+      final boots = [await _restart(saved), await _restart(saved)];
+      expect(boots.map((ids) => ids.contains(swiped.id)), [!confirmed, !confirmed]);
+      for (final ids in boots) {
+        expect(ids, unorderedEquals([if (!confirmed) 'old', 'fresh', ...others.map((r) => r.id)]));
+      }
+      if (!confirmed) {
+        final restored = prefs.cachedConversations.singleWhere((row) => row.id == swiped.id);
+        expect(restored.createdAt.toUtc(), older ? accepted.createdAt : server.createdAt);
       }
     });
   }

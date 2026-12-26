@@ -1191,7 +1191,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           .toSet();
       final completedById = <String, ServerConversation>{
         for (final conversation in _cachedRowsBeforePage(fetchedConversations, _filterPendingDeletes(conversations)))
-          if (!currentlyProcessingIds.contains(conversation.id)) conversation.id: conversation,
+          if (!currentlyProcessingIds.contains(conversation.id) && _matchesActiveConversationFilters(conversation))
+            conversation.id: conversation,
         for (final conversation in fetchedConversations)
           if (_isHomeListRow(conversation) && !currentlyProcessingIds.contains(conversation.id))
             conversation.id:
@@ -1239,13 +1240,18 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       } else if (!hasActiveHomeFilter) {
         // The cache stands for the whole list: never save a folder, starred or one-day view as it.
         final cacheRows = List<ServerConversation>.of(conversations);
+        // A retry must use this whole list's visibility even if Home has since switched to Starred.
+        final includeDiscarded = showDiscardedConversations;
+        bool cacheable(ServerConversation row) =>
+            !row.deleted && !row.isMergedDonor && (includeDiscarded || !row.discarded);
+
         // A committed swipe leaves the Undo map before its queued DELETE gets a turn.
         // Keep server rows separate from the display copies until confirmation.
         final hidden = memoriesToDelete.keys.toSet()..removeAll(currentlyProcessingIds);
         final hiddenRows = <ServerConversation>[];
         if (hidden.isNotEmpty) {
           for (final row in result.items) {
-            if (hidden.remove(row.id) && !row.deleted && !row.isMergedDonor && _isHomeListRow(row)) {
+            if (hidden.remove(row.id) && cacheable(row) && _isHomeListRow(row)) {
               hiddenRows.add(_withHomeProcessingProjection(row));
             }
           }
@@ -1266,7 +1272,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
                 ? null
                 : (previous) => _cachedRowsBeforePage(
                       fetchedConversations,
-                      previous.where((row) => hidden.contains(row.id) && retained(row)),
+                      previous.where((row) => hidden.contains(row.id) && retained(row) && cacheable(row)),
                     ),
           );
         }).catchError((Object e) {
