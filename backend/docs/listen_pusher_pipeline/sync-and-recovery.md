@@ -1077,4 +1077,8 @@ Retry later without consuming a piece attempt. An unpublished Listen reservation
 five minutes after Firestore created it. Conflicting published bytes return HTTP 409 with
 `detail` set to `frame_conflict`. New pieces require an open `batch_live_v1` recording through publication.
 Other lanes return HTTP 409 with `status` set to `closed` so the phone can keep the audio for ordinary sync.
+Regional routes publish only after both immutable objects exist and privacy and recording state pass again.
+Failed publishes leave a cleanup job for that unpublished pair only: the 1 h pass preserves it only for an open
+recording with recording consent and account cloud sync enabled (absent defaults enabled; explicit revocation
+erases), the 24 h pass removes remaining unpublished pairs, and both passes preserve published audio.
 The account limits are 60 requests per minute and 500 per 24 hours.
