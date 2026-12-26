@@ -11,7 +11,7 @@ from google.cloud.firestore_v1 import FieldFilter
 from fastapi import HTTPException
 
 from config.refactor_modes import default_on
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined
 from utils.sync import bridge_pending
 
 _HOME_AGGREGATE_ENV = 'CONVERSATION_COUNT_AGGREGATE_ENABLED'
@@ -276,3 +276,15 @@ def count_hidden(
             ):
                 matching += 1
     return matching
+
+
+def count_early_with_geolocation(collection: Any) -> int:
+    """Conversations with the pre-pairing mark that a geolocation count would include."""
+    found = set()
+    for field, value in ((QUARANTINE_FIELD, True), ('home_hidden_reason', QUARANTINE_REASON)):
+        query = collection.where(filter=FieldFilter(field, '==', value)).select(['recording', 'geolocation.latitude'])
+        for doc in query.stream():
+            data = doc.to_dict() or {}
+            if data.get('recording') is not True and (data.get('geolocation') or {}).get('latitude') is not None:
+                found.add(doc.id)
+    return len(found)

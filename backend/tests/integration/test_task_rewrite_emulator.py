@@ -15,16 +15,27 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
+from google.api_core.exceptions import Aborted, InvalidArgument
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from google.cloud.firestore_v1.batch import WriteBatch
 from google.cloud.firestore_v1.transaction import Transaction
 
-from database import _client, action_item_refresh, action_items, space_store
+from config.action_item_similarity import sketch
+from database import _client, action_item_refresh, action_items, conversations, go_conversation_purge, space_store
+from database import conversations_v3, conversations_v3_leases as leases
+from database.firestore_transaction_retry import DEFAULT_MAX_ATTEMPTS, FirestoreContentionExhausted
+from database.home_feed_writer import augment_home_writes
+from routers import action_items as routes
+from database.action_item_sync import get_action_items_sync_page
+from models.transcript_segment import TranscriptSegment
 from models.structured import ActionItem, Structured
 from models.conversation import Conversation
+from utils.conversations import action_item_refresh as refresh_flow
 from utils.conversations import process_conversation as writer
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.v3 import size_check
+from utils.firestore_document_size import estimate_firestore_value_bytes
 
 NOW = datetime.now(timezone.utc)
 REPROCESS = ProcessingTrigger.USER_REPROCESS
@@ -41,6 +52,7 @@ class Person:
     """One synthetic account with one conversation, 'c'."""
 
     def __init__(self, client):
+        self.client = client
         self.uid = f'task-rewrite-{uuid4().hex}'
         self.user = client.collection('users').document(self.uid)
         self.ref = self.user.collection('conversations').document('c')
@@ -53,12 +65,22 @@ class Person:
 
     def save(self, *tasks, trigger=REPROCESS):
         items = [
-            ActionItem(description=t) if isinstance(t, str) else ActionItem(description=t[0], due_at=t[1])
+            (
+                t
+                if isinstance(t, ActionItem)
+                else ActionItem(description=t) if isinstance(t, str) else ActionItem(description=t[0], due_at=t[1])
+            )
             for t in tasks
         ]
         structured = Structured(title='Paint', overview='', action_items=items)
         conversation = Conversation(
-            id='c', created_at=NOW, started_at=NOW, finished_at=NOW, structured=structured, sync_content_revision=1
+            id='c',
+            created_at=NOW,
+            started_at=NOW,
+            finished_at=NOW,
+            structured=structured,
+            sync_content_revision=1,
+            transcript_segments=[TranscriptSegment(id='s1', text='A turn', is_user=True, start=0, end=1)],
         )
         saved = {'id': 'c', 'sync_content_revision': 1, 'structured': structured.model_dump()}
         job = None
@@ -442,3 +464,386 @@ def test_requests_for_one_rewrite(person, monkeypatch):
     write_tasks()
     # One new task, one replaced one and the conversation's receipt.
     assert commits == {'commits': 1, 'writes': 3}
+
+
+def cited(text):
+    return ActionItem(description=text, source_segment_ids=['s1'])
+
+
+@pytest.mark.parametrize(
+    'trigger', [*REWRITES, ProcessingTrigger.SERVER_RECOVERY, ProcessingTrigger.MERGE, ProcessingTrigger.CAPTURE_END]
+)
+@pytest.mark.parametrize('many', [False, True])
+def test_the_record_of_a_removal_holds_no_words(person, trigger, many):
+    person.notes(cited('Call the plumber'))
+    task = person.task('Call the plumber')
+    person.ref.update({'action_item_refresh': firestore.DELETE_FIELD})  # From before enrollment.
+    if many:
+        action_items.delete_action_items_batch(person.uid, [task, 'missing'])
+    else:
+        person.delete('Call the plumber')
+    record = person.ref.get().to_dict()['action_item_refresh']
+    entry = record['removed'][task]
+    assert entry['lines'] == ['s1'] and entry['sketch'] == sketch('Call the plumber', task)
+    assert list(record['keys'].values()) == [[task]] and 'plumber' not in str(record)
+    for _ in range(2):
+        person.notes(cited('Call-the-plumber'), cited('Pay rent'), trigger=trigger)
+        assert person.said() == ['Pay rent']
+        assert person.listed() == [('Pay rent', False)]
+    person.tasks.document('lone').set({'conversation_id': 'nowhere', 'description': 'Call mom'})
+    assert action_items.delete_action_item(person.uid, 'lone')
+    assert not person.user.collection('conversations').document('nowhere').get().exists
+
+
+def test_a_republished_card_keeps_deletions_and_edits(person):
+    person.notes('Call the plumber', 'Pay rent')
+    person.ref.update({'started_at': NOW, 'finished_at': NOW, 'created_at': NOW, 'status': 'completed'})
+    person.delete('Call the plumber')
+    person.edit('Pay rent', description='Ask Kim')
+    receipt = person.ref.get().to_dict()['action_item_refresh']
+    token = leases.acquire(person.uid, 'builder', firestore_client=person.client)
+    card = conversations_v3.decode_row(person.uid, person.ref.get())
+    assert card is not None
+    row = {**card, 'status': 'processing', 'kind': 'conversation', 'v3_recording_ids': []}
+    encoded, field, size = size_check.sizes(person.uid, row, card)
+    _, _, without = size_check.sizes(person.uid, row, {k: v for k, v in card.items() if k != '_v3_task_receipt_bytes'})
+    assert 'action_item_refresh' not in card and 'action_item_refresh' not in encoded
+    assert field >= estimate_firestore_value_bytes(receipt)
+    assert size - without == len('action_item_refresh') + 1 + estimate_firestore_value_bytes(receipt)
+    conversations_v3.commit_projection(person.uid, token, {}, {'c': card}, [row], {}, firestore_client=person.client)
+    stored = person.ref.get().to_dict()
+    assert stored.get('action_item_refresh') == receipt
+    assert '_v3_task_receipt_bytes' not in stored and '_v3_revision' not in stored
+    person.notes('Call the plumber', 'Pay rent')
+    assert person.said() == ['Ask Kim']
+
+
+def _translate_size_error(monkeypatch):
+    commit = getattr(Transaction, '_commit')
+    oversized = []
+
+    def production_error(tx):
+        try:
+            return commit(tx)
+        except InvalidArgument as error:
+            if 'maximum entity size' not in str(error):
+                raise
+            oversized.append(True)
+            raise InvalidArgument('Document exceeds the maximum allowed size') from error
+
+    monkeypatch.setattr(Transaction, '_commit', production_error)
+    return oversized
+
+
+@pytest.mark.parametrize('bulk', [False, True])
+def test_a_full_conversation_does_not_block_delete_or_cleanup(person, monkeypatch, bulk):
+    person.ref.set({'id': 'c', 'padding': b'x' * (1024 * 1024 - 4096)})
+    # The conversation fits until the receipt includes the task's cited lines.
+    person.tasks.document('one').set(
+        {
+            'description': 'Call the plumber',
+            'conversation_id': 'c',
+            'provenance': [{'transcript_segment_ids': [uuid4().hex for _ in range(150)]}],
+        }
+    )
+    if bulk:
+        person.user.collection('conversations').document('other').set({'id': 'other'})
+        person.tasks.document('two').set({'description': 'Pay rent', 'conversation_id': 'other'})
+    oversized = _translate_size_error(monkeypatch)
+    vectors, reminders, cache = MagicMock(), MagicMock(), MagicMock()
+    monkeypatch.setattr(action_items, 'bump_action_items_list_version', cache)
+    monkeypatch.setattr(routes, 'record_product_event', MagicMock())
+    if bulk:
+        ids = ['one', 'two']
+        monkeypatch.setattr(routes, 'delete_action_item_vectors_batch', vectors)
+        monkeypatch.setattr(routes, 'send_action_items_batch_deletion_message', reminders)
+        result = routes.batch_delete_action_items(routes.BatchDeleteActionItemsRequest(ids=ids), uid=person.uid)
+        assert result['deleted_ids'] == ids
+        vectors.assert_called_once_with(person.uid, ids)
+        reminders.assert_called_once_with(user_id=person.uid, action_item_ids=ids)
+    else:
+        monkeypatch.setattr(routes, 'delete_action_item_vector', vectors)
+        monkeypatch.setattr(routes, 'send_action_item_deletion_message', reminders)
+        routes.delete_action_item('one', uid=person.uid)
+        vectors.assert_called_once_with(person.uid, 'one')
+        reminders.assert_called_once_with(user_id=person.uid, action_item_id='one')
+    assert oversized and person.rows() == {}
+    assert 'action_item_refresh' not in person.ref.get().to_dict()
+    cache.assert_called_once_with(person.uid)
+
+
+def test_a_delete_retried_after_commit_still_counts(person, monkeypatch):
+    person.notes('Pay rent')
+    commit = getattr(Transaction, '_commit')
+    attempts = []
+
+    def lost_reply(tx):
+        result = commit(tx)
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise Aborted('lost reply')
+        return result
+
+    cache = MagicMock()
+    monkeypatch.setattr(Transaction, '_commit', lost_reply)
+    monkeypatch.setattr(action_items, 'bump_action_items_list_version', cache)
+    assert action_items.delete_action_item(person.uid, person.task('Pay rent'))
+    assert len(attempts) == 2 and person.rows() == {}
+    cache.assert_called_once_with(person.uid)
+
+
+def test_recording_a_deletion_does_not_invalidate_home(person, monkeypatch):
+    person.notes('Pay rent')
+    commit = getattr(Transaction, '_commit')
+
+    def count(tx):
+        assert len(augment_home_writes(tx._write_pbs)) == 2
+        return commit(tx)
+
+    monkeypatch.setattr(Transaction, '_commit', count)
+    person.delete('Pay rent')
+
+
+@pytest.mark.parametrize('many', [False, True])
+def test_an_interrupted_delete_writes_neither_half(person, monkeypatch, many):
+    person.notes(cited('Call the plumber'))
+    task = person.task('Call the plumber')
+    before = person.ref.get().to_dict()
+
+    def stop(tx):
+        assert len(tx._write_pbs) == 2
+        raise Stopped()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Transaction, '_commit', stop)
+        with pytest.raises(Stopped):
+            if many:
+                action_items.delete_action_items_batch(person.uid, [task])
+            else:
+                person.delete('Call the plumber')
+    assert person.ref.get().to_dict() == before and person.task('Call the plumber') == task
+
+
+@pytest.mark.parametrize('ending', ['conversation deleted', 'merged into another', 'account deleted'])
+def test_the_record_of_a_removal_goes_with_its_conversation(person, ending):
+    person.notes(cited('Call the plumber'))
+    person.ref.update({go_conversation_purge.GO_SESSION_BINDING: 'session'})
+    person.delete('Call the plumber')
+    assert person.ref.get().to_dict()['action_item_refresh']['removed']
+    client = person.client
+    if ending == 'account deleted':
+        for collection in person.user.collections():
+            _client.delete_collection_recursive(collection, client=client)
+    else:
+        merged_into = 'next' if ending == 'merged into another' else None
+        if merged_into:
+            person.user.collection('conversations').document(merged_into).set({'id': merged_into})
+        go_conversation_purge.delete_document(client, person.ref, person.uid, 'c', merged_into)
+    assert person.ref.get().exists == (ending == 'merged into another')
+    assert 'action_item_refresh' not in (person.ref.get().to_dict() or {})
+
+
+def test_conversation_detail_and_mcp_reads_omit_the_receipt(person):
+    person.notes(cited('Call the plumber'))
+    person.delete('Call the plumber')
+    for prepare in (conversations.prepare_conversation_for_read, conversations.prepare_mcp_card_for_read):
+        row = person.ref.get().to_dict()
+        assert row['action_item_refresh']['removed']
+        assert 'action_item_refresh' not in prepare(row, person.uid)
+
+
+def test_reworded_notes_reuse_the_row_until_a_person_changes_it(person):
+    person.notes(cited('Send Ann the report'))
+    task_id = person.task('Send Ann the report')
+    for text in ('Mail the report to Ann', 'Send Ann the report'):
+        person.notes(cited(text))
+        assert person.task(text) == task_id
+    person.edit('Send Ann the report', completed=True)
+    person.notes(cited('Mail the report to Ann'), cited('Pay rent'))
+    assert person.listed() == [('Send Ann the report', True), ('Pay rent', False)]
+    assert person.rows()[task_id]['completed']
+
+
+def test_disabled_preservation_does_not_record_deletion(person, monkeypatch):
+    person.notes(cited('Call the plumber'))
+    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'off')
+    person.delete('Call the plumber')
+    assert 'removed' not in person.ref.get().to_dict()['action_item_refresh']
+    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'on')
+    person.notes(cited('Call-the-plumber'))
+    assert person.said() == ['Call-the-plumber']
+
+
+def test_readers_of_changes_see_what_a_reprocess_changed_and_nothing_else(person):
+    original = 'Send the report to Ann'
+    person.notes(cited(original), cited('Book a table'))
+    before = person.rows()
+    task = person.task(original)
+    seen = datetime.now(timezone.utc)
+
+    def changes():
+        page, _ = get_action_items_sync_page(person.uid, updated_since=seen, limit=9, firestore_client=person.client)
+        return [row['id'] for row in page]
+
+    person.notes(cited(original), cited('Book a table'))
+    assert person.rows() == before and changes() == []
+    person.notes(cited('Mail the report to Ann'), cited('Book a table'))
+    assert changes() == [task]
+    assert person.rows()[task]['created_at'] == before[task]['created_at']
+    person.notes(cited(original), cited('Book a table'))
+    assert person.task(original) == task
+    due = NOW + timedelta(days=7)
+    person.edit(original, due_at=due)
+    person.notes(cited('Book a table'))
+    assert person.rows()[task]['due_at'] == due
+
+
+def test_a_manual_merge_keeps_only_the_newest_removals_and_uses_them_in_its_notes(person):
+    person.notes(cited('Call the plumber'))
+    task = person.task('Call the plumber')
+    person.delete('Call the plumber')
+    old = {str(i): {'at': i, 'lines': []} for i in range(100)}
+    target = person.user.collection('conversations').document('merged')
+    target.set({'id': 'merged', 'action_item_refresh': {'generation': 0, 'removed': old}})
+    for removing in (False, True):
+        action_item_refresh.carry_touched(person.uid, 'c', target.id, removing=removing)
+        assert set(target.get().to_dict()['action_item_refresh']['removed']) == (old.keys() - {'0'}) | {task}
+    items = [{'description': 'Call-the-plumber', 'provenance': [{'transcript_segment_ids': ['s1']}]}]
+    assert action_item_refresh.are_new(person.uid, target.id, items) == [False]
+    action_item_refresh.reconcile(person.uid, target.id, items, expected_revision=None, merged=True)
+    assert not person.said()
+    assert task in target.get().to_dict()['action_item_refresh']['removed']
+
+
+def test_a_rewrite_never_redelivers_the_survivor_of_a_hidden_copy(person):
+    person.notes('Buy paint')
+    _merge_source(person, 'source', 'copy', 'Buy paint', deleted=True, smart_merge={'survivor_id': 'c'})
+    action_item_refresh.reconcile(person.uid, 'c', [], expected_revision=None, donor_id='source')
+    before = person.rows()
+    assert before['copy']['deleted']
+    writer.upsert_action_item_vectors_batch.reset_mock()
+    person.notes('Buy paint')
+    assert person.rows() == before
+    writer.upsert_action_item_vectors_batch.assert_not_called()
+
+
+def test_automatic_merge_hides_a_duplicate_reworded_by_notes(person):
+    person.notes(cited('Send the report to Ann'))
+    donor = person.task('Send the report to Ann')
+    person.notes(cited('Mail the report to Ann'))
+    assert person.task('Mail the report to Ann') == donor
+    _merge_source(person, 'target', 'original', 'Mail the report to Ann')
+    person.ref.update({'deleted': True, 'smart_merge': {'survivor_id': 'target'}})
+
+    action_item_refresh.reconcile(person.uid, 'target', [], expected_revision=None, donor_id='c')
+    assert person.said() == ['Mail the report to Ann']
+    assert person.rows()[donor]['deleted']
+
+
+def test_desktop_merge_keeps_a_second_suggestion_from_the_same_line(person):
+    conversation = person.notes(cited('Call Mom'))
+    person.edit('Call Mom', completed=True)
+    target = person.user.collection('conversations').document('merged')
+    target.set({'id': target.id})
+    action_item_refresh.carry_touched(person.uid, 'c', target.id)
+
+    conversation.id = target.id
+    conversation.structured.action_items = [cited('Call Mom'), cited('Call Tom')]
+    refresh_flow.drop_known(person.uid, conversation)
+    assert [item.description for item in conversation.structured.action_items] == ['Call Tom']
+
+
+def test_manual_merge_keeps_a_deletion_from_before_receipts(person):
+    person.notes(cited('Call the plumber'), cited('Pay the rent'))
+    person.ref.update({'action_item_refresh': firestore.DELETE_FIELD})
+    person.delete('Call the plumber')
+    target = person.user.collection('conversations').document('merged')
+    target.set({'id': target.id})
+    action_item_refresh.carry_touched(person.uid, 'c', target.id)
+    items = [{'description': text, 'conversation_id': target.id} for text in ('Call the plumber', 'Pay the rent')]
+    action_item_refresh.reconcile(person.uid, target.id, items, expected_revision=None, merged=True)
+    action_item_refresh.carry_touched(person.uid, 'c', target.id, removing=True)
+    assert person.said() == ['Pay the rent']
+    assert person.rows()[person.task('Pay the rent')]['conversation_id'] == target.id
+
+
+def test_manual_merge_into_a_full_card_still_moves_the_owners_tasks(person, monkeypatch):
+    person.notes('Pay rent', 'Buy paint')
+    person.edit('Pay rent', completed=True)
+    person.tasks.document(person.task('Buy paint')).update(
+        {'provenance': [{'transcript_segment_ids': [uuid4().hex for _ in range(150)]}]}
+    )
+    person.delete('Buy paint')
+    target = person.user.collection('conversations').document('merged')
+    prior = {'generation': 0, 'removed': {'older': {'at': 1, 'lines': []}}}
+    target.set({'id': target.id, 'action_item_refresh': prior, 'padding': b'x' * (1024 * 1024 - 4096)})
+    oversized = _translate_size_error(monkeypatch)
+
+    action_item_refresh.carry_touched(person.uid, 'c', target.id, removing=True)
+    assert oversized and target.get().to_dict()['action_item_refresh'] == prior
+    assert person.said() == ['Pay rent']
+    row = person.rows()[person.task('Pay rent')]
+    assert row['completed'] and row['conversation_id'] == target.id
+
+
+def test_contended_delete_stops_at_the_shared_retry_limit(person, monkeypatch):
+    person.notes('Pay rent')
+    commit = MagicMock(side_effect=Aborted('contention'))
+    monkeypatch.setattr(Transaction, '_commit', commit)
+    with pytest.raises(FirestoreContentionExhausted):
+        person.delete('Pay rent')
+    assert commit.call_count == DEFAULT_MAX_ATTEMPTS
+    assert person.said() == ['Pay rent']
+
+
+def test_automatic_merge_into_a_full_card_keeps_both_prior_receipts(person, monkeypatch):
+    person.notes('Pay rent', 'Buy paint')
+    person.tasks.document(person.task('Buy paint')).update(
+        {'provenance': [{'transcript_segment_ids': [uuid4().hex for _ in range(150)]}]}
+    )
+    person.delete('Buy paint')
+    donor = person.ref.get().to_dict()['action_item_refresh']
+    person.ref.update({'deleted': True, 'smart_merge': {'survivor_id': 'target'}})
+    target = person.user.collection('conversations').document('target')
+    prior = {'generation': 0, 'removed': {'older': {'at': 1, 'lines': []}}}
+    target.set({'id': target.id, 'action_item_refresh': prior, 'padding': b'x' * (1024 * 1024 - 4096)})
+    oversized = _translate_size_error(monkeypatch)
+    action_item_refresh.reconcile(person.uid, target.id, [], expected_revision=None, donor_id='c')
+    assert oversized and target.get().to_dict()['action_item_refresh'] == prior
+    assert person.ref.get().to_dict()['action_item_refresh'] == donor
+    assert person.rows()[person.task('Pay rent')]['conversation_id'] == target.id
+
+
+@pytest.mark.parametrize('trigger', REWRITES)
+def test_full_card_retries_without_replacing_removal_history(person, monkeypatch, trigger):
+    person.notes('Buy paint')
+    person.delete('Buy paint')
+    prior = person.ref.get().to_dict()['action_item_refresh']
+    write = person.save('Buy paint', 'Pay rent', trigger=trigger)
+    commit = Transaction._commit
+    rejected = []
+
+    def refuse_once(tx):
+        if not rejected:
+            rejected.append(True)
+            raise InvalidArgument('Document exceeds the maximum allowed size')
+        return commit(tx)
+
+    monkeypatch.setattr(Transaction, '_commit', refuse_once)
+    write()
+    stored = person.ref.get().to_dict()
+    assert rejected and stored['action_item_refresh'] == prior
+    assert not stored.get('task_capture_pending_job_id')
+    assert person.said() == ['Pay rent']
+    if trigger == 'second finish':
+        committed = person.rows()
+        write()
+        assert person.rows() == committed
+
+
+def test_reword_only_invalidates_the_list_after_commit(person, monkeypatch):
+    person.notes(cited('Send Ann the report'))
+    seen = []
+    monkeypatch.setattr(action_item_refresh, 'bump_action_items_list_version', lambda uid: seen.append(person.said()))
+    person.notes(cited('Mail the report to Ann'))
+    assert seen == [['Mail the report to Ann']]
