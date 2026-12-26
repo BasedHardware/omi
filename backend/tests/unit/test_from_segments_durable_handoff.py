@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import fakeredis
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
@@ -737,6 +738,24 @@ def test_an_upload_is_given_back_only_to_the_hour_it_came_from(store, client, li
     store.on_read = next_hour
     assert _not_stored(client.post(PATH, json=_both()))
     assert limits.used[UPLOADS] == 1
+
+
+def test_the_real_script_gives_back_to_the_same_hour_only():
+    """Redis can read its clock twice in one script, so the expiry of one hour may differ by milliseconds."""
+    redis = fakeredis.FakeRedis()
+
+    def reserve():
+        return redis_db._RATE_LIMIT_RESERVE_LUA(keys=['hour'], args=[3600, 30, 1], client=redis)[3]
+
+    def left_after_release(expires_at_ms):
+        redis_db._RATE_LIMIT_RELEASE_LUA(keys=['hour'], args=[expires_at_ms], client=redis)
+        return int(redis.get('hour'))
+
+    reserve()
+    for off in (-3, 0, 3):
+        assert left_after_release(reserve() + off) == 1
+    assert left_after_release(reserve() - 3600_000) == 2
+    assert left_after_release(reserve() + 60_000) == 3
 
 
 def test_a_refusal_stays_one_when_its_upload_cannot_be_given_back(store, client, limits, monkeypatch):
