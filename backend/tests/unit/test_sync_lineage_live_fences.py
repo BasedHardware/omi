@@ -187,21 +187,45 @@ def test_refresh_failure_before_commit_leaves_speech_retryable(capture, monkeypa
     assert store.rows[(transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))]['version'] == 1
 
 
+@pytest.mark.parametrize('checkpoint', [False, True])
+@pytest.mark.parametrize('synced', [False, True])
 @pytest.mark.parametrize(
     'extra',
     [
         {'record_lane_owner': 'batch_live_v1'},
+        {'recording': True, 'record_lane_owner': 'batch_live_v1'},
         {'v3_derived': True},
-        {'recording': True},
+        {'deleted': True},
+        {'sync_merged_into': 'other'},
         {'finalization_engine': 'go', 'finalization_owner_epoch': 1},
     ],
 )
-def test_no_new_ownership_for_other_lanes(capture, monkeypatch, extra):
+def test_no_new_ownership_for_other_lanes(capture, monkeypatch, extra, checkpoint, synced):
     store, path, fresh = capture
     monkeypatch.setattr(triggers, 'changed', MagicMock())
-    store.rows[path].update(status='completed', **extra)
+    row = store.rows[path]
+    row.update(status='completed', **extra)
+    if checkpoint:
+        row['end_checkpoint_at'] = NOW + timedelta(seconds=5)
+    if synced:
+        row.update(sync_live_target=True, sync_content_revision=3)
     flush(fresh)
-    assert not store.rows[path].get('sync_content_revision')
+    assert store.rows[path].get('sync_content_revision') == (3 if synced else None)
+    assert bool(store.rows[path].get('sync_live_target')) is synced
+    assert 'end_tail_revision' not in store.rows[path]
+    assert all(key[0] != transcripts.enrichment.COLLECTION for key in store.rows)
+
+
+@pytest.mark.parametrize('checkpoint', [False, True])
+def test_recording_retains_checkpoint_marker_without_python_notes(capture, monkeypatch, checkpoint):
+    store, path, fresh = capture
+    monkeypatch.setattr(triggers, 'changed', MagicMock())
+    store.rows[path].update(status='completed', recording=True)
+    if checkpoint:
+        store.rows[path]['end_checkpoint_at'] = NOW + timedelta(seconds=5)
+    flush(fresh)
+    assert store.rows[path].get('sync_content_revision') == (1 if checkpoint else None)
+    assert store.rows[path].get('end_tail_revision') == (1 if checkpoint else None)
     assert not store.rows[path].get('sync_live_target')
     assert all(key[0] != transcripts.enrichment.COLLECTION for key in store.rows)
 

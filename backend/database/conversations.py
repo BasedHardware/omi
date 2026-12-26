@@ -5955,23 +5955,23 @@ def update_conversation_segments(
         pinned_timeline = isinstance(current.get('audio_timeline'), dict) and current.get('audio_timeline')
         if planned is not None and planned.fresh_segments:
             revision = (current.get('sync_content_revision') or 0) + 1
-            ordinary = (
-                current.get('status') in ('processing', 'completed')
-                and not current.get('recording')
-                and not current.get('v3_derived')
+            eligible_lane = (
+                not current.get('v3_derived')
                 and not current.get('record_lane_owner')
                 and not current.get('sync_merged_into')
                 and not current.get('deleted')
                 and python_owns_finalization(current)
             )
-            if ordinary or current.get('sync_live_target'):
+            finalizing = eligible_lane and current.get('status') in ('processing', 'completed')
+            ordinary = finalizing and not current.get('recording')
+            if ordinary or (eligible_lane and current.get('sync_live_target')):
                 # Reuse the worker's revision fence only once processing can race
                 # this append. Never let a live row become an automatic sync donor.
                 update_payload['sync_content_revision'] = revision
                 if ordinary:
                     update_payload['sync_live_target'] = True
             origin = current.get('started_at') if pinned_timeline else started_at or current.get('started_at')
-            if current.get('end_checkpoint_at') and isinstance(origin, datetime):
+            if finalizing and current.get('end_checkpoint_at') and isinstance(origin, datetime):
                 starts = (
                     (
                         seg['audio_capture_start']
@@ -5984,7 +5984,7 @@ def update_conversation_segments(
                 patch = late_tail_patch(current, starts, revision)
                 if patch:
                     update_payload.update(patch, sync_content_revision=revision)
-                    rewrite = not current.get('recording') and (not ordinary or current.get('status') == 'completed')
+                    rewrite = ordinary and current.get('status') == 'completed'
             elif ordinary and current.get('status') == 'completed' and not current.get('end_checkpoint_at'):
                 # Exact-id and automatic finalization have no End checkpoint.
                 # A prior pendant sync may hold short tails as immaterial. Use
@@ -6102,6 +6102,9 @@ def update_conversation_segments(
                     'terminal_no_derived_effects',
                     'listen_finalization_requires_byok',
                     'sync_merged_into',
+                    'recording',
+                    'v3_derived',
+                    'record_lane_owner',
                 )
             )
             and current.get('processing_state') != 'local_pending'
