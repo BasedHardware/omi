@@ -60,16 +60,6 @@ def shifted(stamp, delta):
     return moved if EARLIEST <= moved < LATEST else None
 
 
-def playback_origin(audio_file, recording):
-    value = audio_file.get('playback_start')
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return datetime.fromtimestamp(value, timezone.utc)
-    stamps = audio_file.get('chunk_timestamps') or []
-    return utc(audio_file.get('started_at')) or (
-        datetime.fromtimestamp(min(stamps), timezone.utc) if stamps else utc(recording.get('started_at'))
-    )
-
-
 SYSTEM_PROMPT = """You outline one stretch of a person's day. The person wears an audio recorder.
 
 The transcript comes from a small microphone worn all day. It has recognition errors. Speaker labels are unreliable: ME is the wearer when the system recognised their voice, and one other person is often split across many S-numbers. The microphone also picks up television, films, music, podcasts and strangers.
@@ -450,6 +440,11 @@ def _held_cuts(members, lines, now, silence_gap, continuity):
     return held
 
 
+def _deleted(start, end, left, right):
+    """A mark covers what overlaps it. A line of one instant overlaps nothing, so it goes also at the edge of a mark."""
+    return left <= start <= right if start == end else start < right and end > left
+
+
 def _timed_lines(members):
     """Recorded-time lines of every member, before duplicate and deletion rules, for receipt matching."""
     lines = []
@@ -557,7 +552,9 @@ def stretches(
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
             if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment, row):
                 covering.append((start, end, text))
-            if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
+            if any(
+                _deleted(start, end, utc(span['start']), utc(span['end'])) for span in row.get('deleted_spans') or []
+            ):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}

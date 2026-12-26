@@ -8,8 +8,9 @@ from typing import Any
 from fastapi import HTTPException
 
 from database import conversations as conversations_db
+from database.audio_timeline import playback_origin
 from utils.conversations.media_disclosure import audio_allowed
-from utils.conversations.v3.outline import utc, playback_origin
+from utils.conversations.v3.outline import utc
 from models.pre_pairing_quarantine import utc_datetime
 from utils.other.gcs_read_reuse import ReadMemo
 
@@ -133,9 +134,13 @@ def build_artifact(uid, conversation):
     spans = []
     listing_memo = ReadMemo()
     origin = utc(conversation['started_at'])
+    # In recorded time: one recording's piece can sit between two pieces of another recording's file.
     parts = sorted(
         conversation['_v3_playback_parts'],
-        key=lambda p: (str(p.get('origin') or ''), p['piece']['start'], p['piece']['recording_id']),
+        key=lambda p: (
+            utc(p['origin']).timestamp() + p['piece']['start'] if p.get('origin') else float('-inf'),
+            p['piece']['recording_id'],
+        ),
     )
     for part in parts:
         if part.get('pending'):

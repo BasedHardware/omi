@@ -40,6 +40,31 @@ func TestWindows(t *testing.T) {
 	}
 }
 
+func TestPiecesOfTwoRecordingsPlayInRecordedOrder(t *testing.T) {
+	alias := func(rid, fid string) Doc {
+		return Doc{"id": rid + "-alias", "recording_id": rid, "recording_file_id": fid}
+	}
+	recording := func(fid string, stamp float64) Doc {
+		return Doc{"recording": true, "claims": []any{Doc{"conversation_id": "c"}}, "audio_files": []any{Doc{"id": fid, "chunk_timestamps": []any{stamp}}}}
+	}
+	piece := func(rid, fid string, start, end float64) Doc {
+		return Doc{"recording_id": rid, "audio_file_id": fid, "start": start, "end": end}
+	}
+	// The filler's file starts inside the other file and fills the hole between its two pieces.
+	owner := Doc{
+		"id": "c", "started_at": "1970-01-01T00:16:40Z",
+		"audio_files":      []any{alias("r", "file"), alias("o", "filler")},
+		"recording_pieces": []any{piece("o", "filler", 0, 1), piece("r", "file", 1, 3), piece("r", "file", 6, 8)},
+	}
+	p, err := Snapshot("c", owner, map[string]Doc{"r": recording("file", 1000), "o": recording("filler", 1004)})
+	if err != nil || len(p.Parts) != 3 {
+		t.Fatal(p, err)
+	}
+	if p.Parts[0].Start != 1 || p.Parts[1].Recording != "o" || p.Parts[2].Start != 6 {
+		t.Fatal(p.Parts)
+	}
+}
+
 func TestAWindowEndsInAFileJoinedWithoutATinyGap(t *testing.T) {
 	first, second := make([]byte, 8000), make([]byte, 8000)
 	pcm, cursor, err := Join(nil, first, 1, 1, true)

@@ -13,7 +13,7 @@ def cut_card(uid, row, *, firestore_client, cid=None):
     @firestore.transactional
     def commit(tx):
         current = card.get(transaction=tx).to_dict() or row
-        for reference, patch, _version in recording_cuts.plan_cut(firestore_client, uid, cid, current):
+        for reference, patch, _version in recording_cuts.plan_cut(firestore_client, uid, cid, current, tx):
             tx.update(reference, patch)
 
     commit(firestore_client.transaction())

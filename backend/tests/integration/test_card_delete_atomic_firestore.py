@@ -18,6 +18,7 @@ from database import conversations_v3 as v3
 from database import legal_holds
 from database import privacy_check_metrics as metrics
 from database import recording_cuts as cuts
+from database.conversations_v3_source_fence import source_fence, speech_moved
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: F401
     _drain_erasures,
@@ -661,3 +662,165 @@ def test_a_card_of_many_recordings_still_commits_whole(plane, monkeypatch, path)
     marked = _mark(plane).update_time
     changed = list(plane.client.get_all([_rows(plane).document(rid) for rid in rids], field_paths=['claims']))
     assert len(changed) == 600 and {snapshot.update_time for snapshot in changed} == {marked}
+
+
+@pytest.fixture
+def lent(cards):
+    """``gone`` claims 0:00-1:00 and plays the recording to 1:20. ``kept`` runs from 1:25 and claims it from 1:30."""
+    _rows(cards).document('rec').update({'audio_files': [{'id': 'file', 'started_at': AT, 'duration': 200.0}]})
+    piece = {'recording_id': 'rec', 'audio_file_id': 'file', 'start': 0.0, 'end': 80.0}
+    _rows(cards).document('gone').update({'recording_pieces': [piece]})
+    _rows(cards).document('kept').update({'started_at': _at(85)})
+    return cards
+
+
+BOTH = [_claim('gone', 0, 60), _claim('gone', 60, 80)]
+
+
+def test_sound_that_a_card_plays_is_kept_from_vendors_until_it_is_cut(monkeypatch, lent, route):
+    _busy(monkeypatch, route)
+    assert _delete(route).headers['X-Omi-Delete-Outcome'] == 'accepted_deferred'
+    row = _recording(lent).to_dict()
+    assert row[cuts.SEND_BLOCKED] == BOTH and 'deleted_spans' not in row and len(row['claims']) == 2
+    assert _mark(lent).update_time == _recording(lent).update_time
+
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    row = _recording(lent).to_dict()
+    assert row['deleted_spans'] == BOTH and row[cuts.SEND_BLOCKED] == [] and row['claims'] == [_claim('kept', 90, 150)]
+
+
+def test_a_moment_that_a_living_card_took_while_the_erasure_waited_is_not_cut(monkeypatch, lent, route):
+    """Lent sound is not owned, so late words can still give it to a neighbour. The card itself owns 0:00-1:00."""
+    _hold(lent)
+    assert _delete(route).headers['X-Omi-Delete-Outcome'] == 'held_deferred'
+    _rows(lent).document('rec').update({'claims': [_claim('gone', 0, 60), _claim('kept', 70, 150)]})
+    _rows(lent).document('kept').update({'started_at': _at(65)})
+    _hold(lent, active=False)
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    row = _recording(lent).to_dict()
+    assert row['deleted_spans'] == [_claim('gone', 0, 60), _claim('gone', 60, 65)]
+    assert row[cuts.SEND_BLOCKED] == [] and row['claims'] == [_claim('kept', 70, 150)]
+
+
+def test_a_neighbour_cannot_grow_into_a_mark_before_it_commits(monkeypatch, lent):
+    """It grows by words of another recording, so nothing on this recording would tell the delete."""
+    before = _recording(lent).to_dict()
+    commit, writers = firestore.Transaction._commit, []
+
+    def grow_first(self):
+        if not writers and any('deleted_conversations' in write.update.name for write in self._write_pbs):
+            grown = []
+            write = lambda: grown.append(_rows(lent).document('kept').update({'started_at': _at(70)}).update_time)
+            writers.append((threading.Thread(target=write), grown))
+            writers[0][0].start()
+            time.sleep(1.0)
+            assert grown == [], 'the delete holds the times it read'
+        return commit(self)
+
+    _replace_commit(monkeypatch, grow_first)
+    tombstones.record_deletion(lent.uid, 'gone')
+    [(writer, grown)] = writers
+    writer.join(timeout=60)
+    after = _recording(lent)
+    assert after.to_dict()['deleted_spans'] == BOTH and grown[0] > after.update_time
+    # The builder that grows a card also checks its recordings, and this one no longer is what it planned from.
+    assert not speech_moved({**before, '_v3_fence': source_fence(before)}, after.to_dict())
+
+
+def test_a_neighbour_that_grew_after_the_recording_was_read_keeps_its_time(monkeypatch, lent):
+    windows = cuts._windows
+
+    def grow_first(*args):
+        _rows(lent).document('kept').update({'started_at': _at(70)})
+        return windows(*args)
+
+    monkeypatch.setattr(cuts, '_windows', grow_first)
+    tombstones.record_deletion(lent.uid, 'gone')
+    assert _recording(lent).to_dict()['deleted_spans'] == [_claim('gone', 0, 60), _claim('gone', 60, 70)]
+
+
+def test_a_claim_that_lands_in_lent_sound_during_the_delete_is_not_cut(monkeypatch, lent):
+    landed, commit = [], firestore.Transaction._commit
+
+    def claim_first(self):
+        if not landed and any('deleted_conversations' in write.update.name for write in self._write_pbs):
+            claims = [_claim('gone', 0, 60), _claim('new', 65, 70), _claim('kept', 90, 150)]
+            landed.append(_rows(lent).document('rec').update({'claims': claims}))
+        return commit(self)
+
+    _replace_commit(monkeypatch, claim_first)
+    tombstones.record_deletion(lent.uid, 'gone')
+    row = _recording(lent).to_dict()
+    assert landed and row['claims'] == [_claim('new', 65, 70), _claim('kept', 90, 150)]
+    assert row['deleted_spans'] == [_claim('gone', 0, 60), _claim('gone', 60, 65), _claim('gone', 70, 80)]
+
+
+@pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
+def test_a_delete_reads_only_the_times_of_a_neighbour_and_locks_it_only_for_a_cut(monkeypatch, lent, path):
+    api, seen = lent.client._firestore_api, {}
+    read = api.batch_get_documents
+
+    def watched(request, *args, **kwargs):
+        for name in request['documents']:
+            mask = request.get('mask')
+            fields = set(mask.field_paths) if mask else None
+            seen.setdefault('/'.join(name.split('/')[-2:]), []).append((bool(request.get('transaction')), fields))
+        return read(request, *args, **kwargs)
+
+    monkeypatch.setattr(api, 'batch_get_documents', watched)
+    path(lent.uid, 'gone')
+    assert seen['conversations/kept'] == [
+        (path is tombstones.record_deletion, {'started_at', 'finished_at', 'deleted'})
+    ]
+    [(locked, fields)] = seen['conversations/rec']
+    assert not locked and fields == set(cuts.CUT_FIELDS) and 'transcript_segments' not in fields
+
+
+@pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
+def test_a_repeated_delete_of_a_card_with_lent_sound_writes_the_recording_once(lent, path):
+    path(lent.uid, 'gone')
+    first = _recording(lent)
+    # The neighbour is gone by now, so a second plan would find more time free.
+    _rows(lent).document('kept').delete()
+    path(lent.uid, 'gone')
+    assert _recording(lent).update_time == first.update_time and _recording(lent).to_dict() == first.to_dict()
+
+
+def test_a_delete_accepted_again_after_its_cut_blocks_nothing(lent):
+    """The cut already keeps the interval from vendors, and the card no longer holds a claim to work it out from."""
+    tombstones.record_deletion(lent.uid, 'gone')
+    cut = _recording(lent)
+    tombstones.accept_deletion(lent.uid, 'gone')
+    assert _recording(lent).update_time == cut.update_time and cuts.SEND_BLOCKED not in _recording(lent).to_dict()
+
+
+def test_a_merge_lifts_the_block_on_lent_sound_too(monkeypatch, lent, route):
+    _busy(monkeypatch, route)
+    _rows(lent).document('merged').set(_card('merged', 0, 60))
+    assert _delete(route).status_code == 204
+    assert _recording(lent).to_dict()[cuts.SEND_BLOCKED] == BOTH
+    v3.transfer_claims(lent.uid, [_card('gone', 0, 60)], {'id': 'merged'}, firestore_client=lent.client)
+    row = _recording(lent).to_dict()
+    assert row[cuts.SEND_BLOCKED] == [] and _claim('merged', 0, 60) in row['claims']
+    _rows(lent).document('gone').delete()
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    assert 'deleted_spans' not in _recording(lent).to_dict()
+
+
+def test_the_cut_of_lent_sound_stays_owed_while_the_recording_is_full(monkeypatch, lent, route):
+    ref = _fill(monkeypatch, lent)
+    assert _delete(route).headers['X-Omi-Delete-Outcome'] == 'accepted_deferred'
+    row = _recording(lent).to_dict()
+    assert _mark(lent).exists and cuts.SEND_BLOCKED not in row and 'deleted_spans' not in row
+    ref.update({'transcript': ''})
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    assert _recording(lent).to_dict()['deleted_spans'] == BOTH
+
+
+@pytest.mark.parametrize('alone', [True, False])
+def test_only_claims_decide_whether_a_cut_owes_the_audio(lent, alone):
+    ref = _rows(lent).document('rec')
+    ref.update({'status': 'completed', **({'claims': [_claim('gone', 0, 60)]} if alone else {})})
+    tombstones.record_deletion(lent.uid, 'gone')
+    row = ref.get().to_dict()
+    assert row['v3_audio_purge_pending'] is alone and row['deleted_spans'] == BOTH

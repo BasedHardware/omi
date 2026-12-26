@@ -78,7 +78,7 @@ from utils.other import storage
 from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
-from utils.conversations.v3 import adoption, silent_finish
+from utils.conversations.v3 import adoption, card_sound, silent_finish
 from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 from utils.conversations.v3 import (
     card_trace,
@@ -1777,6 +1777,9 @@ async def _plan_projection(
                 allocated.setdefault(rid, []).extend((claim['start'], claim['end']) for claim in claims)
         if merge is not None:
             rows.append(merge[1])
+        if not derive:
+            lines = [line for group in groups for line in group['lines']]
+            rows = await run_blocking(db_executor, card_sound.settle, uid, rows, recordings, lines, existing)
         if not (derive or on_open):
             rows.extend(silent_finish.rows_for_sources(uid, recordings, existing, rows))
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())

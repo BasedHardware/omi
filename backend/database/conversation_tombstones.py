@@ -196,7 +196,7 @@ def accept_deletion(
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
         # A hold can still land after this commit, so the cut waits for the erasure's own gate.
-        blocked = _plan_recordings(client, uid, conversation_id, row, cut=False) if write_recordings else []
+        blocked = _plan_recordings(client, uid, conversation_id, row) if write_recordings else []
         if not tombstone_exists:
             payload = _tombstone_payload(conversation_id, row)
             if legal_hold_deferred:
@@ -350,11 +350,13 @@ def _is_card(row: dict) -> bool:
     return bool(row.get('v3_derived') or row.get('recording_pieces'))
 
 
-def _plan_recordings(client: Any, uid: str, conversation_id: str, row: dict, *, cut: bool) -> list:
-    """What a delete writes to the card's recordings: their cut, or only a block on vendor sends."""
+def _plan_recordings(client: Any, uid: str, conversation_id: str, row: dict, *, cut_in: Any = None) -> list:
+    """What a delete writes to the card's recordings: their cut in this transaction, or only a block on vendor sends."""
     if not _is_card(row):
         return []
-    return (recording_cuts.plan_cut if cut else recording_cuts.plan_send_block)(client, uid, conversation_id, row)
+    if cut_in is not None:
+        return recording_cuts.plan_cut(client, uid, conversation_id, row, cut_in)
+    return recording_cuts.plan_send_block(client, uid, conversation_id, row)
 
 
 def _write_recordings(transaction: Any, client: Any, writes: list) -> None:
@@ -489,7 +491,8 @@ def record_deletion(
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             # The caller's gate keeps a hold out. A caller without one must not cut a held account.
             held = _is_card(row) and _held(transaction, db, uid)
-            recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
+            cut_in = None if held else transaction
+            recordings = _plan_recordings(db, uid, conversation_id, row, cut_in=cut_in) if write_recordings else []
             if not tombstone.exists:
                 transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
             # A retried delete preserves the original tombstone and re-arms both passes.

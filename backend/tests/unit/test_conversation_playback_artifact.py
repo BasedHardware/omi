@@ -520,6 +520,26 @@ def test_v3_missing_recording_piece_does_not_hide_playable_piece(monkeypatch):
     assert sum(s['len'] for s in spans) == 4
 
 
+def test_v3_pieces_of_two_recordings_play_in_recorded_order(monkeypatch):
+    from copy import deepcopy
+
+    audio, row, recording = _v3_fixture(monkeypatch)
+    # The other recording's file starts at 1004, inside this one's, and fills the hole between its two pieces.
+    source = {'id': 'filler', 'chunk_timestamps': [1004.0], 'duration': 1}
+    other = {**recording, 'id': 'o', 'audio_files': [source]}
+    row['audio_files'].append({**source, 'id': 'filler-alias', 'recording_id': 'o', 'recording_file_id': 'filler'})
+    row['recording_pieces'].insert(0, {'recording_id': 'o', 'audio_file_id': 'filler', 'start': 0, 'end': 1})
+    rows = {'c': row, 'r': recording, 'o': other}
+    monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid: deepcopy(rows.get(cid)))
+    monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: b'\0' * 320000)
+
+    _, spans = audio.build_artifact('u', audio.playback_snapshot('u', row))
+
+    assert [span['wall_offset'] for span in spans] == [1.0, 4.0, 6.0]
+    assert [span['artifact_offset'] for span in spans] == [0.0, 2.0, 3.0]
+
+
 def test_backup_manifest_uses_exact_artifact_or_pending(monkeypatch):
     from types import SimpleNamespace
 

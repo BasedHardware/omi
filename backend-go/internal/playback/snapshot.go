@@ -313,8 +313,9 @@ func Snapshot(id string, owner Doc, recordings map[string]Doc) (Plan, error) {
 		parts = append(parts, entry)
 	}
 	p.Material = Doc{"format": "v3-window-pcm-v2", "origin": owner["started_at"], "parts": parts}
+	// In recorded time: one recording's piece can sit between two pieces of another recording's file.
 	slices.SortStableFunc(p.Parts, func(a, b Part) int {
-		return cmp.Or(a.Base.Compare(b.Base), cmp.Compare(a.Start, b.Start), cmp.Compare(a.Recording, b.Recording))
+		return cmp.Or(cmp.Compare(a.Wall+a.Start, b.Wall+b.Start), cmp.Compare(a.Recording, b.Recording))
 	})
 	return p, nil
 }

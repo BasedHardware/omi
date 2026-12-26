@@ -30,6 +30,7 @@ from config.record_wal_duplicate import (
     has_retained_custody,
 )
 from database import batch_go_privacy, batch_pipeline_purge, conversation_batch_purge_jobs as purge_jobs, legal_holds
+from database import conversation_tombstones as tombstones
 from database import conversations_v3 as store, record_wal_merge, session_audio_purge_jobs
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from utils import cloud_tasks
@@ -314,6 +315,158 @@ def test_delete_subtracts_surviving_claim_from_merged_window(strict):
         (AT + timedelta(minutes=2), AT + timedelta(minutes=3)),
     ]
     assert strict.rows[R]['v3_audio_purge_pending'] is False
+
+
+@pytest.mark.parametrize(
+    ('file', 'expected'), [('file', [(0, 120), (150, 180)]), ('replaced', [(20, 70)])], ids=lambda v: str(v)
+)
+def test_delete_takes_the_sound_the_conversation_plays_beyond_its_words(strict, file, expected):
+    """It plays 0:00-3:00 of a recording and owns only the words at 1:00-1:10; a neighbour owns 2:00-2:30.
+
+    A piece whose file was replaced says no time, so what goes is the time of its words on every recording.
+    """
+    minute = lambda n: AT + timedelta(minutes=n)
+    row = {
+        'id': 'c',
+        'v3_derived': True,
+        'v3_recording_ids': ['r', 'copy'],
+        'started_at': minute(-1),
+        'finished_at': minute(3),
+        'recording_pieces': [{'recording_id': 'r', 'audio_file_id': file, 'start': 0.0, 'end': 180.0}],
+    }
+    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'audio_files': [{'id': 'file', 'started_at': AT, 'duration': 180.0}],
+        'claims': [
+            {'conversation_id': 'c', 'start': minute(1), 'end': minute(1) + timedelta(seconds=10)},
+            {'conversation_id': 'neighbour', 'start': minute(2), 'end': minute(2.5)},
+        ],
+    }
+    strict.rows[('users', 'synthetic', 'conversations', 'copy')] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [{'conversation_id': 'c', 'start': minute(1) - timedelta(seconds=40), 'end': minute(1)}],
+    }
+    cut_card('synthetic', row, firestore_client=strict)
+    gone = sorted(
+        tuple((s[edge] - AT).total_seconds() for edge in ('start', 'end')) for s in strict.rows[R]['deleted_spans']
+    )
+    joined = [gone[0]]
+    for start, end in gone[1:]:
+        joined[-1:] = [(joined[-1][0], end)] if start == joined[-1][1] else [joined[-1], (start, end)]
+    assert joined == expected
+
+
+@pytest.mark.parametrize(
+    ('files', 'edge'),
+    [
+        ([{'started_at': AT}], 0.0),
+        ([{'id': 'file'}], 0.0),
+        ([{'id': 'file', 'started_at': AT}], 'text'),
+        ([{'id': 'file', 'started_at': AT}], None),
+        ([{'id': 'file', 'chunk_timestamps': [None]}], 0.0),
+    ],
+    ids=['no id', 'no start', 'a text offset', 'no offset', 'no timestamp'],
+)
+def test_malformed_sound_never_blocks_a_deletion(strict, files, edge):
+    """What goes is then the time of the conversation's words on any of its recordings."""
+    second = lambda n: AT + timedelta(seconds=n)
+    row = {
+        'id': 'c',
+        'v3_derived': True,
+        'v3_recording_ids': ['r'],
+        'started_at': AT,
+        'finished_at': second(60),
+        'recording_pieces': [{'recording_id': 'r', 'audio_file_id': 'file', 'start': edge, 'end': 60.0}],
+    }
+    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    claim = {'conversation_id': 'c', 'start': second(20), 'end': second(24)}
+    strict.rows[R] = {'recording': True, 'status': 'completed', 'audio_files': files, 'claims': [claim]}
+    cut_card('synthetic', row, firestore_client=strict)
+    assert strict.rows[R]['claims'] == []
+    assert strict.rows[R]['deleted_spans'] == [{**claim}]
+
+
+@pytest.mark.parametrize('file', ['file', 'replaced'])
+@pytest.mark.parametrize(
+    'elsewhere', [(10, 10), (None, 20), (20, None)], ids=['a single instant', 'no start', 'no end']
+)
+def test_a_mark_on_shared_sound_always_names_a_time_that_lasts(strict, elsewhere, file):
+    """A mark without a start before its end would hide every living conversation of the recording."""
+    second = lambda n: None if n is None else AT + timedelta(seconds=n)
+    row = {
+        'id': 'c',
+        'v3_derived': True,
+        'v3_recording_ids': ['r', 'copy'],
+        'started_at': AT,
+        'finished_at': second(30),
+        'recording_pieces': [
+            {'recording_id': 'r', 'audio_file_id': file, 'start': 0.0, 'end': 30.0},
+            {'recording_id': 'r', 'audio_file_id': file, 'start': 8.0, 'end': 8.0},
+        ],
+    }
+    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    own, neighbour = (
+        {'conversation_id': cid, 'start': second(a), 'end': second(b)} for cid, a, b in [('c', 4, 6), ('n', 40, 50)]
+    )
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'audio_files': [{'id': 'file', 'started_at': AT, 'duration': 60.0}],
+        'claims': [own, neighbour],
+    }
+    strict.rows[('users', 'synthetic', 'conversations', 'copy')] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [{'conversation_id': 'c', 'start': second(elsewhere[0]), 'end': second(elsewhere[1])}],
+    }
+    strict.rows[('users', 'synthetic', 'conversations', 'n')] = {'started_at': second(40), 'finished_at': second(50)}
+    cut_card('synthetic', row, firestore_client=strict)
+    spans = [(span['start'], span['end']) for span in strict.rows[R]['deleted_spans']]
+    assert (second(4), second(6)) in spans and all(start < end for start, end in spans)
+    assert (max(end for _, end in spans) == second(30)) is (file == 'file'), 'the sound it plays goes too'
+    assert strict.rows[R]['claims'] == [neighbour]
+
+
+def test_a_deletion_that_collides_with_a_builder_is_tried_again(strict, monkeypatch):
+    """The neighbours are read in the transaction, and a read that collides is not retried by the client."""
+    row = {
+        'id': 'c',
+        'v3_derived': True,
+        'v3_recording_ids': ['r'],
+        'started_at': AT,
+        'finished_at': AT + timedelta(seconds=60),
+        'recording_pieces': [{'recording_id': 'r', 'audio_file_id': 'file', 'start': 0.0, 'end': 60.0}],
+    }
+    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    claims = [
+        {'conversation_id': cid, 'start': AT + timedelta(seconds=a), 'end': AT + timedelta(seconds=a + 4)}
+        for cid, a in [('c', 20), ('neighbour', 70)]
+    ]
+    audio = [{'id': 'file', 'started_at': AT, 'duration': 90.0}]
+    strict.rows[R] = {'recording': True, 'status': 'completed', 'audio_files': audio, 'claims': claims}
+    read, tries = strict.get_all, []
+
+    def collides(references, *, transaction=None, **kwargs):
+        assert (transaction is None) is ([r.path for r in references] == [R]), 'only the neighbours, never live speech'
+        if transaction is not None:
+            tries.append(transaction)
+            if len(tries) == 1:
+                raise Aborted('a builder writes the neighbour')
+        return read(references, transaction=transaction, **kwargs)
+
+    def delete(transaction, write_recordings):
+        for reference, patch, _version in tombstones._plan_recordings(
+            strict, 'synthetic', 'c', row, cut_in=transaction
+        ):
+            transaction.update(reference, patch)
+
+    monkeypatch.setattr(strict, 'get_all', collides)
+    assert tombstones._commit_delete(strict, delete, path='delete') is None
+    assert len(tries) == 2 and tries[0] is not tries[1]
+    assert strict.rows[R]['claims'] == claims[1:] and strict.rows[R]['deleted_spans']
 
 
 def test_merge_claim_transfer_is_idempotent_and_preserves_gaps(strict):
