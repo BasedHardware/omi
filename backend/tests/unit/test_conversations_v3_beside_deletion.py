@@ -640,9 +640,10 @@ async def test_removing_the_source_of_a_merge_leaves_the_merged_conversation_alo
     source = {**deepcopy(world.cards['last']), 'v3_claims_transferred_to': 'kept'}
     world.merge('last', 'kept')
     world.cards['kept']['structured']['title'] = 'Volcano story'
-    before = deepcopy(world.cards['kept'])
-    world.delete('last', row=source)
-    assert world.cards['kept'] == before and not world.wakes
+    client = world.firestore()
+    before = deepcopy(client.rows[path('conversations', 'kept')])
+    world.delete('last', row=source, client=client)
+    assert client.rows[path('conversations', 'kept')] == before and not world.wakes
 
 
 async def test_deleting_a_merged_conversation_cleans_the_neighbours_of_both_parts(world):
