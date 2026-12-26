@@ -18,7 +18,8 @@ import 'chat_block_chrome.dart';
 /// opens a bottom sheet with the resolved goal's title and progress instead of
 /// inventing a navigation destination. A goal missing from the loaded list asks for
 /// the list once more (chat may have just made it); only a list that was read and
-/// does not hold it renders the unavailable state.
+/// does not hold it renders the unavailable state. When the list could not be read the
+/// card still names its goal, and a tap reads the list again.
 class GoalLinkBlock extends StatefulWidget {
   const GoalLinkBlock({super.key, required this.block});
 
@@ -31,13 +32,31 @@ class GoalLinkBlock extends StatefulWidget {
 class _GoalLinkBlockState extends State<GoalLinkBlock> {
   GoalLinkContentBlock get block => widget.block;
   bool _reread = false;
-  bool _reading = false;
+  Future<void>? _reading;
+  bool _opening = false;
 
   Future<void> _load(GoalsProvider provider) async {
-    if (_reading) return;
-    setState(() => _reading = _reread = true);
-    await provider.loadGoals();
-    if (mounted) setState(() => _reading = false);
+    _reread = true;
+    final reading = _reading ??= provider.loadGoals();
+    await reading;
+    if (mounted) setState(() => _reading = null);
+  }
+
+  Future<void> _open(GoalsProvider provider) async {
+    var goal = _resolve(provider);
+    if (goal == null) {
+      setState(() => _opening = true);
+      await _load(provider);
+      if (!mounted) return;
+      setState(() => _opening = false);
+      goal = _resolve(provider);
+    }
+    if (goal != null) return _showGoalSheet(context, goal);
+    if (provider.loadFailed) {
+      ChatBlockLookup.failed.show(context, onRetry: () {
+        if (mounted) _open(provider);
+      });
+    }
   }
 
   Goal? _resolve(GoalsProvider provider) {
@@ -53,23 +72,12 @@ class _GoalLinkBlockState extends State<GoalLinkBlock> {
     return Consumer<GoalsProvider>(
       builder: (context, provider, _) {
         final goal = _resolve(provider);
-        final settled = goal == null && !provider.isLoading && !_reading;
+        final settled = goal == null && !provider.isLoading && _reading == null;
         if (settled && !_reread) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted && !_reread) unawaited(_load(provider));
           });
-        } else if (settled && provider.loadFailed) {
-          return ChatBlockLinkCard(
-            key: Key('chat-block-goalLink-${block.id}-unresolved'),
-            icon: Icons.flag_outlined,
-            label: l10n.chatBlockGoal,
-            summary: l10n.goalsLoadFailed,
-            actionTitle: l10n.tryAgain,
-            actionIcon: Icons.refresh,
-            actionKey: Key('chat-block-goalLink-${block.id}-retry'),
-            onAction: () => unawaited(_load(provider)),
-          );
-        } else if (settled) {
+        } else if (settled && !provider.loadFailed) {
           return ChatBlockUnavailable(
             key: Key('chat-block-goalLink-${block.id}-unavailable'),
             icon: Icons.flag_outlined,
@@ -85,8 +93,8 @@ class _GoalLinkBlockState extends State<GoalLinkBlock> {
           summary: block.summary,
           actionTitle: l10n.chatBlockOpenInGoals,
           actionKey: Key('chat-block-goalLink-${block.id}-open'),
-          isOpening: goal == null,
-          onAction: goal == null ? null : () => _showGoalSheet(context, goal),
+          isOpening: _opening,
+          onAction: () => unawaited(_open(provider)),
         );
       },
     );

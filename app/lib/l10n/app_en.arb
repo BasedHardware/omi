@@ -22391,5 +22391,9 @@
     "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
     "@personaSourcesStateUnanswered": {
         "description": "State of one persona in the settings list when its owner has not answered."
+    },
+    "couldNotLoadTask": "Couldn't load this task",
+    "@couldNotLoadTask": {
+        "description": "One quiet line on a task card inside a chat, shown when the task could not be read from the server. The whole card is a button that tries again. No trailing period."
     }
 }

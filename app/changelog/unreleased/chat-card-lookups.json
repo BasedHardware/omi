@@ -1,3 +1,3 @@
 {
-  "change": "Tasks, goals and conversations shown in chat now open or offer to try again, instead of saying they are no longer available when they only failed to load"
+  "change": "Tasks, goals and conversations shown in chat are simpler cards: tap one to open it, or to load it again if it didn't load"
 }

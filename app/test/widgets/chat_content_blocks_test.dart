@@ -209,8 +209,7 @@ void main() {
     expect(find.byKey(const Key('chat-block-captureLink-block-capture-open')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-conversationLink-block-conversation')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-conversationLink-block-conversation-open')), findsOneWidget);
-    expect(find.byKey(const Key('chat-block-memoryLink-block-memory-unresolved')), findsOneWidget);
-    expect(find.byKey(const Key('chat-block-memoryLink-block-memory-retry')), findsOneWidget);
+    expect(find.byKey(const Key('chat-block-memoryLink-block-memory-open')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-questionCard-block-question')), findsOneWidget);
 
     // Message text is preserved beside the components.
@@ -221,7 +220,7 @@ void main() {
     expect(find.text('Send the launch email'), findsOneWidget);
   });
 
-  testWidgets('a task the server could not be asked about offers Try Again, never "gone"', (tester) async {
+  testWidgets('a task the server could not be asked about offers another try, never "gone"', (tester) async {
     await pumpBlocks(tester, message: messageWithBlocks());
     await tester.pumpAndSettle();
 
@@ -229,14 +228,14 @@ void main() {
     expect(find.byKey(const Key('chat-block-taskCard-block-task-unavailable')), findsNothing);
     expect(find.byKey(const Key('chat-block-taskCard-block-task-toggle')), findsNothing);
 
-    // A retry shows refresh; only a button that opens something elsewhere shows the arrow.
+    // A retry shows refresh; a card that opens something shows the arrow.
     for (final (button, icon) in [
       ('taskCard-block-task-retry', Icons.refresh),
-      ('memoryLink-block-memory-retry', Icons.refresh),
-      ('captureLink-block-capture-open', Icons.open_in_new),
+      ('memoryLink-block-memory-open', Icons.chevron_right),
+      ('captureLink-block-capture-open', Icons.chevron_right),
     ]) {
       final shown = find.descendant(of: find.byKey(Key('chat-block-$button')), matching: find.byType(Icon));
-      expect(tester.widget<Icon>(shown).icon, icon, reason: button);
+      expect(tester.widgetList<Icon>(shown).last.icon, icon, reason: button);
     }
   });
 

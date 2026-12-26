@@ -18131,4 +18131,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get couldNotLoadTask => 'Couldn\'t load this task';
 }

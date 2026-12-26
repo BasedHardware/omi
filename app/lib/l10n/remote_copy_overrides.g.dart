@@ -1006,6 +1006,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'couldNotLoadNotificationSettings',
     'couldNotLoadPage',
     'couldNotLoadPlans',
+    'couldNotLoadTask',
     'couldNotLoadWhatsNew',
     'couldNotMoveTask',
     'couldNotOpenPaymentSettings',
@@ -9348,6 +9349,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get couldNotLoadPlans => RemoteCopy.active?.text('couldNotLoadPlans', localeName) ?? super.couldNotLoadPlans;
+
+  @override
+  String get couldNotLoadTask => RemoteCopy.active?.text('couldNotLoadTask', localeName) ?? super.couldNotLoadTask;
 
   @override
   String get couldNotLoadWhatsNew =>

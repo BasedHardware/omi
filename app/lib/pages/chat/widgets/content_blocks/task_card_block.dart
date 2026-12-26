@@ -127,15 +127,15 @@ class _TaskCardBlockState extends State<TaskCardBlock> {
             );
           }
           if (lookup == ChatBlockLookup.failed) {
-            return ChatBlockLinkCard(
-              key: Key('chat-block-taskCard-${widget.block.id}-unresolved'),
-              icon: Icons.checklist,
-              label: l10n.chatBlockTask,
-              summary: lookup.message(context),
+            return ChatBlockActionCard(
+              key: Key('chat-block-taskCard-${widget.block.id}-retry'),
               actionTitle: l10n.tryAgain,
               actionIcon: Icons.refresh,
-              actionKey: Key('chat-block-taskCard-${widget.block.id}-retry'),
               onAction: () => _find(++_requestGeneration),
+              child: Text(
+                l10n.couldNotLoadTask,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: OmiColors.textSecondary),
+              ),
             );
           }
           return ChatBlockUnavailable(
@@ -146,35 +146,30 @@ class _TaskCardBlockState extends State<TaskCardBlock> {
           );
         }
 
+        // The tick box says what this is, and its tap target already holds the space around it.
         return ChatBlockCard(
           key: Key('chat-block-taskCard-${widget.block.id}'),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
+          padding: const EdgeInsets.only(right: OmiSpacing.sm),
+          child: Row(
             children: [
-              ChatBlockEyebrow(icon: Icons.checklist, label: l10n.chatBlockTask),
-              const SizedBox(height: 6),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  OmiIconButton(
-                    key: Key('chat-block-taskCard-${widget.block.id}-toggle'),
-                    label: item.completed ? l10n.markIncomplete : l10n.markComplete,
-                    onPressed: _isToggling ? null : () => _toggle(provider, item),
-                    color: item.completed ? OmiColors.success : OmiColors.textSecondary,
-                    icon: Icon(item.completed ? Icons.check_circle : Icons.circle_outlined, size: 20),
+              OmiIconButton(
+                key: Key('chat-block-taskCard-${widget.block.id}-toggle'),
+                label: item.completed ? l10n.markIncomplete : l10n.markComplete,
+                onPressed: _isToggling ? null : () => _toggle(provider, item),
+                color: item.completed ? OmiColors.success : OmiColors.textSecondary,
+                icon: Icon(item.completed ? Icons.check_circle : Icons.circle_outlined, size: 20),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    item.description,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: item.completed ? OmiColors.textSecondary : OmiColors.textPrimary,
+                          decoration: item.completed ? TextDecoration.lineThrough : null,
+                        ),
                   ),
-                  const SizedBox(width: OmiSpacing.xxs),
-                  Expanded(
-                    child: Text(
-                      item.description,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: item.completed ? OmiColors.textSecondary : OmiColors.textPrimary,
-                            decoration: item.completed ? TextDecoration.lineThrough : null,
-                          ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ],
           ),

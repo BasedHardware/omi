@@ -49,6 +49,7 @@ class ChatBlockCard extends StatelessWidget {
     this.onTap,
     this.semanticsLabel,
     this.explicitChildNodes = false,
+    this.padding = const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 10),
   });
 
   final Widget child;
@@ -58,6 +59,7 @@ class ChatBlockCard extends StatelessWidget {
   /// Keep inner controls (an Undo button) as their own accessibility nodes
   /// instead of folding them into the card's label.
   final bool explicitChildNodes;
+  final EdgeInsets padding;
 
   static const BorderRadius radius = OmiRadius.mdAll;
 
@@ -65,7 +67,9 @@ class ChatBlockCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final card = Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 10),
+      // One line of text gets the height of a tick-box row, so a card keeps its size as it loads.
+      constraints: const BoxConstraints(minHeight: kOmiMinTapTarget + 2),
+      padding: padding,
       decoration: BoxDecoration(
         color: OmiColors.surface1,
         borderRadius: radius,
@@ -184,8 +188,9 @@ class ChatBlockLoading extends StatelessWidget {
   }
 }
 
-/// Summary + single destination action, shared by the goal/capture/conversation
-/// /memory link blocks.
+/// Caption, summary and one action, shared by the goal/capture/conversation/memory link blocks.
+///
+/// The whole card is the button; the mark at its right end says that it opens something.
 class ChatBlockLinkCard extends StatelessWidget {
   const ChatBlockLinkCard({
     super.key,
@@ -195,7 +200,6 @@ class ChatBlockLinkCard extends StatelessWidget {
     required this.actionTitle,
     required this.actionKey,
     required this.onAction,
-    this.actionIcon = Icons.open_in_new,
     this.isOpening = false,
     this.footer,
   });
@@ -203,16 +207,22 @@ class ChatBlockLinkCard extends StatelessWidget {
   final IconData icon;
   final String label;
   final String summary;
+
+  /// Read to a screen reader after the summary ("Open in Goals"), not drawn.
   final String actionTitle;
   final Key actionKey;
-  final VoidCallback? onAction;
-  final IconData actionIcon;
+  final VoidCallback onAction;
   final bool isOpening;
   final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
-    return ChatBlockCard(
+    return ChatBlockActionCard(
+      key: actionKey,
+      actionTitle: actionTitle,
+      actionIcon: Icons.chevron_right,
+      onAction: onAction,
+      isBusy: isOpening,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -221,19 +231,51 @@ class ChatBlockLinkCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(summary, style: Theme.of(context).textTheme.bodyMedium),
           if (footer != null) ...[const SizedBox(height: 8), footer!],
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OmiButton.tertiary(
-              key: actionKey,
-              label: actionTitle,
-              icon: actionIcon,
-              size: OmiButtonSize.compact,
-              isLoading: isOpening,
-              onPressed: isOpening ? null : onAction,
-            ),
-          ),
         ],
+      ),
+    );
+  }
+}
+
+/// A card that is one button: [child], then [actionIcon] at the right end, or a spinner while busy.
+class ChatBlockActionCard extends StatelessWidget {
+  const ChatBlockActionCard({
+    super.key,
+    required this.actionTitle,
+    required this.actionIcon,
+    required this.onAction,
+    required this.child,
+    this.isBusy = false,
+  });
+
+  final String actionTitle;
+  final IconData actionIcon;
+  final VoidCallback onAction;
+  final bool isBusy;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        child: ChatBlockCard(
+          onTap: isBusy ? null : onAction,
+          child: Row(
+            children: [
+              Expanded(child: child),
+              const SizedBox(width: OmiSpacing.sm),
+              SizedBox.square(
+                dimension: 20,
+                child: Center(
+                  child: isBusy
+                      ? OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textSecondary)
+                      : Icon(actionIcon, size: 20, color: OmiColors.textSecondary, semanticLabel: actionTitle),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

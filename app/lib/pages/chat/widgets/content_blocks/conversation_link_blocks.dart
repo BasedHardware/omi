@@ -8,6 +8,7 @@ import 'package:omi/pages/chat/widgets/ai_message.dart' show resolveChatCitation
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 
@@ -182,7 +183,6 @@ class _ConversationLinkBlockState extends State<ConversationLinkBlock> {
       );
     }
 
-    final colorScheme = Theme.of(context).colorScheme;
     final items = widget.block.recommendedActionItems;
     return ChatBlockLinkCard(
       key: Key('chat-block-conversationLink-${widget.block.id}'),
@@ -201,30 +201,12 @@ class _ConversationLinkBlockState extends State<ConversationLinkBlock> {
               children: [
                 Text(
                   l10n.chatBlockRecommendedNextSteps,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
-                      ),
+                  style: OmiType.caption.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w600),
                 ),
-                const SizedBox(height: 4),
                 for (final item in items)
                   Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.circle, size: 5, color: colorScheme.onSurfaceVariant),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            item.description,
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    padding: const EdgeInsets.only(top: OmiSpacing.xxs),
+                    child: Text(item.description, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
                   ),
               ],
             ),

@@ -31328,6 +31328,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not chosen yet. Can use recent conversations'**
   String get personaSourcesStateUnanswered;
+
+  /// One quiet line on a task card inside a chat, shown when the task could not be read from the server. The whole card is a button that tries again. No trailing period.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load this task'**
+  String get couldNotLoadTask;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

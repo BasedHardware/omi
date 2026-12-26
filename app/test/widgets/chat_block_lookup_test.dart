@@ -1,5 +1,5 @@
 /// A chat card may say "No longer available" only when the server said so (404) or this phone
-/// deleted the item. Anything else that went wrong offers Try Again or names the plan.
+/// deleted the item. Anything else that went wrong offers another try or names the plan.
 library;
 
 import 'package:flutter/material.dart';
@@ -129,13 +129,13 @@ void main() {
     });
 
     for (final kind in [ApiProblemKind.transport, ApiProblemKind.server, ApiProblemKind.authTransient]) {
-      testWidgets('a failed read (${kind.name}) offers Try Again, which shows the task', (tester) async {
+      testWidgets('a failed read (${kind.name}) is one quiet line, and a tap on the card shows the task',
+          (tester) async {
         final answers = <ApiResult<ActionItemWithMetadata>>[_failure(kind), ApiSuccess(_task())];
         await pump(tester, provider(), TaskCardBlock(block: block, fetchTask: (_) async => answers.removeAt(0)));
 
         expect(find.text(_gone), findsNothing);
-        expect(find.text(_cannotConnect), findsOneWidget);
-        await tester.tap(find.byKey(const Key('chat-block-taskCard-b-retry')));
+        await tester.tap(find.text("Couldn't load this task"));
         await tester.pumpAndSettle();
         expect(find.text('Buy milk'), findsOneWidget);
       });
@@ -206,7 +206,7 @@ void main() {
       expect(find.text(_gone), findsNothing);
     });
 
-    testWidgets('a failed read offers Try Again, which finds the goal', (tester) async {
+    testWidgets('a failed read keeps the goal on its card, and a tap reads again and opens it', (tester) async {
       await pumpGoals(tester, [
         null,
         null,
@@ -214,9 +214,21 @@ void main() {
       ]);
 
       expect(find.text(_gone), findsNothing);
-      expect(find.text("Couldn't load your goals."), findsOneWidget);
-      await tester.tap(find.byKey(const Key('chat-block-goalLink-b-retry')));
+      expect(find.text('Run a marathon'), findsOneWidget);
+      expect(find.text('Try Again'), findsNothing);
+      await tester.tap(find.byKey(open));
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chat-block-goalLink-b-progress')), findsOneWidget);
+    });
+
+    testWidgets('a tap that still cannot read the goals says so and keeps the card', (tester) async {
+      await pumpGoals(tester, [null]);
+
+      await tester.tap(find.byKey(open));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text(_cannotConnect), findsOneWidget);
+      expect(find.text('Try Again'), findsOneWidget);
       expect(find.byKey(open), findsOneWidget);
     });
 
