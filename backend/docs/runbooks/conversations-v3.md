@@ -1104,7 +1104,8 @@ PYTHONPATH=backend backend/.venv/bin/python $S run --owners-file $O --since 2026
   their notes take no derived effects and they never fan out again.
   - Never touched: open windows and every source they hold, rows that overlap `since` or `until`,
     sources that are pending, unsealed, still transcribing, failed, purge-pending, private, deleted,
-    legacy backfill donors or within a claims update of Firestore's 1 MiB document limit
+    legacy backfill donors, with hidden speech or cut at the end of its term (`hidden_speech`), or within
+    a claims update of Firestore's 1 MiB document limit
     (`size_limit`, reported by the dry-run; and every row on them), and rows that are edited (`user_title`,
     corrections, speaker assignments, star, folder, photos, kept), locked, shared, private,
     discarded, deleted, backfilled by a legacy run, unreadable or still owed notes. These are offered
@@ -1175,7 +1176,8 @@ PYTHONPATH=backend backend/.venv/bin/python $S run --owners-file $O --since 2026
     each source's claim list back in its original order. It refuses (`undo.reason`) after the owner
     deleted a rebuilt row (`owner_deleted_rebuilt_row`), after the owner edited, shared, locked,
     merged or retitled a row the run wrote, created or retired (`owner_edited_rebuilt_row`; compared
-    against the owner-surface digest each settled partition records), or while a newer live run
+    against the owner-surface digest each settled partition records), when a source that a row named is
+    gone, erased, merged or about to be erased (`undo_source_missing`), or while a newer live run
     restamped one (`undo_newer_run_first`: undo that one first). A standalone task linked to a card
     scheduled for removal also blocks undo (`undo_created_row_has_tasks`). The run checks all such
     cards before restoring any group and rechecks each group inside its transaction, including

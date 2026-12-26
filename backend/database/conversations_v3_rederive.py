@@ -237,9 +237,14 @@ def load_live_rederive(uid, *, since, until, run_id, firestore_client=None):
                 blocked.add(rid)
                 count('sources_blocked_open_window')
 
-    # Its deleted speech stays hidden, and only the live builder writes that a recording hides some.
+    # Its deleted speech stays hidden, and only the live builder writes that a recording hides some. One that a term
+    # cut is erased once nothing shows it: an undo could not give back what the run takes from it.
     deleted_copies.find(client, uid, recordings.values())
-    for rid in [rid for rid, row in recordings.items() if deleted_copies.hides_speech(row)]:
+    for rid in [
+        rid
+        for rid, row in recordings.items()
+        if deleted_copies.hides_speech(row) or deleted_copies.term_cut_already(row)
+    ]:
         recordings.pop(rid)
         blocked.add(rid)
         count('sources_blocked_hidden_speech')
@@ -472,6 +477,12 @@ def drop_stale_priors(uid, run_id, ids=None, *, firestore_client=None):
     return drop_unwritten_priors(uid, run_id, entries, firestore_client=client) if entries else 0
 
 
+def _source_is_gone(snapshot):
+    """A source that is erased or merged, or that a purge is about to erase, cannot get its claims back."""
+    row = snapshot.to_dict() or {}
+    return bool(not snapshot.exists or row.get('deleted') or row.get('v3_audio_purge_pending'))
+
+
 def live_undo_blocker(uid, run_id, entries, *, firestore_client=None):
     """Checked before any group restores, so a refusal leaves the run whole (each group re-checks)."""
     client = firestore_client or store.get_firestore_client()
@@ -507,7 +518,7 @@ def live_undo_blocker(uid, run_id, entries, *, firestore_client=None):
     if created and store.merge_donors_have_tasks(uid, created, firestore_client=client):
         return 'undo_created_row_has_tasks'
     # Every source any group will repair, before the first group restores.
-    if any(not coll.document(rid).get().exists for rid in sorted(named)):
+    if any(_source_is_gone(coll.document(rid).get()) for rid in sorted(named)):
         return 'undo_source_missing'
     return None
 
@@ -566,11 +577,11 @@ def undo_live_rederive(uid, held_leases, run_id, entries, *, firestore_client=No
             if entry['id'] in ours and not entry.get('created'):
                 restore[entry['id']] = dict(entry['raw'])
                 filter_processing_write(tx, user, restore[entry['id']])
-        rids = {c['recording_id'] for e in entries if e['id'] in ours for c in e.get('claims') or []}
-        rids.update(rid for cid in ours for rid in (current[cid] or {}).get('v3_recording_ids') or [])
-        rids.update(rid for e in entries if e['id'] in ours for rid in e.get('sources') or [])
+        named = {c['recording_id'] for e in entries if e['id'] in ours for c in e.get('claims') or []}
+        named.update(rid for e in entries if e['id'] in ours for rid in e.get('sources') or [])
+        rids = named.union(*((current[cid] or {}).get('v3_recording_ids') or [] for cid in ours))
         sources = {rid: coll.document(rid).get(transaction=tx) for rid in sorted(rids)}
-        if any(not snapshot.exists for snapshot in sources.values()):
+        if any(_source_is_gone(sources[rid]) if rid in named else not sources[rid].exists for rid in sources):
             # A source the run's claims name is gone: the rows cannot get their claims back.
             raise Conflict('undo_source_missing')
         for ref, token in lease_refs:

@@ -607,23 +607,63 @@ async def test_undo_restores_every_row_and_claim_exactly(owner, strict, ledger):
     assert backfill.undo_run(UID, RUN)['outcome'] == 'undone' and conversations(strict) == before
 
 
+def term_cut(start):
+    """The end of a term cut the half minute before ``start`` out of a recording."""
+    return {'conversation_id': 'hidden_speech_term', 'start': start - timedelta(seconds=30), 'end': start}
+
+
+@pytest.mark.asyncio
+async def test_a_recording_that_a_term_cut_keeps_its_claims(owner, strict):
+    """Its lines are in another recording too, so a new card would not name it. Then its sound is erased a day later,
+    and an undo has nothing to give back."""
+    sources, rows = lunch()
+    copy = source('r0-copy', AT, deleted_spans=[term_cut(AT)], claims=[dict(sources[0]['claims'][0])])
+    rows[0]['v3_recording_ids'].append('r0-copy')
+    owner(*sources, *rows, copy)
+    before = conversations(strict)
+    outcome, report = await rederive()
+    after = conversations(strict)
+    assert outcome == 'committed' and report['sources_blocked_hidden_speech'] == report['protected_source_blocked'] == 1
+    assert after['c1']['v3_rederive_live_run'] == RUN
+    assert after['c0'] == before['c0'] and after['r0-copy'] == before['r0-copy'] and after['r0'] == before['r0']
+
+
 @pytest.mark.asyncio
 async def test_a_source_that_an_undo_leaves_empty_is_looked_at_when_a_term_cut_it(owner, strict, ledger):
-    """The run made a card of it and the undo takes that card away. What the term cut is still stored."""
+    """The run made a card of it, a term cut it, and the undo takes the card away. What the term cut is still stored."""
     start = AT + timedelta(minutes=30)
-    cut = {'conversation_id': 'hidden_speech_term', 'start': start - timedelta(seconds=30), 'end': start}
     sources, rows = lunch()
-    alone = [source('r9', start, words=400, deleted_spans=[cut]), source('r8', AT + timedelta(minutes=60), words=400)]
-    owner(*sources, *rows, *alone)
+    owner(*sources, *rows, source('r9', start, words=400), source('r8', AT + timedelta(minutes=60), words=400))
     before = conversations(strict)
     await rederive()
-    changed = conversations(strict)
-    assert changed['r9']['claims'] and changed['r8']['claims'] and 'v3_hidden_until' not in changed['r9']
     assert rederive_store.record_baselines(UID, RUN) == len(priors(strict))
+    strict.rows[path('r9')]['deleted_spans'] = before['r9']['deleted_spans'] = [term_cut(start)]
+    changed = conversations(strict)
+    assert changed['r9']['claims'] and changed['r8']['claims']
     assert backfill.undo_run(UID, RUN)['outcome'] == 'undone'
     after = conversations(strict)
     look = after['r9'].pop('v3_hidden_until')
     assert after == before and timedelta(0) < look - datetime.now(timezone.utc) <= timedelta(days=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('late', [False, True], ids=['before the first group', 'inside the transaction'])
+@pytest.mark.parametrize('gone', [{'deleted': True}, {'v3_audio_purge_pending': True}], ids=['erased', 'erased next'])
+async def test_undo_refuses_when_a_source_cannot_have_its_claims_back(owner, strict, ledger, monkeypatch, gone, late):
+    """The run left the copy without a claim, and its sound was erased since."""
+    sources, rows = lunch(count=3)
+    copy = source('r0-copy', AT, claims=[dict(sources[0]['claims'][0])])
+    rows[0]['v3_recording_ids'].append('r0-copy')
+    owner(*sources, *rows, copy)
+    await rederive()
+    assert conversations(strict)['r0-copy']['claims'] == []
+    assert rederive_store.record_baselines(UID, RUN) == len(priors(strict))
+    strict.rows[path('r0-copy')].update(gone)
+    if late:
+        monkeypatch.setattr(rederive_store, 'live_undo_blocker', lambda *a, **k: None)
+    after = conversations(strict)
+    assert backfill.undo_run(UID, RUN) == {'outcome': 'busy', 'reason': 'undo_source_missing'}
+    assert conversations(strict) == after
 
 
 @pytest.mark.asyncio
@@ -1538,13 +1578,17 @@ async def test_undo_refuses_when_a_source_the_run_named_is_gone(owner, strict, l
 
 
 @pytest.mark.asyncio
-async def test_undo_checks_every_source_before_restoring_any_group(owner, strict, ledger):
+@pytest.mark.parametrize('erased', [False, True])
+async def test_undo_checks_every_source_before_restoring_any_group(owner, strict, ledger, erased):
     sources, rows = lunch(count=3)
     owner(*sources, *rows, source('r9', AT + timedelta(minutes=30), words=400))
     await rederive()
     assert len(backfill._undo_groups(priors(strict))) == 2
     # The created card's group sorts after the lunch group; its source is gone.
-    strict.rows.pop(path('r9'))
+    if erased:
+        strict.rows[path('r9')]['deleted'] = True
+    else:
+        strict.rows.pop(path('r9'))
     after = conversations(strict)
     assert backfill.undo_run(UID, RUN) == {'outcome': 'busy', 'reason': 'undo_source_missing'}
     assert conversations(strict) == after
