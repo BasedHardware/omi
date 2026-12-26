@@ -7,9 +7,10 @@ from google.cloud import firestore
 import pytest
 
 from database import batch_pipeline_backfill_usage as backfill_usage
-from database import cap_hold_reservations, llm_usage, monthly_usage_totals
+from database import llm_usage, monthly_usage_totals
 from utils import subscription
 from utils.batch_pipeline import go_uncounted, go_usage, go_session_intake
+from utils.sync import cap_hold_reservations
 
 NOW = datetime(2026, 12, 15, 12, 30, tzinfo=timezone.utc)
 LOCK = threading.RLock()
@@ -402,5 +403,5 @@ def test_only_a_complete_answer_about_what_waits_is_one(monkeypatch, reply, answ
 def test_audio_over_the_cap_that_go_has_is_known(entries, open_there):
     store = Store()
     if entries is not None:
-        store.data['users/u/stt_cap_hold_reservations/current'] = {'entries': entries}
-    assert cap_hold_reservations.open_in_go('u', store) is open_there
+        cap_hold_reservations._ref('u', store).set({'entries': entries})
+    assert go_uncounted.open_in_go('u', client=store) is open_there

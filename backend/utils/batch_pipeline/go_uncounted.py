@@ -4,6 +4,7 @@ from database._client import get_data_plane_firestore_client
 from utils.batch_pipeline import go_session
 
 USAGE_CURSOR = 'go_usage_cursor'  # Kept by ``go_usage``.
+CAP_HOLDS = 'stt_cap_hold_reservations'  # Kept by ``utils.sync.cap_hold_reservations``.
 
 
 class UsageUnknown(Exception):
@@ -25,3 +26,10 @@ def uncounted(uid: str, *, client=None) -> dict[str, float]:
         debited = debited if type(debited) is int else 0
         months[period] = months.get(period, 0.0) + max(0.0, settled - debited)
     return months
+
+
+def open_in_go(uid: str, *, client=None) -> bool:
+    """Whether Go has audio from over the cap that is not debited yet. No other count shows it."""
+    owner = (client or get_data_plane_firestore_client()).collection('users').document(uid)
+    entries = (owner.collection(CAP_HOLDS).document('current').get().to_dict() or {}).get('entries') or {}
+    return any(str(entry.get('batch_job_id') or '').startswith('bp_go_') for entry in entries.values())

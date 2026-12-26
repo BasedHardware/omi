@@ -34,11 +34,10 @@ from database._client import get_data_plane_firestore_client
 from database.batch_engine_pin import read_pin
 from database.batch_pipeline_legacy_period import capture_period, legacy_period, stamped_period
 from database.batch_pipeline_projection_usage import usage_stamp
-from database.cap_hold_reservations import open_in_go
 from database.sync_content_documents import sync_content_document
 from database.sync_ledger_ownership import BATCH_PARTIAL_STATUS  # sync_ledger pulls Cloud Tasks into the GPU worker.
 from utils.batch_pipeline.backlog_release_checks import queued_behind
-from utils.batch_pipeline.go_uncounted import uncounted
+from utils.batch_pipeline.go_uncounted import open_in_go, uncounted
 from utils.batch_pipeline.held_terminal import held_without_recovery
 from utils.batch_pipeline.scheduler import owner_key
 
@@ -144,9 +143,7 @@ def _read(store, owner_id: str, now: float) -> Unpaid:
 def _in_go(owner_id: str, engine: str) -> dict[str, float] | None:
     """Seconds by month; None while they cannot be told."""
     known = uncounted(owner_id) if engine != 'python' else {}
-    return (
-        None if open_in_go(owner_id, get_data_plane_firestore_client()) else known
-    )  # Second: a hold is reserved here before Go can be done with it.
+    return None if open_in_go(owner_id) else known  # Second: a hold is reserved here before Go can be done with it.
 
 
 def comes(owner: dict, row: dict) -> bool:

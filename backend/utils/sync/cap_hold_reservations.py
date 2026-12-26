@@ -31,7 +31,6 @@ from prometheus_client import Counter
 from database._client import get_data_plane_firestore_client as get_firestore_client
 from database.batch_pipeline_projection_usage import usage_stamp
 from database.batch_pipeline_store import FirestoreStore
-from database.cap_hold_reservations import entries as _entries, ref as _ref
 from database.legal_holds import external_write_fence
 from database import batch_pipeline_backfill_usage as backfill_usage, llm_usage, monthly_usage_totals
 from utils.batch_pipeline import speech_steps
@@ -40,6 +39,8 @@ from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.sync.cap_hold import RETAINED_NEXT_ATTEMPT_AT
 from utils.sync.stage import current_stage
 
+COLLECTION = 'stt_cap_hold_reservations'
+DOCUMENT = 'current'
 STALE_SECONDS = 6 * 3600  # alert threshold only; a pending reservation is never released by age
 PRUNE_SECONDS = 7 * 24 * 3600  # other-period entries no longer count; drop them after a week
 # A bound, not a quota. One sweep admits up to 100 turns x 10 items for a single owner before any batch
@@ -65,6 +66,15 @@ def _bounded_outcome(outcome: str) -> str:
 
 
 StatusReader = Callable[[str, str], str]  # (uid, batch_job_id) -> 'projected' | 'failed' | 'abandoned' | 'pending'
+
+
+def _ref(uid: str, client: Any) -> Any:
+    return client.collection('users').document(uid).collection(COLLECTION).document(DOCUMENT)
+
+
+def _entries(data: Any) -> dict[str, dict[str, Any]]:
+    entries = (data or {}).get('entries') if isinstance(data, dict) else None
+    return dict(entries) if isinstance(entries, dict) else {}
 
 
 def _valid_units(units: object) -> float:
