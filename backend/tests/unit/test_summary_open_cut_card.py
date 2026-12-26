@@ -1,5 +1,6 @@
 """A summary written while its owner waits uses and returns no line of a piece they deleted."""
 
+import asyncio
 from functools import partial
 from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
@@ -53,11 +54,14 @@ async def test_any_other_cut_card_starts_no_model_either(card, opened, case):  #
 
 
 @pytest.mark.asyncio
-async def test_a_card_with_no_line_left_is_not_found(store, card, opened):  # noqa: F811
+async def test_a_card_with_no_line_left_is_not_found(store, card, opened, monkeypatch):  # noqa: F811
     row = routes._get_valid_conversation_by_id(UID, 'visible')
     store._rows['source'].update(claims=[], deleted_spans=[_claim('gone', 0, 10)])
+    reads = Mock(wraps=store.get_all)
+    monkeypatch.setattr(store, 'get_all', reads)
     frames = [frame async for frame in summary.stream(UID, row, token='token')]
     assert frames == ['error: {"detail":"Conversation not found"}\n\n']
+    reads.assert_called_once()
     assert opened.read == opened.saved == opened.failed == [] and opened.released
 
 
@@ -490,6 +494,27 @@ async def test_a_cached_card_without_recordings_still_needs_to_exist(store, card
     del store._rows['visible']
     frames = [frame async for frame in summary.stream(UID, row)]
     assert len(frames) == 1 and 'Conversation not found' in frames[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cached', [False, True])
+async def test_a_slow_reader_checks_even_after_the_writer_released_its_lease(
+    store, card, opened, monkeypatch, cached
+):  # noqa: F811
+    _undelete(store)
+    if cached:
+        card['summary_covers_through'] = card['finished_at']
+    row = routes._get_valid_conversation_by_id(UID, 'visible')
+    opened.during = lambda: (opened.emit_title('early'), opened.emit(SECTION))
+    released = asyncio.Event()
+    monkeypatch.setattr(summary.leases, 'release', lambda *args: released.set())
+    stream = summary.stream(UID, row, token='token')
+    await asyncio.wait_for(released.wait(), timeout=5)
+    assert len(opened.saved) == int(not cached)
+    store.tombstones.add('visible')
+    frames = [frame async for frame in stream]
+    assert frames[-1].startswith('error: ')
+    assert not any(frame.startswith(('title:', 'data:', 'done:')) for frame in frames)
 
 
 @pytest.mark.asyncio

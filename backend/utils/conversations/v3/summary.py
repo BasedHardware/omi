@@ -1,7 +1,8 @@
 """On-open Standard notes through the existing prompt/pipeline seam.
 
 Section events use the chat line protocol. Only a complete, revision-fenced
-result is stored; cancellation releases the same lease as background notes.
+result is stored. The notes finish, are stored and give back their lease even
+when the reader leaves: a person who comes back finds them.
 """
 
 from database import conversations_v3_leases as leases
@@ -13,6 +14,7 @@ import base64
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from collections.abc import AsyncIterator
 from typing import Any
 from fastapi import HTTPException
 
@@ -30,7 +32,7 @@ from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
 from utils.observability.fallback import record_fallback
-from utils.executors import run_blocking, db_executor, llm_executor
+from utils.executors import run_blocking, db_executor, llm_executor, start_background_task
 from utils.subscription import should_skip_omi_paid_postprocessing
 
 
@@ -193,7 +195,39 @@ async def _stored(uid, row, recap=None):
     return done(view) if view is not None else _NOT_FOUND
 
 
-async def stream(
+def stream(uid: str, row: dict[str, Any], **options: Any) -> AsyncIterator[str]:
+    """The frames of ``_frames``, which owns the lease and runs in a task of its own.
+
+    A closed phone cancels the response at any await, before the first frame or inside a
+    ``finally``. Tied to it, the lease stayed for its full life and the paid notes were dropped.
+    Call this inside the running loop.
+    """
+    # Only progress and errors are ready to send. Read protected content on the consumer's turn:
+    # the owner can change the card while this task is ahead of a slow reader.
+    frames: asyncio.Queue[str | AsyncIterator[str] | None] = asyncio.Queue()
+
+    async def produce():
+        try:
+            async for frame in _frames(uid, row, **options):
+                frames.put_nowait(frame)
+        finally:
+            frames.put_nowait(None)
+
+    work = start_background_task(produce(), name='v3-summary-stream')
+
+    async def read():
+        while (frame := await frames.get()) is not None:
+            if isinstance(frame, str):
+                yield frame
+            else:
+                async for payload in frame:
+                    yield payload
+        await work
+
+    return read()
+
+
+async def _frames(
     uid: str,
     row: dict[str, Any],
     *,
@@ -212,13 +246,15 @@ async def stream(
 
     async def stored(recap=None):
         answer = await _stored(uid, row, (recap or {}) if live else None)
-        if await cohort_revoked():
-            return _LIVE_UNAVAILABLE
+        if live and not live_recap_enabled(uid):
+            _record(observation, 'cohort_revoked')
+            yield _LIVE_UNAVAILABLE
+            return
         if answer in (_UNAVAILABLE, _NOT_FOUND):
             _record(observation, 'stream_failed')
         else:
             _record(observation, 'cache_hit' if recap and answer == done(recap) else 'no_eligible_input')
-        return answer
+        yield answer
 
     if await cohort_revoked():
         yield _LIVE_UNAVAILABLE
@@ -235,18 +271,18 @@ async def stream(
         if token:
             await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
             token = None
-        yield await stored(cached)
+        yield stored(cached)
         return
     if not allow_generation:
         # Ordinary reads may stream the stored projection, but cannot acquire
         # a writer or start paid work. An explicit detail open opts in above.
-        yield await stored(cached)
+        yield stored(cached)
         return
     token = token or await prepare(uid, row)
     if token is None:
         # prepare() returns no lease only when the custom-STT allowance refuses Omi-paid notes:
         # serve the stored row and spend no model work.
-        yield await stored()
+        yield stored()
         return
     cid = row['id']
     fallback_open = not live and bool(row.get('v3_unlocked'))
@@ -288,6 +324,41 @@ async def stream(
                 held = True
         return not held
 
+    async def send(text, frame):
+        if text is None or await may_send():
+            if not (frame.startswith('title: ') and user_title):
+                yield frame
+        else:
+            sent.discard(text)
+
+    async def finish(structured):
+        nonlocal held
+        held = False  # The save rechecked any text held back during a transient read failure.
+        for section in structured.get('sections') or []:
+            text = (
+                '## '
+                + str(section.get('heading') or section.get('title') or '')
+                + '\n\n'
+                + str(section.get('body_markdown') or '')
+            )
+            if text not in sent:
+                if not await may_send():
+                    yield _UNAVAILABLE
+                    return
+                sent.add(text)
+                yield section_frame(text)
+        if not await may_send():
+            yield _UNAVAILABLE
+            return
+        yield done(
+            {
+                **row,
+                'user_title': user_title,
+                'structured': structured,
+                'summary_covers_through': row.get('finished_at'),
+            }
+        )
+
     def write_now():
         # The last look before the model: the client may take a while to read the frames before this.
         media_disclosure.refuse_reduced_card(uid, row)
@@ -323,29 +394,24 @@ async def stream(
                 yield 'error: {"detail":"Conversation not available"}\n\n'
                 return
             cached = await run_blocking(db_executor, writers.read_live_summary, uid, decoded, exact=True)
-        if not live and (fresh(decoded) or not summary_eligible(decoded)):
+        if (live and cached) or (not live and fresh(decoded)) or not summary_eligible(decoded):
             await run_blocking(db_executor, leases.release, uid, 'summary-' + cid, token)
             token = None
+            row = decoded
+            yield stored(cached)
+            return
         view, whole = await _owner_card(uid, decoded)
         if view is None:
             yield _NOT_FOUND
+            return
+        if not whole:
+            row = decoded
+            yield stored()
             return
         if live:
             if not live_recap_enabled(uid):
                 _record(observation, 'cohort_revoked')
                 yield _LIVE_UNAVAILABLE
-                return
-            if not whole:
-                _record(observation, 'no_eligible_input')
-                yield done({})
-                return
-            if cached:
-                _record(observation, 'cache_hit')
-                yield done(cached)
-                return
-            if not summary_eligible(decoded):
-                _record(observation, 'no_eligible_input')
-                yield done({})
                 return
             if decoded.get('uses_custom_stt') != row.get('uses_custom_stt') and await run_blocking(
                 db_executor, paid_notes_refused, uid, decoded
@@ -357,9 +423,6 @@ async def stream(
         if row.get('recording') or row.get('is_locked'):
             yield 'error: {"detail":"Conversation not available"}\n\n'
             return
-        if not live and (not whole or token is None):
-            yield done(view)
-            return
         if row.get(policy.NATIVE_MANUAL_BINDING) is not None and not await run_blocking(
             db_executor, writers.admit_native_summary, uid, cid, token, snapshot.update_time
         ):
@@ -367,8 +430,6 @@ async def stream(
             return
         # run_blocking is awaited by a tracked task and never holds a DB worker
         # while waiting on a model. Request cancellation cannot authorize a write.
-        from utils.executors import start_background_task
-
         if not live:
             yield 'stage: reading\n\n'
         worker = start_background_task(run_blocking(llm_executor, write_now), name='v3-summary-open')
@@ -382,11 +443,7 @@ async def stream(
                 if not worker.done():
                     yield ': heartbeat\n\n'
                 continue
-            if text is None or await may_send():
-                if not (frame.startswith('title: ') and user_title):
-                    yield frame
-            else:
-                sent.discard(text)
+            yield send(text, frame)
         structured = await worker
         await keeper
         if structured is None or (live and not live_recap_enabled(uid)):
@@ -395,6 +452,7 @@ async def stream(
             return
         if not live:
             yield 'stage: finalizing\n\n'
+            await asyncio.sleep(0)  # Let a waiting reader take the last streamed section before the save.
         armed = await run_blocking(
             db_executor,
             writers.store_summary,
@@ -415,36 +473,12 @@ async def stream(
         _record(observation, 'notes_committed')
         if armed or fallback_open:
             await _wake_created(uid)
-        held = False  # The save rechecked any text held back during a transient read failure.
-        for section in structured.get('sections') or []:
-            text = (
-                '## '
-                + str(section.get('heading') or section.get('title') or '')
-                + '\n\n'
-                + str(section.get('body_markdown') or '')
-            )
-            if text not in sent:
-                if not await may_send():
-                    yield _UNAVAILABLE
-                    return
-                sent.add(text)
-                yield section_frame(text)
-        if not await may_send():
-            yield _UNAVAILABLE
-            return
-        yield done(
-            {
-                **row,
-                'user_title': user_title,
-                'structured': structured,
-                'summary_covers_through': row.get('finished_at'),
-            }
-        )
+        yield finish(structured)
     except asyncio.CancelledError:
         _record(observation, 'cancelled')
         if worker and not worker.done():
-            # The blocking model thread cannot be cancelled. Retain its lease
-            # until it exits, without publishing its result after disconnect.
+            # Only a stopping server cancels this task. The blocking model thread
+            # cannot be cancelled: retain its lease until it exits.
             await asyncio.shield(worker)
         raise
     except (

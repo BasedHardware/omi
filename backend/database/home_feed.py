@@ -110,6 +110,7 @@ CONVERSATION_FIELDS = [
     'episode_transcription_deadline_at',
     'server_batch_audio_start',
     'server_batch_audio_end',
+    *home_step.WAIT_FIELDS,
     *SETTLING_FIELDS,
     *SUMMARY_DEBT_FIELDS,
     *transcribing_hold.READ_FIELDS,
