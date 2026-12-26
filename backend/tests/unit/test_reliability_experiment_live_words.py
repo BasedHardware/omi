@@ -544,7 +544,15 @@ async def test_fallback_refuses_before_dial(fallback, monkeypatch, refusal):
 
 @pytest.mark.parametrize('frame_samples', [320, 320, 160], ids=['opusFS320', 'opus-20ms', 'opus-10ms'])
 async def test_header_stripped_opus_round_trip_and_fallback_kill(fallback, monkeypatch, frame_samples):
+    import sys
+
+    # Protected macOS hook processes strip DYLD_* before Python starts.
+    if module.opuslib is None and sys.platform == 'darwin':
+        monkeypatch.setenv('DYLD_FALLBACK_LIBRARY_PATH', '/opt/homebrew/lib:/usr/local/lib:/usr/lib')
+
     import opuslib
+
+    monkeypatch.setattr(module, 'opuslib', opuslib)
     from database import conversations
     from utils import analytics, webhooks
     from utils.other.live_audio_archive import LiveAudioArchive
