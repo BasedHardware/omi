@@ -199,6 +199,7 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
 
     monkeypatch.setattr(merge, '_purge_rederive_priors', MagicMock())
     monkeypatch.setattr(merge, 'record_survivor_deleted', MagicMock())
+    monkeypatch.setattr(merge, 'review_journal_erasure', MagicMock())
     cleanup, record, delete_row = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', cleanup)
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', record)

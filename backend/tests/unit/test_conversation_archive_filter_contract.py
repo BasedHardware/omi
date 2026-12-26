@@ -305,6 +305,7 @@ def conversations_db():
         "utils.other.portability_read": portability_read_real,
         "utils.other.request_deadline": request_deadline_real,
         "utils.other.storage": AutoMockModule("utils.other.storage"),
+        "database.review_journal_erasure": AutoMockModule("database.review_journal_erasure"),
     }
 
     # database.conversations binds PROJECTION_FAMILY_FIELDS and the transcript
