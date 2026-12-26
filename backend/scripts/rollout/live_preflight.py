@@ -880,9 +880,11 @@ class Prover:
             if len(candidates) != 1:
                 return False, 'scrape_unknown', {'runtime': runtime['name']}
             entry = candidates[0]
-            if entry['name'] in checked:
+            service = runtime.get('deployed_as', runtime['name']) if runtime['platform'] == 'cloud-run' else None
+            target = (entry['name'], service)
+            if target in checked:
                 continue
-            checked.add(entry['name'])
+            checked.add(target)
             # Routing scope only: an entry whose metrics are not this ramp's
             # evidence (declared, reviewed) cannot refuse the step. Absence of a
             # declaration keeps the entry in scope.
@@ -896,6 +898,10 @@ class Prover:
             # its display name (parakeet already does); the name alone can query a
             # job that never exists and read every healthy scrape as dead.
             matcher = entry.get('job_matcher') or 'job=' + json.dumps(entry['name'])
+            if service is not None:
+                # Services share the scrape job with completed Cloud Run Jobs.
+                # Require independent evidence for each deployed service.
+                matcher += ',service_name=' + json.dumps(service)
             # Per target, never an aggregate: min(up{...}) collapses the series,
             # so a dead or stale sibling hides behind a healthy one and the age of
             # the aggregate says nothing about each expected target.
