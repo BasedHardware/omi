@@ -16,11 +16,13 @@ from testing.import_isolation import AutoMockModule, load_module_fresh, stub_mod
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BACKEND_DIR))
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.retrieval import turn_refs
 
 STUBBED_MODULES = [
     'database',
     'database.conversations',
+    'database.conversation_markers',
     'database.users',
     'database._client',
     'database.chat_edits',
@@ -39,6 +41,7 @@ STUBBED_MODULES = [
 def _edit_tools_fakes() -> dict:
     """Build the isolated database/memory/messaging fakes edit_tools binds at import."""
     fakes = {name: AutoMockModule(name) for name in STUBBED_MODULES}
+    fakes['database.conversation_markers'].ConversationMarkersUnavailable = ConversationMarkersUnavailable
     fakes['database._client'].get_data_plane_firestore_client = MagicMock()
     fakes['database.chat_edits'].envelope = lambda item, label: {'item': item, 'label': label}
     fakes['database.chat_edits'].snapshot = MagicMock()

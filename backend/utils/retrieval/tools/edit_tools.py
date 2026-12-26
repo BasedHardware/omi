@@ -1,6 +1,6 @@
 """Shared user-requested edits; domain services remain the mutation authority."""
 
-from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations.layer import read_live_product
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
 
@@ -8,6 +8,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from database import conversations, users
+from database.conversation_markers import ConversationMarkersUnavailable
 from database._client import get_data_plane_firestore_client
 from utils.memory.memory_service import MemoryService
 from utils.memory.memory_system import MemorySystem
@@ -67,7 +68,10 @@ def update_conversation(
         return tool_error('invalid_title', 'Title must contain 1 to 300 characters.')
     if overview is not None and (not overview.strip() or len(overview) > 20000):
         return tool_error('invalid_overview', 'Overview must contain 1 to 20000 characters.')
-    row = read_product_conversation(conversations.get_conversation, uid, conversation_id)
+    try:
+        row = read_live_product(conversations.get_conversation, uid, conversation_id)
+    except ConversationMarkersUnavailable:
+        return tool_error('conversation_unavailable', 'The conversation is temporarily unavailable. Try again later.')
     if not row or row.get('deleted'):
         return tool_error('conversation_not_found', 'Conversation not found for the authenticated owner.')
     if row.get('is_locked'):

@@ -137,6 +137,8 @@ def _install_route_stubs(monkeypatch):
     google_api_core_mod = types.ModuleType('google.api_core')
     google_api_core_mod.__path__ = []
     google_api_exceptions_mod = types.ModuleType('google.api_core.exceptions')
+    for name in ('Aborted', 'GoogleAPICallError', 'InvalidArgument', 'RetryError'):
+        setattr(google_api_exceptions_mod, name, type(name, (Exception,), {}))
     google_api_exceptions_mod.AlreadyExists = type('AlreadyExists', (Exception,), {})
     google_api_exceptions_mod.Conflict = type('Conflict', (Exception,), {})
     google_api_exceptions_mod.DeadlineExceeded = type('DeadlineExceeded', (Exception,), {})

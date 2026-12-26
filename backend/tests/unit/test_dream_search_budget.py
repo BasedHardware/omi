@@ -11,6 +11,8 @@ from models.agent_tools import Read, Search
 from utils.agent_capabilities import reads, search
 from utils.agent_capabilities.session import Session, rejection, serialized_bytes
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def _bind(monkeypatch, rows, history):
     monkeypatch.setattr(search.dream_history, 'history_page', history)

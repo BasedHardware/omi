@@ -1,10 +1,13 @@
 """Unified Review orchestration; source lifecycles retain their existing owners."""
 
-from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations.layer import read_live_product
+import logging
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
 
 from database import candidates, conversations, review_changes, review_store as store
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from database.transcript_part_retirement import TranscriptRetirementQueueFull
 from models.action_item import TaskCreatePayload
@@ -35,6 +38,17 @@ from utils.task_intelligence import candidate_service
 from config.dream_agent import eligible
 from utils.task_intelligence.task_links import TaskLinkValidationError
 
+logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _left_out_if_unchecked():
+    """One question whose conversation cannot be checked for deletion waits for the next load."""
+    try:
+        yield
+    except ConversationMarkersUnavailable:
+        logger.warning('event=review_item_left_out reason=conversation_check_unavailable')
+
 
 def dream_visible(uid: str) -> bool:
     user = store.user(uid).get().to_dict() or {}
@@ -63,7 +77,7 @@ def rank_review_items(items: Sequence[ReviewItem | ReviewItemV2], remaining: int
 
 
 def _speaker_item(uid: str, prompt: SpeakerTagPrompt) -> ReviewItem | None:
-    conversation = read_product_conversation(conversations.get_conversation, uid, prompt.conversation_id)
+    conversation = read_live_product(conversations.get_conversation, uid, prompt.conversation_id)
     if not conversation or not conversations.is_visible_conversation(conversation):
         return None
     segments = conversation.get('transcript_segments') or []
@@ -113,7 +127,7 @@ def _task_item(uid: str, candidate) -> ReviewItem:
     for ref in candidate.evidence_refs:
         if ref.kind.value != 'conversation':
             continue
-        conversation = read_product_conversation(conversations.get_conversation, uid, ref.id)
+        conversation = read_live_product(conversations.get_conversation, uid, ref.id)
         if not conversation or not conversations.is_visible_conversation(conversation):
             continue
         segments = conversation.get('transcript_segments') or []
@@ -151,8 +165,10 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
 
     result = []
     for prompt in speakers.get_prompts(uid).prompts:
-        item = _speaker_item(uid, prompt)
-        if item:
+        with _left_out_if_unchecked():
+            item = _speaker_item(uid, prompt)
+            if not item:
+                continue
             source = prompt.model_dump(mode='python')
             result.append((item, source, store.fingerprint(source)))
     control = get_task_workflow_control(uid)
@@ -171,8 +187,10 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
                 or candidates.candidate_has_lapsed(candidate, now=datetime.now(timezone.utc))
             ):
                 continue
-            source = candidate.model_dump(mode='python')
-            result.append((_task_item(uid, candidate), source, store.fingerprint(source)))
+            with _left_out_if_unchecked():
+                item = _task_item(uid, candidate)
+                source = candidate.model_dump(mode='python')
+                result.append((item, source, store.fingerprint(source)))
     show_dream = dream_visible(uid)
     for proposal in store.list_proposals(uid):
         item = ReviewItemV2.model_validate(proposal['item'])
@@ -193,13 +211,14 @@ def get_items(uid: str, *, include_agent_proposals: bool = False):
         for item, source, version in _sources(uid):
             if item.kind == 'agent_proposal' and not include_agent_proposals:
                 continue
-            item = enrich_spelling(
-                item,
-                source,
-                load_conversation=lambda key: read_product_conversation(conversations.get_conversation, uid, key),
-            )
-            if store.offer_item(uid, item, source, version):
-                eligible.append(item)
+            with _left_out_if_unchecked():
+                item = enrich_spelling(
+                    item,
+                    source,
+                    load_conversation=lambda key: read_live_product(conversations.get_conversation, uid, key),
+                )
+                if store.offer_item(uid, item, source, version):
+                    eligible.append(item)
     ranked = rank_review_items(eligible, remaining)
     if include_agent_proposals:
         return ReviewItemsResponseV2(

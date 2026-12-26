@@ -11,6 +11,8 @@ from utils.audio_timeline import CaptureTimeline, ProviderEpochTranslator
 from tests.unit.test_voiceprint_owner_overlap import world, assign, decoded, run_task, Tasks, USER, CONV
 from utils.speaker_tag_prompts import service
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def queued(world, card):
     store, reads = world

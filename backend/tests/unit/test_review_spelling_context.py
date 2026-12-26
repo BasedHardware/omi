@@ -37,6 +37,8 @@ ROW = {
     ],
 }
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def item(ref=REF + '#b', quote='UL'):
     return ReviewItem(

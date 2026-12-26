@@ -28,6 +28,8 @@ from utils.other.account_gate_app import register_account_gate_handlers
 UID = 'synthetic-stale-owner'
 NOW = datetime.now(timezone.utc)
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def question(item_id='same_person:toy'):
     return ReviewItem(

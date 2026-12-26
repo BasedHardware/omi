@@ -442,3 +442,11 @@ def public_dns(monkeypatch):
         'utils.http_client.socket.getaddrinfo',
         lambda host, port, *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0))],
     )
+
+
+@pytest.fixture
+def no_deletion_markers(monkeypatch):
+    """No conversation of the test has a deletion marker, for readers with a fake conversation store."""
+    from database import conversation_markers
+
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())

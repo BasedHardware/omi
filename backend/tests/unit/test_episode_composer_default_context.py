@@ -156,6 +156,7 @@ def populate(rows):
     }
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_all_sections_present_with_stored_provenance_and_same_account(store, monkeypatch):
     client, rows, calls = store
     populate(rows)
@@ -244,6 +245,7 @@ def test_switch_defaults_on_and_is_read_at_call_time(monkeypatch):
     assert not context.enabled()
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_default_sections_survive_original_memory_failure(store, monkeypatch):
     client, rows, _ = store
     populate(rows)
@@ -302,6 +304,7 @@ def test_calendar_requires_real_overlap_and_excludes_deleted(store):
     assert sources.calendar(UID, MEMBERS, budget(), firestore_client=client) == []
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_prior_is_time_ordered_bounded_and_excludes_current_members(store):
     client, rows, _ = store
     for index in range(20):
@@ -315,6 +318,7 @@ def test_prior_is_time_ordered_bounded_and_excludes_current_members(store):
     assert all(len(row['existing_summary']) <= 700 for row in result)
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_prior_uses_manual_overrides_and_never_fetches_transcript_pointer(store):
     client, rows, calls = store
     rows[path('conversations', 'prior')] = {
@@ -330,6 +334,48 @@ def test_prior_uses_manual_overrides_and_never_fetches_transcript_pointer(store)
     result = sources.prior(UID, MEMBERS, ['p1'], budget(), firestore_client=client)
     assert len(result) == 1 and result[0]['conversation_id'] == 'prior'
     assert all(kind == 'query' for kind, _ in calls)
+
+
+@pytest.mark.parametrize('marker', ['prior-0', 'former'])
+def test_prior_leaves_out_a_conversation_with_a_deletion_marker(store, monkeypatch, marker):
+    client, rows, _ = store
+    for index in range(3):
+        rows[path('conversations', f'prior-{index}')] = {
+            'id': 'former' if index == 0 else f'prior-{index}',
+            'started_at': AT - timedelta(days=index + 1),
+            'manual_speaker_assignments': {'speakers': {'1': {'person_id': 'p1', 'is_user': False}}},
+            'structured': {'title': str(index)},
+        }
+    asked = []
+
+    def deleted_ids(uid, ids, *, client, timeout_limit):
+        assert uid == UID and 0 < timeout_limit <= 4
+        asked.append(ids)
+        return {marker} & set(ids)
+
+    monkeypatch.setattr(sources.conversation_markers, 'deleted_ids', deleted_ids)
+    spent = budget()
+    result = sources.prior(UID, MEMBERS, ['p1'], spent, firestore_client=client)
+    assert [row['title'] for row in result] == ['1', '2']
+    assert asked == [['prior-0', 'former'], ['prior-1'], ['prior-2']] and spent.reads == 3 + 4
+
+
+def test_a_failed_marker_check_drops_the_earlier_conversations_only(store, monkeypatch):
+    client, rows, _ = store
+    rows[path('conversations', 'prior')] = {
+        'started_at': AT - timedelta(days=1),
+        'manual_speaker_assignments': {'speakers': {'1': {'person_id': 'p1', 'is_user': False}}},
+        'structured': {'title': 'Prior'},
+    }
+    down = create_autospec(
+        sources.conversation_markers.deleted_ids,
+        side_effect=sources.conversation_markers.ConversationMarkersUnavailable('down'),
+    )
+    monkeypatch.setattr(sources.conversation_markers, 'deleted_ids', down)
+    monkeypatch.setattr(sources, 'get_firestore_client', lambda: client)
+    sections = context.collect(UID, MEMBERS, budget(), sources=sources)
+    assert down.call_count == 1
+    assert set(context.HEADINGS) - set(sections) == {context.HEADINGS[2]}
 
 
 def test_unrelated_closed_and_deleted_actions_are_excluded(store):
@@ -392,9 +438,10 @@ def test_full_candidate_windows_stay_under_read_cap(store, monkeypatch):
     read_budget = budget()
     sections = context.collect(UID, members, read_budget, sources=sources)
     assert len(sections) == 4
-    assert read_budget.reads == context.MAX_READS == 48
+    # The rest is for asking whether the two earlier conversations were deleted.
+    assert read_budget.reads == context.MAX_READS - 4 == 48
     with pytest.raises(RuntimeError, match='read cap'):
-        read_budget.reserve(1)
+        read_budget.reserve(5)
 
 
 def test_reset_generation_excludes_old_action_rows(store):
@@ -486,6 +533,7 @@ def test_completed_section_survives_noncooperative_timeout_and_late_results(monk
     original_load.assert_called_once()
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_memory_keeps_full_budget_and_defaults_use_only_remaining_time(store, monkeypatch):
     from config.summary_context import COMPOSER_CONTEXT_MAX_READS
     from utils.other.list_budget import ListReadBudget
@@ -500,7 +548,7 @@ def test_memory_keeps_full_budget_and_defaults_use_only_remaining_time(store, mo
 
     def people(uid, ids, budget, *, firestore_client=None):
         assert deadlines and budget.deadline == deadlines[0]
-        assert budget.reads == 0 and budget.maximum == 48
+        assert budget.reads == 0 and budget.maximum == 52
         return original_people(uid, ids, budget, firestore_client=firestore_client)
 
     def memory(deadline):

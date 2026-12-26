@@ -17,6 +17,8 @@ from utils.speaker_tag_prompts import service, selection
 USER = ('users', 'u')
 CONV = (*USER, 'conversations', 'c')
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def decoded(store):
     raw = deepcopy(store.rows[CONV])

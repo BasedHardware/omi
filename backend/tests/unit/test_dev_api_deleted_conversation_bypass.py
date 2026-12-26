@@ -22,6 +22,8 @@ from database import conversations as conversations_db
 from routers import developer as dev_routes
 from routers.developer import UpdateConversationRequest
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def _make_conversation(deleted: bool = False, locked: bool = False, conversation_id: str = 'conv-1') -> dict:
     return {

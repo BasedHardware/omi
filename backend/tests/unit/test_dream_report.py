@@ -31,6 +31,8 @@ from tests.unit.test_dream_harness_runtime import runtime, scripted, store, UID
 
 REAL_CAPACITY_CLAIM = dream_capacity.claim
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def test_checked_in_dream_schema_and_mobile_dtos_match_real_routes():
     root = Path(__file__).resolve().parents[3]

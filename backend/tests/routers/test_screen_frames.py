@@ -20,6 +20,8 @@ from uuid import uuid4
 import pytest
 from fastapi import BackgroundTasks, HTTPException
 
+from database import conversation_markers
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.conversation_enums import ConversationStatus, ConversationVisibility
 from models.screen_frame import ScreenFrameAdjudicationRequest, ScreenFrameCandidateIn, ScreenFrameSubjectIn
 from routers import screen_frames as screen_frames_mod
@@ -90,9 +92,7 @@ def _stub_admission_dependencies(monkeypatch):
     fake_redis_db.reserve_screen_frame_adjudication_attempt.return_value = None
     monkeypatch.setattr(screen_frames_mod, "redis_db", fake_redis_db)
 
-    fake_tombstones = MagicMock()
-    fake_tombstones.is_deleted.return_value = False
-    monkeypatch.setattr(screen_frames_mod, "conversation_tombstones", fake_tombstones)
+    monkeypatch.setattr(conversation_markers, "deleted_ids", MagicMock(return_value=set()))
     # The owner GET route drains cross-environment cleanup records in the background.
     monkeypatch.setattr(screen_frames_mod.screen_frame_store, "drain_screen_frame_cleanups", MagicMock(return_value=0))
 
@@ -269,6 +269,19 @@ class TestAuthenticatedScreenshotsRoute:
         assert result.revision == 3 and result.trusted_selection_fingerprint is None
         fake_enforcement.build_frame_set_response.assert_called_once_with(UID, CONVERSATION_ID)
 
+    def test_only_a_conversation_that_still_exists_has_screenshots(self, monkeypatch):
+        fake_enforcement = MagicMock()
+        monkeypatch.setattr(screen_frames_mod, "enforcement", fake_enforcement)
+        conversation_markers.deleted_ids.return_value = {CONVERSATION_ID}
+        with pytest.raises(HTTPException) as gone:
+            screen_frames_mod.get_conversation_screenshots(CONVERSATION_ID, uid=UID)
+        assert gone.value.status_code == 404
+        conversation_markers.deleted_ids.side_effect = ConversationMarkersUnavailable("firestore unavailable")
+        # The app answers this error with 503 (utils/other/account_gate_app.py).
+        with pytest.raises(ConversationMarkersUnavailable):
+            screen_frames_mod.get_conversation_screenshots(CONVERSATION_ID, uid=UID)
+        fake_enforcement.build_frame_set_response.assert_not_called()
+
 
 class TestSharedScreenshotsRoute:
     def test_empty_when_conversation_id_unknown(self, monkeypatch):
@@ -354,13 +367,13 @@ class TestSharedScreenshotsRoute:
         fake_conversations_db.get_conversation_screenshot_sharing_enabled.return_value = True
         monkeypatch.setattr(screen_frames_mod, "conversations_db", fake_conversations_db)
         monkeypatch.setattr(screen_frames_mod, "screen_frames_db", fake_conversations_db)
-        screen_frames_mod.conversation_tombstones.is_deleted.return_value = True
+        conversation_markers.deleted_ids.return_value = {CONVERSATION_ID}
         fake_enforcement = MagicMock()
         monkeypatch.setattr(screen_frames_mod, "enforcement", fake_enforcement)
 
         result = screen_frames_mod.get_shared_conversation_screenshots(CONVERSATION_ID)
         assert result == screen_frames_mod.EMPTY_FRAME_SET
-        screen_frames_mod.conversation_tombstones.is_deleted.assert_called_once_with(UID, CONVERSATION_ID)
+        conversation_markers.deleted_ids.assert_called_once_with(UID, [CONVERSATION_ID], client=None, budget=None)
         fake_enforcement.build_frame_set_response.assert_not_called()
 
     def test_tombstone_read_failure_fails_closed(self, monkeypatch):
@@ -378,7 +391,7 @@ class TestSharedScreenshotsRoute:
         fake_users_db = MagicMock()
         fake_users_db.get_meeting_note_screenshots_enabled.return_value = True
         monkeypatch.setattr(screen_frames_mod, "users_db", fake_users_db)
-        screen_frames_mod.conversation_tombstones.is_deleted.side_effect = RuntimeError("firestore unavailable")
+        conversation_markers.deleted_ids.side_effect = ConversationMarkersUnavailable("firestore unavailable")
         fake_enforcement = MagicMock()
         monkeypatch.setattr(screen_frames_mod, "enforcement", fake_enforcement)
 

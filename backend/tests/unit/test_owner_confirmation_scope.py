@@ -25,6 +25,8 @@ from utils.conversations.speaker_resolution import _manual_speakers
 
 NOW = datetime(2026, 10, 9, tzinfo=timezone.utc)
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def conversation():
     return dict(
@@ -307,6 +309,7 @@ def test_legacy_owner_answer_without_evidence_fails_closed(world):
 
 def test_clip_endpoint_binds_exact_audio_and_rejects_changed_bytes(world, monkeypatch):
     store, path, binding = world
+    monkeypatch.setattr(router, 'deleted_ids', lambda uid, ids: set())
     app = FastAPI()
     app.include_router(router.router)
     # Override the concrete route dependency, without auth or any network service.

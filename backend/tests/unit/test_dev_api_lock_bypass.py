@@ -21,6 +21,8 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 
 # ---- Stub heavy deps before importing application code ----
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 class _AutoMockModule(ModuleType):
     """Module stub that returns MagicMock for any missing attribute."""

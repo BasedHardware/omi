@@ -1,6 +1,6 @@
 """Owner-scoped decrypted reads; no writes or fixed planner retrieval."""
 
-from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations.layer import read_live_product
 from datetime import datetime, timezone
 import copy
 import zlib
@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from database import conversations, action_items, users, candidates, transcript_multipart
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.entity_pages import _facts, resolve_entity  # pyright: ignore[reportPrivateUsage]
 from utils.memory.canonical_memory_adapter import read_canonical_memory_item, memory_item_to_memorydb
 from utils.memory.memory_service import MemoryService
@@ -16,6 +17,7 @@ from models.memory_evidence import SourceState
 from utils.memory.canonical_visibility_filter import filter_canonical_default_visible_items
 from database.task_intelligence_control import get_task_workflow_control
 from utils.agent_capabilities.errors import AgentRecordUnavailable
+from utils.other.list_budget import ListReadBudgetExhausted
 
 READ_COLLECTIONS = {
     'conversations',
@@ -67,14 +69,26 @@ def unavailable_is_transient(error=None):
 
 
 def search_hydration_unavailable(error):
-    """A missing, hidden, or locked row is skipped during search hydration.
+    """A missing, hidden, locked, or uncheckable row is skipped during search hydration.
 
     HTTP 423 is the locked-conversation response from `read_record`. A direct
     read records that lock as transient so settlement can retry it.
     """
     if isinstance(error, HTTPException) and error.status_code == 423:
         return True
+    if isinstance(error, AgentRecordUnavailable):
+        return True
     return not unavailable_is_transient(error)
+
+
+def _live_conversation(uid, key, **kwargs):
+    """One stored conversation. If nobody can say whether it was deleted, only this record is left out."""
+    try:
+        return read_live_product(conversations.get_conversation_raw_snapshot, uid, key, **kwargs)
+    except ConversationMarkersUnavailable as exc:
+        if isinstance(exc.__cause__, ListReadBudgetExhausted):
+            raise exc.__cause__
+        raise AgentRecordUnavailable('Dream conversation temporarily unavailable') from exc
 
 
 @transcript_multipart.bounded_read_attempt
@@ -97,7 +111,7 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
         # One full owner-scoped document read, no photo subcollection and no
         # metadata projection. Verify the blob before the tolerant product
         # decoder can silently replace corrupt/wrong-key speech with [].
-        raw = read_product_conversation(conversations.get_conversation_raw_snapshot, uid, key, **budget_kwargs)
+        raw = _live_conversation(uid, key, **budget_kwargs)
         if not raw or not conversations.is_visible_conversation(raw):
             if require_available and conversations.is_visible_conversation(raw, include_discarded=True):
                 raise AgentRecordUnavailable('Dream conversation temporarily hidden')
@@ -211,9 +225,7 @@ def preview_record(uid, ref, *, need_speakers=False):
     """Bounded search hydration. Full records stay on `read_record`."""
     collection, separator, key = ref.partition('/')
     if not need_speakers and separator and key and '/' not in key and collection == 'conversations':
-        raw = read_product_conversation(
-            conversations.get_conversation_raw_snapshot, uid, key, field_paths=list(_CONVERSATION_PREVIEW_FIELDS)
-        )
+        raw = _live_conversation(uid, key, field_paths=list(_CONVERSATION_PREVIEW_FIELDS))
         if not raw or not conversations.is_visible_conversation(raw) or raw.get('is_locked'):
             return None
         stored = raw.get('structured')

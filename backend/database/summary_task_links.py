@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
+from database import conversation_markers
 from database._client import get_firestore_client
 from database.read_boundary import MalformedDocError, parse_payload_strict
 from models.action_item import EvidenceKind, EvidenceRef, EvidenceScope, TaskCreatePayload, TaskOwner
@@ -97,10 +98,18 @@ def read_summary_task_row(
     firestore_client: Any = None,
 ) -> SummaryTaskRow:
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    ref = client.collection('users').document(uid).collection('conversations').document(selected.conversation_id)
+    user_ref = client.collection('users').document(uid)
+    ref = user_ref.collection('conversations').document(selected.conversation_id)
     snapshot = ref.get(transaction=transaction)
     data = snapshot.to_dict() if snapshot.exists else None
     if not data or data.get('deleted'):
+        raise SummaryTaskNotFoundError('Conversation not found')
+    if transaction is not None:
+        gone = conversation_markers.deleted_in(transaction, user_ref, selected.conversation_id, data.get('id'))
+    else:
+        ids = conversation_markers.marker_ids(selected.conversation_id, data.get('id'))
+        gone = bool(conversation_markers.deleted_ids(uid, ids, client=client))
+    if gone:
         raise SummaryTaskNotFoundError('Conversation not found')
     if data.get('is_locked'):
         raise SummaryTaskConflictError('Conversation is locked')
