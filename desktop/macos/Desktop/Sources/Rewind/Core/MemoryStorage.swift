@@ -476,26 +476,6 @@ actor MemoryStorage {
     SiriIndexHooks.memoriesChanged(changed)
     return changed
   }
-  /// Upsert a server snapshot, then tombstone synced locals whose backendId is absent.
-  /// Local-only rows (backendId NULL) are preserved. No-op when the snapshot is empty.
-  @discardableResult
-  func syncServerMemoriesAndPruneAbsent(
-    _ memories: [ServerMemory],
-    within scope: MemoryLayerScope
-  ) async throws -> Int {
-    try await syncServerMemories(memories)
-    // An empty snapshot is authoritative, not a no-op: the sole caller
-    // (refreshMemoriesAfterConversationCascade) exhaustively fetches the
-    // whole backend. If the cascade delete removed every default-scope
-    // memory, `memories` is empty and synced local rows must be tombstoned.
-    // softDeleteSyncedOrphans only touches rows with a non-nil backendId,
-    // so local-only (unsynced) rows are preserved even with an empty keep-set.
-    return try await softDeleteSyncedOrphans(
-      keepingBackendIds: Set(memories.map(\.id)),
-      within: scope
-    )
-  }
-
   static func reconcileServerMemories(
     _ memories: [ServerMemory],
     in database: Database
@@ -505,7 +485,9 @@ actor MemoryStorage {
     var inserted = 0
     var index: [(Int64, String)] = []
     var changed: [String] = []
+    let deletedConversations = try deletedConversationIDs(in: database)
     for memory in memories {
+      let isHidden = memory.comesOnly(from: deletedConversations)
       if var existingRecord =
         try MemoryRecord
         .filter(Column("backendId") == memory.id)
@@ -527,7 +509,9 @@ actor MemoryStorage {
           skipped += 1
           continue
         }
+        let wasHidden = existingRecord.toServerMemory()?.comesOnly(from: deletedConversations) ?? false
         existingRecord.updateFrom(memory)
+        if isHidden || wasHidden { existingRecord.deleted = isHidden }
         try existingRecord.update(database)
         changed.append(memory.id)
         Self.appendIndexable(existingRecord, into: &index)
@@ -545,7 +529,7 @@ actor MemoryStorage {
         changed.append(memory.id)
         adopted += 1
         Self.appendIndexable(orphan, into: &index)
-      } else {
+      } else if !isHidden {
         do {
           let insertedRecord = try MemoryRecord.from(memory).inserted(database)
           inserted += 1
@@ -740,29 +724,6 @@ actor MemoryStorage {
     if let backendId { await SiriIndexHooks.memoryDeleted(backendId) }
     HomeKnowledgeCountInvalidation.post()
   }
-  /// Soft-delete synced memories tied to a deleted conversation (local cache hygiene).
-  @discardableResult
-  func softDeleteMemoriesByConversationId(_ conversationId: String) async throws -> Int {
-    let db = try await ensureInitialized()
-    let (deleted, deletedIds) = try await db.write { database -> (Int, [String]) in
-      let ids = try String.fetchAll(
-        database,
-        sql: "SELECT backendId FROM memories WHERE deleted = 0 AND conversationId = ? AND backendId IS NOT NULL",
-        arguments: [conversationId]
-      )
-      try database.execute(
-        sql: "UPDATE memories SET deleted = 1, updatedAt = ? WHERE deleted = 0 AND conversationId = ?",
-        arguments: [Date(), conversationId]
-      )
-      return (database.changesCount, ids)
-    }
-    if deleted > 0 {
-      await SiriIndexHooks.memoriesDeleted(deletedIds)
-      HomeKnowledgeCountInvalidation.post()
-    }
-    return deleted
-  }
-
   /// Soft delete a memory by backend ID
   func deleteMemoryByBackendId(_ backendId: String) async throws {
     try await deleteMemory(surfacedId: backendId)

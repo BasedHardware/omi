@@ -240,8 +240,11 @@ class MemoriesViewModel: ObservableObject {
   /// observing `MemoriesViewModel`, which is a pure production cost for a
   /// value nothing drives UI from.
   private(set) var refreshInvocations: Int = 0
-  /// Bumped at the top of `handleConversationDeleted()` for observer wiring tests.
+  /// Bumped at the top of `handleConversationDeleted()`; a reconcile reads it to
+  /// notice a delete during its pull.
   private(set) var conversationDeleteInvocations: Int = 0
+  /// The server can list their memories for a while after the delete.
+  private var deletedConversationIDs: Set<String> = []
   /// Owner verdicts recorded this session, keyed by memory id.
   ///
   /// `ServerMemory` is immutable and a rejected memory only disappears on the next
@@ -552,86 +555,24 @@ class MemoriesViewModel: ObservableObject {
       .store(in: &cancellables)
   }
 
-  /// After conversation delete (server cascade retract + local cache purge).
+  /// Hides the memories that came only from this conversation, then lets a new
+  /// reconcile compare the cache with the server.
   func handleConversationDeleted(_ conversationId: String) async {
     conversationDeleteInvocations += 1
     guard AuthState.shared.isSignedIn else { return }
 
+    deletedConversationIDs.insert(conversationId)
+    memories.removeAll { $0.comesOnly(from: deletedConversationIDs) }
     do {
-      let removed = try await MemoryStorage.shared.softDeleteMemoriesByConversationId(conversationId)
-      if removed > 0 {
-        log("MemoriesViewModel: Soft-deleted \(removed) local memories for conversation \(conversationId)")
-      }
+      let hidden = try await MemoryStorage.shared.hideMemories(ofDeletedConversation: conversationId)
+      log("MemoriesViewModel: Hid \(hidden) local memories of a deleted conversation")
     } catch {
-      logError("MemoriesViewModel: Failed to soft-delete memories for conversation \(conversationId)", error: error)
+      logError("MemoriesViewModel: Failed to hide the memories of a deleted conversation", error: error)
     }
+    await loadTagCountsFromDatabase()
 
-    memories.removeAll { $0.conversationId == conversationId }
-    recomputeFilteredMemories()
-
-    // Re-fetch from backend (source of truth after cascade retract).
-    if hasLoadedInitially {
-      await refreshMemoriesAfterConversationCascade()
-    }
-  }
-
-  /// Paginated server pull + orphan prune after conversation cascade delete.
-  /// Catches promoted memories whose projection dropped `conversation_id`.
-  private func refreshMemoriesAfterConversationCascade() async {
-    let token = currentScopeToken
-    let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
-    var offset = 0
-    let batchSize = 500
-    var allFetched: [ServerMemory] = []
-    var fetchedLifecycleExposure: Bool?
-
-    do {
-      while true {
-        let page = try await APIClient.shared.getMemoriesPage(
-          limit: batchSize,
-          offset: offset,
-          authorizationSnapshot: authorizationSnapshot)
-        fetchedLifecycleExposure = page.canonicalLifecycleExposed
-        let batch = page.memories
-        if batch.isEmpty { break }
-        allFetched.append(contentsOf: batch)
-        offset += batch.count
-        if batch.count < batchSize { break }
-      }
-
-      // A successful fetch (even if empty) is an authoritative keep-set for
-      // pruning. Without this, stale SQLite rows remain visible after a
-      // conversation cascade delete retracts all backend memories.
-      let pruned = try await MemoryStorage.shared.syncServerMemoriesAndPruneAbsent(
-        allFetched,
-        within: .defaultAccess
-      )
-      if pruned > 0 {
-        log("MemoriesViewModel: Pruned \(pruned) server-backed orphans after conversation delete")
-      }
-
-      guard isCurrentScope(token) else { return }
-      if let fetchedLifecycleExposure {
-        canonicalLifecycleExposed = fetchedLifecycleExposure
-        canonicalLifecycleCapabilityEstablished = true
-        guard isCurrentScope(token) else { return }
-      }
-      hasAuthoritativeServerProjection = true
-      memories = MemoryPageProjection.visibleMemories(
-        cachedMemories: [],
-        serverMemories: allFetched,
-        source: .authoritativeServer,
-        lifecycleExposed: canonicalLifecycleExposed
-      )
-      currentOffset = allFetched.count
-      rawBackendOffset = allFetched.count
-      hasMoreMemories = false
-      recomputeFilteredMemories()
-      await loadTagCountsFromDatabase()
-    } catch {
-      logError("MemoriesViewModel: Failed to refresh after conversation delete", error: error)
-      await loadMemories()
-    }
+    Self.reconciledUserIDsThisLaunch.remove(UserDefaults.standard.string(forKey: "auth_userId") ?? "unknown")
+    await reconcileCacheIfNeeded()
   }
 
   func resetSessionState() {
@@ -649,6 +590,7 @@ class MemoriesViewModel: ObservableObject {
     endRunReportingOwnerChange()
     // Fence late cache/API completions from the previous signed-in owner.
     bumpScopeGeneration()
+    deletedConversationIDs = []
     memories = []
     isLoading = false
     isLoadingMore = false
@@ -901,7 +843,8 @@ class MemoriesViewModel: ObservableObject {
   /// The guardrails, bound to this page's state. One definition, two readers, so they cannot drift.
   private func guardrailed(_ values: [ServerMemory]) -> [ServerMemory] {
     MemoryPageProjection.guardrailed(
-      values, allowedLayers: activeLayerFilter, thisDeviceOnly: filterThisDeviceOnly,
+      values.filter { !$0.comesOnly(from: deletedConversationIDs) },
+      allowedLayers: activeLayerFilter, thisDeviceOnly: filterThisDeviceOnly,
       deviceScopeSupported: deviceScopeSupported,
       matchesThisDevice: { ClientDeviceService.shared.memoryMatchesThisDevice($0) })
   }
@@ -1311,6 +1254,7 @@ class MemoriesViewModel: ObservableObject {
 
     var cursor: String? = nil
     let batchSize = 500
+    let deletesBefore = conversationDeleteInvocations
     var backendIds = Set<String>()
     let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     // A nil snapshot means the owner was mid-transition when the reconcile
@@ -1372,7 +1316,9 @@ class MemoriesViewModel: ObservableObject {
         keepingBackendIds: backendIds,
         within: .allIncludingArchive
       )
-      Self.reconciledUserIDsThisLaunch.insert(userId)
+      // A conversation deleted during the pull needs another one, which the
+      // reload below starts.
+      if conversationDeleteInvocations == deletesBefore { Self.reconciledUserIDsThisLaunch.insert(userId) }
       if backendIds.isEmpty {
         log("MemoriesViewModel: Cache reconcile pruned all \(pruned) synced orphans (account empty)")
       } else if pruned > 0 {

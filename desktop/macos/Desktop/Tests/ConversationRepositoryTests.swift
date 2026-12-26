@@ -20,6 +20,26 @@ final class ConversationRepositoryTests: XCTestCase {
     XCTAssertEqual(local.deletedIds, [row.id])
   }
 
+  func testOnlyASuccessfulDeleteIsAnnounced() async throws {
+    let row = makeConversation(revision: 1)
+    let remote = FakeConversationRemote(listResult: .success([row]), deleteResult: .success(()))
+    let repository = ConversationRepository(remote: remote, local: FakeConversationLocal())
+    var announced: [String] = []
+    let observer = NotificationCenter.default.addObserver(
+      forName: .conversationDeleted, object: nil, queue: nil
+    ) { notification in
+      if let id = notification.userInfo?["conversationId"] as? String { announced.append(id) }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+
+    remote.deleteOutcome = .busy(retryAfter: 2)
+    _ = try await repository.delete(id: row.id)
+    XCTAssertEqual(announced, [])
+    remote.deleteOutcome = .deleted
+    _ = try await repository.delete(id: row.id)
+    XCTAssertEqual(announced, [row.id])
+  }
+
   func testBusyDeleteKeepsRowAndPresentsRetryableFailure() async throws {
     let row = makeConversation(revision: 1)
     let remote = FakeConversationRemote(listResult: .success([row]), deleteResult: .success(()))

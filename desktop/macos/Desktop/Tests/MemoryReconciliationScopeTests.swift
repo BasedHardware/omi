@@ -80,26 +80,6 @@ final class MemoryReconciliationScopeTests: XCTestCase {
     XCTAssertEqual(archiveKeptRecord?.deleted, false)
   }
 
-  func testSyncAndPruneAbsentRemovesPromotedOrphanWithoutConversationId() async throws {
-    // Promoted memory: server projection dropped conversation_id, but local row lingers
-    // after the source conversation is cascade-deleted server-side.
-    let promotedOrphan = makeMemory(id: "promoted-orphan", tier: .longTerm, conversationId: nil)
-    let kept = makeMemory(id: "kept-memory", tier: .longTerm, conversationId: nil)
-
-    try await MemoryStorage.shared.syncServerMemories([promotedOrphan, kept])
-
-    let pruned = try await MemoryStorage.shared.syncServerMemoriesAndPruneAbsent(
-      [kept],
-      within: .defaultAccess
-    )
-
-    XCTAssertEqual(pruned, 1)
-    let orphanRecord = try await MemoryStorage.shared.getMemoryByBackendId("promoted-orphan")
-    let keptRecord = try await MemoryStorage.shared.getMemoryByBackendId("kept-memory")
-    XCTAssertEqual(orphanRecord?.deleted, true)
-    XCTAssertEqual(keptRecord?.deleted, false)
-  }
-
   private func makeMemory(id: String, tier: MemoryLayer, conversationId: String? = nil) -> ServerMemory {
     ServerMemory(
       id: id,

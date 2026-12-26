@@ -671,6 +671,7 @@ final class ConversationRepository {
     }
     try ensureCurrentSession(session)
     remove(id: id)
+    NotificationCenter.default.post(name: .conversationDeleted, object: nil, userInfo: ["conversationId": id])
     return outcome
   }
 
