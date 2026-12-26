@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import Aborted, InvalidArgument
 
 from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones, legal_holds
@@ -29,6 +30,7 @@ from utils.conversations import deletion_batch_purge
 from utils.memory.memory_system import CanonicalApplyStateUnavailable, ensure_canonical_apply_control_state
 from utils.other import storage
 from utils.support import holds
+from tests.support.pre_coalescing_worker import load_worker
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_delete_gate_wait import (  # noqa: F401 - fixtures
     GATE_PATH,
@@ -402,6 +404,61 @@ def test_erasure_behind_a_busy_gate_retries_soon_without_failing(plane, cascade,
     assert owed['last_outcome'] == 'busy' and owed['attempts'] == 0 and owed['lease_until'] is None
     assert owed['due_at'] <= purge_jobs._now() + purge_jobs.timedelta(seconds=purge_jobs.BUSY_RETRY_SECONDS + 1)
     assert cascade.erased == []
+
+
+@pytest.fixture
+def erasure_task(plane, cascade):
+    plane.docs[GATE_PATH] = _gate_doc()
+    assert _accept_behind_peer(cascade).status_code == 204
+    plane.docs.pop(GATE_PATH)
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    [(job, generation, _)] = cascade.sent
+    payload = {'kind': 'erasure', 'job_id': job, 'generation': generation}
+    cascade.app.include_router(users_router.router)
+    cascade.app.dependency_overrides[users_router.verify_conversation_batch_purge_cloud_tasks_oidc] = lambda: 0
+    with TestClient(cascade.app) as client:
+        yield lambda: client.post(cloud_tasks.CONVERSATION_BATCH_PURGE_PATH, json=payload)
+
+
+@pytest.mark.parametrize(
+    'target, operation, error_type, rollback',
+    [
+        (legal_holds, 'acquire_destructive_operation', InvalidArgument, False),
+        (conversations, '_delete_conversation_under_gate', InvalidArgument, True),
+        (conversations, '_delete_conversation_under_gate', Aborted, False),
+    ],
+)
+def test_expired_erasure_transaction_is_retryable(
+    plane, cascade, erasure_task, monkeypatch, target, operation, error_type, rollback
+):
+    error = error_type('The referenced transaction has expired or is no longer valid.')
+    with monkeypatch.context() as patch:
+        patch.setattr(target, operation, MagicMock(side_effect=error))
+        response = erasure_task()
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'account_gate_busy'}
+    assert response.headers['Retry-After'] == '2'
+    owed = _erasure(plane, 'c1')
+    assert owed['last_outcome'] == 'busy' and owed['due_at'] and owed['lease_until'] is None
+    assert _tombstone(plane, 'c1') and _hidden(plane, 'c1') and cascade.erased == []
+
+    if rollback:
+        old = load_worker().jobs
+        monkeypatch.setattr(old, '_in_transaction', purge_jobs._in_transaction)
+        monkeypatch.setattr(old, 'get_firestore_client', lambda: plane)
+        monkeypatch.setattr(users_router, 'conversation_batch_purge_jobs', old)
+    retry = erasure_task()
+    assert retry.status_code == 200 and retry.json() == {'status': 'done', 'outcome': 'erased'}
+    assert erasure_task().json()['outcome'] == 'missing'
+    assert cascade.erased == ['c1'] and _erasure(plane, 'c1') is None
+
+
+@pytest.mark.parametrize('error', [ValueError('unrelated'), InvalidArgument('bad field')])
+def test_unrelated_erasure_failure_still_returns_500(plane, erasure_task, monkeypatch, error):
+    monkeypatch.setattr(conversations, '_delete_conversation_under_gate', MagicMock(side_effect=error))
+    response = erasure_task()
+    assert response.status_code == 500 and response.json() == {'status': 'retry'}
+    assert _erasure(plane, 'c1')['last_outcome'] == 'failed'
 
 
 def test_account_wipe_at_request_time_still_rejects_and_writes_nothing(plane, cascade):

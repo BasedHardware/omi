@@ -1078,6 +1078,12 @@ instruction bypasses the short-clip compute minimum and shares the explicit-inst
 classification and minimum salience. This only preserves input for normal adjudication; it does not create an event or action, join
 speakers, or override privacy/manual-selection contracts. Explicit `false` (also off/0/no) restores the previous reminder-only exemption.
 
+### Accepted conversation erasure
+
+For `kind=erasure`, an [expired gate or cascade transaction](changes/2026-12-26-accepted-erasure-expiry.md)
+on `POST /v1/conversations/deletion-batch-purges/run` returns 409 `account_gate_busy` with `Retry-After: 2`.
+The job stays due for redelivery. Losing the gate to a recognized peer still returns 200 with outcome `busy`.
+
 ### Conversation deletion owner-scan switch
 
 `CONVERSATION_BATCH_PURGE_COALESCING_ENABLED` defaults on. The backend-sync
