@@ -284,6 +284,9 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   String? _error;
   wire.GeneratedRetentionOfferResponse? _offer;
 
+  /// What cancelling does to an unpaid period, in the server's words.
+  String? _notice;
+
   /// The cancel-flow test's offer arm (`CancelFlowOfferExperiment`); the live stay offer wins if both load.
   CancelFlowTestOffer? _testOffer;
 
@@ -360,7 +363,9 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
 
   Future<void> _loadOffer() async {
     final offer = await (_flow.loadOffer ?? payment_api.getRetentionOffer)();
-    if (!mounted || offer == null || !offer.eligible || offer.discountedAmount == null) return;
+    if (!mounted || offer == null) return;
+    if (offer is payment_api.RetentionOffer) setState(() => _notice = offer.notice);
+    if (!offer.eligible || offer.discountedAmount == null) return;
     setState(() => _offer = offer);
     PlatformManager.instance.analytics
         .track('Retention Offer Shown', properties: {'reason': _flow.reason, 'percent_off': offer.percentOff});
@@ -407,7 +412,8 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
               .subscriptionCancelConfirmed(reason: _flow.reason!, details: details, trialNotice: true);
         }
         attempt.complete(ProductOutcome.success);
-        OmiFeedback.confirm(context, context.l10n.subscriptionSetToCancel);
+        final notice = provider.cancelNotice;
+        OmiFeedback.confirm(context, notice ?? context.l10n.subscriptionSetToCancel, toRead: notice != null);
         _flow.exit.close(context, true);
       } else {
         attempt.complete(ProductOutcome.failure, failure: ProductFailure.server);
@@ -442,7 +448,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
             key: trialEnd == null ? null : const ValueKey('cancel_trial_notice'),
             icon: FontAwesomeIcons.circleInfo,
             text: trialEnd == null
-                ? context.l10n.cancelBillingPeriodInfo(renewalDate)
+                ? _notice ?? context.l10n.cancelBillingPeriodInfo(renewalDate)
                 : context.l10n.cancelTrialNotice(trialEndDate),
             color: OmiColors.textPrimary,
           ),

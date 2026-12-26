@@ -1,0 +1,3 @@
+{
+  "change": "Canceling a plan whose current period isn't paid now says that the plan ends today, or that a payment has already started"
+}
