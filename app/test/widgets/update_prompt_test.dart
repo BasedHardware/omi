@@ -36,7 +36,7 @@ void main() {
   testWidgets('an update is a sheet in Omi\'s words: Update over Not Now', (tester) async {
     await show(tester);
     expect(sheet, findsOneWidget);
-    expect(tester.widget<BottomSheet>(sheet).showDragHandle, isTrue);
+    expect(find.bySemanticsLabel('Dismiss'), findsOneWidget);
     expect(find.text('Update available'), findsOneWidget);
     expect(find.text('A new version of Omi is ready, with fixes and improvements.'), findsOneWidget);
     expect(find.textContaining('available-you'), findsNothing);
@@ -73,7 +73,7 @@ void main() {
     expect(
         find.text('This version of Omi is no longer supported. Update to keep recording and syncing.'), findsOneWidget);
     expect(later, findsNothing);
-    expect(tester.widget<BottomSheet>(sheet).showDragHandle, isFalse);
+    expect(find.bySemanticsLabel('Dismiss'), findsNothing);
 
     await tester.tapAt(const Offset(20, 20));
     await tester.pumpAndSettle();

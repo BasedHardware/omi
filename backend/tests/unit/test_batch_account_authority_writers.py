@@ -198,6 +198,10 @@ KNOWN_RAW = {
         1,
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
     ),
+    ('scripts/listen_lifecycle_emulator_test.py', '_assert_projection_settlement', 'users', 'set'): (
+        1,
+        'Seeds cloud sync consent for a fresh synthetic owner in the Firestore emulator to test writer settlement.',
+    ),
     ('scripts/erase_barrier_drill.py', 'seed_generation', 'account_deletions', 'delete'): (
         1,
         'Production drill: removes only a prior harness-owned synthetic marker before seeding the next '

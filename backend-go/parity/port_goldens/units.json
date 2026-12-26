@@ -19,6 +19,7 @@
         "backend/database/conversations.py",
         "backend/models/conversation.py",
         "backend/utils/conversations/render.py",
+        "backend/utils/conversations/media_disclosure.py",
         "backend/utils/conversations/transcribing_hold.py",
         "backend/utils/conversations/list_filters.py",
         "backend/utils/conversations/projection_payload.py",

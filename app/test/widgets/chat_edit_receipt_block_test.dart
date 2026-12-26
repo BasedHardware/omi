@@ -7,6 +7,7 @@ import 'package:omi/backend/http/api/chat_receipts.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/chat_content_block.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/chat/widgets/content_blocks/chat_block_chrome.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/edit_receipt_block.dart';
 import 'package:omi/ui/ui.dart';
 
@@ -49,7 +50,7 @@ void main() {
           body: SingleChildScrollView(
             child: EditReceiptBlock(
               block: block,
-              openTarget: openTarget ?? (_, __) async => true,
+              openTarget: openTarget ?? (_, __) async => ChatBlockLookup.found,
               undo: undo ?? (_) async => const ApiSuccess(EditReceiptUndoResult(undoneAt: '2026-10-11T10:00:00Z')),
             ),
           ),
@@ -74,7 +75,7 @@ void main() {
         final block = _block(kind: kind.key, action: action, summary: '$action ${kind.key}');
         await pump(tester, block, openTarget: (_, b) async {
           opened.add(b);
-          return true;
+          return ChatBlockLookup.found;
         });
 
         expect(find.byIcon(kind.value.$1), findsOneWidget);
@@ -188,9 +189,9 @@ void main() {
 
   testWidgets('undoing a delete makes the item openable again; undoing a create removes the link', (tester) async {
     final opened = <String>[];
-    Future<bool> open(BuildContext _, EditReceiptContentBlock b) async {
+    Future<ChatBlockLookup> open(BuildContext _, EditReceiptContentBlock b) async {
       opened.add(b.action.name);
-      return true;
+      return ChatBlockLookup.found;
     }
 
     await pump(tester, _block(action: 'deleted', undoneAt: '2026-10-11T09:00:00Z'), openTarget: open);
@@ -205,11 +206,24 @@ void main() {
   });
 
   testWidgets('a target that is gone says so', (tester) async {
-    await pump(tester, _block(), openTarget: (_, __) async => false);
+    await pump(tester, _block(), openTarget: (_, __) async => ChatBlockLookup.gone);
     await tester.tap(find.byKey(const Key('chat-block-editReceipt-b-1-summary')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('No longer available'), findsOneWidget);
+  });
+
+  testWidgets('a target that could not be read is not called gone, and Try Again reads it again', (tester) async {
+    final answers = [ChatBlockLookup.failed, ChatBlockLookup.found];
+    await pump(tester, _block(), openTarget: (_, __) async => answers.removeAt(0));
+    await tester.tap(find.byKey(const Key('chat-block-editReceipt-b-1-summary')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('No longer available'), findsNothing);
+    expect(find.text("Can't connect right now."), findsOneWidget);
+    await tester.tap(find.text('Try Again'));
+    await tester.pump();
+    expect(answers, isEmpty);
   });
 
   testWidgets('an unknown kind degrades safely: summary, no destination, Undo still works', (tester) async {
@@ -220,7 +234,7 @@ void main() {
       _block(kind: 'calendar_event', action: 'moved', summary: 'Moved the standup'),
       openTarget: (_, b) async {
         opened.add(b);
-        return true;
+        return ChatBlockLookup.found;
       },
       undo: (id) async {
         calls.add(id);
@@ -276,7 +290,7 @@ void main() {
                   kind: 'conversation',
                   summary: 'Renamed the conversation to "Pricing sync with the whole team"',
                 ),
-                openTarget: (_, __) async => true,
+                openTarget: (_, __) async => ChatBlockLookup.found,
                 undo: (_) async => const ApiSuccess(EditReceiptUndoResult(undoneAt: '2026-10-11T10:00:00Z')),
               ),
             ),

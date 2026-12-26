@@ -50,12 +50,14 @@ Future<void> showOmiRowMenu(
     context: context,
     title: title,
     padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
-    builder: (sheetContext) => Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final action in actions)
-          _OmiMenuRow(key: action.key, action: action, onTap: () => Navigator.of(sheetContext).pop(action)),
-      ],
+    builder: (sheetContext) => SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final action in actions)
+            _OmiMenuRow(key: action.key, action: action, onTap: () => Navigator.of(sheetContext).pop(action)),
+        ],
+      ),
     ),
   );
   chosen?.onSelected();
