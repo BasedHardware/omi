@@ -83,7 +83,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
     if (phone != null) {
       final l10n = context.l10n;
       return _DevicePill(
-        semanticsLabel: '${l10n.listening}, ${l10n.phone}',
+        semanticsLabel: '${phone.paused ? l10n.paused : l10n.listening}, ${l10n.phone}',
         onTap: () {
           OmiHaptics.selection();
           final capture = context.read<CaptureProvider>();

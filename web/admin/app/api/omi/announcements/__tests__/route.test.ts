@@ -37,20 +37,41 @@ function upstream(): URLSearchParams {
 
 describe("GET /api/omi/announcements", () => {
   it.each([
-    ["no filter", ""],
-    ["a plain type", "?type=changelog"],
-    ["a type with a space and a hash", "?type=release%20notes%23"],
-    ["an active-only filter", "?active_only=true"],
-  ])("passes %s through as the only query it was given", async (_, query) => {
+    ["no filter", "", new Map<string, string>()],
+    [
+      "a plain type",
+      "?type=changelog",
+      new Map([["announcement_type", "changelog"]]),
+    ],
+    [
+      "a type with a space and a hash",
+      "?type=release%20notes%23",
+      new Map([["announcement_type", "release notes#"]]),
+    ],
+    [
+      "an active-only filter",
+      "?active_only=true",
+      new Map([["active_only", "true"]]),
+    ],
+    [
+      "a type and active-only",
+      "?type=feature&active_only=true",
+      new Map([
+        ["announcement_type", "feature"],
+        ["active_only", "true"],
+      ]),
+    ],
+  ])("forwards %s using the key the backend reads", async (_, query, want) => {
     const response = await GET(request(query));
 
     expect(response.status).toBe(200);
-    const sent = new URLSearchParams(query);
-    if (sent.has("active_only")) sent.set("active_only", "true");
-    expect(Array.from(upstream().keys())).toEqual(Array.from(sent.keys()));
-    sent.forEach((value, key) => {
+    expect(Array.from(upstream().keys()).sort()).toEqual(
+      Array.from(want.keys()).sort()
+    );
+    want.forEach((value, key) => {
       expect(upstream().get(key)).toBe(value);
     });
+    expect(upstream().get("type")).toBeNull();
   });
 
   it.each([
@@ -61,10 +82,10 @@ describe("GET /api/omi/announcements", () => {
     const response = await GET(request(query));
 
     expect(response.status).toBe(200);
-    expect(Array.from(upstream().keys())).toEqual(["type"]);
-    expect(upstream().get("announcement_type")).toBeNull();
+    expect(Array.from(upstream().keys())).toEqual(["announcement_type"]);
+    expect(upstream().get("type")).toBeNull();
     expect(upstream().get("active_only")).toBeNull();
     const given = new URLSearchParams(query).get("type") as string;
-    expect(upstream().get("type")).toBe(given);
+    expect(upstream().get("announcement_type")).toBe(given);
   });
 });

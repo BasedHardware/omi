@@ -106,6 +106,13 @@ def _source_has_memories_to_retract():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _sources_without_touched_tasks():
+    """No case here is about the tasks a merge keeps, but one, which replaces this."""
+    with patch("utils.conversations.merge_conversations._keep_touched_tasks", return_value=[]):
+        yield
+
+
 def test_delete_conversation_related_data_always_retracts_through_universal_service():
     service = MagicMock()
 
@@ -393,6 +400,53 @@ def test_retained_merge_cleanup_skips_donor_prefixes_and_row():
     ):
         merge_mod._delete_conversation_and_related_data('owner', 'donor', merged_into='successor')
     delete_prefixes.assert_not_called()
+    delete_source.assert_not_called()
+
+
+@pytest.mark.parametrize('setting, kept', [(None, True), ('false', False)])
+@pytest.mark.parametrize('path', ['donor of a deleted conversation', 'merge source', 'failed merge target'])
+def test_every_merge_cleanup_leaves_shared_originals_while_the_audio_purge_is_paused(monkeypatch, path, setting, kept):
+    merge_mod = sys.modules['utils.conversations.merge_conversations']
+    monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', raising=False)
+    if setting:
+        monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', setting)
+    with (
+        patch.object(merge_mod, 'MemoryService', return_value=MagicMock()),
+        patch.object(merge_mod, 'fence_record_audio_removal', return_value=False),
+        patch.object(merge_mod, '_keep_touched_tasks'),
+        patch.object(merge_mod, 'delete_vector'),
+        patch.object(merge_mod, 'delete_conversation_with_sync_sources'),
+        patch.object(merge_mod, 'delete_conversation_audio_files') as delete_audio,
+    ):
+        if path == 'failed merge target':
+            refresh, tasks = MagicMock(), MagicMock()
+            refresh.undo_merge.return_value = []
+            with (
+                patch.dict(sys.modules, {'database.action_item_refresh': refresh, 'database.action_items': tasks}),
+                patch.object(sys.modules['database'], 'action_item_refresh', refresh, create=True),
+                patch.object(sys.modules['database'], 'action_items', tasks, create=True),
+            ):
+                merge_mod.cleanup_failed_merge_target('u', 'c', ['a', 'b'])
+            merged = {}
+        else:
+            merged = {'merged_into': 'survivor'} if path == 'merge source' else {}
+            merge_mod._delete_conversation_and_related_data('u', 'c', purge_sync_sources=False, **merged)
+    delete_audio.assert_called_once_with('u', 'c', **merged, keep_shared_originals=kept)
+
+
+def test_a_merge_source_stays_until_its_owners_tasks_have_moved():
+    merge_mod = sys.modules['utils.conversations.merge_conversations']
+    with (
+        patch.object(merge_mod, 'MemoryService', return_value=MagicMock()),
+        patch.object(merge_mod, 'fence_record_audio_removal', return_value=False),
+        patch.object(merge_mod, '_keep_touched_tasks', side_effect=RuntimeError('store unavailable')) as keep,
+        patch.object(merge_mod, 'delete_conversation_audio_files') as delete_audio,
+        patch.object(merge_mod, 'delete_conversation_with_sync_sources') as delete_source,
+    ):
+        with pytest.raises(RuntimeError, match='store unavailable'):
+            merge_mod.delete_merged_source('owner', 'source', 'merged')
+    keep.assert_called_once_with('owner', 'source', 'merged', removing=True)
+    delete_audio.assert_not_called()
     delete_source.assert_not_called()
 
 

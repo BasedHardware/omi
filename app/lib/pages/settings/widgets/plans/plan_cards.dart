@@ -295,14 +295,15 @@ class PlanBillingPeriodToggle extends StatelessWidget {
       children: [
         option(
           yearly: true,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: OmiSpacing.xs,
+            runSpacing: OmiSpacing.xxs,
             children: [
-              Flexible(child: Text(context.l10n.billingYearly)),
-              if (savePercent != null) ...[
-                const SizedBox(width: OmiSpacing.xs),
+              Text(context.l10n.billingYearly, textAlign: TextAlign.center),
+              if (savePercent != null)
                 PlanBadge(label: context.l10n.savePercent(savePercent!), color: OmiColors.successSurface),
-              ],
             ],
           ),
         ),

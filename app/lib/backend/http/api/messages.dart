@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/gen/messages_wire.g.dart' as wire;
 import 'package:omi/backend/schema/message.dart';
@@ -77,6 +78,16 @@ Future<List<ServerMessage>> parseMessageHistory(String body) {
   );
 }
 
+/// The history could not be read. An empty list means the thread really is empty.
+class ChatHistoryUnavailable implements Exception {
+  const ChatHistoryUnavailable(this.problem);
+  final ApiProblem problem;
+
+  @override
+  String toString() => 'ChatHistoryUnavailable($problem)';
+}
+
+/// Throws [ChatHistoryUnavailable] when the server did not answer or refused.
 Future<List<ServerMessage>> getMessagesServer({
   String? appId,
   bool dropdownSelected = false,
@@ -91,7 +102,7 @@ Future<List<ServerMessage>> getMessagesServer({
     method: 'GET',
     body: '',
   );
-  if (response == null) return [];
+  if (response == null) throw const ChatHistoryUnavailable(ApiProblem(ApiProblemKind.transport));
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     var messages = await parseMessageHistory(body);
@@ -109,7 +120,7 @@ Future<List<ServerMessage>> getMessagesServer({
     }
     return messages;
   }
-  return [];
+  throw ChatHistoryUnavailable(ApiProblem(ApiProblemKind.server, statusCode: response.statusCode));
 }
 
 Future<List<ServerMessage>> clearChatServer({String? appId, String? chatSessionId}) async {

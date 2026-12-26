@@ -4,8 +4,8 @@ All reads and writes use the account deletion fence. Generation and data are che
 
 | Contract | Verification |
 | --- | --- |
-| Firestore projects only `connected`, including on continuation pages | `TestConnectionQueryRequestsOnlyConnectedAcrossPages` |
-| Status projects connection state and reads the selected default independently | `TestStatusReturnsOnlyConnectionStateAndIndependentDefault` |
+| Firestore projects only `connected` and the chosen destination ids, including on continuation pages | `TestConnectionQueryRequestsOnlyStatusAndDestinationAcrossPages` |
+| Status projects the stored `connected`. Python also stores false there when it withdraws a connection whose tokens do not match its `credential_marks` (`_own_connection`), so no token is needed here. The selected default is read independently | `TestStatusReturnsOnlyConnectionStateAndIndependentDefault` |
 | Debug visibility accepts the legacy bare hash and drops malformed audit rows | `TestDebugScopeExpiryAndMalformedRecords` |
 | Concurrent intervention writes replay one receipt | `TestInterventionReceiptReplaysAcrossConcurrentRequests` |
 | The data fence refuses a receipt even when the HTTP gate is bypassed in the test | `TestStoreFenceRefusesReceiptForDeletedOwner` |

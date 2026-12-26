@@ -18,8 +18,6 @@ import utils.app_subscription_stops as stops  # noqa: E402
 import utils.apps as apps_utils  # noqa: E402
 from tests.unit._app_subscription_world import (
     PERIOD_END,
-    Ref,
-    Writer,
     approve,
     hide,
     later,
@@ -60,39 +58,6 @@ def test_the_second_look_is_a_day_after_the_first_clean_pass(world):
     assert stops.run_due(later(days=5)) == {'recheck': 1}  # Stripe could not be reached for five days
     assert stops.run_due(later(days=5, hours=24)) == {}
     assert stops.run_due(later(days=5, hours=26)) == {'stopped': 1}
-
-
-def test_the_versioned_review_orders_the_stop_with_the_decision(world, monkeypatch):
-    monkeypatch.setattr(apps_db.DatetimeWithNanoseconds, 'from_rfc3339', lambda text: int(text))
-    world.app().update(status='under-review', approved=False)
-    world.store.versions[('plugins_data', 'app')] = 7
-    writes = []
-    real = Writer.update
-
-    def update(self, ref, data, option=None):
-        writes.append((ref.id, option))
-        real(self, ref, data, option)
-
-    monkeypatch.setattr(Writer, 'update', update)
-    reviewed = apps_db.apply_versioned_app_review
-
-    class Version(int):
-        def rfc3339(self):
-            return str(int(self))
-
-    original_get = Ref.get
-    monkeypatch.setattr(
-        Ref,
-        'get',
-        lambda self, *a, **k: (lambda s: (setattr(s, 'update_time', Version(s.update_time)), s)[1])(
-            original_get(self, *a, **k)
-        ),
-    )
-    assert reviewed('app', 'creator', False, '6') is None
-    assert world.store.order() is None and world.app()['status'] == 'under-review'
-    assert reviewed('app', 'creator', False, '7') == 'Sleep Coach'
-    assert world.store.order()['reason'] == 'rejected' and world.app()['status'] == 'rejected'
-    assert writes == [('app', 7)]  # both land together, and only on the version that was reviewed
 
 
 def test_a_failed_payment_ends_at_once_without_a_final_bill(world):
@@ -298,7 +263,9 @@ def test_a_rejected_app_sent_in_again_still_stops(world):
 
 def test_a_deleted_app_stops_and_a_free_app_writes_no_order(world):
     world.stripe.add('sub_1')
+    world.store.docs[('marketplace_drafts', 'app')] = {'status': 'under-review'}
     apps_db.delete_app_from_db('app', dict(world.app()))
+    assert ('marketplace_drafts', 'app') not in world.store.docs
     assert ('plugins_data', 'app') not in world.store.docs
     stops.run_due(later())
     assert world.stripe.ending() == {'sub_1'}

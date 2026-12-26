@@ -30,12 +30,12 @@ func stampStorageMetadata(codec crypt.Codec, owner string, fields, current map[s
 			fields["content_word_units"] = contentUnits(segments)
 		}
 	}
-	for _, key := range []string{"created_at", "first_week_summary", "first_week_outcome", "first_week_outcome_at"} {
-		if v, ok := current[key]; ok && (key != "created_at" || fields[key] == nil) && v != nil {
+	for _, key := range []string{"created_at", "arrival_at", "first_week_summary", "first_week_outcome", "first_week_outcome_at"} {
+		if v, ok := current[key]; ok && (key != "created_at" && key != "arrival_at" || fields[key] == nil) && v != nil {
 			fields[key] = v
 		}
 	}
-	if fields["arrival_at"] == nil && (fields["created_at"] != nil || fields["started_at"] != nil && hasSegments) {
+	if fields["arrival_at"] == nil && current["arrival_at"] == nil && (fields["created_at"] != nil || fields["started_at"] != nil && hasSegments) {
 		fields["arrival_at"] = now
 	}
 	if _, has := fields["structured"]; has {

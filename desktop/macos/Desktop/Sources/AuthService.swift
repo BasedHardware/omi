@@ -239,6 +239,7 @@ class AuthService {
     return ""
   }
 
+  private var restoredSessionRetry: Task<Void, Never>?
   private let sessionCoordinator = AuthSessionCoordinator.shared
   let sessionAttemptFence = AuthSessionAttemptFence()
   /// Set while a session is ending. A validation started then would run under the ending attempt.
@@ -581,6 +582,20 @@ class AuthService {
     await validateRestoredSessionNow(attempt: attempt)
   }
 
+  /// A launch before the network is up leaves the session waiting for recovery, and
+  /// recording cannot start until it resolves. Keep trying without the user.
+  private func scheduleRestoredSessionRetry() {
+    restoredSessionRetry?.cancel()
+    restoredSessionRetry = Task { [weak self] in
+      await NetworkReachability.waitForRetry(seconds: 30)
+      guard !Task.isCancelled, let self, self.endingSessionAttempt == nil,
+        self.sessionCoordinator.phase == .recoveryRequired,
+        !AuthState.shared.isLoading, UserDefaults.standard.bool(forKey: .authIsSignedIn)
+      else { return }
+      await self.validateRestoredSessionNow(attempt: self.currentSessionAttempt())
+    }
+  }
+
   private func validateRestoredSessionNow(attempt: AuthSessionAttempt) async {
     guard sessionAttemptFence.isCurrent(attempt) else { return }
     let hasFirebaseUser = !DesktopLocalProfile.isEnabled && configuredFirebaseAuth()?.currentUser != nil
@@ -610,11 +625,13 @@ class AuthService {
       } else {
         NSLog("OMI AUTH: Restored session validation deferred - preserving credentials for retry")
         AuthState.shared.transition(to: .recoveryRequired)
+        scheduleRestoredSessionRetry()
       }
     } catch {
       guard sessionAttemptFence.isCurrent(attempt) else { return }
       NSLog("OMI AUTH: Restored session validation deferred (transient): %@", error.localizedDescription)
       AuthState.shared.transition(to: .recoveryRequired)
+      scheduleRestoredSessionRetry()
     }
   }
 
@@ -700,7 +717,9 @@ class AuthService {
     } catch {
       guard sessionAttemptFence.isCurrent(attempt) else { return }
       log("AUTH_LISTENER: saved REST session validation deferred: \(error.localizedDescription)")
-      AuthState.shared.transition(to: .recoveryRequired)
+      if sessionCoordinator.phase != .authenticated {
+        AuthState.shared.transition(to: .recoveryRequired)
+      }
     }
   }
 
@@ -1187,7 +1206,7 @@ class AuthService {
 
   // MARK: - OAuth URL Building
 
-  private func buildAuthorizationURL(provider: String, state: String, codeChallenge: String, redirectURI: String)
+  func buildAuthorizationURL(provider: String, state: String, codeChallenge: String, redirectURI: String)
     -> String
   {
     var components = URLComponents(string: "\(apiBaseURL)v1/auth/authorize")
@@ -1198,6 +1217,10 @@ class AuthService {
       URLQueryItem(name: "code_challenge", value: codeChallenge),
       URLQueryItem(name: "code_challenge_method", value: "S256"),
     ]
+    // Signing out leaves the browser's Google session, which would pick the same account again.
+    if provider == "google" {
+      components?.queryItems?.append(URLQueryItem(name: "select_account", value: "true"))
+    }
     return components?.url?.absoluteString ?? ""
   }
 
@@ -2577,6 +2600,7 @@ class AuthService {
     // it from the server within ~200ms of sign-in. Instead, onboarding force-starts
     // monitoring regardless of this setting.
     UserDefaults.standard.removeObject(forKey: AssistantSettings.audioRecordingModeDefaultsKey)
+    UserDefaults.standard.removeObject(forKey: AssistantSettings.lastEnabledAudioRecordingModeDefaultsKey)
 
     if acceptedAccountDeletion {
       UserDefaults.standard.removeObject(forKey: .acceptedAccountDeletionOwnerId)

@@ -447,6 +447,7 @@ def _reconcile(monkeypatch):
     from utils.conversations import deletion_batch_purge
 
     sent = []
+    monkeypatch.setattr(deletion_batch_purge, '_clock', lambda: 0.0)  # A loaded test host is not a slow Firestore.
     monkeypatch.setattr(deletion_batch_purge, 'conversation_batch_purge_consumer_ready', lambda: True)
     monkeypatch.setattr(deletion_batch_purge, 'conversation_batch_purge_task_pending', lambda *a, **k: False)
     monkeypatch.setattr(
@@ -1006,8 +1007,9 @@ def test_delayed_pass_keeps_every_member_under_a_legal_hold(plane, route, monkey
     legal_holds.place_legal_hold(plane.uid, issuer='admin')
     now = datetime.now(timezone.utc) + timedelta(days=2)
     monkeypatch.setattr(jobs, '_now', lambda: now)
-    [(leader, generation)] = _reconcile(monkeypatch)
-    assert _quick(leader, generation) == 'held'
+    assert _reconcile(monkeypatch) == []  # Nothing starts for a held person.
+    leader = jobs.post_window_job(plane.client, plane.uid, cids[0])[0].id  # Nor does a run already sent erase.
+    assert _quick(leader, jobs.claim_dispatch(leader)[0]) == 'held'
     assert [_results_left(plane, cid) for cid in cids] == [1, 1]
     assert len(list(plane.client.collection(jobs.COLLECTION).stream())) == 2
 
@@ -3264,7 +3266,7 @@ def test_non_cascade_audio_purge_failure_and_legal_hold_on_emulator(monkeypatch,
 
     attempts = []
 
-    def fail_once(uid, cid, *, source_ids=None):
+    def fail_once(uid, cid, *, source_ids=None, keep_shared_originals=False):
         attempts.append(cid)
         if len(attempts) == 1:
             raise StoragePrefixPurgeError('synthetic gcs failure')

@@ -506,7 +506,7 @@ class _Cold implements WalColdHistory {
   }
 
   @override
-  Future<T> coldHistorySummary<T>(T Function(List<Wal> rows) summarize) async => summarize(rows);
+  Future<ColdHistorySummary> coldHistorySummary() async => summarizeColdHistory(rows);
 }
 
 /// The recent rows a phone keeps in RAM; the rest of [recordings] live in SQLite.

@@ -318,6 +318,24 @@ void main() {
     expect(value.top, greaterThanOrEqualTo(title.bottom));
   });
 
+  for (final scale in [1.0, 2.0, _largestText]) {
+    testWidgets('classic card: the title keeps its words beside or above Sync at ${scale.toStringAsFixed(1)}×',
+        (tester) async {
+      final sync = _Sync([_phoneWal('audio_1790730000.bin')]);
+      addTearDown(sync.dispose);
+      await pumpCard(tester, const SyncPage(), sync, textScale: scale);
+      final title = find.textContaining(l.syncCardReadyAmount('').trim());
+      final titleRect = tester.getRect(title), pill = tester.getRect(find.text(l.sync));
+      if (scale == 1) {
+        expect(pill.center.dy, closeTo(titleRect.center.dy, 1));
+      } else {
+        expect(pill.top, greaterThanOrEqualTo(titleRect.bottom));
+      }
+      final paragraph = tester.renderObject<RenderParagraph>(title);
+      expect(paragraph.getMinIntrinsicWidth(double.infinity), lessThanOrEqualTo(paragraph.size.width));
+    });
+  }
+
   for (final reason in RateLimitReason.values) {
     for (final autoSync in [false, true]) {
       testWidgets('Offline Sync pause: $reason, Auto-Sync=$autoSync', (tester) async {

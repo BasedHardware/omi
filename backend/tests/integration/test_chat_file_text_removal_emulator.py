@@ -1,5 +1,7 @@
 """The stored text of a chat attachment goes with the chat and with the account, and stays under a legal hold.
 
+It goes also when the provider refuses to delete its file; then the row stays, without the text.
+
 Real routes and real deletion code on the Firestore emulator, synthetic owners only.
 
 Run: firebase emulators:exec --only firestore --project demo-omi \
@@ -101,6 +103,26 @@ def test_removing_a_chat_removes_the_text_of_its_files_only(owner, route):
     assert not owner.user.collection('messages').document('message-gone').get().exists
     assert owner.provider == ['gone']
     assert kept.get().to_dict()['document_text']
+
+
+@pytest.mark.parametrize('route', REMOVALS)
+def test_a_file_the_provider_keeps_leaves_a_row_without_the_text(owner, route, monkeypatch):
+    row = _chat(owner, 'gone')
+    before = row.get().to_dict()
+
+    def refuse(_file_id, **_kwargs):
+        raise RuntimeError('provider down')
+
+    monkeypatch.setattr(chat_file.openai, 'files', SimpleNamespace(delete=refuse))
+
+    response = _client_for(owner).delete(route)
+
+    assert response.status_code == 200, response.text
+    assert not owner.user.collection('messages').document('message-gone').get().exists
+    del before['document_text']
+    assert row.get().to_dict() == before
+    session = owner.user.collection('chat_sessions').document('gone').get()
+    assert not session.exists or session.to_dict()['file_ids'] == []
 
 
 @pytest.mark.parametrize('route', REMOVALS)

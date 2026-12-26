@@ -35,6 +35,7 @@ def _app_dict(app_id, name, description):
 
 def _search(monkeypatch, records, q, installs=None):
     monkeypatch.setattr(apps_mod, 'search_apps_db', lambda **kw: [dict(r) for r in records])
+    monkeypatch.setattr(apps_mod, 'current_public_apps', lambda hits, uid: hits)
     monkeypatch.setattr(apps_mod, 'get_enabled_apps', lambda uid: set())
     monkeypatch.setattr(apps_mod, 'get_apps_installs_count', lambda ids: installs or {})
     monkeypatch.setattr(apps_mod, 'get_apps_reviews', lambda ids: {})

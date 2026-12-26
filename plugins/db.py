@@ -617,6 +617,88 @@ def consume_notion_state_token(state: str) -> Optional[str]:
     return val.decode('utf-8') if val else None
 
 
+DELIVERY_RECORD_TTL = 7 * 24 * 60 * 60
+
+
+def _record(key: str, member: str) -> bool:
+    """Add to a person's record of the last seven days: one key, so an account wipe can name it. True if new."""
+    now = datetime.now(timezone.utc).timestamp()
+    with r.pipeline() as pipe:
+        pipe.zremrangebyscore(key, '-inf', now - DELIVERY_RECORD_TTL)
+        pipe.zadd(key, {member: now}, nx=True)
+        pipe.expire(key, DELIVERY_RECORD_TTL)
+        return pipe.execute()[1] == 1
+
+
+@try_catch_decorator
+def notion_delivery_started(uid: str, delivery_key: str) -> Optional[datetime]:
+    """When a save of this delivery was first tried, if it was."""
+    started = r.zscore(f'notion_crm_deliveries:{uid}', f'started:{delivery_key}')
+    return None if started is None else datetime.fromtimestamp(started, timezone.utc)
+
+
+@try_catch_decorator
+def is_notion_delivery_saved(uid: str, delivery_key: str) -> bool:
+    return r.zscore(f'notion_crm_deliveries:{uid}', f'saved:{delivery_key}') is not None
+
+
+@try_catch_decorator
+def mark_notion_delivery(uid: str, delivery_key: str, state: str) -> None:
+    """`state` is 'started' or 'saved'."""
+    _record(f'notion_crm_deliveries:{uid}', f'{state}:{delivery_key}')
+
+
+@try_catch_decorator
+def forget_notion_delivery(uid: str, delivery_key: str) -> None:
+    r.zrem(f'notion_crm_deliveries:{uid}', f'started:{delivery_key}')
+
+
+@try_catch_decorator
+def claim_notion_page(uid: str, page_id: str) -> bool:
+    """Record that this page holds one conversation. False when it already holds another."""
+    return _record(f'notion_crm_deliveries:{uid}', f'page:{page_id}')
+
+
+# Different conversations refused in a row. One or two can be a short mistake (a page moved and
+# moved back) or a hiccup at Notion, and stopping then would lose saves until the person
+# reconnects; many more would only delay telling them.
+NOTION_REFUSALS_BEFORE_STOP = 5
+# This long after the last refusal, saving is tried afresh. Skips do not renew it, so a stop also ends
+# by itself when a reconnect could not clear it.
+NOTION_REFUSALS_TTL = 30 * 24 * 60 * 60
+
+
+def _add_notion_conversation(key: str, conversation_id: str) -> int:
+    """Add to a set, so a conversation that is delivered again counts once. Returns its size."""
+    with r.pipeline() as pipe:
+        pipe.sadd(key, conversation_id)
+        pipe.expire(key, NOTION_REFUSALS_TTL)
+        pipe.scard(key)
+        return pipe.execute()[-1]
+
+
+@try_catch_decorator
+def count_notion_refusal(uid: str, conversation_id: str) -> int:
+    """Refused conversations in a row, this one included."""
+    return _add_notion_conversation(f'notion_crm_refused:{uid}', conversation_id)
+
+
+@try_catch_decorator
+def record_notion_skip(uid: str, conversation_id: str) -> int:
+    """Conversations not sent since the plugin stopped, this one included."""
+    return _add_notion_conversation(f'notion_crm_skipped:{uid}', conversation_id)
+
+
+@try_catch_decorator
+def notion_saves_stopped(uid: str) -> bool:
+    return r.scard(f'notion_crm_refused:{uid}') >= NOTION_REFUSALS_BEFORE_STOP
+
+
+@try_catch_decorator
+def clear_notion_refusals(uid: str) -> None:
+    r.delete(f'notion_crm_refused:{uid}', f'notion_crm_skipped:{uid}')
+
+
 # **********************************************************
 # ************ ZAPIER UTILS ************
 # **********************************************************
@@ -691,6 +773,17 @@ def remove_zapier_subscribes(uid: str, target_url: str):
         return True
 
     _write_state(uid, mutate, legacy, removal=True)
+
+
+@try_catch_decorator
+def is_zapier_hook_delivered(uid: str, delivery_key: str, target_url: str) -> bool:
+    return r.zscore(f'zapier_delivered:{uid}', f'{delivery_key}:{_field_digest(target_url)}') is not None
+
+
+@try_catch_decorator
+def mark_zapier_hook_delivered(uid: str, delivery_key: str, target_url: str) -> None:
+    """Hook URLs are secrets, so only their digest is kept."""
+    _record(f'zapier_delivered:{uid}', f'{delivery_key}:{_field_digest(target_url)}')
 
 
 # **********************************************************

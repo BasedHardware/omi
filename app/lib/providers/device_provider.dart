@@ -379,6 +379,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// Mirrors every watchdog evaluation into the wedge monitor's Needs
   /// attention row and rebuilds listeners when the stall state flips.
   void _onSyncHealthEvaluation(SyncHealthEvaluation evaluation) {
+    checkPausedReminder();
     _wedgeMonitor.observeSyncSilence(
       stalled: evaluation.isStalled,
       since: DateTime.fromMillisecondsSinceEpoch(SharedPreferencesUtil().lastSyncTimestamp),
@@ -386,6 +387,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (_isSyncStalled == evaluation.isStalled) return;
     _isSyncStalled = evaluation.isStalled;
     notifyListeners();
+  }
+
+  /// Only while linked: a recovery disconnect keeps capture's recording device.
+  void checkPausedReminder() {
+    if (isConnected) captureProvider?.checkPausedReminder();
   }
 
   bool _isCurrent(int generation) => !_isDisposed && generation >= 0 && generation == _sessionGeneration;
@@ -1606,6 +1612,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
           manufacturerName: device.manufacturerName,
           serialNumber: device.serialNumber,
           bootloaderSha256: await readConnectedBootloaderSha256(device.id),
+          // The OpenGlass update page tells "nothing newer" from a check that failed.
+          noNewerAsUpToDate: _isOmiGlassDevice,
         ) ??
         {};
 
@@ -1974,7 +1982,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         Map<String, dynamic>? latestOmiGlassFirmwareDetails;
 
         // For OmiGlass devices, populate the firmware details for the OTA UI
-        if (_isOmiGlassDevice && firmwareDetails.isNotEmpty) {
+        if (_isOmiGlassDevice && DeviceUtils.isNoNewerFirmware(firmwareDetails)) {
+          latestOmiGlassFirmwareDetails = DeviceUtils.firmwareNoNewer;
+        } else if (_isOmiGlassDevice && firmwareDetails.isNotEmpty) {
           // Map backend response to OmiGlass OTA UI expected format
           final versionStr = firmwareDetails['version']?.toString() ?? '';
           final cleanVersion = versionStr.startsWith('v') ? versionStr.substring(1) : versionStr;

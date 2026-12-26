@@ -292,6 +292,7 @@ def _add_developer_fakes(fakes: dict[str, ModuleType]) -> None:
         return mod
 
     add('dependencies', AutoMockModule('dependencies'))
+    add('utils.batch_pipeline.realtime_webhooks', AutoMockModule('utils.batch_pipeline.realtime_webhooks'))
     endpoints = add('utils.other.endpoints', AutoMockModule('utils.other.endpoints'))
     endpoints.with_rate_limit = lambda dependency, _policy: dependency
     search = add('utils.conversations.search', AutoMockModule('utils.conversations.search'))

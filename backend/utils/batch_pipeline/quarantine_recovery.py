@@ -100,6 +100,7 @@ from utils.batch_pipeline.recovery_recognizers import (
     recognizer_attempt,
     independent_ready,
 )
+from utils.batch_pipeline.silence_gate_shadow import observe_silence_gate
 from utils.batch_pipeline.recovery_steps import ProviderStep, run_sync, run_async
 from utils.batch_pipeline.source_audio import InvalidRetainedManifest, RetainedPcmDigestChanged
 from utils.batch_pipeline.recovery_disposition import (
@@ -775,6 +776,7 @@ class QuarantineRecovery:
             from database.batch_pipeline_projection_protocol import normalized_binding
 
             if local_payload is None and inspection_failure is None:
+                observe_silence_gate(job, measured_vad)  # Telemetry only.
                 record_fallback(
                     component='stt_selection',
                     from_mode='batch',

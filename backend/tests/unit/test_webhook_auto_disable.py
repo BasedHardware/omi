@@ -456,7 +456,7 @@ class TestDevWebhookAutoDisable:
             error="HTTP 502",
             idempotency_key="event-123",
             uid="uid-1",
-            payload={"conversation_id": "conversation-1"},
+            payload={"id": "conversation-1", "transcript_segments": [{"text": "synthetic words"}]},
         )
 
         key, raw_entry = mock_redis.lpush.call_args.args
@@ -465,7 +465,8 @@ class TestDevWebhookAutoDisable:
         assert entry["webhook_name"] == "memory_created_webhook"
         assert entry["idempotency_key"] == "event-123"
         assert entry["status_code"] == 502
-        assert entry["payload"] == {"conversation_id": "conversation-1"}
+        assert entry["source_id"] == "conversation-1"
+        assert "synthetic words" not in raw_entry
         mock_redis.ltrim.assert_called_once_with(key, 0, webhook_health._DLQ_MAX - 1)
         mock_redis.expire.assert_called_once_with(key, webhook_health._DLQ_TTL)
 
@@ -1338,7 +1339,9 @@ class TestLoadAppToolsSkipsDisabled:
 
         with (
             patch.object(_app_tools, "get_enabled_apps", return_value=["app-disabled"]),
-            patch.object(_app_tools, "get_app_by_id_db", return_value={"id": "app-disabled", "disabled": True}),
+            patch.object(
+                _app_tools, "get_app_by_id_db", return_value={"id": "app-disabled", "approved": True, "disabled": True}
+            ),
         ):
             tools = _app_tools.load_app_tools("uid-1")
         assert len(tools) == 0
@@ -1354,6 +1357,7 @@ class TestLoadAppToolsSkipsDisabled:
             "description": "A test app",
             "image": "https://example.com/icon.png",
             "capabilities": ["chat"],
+            "approved": True,
             "disabled": False,
             "uid": "owner-1",
             "category": "other",
@@ -1363,6 +1367,7 @@ class TestLoadAppToolsSkipsDisabled:
             "external_integration": None,
         }
         with (
+            patch("utils.apps.account_deletion_blocks_user_work", return_value=False),
             patch.object(_app_tools, "get_enabled_apps", return_value=["app-1"]),
             patch.object(_app_tools, "get_app_by_id_db", return_value=app_data),
         ):
