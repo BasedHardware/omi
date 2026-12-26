@@ -582,44 +582,6 @@ async def get_uid_with_conversations_from_segments_write(
     return auth.uid
 
 
-async def get_auth_with_memories_read(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> ApiKeyAuth:
-    if not has_scope(auth.scopes, Scopes.MEMORIES_READ):
-        raise HTTPException(status_code=403, detail=f"Insufficient permissions. Required scope: {Scopes.MEMORIES_READ}")
-    await _check_api_key_rate_limit_async(
-        prefix="dev",
-        uid=auth.uid,
-        app_id=auth.app_id,
-        key_id=auth.key_id,
-        policy_name="dev:memories_read",
-    )
-    return auth
-
-
-async def get_uid_with_memories_read(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> str:
-    await get_auth_with_memories_read(auth)
-    return auth.uid
-
-
-async def get_auth_with_memories_write(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> ApiKeyAuth:
-    if not has_scope(auth.scopes, Scopes.MEMORIES_WRITE):
-        raise HTTPException(
-            status_code=403, detail=f"Insufficient permissions. Required scope: {Scopes.MEMORIES_WRITE}"
-        )
-    await _check_api_key_rate_limit_async(
-        prefix="dev",
-        uid=auth.uid,
-        app_id=auth.app_id,
-        key_id=auth.key_id,
-        policy_name="dev:memories",
-    )
-    return auth
-
-
-async def get_uid_with_memories_write(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> str:
-    await get_auth_with_memories_write(auth)
-    return auth.uid
-
-
 async def get_auth_with_action_items_read(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> ApiKeyAuth:
     if not has_scope(auth.scopes, Scopes.ACTION_ITEMS_READ):
         raise HTTPException(

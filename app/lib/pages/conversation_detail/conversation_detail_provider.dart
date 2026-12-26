@@ -26,6 +26,7 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3_wire.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
@@ -46,6 +47,8 @@ typedef SpeakerAssignmentCall = Future<bool> Function(String, List<String>,
     {bool? isUser, String? personId, int? speakerId});
 typedef ConversationReprocessCall = Future<ReprocessResult> Function(String,
     {String? appId, bool requireSpeakerReceipt, bool forceOmi});
+typedef ConversationReprocessStreamCall = Future<ReprocessResult?> Function(String,
+    {String? appId, bool forceOmi, required void Function(SummaryStreamEvent event) onEvent});
 typedef ConversationDetailFetchCall = Future<ServerConversation?> Function(String);
 
 /// Where the open conversation's full detail fetch stands. The page renders the list's copy first;
@@ -99,6 +102,7 @@ class ConversationDetailProvider extends ChangeNotifier
     RecordingAssignmentCall? assignRecording,
     Future<RecordingTranscript?> Function(String)? fetchRecording,
     ConversationReprocessCall? reprocess,
+    ConversationReprocessStreamCall? reprocessStream,
     ConversationDetailFetchCall? fetchConversation,
     Future<ConversationByIdResult> Function(String)? fetchConversationResult,
     Future<ConversationByIdResult> Function(String)? backgroundFetchConversationResult,
@@ -128,6 +132,8 @@ class ConversationDetailProvider extends ChangeNotifier
         _rejectSpeaker = rejectSpeaker ?? rejectConversationSpeaker,
         _rejectLine = rejectLine ?? rejectConversationLine,
         _reprocess = reprocess ?? reProcessConversationServer,
+        // A caller that supplies only the blocking call gets only that call.
+        _reprocessStream = reprocessStream ?? (reprocess == null ? streamReprocessConversation : null),
         _fetchConversationResult = fetchConversationResult ??
             (fetchConversation == null
                 ? ((id) => getConversationDetailReadResult(id, userInitiated: true))
@@ -165,6 +171,10 @@ class ConversationDetailProvider extends ChangeNotifier
   @override
   Future<RecordingTranscript?> fetchRecordingTranscript(String id) => _fetchRecording(id);
   final ConversationReprocessCall _reprocess;
+  final ConversationReprocessStreamCall? _reprocessStream;
+
+  /// Off, every reprocess is the one blocking request it was before streaming.
+  static bool streamReprocess = true;
   @override
   final EnabledSummaryAppsFetch enabledSummaryAppsFetch;
   @override
@@ -831,6 +841,46 @@ class ConversationDetailProvider extends ChangeNotifier
   /// The template the running reprocess asked for; null while it runs Omi's own summary.
   String? reprocessingAppId;
 
+  String? _reprocessStage;
+  String? _reprocessTitle;
+  String _reprocessMarkdown = '';
+  Timer? _reprocessTextNotify;
+
+  /// Streamed text repaints the page at most this often.
+  static const Duration _streamedTextInterval = Duration(milliseconds: 100);
+
+  /// The running reprocess answers all at once, so there is no text or stage to show.
+  bool reprocessUsesFallback = false;
+
+  /// What the open conversation's running reprocess streamed so far: the server's step (`reading`,
+  /// `writing`, `finalizing`), the early title, and the summary text.
+  String? get reprocessStreamStage => isReprocessingOpenConversation ? _reprocessStage : null;
+  String? get reprocessStreamTitle => isReprocessingOpenConversation ? _reprocessTitle : null;
+  String get reprocessStreamMarkdown => isReprocessingOpenConversation ? _reprocessMarkdown : '';
+
+  ({String id, String? title, bool settled})? _liveSummaryTitle;
+
+  /// The live summary section's own stream: the early title of conversation [id], and whether the
+  /// section stopped writing ([settled]). A null [title] keeps the one already reported.
+  void reportLiveSummaryTitle(String id, {String? title, required bool settled}) {
+    final known = _liveSummaryTitle;
+    final next = (id: id, title: title ?? (known?.id == id ? known?.title : null), settled: settled);
+    if (_isDisposed || next == known) return;
+    _liveSummaryTitle = next;
+    notifyListeners();
+  }
+
+  /// The open conversation's live summary section has nothing more to write.
+  bool get liveSummarySettled =>
+      _liveSummaryTitle != null && _liveSummaryTitle!.id == conversationOrNull?.id && _liveSummaryTitle!.settled;
+
+  /// The name streamed for the open conversation before its summary is stored. Display only.
+  String? get generatingTitle {
+    if (isReprocessingOpenConversation) return _reprocessTitle;
+    final live = _liveSummaryTitle;
+    return live != null && live.id == conversationOrNull?.id ? live.title : null;
+  }
+
   /// Bumped by every detail read, by opening another conversation and by a reprocess landing. A
   /// read applies only while it is still the latest, so a slow earlier response (an older poll, the
   /// previous conversation's fetch) can never replace newer data or another conversation's state.
@@ -1326,14 +1376,33 @@ class ConversationDetailProvider extends ChangeNotifier
     reprocessingAppId = appId;
     loadingReprocessConversation = true;
     reprocessConversationId = target.id;
+    // The receipt is a response header, known only after the pipeline ran: a stream cannot carry it.
+    final stream = streamReprocess && !requireSpeakerReceipt ? _reprocessStream : null;
+    reprocessUsesFallback = stream == null;
     notifyListeners();
     try {
-      final result = await _reprocess(
-        target.id,
-        appId: appId,
-        requireSpeakerReceipt: requireSpeakerReceipt,
-        forceOmi: forceOmi && appId == null,
-      );
+      final omiOnly = forceOmi && appId == null;
+      ReprocessResult? result;
+      if (stream != null) {
+        result = await stream(
+          target.id,
+          appId: appId,
+          forceOmi: omiOnly,
+          onEvent: (event) => _onReprocessEvent(target.id, event),
+        );
+      }
+      if (result == null) {
+        if (!reprocessUsesFallback && !_isDisposed) {
+          reprocessUsesFallback = true;
+          notifyListeners();
+        }
+        result = await _reprocess(
+          target.id,
+          appId: appId,
+          requireSpeakerReceipt: requireSpeakerReceipt,
+          forceOmi: omiOnly,
+        );
+      }
       if (_isDisposed) {
         _finishReprocessLoading();
         _flushEndedSpeakerLabelingSession(target.id);
@@ -1383,6 +1452,8 @@ class ConversationDetailProvider extends ChangeNotifier
       // Update the cached conversation to ensure we have the latest data. Reads already in
       // flight predate this result; drop them.
       if (conversationOrNull?.id == target.id) {
+        // The title field takes the new name now; it otherwise waits for the next detail read.
+        _followServerTitle(updatedConversation);
         _cachedConversation = updatedConversation;
         _refreshGeneration++;
       }
@@ -1443,7 +1514,41 @@ class ConversationDetailProvider extends ChangeNotifier
     );
   }
 
+  void _onReprocessEvent(String id, SummaryStreamEvent event) {
+    if (_isDisposed || !loadingReprocessConversation || reprocessConversationId != id) return;
+    switch (event) {
+      case SummaryStage(:final stage):
+        _reprocessStage = stage;
+        // A retried request starts over.
+        if (stage == 'reading') _reprocessMarkdown = '';
+      case SummaryTitle(:final title) when title.trim().isNotEmpty:
+        _reprocessTitle = title.trim();
+      case SummarySection(:final markdown) when markdown.trim().isNotEmpty:
+        _reprocessMarkdown = _reprocessMarkdown.isEmpty ? markdown : '$_reprocessMarkdown\n\n$markdown';
+        _notifyStreamedText();
+        return;
+      case SummaryChunk(:final delta) when delta.isNotEmpty:
+        _reprocessMarkdown += delta;
+        _notifyStreamedText();
+        return;
+      default:
+        return;
+    }
+    notifyListeners();
+  }
+
+  void _notifyStreamedText() => _reprocessTextNotify ??= Timer(_streamedTextInterval, () {
+        _reprocessTextNotify = null;
+        if (!_isDisposed) notifyListeners();
+      });
+
   void _finishReprocessLoading() {
+    _reprocessTextNotify?.cancel();
+    _reprocessTextNotify = null;
+    _reprocessStage = null;
+    _reprocessTitle = null;
+    _reprocessMarkdown = '';
+    reprocessUsesFallback = false;
     loadingReprocessConversation = false;
     selectedAppForReprocessing = null;
     reprocessingAppId = null;
@@ -1769,6 +1874,7 @@ class ConversationDetailProvider extends ChangeNotifier
   void dispose() {
     _finishSpeakerLabelingSession();
     _isDisposed = true;
+    _reprocessTextNotify?.cancel();
     super.dispose();
   }
 }

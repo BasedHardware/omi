@@ -17840,6 +17840,21 @@ class AppLocalizationsSr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Обнављање није завршено';
 
   @override
+  String get summaryReadingTranscript => 'Читање преписа…';
+
+  @override
+  String get summaryGeneratingTitle => 'Прављење наслова…';
+
+  @override
+  String get summarySafeToLeave => 'Ради у позадини · можете слободно изаћи';
+
+  @override
+  String get summaryStageTranscriptReady => 'Препис је спреман';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Наслов и задаци';
+
+  @override
   String get freePlanPhoneOnlyDesc => 'Ваш бесплатни план преписује на телефону. Надоградите да преписујете у облаку.';
 
   @override

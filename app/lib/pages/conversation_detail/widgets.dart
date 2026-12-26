@@ -64,6 +64,10 @@ class ConversationTitleField extends StatefulWidget {
   /// saving always use the controller's stored text.
   final String Function(String)? displayText;
 
+  /// For the stored title, what stands in its place at rest while the conversation is being named
+  /// ("Generating title…"); null when it has a title to show.
+  final String? Function(String)? generatingLabel;
+
   const ConversationTitleField({
     super.key,
     required this.style,
@@ -71,6 +75,7 @@ class ConversationTitleField extends StatefulWidget {
     required this.focusNode,
     this.hintText,
     this.displayText,
+    this.generatingLabel,
   });
 
   @override
@@ -140,7 +145,9 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
     // At rest the title is drawn as text so a long one ends in "…" instead of being cut off; the
     // field stays underneath (invisible) so a tap still lands in it and starts editing.
     final preview = widget.displayText?.call(text) ?? text;
-    final atRest = (text.isNotEmpty || preview.isNotEmpty) && !(widget.focusNode?.hasFocus ?? false);
+    final focused = widget.focusNode?.hasFocus ?? false;
+    final generating = focused ? null : widget.generatingLabel?.call(text);
+    final atRest = !focused && (text.isNotEmpty || preview.isNotEmpty || generating != null);
     final field = _buildField(context, atRest: atRest);
     if (!atRest) return field;
     return Stack(
@@ -149,19 +156,28 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
           width: double.infinity,
           child: IgnorePointer(
             child: ExcludeSemantics(
-              child: Text(
-                _atRestText(text),
-                key: const Key('conversation_title_at_rest'),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: widget.style,
+              child: OmiCrossFade(
+                child: generating != null
+                    ? Align(
+                        key: const Key('conversation_title_generating'),
+                        alignment: AlignmentDirectional.centerStart,
+                        heightFactor: 1,
+                        child: OmiLightSweepText(generating, style: widget.style, maxLines: 1),
+                      )
+                    : Text(
+                        _atRestText(text),
+                        key: const Key('conversation_title_at_rest'),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: widget.style,
+                      ),
               ),
             ),
           ),
         ),
         Positioned.fill(
           child: Semantics(
-            label: text.isEmpty ? preview : null,
+            label: generating ?? (text.isEmpty ? preview : null),
             child: Opacity(opacity: 0, alwaysIncludeSemantics: true, child: field),
           ),
         ),
@@ -702,7 +718,7 @@ class GetAppsWidgets extends StatelessWidget {
           // One progress surface: while a summary is being written, the tab shows that, never the
           // summary it is about to replace (and never a second "Generate Summary").
           if (provider.isReprocessingOpenConversation) {
-            return const SliverToBoxAdapter(child: SummaryGeneratingState());
+            return const SummaryGeneratingState();
           }
           final failure = redesign ? provider.summaryFailure : null;
           final selection = provider.getDisplayedSummarySelection();

@@ -17823,6 +17823,21 @@ class AppLocalizationsFa extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'بازیابی کامل نشد';
 
   @override
+  String get summaryReadingTranscript => 'درحال خواندن رونویسی…';
+
+  @override
+  String get summaryGeneratingTitle => 'درحال تولید عنوان…';
+
+  @override
+  String get summarySafeToLeave => 'در پس‌زمینه اجرا می‌شود · می‌توانید با خیال راحت خارج شوید';
+
+  @override
+  String get summaryStageTranscriptReady => 'رونویسی آماده است';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'عنوان و وظایف';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'در طرح رایگان، متن‌نگاری روی گوشی شما انجام می‌شود. برای متن‌نگاری در فضای ابر، ارتقا دهید.';
 

@@ -17833,6 +17833,21 @@ class AppLocalizationsMr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'पुनर्संचय पूर्ण झाले नाही';
 
   @override
+  String get summaryReadingTranscript => 'प्रतिलेख वाचत आहे…';
+
+  @override
+  String get summaryGeneratingTitle => 'शीर्षक तयार करत आहे…';
+
+  @override
+  String get summarySafeToLeave => 'पार्श्वभूमीमध्ये चालू आहे · जाणे सुरक्षित आहे';
+
+  @override
+  String get summaryStageTranscriptReady => 'प्रतिलेख तयार आहे';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'शीर्षक आणि कृती बाबी';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'तुमचा मोफत प्लॅन तुमच्या फोनवर प्रतिलेखन करतो. क्लाउडमध्ये प्रतिलेखनासाठी अपग्रेड करा.';
 

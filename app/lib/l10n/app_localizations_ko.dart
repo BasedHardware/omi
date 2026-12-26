@@ -17571,6 +17571,21 @@ class AppLocalizationsKo extends AppLocalizations {
   String get playRestoreUnavailableTitle => '복원이 완료되지 않았습니다';
 
   @override
+  String get summaryReadingTranscript => '녹취록 읽는 중…';
+
+  @override
+  String get summaryGeneratingTitle => '제목 생성 중…';
+
+  @override
+  String get summarySafeToLeave => '백그라운드에서 실행 중 · 나가도 안전합니다';
+
+  @override
+  String get summaryStageTranscriptReady => '녹취록 준비 완료';
+
+  @override
+  String get summaryStageTitleAndActionItems => '제목 및 액션 아이템';
+
+  @override
   String get freePlanPhoneOnlyDesc => '무료 플랜은 휴대폰에서 텍스트 변환을 합니다. 클라우드에서 변환하려면 업그레이드하세요.';
 
   @override

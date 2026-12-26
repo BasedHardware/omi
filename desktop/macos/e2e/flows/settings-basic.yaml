@@ -15,6 +15,8 @@ covers:
   # rectangle larger than the panels inside it.
   - desktop/macos/Desktop/Sources/MainWindow/ShellConfirmationDialog.swift
   - desktop/macos/Desktop/Sources/Services/APIClient/APIClient+Settings.swift
+  - desktop/macos/Desktop/Sources/ProactiveAssistants/Services/SettingsSyncManager+AppRules.swift
+  - desktop/macos/Desktop/Sources/ProactiveAssistants/Services/SettingsSyncManager+UnsentEdits.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Components/AppRuleEditorView.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Sections/SettingsContentView+General.swift
   - desktop/macos/Desktop/Sources/MainWindow/SettingsSidebar.swift

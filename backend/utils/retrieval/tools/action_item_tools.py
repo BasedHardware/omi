@@ -27,6 +27,7 @@ from utils.notifications import (
 from utils.model_text import count_header, format_date, format_instant, truncation_note
 from utils.user_clock import clock_for_config
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
+from utils.retrieval.transcript_recall import register_sources
 from utils.retrieval.turn_refs import register_record_ref, resolve_edit_ref
 from utils.retrieval.tool_services.action_items import create_action_item
 from utils.task_intelligence.task_source_validation import TaskSourceValidationError
@@ -383,6 +384,7 @@ def get_action_items_tool(
             results_truncated = True
             break
         register_record_ref(configurable, 'tasks', item.get('id'))
+        register_sources(configurable, item)
         shown += 1
         channel_items = configurable.get('channel_items')
         if item.get('id') and isinstance(channel_items, list):
