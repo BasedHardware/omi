@@ -359,6 +359,19 @@ def purge_canonical_privacy_history_for_memories(
         if not isinstance(payload, dict):
             continue
         if _value_references_memory_id(payload, target_ids):
+            # Review stores the original and combined text in its encrypted Undo journal.
+            packet = payload.get("source_packet_id")
+            if (
+                isinstance(packet, str)
+                and packet.startswith("review:")
+                and payload.get("operation_type") == "ledger_mutation"
+            ):
+                change_id = packet.split(":")[1]
+                change = user_ref.collection("review_changes").document(hashlib.sha256(change_id.encode()).hexdigest())
+                if (change.get().to_dict() or {}).get("memory_hygiene"):
+                    if revalidate_gate:
+                        assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=database)
+                    change.delete()
             if revalidate_gate:
                 assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=database)
             document.reference.delete()
@@ -379,11 +392,17 @@ def purge_canonical_privacy_history_for_memories(
     if removed_commits:
         removed['memory_commits'] = sorted(removed_commits)
 
+    # The replacement operation names both removed and restored items.
+    # Keep the restored originals' search updates unless they too are being purged.
     removed_outbox: List[str] = []
     for document in _iter_collection_documents(user_ref.collection('memory_outbox')):
         payload = document.to_dict()
         if isinstance(payload, dict) and (
-            payload.get('operation_id') in deleted_operation_ids or _value_references_memory_id(payload, target_ids)
+            _value_references_memory_id(payload, target_ids)
+            or (
+                payload.get('operation_id') in deleted_operation_ids
+                and (payload.get("payload") or {}).get("reason") != "independent_lineage_source_survived"
+            )
         ):
             if revalidate_gate:
                 assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=database)

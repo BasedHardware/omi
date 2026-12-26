@@ -46,10 +46,11 @@ _SOURCE_TEXT_FIELDS = frozenset(
 )
 
 
-def person_wrote(item: MemoryItem) -> bool:
+def person_wrote(item: MemoryItem, *, merged_ids: set[str] | None = None) -> bool:
     """Whether the visible text is the person's own, not only confirmed or rejected by them."""
     promotion = item.promotion or {}
-    if item.status != MemoryItemStatus.active or promotion.get('user_review') is False:
+    merged = item.status == MemoryItemStatus.superseded and merged_ids and item.superseded_by in merged_ids
+    if (item.status != MemoryItemStatus.active and not merged) or promotion.get('user_review') is False:
         return False
     if promotion.get('person_edited') is True:
         return True
@@ -173,6 +174,7 @@ def _detach_transaction(
     memory_id: str,
     conversation_id: str,
     still_cited: frozenset[str],
+    merged_ids: set[str],
     gate_token: Optional[str],
 ) -> bool:
     collections = MemoryCollections(uid=uid)
@@ -196,7 +198,7 @@ def _detach_transaction(
         label='memory item',
     )
     removed = [entry.evidence_id for entry in item.evidence if _cites(entry, conversation_id)]
-    if item.uid != uid or not removed or not person_wrote(item):
+    if item.uid != uid or not removed or not person_wrote(item, merged_ids=merged_ids):
         return False
     _require_admitted(control, item)
     # The old head digests content; keeping it would let a guess be checked after the deletion.
@@ -258,13 +260,21 @@ def detach_person_memory(
     conversation_id: str,
     *,
     still_cited: Iterable[str],
+    merged_ids: set[str],
     gate_token: Optional[str],
     db_client: Any,
 ) -> bool:
     """Move one person-written memory off a conversation that is being deleted. Safe to repeat."""
     store.require_canonical_intake_enabled()
     detached = _detach_transaction(
-        db_client.transaction(), db_client, uid, memory_id, conversation_id, frozenset(still_cited), gate_token
+        db_client.transaction(),
+        db_client,
+        uid,
+        memory_id,
+        conversation_id,
+        frozenset(still_cited),
+        merged_ids,
+        gate_token,
     )
     if detached:
         MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL.inc()
