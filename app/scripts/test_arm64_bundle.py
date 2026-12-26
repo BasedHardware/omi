@@ -221,7 +221,18 @@ class Routes(unittest.TestCase):
             step = steps[index]
             self.assertFalse(set(step) - {"name", "script", "run"})
             command = step.get("script", step.get("run"))
-            self.assertIn("scripts/check_arm64_bundle.py", command)
+            if target == bundle:
+                pin = next(s for s in steps[:index] if "source pin" in s.get("name", ""))
+                code = pin.get("script", pin.get("run"))
+                self.assertLess(
+                    code.index('cp scripts/check_arm64_bundle.py scripts/arm64_dispatch.json "$check_dir/"'),
+                    code.index("bash scripts/checkout_release_source_pin.sh"),
+                )
+                env = "CM_ENV" if steps is cm else "GITHUB_ENV"
+                self.assertIn(f'echo "ARM64_CHECK_DIR=$check_dir" >> "${env}"', code)
+                self.assertIn('python3 "$ARM64_CHECK_DIR/check_arm64_bundle.py"', command)
+            else:
+                self.assertIn("app/scripts/check_arm64_bundle.py", command)
             self.assertIn(target, command)
             self.assertNotIn("||", command)
 

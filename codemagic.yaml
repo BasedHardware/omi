@@ -261,6 +261,11 @@ workflows:
         script: |
           # Checks out the dispatcher's evaluated commit when main moved past it
           # after dispatch; fails closed on anything else.
+          set -euo pipefail
+          # The pinned app commit can predate this release check.
+          check_dir="$(mktemp -d)"
+          cp scripts/check_arm64_bundle.py scripts/arm64_dispatch.json "$check_dir/"
+          echo "ARM64_CHECK_DIR=$check_dir" >> "$CM_ENV"
           bash scripts/checkout_release_source_pin.sh
 
       - name: Installing Android SDK
@@ -435,7 +440,7 @@ workflows:
           fi
 
       - name: Check signed ARM64 libraries
-        script: python3 scripts/check_arm64_bundle.py build/app/outputs/bundle/prodRelease/*.aab
+        script: python3 "$ARM64_CHECK_DIR/check_arm64_bundle.py" build/app/outputs/bundle/prodRelease/*.aab
 
       # Play keeps flipping whether changesNotSentForReview is required or
       # rejected, so publish here instead of the built-in google_play block:

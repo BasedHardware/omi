@@ -394,7 +394,9 @@ static setting broke publishing as soon as Play disagreed with it:
 After signing and before Play, the automatic and tagged Codemagic builds,
 the GitHub builder and the re-sign job run
 `python3 app/scripts/check_arm64_bundle.py path/to/signed.aab`. This also runs
-for verification-only builds. Use JDK 21 and Android NDK 28.2.13676358 under
+for verification-only builds. The two dispatchers keep the checker and profiles
+from the cloned main tip before switching to the pinned app source.
+Use JDK 21 and Android NDK 28.2.13676358 under
 `ANDROID_HOME`. Keep the AAB digest and the per-library results with the release.
 
 The Armv8-A decoder checks executable sections in every packaged ARM64 shared
