@@ -364,6 +364,8 @@ class TasksViewModel: ObservableObject {
         )
       },
       updateBackend: { updates, authorizationSnapshot in
+        // A new order counts as a later change of the task, so waiting finishes go first.
+        await TasksStore.shared.flushPendingEdits(authorizationSnapshot: authorizationSnapshot)
         try await APIClient.shared.batchUpdateSortOrders(
           updates,
           expectedOwnerId: authorizationSnapshot.ownerID,
@@ -1495,13 +1497,9 @@ class TasksViewModel: ObservableObject {
     let sourceCategory = currentCategoryFor(task)
 
     if sourceCategory != targetCategory {
-      // Cross-category move: update due_at so categoryFor() places it correctly
-      guard let newDueAt = dueAtForCategory(targetCategory) else {
-        // Can't drag to No Deadline (clearing dueAt not supported via updateTaskDetails)
-        // Same-category reorder within No Deadline still works
-        moveTask(task, toIndex: index, inCategory: targetCategory)
-        return
-      }
+      // Cross-category move: update due_at so categoryFor() places it correctly.
+      // Only No Deadline has no date, so the task's own date is cleared.
+      let newDueAt = dueAtForCategory(targetCategory)
 
       // Remove from old category's UserDefaults order
       if var oldOrder = categoryOrder[sourceCategory] {
@@ -1515,6 +1513,7 @@ class TasksViewModel: ObservableObject {
         await self.updateTaskDetails(
           task,
           dueAt: newDueAt,
+          clearDueAt: newDueAt == nil,
           expectedOwnerID: lease.ownerID,
           authorizationSnapshot: lease.authorizationSnapshot
         )
@@ -4733,25 +4732,13 @@ private struct TaskCategorySectionHeader: View {
         Spacer()
 
         if category == .today, onClearTodayDeadlines != nil {
-          Menu {
+          PageMoreMenu(help: "More Today actions", accessibilityIdentifier: "tasks-today-actions") {
             Button(role: .destructive) {
               confirmClearTodayDeadlines()
             } label: {
               Label("Remove today from all…", systemImage: "calendar.badge.minus")
             }
-          } label: {
-            Image(systemName: "ellipsis")
-              .scaledFont(size: OmiType.caption, weight: .semibold)
-              .foregroundStyle(Ink.secondary)
-              .frame(width: 28, height: 28)
-              .contentShape(Rectangle())
           }
-          .menuStyle(.borderlessButton)
-          .menuIndicator(.hidden)
-          .fixedSize()
-          .help("More Today actions")
-          .accessibilityLabel("More Today actions")
-          .accessibilityIdentifier("tasks-today-actions")
         }
 
       }

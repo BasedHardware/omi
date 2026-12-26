@@ -848,6 +848,13 @@ def test_a_held_upload_is_asked_about_every_one_to_two_hours_while_the_release_d
     assert store.gate_reads == 1
 
 
+def test_a_release_for_named_accounts_keeps_every_phone_on_the_closed_interval(release_gate):
+    store = release_gate(state='open')
+    store.rows['backlog_release', 'gate'].update(schema_version=2, mode='allowlist_only', owner_keys=['a' * 64])
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert 4 * 3600 * 1000 <= status['poll_after_ms'] < 6 * 3600 * 1000
+
+
 def test_the_long_interval_spreads_phones_and_one_phones_uploads():
     def minutes(owner, state='closed'):
         ids = [f'bp_{hashlib.sha256(f"{owner}/{index}".encode()).hexdigest()}' for index in range(200)]
@@ -1763,3 +1770,67 @@ def test_native_rollback_adopts_only_exact_unbilled_submission(cohort, monkeypat
         assert outcome['outcome'] == 'busy'
         assert store.rows.get(key, {}) == before
         assert store.rows['jobs', segment]['state'] == 'record_pending'
+
+
+@pytest.mark.asyncio
+async def test_fully_overlapping_upload_never_publishes_a_chunk_anchor(vad_intake, monkeypatch):
+    from database import archive_links
+    from tests.unit.test_batch_wal_overlap import NOW, RATE, samples
+    from tests.unit.test_sync_archive_links import snapshot, bucket
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
+    from utils.batch_pipeline import archive_followup, wal_overlap
+    from utils.sync.capture import chunk_identity
+
+    store, artifacts, *_ = vad_intake
+    monkeypatch.setattr(intake.time, 'time', lambda: NOW)
+    args = {**upload_arguments(), 'client_device_id': 'device'}
+    uid = args['uid']
+    unit = audio_unit(NOW, samples(RATE, 1))
+    anchor = chunk_identity(uid, args['source'], 'device', False, NOW)
+    prior = replace(item('prior', owner=uid, capture=NOW, duration=1), conversation_id=anchor, privacy_generation=0)
+    plan = wal_overlap.IntakeOverlap(store, artifacts, uid, 'device', args['source'], False, 0, 'prior', NOW)
+    assert plan.trim(unit, 0) == [unit]
+    plan.note(prior)
+    admit(
+        store,
+        [prior],
+        ProjectionBinding(uid, 'bp_prior', 'prior', ('prior',)),
+        NOW,
+        namespace=NAMESPACE,
+        wal_overlap_commit=plan.commit,
+    )
+    monkeypatch.setattr(artifacts, 'fetch_audio', lambda _: unit.wav)
+    monkeypatch.setattr(intake, 'decode_for_intake', lambda *a, **kw: (v for v in [unit]))
+    client = StrictFirestore()
+    client.write_option = Mock(return_value=None)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', 1, raising=False)
+    ref = archive_links.pending(client, uid, args['content_id'])
+    b, blob = bucket()
+    blob.name = f'raw-mobile-batch/{uid}/synthetic'
+    blob.metadata = {}
+    client.rows[ref.path] = {'owner': uid, 'state': 'waiting', 'paths': [blob.name], 'since': 1}
+    run = store.run
+
+    def bridge(body):
+        def invoke(tx):
+            tx.client = client
+            tx.transaction = client.transaction()
+            return body(tx)
+
+        return run(invoke)
+
+    monkeypatch.setattr(store, 'run', bridge)
+    response = await intake.accept_upload(**args)
+    assert response.status_code == 200
+    assert client.rows[ref.path]['covered'] and not client.rows[ref.path]['ids']
+    archive_followup.deliver(client, b, snapshot(ref))
+    assert blob.metadata == {archive_links.UNCERTAIN: archive_links.INCOMPLETE}
+    assert any(r.get('state') == 'covered' for r in client.rows.values())
+
+
+def test_admission_records_live_overlap_without_upload_context(cohort):
+    store = MemoryStore()
+    works, binding = proposal()
+    assert submit(store, [replace(works[0], live_receipt_overlap_samples=(0, 10))], binding)['outcome'] == 'batch'
+    assert store.rows['intakes', binding.job_id]['archive_cut']
+    assert store.rows['content', f'{binding.owner_id}/{binding.content_id}']['archive_cut']

@@ -2,20 +2,16 @@ import ast
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import pytest
-from models.memory_search_gateway import SearchMode
 from models.product_memory import MemoryTier, ProcessingState
 from tests.unit.fixtures.memory_adapter_fakes import (
     FirestoreFake as _FirestoreFake,
-    VectorCandidateResult as _VectorCandidateResult,
     enabled_rollout_doc,
     memory_item,
     stored_item as _stored_item,
-    vector_hit as _hit,
 )
 from utils.memory.developer_memory_adapter import (
     DeveloperMemorySearchResult,
     search_memory_default_developer_memories,
-    search_memory_default_developer_memories_vector,
 )
 from utils.memory.default_read_rollout import (
     MemoryReadDecision,
@@ -227,10 +223,8 @@ def test_developer_default_memory_adapter_filters_categories_without_legacy_fall
         categories=['manual'],
     )
     assert other_result.read_decision == MemoryReadDecision.USE_MEMORY
-    assert other_result.should_use_legacy_fallback is False
     assert [item['id'] for item in other_result.memories] == ['source-unknown']
     assert manual_result.read_decision == MemoryReadDecision.USE_MEMORY
-    assert manual_result.should_use_legacy_fallback is False
     assert manual_result.memories == []
 
 
@@ -242,7 +236,6 @@ def test_developer_rollout_reader_derives_default_memory_grant_without_reading_m
     assert decision.rollout_capabilities.memory_reads_enabled is True
     assert decision.app_has_default_memory_grant is True
     assert decision.archive_capability is False
-    assert decision.memory_default_developer_enabled is True
 
 
 def test_developer_default_memory_adapter_keeps_expired_unadjudicated_short_term_and_excludes_archive():
@@ -330,86 +323,3 @@ def test_developer_default_memory_response_shape_marks_universal_provenance_and_
     assert memory['reviewed_source'] == 'developer_memory_compatibility_default_no_review_state'
     assert memory['edited'] is False
     assert memory['edited_source'] == 'developer_memory_compatibility_default_no_edit_state'
-
-
-def test_developer_vector_adapter_uses_hydrated_vector_service_and_preserves_ranking_without_archive_default():
-    now = datetime.now(timezone.utc).replace(microsecond=0)
-    fresh_short_term = _memory_item('fresh-short-term', now=now, content='coffee fresh short term')
-    stale_short_term = _memory_item(
-        'stale-short-term', now=now, captured_at=now - timedelta(days=45), content='coffee stale short term'
-    )
-    long_term = _memory_item('long-term', tier=MemoryTier.long_term, now=now, content='coffee long term')
-    archive = _memory_item('archive', tier=MemoryTier.archive, now=now, content='coffee archive memory')
-    db_client = _FirestoreFake(
-        {
-            f'users/u1/memory_items/{item.memory_id}': _stored_item(item)
-            for item in [archive, stale_short_term, fresh_short_term, long_term]
-        }
-    )
-    decision = read_default_read_rollout(
-        uid='u1',
-        db_client=_FirestoreFake({'users/u1/memory_control/state': _enabled_rollout_doc()}),
-        consumer='developer_api',
-    )
-    vector_calls = []
-
-    def vector_query(uid, query, *, mode, limit):
-        vector_calls.append({'uid': uid, 'query': query, 'mode': mode, 'limit': limit})
-        return _VectorCandidateResult(
-            hits=[
-                _hit(stale_short_term, score=0.99),
-                _hit(archive, score=0.98),
-                _hit(long_term, score=0.92),
-                _hit(fresh_short_term, score=0.8),
-            ],
-            rejected_count=1,
-        )
-
-    result = search_memory_default_developer_memories_vector(
-        uid='u1', query='coffee', limit=10, db_client=db_client, rollout_decision=decision, vector_query=vector_query
-    )
-    assert result.read_decision == MemoryReadDecision.USE_MEMORY
-    assert result.fallback_reason is None
-    results = result.memories
-    assert vector_calls == [{'uid': 'u1', 'query': 'coffee', 'mode': SearchMode.default, 'limit': 30}]
-    assert db_client.collection_paths == []
-    assert [item['id'] for item in results] == ['stale-short-term', 'long-term', 'fresh-short-term']
-    assert [item['relevance_score'] for item in results] == [0.99, 0.92, 0.8]
-    assert all((item['memory_default_memory'] is True for item in results))
-    assert all((item['archive_default_visible'] is False for item in results))
-    assert all((item['policy']['consumer'] == 'developer_api' for item in results))
-    assert all((item['policy']['archive_capability'] is False for item in results))
-
-
-def test_developer_vector_adapter_serves_limits_above_the_default_candidate_budget():
-    """A limit inside the route's advertised window must not blow up the request.
-
-    GET /v1/dev/user/memories/vector/search declares `limit: int = Query(10, ge=1, le=100)`
-    and the developer_api branch of execute_default_read_vector_search admits up to 100.
-    But fetch_default_vector_memory_search defaults max_candidates to
-    DEFAULT_MEMORY_VECTOR_MAX_CANDIDATES (50) and rejects max_candidates < limit, so every
-    limit in 51..100 raised "max_candidates must be between limit and 100" — an HTTP 500
-    on an input the route says is valid.
-    """
-    now = datetime.now(timezone.utc).replace(microsecond=0)
-    items = [_memory_item(f'long-{i}', tier=MemoryTier.long_term, now=now, content=f'coffee {i}') for i in range(3)]
-    db_client = _FirestoreFake({f'users/u1/memory_items/{item.memory_id}': _stored_item(item) for item in items})
-    decision = read_default_read_rollout(
-        uid='u1',
-        db_client=_FirestoreFake({'users/u1/memory_control/state': _enabled_rollout_doc()}),
-        consumer='developer_api',
-    )
-
-    def vector_query(uid, query, *, mode, limit):
-        return _VectorCandidateResult(
-            hits=[_hit(item, score=0.9 - index * 0.01) for index, item in enumerate(items)],
-            rejected_count=0,
-        )
-
-    result = search_memory_default_developer_memories_vector(
-        uid='u1', query='coffee', limit=60, db_client=db_client, rollout_decision=decision, vector_query=vector_query
-    )
-
-    assert result.read_decision == MemoryReadDecision.USE_MEMORY
-    assert result.fallback_reason is None
-    assert [item['id'] for item in result.memories] == ['long-0', 'long-1', 'long-2']

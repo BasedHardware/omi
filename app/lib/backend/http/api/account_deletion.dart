@@ -14,8 +14,8 @@ Map<String, dynamic> _object(String body) {
 int _count(Object? value) => value is num && value.isFinite && value >= 0 ? value.toInt() : 0;
 
 /// What the server said about the account itself. [unknown] for a status the app assumed (offline, an
-/// older server) or does not know, and for `billing_failed`: that account works, and its deletion may still finish.
-enum AccountStanding { unknown, active, deleting }
+/// older server) or does not know. [billingFailed]: the account works, and its deletion may still finish.
+enum AccountStanding { unknown, active, deleting, billingFailed }
 
 const _standingDeletions = {
   'pending',
@@ -31,6 +31,7 @@ AccountStanding _standing(Map<String, dynamic> json) {
   final pending = json['pending_deletion'], status = json['status'];
   if (pending is! bool || !json.containsKey('status')) return AccountStanding.unknown;
   if (pending || _standingDeletions.contains(status)) return AccountStanding.deleting;
+  if (status == 'billing_failed') return AccountStanding.billingFailed;
   return status == null || status == 'cancelled' ? AccountStanding.active : AccountStanding.unknown;
 }
 

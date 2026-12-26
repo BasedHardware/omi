@@ -4,6 +4,7 @@ from database import batch_privacy_cert, record_pause_custody as custody
 from database import record_repair_hold as repair_hold
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields
+from database.archive_links import cut_fields
 from config import batch_pipeline_ambient as ambient
 
 from collections import Counter
@@ -164,7 +165,11 @@ def admit(
                 raise ValueError('registered record target unavailable')
             key = f'{binding.owner_id}/{target}'
             row = tx.get('conversations', key)
-            if not row or row.get('deleted') or row.get('uses_custom_stt') or (partial_parent and row.get('discarded')):
+            # The audio of a partial page was staged since its last check: the recording may be going away by now.
+            going = partial_parent and any(
+                row.get(key) for key in ('discarded', 'v3_audio_purge_pending', 'v3_audio_erased')
+            )
+            if not row or row.get('deleted') or row.get('uses_custom_stt') or going:
                 raise ValueError('registered record target unavailable')
             if row.get('discarded'):
                 # Full archives, partial children and ledger replays can name
@@ -511,14 +516,18 @@ def admit(
             # Only the canonical coordinator counts, regardless of page count or retries.
             if custody.OUTCOME not in pending and (custody.exposed(pending) or custody.exposed(row)):
                 paused_parent = partial_parent
+        cut = cut_fields(intake or {})
+        if any(getattr(item, 'live_receipt_overlap_samples', ()) for item in items):
+            cut['archive_cut'] = True
         if intake is not None:
-            tx.put('intakes', binding.job_id, {**intake, 'accepted_at': now})
+            tx.put('intakes', binding.job_id, {**intake, **(cut if cut['archive_cut'] else {}), 'accepted_at': now})
         timestamp = datetime.fromtimestamp(now, timezone.utc)
         tx.put(
             'content',
             content_key,
             {
                 **coalescing_completion.manifest(coalescing_group),
+                **cut,
                 **context_fields(intake),
                 **({'end_checkpoint': intake['end_checkpoint']} if intake and intake.get('end_checkpoint') else {}),
                 'status': 'processing',

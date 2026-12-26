@@ -35,6 +35,17 @@
   },
   "budgets": [
     {
+      "collection": "marketplace_drafts",
+      "owner": "Marketplace",
+      "unit": "one queue refresh or one draft write",
+      "reads_per_unit_budget": 1000,
+      "reads_per_day_budget": 100000,
+      "basis": "planning-bound",
+      "source": "SCA-10451. Plan for 100 refreshes of up to 1000 queued submissions each per day. Each result also needs a parent read. Writes read at most one draft per attempt. Check volume before rollout.",
+      "retention": "Until promotion, reversion or application deletion.",
+      "reviewed": "2026-12-22"
+    },
+    {
       "collection": "affiliate_payout_claims",
       "owner": "Omi Admin / Finance",
       "unit": "one payout queue refresh or one transfer submission",
@@ -395,6 +406,45 @@
     }
   ],
   "dynamic": [
+    {
+      "site": "backend/database/archive_links.py",
+      "expression": "collection_name('sync_archive_links')",
+      "collection_pattern": "sync_archive_links*",
+      "owner": "Goal: Pipeline",
+      "unit": "one receipt transaction attempt",
+      "reads_per_unit_budget": 3,
+      "reads_per_day_budget": 750000,
+      "basis": "planning-bound",
+      "source": "Plan for 250000 receipt attempts per day. One pending lookup per member, plus a settlement reread and optional prior receipt. Due pages are counted separately.",
+      "retention": "Settled work is removed. Unresolved and outstanding receipts stay until resolved or erased with the owner.",
+      "reviewed": "2026-12-25"
+    },
+    {
+      "site": "backend/database/archive_links.py",
+      "expression": "f'batch_pipeline_{current_stage()}_intakes'",
+      "collection_pattern": "batch_pipeline_*_intakes",
+      "owner": "Goal: Pipeline",
+      "unit": "one cached result check",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 250000,
+      "basis": "planning-bound",
+      "source": "Allow one intake point read per cached result missing an explicit cut marker, with 250000 attempts per day including retries.",
+      "retention": "Read-only lookup of an existing intake. Its expiry is unchanged.",
+      "reviewed": "2026-12-25"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/archive_followup.py",
+      "expression": "links.collection(client=db)",
+      "collection_pattern": "sync_archive_links*",
+      "owner": "Goal: Pipeline",
+      "unit": "one active sweep",
+      "reads_per_unit_budget": 64,
+      "reads_per_day_budget": 860000,
+      "basis": "planning-bound",
+      "source": "Plan for 12500 full pages of 64 rows per day plus 60000 reads for idle polls and reports. One leader polls every two seconds when idle and reports every ten minutes. Count rereads and retained receipts within the page budget.",
+      "retention": "Due work and counts use the same owner-scoped receipts. Delivery retires completed work and account removal clears outstanding receipts.",
+      "reviewed": "2026-12-25"
+    },
     {
       "site": "backend/database/stuck_people.py",
       "expression": "COLLECTIONS['jobs'][0]",
