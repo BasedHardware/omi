@@ -42,6 +42,10 @@ func (b lockBench) chunk(start float64) session.Chunk {
 
 // upload admits chunks in the given order under a decision, which writes the owner's accounting.
 func (b lockBench) upload(ctx context.Context, kind session.Kind, starts ...float64) error {
+	return b.uploadUnder(ctx, kind, session.AllowanceClaim{Funded: true, Period: claimMonth}, starts...)
+}
+
+func (b lockBench) uploadUnder(ctx context.Context, kind session.Kind, claim session.AllowanceClaim, starts ...float64) error {
 	var chunks []session.Chunk
 	var keys []session.IdempotencyKey
 	for _, start := range starts {
@@ -50,7 +54,7 @@ func (b lockBench) upload(ctx context.Context, kind session.Kind, starts ...floa
 	}
 	details := session.UploadDetails{Files: 1, Lane: "fresh", Kind: kind,
 		Plan:      &session.PlanObservation{Plan: "basic", Now: claimNow},
-		Allowance: &session.AllowanceClaim{Funded: true, Period: claimMonth}}
+		Allowance: &claim}
 	if kind != session.ExternalUpload {
 		details.RecordRanges = []session.RecordRange{{Start: 0, End: 10000, Revision: 1}}
 	}

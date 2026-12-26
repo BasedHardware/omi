@@ -49,8 +49,10 @@ func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.Ide
 // CloseCopyGone ends a claimed chunk whose staged copy the bucket no longer has. No
 // retry can read it, and the phone may still have the audio, so the chunk ends like an
 // expired hold: the phone may send it again. Its reserved minutes go back at once,
-// because a new upload overwrites the row's note of them. If a new upload has replaced
-// the copy meanwhile, the lease runs out and the next claim reads that one.
+// because a new upload overwrites the row's note of them. While a cleanup holds the
+// owner, or when a new upload has replaced the copy meanwhile, nothing closes. The claim
+// then goes back without its attempt: this one may be the last, and a chunk that runs out
+// of attempts can't be sent again. A later claim closes it, or reads the new copy.
 func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
@@ -80,7 +82,17 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 		_, err = tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period)
 		return err
 	})
-	return closed && err == nil, err
+	if closed || err != nil && !errors.Is(err, queue.ErrState) {
+		return closed && err == nil, err
+	}
+	// One row by itself, so it can't close a circle with the cleanup.
+	write, cancel := pg.Cleanup(ctx, 5*time.Second)
+	defer cancel()
+	back := s.RefuseVendor(write, a, held, err, BeforeGrant)
+	if errors.Is(back, session.ErrLease) {
+		back = nil // The claim had already ended.
+	}
+	return false, errors.Join(err, back)
 }
 
 // reopenExpiredSQL starts an expired chunk again as its new upload describes it:

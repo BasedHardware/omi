@@ -28,7 +28,7 @@
 | Only the original journal work owns projected speech. Pending results withhold usage and failed or reused chunks contribute zero. | `TestJournalUsageOnlyChargesInsertingWorkAfterProjection` |
 | A Soniox staging path waits out the vendor lease, then goes to one sweeper per 15 minutes until its DELETE is confirmed. Rows hold no owner, so erasure keeps the duty. | `TestSonioxStagingWaitsForItsPassThenRetriesUntilForgotten`, `TestSonioxStagingOutlivesTheVendorPass` in workerd |
 | `PromoteFinished` promotes only a finished recording whose latest revision is published with every chunk settled, and only under its current Finish. | `TestNativeRecordPublishesWithoutDebounceAndPromotesOnce`, `TestNativeFinishOrderingReopensPromotionOnlyForNewerFinish` in workerd |
-| A chunk whose allowance hold ran out starts again when its audio is uploaded again. It takes the new copy, route and metadata, keeps its session and recording binding, and gets one new allowance decision with the rest of that upload. A stored copy under a hold is reused, and the new wait runs from this upload. A chunk whose stored copy is gone when a vendor worker reads it ends like an expired hold, gives its reserved minutes back, and may be sent again. A failure for any other reason keeps its state. | `TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes`, `TestExpiredHoldIsHeldOnceWhenSentAgainWithoutMinutes`, `TestResendKeepsOtherFailuresOfHeldAudioClosed`, `TestAHeldCopySentAgainIsTranscribed`, `TestAHeldCopySentAgainWithoutMinutesGetsItsFullTime`, `TestAHeldCopyThatIsGoneMayBeSentAgain`, `TestAReplacedCopyIsNotTakenForGone` in workerd |
+| A chunk whose allowance hold ran out starts again when its audio is uploaded again. It takes the new copy, route and metadata, keeps its session and recording binding, and gets one new allowance decision with the rest of that upload. A stored copy under a hold is reused, and the new wait runs from this upload. A chunk whose stored copy is gone when a vendor worker reads it ends like an expired hold, gives its reserved minutes back, and may be sent again, also when a cleanup of the owner is in the way at the last attempt. A failure for any other reason keeps its state. | `TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes`, `TestExpiredHoldIsHeldOnceWhenSentAgainWithoutMinutes`, `TestResendKeepsOtherFailuresOfHeldAudioClosed`, `TestAHeldCopySentAgainIsTranscribed`, `TestAHeldCopySentAgainWithoutMinutesGetsItsFullTime`, `TestAHeldCopyThatIsGoneMayBeSentAgain`, `TestAReplacedCopyIsNotTakenForGone`, `TestACopyThatIsGoneMayBeSentAgainAfterACleanupOnItsLastTry` in workerd |
 | Tombstoning a deleted session settles its unclaimable pending chunks and expired unauthorized reservations, `Release` settles chunks of already-deleted sessions directly to `failed`, and `SealEpoch` settles any pre-existing orphaned deleted-session chunks while still waiting on active/authorized leases and unfinished privacy purges. | `TestSealEpochSettlesOrphanedDeletedSessionChunks` |
 | `SealEpochEarly` reports the receipts final without waiting for chunks, sessions or summaries, which finish in the sealed epoch. An unfinished purge still holds them back. A recording-policy refusal may seal; a deletion may not. | `TestEarlySealHandsOverReceiptsWhileTheEpochFinishes`, `TestEarlySealKeepsPrivacyRefusals`, `TestEarlySealReportsAFinishedDeletion` in workerd |
 
@@ -41,8 +41,10 @@ A transaction that needs several of these rows takes them in this order:
 3. `session_chunks`
 4. `owner_usage`, then `session_audio_reservations`
 
-Two writers that disagree deadlock, and Postgres kills one of them. A poll that takes a chunk and its session
-together uses `SKIP LOCKED` on both. The tests are in `lock_order_test.go`, `cleanup_lock_test.go` and `cover_lock_test.go`.
+Two writers that disagree deadlock, and Postgres kills one of them. The same holds within one table: a writer that
+takes several rows takes them by id. A poll that takes a chunk and its session together uses `SKIP LOCKED` on both, and
+the expiry that runs with a claim (`expireClaims`) leaves a busy chunk to the next claim. The tests are in
+`lock_order_test.go`, `lock_rows_test.go`, `cleanup_lock_test.go` and `cover_lock_test.go`.
 
 Five places go back, each for a stated reason:
 
@@ -55,7 +57,8 @@ Five places go back, each for a stated reason:
 - The cleanup of a deleted session removes its chunks one by one, gives back what each one reserved, and removes the
   session last. It holds the owner's privacy lock alone. An upload and a paid release share that lock. A release
   after a settle, the late count of a phone file (`decideSpeech`) and the closing of a chunk whose copy is gone
-  (`CloseCopyGone`) give up when it is taken, and a later one tries again. The owner's own Process choice
+  (`CloseCopyGone`) give up when it is taken, and a later one tries again. `CloseCopyGone` hands its claim back
+  without the attempt, so a cleanup can't use up the chunk's last one. The owner's own Process choice
   (`ProcessHeld`) does not take it yet.
 - Several sessions of one owner are locked by id (`lockSessionsOf`), but a closing recording goes from its session to
   the successor, whose id is a hash and can sort first. This is a known, rare exception: Postgres stops one of the two,

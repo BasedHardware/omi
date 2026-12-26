@@ -19,12 +19,8 @@ import (
 func TestAMonthlyCorrectionLeavesTheOwnerToACleanup(t *testing.T) {
 	for name, prepare := range map[string]func(lockBench) func(context.Context) error{
 		"after a settle": func(b lockBench) func(context.Context) error {
-			return func(ctx context.Context) error {
-				var err error
-				b.observeReleaseFailed = func() { err = queue.ErrState }
-				b.releaseSettled(ctx, b.a, "2026-12")
-				return err
-			}
+			// releaseSettled hides this error and gives up after three seconds.
+			return func(ctx context.Context) error { return b.releaseFitting(ctx, b.a, "2026-12") }
 		},
 		"for a repeat": func(b lockBench) func(context.Context) error {
 			return func(ctx context.Context) error {
@@ -38,6 +34,11 @@ func TestAMonthlyCorrectionLeavesTheOwnerToACleanup(t *testing.T) {
 		"for a gone copy": func(b lockBench) func(context.Context) error {
 			held := b.vendorHeld(9000)
 			return func(ctx context.Context) error {
+				if again, err := b.Claim(ctx, session.Modulate, 1, 7200, time.Minute); err != nil {
+					return err
+				} else if len(again) == 1 {
+					held = again[0] // The cleanup sent the first claim back.
+				}
 				closed, err := b.CloseCopyGone(ctx, b.a, held)
 				if err == nil && !closed {
 					return errors.New("nothing closed")
@@ -100,7 +101,8 @@ func (b lockBench) correctBesideACleanup(correct func(context.Context) error) {
 		}
 		limited, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		if err := correct(limited); !errors.Is(err, queue.ErrState) || limited.Err() != nil {
+		started := time.Now()
+		if err := correct(limited); !errors.Is(err, queue.ErrState) || time.Since(started) > 2*time.Second {
 			t.Errorf("the correction did not leave the owner to the cleanup: %v", err)
 		}
 		if _, err := tx.Exec(t.Context(), `DELETE FROM session_chunks WHERE capture_start_s<1000`); err != nil {
@@ -110,6 +112,9 @@ func (b lockBench) correctBesideACleanup(correct func(context.Context) error) {
 		return err
 	}); err != nil {
 		t.Fatalf("cleanup: %v", err)
+	}
+	if _, err := b.pool.Exec(t.Context(), "UPDATE session_chunks SET ready_at=now()"); err != nil {
+		t.Fatal(err)
 	}
 	if err := correct(t.Context()); err != nil {
 		t.Fatalf("the correction still leaves the owner to a cleanup that ended: %v", err)

@@ -58,17 +58,20 @@ const claimable = `s.deleted_at IS NULL AND ` + recordEligible + ` AND ` + eligi
 
 // The three disjoint updates use session_compute_reclaim, session_unfunded_expiry
 // and session_claim_attempts. Keep the same snapshot and clock as the claim.
-const expireClaims = `WITH expired_lease AS (
-        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
-        WHERE route=$1 AND state='reserved' AND authorized_at IS NULL
-          AND lease_until<=statement_timestamp() AND attempts >= $6
-    ), expired_allowance AS (
-        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
-        WHERE route=$1 AND state='pending' AND allowance_deadline<=statement_timestamp()
-    ), exhausted AS (
-        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
-        WHERE route=$1 AND state='pending' AND allowance_deadline IS NULL AND ready_at < 'infinity' AND attempts >= $6
+// They end chunks of many sessions, so each leaves a chunk that another writer
+// holds to the next claim instead of waiting for it (README, "Lock order").
+const expireClaims = `WITH expired_lease AS (` + expireSQL + `state='reserved' AND authorized_at IS NULL
+          AND lease_until<=statement_timestamp() AND attempts >= $6` + expireFree + `
+    ), expired_allowance AS (` + expireSQL + `state='pending' AND allowance_deadline<=statement_timestamp()` + expireFree + `
+    ), exhausted AS (` + expireSQL + `state='pending' AND allowance_deadline IS NULL AND ready_at < 'infinity' AND attempts >= $6` + expireFree + `
     ), `
+
+// The array keeps the update to the rows just locked, whatever the planner knows of the table.
+const expireSQL = `
+        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
+        WHERE ctid=ANY(ARRAY(SELECT ctid FROM session_chunks WHERE route=$1 AND `
+
+const expireFree = ` FOR NO KEY UPDATE SKIP LOCKED))`
 
 // agedTurnEvery gives one seed in this many claims with backfill slots, per
 // route, to a class below fresh foreground work. Aged turns rotate through
