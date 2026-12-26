@@ -289,6 +289,8 @@ retained uncertainty, kill switches, three new group indexes, deployment order,
 15-second SIGKILL residual window and measured cost increase. Enforcement flags
 remain off; this source change does not activate the cap cohort.
 
+Late pages of a partial recording are free only with proof that their sound and the owner's minutes were there in time: see [late part allowance](changes/2026-12-25-late-part-allowance.md).
+
 ## Paid-plan release of parked Go chunks
 
 workerd holds an uncovered owner's Go session chunks at admission and fails them six days later;
