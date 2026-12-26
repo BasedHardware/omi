@@ -1,0 +1,8 @@
+# SCA-10741: the playback saver's one trial. One pod, never replaced, that ends itself at $2 of list-price spending;
+# Kubernetes ends it after four hours (templates/audio-saver.yaml). Render only that template with this file, on top of the
+# prod values. Never install the whole chart with it: that would also change the GPU workers. The command is in
+# backend/docs/runbooks/batch-runtime-ramp.md.
+audioSaver:
+  enabled: true
+  replicas: 1
+  stopUsd: "2"

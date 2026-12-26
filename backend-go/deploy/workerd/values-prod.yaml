@@ -23,7 +23,8 @@ intake:
   # SCA-10393: matches the running Deployment. "count" logs totals and sends nothing. A value that differs from the one set
   # on the Deployment by another field manager makes Helm's server-side apply refuse the whole release.
   chunkRecovery: "count"
-  # SCA-10741: also matches the running Deployment. Playback saving stays paused.
-  saveSessionAudio: "off"
-  # The key alone opens four routes to the saver. Saving stays off.
+  # SCA-10741: for the trial, owed recordings wait for the playback saver to claim them. Without a saver nothing is
+  # saved, as with "off". Back to "off" when the trial ends.
+  saveSessionAudio: "pull"
+  # The key alone opens four routes to the saver.
   audioSaverSecret: "go-playback-saver"

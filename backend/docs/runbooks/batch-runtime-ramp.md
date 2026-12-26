@@ -190,9 +190,21 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
 2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
    `intake.saveSessionAudio` at `off`. Nothing is claimed.
-3. Trial: `audioSaver.enabled=true`, `replicas=1`, `stopUsd=2`, then `intake.saveSessionAudio=pull`. With `stopUsd` the
-   saver is a Job with one pod. It ends once it has spent $2, or when its pod stops for any other reason, and nothing
-   starts it again. Then set `pull` back to `off`. Resuming a trial needs the Chief of Staff's go: delete the Job first,
+3. Trial: install `workerd` with `intake.saveSessionAudio=pull`. Without a saver nothing is claimed, as with `off`. Then,
+   from the merged commit in `backend/charts/batch-pipeline-worker`, with `DIGEST` the digest the live
+   `prod-omi-batch-pipeline-worker` runs, apply only the saver. Don't run a Helm install: the live workers carry image and
+   depth changes made outside Helm.
+
+   ```bash
+   helm template prod-omi-batch-pipeline-worker . -n prod-omi-backend -s templates/audio-saver.yaml \
+     -f prod_omi_batch-pipeline-worker_values.yaml -f prod_audio_saver_trial_values.yaml \
+     --set-string image.digest="$DIGEST" > saver.yaml
+   kubectl -n prod-omi-backend diff -f saver.yaml; kubectl -n prod-omi-backend create -f saver.yaml
+   ```
+
+   The saver is a Job with one pod. It ends once it has spent $2, after four hours, or when its pod stops for any other
+   reason, and nothing starts it again. `create` refuses a second Job of that name. Then delete what `saver.yaml` made
+   and set `pull` back to `off`. Resuming a trial needs the Chief of Staff's go: delete the Job first,
    and lower `stopUsd` by what was spent. Report the measured price per piece next to the list price.
 4. Full run: clear `stopUsd`, which replaces the Job with the Deployment. Add replicas only if
    `omi_go_audio_saver_spent_usd_total` stays below the limit while sessions are owed.
