@@ -232,7 +232,8 @@ extension _CaptureUplinkPolicy on CaptureController {
     await _preferences.saveBool('nativeBleStreamingEnabled', false);
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
-    await _abandonTranscriptionSocket(reason: 'device capture paused').timeout(
+    await _abandonTranscriptionSocket(reason: silencePaused ? 'automatic capture pause' : 'device capture paused')
+        .timeout(
       const Duration(milliseconds: 500),
       onTimeout: () => null,
     );

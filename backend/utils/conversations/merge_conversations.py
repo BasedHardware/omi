@@ -1200,7 +1200,13 @@ def delete_conversation_with_sync_sources(
     row = (
         conversation_row
         if conversation_row is not None
-        else read_product_conversation(conversations_db.get_conversation, uid, conversation_id) or {}
+        else read_product_conversation(
+            # A merged source was copied already, and an interrupted delete can have taken its transcript.
+            conversations_db.get_conversation_raw_snapshot if merged_into else conversations_db.get_conversation,
+            uid,
+            conversation_id,
+        )
+        or {}
     )
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
@@ -1211,7 +1217,9 @@ def delete_conversation_with_sync_sources(
             # prefix is removed. Leave the cascade retryable on write failure.
             # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
             if not (merged_into and _go_bound(uid, source_id)):
-                conversation_tombstones.record_deletion(uid, source_id)
+                conversation_tombstones.record_deletion(
+                    uid, source_id, **({'kept_by_merge': True} if merged_into else {})
+                )
             _delete_conversation_and_related_data(
                 uid,
                 source_id,

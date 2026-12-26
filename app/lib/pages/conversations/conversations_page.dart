@@ -541,7 +541,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       pageOrCount = 'page:${provider.currentSearchPage}';
     } else {
       if (!provider.hasMoreConversations) return false;
-      pageOrCount = 'offset:${provider.conversationServerOffset}';
+      pageOrCount = 'offset:${provider.conversationServerOffset}:${provider.conversationPagingRestarts}';
     }
 
     final requestKey = '$filterKey|$pageOrCount';

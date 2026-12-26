@@ -197,10 +197,12 @@ def test_notifications_job_workflow_removes_manifest_forbidden_keys_without_dupl
     flags = flags.replace(secret_expr, rendered['notifications_job_secret_names'])
     removals = _removals(flags)
     assert set(job_config.get('forbidden_env', [])) <= set(removals)
-    if stage == 'prod':
-        assert rendered['notifications_job_remove_env_extra'] == ''
-    else:
-        assert {'HOSTED_VAD_API_URL', 'HOSTED_SPEECH_PROFILE_API_URL'} <= set(removals)
+    # Variables this job does not read.
+    unused = {'ADMIN_KEY', 'DEEPGRAM_API_KEY', 'FAL_KEY', 'GITHUB_TOKEN', 'GROQ_API_KEY'}
+    unused |= {'SONIOX_API_KEY', 'STRIPE_API_KEY', 'STRIPE_WEBHOOK_SECRET', 'WORKFLOW_API_KEY'}
+    dev_only = {'HOSTED_VAD_API_URL', 'HOSTED_SPEECH_PROFILE_API_URL'} if stage == 'dev' else set()
+    extra = rendered['notifications_job_remove_env_extra'].split(',')
+    assert set(extra) - {''} == unused | dev_only
 
 
 def _removals(flags):
