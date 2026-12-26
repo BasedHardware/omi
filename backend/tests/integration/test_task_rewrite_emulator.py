@@ -22,6 +22,7 @@ from google.cloud.firestore_v1.transaction import Transaction
 
 from config.action_item_similarity import sketch
 from database import _client, action_items, conversations, go_conversation_purge, space_store
+from database.action_item_sync import get_action_items_sync_page
 from models.transcript_segment import TranscriptSegment
 from models.structured import ActionItem, Structured
 from models.conversation import Conversation
@@ -420,7 +421,9 @@ def cited(text):
     return ActionItem(description=text, source_segment_ids=['s1'])
 
 
-@pytest.mark.parametrize('trigger', REWRITES)
+@pytest.mark.parametrize(
+    'trigger', [*REWRITES, ProcessingTrigger.SERVER_RECOVERY, ProcessingTrigger.MERGE, ProcessingTrigger.CAPTURE_END]
+)
 @pytest.mark.parametrize('many', [False, True])
 def test_the_record_of_a_removal_holds_no_words(person, trigger, many):
     person.notes(cited('Call the plumber'))
@@ -511,3 +514,27 @@ def test_disabled_preservation_does_not_record_deletion(person, monkeypatch):
     monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'on')
     person.notes(cited('Call-the-plumber'))
     assert person.said() == ['Call-the-plumber']
+
+
+def test_readers_of_changes_see_what_a_reprocess_changed_and_nothing_else(person):
+    original = 'Send the report to Ann'
+    person.notes(cited(original), cited('Book a table'))
+    before = person.rows()
+    task = person.task(original)
+    seen = datetime.now(timezone.utc)
+
+    def changes():
+        page, _ = get_action_items_sync_page(person.uid, updated_since=seen, limit=9, firestore_client=person.client)
+        return [row['id'] for row in page]
+
+    person.notes(cited(original), cited('Book a table'))
+    assert person.rows() == before and changes() == []
+    person.notes(cited('Mail the report to Ann'), cited('Book a table'))
+    assert changes() == [task]
+    assert person.rows()[task]['created_at'] == before[task]['created_at']
+    person.notes(cited(original), cited('Book a table'))
+    assert person.task(original) == task
+    due = NOW + timedelta(days=7)
+    person.edit(original, due_at=due)
+    person.notes(cited('Book a table'))
+    assert person.rows()[task]['due_at'] == due
