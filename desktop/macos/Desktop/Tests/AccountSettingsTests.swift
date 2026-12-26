@@ -440,13 +440,13 @@ final class AccountSettingsTests: XCTestCase {
   func testUnfinishedSetupDoesNotGoOnForAnotherAccount() {
     signIn("a")
     defaults.set("founder", forKey: .onboardingRole)
-    defaults.set(4, forKey: "onboardingStep")
+    defaults.set(4, forKey: .onboardingStep)
     signIn(nil, after: "a")
     signIn("a")
     XCTAssertEqual(defaults.string(forKey: .onboardingRole), "founder", "the same person goes on")
     signIn("b")
     XCTAssertNil(defaults.string(forKey: .onboardingRole))
-    XCTAssertEqual(defaults.integer(forKey: "onboardingStep"), 0)
+    XCTAssertEqual(defaults.integer(forKey: .onboardingStep), 0)
   }
 
   func testLinkedSkillsWorkInTheCopy() throws {
