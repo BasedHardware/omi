@@ -308,7 +308,7 @@ class PlanCorrection:
                 return {**row, 'outcome': 'rollback_conflict'}
             row['after_price_id'] = prior_price
         expected = {**sub, 'plan': row['after']}
-        patch = {'subscription.plan': row['after']}
+        patch = {'subscription.plan': row['after'], 'paid_term_since': None}
         if before_price != row['after_price_id']:
             expected['current_price_id'] = row['after_price_id']
             patch['subscription.current_price_id'] = row['after_price_id']

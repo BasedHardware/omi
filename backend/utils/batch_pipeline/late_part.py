@@ -1,54 +1,14 @@
-"""Proof that a page of a partial recording waited for us, not for its owner."""
+"""Only a complete first settlement can waive a late partial-recording page."""
 
-from collections.abc import Callable
 from datetime import datetime, timezone
 import logging
+import math
 
-from config.record_partial import INVENTORY_POLL_SECONDS, minutes_unbroken
-from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
-from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD
+from config.plan_catalog import PAID_PLAN_IDS, allocation_limit
+from database import monthly_usage_totals
 from database.batch_pipeline_legacy_period import LATE_SECONDS
-from utils.batch_pipeline.allowance_hold import generation
-from utils.stt_cap_dispatch import funded_allowance
-from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS as TRANSIENT
 
 logger = logging.getLogger(__name__)
-
-# Only these answers mean minutes of the plan. A pairing window, a grace or a switched-off check can begin at any time
-# without a new generation, so they prove nothing about the time before.
-WITHIN_PLAN = frozenset({'plan_within_allowance', 'plan_unlimited'})
-
-
-def owner_generation(client, uid: str, now: float) -> str:
-    fields = ['subscription', PROMO_FIELD, SUPPORT_CREDIT_FIELD]
-    snapshot = client.collection('users').document(uid).get(field_paths=fields)
-    if not snapshot.exists:
-        raise RuntimeError('allowance owner unavailable')
-    owner = snapshot.to_dict() or {}
-    plan = effective_promo_subscription_payload(
-        owner.get('subscription') or {}, owner.get(PROMO_FIELD), now=datetime.fromtimestamp(now, timezone.utc)
-    )
-    owner['subscription'] = {k: plan[k] for k in ('plan', 'status', 'current_period_end') if k in plan}
-    return generation(owner, now)
-
-
-def mark_due(mark: dict | None, now: float) -> bool:
-    return now - (mark or {}).get('checked_at', 0) >= INVENTORY_POLL_SECONDS
-
-
-def renew_mark(client, uid: str, mark: dict | None, now: float) -> dict:
-    """Keep the mark while the generation lasts. Otherwise begin a new one, if there are minutes left."""
-    mark = mark or {}
-    try:
-        if minutes_unbroken(mark, now) and owner_generation(client, uid, now) == mark['generation']:
-            return {**mark, 'checked_at': now, 'proven_at': now}
-        reason = funded_allowance(uid, lane='batch').reason
-        if reason not in WITHIN_PLAN:
-            return {'checked_at': now} if reason in TRANSIENT else {'checked_at': now, 'generation': None}
-        return {'generation': owner_generation(client, uid, now), 'since': now, 'checked_at': now, 'proven_at': now}
-    except Exception as error:
-        logger.warning('event=batch_late_part_mark outcome=unavailable exception_type=%s', type(error).__name__)
-        return {'checked_at': now}
 
 
 def received_times(chunks: list[dict]) -> dict:
@@ -74,43 +34,62 @@ def newest_received(units: list, received: dict) -> float | None:
     return newest or None
 
 
-def page_wait(mark: dict | None, received_at: float | None) -> dict:
-    """Both facts for the intake of a page. An unknown one is None."""
-    mark = mark or {}
-    # An explicit null generation means no minutes. Only an unanswered check can be proved later.
-    if 'generation' not in mark and 'checked_at' in mark:
-        return {'received_at': received_at, 'unavailable_at': mark['checked_at']}
-    return {'received_at': received_at, 'minutes_since': mark.get('since'), 'generation': mark.get('generation')}
-
-
-def verdict(client, uid: str, intake: dict, jobs: list[dict], parent: Callable[[], dict], now: float) -> str | None:
-    """``free``, why late sound is charged all the same, or None for sound that is not late.
-
-    ``jobs`` are the units of the page, ``parent`` reads the coordinator of its recording.
-    """
+def verdict(client, binding, intake, jobs, ledger, now, *, transaction=None):
+    """Prove the whole wait from receipt to settlement within a single paid term and UTC month."""
     wait = intake.get('record_partial_wait') or {}
-    if not wait.get('received_at'):
-        # Sound arrives after it was captured, so what was captured in the last 72 h is new without any record of it.
+    received = wait.get('received_at')
+    if type(received) not in (float, int) or not math.isfinite(received) or received <= 0:
         captured = max((span['end'] for span in intake.get('record_ranges') or []), default=0)
         if now - captured <= LATE_SECONDS:
             return None
         return 'unknown_arrival' if wait else 'admitted_before'
-    if now - wait['received_at'] <= LATE_SECONDS:
+    if now - received <= LATE_SECONDS:
         return None
-    if any(job.get('allowance_held_at') for job in jobs):
+    if any('allowance_held_at' in job for job in jobs):
         return 'held_for_minutes'
-    if not wait.get('generation') and 'unavailable_at' not in wait:
-        return 'no_minutes'
-    if wait.get('generation') and now - wait['minutes_since'] <= LATE_SECONDS:
+    if (
+        len(jobs) != len(binding.segment_ids)
+        or not all(jobs)
+        or ledger.get('status') != 'processing'
+        or ledger.get('usage_committed_at') is not None
+        or not intake.get('record_partial_parent')
+    ):
         return 'unproven'
-    check = renew_mark(client, uid, None, now)
-    current = check.get('generation')
-    if current is None:
-        return 'used_up' if 'generation' in check else 'unproven'
-    # A plan can lapse and come back as the very same generation. The coordinator saw that and began a new mark.
-    mark = (parent().get('partial_run') or {}).get('minutes') or {}
-    if not minutes_unbroken(mark, now) or now - mark['since'] <= LATE_SECONDS or mark['generation'] != current:
+    try:
+        ref = client.collection('users').document(binding.owner_id)
+        snapshot = ref.get(field_paths=['subscription', 'paid_term_since'], transaction=transaction)
+        owner = snapshot.to_dict() or {}
+        sub = owner.get('subscription') or {}
+        plan = sub.get('plan')
+        if (
+            plan not in PAID_PLAN_IDS
+            or sub.get('status') != 'active'
+            or sub.get('prepaid')
+            or not (sub.get('stripe_subscription_id') or '').startswith('sub_')
+            or sub.get('provider')
+        ):
+            return 'no_minutes'
+        # A fast worker must never make sound older or a slow one extend a term.
+        clock = snapshot.read_time if transaction is not None else datetime.fromtimestamp(now, timezone.utc)
+        start = clock.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        if (
+            clock.timestamp() - received <= LATE_SECONDS
+            or start.timestamp() > received
+            or not 0 < sub['current_period_start'] <= received
+            or not sub['current_period_end'] > max(now, clock.timestamp())
+            or not 0 < owner['paid_term_since'].timestamp() <= received
+        ):
+            return 'unproven'
+        limit = allocation_limit(plan, 'transcription')
+        if limit is not None:
+            # Every overwrite invalidates the total atomically. Until its next rebuild it only increases.
+            data = monthly_usage_totals.month_ref(ref, clock).get(transaction=transaction).to_dict()
+            used = monthly_usage_totals.verified_transcription_seconds(data, clock)
+            if not 0 < data['rebuilt_at'].timestamp() <= received:
+                return 'unproven'
+            if used >= limit:
+                return 'used_up'
+        return 'free'
+    except Exception as error:
+        logger.warning('event=batch_late_part_proof outcome=unavailable exception_type=%s', type(error).__name__)
         return 'unproven'
-    if 'unavailable_at' in wait:
-        return 'free' if mark['since'] > wait['unavailable_at'] else 'unproven'
-    return 'free' if wait['generation'] == current else 'unproven'

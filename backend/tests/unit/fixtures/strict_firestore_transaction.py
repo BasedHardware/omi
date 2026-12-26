@@ -192,6 +192,8 @@ class StrictFirestoreDocument:
             # Additive v3 classification metadata uses the same field-mask
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
+            if supported_field_paths[:2] == ['subscription', 'paid_term_since']:
+                supported_field_paths.pop(1)
             if supported_field_paths not in (
                 ['id'],
                 ['retained_without_transcription_at'],
@@ -406,9 +408,6 @@ class StrictFirestoreDocument:
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
                 ],
-                # late_part.owner_generation: what the plan allows, never content.
-                ['subscription', 'support_transcription_credit'],
-                ['subscription', 'subscription_promo', 'support_transcription_credit'],
                 # conversation_idle_policy: the idle and operator title claims.
                 [
                     'idle_backlog',

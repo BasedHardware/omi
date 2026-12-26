@@ -2217,6 +2217,26 @@ def clear_stripe_renewal_state(uid: str, subscription_id: str) -> bool:
         invalidate_subscription(uid)
 
 
+def _paid_term_patch(data, incoming, payment_status):
+    """Only a confirmed active payment can start proof. A renewal preference alone preserves it."""
+    stored = data.get('subscription')
+    keys = (
+        'plan',
+        'status',
+        'current_period_start',
+        'current_period_end',
+        'stripe_subscription_id',
+        'provider',
+        'prepaid',
+    )
+    changed = not isinstance(stored, dict) or any(stored.get(k) != incoming.get(k) for k in keys)
+    if payment_status == 'active' and incoming.get('plan') in PAID_PLAN_IDS and incoming.get('status') == 'active':
+        return {'paid_term_since': firestore.SERVER_TIMESTAMP} if changed or not data.get('paid_term_since') else {}
+    if changed or payment_status is not None:
+        return {'paid_term_since': None}
+    return {}
+
+
 StripeGraceWriteOutcome = Literal['applied', 'obsolete', 'deleting', 'changed']
 
 
@@ -2290,12 +2310,14 @@ def update_user_subscription(
     invalidate_subscription(uid)
     try:
         if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
-            user_ref.update({'subscription': subscription_data_to_store})
+            user_ref.update({'subscription': subscription_data_to_store, 'paid_term_since': None})
             return None
 
         @transactional
         def apply_paid_subscription(transaction):
             fields = ['subscription']
+            if payment_status == 'active':
+                fields.append('paid_term_since')
             if stripe_write is not None:
                 fields.extend([STRIPE_RENEWAL_FIELD, 'stripe_customer_id'])
             if checkout_token:
@@ -2339,6 +2361,7 @@ def update_user_subscription(
                 user_ref,
                 {
                     'subscription': subscription_data_to_store,
+                    **_paid_term_patch(data, subscription_data_to_store, payment_status),
                     **paid_patch,
                     **trialing_patch,
                     **pending_patch,

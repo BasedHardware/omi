@@ -18,7 +18,8 @@ from utils.batch_pipeline import idle_metrics, late_part, record_partial
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.record_lease_append import wake_partial
 from utils.other.gcs_audio_discovery import list_chunk_inventory
-from utils.transcription_allowance import TranscriptionAllowance
+from config.monthly_usage import usage_month_epoch
+from config.plan_catalog import allocation_limit
 
 NOW = datetime(2027, 1, 20, 12, tzinfo=timezone.utc).timestamp()
 HOUR = 3600
@@ -26,49 +27,50 @@ JOBS, RESULTS, INTAKES = (f'batch_pipeline_dev_{name}' for name in ('jobs', 'res
 LEDGER = ('users', 'owner', 'sync_content_ledger', 'content')
 
 
-def allowance(reason='plan_within_allowance'):
-    managed = reason != 'plan_allowance_exhausted'
-    return TranscriptionAllowance('managed' if managed else 'on_device', None, reason, limit_seconds=1200)
+def paid(rows, uid, since):
+    stamp = datetime.fromtimestamp(since, timezone.utc)
+    rows['users', uid].update(
+        paid_term_since=stamp,
+        subscription=dict(
+            plan='plus',
+            status='active',
+            stripe_subscription_id='sub_paid',
+            current_period_start=int(since),
+            current_period_end=int(since) + 31 * 86400,
+        ),
+    )
+    rows['users', uid, 'monthly_usage_totals', stamp.strftime('%Y-%m')] = {
+        'totals': {'transcription_seconds': 10},
+        'ready': True,
+        'schema_version': 1,
+        'epoch': usage_month_epoch(),
+        'days': {},
+        'rebuilt_at': stamp,
+    }
 
 
 @pytest.fixture
 def minutes(monkeypatch):
-    """The allowance answer. The generation itself is the real one, read from the owner's row."""
-    state = SimpleNamespace(answer=allowance(), reads=0)
-
-    def funded(uid, *, lane):
-        assert lane == 'batch'
-        state.reads += 1
-        return state.answer
-
-    monkeypatch.setattr(late_part, 'funded_allowance', funded)
     monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
-    return state
 
 
 @pytest.fixture
 def page(monkeypatch, minutes):
     """Two units of 30 s speech each, admitted an hour ago. Sound and minutes were there for ten days."""
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    owner = {'subscription': {'plan': 'plus', 'status': 'active'}}
-    mark = {
-        'generation': late_part.generation(owner, NOW),
-        'since': NOW - 240 * HOUR,
-        'checked_at': NOW,
-        'proven_at': NOW,
-    }
     rows = {
-        ('users', 'owner'): owner,
+        ('users', 'owner'): {},
         (INTAKES, 'bp_content'): {
             'owner_id': 'owner',
             'server_batch_only': True,
             'record_partial_parent': 'recording',
-            'record_partial_wait': late_part.page_wait(mark, NOW - 240 * HOUR),
+            'record_partial_wait': {'received_at': NOW - 240 * HOUR},
             'record_ranges': [{'start': NOW - 241 * HOUR, 'end': NOW - 241 * HOUR + 30}],
         },
-        (JOBS, 'recording'): {'partial_run': {'minutes': mark}},
+        (JOBS, 'recording'): {'partial_run': {}},
         LEDGER: {'status': 'processing', 'job_id': 'bp_content'},
     }
+    paid(rows, 'owner', NOW - 250 * HOUR)
     for unit in ('a', 'b'):
         rows[JOBS, unit] = {'priority': 0, 'enqueued_at': NOW - HOUR, 'capture_at': NOW - 241 * HOUR}
         rows[RESULTS, unit] = {'projection': {'state': 'ready', 'speech_seconds': 30}}
@@ -77,7 +79,14 @@ def page(monkeypatch, minutes):
     )
     store = ProjectionStore(SimpleNamespace(client=StrictFirestore(rows), namespace='batch_pipeline_dev'))
     rows = store.client.rows
-    return SimpleNamespace(store=store, binding=binding, rows=rows, wait=rows[INTAKES, 'bp_content'])
+    return SimpleNamespace(
+        store=store,
+        binding=binding,
+        rows=rows,
+        wait=rows[INTAKES, 'bp_content'],
+        owner=rows['users', 'owner'],
+        month=rows['users', 'owner', 'monthly_usage_totals', '2027-01'],
+    )
 
 
 def commit(page, accounting, status, now=NOW):
@@ -100,13 +109,12 @@ def test_a_late_part_is_not_charged(page):
     assert ledger['usage_committed_seconds'] == 60 and ledger['allowance_billed_seconds'] == 0
 
 
-@pytest.mark.parametrize('fact,why', [('received_at', None), ('minutes_since', ('unproven', 'plan'))])
-@pytest.mark.parametrize('hours,charged', [(1, 60), (72, 60), (72.01, 0)])
-def test_the_limit_is_72_hours_for_the_sound_and_for_the_minutes(page, hours, charged, fact, why):
-    page.wait['record_partial_wait'][fact] = NOW - hours * HOUR
+@pytest.mark.parametrize('age, charged', [(1, 60), (72 * HOUR, 60), (72 * HOUR + 1, 0)])
+def test_exact_age(page, age, charged):
+    page.wait['record_partial_wait']['received_at'] = NOW - age
     accounting = page.store.prepare_accounting(page.binding, NOW)
     assert (accounting['billing_delta'], accounting['late_part_seconds']) == (charged, 60 - charged)
-    assert accounting['late_part_charged'] == (why if charged else None)  # New sound is charged as ever, not counted.
+    assert accounting['late_part_charged'] is None
     assert accounting['fair_use_seconds'] == charged
 
 
@@ -115,9 +123,9 @@ def test_the_limit_is_72_hours_for_the_sound_and_for_the_minutes(page, hours, ch
     [
         ('admitted before this rule', 'admitted_before'),
         ('unknown sound', 'unknown_arrival'),
-        ('no generation', 'no_minutes'),
+        ('free plan', 'no_minutes'),
         ('intake gone', 'admitted_before'),
-        ('coordinator gone', 'unproven'),
+        ('parent key gone', 'unproven'),
         ('not a partial recording', None),
     ],
 )
@@ -128,13 +136,13 @@ def test_everything_unproven_is_charged_as_before(page, case, why):
         page.rows[JOBS, 'recording']['enqueued_at'] = NOW - 240 * HOUR
     elif case == 'unknown sound':
         page.wait['record_partial_wait']['received_at'] = None
-    elif case == 'no generation':
-        page.wait['record_partial_wait']['generation'] = None
+    elif case == 'free plan':
+        page.owner['subscription']['plan'] = 'basic'
     elif case == 'intake gone':
         del page.rows[INTAKES, 'bp_content']
         binding = replace(binding, native_record=False)
-    elif case == 'coordinator gone':
-        del page.rows[JOBS, 'recording']
+    elif case == 'parent key gone':
+        del page.wait['record_partial_parent']
     else:
         binding = replace(binding, partial_record=False)
     accounting = page.store.prepare_accounting(binding, NOW)
@@ -161,187 +169,77 @@ def test_a_page_with_a_unit_that_was_held_for_minutes_is_charged(page, minutes, 
     page.rows[JOBS, unit]['allowance_held_at'] = NOW - 90 * HOUR
     accounting = page.store.prepare_accounting(page.binding, NOW)
     assert accounting['billing_delta'] == 60 and accounting['late_part_charged'] == ('held_for_minutes', 'plan')
-    assert minutes.reads == 0
 
 
-@pytest.mark.parametrize('hours,why', [(1, 'unproven'), (72, 'unproven'), (72.01, None)])
-def test_a_mark_that_began_again_after_the_admission_counts_from_there(page, hours, why):
-    page.rows[JOBS, 'recording']['partial_run']['minutes']['since'] = NOW - hours * HOUR
-    accounting = page.store.prepare_accounting(page.binding, NOW)
-    assert accounting['late_part_charged'] == (why and (why, 'plan'))
-    assert accounting['billing_delta'] == (60 if why else 0)
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'status': 'inactive'},
+        {'prepaid': True},
+        {'plan': 'future-plan'},
+        {'provider': 'play'},
+        {'stripe_subscription_id': 'pi_trial'},
+        {'current_period_end': int(NOW)},
+        {'current_period_start': int(NOW - 200 * HOUR)},
+        {'current_period_start': 0},
+    ],
+)
+def test_paid_term_must_cover_the_wait(page, change):
+    page.owner['subscription'].update(change)
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
 
 
-def test_a_coordinator_that_sees_no_minutes_now_proves_nothing(page):
-    page.rows[JOBS, 'recording']['partial_run']['minutes'] = {'checked_at': NOW}
-    assert page.store.prepare_accounting(page.binding, NOW)['late_part_charged'] == ('unproven', 'plan')
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'ready': False},
+        {'epoch': 'other'},
+        {'totals': {}},
+        {'totals': {'transcription_seconds': -1}},
+        {'totals': {'transcription_seconds': allocation_limit('plus', 'transcription')}},
+        {'rebuilt_at': datetime.fromtimestamp(NOW - 200 * HOUR, timezone.utc)},
+        {'rebuilt_at': None},
+    ],
+)
+def test_unproved_or_exhausted_month(page, change):
+    page.month.update(change)
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
 
 
-@pytest.mark.parametrize('case', ['used up', 'bought more', 'new month', 'support credit', 'check off', 'pairing'])
-def test_a_page_whose_owner_may_have_waited_for_minutes_is_charged(page, minutes, case):
-    """Minutes that ran out come back only with a new plan, credit or month, and each of them is a new generation."""
-    now, owner = NOW, page.rows['users', 'owner']
-    if case == 'used up':
-        minutes.answer = allowance('plan_allowance_exhausted')
-    elif case == 'bought more':
-        owner['subscription']['plan'] = 'unlimited'
-    elif case == 'new month':
-        now = datetime(2027, 2, 1, 1, tzinfo=timezone.utc).timestamp()
-    elif case == 'support credit':
-        owner[late_part.SUPPORT_CREDIT_FIELD] = {'seconds': 60}
-    else:  # Neither answer says anything about the time before it.
-        minutes.answer = allowance('dispatch_scope_disabled' if case == 'check off' else 'first_pairing_window')
-    accounting = page.store.prepare_accounting(page.binding, now)
-    assert accounting['billing_delta'] == 60 and accounting['late_part_seconds'] == 0
-    why = 'unproven' if case in {'bought more', 'new month', 'support credit'} else 'used_up'
-    assert accounting['late_part_charged'] == (why, 'plan')
+def test_month_rollover_cannot_prove_last_month(page):
+    page.wait['record_partial_wait']['received_at'] = NOW - 21 * 86400
+    page.owner['subscription']['current_period_start'] = 1
+    page.month['rebuilt_at'] = page.owner['paid_term_since'] = datetime.fromtimestamp(1, timezone.utc)
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
 
 
-@pytest.mark.parametrize('fact', ['received_at', 'minutes_since'])
-def test_an_ordinary_page_asks_for_no_allowance(page, minutes, fact):
-    page.wait['record_partial_wait'][fact] = NOW - HOUR
-    page.store.prepare_accounting(page.binding, NOW)
-    assert minutes.reads == 0
+def test_daily_use_and_unrelated_owner_writes_do_not_cost_the_late_part(page):
+    for day in range(1, 10):
+        page.owner['language'] = 'en' if day % 2 else 'de'
+        page.month['totals']['transcription_seconds'] += 600
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 0
 
 
-def test_only_the_rest_of_a_page_is_free_when_it_turns_late(page):
-    """One unit settled and was charged on time. The other one follows after ten days."""
-    early = NOW - 239 * HOUR
-    page.rows[JOBS, 'a']['enqueued_at'] = early
-    first = page.store.prepare_accounting(replace(page.binding, segment_ids=('a',)), early, held=True)
-    assert commit(page, first, BATCH_PARTIAL_STATUS, early) == 30
-    rest = page.store.prepare_accounting(page.binding, NOW)
-    assert rest['late_part_seconds'] == 30
-    assert commit(page, rest, 'completed') == 0
-    assert page.rows[LEDGER]['allowance_billed_seconds'] == 30
-    assert page.rows[LEDGER]['usage_committed_seconds'] == 60
+@pytest.mark.parametrize('case', ['held', 'erased', 'missing', 'prior partial', 'prior usage'])
+def test_incomplete_history_keeps_the_ordinary_charge(page, case):
+    if case == 'erased':
+        page.rows[RESULTS, 'b']['projection_state'] = 'erased'
+    if case == 'missing':
+        del page.rows[JOBS, 'b']
+    if case == 'prior partial':
+        page.rows[LEDGER]['status'] = BATCH_PARTIAL_STATUS
+    if case == 'prior usage':
+        page.rows[LEDGER]['usage_committed_at'] = datetime.fromtimestamp(NOW - HOUR, timezone.utc)
+    accounting = page.store.prepare_accounting(page.binding, NOW, held=case == 'held')
+    assert accounting['billing_delta'] == (30 if case == 'erased' else 60)
 
 
-@pytest.mark.parametrize('unit_age', [1, 100])
-def test_only_the_rest_of_a_free_page_is_charged_when_its_owner_ran_out(page, minutes, unit_age):
-    for unit in ('a', 'b'):
-        page.rows[JOBS, unit]['enqueued_at'] = NOW - unit_age * HOUR
+def test_earlier_partial_and_late_remainder_are_each_charged_once(page):
     first = page.store.prepare_accounting(replace(page.binding, segment_ids=('a',)), NOW, held=True)
-    assert commit(page, first, BATCH_PARTIAL_STATUS) == 0
-    minutes.answer = allowance('plan_allowance_exhausted')
+    assert commit(page, first, BATCH_PARTIAL_STATUS) == 30
     rest = page.store.prepare_accounting(page.binding, NOW + 60)
-    assert rest['late_part_seconds'] == 0 and commit(page, rest, 'completed', NOW + 60) == 30
-    assert page.rows[LEDGER]['allowance_billed_seconds'] == 30
-    # The free part was not counted for fair use, and the charged one is counted unless it is late itself.
-    assert page.rows[LEDGER]['usage_steps'] == ([0.0, 30] if unit_age == 1 else [0.0])
-
-
-def test_a_late_page_charged_while_a_unit_is_held_counts_its_free_seconds(page):
-    first = page.store.prepare_accounting(replace(page.binding, segment_ids=('a',)), NOW, held=True)
-    assert first['late_part_seconds'] == 30 and commit(page, first, BATCH_PARTIAL_STATUS) == 0
-    rest = page.store.prepare_accounting(page.binding, NOW + 60)
-    assert rest['late_part_seconds'] == 30 and commit(page, rest, 'completed', NOW + 60) == 0
-    assert page.rows[LEDGER]['allowance_billed_seconds'] == 0
-
-
-# The mark: since when the owner is known to have had minutes left.
-
-
-def renew(page, mark, now):
-    return late_part.renew_mark(page.store.client, 'owner', mark, now)
-
-
-def test_the_mark_lasts_as_long_as_the_generation(page, minutes):
-    first = renew(page, None, NOW)
-    assert first['since'] == first['checked_at'] == first['proven_at'] == NOW and minutes.reads == 1
-    kept = renew(page, first, NOW + HOUR)
-    assert (
-        kept == {**first, 'checked_at': NOW + HOUR, 'proven_at': NOW + HOUR} and minutes.reads == 1
-    )  # One small read an hour while it lasts.
-    page.rows['users', 'owner']['subscription']['plan'] = 'unlimited'
-    assert renew(page, kept, NOW + 2 * HOUR)['since'] == NOW + 2 * HOUR
-
-
-def test_no_mark_while_there_are_no_minutes(page, minutes):
-    mark = renew(page, None, NOW)
-    minutes.answer = allowance('plan_allowance_exhausted')
-    page.rows['users', 'owner']['subscription']['plan'] = 'basic'
-    spent = renew(page, mark, NOW + HOUR)
-    assert (
-        spent == {'generation': None, 'checked_at': NOW + HOUR}
-        and late_part.page_wait(spent, NOW)['generation'] is None
-    )
-    minutes.answer = allowance()
-    assert renew(page, spent, NOW + 2 * HOUR)['since'] == NOW + 2 * HOUR
-
-
-def test_an_unreadable_owner_ends_the_mark_and_starts_none(page):
-    mark = renew(page, None, NOW)
-    del page.rows['users', 'owner']
-    assert renew(page, mark, NOW + HOUR) == {'checked_at': NOW + HOUR}
-    assert renew(page, None, NOW) == {'checked_at': NOW}
-
-
-@pytest.mark.parametrize('elapsed,continuous', [(2 * HOUR - 1, True), (2 * HOUR, False), (20 * HOUR, False)])
-def test_same_cutoff_at_poll_wake_and_billing(page, elapsed, continuous):
-    mark = page.rows[JOBS, 'recording']['partial_run']['minutes']
-    then = NOW - elapsed
-    mark.update(checked_at=then, proven_at=then)
-    assert renew(page, mark, NOW)['since'] == (mark['since'] if continuous else NOW)
-    for complete in (False, True):
-        awake = record_partial.config.rearmed_run({'minutes': mark, 'complete': complete}, NOW)
-        assert ('minutes' in awake) == continuous
-    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == (0 if continuous else 60)
-
-
-@pytest.mark.parametrize('case', ['legacy', 'pending', 'future', 'reversed', 'no start', 'no generation'])
-def test_incomplete_or_inconsistent_proof_is_never_renewed_or_billed_free(page, case):
-    mark = page.rows[JOBS, 'recording']['partial_run']['minutes']
-    if case == 'legacy':
-        del mark['proven_at']
-    elif case == 'pending':
-        mark['proven_at'] -= 1
-    elif case == 'future':
-        mark.update(checked_at=NOW + 1, proven_at=NOW + 1)
-    elif case == 'reversed':
-        mark['since'] = NOW + 1
-    elif case == 'no start':
-        del mark['since']
-    else:
-        del mark['generation']
-    assert not record_partial.config.minutes_unbroken(mark, NOW)
-    assert renew(page, mark, NOW)['since'] == NOW
-    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
-
-
-def test_later_proof_cannot_predate_failed_read_or_replace_known_exhaustion(page):
-    wait = page.wait['record_partial_wait']
-    for mark in ({'checked_at': NOW - 100 * HOUR}, {'checked_at': NOW - 300 * HOUR, 'generation': None}, {}):
-        page.wait['record_partial_wait'] = late_part.page_wait(mark, wait['received_at'])
-        assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
-
-
-def test_admission_and_parent_must_each_match_the_current_plan(page):
-    page.wait['record_partial_wait']['generation'] = 'another'
-    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
-    mark = page.rows[JOBS, 'recording']['partial_run']['minutes']
-    page.wait['record_partial_wait']['generation'] = mark['generation']
-    mark['generation'] = 'another'
-    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
-
-
-@pytest.mark.parametrize('failure', ['owner', 'allowance_unavailable', 'usage_invalid'])
-def test_failed_read_at_billing_is_an_ordinary_charge(page, minutes, failure):
-    if failure == 'owner':
-        del page.rows['users', 'owner']
-    else:
-        minutes.answer = allowance(failure)
-    accounting = page.store.prepare_accounting(page.binding, NOW)
-    assert accounting['late_part_charged'] == ('unproven', 'plan')
-    assert commit(page, accounting, 'completed') == 60
-
-
-def test_promotional_minutes_expiring_restart_proof(page):
-    owner = page.rows['users', 'owner']
-    owner['subscription'] = {'plan': 'basic', 'status': 'active'}
-    owner['subscription_promo'] = {'plan': 'plus', 'expires_at': NOW + HOUR}
-    first = renew(page, None, NOW)
-    assert renew(page, first, NOW + HOUR)['since'] == NOW + HOUR
+    assert commit(page, rest, 'completed', NOW + 60) == 30
+    assert page.rows[LEDGER]['allowance_billed_seconds'] == page.rows[LEDGER]['usage_committed_seconds'] == 60
 
 
 def test_the_newest_sound_of_a_page_counts_and_one_unknown_makes_it_unknown():
@@ -381,7 +279,7 @@ def test_the_listing_reports_the_storage_servers_clock():
 @pytest.fixture
 def recording(source, audio, minutes, monkeypatch):  # noqa: F811
     monkeypatch.setattr(record_partial.config, 'PAGE_UNITS', 1)
-    source[1].rows['users', 'synthetic']['subscription'] = {'plan': 'plus', 'status': 'active'}
+    paid(source[1].rows, 'synthetic', START - 2 * HOUR)
     return SimpleNamespace(source=source, audio=audio, rows=source[1].rows)
 
 
@@ -461,7 +359,7 @@ async def test_sound_uploaded_today_into_an_old_recording_is_charged(recording, 
     await recording.audio.drain(now=today)
     await recording.audio.drain(now=today)
     run = pending(recording.source)['partial_run']
-    assert run['generation'] == 2 and run['minutes']['since'] == today  # No polls in the intervening days.
+    assert run['generation'] == 2
     assert charge(recording, today + 60) == (30, 30)
 
 
@@ -493,7 +391,6 @@ async def test_a_page_that_waited_for_its_owners_minutes_is_charged(recording, m
     await recording.audio.drain(now=START + admitted_after * HOUR)
     # The minutes ran out, the units waited, and a new plan let them go on.
     recording.rows['users', 'synthetic']['subscription'] = {'plan': 'unlimited', 'status': 'active'}
-    minutes.answer = allowance('plan_unlimited')
     assert charge(recording, START + 73 * HOUR) == (30, 30)
 
 
@@ -527,9 +424,6 @@ def planned_before(recording, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(recording.audio.artifacts, 'stage_record_plan', before)
             await recording.audio.drain(now=START)
-        job = pending(recording.source)
-        job['partial_run'].pop('minutes')
-        recording.source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
         listed = Mock(side_effect=lambda *args, **kwargs: list(recording.audio.chunks))
         monkeypatch.setattr(record_partial, 'list_audio_chunks', listed)
         await recording.audio.drain(now=START)
@@ -541,9 +435,8 @@ def planned_before(recording, monkeypatch):
 async def test_a_recording_that_waited_when_the_rule_went_live_is_free_once_its_minutes_are_proven(
     recording, planned_before
 ):
-    listed = await planned_before(START - 240 * HOUR)
-    assert pending(recording.source)['partial_run']['minutes']['since'] == START
-    assert charge(recording, START + 60) == (30, 30)  # The sound is old, the mark is not.
+    listed = await planned_before(START - HOUR)
+    assert charge(recording, START + 60) == (30, 30)  # The sound is still new.
     assert listed.call_count == 1
     await wait_hourly(recording, START, 80)
     now = START + 80 * HOUR
@@ -573,7 +466,7 @@ async def test_new_sound_in_a_plan_from_before_the_rule_is_charged(recording, pl
 
 
 async def test_a_failed_listing_does_not_hold_the_page_back(recording, planned_before):
-    listed = await planned_before(START - 240 * HOUR)
+    listed = await planned_before(START - HOUR)
     await wait_hourly(recording, START, 80)
     now = START + 80 * HOUR
     await settle(recording, now)
@@ -583,36 +476,11 @@ async def test_a_failed_listing_does_not_hold_the_page_back(recording, planned_b
     assert charge(recording, now + 60) == (30, 30)
 
 
-@pytest.mark.parametrize('parked', [True, False])
-async def test_a_plan_that_lapsed_and_came_back_the_same_is_charged(recording, minutes, parked):
-    """Past due for 80 hours, then paid: the owner's row is the same as before, but there were no minutes meanwhile."""
-    owner = recording.rows['users', 'synthetic']
-    paid = {'plan': 'plus', 'status': 'active', 'current_period_end': START + 720 * HOUR}
-    owner['subscription'] = dict(paid)
-    upload(recording, 100, START - HOUR)
-    begin(recording)
-    await recording.audio.drain(now=START)
-    await recording.audio.drain(now=START)
-    owner['subscription'] = {'plan': 'basic', 'status': 'active'}
-    minutes.answer = allowance('plan_allowance_exhausted')
-    await wait_hourly(recording, START, 80)
-    owner['subscription'] = dict(paid)
-    minutes.answer = allowance()
-    if parked:  # Units of an outside provider are never held, so the coordinator's mark has to tell.
-        for (table, *_), row in recording.rows.items():
-            if table == JOBS and row.get('projection_binding'):
-                row['allowance_held_at'] = START + 2 * HOUR
-    now = START + 81 * HOUR
-    await recording.audio.drain(now=now)
-    assert charge(recording, now + 60) == (30, 30)
-
-
 def charged_late(reason):
     return idle_metrics.LATE_PART_CHARGED.labels(reason, 'plan')._value.get()
 
 
 def test_charged_seconds_are_counted_by_missing_proof_and_plan(page):
-    page.wait['record_partial_wait']['minutes_since'] = NOW - HOUR
     first = page.store.prepare_accounting(replace(page.binding, segment_ids=('a',)), NOW, held=True)
     before = charged_late('unproven')
     commit(page, first, BATCH_PARTIAL_STATUS)
@@ -665,4 +533,131 @@ def test_a_page_charged_while_a_unit_is_held_reports_them_once(page, monkeypatch
     monkeypatch.setattr(page.store, 'run', lambda commit: (outcome, changed, ['a']))
     monkeypatch.setattr(page.store, '_settle_allowance', lambda *args, **kwargs: None)
     assert page.store.complete_partial(page.binding, NOW, accounting) == outcome
-    assert idle_metrics.LATE_PART._value.get() == before + (30 if changed else 0)
+    assert idle_metrics.LATE_PART._value.get() == before
+
+
+@pytest.mark.parametrize('change', ['usage', 'cancel', 'restored', 'held', 'arrival', 'fast clock', 'stable'])
+def test_settlement_rechecks_proof_in_the_ledger_transaction(page, monkeypatch, change):
+    from contextlib import nullcontext
+    from dataclasses import asdict
+    from database import batch_pipeline_projection as projection
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+
+    store = page.store
+    db = store.client
+    for unit in page.binding.segment_ids:
+        page.rows[JOBS, unit]['projection_binding'] = asdict(page.binding)
+        page.rows[RESULTS, unit]['result'] = {'outcome': 'success'}
+    page.rows[LEDGER].update(dispatch_protocol='batch_v1', batch_pipeline={'segment_ids': ['a', 'b']})
+    session = Mock(
+        job={},
+        ledger=page.rows[LEDGER],
+        ledger_ref=db.collection('users').document('owner').collection('sync_content_ledger').document('content'),
+    )
+    monkeypatch.setattr(store, 'session', lambda *a, **kw: session)
+    monkeypatch.setattr(store, 'run', lambda operation, **kw: operation(db.transaction()))
+    monkeypatch.setattr(store, 'policy', lambda _: None)
+    monkeypatch.setattr(store, '_settle_allowance', Mock())
+    monkeypatch.setattr(store, '_observe_transcription', Mock())
+    monkeypatch.setattr(store, '_mirror', Mock())
+    monkeypatch.setattr(projection, 'writing', lambda *a: nullcontext())
+    monkeypatch.setattr(projection, 'record_notes_eager_enabled', lambda: False)
+    original = StrictFirestoreDocument.get
+    reads = []
+
+    def read(ref, *a, **kw):
+        snapshot = original(ref, *a, **kw)
+        if kw.get('transaction') is not None:
+            reads.append(ref.path)
+            snapshot.read_time = datetime.fromtimestamp(NOW - (1 if change == 'fast clock' else 0), timezone.utc)
+        return snapshot
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    page.wait['record_partial_wait']['received_at'] = NOW - 72 * HOUR - 1
+    accounting = store.prepare_accounting(page.binding, NOW)
+    assert accounting['late_part_seconds'] == 60
+    if change == 'usage':
+        page.month['totals']['transcription_seconds'] = allocation_limit('plus', 'transcription')
+    if change == 'cancel':
+        page.owner['subscription']['plan'] = 'basic'
+    if change == 'restored':
+        page.owner['paid_term_since'] = datetime.fromtimestamp(NOW - 1, timezone.utc)
+    if change == 'held':
+        page.rows[JOBS, 'b']['allowance_held_at'] = NOW - 1
+    if change == 'arrival':
+        page.wait['record_partial_wait']['received_at'] = NOW
+    if change == 'stable':
+        store.complete('a', page.binding, NOW, accounting)
+        assert ('users', 'owner') in reads and ('users', 'owner', 'monthly_usage_totals', '2027-01') in reads
+        assert page.rows[LEDGER]['allowance_billed_seconds'] == 0 and page.rows[LEDGER]['usage_committed_seconds'] == 60
+        return
+    with pytest.raises(projection.ProjectionBlocked, match='late part proof changed'):
+        store.complete('a', page.binding, NOW, accounting)
+    assert 'usage_committed_at' not in page.rows[LEDGER]
+    fresh = store.prepare_accounting(page.binding, NOW - 1)
+    assert commit(page, fresh, 'completed') == 60
+
+
+@pytest.mark.parametrize('state', ['quarantined', 'quarantine_parked', 'assignment'])
+def test_held_sibling_without_a_ready_receipt_then_redrive(page, state):
+    page.rows[JOBS, 'b'].update(allowance_held_at=NOW - 30, state=state, recovery_state='failed_held')
+    if state == 'assignment':
+        page.rows[JOBS, 'b']['recovery_state'] = 'held'
+        page.rows[RESULTS, 'b']['projection']['state'] = 'quarantined'
+    else:
+        del page.rows[RESULTS, 'b']
+    first = page.store.prepare_accounting(page.binding, NOW, held=True)
+    assert commit(page, first, BATCH_PARTIAL_STATUS) == 30
+    page.rows[RESULTS, 'b'] = {'projection': {'state': 'ready', 'speech_seconds': 30}}
+    rest = page.store.prepare_accounting(page.binding, NOW + 60)
+    assert commit(page, rest, 'completed', NOW + 60) == 30
+    assert page.rows[LEDGER]['allowance_billed_seconds'] == 60
+
+
+@pytest.mark.parametrize(
+    'gap',
+    ['missed poll', 'listing error', 'lost claim', 'wake race', '20 failures', '20 hours offline', 'retry reservation'],
+)
+def test_a_stale_or_concurrent_poll_cannot_hide_a_lapse_or_deny_continuous_coverage(page, gap):
+    # The coordinator no longer samples entitlement. Even a stale pre-upgrade snapshot is irrelevant.
+    run = page.rows[JOBS, 'recording']['partial_run']
+    run['minutes'] = {
+        'checked_at': NOW - 20 * HOUR,
+        'since': NOW - 240 * HOUR,
+        'generation': 'old',
+        'proven_at': NOW - HOUR,
+    }
+    if gap == 'retry reservation':
+        run['retry_nonce'] = 'pending'
+    elif gap == 'wake race':
+        run.clear()
+    elif gap == 'lost claim':
+        run['minutes'] = {'checked_at': NOW}
+    elif gap == 'listing error':
+        run['next_inventory_at'] = NOW + HOUR
+    elif gap == '20 failures':
+        run['minutes'] = {'checked_at': NOW - HOUR}
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 0
+    page.owner['paid_term_since'] = datetime.fromtimestamp(NOW - HOUR, timezone.utc)
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
+
+
+def test_hourly_overwrite_invalidates_proof_until_the_next_verified_window(page, monkeypatch):
+    from database import monthly_usage_totals as totals
+    from tests.unit.fixtures.shadow_usage_firestore import Store
+
+    now = datetime.fromtimestamp(NOW, timezone.utc)
+    path = 'users/owner/monthly_usage_totals/2027-01'
+    store = Store({'users/owner': page.owner, path: page.month})
+    user = store.collection('users').document('owner')
+    batch = store.batch()
+    totals.queue_invalidation(batch, user, now)
+    batch.commit()
+    page.month.update(store.docs[path])
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
+    monkeypatch.setattr(totals, '_month_rows', lambda *_: [])
+    totals._rebuild(store.transaction(), user, now, usage_month_epoch(), firestore_client=store)
+    rebuilt = store.docs[path]
+    assert rebuilt['ready'] and rebuilt['rebuilt_at'] == totals.firestore.SERVER_TIMESTAMP
+    page.month.update(rebuilt, rebuilt_at=now)
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60

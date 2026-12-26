@@ -620,7 +620,7 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
             self.writes = []
 
         def get(self, field_paths=None, transaction=None):
-            assert field_paths == ['subscription'] and transaction is not None
+            assert field_paths == ['subscription', 'paid_term_since'] and transaction is not None
             return SimpleNamespace(to_dict=lambda: dict(self.data))
 
         def update(self, patch):
@@ -660,15 +660,15 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
 
     users_db.update_user_subscription.__wrapped__('uid', incoming)
 
-    assert ref.writes == [{'subscription': expected}]
+    assert ref.writes == [{'subscription': expected, 'paid_term_since': users_db.firestore.SERVER_TIMESTAMP}]
     assert owed == ['uid']
-    assert ref.data == {'subscription': expected}
+    assert ref.data == ref.writes[0]
     assert 'paid_since' not in ref.data
     assert users_db.FIRST_WEEK_TRIALING_FIELD not in ref.data
 
     monkeypatch.setattr(users_db, 'run_transactional', None)  # a Free save stays one plain update
     users_db.update_user_subscription.__wrapped__('uid', {'plan': 'basic', 'status': 'active'})
-    assert ref.data == {'subscription': {'plan': 'basic', 'status': 'active'}}
+    assert ref.data == {'subscription': {'plan': 'basic', 'status': 'active'}, 'paid_term_since': None}
     assert owed == ['uid']
 
 

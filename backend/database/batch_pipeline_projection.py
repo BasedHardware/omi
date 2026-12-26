@@ -82,7 +82,6 @@ from database.batch_pipeline_projection_usage import (
     commit_usage,
     extend_chain,
     paid_on_time,
-    unbilled_seconds,
     usage_stamp,
     billing_parts,
 )
@@ -95,7 +94,7 @@ from database.batch_pipeline_projection_protocol import (
     binding_from_hint,
     normalized_binding,
 )
-from utils.batch_pipeline import tail_priority_metrics
+from utils.batch_pipeline import late_part, tail_priority_metrics
 from utils.conversations.v3.policy import native_manual_binding
 from database.batch_pipeline_projection_session import (
     ProjectionSession as ProjectionSession,
@@ -765,20 +764,6 @@ class ProjectionStore:
                 break
         return entries
 
-    def late_part(self, binding: ProjectionBinding, intake: dict, jobs: list[dict], now: float) -> str | None:
-        """Whether this page charges nothing: for over 72 h its sound was here and its owner had minutes left.
-
-        A partial recording admits its pages one after another, so a page's own units look new however long it waited.
-        """
-        if not binding.partial_record:
-            return None
-        from utils.batch_pipeline.late_part import verdict
-
-        def parent() -> dict:
-            return self.ref('jobs', intake['record_partial_parent']).get().to_dict() or {}
-
-        return verdict(self.client, binding.owner_id, intake, jobs, parent, now)
-
     def prepare_accounting(
         self, binding: ProjectionBinding, now: float, *, held: bool = False, result_entries: dict | None = None
     ) -> dict | None:
@@ -903,19 +888,20 @@ class ProjectionStore:
             ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
         )
         previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
-        verdict = self.late_part(binding, intake, [job for _, job, _, _ in units], now)
-        late_part = verdict == 'free'
-        if late_part:
+        verdict = None
+        if binding.partial_record:
+            jobs = [] if held else [job for _, job, _, _ in units]
+            verdict = late_part.verdict(self.client, binding, intake, jobs, ledger, now)
+        waive = verdict == 'free'
+        if waive:
             idle_execution_seconds = seconds
-        elif verdict:  # What an earlier step left free stays out of fair use.
-            idle_execution_seconds = max(idle_execution_seconds, unbilled_seconds(ledger, charged))
         if intake.get('usage_period'):  # The owner chose the month that pays; a late close keeps it.
             late_seconds = {'intake': sum(late_seconds.values())} if late_seconds else {}
         for period, value in bill_late(late_seconds, (previous_nonidle or {}).get('intake', 0.0)).items():
             nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
         deltas = (
             {}
-            if late_part
+            if waive
             else billing_parts(
                 stamp,
                 intake.get('usage_period'),
@@ -961,7 +947,7 @@ class ProjectionStore:
             'billing_delta': billing_delta,
             'idle_billed': idle_billed,
             'late_part_charged': late_charged,
-            'late_part_seconds': max(0, int(seconds) - int(charged)) if late_part else 0,
+            'late_part_seconds': seconds if waive else 0,
             'idle_seconds': idle_seconds,
             'previous_idle': previous_idle,
             'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
@@ -1043,6 +1029,7 @@ class ProjectionStore:
             )
             receipts = []
             live_siblings = []
+            late_jobs = []
             sibling_policies = {}
             finish_jobs, speech_jobs = [], []
             erased_count = 0
@@ -1140,6 +1127,8 @@ class ProjectionStore:
                         and isfinite(measured_speech)
                         and measured_speech >= _PHONE_RETENTION_MIN_SPEECH_SECONDS
                     )
+                if completion_accounting.get('late_part_seconds'):
+                    late_jobs.append(job)
                 live_siblings.append(sibling)
                 sibling_policies[sibling] = ProjectionPolicy.from_dict(
                     (job.get('policy_parts') or {}).get('projection') or {}
@@ -1306,6 +1295,16 @@ class ProjectionStore:
             )
             if seconds != completion_accounting['seconds']:
                 raise ProjectionBlocked('speech accounting changed during completion')
+            if completion_accounting.get('late_part_seconds'):
+                # Fair use was prepared before this transaction. Retry from accounting if the waiver went stale.
+                intake = self.ref('intakes', binding.job_id).get(transaction=transaction).to_dict() or {}
+                if (
+                    late_part.verdict(
+                        self.client, binding, intake, late_jobs, session.ledger, now, transaction=transaction
+                    )
+                    != 'free'
+                ):
+                    raise ProjectionBlocked('late part proof changed during completion')
             cid = binding.target_conversation_id
             silent = silent_count == len(binding.segment_ids) or result['outcome'] == 'expected_silence'
             recording_ref = None

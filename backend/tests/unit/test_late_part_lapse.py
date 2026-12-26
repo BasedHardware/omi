@@ -8,11 +8,11 @@ import pytest
 
 from database.batch_pipeline_projection import ProjectionStore
 from database.sync_ledger import sync_content_ledger_ref
-from tests.unit.test_late_part_allowance import minutes, allowance, JOBS, RESULTS, INTAKES
+from tests.unit.test_late_part_allowance import minutes, paid, page, NOW as CLOCK, JOBS, RESULTS, INTAKES
 from tests.unit.test_record_partial import audio, pending, source, ROW, NOW
 from tests.unit.test_record_retry_next import store, settled, next_wal, first, REQUEST, PROOF, START, RATE
 from tests.unit.test_record_raw_gaps import world, READY, SEGMENT, admitted
-from utils.batch_pipeline import late_part, live, record_partial as rp, record_language
+from utils.batch_pipeline import late_part, record_partial as rp, record_language
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.record_lease_append import wake_partial
 
@@ -23,7 +23,7 @@ GAP = [{'start': 104.0, 'end': 106.0, 'code': 'frame_overlap'}]
 
 @pytest.fixture
 def batch(world, source, minutes, monkeypatch):
-    world.rows['users', 'synthetic']['subscription'] = {'plan': 'plus', 'status': 'active'}
+    paid(world.rows, 'synthetic', NOW - 1)
     world.rows[ROW].update(
         external_data={'server_batch_only': True},
         has_content=True,
@@ -115,220 +115,11 @@ async def test_gap_and_late_page(batch, source, monkeypatch, legacy, restored, c
     assert w.rows[ROW]['record_audio_partial'] and not w.rows[ROW]['record_audio_closed']
 
 
-def at(hour):
-    return READY + 2 + hour * HOUR
-
-
-async def initial(w, source, monkeypatch):
-    await stage(w, monkeypatch)
-    await w.pass_(READY)
-    bill(w, source, READY + 1, 8, 8, NOW)
-    assert (await w.pass_(at(0)))['partial_run']['complete']
-
-
-def restore(w):
-    w.bad = []
-    w.add(104, 2 * 16000)
-    w.chunks[-1]['raw_created_at'] = NOW
-
-
-def eligible(w, minutes, paid):
-    w.rows['users', 'synthetic']['subscription'] = dict(plan='plus' if paid else 'basic', status='active')
-    minutes.answer = allowance() if paid else allowance('plan_allowance_exhausted')
-
-
-@pytest.mark.parametrize(
-    'mode, hours',
-    [
-        ('continuous', 0),
-        ('between polls', 0),
-        ('renewal toggle', 1),
-        ('observed', 1),
-        ('observed', 20),
-        ('owner timeout', 1),
-        ('owner timeout', 20),
-        ('listing error', 1),
-        ('listing error', 20),
-        ('wake race', 1),
-        ('no worker', 1),
-        ('no worker', 20),
-        ('allowance timeout', 20),
-        ('stale replica', 20),
-    ],
-)
-async def test_gap_recovered_after_idle_poll(batch, source, monkeypatch, minutes, mode, hours):
-    w = batch
-    await initial(w, source, monkeypatch)
-    owner = w.rows['users', 'synthetic']
-    owner['subscription']['cancel_at_period_end'] = False
-    for h in range(1, 21 - hours):
-        if mode == 'between polls' and h == 20:
-            eligible(w, minutes, False)
-            await w.drain(at(h) - 1)
-            eligible(w, minutes, True)
-        await w.pass_(at(h))
-    if mode == 'renewal toggle':
-        owner['subscription']['cancel_at_period_end'] = True
-    elif hours:
-        eligible(w, minutes, False)
-    with monkeypatch.context() as patch:
-        failure = Mock(side_effect=TimeoutError('synthetic'))
-        if mode == 'owner timeout':
-            patch.setattr(late_part, 'owner_generation', failure)
-            # After the first failure the next poll starts with a full allowance lookup.
-            patch.setattr(late_part, 'funded_allowance', failure)
-        elif mode == 'listing error':
-            patch.setattr(rp, 'list_audio_chunks', failure)
-        elif mode == 'allowance timeout':
-            patch.setattr(late_part, 'funded_allowance', failure)
-        elif mode == 'wake race':
-            renew = late_part.renew_mark
-
-            def wake_before_publish(*args):
-                result = renew(*args)
-                assert result['generation'] is None
-                wake_partial(w.store, 'synthetic', 'record', args[-1] + 1)
-                return result
-
-            patch.setattr(late_part, 'renew_mark', wake_before_publish)
-        for h in range(21 - hours, 21):
-            if mode == 'no worker':
-                break
-            snapshot = pending(source)
-            job = await w.pass_(at(h))
-            assert job['state'] == 'record_pending' and job['partial_run']['raw_gaps'] == GAP
-            assert bool((job['partial_run'].get('minutes') or {}).get('generation')) == (mode == 'renewal toggle')
-            if mode == 'stale replica':
-                await rp.drain_partial(
-                    w.store,
-                    snapshot,
-                    w.rows[ROW],
-                    w.artifacts.client,
-                    w.artifacts,
-                    live.retained_record_units,
-                    now=at(h),
-                )
-        if mode in ('owner timeout', 'allowance timeout', 'listing error'):
-            assert failure.call_count == hours
-    eligible(w, minutes, True)
-    owner['subscription']['cancel_at_period_end'] = False
-    restore(w)
-    for h in range(21, 81):
-        run = (await w.pass_(at(h)))['partial_run']
-    assert run['generation'] == 2 and admitted(w) == [(100, 110), (104, 106)]
-    free = mode in ('continuous', 'between polls', 'renewal toggle')
-    assert run['minutes']['since'] == (READY if free else at(21))
-    bill(w, source, at(80) + 1, 2, 0 if free else 2, NOW)
-
-
-async def test_a_single_early_lapse_resets_the_clock(batch, source, monkeypatch, minutes):
-    await initial(batch, source, monkeypatch)
-    for h in range(1, 21):
-        eligible(batch, minutes, h != 12)
-        await batch.pass_(at(h))
-    restore(batch)
-    for h in range(21, 81):
-        run = (await batch.pass_(at(h)))['partial_run']
-    assert run['minutes']['since'] == at(13)
-    bill(batch, source, at(80) + 1, 2, 2, NOW)
-
-
-@pytest.mark.parametrize('mode', ['waiting', 'rescan', 'settled', 'recognized', 'lost claim'])
-async def test_open_page_during_a_lapse(batch, source, minutes, monkeypatch, mode):
-    w = batch
-    await stage(w, monkeypatch)
-    await w.pass_(READY)
-    if mode not in ('waiting', 'lost claim'):
-        wake_partial(w.store, 'synthetic', 'record', at(0))
-    eligible(w, minutes, False)
-    if mode == 'lost claim':
-        renew = late_part.renew_mark
-
-        def race(*args):
-            result = renew(*args)
-            wake_partial(w.store, 'synthetic', 'record', at(1) + 1)
-            return result
-
-        with monkeypatch.context() as patch:
-            patch.setattr(late_part, 'renew_mark', race)
-            await w.pass_(at(1))
-        assert pending(source)['partial_run']['minutes'] == {'checked_at': at(1)}
-        return
-    for h in range(1, 21):
-        run = (await w.pass_(at(h)))['partial_run']
-        assert run['minutes'] == {'checked_at': at(h), 'generation': None}
-    eligible(w, minutes, True)
-    replan = mode in ('settled', 'recognized')
-    if replan:
-        if mode == 'recognized':
-            bill(w, source, at(20) + 1, 8, 8, NOW)
-        else:
-            w.rows[JOBS, rp.digest([rp.page_content(run), 0])]['state'] = 'committed'
-        run = (await w.pass_(at(21)))['partial_run']
-        assert run['complete'] and run['fingerprint'] == '' and 'rescan_pending' not in run
-        restore(w)
-    for h in range(21, 81):
-        run = (await w.pass_(at(h)))['partial_run']
-    assert run['minutes']['since'] == at(21)
-    speech = 2 if replan else 8
-    bill(w, source, at(80) + 1, speech, speech, NOW)
-
-
-@pytest.mark.parametrize(
-    'first, elapsed, charge',
-    [
-        ('ok', 61, 2),
-        ('ok', 72 * HOUR, 2),
-        ('ok', 72 * HOUR + 1, 0),
-        ('timeout', 73 * HOUR, 2),
-        ('timeout', 80 * HOUR, 0),
-        ('unavailable', 80 * HOUR, 0),
-        ('exhausted', 80 * HOUR, 2),
-    ],
-)
-async def test_gap_recovered_after_retirement(batch, source, monkeypatch, minutes, first, elapsed, charge):
-    w = batch
-    await initial(w, source, monkeypatch)
-    spy = Mock(wraps=late_part.owner_generation)
-    monkeypatch.setattr(late_part, 'owner_generation', spy)
-    reads = minutes.reads
-    for h in range(1, 25):
-        snapshot = pending(source)
-        job = await w.pass_(at(h))
-        await rp.drain_partial(
-            w.store, snapshot, w.rows[ROW], w.artifacts.client, w.artifacts, live.retained_record_units, now=at(h)
-        )
-    assert job['state'] == 'partial_retired' and 'minutes' not in job['partial_run']
-    assert spy.call_count == 24 and minutes.reads == reads
-    eligible(w, minutes, False)
-    assert (await w.drain(READY + 65 * HOUR))['outcome'] == 'partial'
-    assert pending(source)['state'] == 'partial_retired'
-    eligible(w, minutes, first != 'exhausted')
-    restore(w)
-    wake_partial(w.store, 'synthetic', 'record', LATE)
-    with monkeypatch.context() as patch:
-        if first == 'timeout':
-            patch.setattr(late_part, 'owner_generation', Mock(side_effect=TimeoutError('synthetic')))
-        if first == 'unavailable':
-            minutes.answer = allowance('allowance_unavailable')
-        await w.pass_(LATE)
-    await w.pass_(LATE + 60)
-    eligible(w, minutes, True)
-    for h in range(1, elapsed // HOUR + 1):
-        await w.pass_(LATE + h * HOUR)
-    run = pending(source)['partial_run']
-    assert run['generation'] == 2 and admitted(w) == [(100, 110), (104, 106)]
-    assert run['minutes']['since'] == (LATE if first == 'ok' else LATE + HOUR)
-    bill(w, source, LATE + elapsed, 2, charge, NOW)
-
-
 @pytest.mark.parametrize('hours', [1, 81])
 async def test_interrupted_retry_rechecks_proof_only_after_verified_commit(store, settled, minutes, monkeypatch, hours):
     start = first.NOW.timestamp()
     owner = settled[first.USER]
-    owner['subscription'] = dict(plan='plus', status='active')
-    mark = late_part.renew_mark(store.client, first.UID, None, start)
-    settled[first.JOB]['partial_run']['minutes'] = mark
+    paid(settled, first.UID, start - 1)
     interrupted = next_wal.prepare(store, **REQUEST)
     assert interrupted
 
@@ -336,12 +127,8 @@ async def test_interrupted_retry_rechecks_proof_only_after_verified_commit(store
         return await rp.drain_partial(store, settled[first.JOB], settled[first.ROW], None, artifacts, read, now=t)
 
     owner['subscription'] = dict(plan='basic', status='active')
-    minutes.answer = allowance('plan_allowance_exhausted')
     for h in range(1, hours):
         assert await drain(start + h * HOUR) == {'outcome': 'partial'}
-    assert settled[first.JOB]['partial_run']['minutes'] == mark
-    owner['subscription'] = dict(plan='plus', status='active')
-    minutes.answer = allowance()
     now = start + hours * HOUR
 
     class Later(datetime):
@@ -353,7 +140,7 @@ async def test_interrupted_retry_rechecks_proof_only_after_verified_commit(store
     successor = next_wal.prepare(store, **REQUEST)
     assert successor and not next_wal.commit(store, interrupted, **PROOF)
     assert next_wal.commit(store, successor, **PROOF)
-    assert settled[first.JOB]['partial_run'].get('minutes') == (mark if hours == 1 else None)
+    paid(settled, first.UID, now)
     plans = []
 
     def stage_plan(seed, plan, **kwargs):
@@ -372,19 +159,46 @@ async def test_interrupted_retry_rechecks_proof_only_after_verified_commit(store
     await drain(now, artifacts, read)
     run = settled[first.JOB]['partial_run']
     assert run['generation'] == 2 and plans[0]['page_received_at'] == [start + 10]
-    if hours == 81:
-        assert run['minutes']['since'] == now
-        for arrival, expected in [(start + 10, 'unproven'), (now, None)]:
-            intake = {'record_partial_wait': late_part.page_wait(run['minutes'], arrival)}
-            assert (
-                late_part.verdict(store.client, first.UID, intake, [{}], lambda: settled[first.JOB], now + 60)
-                == expected
-            )
+    binding = ProjectionBinding(first.UID, 'job', 'content', ('a',), partial_record=True)
+    intake = {'record_partial_wait': {'received_at': start + 10}, 'record_partial_parent': 'recording'}
+    assert late_part.verdict(store.client, binding, intake, [{'priority': 0}], {'status': 'processing'}, now + 60) == (
+        'unproven' if hours == 81 else None
+    )
 
 
-async def test_failed_listing_on_immediate_wake_invalidates_proof(batch, source, monkeypatch):
-    await initial(batch, source, monkeypatch)
-    wake_partial(batch.store, 'synthetic', 'record', at(0) + 1)
-    monkeypatch.setattr(rp, 'list_audio_chunks', Mock(side_effect=TimeoutError('synthetic')))
-    job = await batch.pass_(at(0) + 2)
-    assert job['partial_run']['minutes'] == {'checked_at': at(0) + 2}
+@pytest.mark.parametrize(
+    'event', ['trialing', 'past_due', 'canceled', 'basic', 'shorten', 'change id', 'same', 'toggle']
+)
+def test_real_subscription_writer_cannot_restore_old_proof(page, monkeypatch, event):
+    from database import users
+    from tests.unit.test_go_paid_release import Account
+
+    original = dict(page.owner['subscription'])
+    account = Account(monkeypatch, original)
+    account.user.update(page.owner)
+
+    def write(status='active', **changes):
+        users.update_user_subscription.__wrapped__(
+            'owner', {**original, **changes, '_first_week_payment_status': status}
+        )
+
+    if event == 'basic':
+        write(plan='basic')
+    elif event == 'shorten':
+        write(None, current_period_end=int(NOW))
+    elif event == 'change id':
+        write(stripe_subscription_id='sub_other')
+    elif event == 'toggle':
+        write(None, cancel_at_period_end=True)
+    elif event != 'same':
+        write(event)
+    write()
+    assert account.user['subscription'] == original
+    stamp = account.user['paid_term_since']
+    if event not in ('same', 'toggle'):
+        assert stamp == users.firestore.SERVER_TIMESTAMP
+        stamp = datetime.fromtimestamp(CLOCK - 1, timezone.utc)
+    page.owner['paid_term_since'] = stamp
+    assert page.store.prepare_accounting(page.binding, CLOCK)['billing_delta'] == (
+        0 if event in ('same', 'toggle') else 60
+    )
