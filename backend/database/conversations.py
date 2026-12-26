@@ -1968,6 +1968,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
 
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_data['id'])
+    summary_tx = None
     summary_receipt = None
     delivery_outcome = None
     summary_changed = False
@@ -1978,6 +1979,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     @track_queue_transaction(firestore.transactional)
     def _write_processing_result(transaction):
         nonlocal summary_receipt, summary_changed, delivery_outcome, ledger_stages, source_revision
+        nonlocal summary_tx
+        summary_tx = transaction
         summary_receipt = None
         delivery_outcome = None
         summary_changed = False
@@ -2103,6 +2106,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         transaction.set(conversation_ref, stamped)
 
     run_preloaded_transactional(db, _write_processing_result)
+    summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if ledger_stages:
         # After the real commit, in the ledger's own fenced transaction.
         pipeline_ledger.record_summary(
@@ -2230,6 +2234,7 @@ def persist_processing_result_with_lifecycle(
 
     stale_sync_revision = False
     first_completed = False
+    summary_tx = None
     summary_receipt = None
     delivery_outcome = None
     summary_changed = False
@@ -2244,11 +2249,12 @@ def persist_processing_result_with_lifecycle(
     @track_queue_transaction(firestore.transactional)
     def _persist(transaction) -> Literal['stored', 'fenced'] | conversations_v3_fence.PersistenceDecline:
         nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, ledger_stages, source_revision
-        nonlocal first_v3_summary
+        nonlocal first_v3_summary, summary_tx
         first_v3_summary = None
         repairs.clear()
         terminal_refusal = None
         summary_changed = False
+        summary_tx = transaction
         summary_receipt = None
         delivery_outcome = None
         stale_sync_revision = False
@@ -2628,6 +2634,8 @@ def persist_processing_result_with_lifecycle(
             outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
         )
     persisted = outcome == 'stored'
+    if persisted:
+        summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if persisted and first_v3_summary is not None:
         v3_metrics.safe_metric(
             lambda: v3_metrics.observe_server_to_summary(first_v3_summary, datetime.now(timezone.utc))
