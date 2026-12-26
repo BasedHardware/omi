@@ -98,7 +98,18 @@ def erase(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
 
 
 def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
-    if row.get('cleanup_pending'):
+    if row.get('state') == 'awaiting_audio':
+        # Settlement or the receipt lookup may have raced a user purge. Only erase this handoff.
+        handle = row['batch_job_id']
+        row = snapshot.reference.get(timeout=2, retry=None).to_dict() or {}
+        if (
+            row.get('state') != 'awaiting_audio'
+            or row.get('batch_job_id') != handle
+            or row.get('go_usage_job') != handle
+            or row.get('go_retain_audio')
+        ):
+            raise RuntimeError('audio handoff changed')
+    elif row.get('cleanup_pending'):
         # A rotating sweep can hold a stale snapshot. Never act on a replaced or retained manifest.
         row = snapshot.reference.get().to_dict() or {}
         if not cleanup_due(row):

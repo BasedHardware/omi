@@ -542,7 +542,12 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
     if cleanup_due(current):
         return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     job_id = current.get('batch_job_id')
-    if current.get('state') != 'batch_admitted' or not job_id:
+    waiting = current.get('state') == 'awaiting_audio'
+    if not job_id or (not waiting and current.get('state') != 'batch_admitted'):
+        return False
+    if waiting and (
+        not job_id.startswith('bp_go_') or current.get('go_usage_job') != job_id or current.get('go_retain_audio')
+    ):
         return False
     try:
         if job_id.startswith('bp_go_'):
@@ -554,7 +559,9 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
                 receipt = await run_blocking(storage_executor, go_backfill.terminal_hold, uid, content, job_id)
             if not receipt:
                 return False
-            if not await run_blocking(db_executor, cap_hold_reservations.settle_go, uid, snapshot, job_id, receipt):
+            if not waiting and not await run_blocking(
+                db_executor, cap_hold_reservations.settle_go, uid, snapshot, job_id, receipt
+            ):
                 return False
             if receipt.get('failed') is True or receipt.get('projected') is not True:
                 return False  # Terminal retained audio, reservation already released.
@@ -567,6 +574,7 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
                 db_executor, cap_hold_reservations.private_cloud_sync_explicitly_disabled, uid
             ):
                 return False
+            current = {**current, 'state': 'awaiting_audio', 'go_usage_job': job_id}
         else:
             if not await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id):
                 return False
@@ -587,7 +595,7 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
     if row.get('state') == 'completed':
         await run_blocking(storage_executor, _settle_and_erase, uid, snapshot, row)
         return True
-    if row.get('state') == 'batch_admitted':
+    if row.get('state') in {'batch_admitted', 'awaiting_audio'}:
         # Only finish the existing handoff. Never claim or re-admit it.
         await finish_handoff(uid, snapshot, row)
         return True

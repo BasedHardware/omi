@@ -569,7 +569,7 @@ async def test_go_handoff_owner_policy_and_late_hold(monkeypatch, artifacts, aut
     row, paths, objects, _, snapshot = artifacts
     snapshot.id = 'source'
     handle = 'bp_go_' + 'b' * 64
-    row.update(state='batch_admitted', batch_job_id=handle)
+    row.update(state='awaiting_audio', batch_job_id=handle, go_usage_job=handle)
     receipt = dict(
         content_id=recovery.cap_hold_admission.held_content_id('synthetic', snapshot.id),
         job_id=handle,
@@ -579,7 +579,7 @@ async def test_go_handoff_owner_policy_and_late_hold(monkeypatch, artifacts, aut
         remaining_audio_saved=False,
     )
     monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
-    monkeypatch.setattr(recovery.cap_hold_reservations, 'settle_go', lambda *args: True)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'settle_go', lambda *args: pytest.fail('repeated debit'))
     if policy == 'unreadable':
         monkeypatch.setattr(recovery.cap_hold_reservations, 'get_firestore_client', Mock(side_effect=TimeoutError))
     else:
@@ -621,7 +621,7 @@ async def test_owner_purge_wins_while_go_save_receipt_is_in_flight(monkeypatch, 
             job_id=handle,
             found=True,
             projected=True,
-            seconds=0,
+            seconds=0.5,
             remaining_audio_saved=saved,
         )
 
@@ -631,12 +631,17 @@ async def test_owner_purge_wins_while_go_save_receipt_is_in_flight(monkeypatch, 
         batch_pipeline_backfill_usage, 'publish', lambda c, u, write: transactional(write)(c.transaction())
     )
     erase = Mock()
-    monkeypatch.setattr(recovery, '_erase', erase)
+    monkeypatch.setattr(recovery.cap_hold, 'get_private_cloud_sync_bucket', erase)
+    steps = Mock()
+    monkeypatch.setattr(recovery.cap_hold_reservations.speech_steps, 'record_speech_steps', steps)
     for _ in range(2):
         assert not await recovery.finish_handoff('synthetic', ref.get())
         assert authority.rows[reservations.path] == {'entries': {}}
         assert authority.rows[ref.path]['go_usage_job'] == handle
+        assert authority.rows[ref.path]['state'] == 'awaiting_audio'
+    steps.assert_called_once()
     saved = True
     assert not await recovery.finish_handoff('synthetic', ref.get())
     assert authority.rows[ref.path] == {'state': 'purged'}
+    steps.assert_called_once()
     erase.assert_not_called()

@@ -42,7 +42,17 @@ RETAINED_NEXT_ATTEMPT_AT = 253402300799  # Terminal rows sort after actionable w
 # The owner deleted the upload (utils/sync/owner_cancel_legacy.py); erasure follows. Never claimed again.
 OWNER_CANCELLED_STATE = 'owner_cancelled'
 UNCLAIMABLE_STATES = frozenset(
-    {'completed', 'retained', 'purged', 'staging', 'sealing', 'superseded', OWNER_CANCELLED_STATE}
+    {
+        'batch_admitted',
+        'awaiting_audio',
+        'completed',
+        'retained',
+        'purged',
+        'staging',
+        'sealing',
+        'superseded',
+        OWNER_CANCELLED_STATE,
+    }
 )
 
 

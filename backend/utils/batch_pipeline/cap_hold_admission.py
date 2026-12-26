@@ -5,8 +5,8 @@
 to one WAV and admitted like an upload under a content id derived from the hold, so a retried sweep
 finds its own batch ledger and never creates a second unit. Batch projection then owns the
 conversation and usage; the hold row is handed off, never settled as legacy-transcribed. The hold
-keeps its audio until ``handoff_projected`` reads the batch content as completed; only then is it
-erased (``cap_hold_recovery.finish_handoff``, driven by the same sweep).
+keeps its audio through projection. Go also requires a separate audio receipt or owner opt-out
+before cleanup (``cap_hold_recovery.finish_handoff``, driven by the same sweep).
 
 Paid exactly once: a hold that legacy recovery already started spending on (any piece receipt or
 processed path) is not eligible; it finishes on the legacy path during ``draining``.
@@ -31,7 +31,7 @@ HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocke
 # Sealing/staging live sources are not immutable yet; the recovery worker returns early for them too.
 _UNSEALED = frozenset({'staging', 'sealing'})
 # Terminal or legacy-owned states: never (re-)admitted.
-_DONE = frozenset({'batch_admitted', 'completed', 'retained', 'purged'})
+_DONE = frozenset({'batch_admitted', 'awaiting_audio', 'completed', 'retained', 'purged'})
 # Account-level or transient privacy fences apply to every hold for the owner; keep the owner parked
 # rather than skipping through their entire backlog choice.
 _OWNER_OR_TRANSIENT_PRIVACY_BRANCHES = frozenset(

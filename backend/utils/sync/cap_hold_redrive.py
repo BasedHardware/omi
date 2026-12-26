@@ -256,6 +256,21 @@ async def _settle_fleet_snapshot(task: asyncio.Task[Any] | None) -> None:
         logger.warning('event=cap_hold_redrive outcome=fleet_snapshot_slow')
 
 
+async def _finish_page(kind: str, limit: int, counts: dict) -> None:
+    handoffs = await run_blocking(db_executor, store.discover, kind, limit=limit)
+    for snap in handoffs:
+        uid = owner(snap, 'stt_cap_holds')
+        if uid is None:
+            continue
+        try:
+            if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+                continue
+            if await cap_hold_recovery.finish_handoff(uid, snap):
+                counts['handoffs_erased'] = counts.get('handoffs_erased', 0) + 1
+        except Exception as error:
+            logger.warning('event=cap_hold_redrive outcome=handoff_deferred exception_type=%s', type(error).__name__)
+
+
 async def sweep() -> dict:
     if not enabled():
         return {'disabled': True}
@@ -285,18 +300,11 @@ async def sweep() -> dict:
             await run_blocking(storage_executor, live_cap_staging.cleanup, uid, snap.reference)
         except Exception as error:
             logger.warning('event=cap_hold_redrive outcome=cleanup_deferred exception_type=%s', type(error).__name__)
-    handoffs = await run_blocking(db_executor, store.discover, 'handoff', limit=store.HANDOFF_PAGE)
-    for snap in handoffs:
-        uid = owner(snap, 'stt_cap_holds')
-        if uid is None:
-            continue
-        try:
-            if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
-                continue
-            if await cap_hold_recovery.finish_handoff(uid, snap):
-                counts['handoffs_erased'] = counts.get('handoffs_erased', 0) + 1
-        except Exception as error:
-            logger.warning('event=cap_hold_redrive outcome=handoff_deferred exception_type=%s', type(error).__name__)
+    await _finish_page('handoff', store.HANDOFF_PAGE, counts)
+    try:
+        await _finish_page('awaiting_audio', store.AUDIO_RECHECK_PAGE, counts)
+    except Exception as error:
+        logger.warning('event=cap_hold_redrive outcome=audio_page_deferred exception_type=%s', type(error).__name__)
     if not execution_admission_configured():
         await _settle_fleet_snapshot(snapshot_task)
         publish_paid_oldest(None)

@@ -42,6 +42,7 @@ def test_derived_content_id_is_stable_per_hold_and_never_the_legacy_one():
         ({'state': 'staging'}, False),
         ({'state': 'sealing'}, False),
         ({'state': 'batch_admitted', 'batch_job_id': 'bp_x'}, False),
+        ({'state': 'awaiting_audio'}, False),
         ({'state': 'completed'}, False),
     ],
 )
@@ -649,4 +650,4 @@ async def test_go_handoff_waits_for_remaining_audio_before_cleanup(held, monkeyp
     erase.assert_not_called()
     receipt['remaining_audio_saved'] = True
     assert await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
-    erase.assert_called_once_with(UID, held.snapshot, row)
+    erase.assert_called_once_with(UID, held.snapshot, dict(row, state='awaiting_audio', go_usage_job=handle))

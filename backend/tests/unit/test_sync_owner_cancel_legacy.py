@@ -360,3 +360,14 @@ def test_production_eraser_erases_a_fenced_hold_and_skips_gone_ones(monkeypatch)
     eraser.erase_archives(OWNER, JOB)
     assert erased == [(OWNER, fenced['audio_path'])]
     assert archives == [(OWNER, JOB)]  # a legacy handle is the archived upload id itself
+
+
+def test_waiting_for_audio_is_not_claimable_and_owner_can_cancel():
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(30, state='awaiting_audio', batch_job_id='bp_go_job', go_usage_job='bp_go_job')})
+    assert not recovery_claim(store, 'h1', NOW)
+    before = deepcopy(store.rows[('summary', OWNER, 'current')])
+    eraser = FakeLegacyEraser(store)
+    assert cancel(store, eraser).outcome is Outcome.CANCELLED
+    assert len(eraser.erased) == 1
+    assert store.rows[('summary', OWNER, 'current')] == before

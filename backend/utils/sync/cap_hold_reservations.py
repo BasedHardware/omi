@@ -353,4 +353,20 @@ def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> 
 
             backfill_usage.publish(client, uid, finish)
             return False  # A later receipt cannot authorize erasing a mixed hold.
-    return True
+    if keep_audio:
+        return True  # No speech. The first transaction already marked this hold retained.
+
+    # Park only after fair-use delivery. A crash before this point replays the same usage key.
+    def park(tx: Any) -> bool:
+        row = snapshot.reference.get(transaction=tx).to_dict() or {}
+        if (
+            row.get('state') != 'batch_admitted'
+            or row.get('batch_job_id') != handle
+            or row.get('go_usage_job') != handle
+            or row.get('go_retain_audio')
+        ):
+            return False
+        tx.update(snapshot.reference, {'state': 'awaiting_audio', 'next_attempt_at': RETAINED_NEXT_ATTEMPT_AT})
+        return True
+
+    return backfill_usage.publish(client, uid, park)

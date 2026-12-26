@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 LEDGER_STATUS = 'owner_cancelled'
 FENCED_HOLD_STATE = cap_hold.OWNER_CANCELLED_STATE
 # Detached from recovery once no lease is live: waiting on credits, or terminal-retained audio.
-DETACHED_HOLD_STATES = frozenset({'held', 'retained'})
+DETACHED_HOLD_STATES = frozenset({'held', 'retained', 'awaiting_audio'})
 # Audio already gone: a v4 tombstone. A missing row is gone too.
 ERASED_HOLD_STATES = frozenset({'purged'})
 
