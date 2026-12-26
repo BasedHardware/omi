@@ -1,6 +1,9 @@
 """Bound automatic notes refreshes for late speech on one conversation's existing outbox row."""
 
-from typing import Any, NamedTuple
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Any, Mapping, NamedTuple
 import uuid
 
 from prometheus_client import Counter, Histogram
@@ -12,6 +15,8 @@ HALF_HOUR = 30 * 60
 DAY = 24 * 60 * 60
 HALF_HOUR_LIMIT = 6
 DAY_LIMIT = 12
+WARMING = 'dependency_warming'
+WARMING_RETRY_SECONDS = 15 * 60
 INITIAL_QUIET_SECONDS = 10
 MAX_QUIET_SECONDS = 600
 
@@ -19,7 +24,11 @@ STARTS = Histogram(
     'omi_enrichment_tail_starts_per_conversation',
     'Rolling refresh starts for the conversation at each committed late-speech lease',
     ['window'],
-    buckets=tuple(range(1, DAY_LIMIT + 1)),
+    buckets=tuple(range(1, 2 * DAY_LIMIT + 1)),
+)
+WARMING_FAILURES = Counter(
+    'omi_enrichment_tail_warming_total',
+    'Late-speech leases moved to the warming budget before any summary write',
 )
 LIMITED = Counter(
     'omi_enrichment_tail_limited_total',
@@ -40,18 +49,18 @@ def metadata(conversation: dict[str, Any]) -> dict[str, bool]:
     }
 
 
-def pending(row: dict[str, Any] | None) -> bool:
+def pending(row: Mapping[str, Any] | None) -> bool:
     return bool(
         row and row.get('tail_version') and not row.get('dormant') and row['tail_version'] == row.get('version')
     )
 
 
-def _starts(row: dict[str, Any], now: float) -> list[float]:
-    return [at for at in row.get('tail_starts', ()) if at > now - DAY]
+def _starts(row: dict[str, Any], now: float, field: str = 'tail_starts') -> list[float]:
+    return [at for at in row.get(field, ()) if at > now - DAY]
 
 
-def _quiet(starts: list[float]) -> int:
-    return min(MAX_QUIET_SECONDS, INITIAL_QUIET_SECONDS * 2 ** len(starts))
+def _quiet(count: int) -> int:
+    return min(MAX_QUIET_SECONDS, INITIAL_QUIET_SECONDS * 2**count)
 
 
 def protect_first(row: dict[str, Any]) -> None:
@@ -62,12 +71,6 @@ def protect_first(row: dict[str, Any]) -> None:
             row.get('summary_deadline_at', float('inf')),
             row['latest_pending_at'] + INITIAL_QUIET_SECONDS,
         )
-
-
-def _speech_due(row: dict[str, Any], quiet: int) -> float:
-    latest = row['latest_pending_at']
-    first = row.get('tail_pending_since')
-    return min(latest + quiet, (latest if first is None else first) + HALF_HOUR)
 
 
 def schedule(row: dict[str, Any], old: dict[str, Any] | None, now: float) -> None:
@@ -85,11 +88,10 @@ def schedule(row: dict[str, Any], old: dict[str, Any] | None, now: float) -> Non
             else old['due_at']
         )
         return
-    # Keep the first unclaimed word's clock across appends and never shorten an active cap.
+    # Keep extending quiet from the latest word without shortening an active cap.
     active = old if old and pending(old) else {}
-    since = active.get('tail_pending_since')
-    row.update(tail_version=row['version'], tail_pending_since=now if since is None else since)
-    row['due_at'] = max(active.get('due_at') or 0, _speech_due(row, _quiet(_starts(row, now))))
+    count = len(_starts(row, now)) + len(_starts(row, now, 'tail_warming_starts'))
+    row.update(tail_version=row['version'], due_at=max(active.get('due_at') or 0, now + _quiet(count)))
     protect_first(row)
 
 
@@ -104,20 +106,92 @@ def admit(row: dict[str, Any], now: float) -> Decision | None:
     """Reserve a start in the lease transaction. A failed or superseded run still spent its slot."""
     if not pending(row) or first_summary_pending(row):
         return None
-    starts = _starts(row, now)
+    regular = _starts(row, now)
+    warming = _starts(row, now, 'tail_warming_starts')
+    starts = sorted(regular + warming)
     recent = sum(at > now - HALF_HOUR for at in starts)
-    quiet = _quiet(starts)
-    due = max(_speech_due(row, quiet), starts[-1] + quiet if starts else 0)
+    due = max(row['latest_pending_at'], starts[-1] if starts else 0) + _quiet(len(starts))
+    if warming:
+        due = max(due, warming[-1] + WARMING_RETRY_SECONDS)
     window = ''
+    # The outcome is unknown until settlement. A start needs room in either daily budget.
     if recent >= HALF_HOUR_LIMIT and starts[-HALF_HOUR_LIMIT] + HALF_HOUR > due:
         due, window = starts[-HALF_HOUR_LIMIT] + HALF_HOUR, '30m'
-    if len(starts) >= DAY_LIMIT and starts[-DAY_LIMIT] + DAY > due:
-        due, window = starts[-DAY_LIMIT] + DAY, '24h'
+    for history, label in ((regular, '24h'), (warming, 'warming_24h')):
+        if len(history) >= DAY_LIMIT and history[-DAY_LIMIT] + DAY > due:
+            due, window = history[-DAY_LIMIT] + DAY, label
     if due > now:
         row.update(due_at=due, task_due_at=due, task_token=uuid.uuid4().hex)
         return Decision(True, window)
-    row.update(tail_starts=[*starts, now], tail_pending_since=None)
+    row['tail_starts'] = [*regular, now]
+    if 'tail_warming_starts' in row:
+        row['tail_warming_starts'] = warming
     return Decision(False, recent=recent + 1, daily=len(starts) + 1)
+
+
+def charged_at(row: Mapping[str, Any]) -> float | None:
+    if pending(row) and not first_summary_pending(row) and row.get('tail_starts'):
+        return row['tail_starts'][-1]
+    return None
+
+
+@dataclass
+class Attempt:
+    started_at: float
+    writing: bool = False
+
+    @property
+    def retry_at(self) -> float:
+        return self.started_at + WARMING_RETRY_SECONDS
+
+
+_ACTIVE: ContextVar[Attempt | None] = ContextVar('tail_refresh_attempt', default=None)
+
+
+@contextmanager
+def track(started_at: float | None):
+    if started_at is None:
+        yield None
+        return
+    attempt = Attempt(started_at)
+    token = _ACTIVE.set(attempt)
+    try:
+        yield attempt
+    finally:
+        _ACTIVE.reset(token)
+
+
+def writing_summary() -> None:
+    # A lost commit response is ambiguous. Keep that start in the regular budget.
+    attempt = _ACTIVE.get()
+    if attempt:
+        attempt.writing = True
+
+
+def dependency_error(error: Exception) -> bool:
+    from fastapi import HTTPException
+    from utils.enrichment.consumer import transient_dependency
+
+    return (
+        isinstance(error, HTTPException) and (error.status_code == 429 or error.status_code >= 500)
+    ) or transient_dependency(error)
+
+
+def settle_warming(old: dict, row: dict, started_at: float | None, due: float) -> float:
+    """The caller fenced the lease. Its version can change when speech lands under the worker."""
+    regular = old.get('tail_starts') or []
+    if started_at is None or not regular or regular[-1] != started_at or old.get('summary_seen_by') == old.get('owner'):
+        return due
+    row['tail_starts'] = regular[:-1]
+    row['tail_warming_starts'] = [*old.get('tail_warming_starts', ()), started_at]
+    if not pending(row):
+        return old['due_at']  # A non-tail producer owns the next wake.
+    return max(old['due_at'], due, started_at + WARMING_RETRY_SECONDS)
+
+
+def record_warming(row: dict, started_at: float | None) -> None:
+    if started_at is not None and (row.get('tail_warming_starts') or [None])[-1] == started_at:
+        WARMING_FAILURES.inc()
 
 
 def record(decision: Decision | None) -> None:
@@ -133,6 +207,6 @@ def record(decision: Decision | None) -> None:
 
 def retire(row: dict[str, Any], now: float) -> dict[str, Any] | None:
     """An ack without new notes must not erase the budget or invent a delivery receipt."""
-    if not _starts(row, now):
+    if not _starts(row, now) and not _starts(row, now, 'tail_warming_starts'):
         return None
     return {**row, **summary_receipt_fields(row, now), 'summary_seen': bool(row.get('summary_seen'))}

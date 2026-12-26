@@ -2221,6 +2221,9 @@ def persist_processing_result_with_lifecycle(
     from database.conversation_processing_result import privacy_neutral_update, stamp_native_visibility
     from database.recurring_voice_privacy import filter_processing_write
 
+    from utils.enrichment.tail_refresh import writing_summary
+
+    writing_summary()
     conversation_data.pop('updated_at', None)
     conversation_data.pop('audio_base64_url', None)
     conversation_data.pop('photos', None)

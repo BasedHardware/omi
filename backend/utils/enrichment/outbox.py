@@ -1000,9 +1000,10 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         context_token = summary_delivery.REPAIR_CONTEXT.set(row if row.get('summary_repair') else None)
         admitted_token = ADMITTED_OWNER.set(row['uid'] if preserves_admitted(row) else None)
         batch_token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(row))
+        attempt = None
         try:
             beating = _heartbeat(document_id, task_token, owner, process_context) if process_context else nullcontext()
-            with beating, late_words.applied(row):
+            with beating, late_words.applied(row), tail_refresh.track(tail_refresh.charged_at(row)) as attempt:
                 output = process(row['uid'], row['conversation_id'], row['language'])
                 if summary_policy:
                     summary_seen = output is not None and summary_delivery.present(
@@ -1084,7 +1085,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                 else:
                     record_delivery('summary', 'failed')
                     empty_blocked = True
-        except Exception:
+        except Exception as error:
             if process_context and isinstance(row.get('first_week_summary'), dict):
                 try:
                     record_first_week_attempt_failure(
@@ -1097,7 +1098,9 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                     )
                 except Exception:
                     logger.exception('event=first_week_attempt_receipt outcome=unavailable')
-            raise
+            if not attempt or attempt.writing or not tail_refresh.dependency_error(error):
+                raise
+            process_context = {'defer_reason': tail_refresh.WARMING, 'defer_until': attempt.retry_at}
         finally:
             batch_rollout.SUMMARY_SOURCE.reset(batch_token)
             ADMITTED_OWNER.reset(admitted_token)
@@ -1165,6 +1168,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             pending = dict(old)
             since = custody_deferred_since(old, reason, current)
             due = custody_defer_until(process_context, since, current)
+            if reason == tail_refresh.WARMING:
+                due = tail_refresh.settle_warming(old, pending, tail_refresh.charged_at(row), due)
             pending.update(
                 deferred_reason=reason,
                 deferred_since=since,
@@ -1183,6 +1188,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         except ConversationEffectFenced:
             return 'superseded'
         if pending is not None:
+            if process_context['defer_reason'] == tail_refresh.WARMING:
+                tail_refresh.record_warming(pending, tail_refresh.charged_at(row))
             _enqueue(pending)
         return 'deferred'
 

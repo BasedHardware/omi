@@ -156,6 +156,9 @@ def _claim(
         fields = (*fields, 'go_eager_revision')
     if row.get('go_late'):
         fields = (*fields, 'go_late')
+    payload = {name: row.get(name) for name in fields}
+    if (started_at := tail_refresh.charged_at(row)) is not None:
+        payload['tail_start_at'] = started_at
     claim = Claim(
         kind=OutboxKind.ENRICHMENT,
         row_id=row_id,
@@ -164,7 +167,7 @@ def _claim(
         attempt=int(row.get('claim_attempts') or 1),
         lease_until=float(row['lease_until']),
         owner_id=row['uid'],
-        payload={name: row.get(name) for name in fields},
+        payload=payload,
         policy_id=row.get('policy_id'),
     )
     if write_version is not None:
@@ -871,6 +874,8 @@ class FirestoreEnrichmentOutbox:
                 )
             since = outbox.custody_deferred_since(old, cause, now)
             due = outbox.custody_defer_until({'defer_reason': cause, 'defer_until': available_at}, since, now)
+            if cause == tail_refresh.WARMING:
+                due = tail_refresh.settle_warming(old, pending, claim.payload.get('tail_start_at'), due)
             pending.update(
                 deferred_reason=cause,
                 deferred_since=since,
@@ -911,6 +916,8 @@ class FirestoreEnrichmentOutbox:
                 return None
         if pending is None:
             return None
+        if reason == tail_refresh.WARMING:
+            tail_refresh.record_warming(pending, claim.payload.get('tail_start_at'))
         if reason == outbox.V3_CUSTODY_DEFER_REASON:
             logger.info('event=enrichment_outbox outcome=deferred reason=%s', reason)
         if pending.get('dormant'):

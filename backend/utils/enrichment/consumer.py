@@ -45,7 +45,7 @@ from utils.workers.consumer import Result, Role, run_push
 from utils.sync import processing_hold
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from database.firestore_transaction_retry import is_transaction_retry_failure
-from utils.enrichment import early_abort, held_backlog, late_words
+from utils.enrichment import early_abort, held_backlog, late_words, tail_refresh
 from config import held_backlog as held_backlog_policy
 from utils.conversations.processing_trigger import held_summary_authorized
 from utils.conversations.summary_delivery import field as summary_field, present as summary_present
@@ -247,7 +247,16 @@ class EnrichmentConsumer:
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(claim.payload))
         try:
-            return self._process_claim(claim, heartbeat)
+            with tail_refresh.track(claim.payload.get('tail_start_at')) as attempt:
+                result = self._process_claim(claim, heartbeat)
+            if attempt and not attempt.writing and result.reason == RetryReason.DEPENDENCY_WARMING:
+                return Result(
+                    Outcome.DEFERRED,
+                    ConsumerReason.NOT_DUE,
+                    available_at=attempt.retry_at,
+                    defer_cause=tail_refresh.WARMING,
+                )
+            return result
         finally:
             batch_rollout.SUMMARY_SOURCE.reset(token)
 

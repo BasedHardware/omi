@@ -13,16 +13,21 @@ missed wake. On a recording already held for pendant sync, an automatic
 Finish can use the remaining late refresh for a short tail. The change adds
 no flag or wire field. V3 and batch ownership remain unchanged.
 
-Live and sync End tails share the same
-[refresh budget](../../../utils/enrichment/tail_refresh.py). After a lease starts,
-the quiet period doubles from 10 seconds to at most 600 seconds. The outbox
-keeps the last 12 lease times across acknowledgments. Each conversation can
-start at most six automatic tail refreshes in a rolling 30 minutes and twelve
-in 24 hours. Failed or superseded starts count. New words save immediately.
-During continuous speech, a refresh becomes due 30 minutes after the first
-unclaimed word, subject to those same limits. Once speech stops, a single
-refresh covers all remaining words at the next legal slot. A provider error
-does not establish whether earlier work was billed, so it keeps its slot.
+The [refresh budget](../../../utils/enrichment/tail_refresh.py) applies to
+late live speech and sync End tails on the same conversation. Each word
+saves immediately and restarts quiet. The interval doubles from 10 seconds
+to at most 600 seconds as refreshes start. There is no periodic rewrite
+while speech keeps arriving. A single pending refresh runs after quiet at
+the first legal slot.
+
+All automatic tail starts count toward six per rolling 30 minutes. Each
+start reserves a regular slot. Only a typed `dependency_warming` failure
+before a summary write and without a delivery receipt moves that start
+to the warming allowance. Retry waits at least 15 minutes from the start.
+An attempted write with an unknown outcome stays regular. Both classes
+allow 12 starts per rolling day. Because the next outcome is unknown, a
+start needs space in both classes. The outbox retains at most 12 start
+times for each class across acknowledgments.
 
 An existing first-summary deadline always takes priority. Both producers
 carry the stored summary status into the same queue entry so a recording
@@ -31,7 +36,9 @@ reprocessing and user-requested merges retain their own admission rules.
 
 `omi_enrichment_tail_starts_per_conversation` samples each rolling count on a
 committed lease. `omi_enrichment_tail_limited_total` counts committed deferrals
-by limiting window. Neither metric carries conversation or user identifiers.
+by limiting window. `omi_enrichment_tail_warming_total` counts committed
+transfers into the warming allowance. No metric carries conversation or
+user identifiers.
 
 Regression coverage lives in
 [transaction tests](../../../tests/unit/test_sync_lineage_live_fences.py),

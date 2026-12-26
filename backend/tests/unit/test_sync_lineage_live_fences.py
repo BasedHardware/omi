@@ -294,8 +294,8 @@ def test_finalized_speech_does_not_dispatch_blocked_rows(capture, blocked):
         (1800, 11, 0.25, 2, 2),
         (1800, 15, 8, 2, 1),
         (1800, 30, 8, 3, 3),
-        (7200, 60, 8, 7, 7),
-        (7200, 360, 8, 9, 9),
+        (7200, 60, 8, 4, 4),
+        (7200, 360, 8, 7, 7),
     ],
 )
 def test_completed_live_stream_refreshes_latest_once_after_quiet(
