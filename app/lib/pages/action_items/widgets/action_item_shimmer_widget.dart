@@ -18,11 +18,13 @@ class ActionItemsShimmerList extends StatelessWidget {
     final textScaler = MediaQuery.textScalerOf(context);
     // A real row: one line of text with 10 above and below, never lower than its 44pt circle target.
     final rowHeight = math.max(44.0, textScaler.scale(20) + 20);
-    // One shimmer over all the rows, so a single soft light passes instead of a band in each.
+    // One shimmer over all the rows, so a single soft light passes instead of a band in each. The
+    // light moves over the drawn rows; the boundary keeps them from being drawn again each frame.
     return ShimmerWithTimeout(
       baseColor: color,
       highlightColor: OmiColors.surface3,
-      child: Padding(
+      child: RepaintBoundary(
+          child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md + OmiSpacing.xxs),
         child: Column(
           children: [
@@ -56,7 +58,7 @@ class ActionItemsShimmerList extends StatelessWidget {
               ),
           ],
         ),
-      ),
+      )),
     );
   }
 }

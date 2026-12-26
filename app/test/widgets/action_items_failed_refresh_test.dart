@@ -9,10 +9,12 @@ import 'package:omi/env/env.dart';
 import 'package:omi/providers/action_items_provider.dart';
 
 import '../../integration_test/support/task_delivery_fixture.dart';
+import '../helpers/real_fonts.dart';
 import '../spine/c3_fixture.dart';
 import '../support/typed_action_items_screen.dart';
 
 void main() {
+  setUpAll(loadFonts);
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
@@ -21,6 +23,10 @@ void main() {
   tearDown(Env.clearApiBaseUrlOverrideForTesting);
 
   testWidgets('a failed refresh keeps the loaded tasks and says it failed', (tester) async {
+    tester.view
+      ..physicalSize = const Size(430, 932)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final fixture = await tester.runAsync(C3Fixture.start);
     addTearDown(fixture!.close);
     fixture.backend.actionItems.add({'id': 'saved', 'description': 'Synthetic saved task', 'completed': false});
