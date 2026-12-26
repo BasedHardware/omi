@@ -792,6 +792,10 @@ def record_blocked(
             if not decision:
                 if head and reasons.get(head) == PULLED_BACK:
                     decision = PULLED_BACK
+                elif quarantine and not added:
+                    decision = 'already_held'
+                elif quarantine and not pruning:
+                    decision = 'filter_disabled'
                 elif exempt:
                     decision = 'locked_closure_exemption'
                 elif heading:

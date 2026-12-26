@@ -2469,16 +2469,20 @@ async def reconcile(
                     db_executor, _quarantine_park, error, bounded_pending_limit, unlocked_page, uid=uid
                 )
                 if not on_open and reason in ('document_too_large', 'request_too_large'):
-                    evidence['rejected_kind'] = park_observation.rejected_kind(
-                        reason,
-                        getattr(error, 'size_commit', None),
-                        size_error_document(error.__cause__),
-                        evidence.get('size_head'),
+                    metrics.safe_metric(
+                        lambda: evidence.update(
+                            rejected_kind=park_observation.rejected_kind(
+                                reason,
+                                getattr(error, 'size_commit', None),
+                                size_error_document(error.__cause__),
+                                evidence.get('size_head'),
+                            )
+                        )
                     )
                 since = await run_blocking(
                     db_executor, store.record_blocked, uid, token, reason, on_open=on_open, **evidence
                 )
-                if since and not on_open:
+                if since and not on_open and reason != 'account_deletion':
                     metrics.safe_metric(lambda: _observe_recent_park(reason, recordings))
             _count_blocked(reason, since, on_open)
             blocked = reason

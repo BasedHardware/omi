@@ -115,3 +115,49 @@ def test_mature_decisions(lease, switched_on, monkeypatch, verdict):
         assert row['v3_park_decision'] == 'pulled_back'
         assert store.record_blocked('u', 'token', BUDGET, head='a')
         assert row['v3_park_decision'] == 'pulled_back'
+
+
+@pytest.mark.parametrize('bounded', [True, False])
+def test_named_quarantine_and_decision_counter(lease, monkeypatch, bounded):
+    timed(lease, 'a')
+    row = lease.rows[LEASE]
+    assert store.record_blocked('u', 'token', SIZE, quarantine=('a',))
+    if not bounded:
+        monkeypatch.setenv('CONVERSATIONS_V3_BOUNDED_PENDING', 'off')
+    counter = metrics.PARK_DECISIONS.labels('already_held', 'source')
+    before = counter._value.get()
+    assert store.record_blocked('u', 'token', SIZE, quarantine=('a',), rejected_kind='source')
+    assert row['v3_park_decision'] == 'already_held'
+    assert counter._value.get() == before + 1
+    if not bounded:
+        timed(lease, 'b', 1)
+        assert store.record_blocked('u', 'token', SIZE, quarantine=('b',))
+        assert row['v3_park_decision'] == 'filter_disabled'
+
+
+@pytest.mark.asyncio
+async def test_observation_failure_cannot_stop_a_park(owner, monkeypatch):
+    def broken(*args):
+        raise ValueError('unexpected shape')
+
+    monkeypatch.setattr(park_observation, 'rejected_kind', broken)
+    assert await service.reconcile('u') == 'blocked'
+    assert owner.rows[LEASE]['v3_park_rejected_kind'] == 'unknown'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('on_open,reason', [(True, SIZE), (False, 'account_deletion')])
+async def test_open_and_account_deletion_never_count_speech(owner, monkeypatch, on_open, reason):
+    def reject(*args, **kwargs):
+        raise service.Conflict(reason)
+
+    start = NOW - timedelta(hours=3)
+    loaded = {'a': source('a', started_at=start, finished_at=start + timedelta(seconds=15))}
+    monkeypatch.setattr(store, 'load', lambda *args, **kwargs: (loaded, {}, []))
+    monkeypatch.setattr(service, '_commit', reject)
+    monkeypatch.setattr(service, 'get_user_deletion_wipe_status', lambda *a, **kw: 'pending_deletion')
+    counter = metrics.RECENT_SPEECH_BLOCKED.labels(reason)
+    before = counter._value.get()
+    assert await service.reconcile('u', on_open=on_open) == 'blocked'
+    assert owner.rows[LEASE]['v3_blocked_count'] == 11
+    assert counter._value.get() == before

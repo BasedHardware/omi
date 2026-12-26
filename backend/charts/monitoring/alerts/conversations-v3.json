@@ -71,11 +71,12 @@
     "annotations": {
       "summary": "A background park saw recent unplaced speech. Counts are events, including retries.",
       "user_impact": "Finished speech may be waiting for a conversation.",
-      "scope": "Loaded pending recordings only. Failed loads can hide later recordings.",
-      "verification": "Check the park decision and rejected kind counters by reason against builder progress.",
+      "scope": "Park events only. A size retry can load one seed and a failed budget load can return none. Silence does not establish health.",
+      "verification": "Compare events by reason with the park decisions by rejected kind. Check builder progress separately.",
       "safe_next_action": "Check the serving revision and the conversation builder runbook before intervention.",
       "runbook": "backend/docs/runbooks/conversations-v3.md",
-      "threshold": "$A > 0 for 5m"
+      "threshold": "Observe any positive increase for 5m silently. Set a paging threshold only after measuring a baseline.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },
     "labels": {
       "alert_identity": "omi-v3-recent-speech-park",
@@ -83,9 +84,9 @@
       "impact": "product",
       "severity": "warning",
       "instatus_component": "speech-processing",
-      "tier": "page",
-      "audience": "human",
-      "owner": "omi-pipeline"
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
@@ -96,7 +97,9 @@
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null,
     "missingSeriesEvalsToResolve": 2
