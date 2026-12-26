@@ -1,4 +1,4 @@
-"""Answer a certain late-upload ``session_mismatch`` 409 before the upload is staged or hashed.
+"""Answer a certain late-upload ``session_mismatch`` 409 before staging the upload.
 
 An upload over an hour old whose recording session is bound to another conversation is always refused
 ``record_capture_conflict``. The full route reaches that answer only after it stages the files, hashes them
@@ -15,7 +15,10 @@ content hash can change the answer in these ways, and each is ruled out for ever
 
 The client's answer is the same. Two attribution labels are not: where the hash would find these bytes under an
 ordinary Go receipt or settled for another recording, the full route labels the 409 ``content_receipt_conflict`` or
-``receipt_status_missing``. This check never sees the bytes, so it labels it ``session_mismatch`` with a rollover outcome.
+``receipt_status_missing``. This check labels it ``session_mismatch`` with a rollover outcome.
+
+Only the optional rollover probe needs a digest here. After proving the refusal, check its sample against
+the original multipart stream. Only selected requests need staging and the full route for measurement.
 
 Nothing is remembered: there is no refusal cache, and every attempt reads the conversation, binding and receipts
 again, so a changed or released conversation is never answered from an old refusal. An upload the full route may
@@ -26,10 +29,12 @@ takes the full route. ``SYNC_EARLY_SESSION_CONFLICT_ENABLED`` (ops kill, default
 """
 
 from collections.abc import Callable, Mapping, Sequence
+import hashlib
 import logging
 import re
 from typing import Any
 
+from fastapi import UploadFile
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter
 
@@ -49,12 +54,14 @@ from database.batch_pipeline_privacy import privacy_owner_key, read_batch_owner_
 from database.batch_pipeline_store import FirestoreStore, FirestoreTransaction
 from database.late_upload_receipts import has_deciding_receipt
 from utils.batch_pipeline import go_session_intake, live_upload, record_wal_duplicate
-from utils.executors import db_executor, run_blocking
+from utils.batch_pipeline.record_wal_sample import MAX_WAL_BYTES
+from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability.reasons import SyncCaptureTimeReason
 from utils.rollout.runtime_percent import warm_go_intake
 from utils.sync import upload_response_attribution
 from utils.sync.capture_clock import is_early_capture_time
 from utils.sync.clock_run import capture_clock_run_from_path
+from utils.sync.content_id import sync_content_id_from_claims
 from utils.sync.files import get_timestamp_from_path
 from utils.sync.input_limits import MAX_BACKFILL_FILES
 from utils.sync.stage import current_stage
@@ -131,7 +138,6 @@ def _request_can_qualify(
         record_wal_duplicate.has_positions(record_upload_claims(evidence_header, names, capture_claims))
         or record_seal_rules.token_lease_serving(uid)
         or mobile_late_upload.guard_active()
-        or record_wal_rollover_shadow.sampling()
         or step0_session_cohort_contains(uid)
         or not session_log_configured()
         or not go_session_intake.external_record_enabled(uid, resolve_policy(uid), established=True)
@@ -232,7 +238,31 @@ async def _decide(
     return await run_blocking(db_executor, read)
 
 
-async def refusal(*, qualifies: bool, names: Sequence[str], **request: Any) -> JSONResponse | None:
+def _selected_for_probe(uid: str, upload: UploadFile) -> bool:
+    stream = upload.file
+    position = stream.tell()
+    try:
+        stream.seek(0)
+        digest = hashlib.sha256()
+        remaining = upload.size or 0
+        while remaining:
+            chunk = stream.read(min(remaining, 256 * 1024))
+            if not chunk:
+                raise OSError('incomplete multipart upload')
+            digest.update(chunk)
+            remaining -= len(chunk)
+        if stream.read(1):
+            raise OSError('multipart size changed')
+    finally:
+        stream.seek(position)
+    return record_wal_rollover_shadow.selected(
+        sync_content_id_from_claims(uid, [(upload.filename or '', digest.hexdigest())])
+    )
+
+
+async def refusal(
+    *, qualifies: bool, names: Sequence[str], probe_file: UploadFile | None, **request: Any
+) -> JSONResponse | None:
     """The ``session_mismatch`` 409 when the full route could only answer the same 409, else None. Never raises."""
     reason: str | None
     bound = False
@@ -247,6 +277,19 @@ async def refusal(*, qualifies: bool, names: Sequence[str], **request: Any) -> J
             # Includes every privacy refusal. The full route reads the same state and gives its own answer.
             logger.info('event=sync_early_session_conflict outcome=fallthrough exception_type=%s', type(error).__name__)
             reason = 'error'
+    if (
+        reason is None
+        and bound
+        and record_wal_rollover_shadow.sampling()
+        and probe_file is not None
+        and 0 < (probe_file.size or 0) <= MAX_WAL_BYTES
+    ):
+        try:
+            if await run_blocking(sync_executor, _selected_for_probe, request['uid'], probe_file):
+                reason = 'request'
+        except Exception as error:
+            # A failed sample must not change a proven refusal or stage a partially read stream.
+            logger.info('event=sync_early_session_conflict sample=unknown exception_type=%s', type(error).__name__)
     if reason is not None:
         OUTCOMES.labels('fallthrough', reason).inc()
         return None

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import socket
 import hashlib
+from pathlib import Path
 from time import time, monotonic
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -34,6 +35,7 @@ from utils.batch_pipeline import (
     record_wal_packet_diff as packets,
     record_wal_sample,
     record_wal_rollover,
+    record_wal_rollover_shadow as probe,
 )
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.sync import upload_response_attribution as attribution
@@ -838,8 +840,6 @@ def test_rollover_shadow_scope(monkeypatch, flag):
     ['exact_packets', 'exact_pcm', 'audio_bytes_differ', 'unknown', 'authority_refused', 'busy', 'gap', 'raw'],
 )
 def test_shadow_never_changes_session_refusal(rollover, monkeypatch, outcome):
-    from utils.batch_pipeline import record_wal_rollover_shadow as probe
-
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'off')
     monkeypatch.setattr(probe, 'selected', lambda _: True)
     if outcome in ('exact_pcm', 'audio_bytes_differ', 'gap', 'raw'):
@@ -883,9 +883,23 @@ def test_shadow_never_changes_session_refusal(rollover, monkeypatch, outcome):
         assert rollover.snapshots >= 2
 
 
-def test_probe_drops_match_on_concurrent_delete(rollover, monkeypatch):
-    from utils.batch_pipeline import record_wal_rollover_shadow as probe
+def test_probe_read_error_is_unknown(rollover, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'off')
+    monkeypatch.setattr(probe, 'selected', lambda _: True)
+    original = Path.open
 
+    def fail_read(path, *args, **kwargs):
+        if path.name == rollover.name and args == ('rb',):
+            raise OSError('staged upload unavailable')
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', fail_read)
+    before = probe_count('unknown')
+    conflict(observed_post(rollover, 'skip_not_selected'))
+    assert probe_count('unknown') == before + 1
+
+
+def test_probe_drops_match_on_concurrent_delete(rollover, monkeypatch):
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'off')
     monkeypatch.setattr(probe, 'selected', lambda _: True)
     recheck = packets.recheck_manifest_inventory
@@ -902,8 +916,6 @@ def test_probe_drops_match_on_concurrent_delete(rollover, monkeypatch):
 
 
 def test_probe_does_not_count_a_late_result(rollover, monkeypatch):
-    from utils.batch_pipeline import record_wal_rollover_shadow as probe
-
     monkeypatch.setattr(probe, 'selected', lambda _: True)
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'off')
     monkeypatch.setattr(probe, '_SECONDS', 0)
@@ -915,8 +927,6 @@ def test_probe_does_not_count_a_late_result(rollover, monkeypatch):
 
 
 def test_probe_decoder_never_consumes_staged_input(tmp_path, monkeypatch):
-    from utils.batch_pipeline import record_wal_rollover_shadow as probe
-
     raw = _make_opus_pack_bytes([b'xx'] * 3)
     path = tmp_path / 'input.bin'
     path.write_bytes(raw)
@@ -941,8 +951,6 @@ def test_probe_decoder_never_consumes_staged_input(tmp_path, monkeypatch):
 def test_probe_metrics_reach_both_scrapers():
     import re
     import yaml
-    from pathlib import Path
-    from utils.batch_pipeline import record_wal_rollover_shadow as probe
 
     probe_count('unknown')
     for profile in ('cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'):
@@ -955,8 +963,6 @@ def test_probe_metrics_reach_both_scrapers():
 
 
 def test_probe_receipt_path_preserves_refusal(rollover, monkeypatch):
-    from utils.batch_pipeline import record_wal_rollover_shadow as probe
-
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'off')
     monkeypatch.setattr(probe, 'selected', lambda _: True)
     before = deepcopy(rollover.rows)
@@ -968,7 +974,6 @@ def test_probe_receipt_path_preserves_refusal(rollover, monkeypatch):
 async def test_cancel_does_not_free_an_active_probe(monkeypatch):
     import asyncio
     import threading
-    from utils.batch_pipeline import record_wal_rollover_shadow as probe
 
     started, release = threading.Event(), threading.Event()
 

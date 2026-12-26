@@ -55,7 +55,12 @@ def _compare(store, uid, cid, source, device, content_id, origin, first, paths, 
     start = time.thread_time()
     try:
         descriptors = {}
-        staged = rollover.read_staged_packets(paths, budget, descriptors=descriptors, normalize_opus_names=True)
+        try:
+            staged = rollover.read_staged_packets(
+                paths, budget, descriptors=descriptors, normalize_opus_names=True, raise_on_read_error=True
+            )
+        except OSError:
+            return 'unknown'
         files = list(descriptors.values())
         if len(files) != 1 or not staged or not staged[0][2]:
             return 'unsupported'
@@ -131,7 +136,10 @@ def _compare(store, uid, cid, source, device, content_id, origin, first, paths, 
                 return data
 
             reasons = []
-            unit = _decode(paths[0], file, budget)
+            try:
+                unit = _decode(paths[0], file, budget)
+            except OSError:
+                return 'unknown'
             match = covered([unit], before.jobs, SimpleNamespace(fetch_audio=fetch), reasons.append)
             if match and not fetched:
                 return 'unknown'

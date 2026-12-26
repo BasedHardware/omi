@@ -101,7 +101,13 @@ def staged_provenance(path, *, normalize_names=False):
 
 
 def read_staged_packets(
-    paths: Sequence[str], budget: ArtifactReadBudget, *, descriptors=None, positions=False, normalize_opus_names=False
+    paths: Sequence[str],
+    budget: ArtifactReadBudget,
+    *,
+    descriptors=None,
+    positions=False,
+    normalize_opus_names=False,
+    raise_on_read_error=False,
 ) -> list[tuple[str, int, list[Packet]]]:
     if not 0 < len(paths) <= MAX_FILES:
         raise ArtifactReadLimit('WAL sample file count')
@@ -123,7 +129,7 @@ def read_staged_packets(
                     raw = stream.read(size)
                     observed_size = os.fstat(stream.fileno()).st_size
                 if len(raw) != size or observed_size != size:
-                    raise ValueError('WAL size changed during sampling')
+                    raise OSError('WAL size changed during sampling')
                 rate = info['sample_rate']
                 if rate not in {8000, 12000, 16000, 24000, 48000}:
                     raise ValueError('unsupported sample geometry')
@@ -160,7 +166,9 @@ def read_staged_packets(
                             'frame_count': len(packets),
                             'sample_count': frame_size * len(packets),
                         }
-            except (OSError, ValueError):
+            except (OSError, ValueError) as error:
+                if raise_on_read_error and isinstance(error, OSError):
+                    raise
                 # A known-size unreadable file has ambiguous bytes but no
                 # measured duration. Its valid siblings still contribute.
                 packets.clear()
