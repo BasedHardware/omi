@@ -45,6 +45,7 @@ from config.policy.kill_switches import cloud_admission_enabled
 from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
+from database import archive_links
 from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_engine_pin import EnginePin, requires_python_byok
 from database import record_wal_duplicate as wal_duplicate
@@ -78,6 +79,7 @@ from utils.sync.receipt_clock import (
 from utils.batch_pipeline.repair_lineage import language_proof, lineage_record
 from utils.batch_pipeline.packing_counterfactual import IntakePacking
 from utils.capture.batch_coverage import covered_response
+from utils.capture.sync_coverage import legacy_audio_trim
 from utils.sync.source_reuse_decode import decode_for_intake, eligible as source_reuse_eligible
 from utils.sync.receipt_provenance import upload_run
 from config.refactor_modes import serving_for
@@ -919,6 +921,27 @@ async def _mobile_upload_files(store, uid, content_id, paths, decode):
     return files
 
 
+def _acknowledge_coverage(store, uid, content_id, overlap=None):
+    if overlap is None and not archive_links.enabled():
+        return
+
+    def acknowledge(tx):
+        if overlap is not None:
+            overlap.commit(tx)
+        archive_links.covered(tx, uid, content_id, ())
+
+    store.run(acknowledge)
+
+
+def _archive_context(uid, context, overlap, ceiling, per_file):
+    fields = {}
+    if context and context.get('capture_evidence_claims') and not legacy_audio_trim(uid):
+        fields['archive_cut'] = True
+    if overlap is not None and overlap.cuts:
+        fields['wal_overlap_repair'] = {'cuts': overlap.cuts, 'ceiling': ceiling, 'per_file': per_file}
+    return fields
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -934,6 +957,7 @@ async def accept_upload(
     client_platform: str | None,
     byok_enabled: bool = False,
     allowance_claim: object = None,
+    v3_required: bool = False,
     intake_context: dict | None = None,
     routing_pin: EnginePin | None = None,
     record_router=None,
@@ -1186,6 +1210,7 @@ async def accept_upload(
                 byok=byok_enabled,
                 client_platform=client_platform,
                 allowance_claim=allowance_claim,
+                v3_required=v3_required,
             )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark
@@ -1599,9 +1624,10 @@ async def accept_upload(
             items.append(await stage_unit(unit, item, len(items)))
             phase = 'decode'
         if not items and overlap is not None and overlap.cuts:
-            await run_blocking(db_executor, store.run, overlap.commit)
+            await run_blocking(db_executor, _acknowledge_coverage, store, uid, content_id, overlap)
             return covered_response()
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
+            await run_blocking(db_executor, _acknowledge_coverage, store, uid, content_id)
             return covered_response()
         binding = ProjectionBinding(
             owner_id=uid,
@@ -1658,11 +1684,7 @@ async def accept_upload(
             input_language=input_language,
             language=language,
         )
-        wal_overlap_repair = (
-            {'cuts': overlap.cuts, 'ceiling': max_unit_seconds, 'per_file': per_file}
-            if overlap is not None and overlap.cuts
-            else None
-        )
+        archive_context = _archive_context(uid, intake_context, overlap, max_unit_seconds, per_file)
 
         async def admit_prepared():
             return await run_blocking(
@@ -1689,7 +1711,7 @@ async def accept_upload(
                     **_end_checkpoint_metadata(intake_context),
                     'repair_lineage': lineage_record(intake_context),
                     'repair_languages': repair_languages,
-                    **({'wal_overlap_repair': wal_overlap_repair} if wal_overlap_repair is not None else {}),
+                    **archive_context,
                     **context_fields(intake_context),
                     # Funded period the owner's choice was made in (cap-hold re-entry); projection
                     # attributes usage to it across a month rollover (lane 6, Subscription ruling B).

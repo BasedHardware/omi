@@ -53,7 +53,10 @@ PROJECTION_OUTBOX_SCAN = 'projection_outbox_scan'
 ARTIFACT_CLEANUP = 'artifact_cleanup'
 # Only sampling children contend. The pump lease can be held by a non-sampling sibling.
 CLAIMABLE_CENSUS = 'claimable_census'
-STRICT_ROLES = frozenset({UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN, ARTIFACT_CLEANUP, CLAIMABLE_CENSUS})
+ARCHIVE_FOLLOWUP = 'archive_followup'
+STRICT_ROLES = frozenset(
+    {ARCHIVE_FOLLOWUP, UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN, ARTIFACT_CLEANUP, CLAIMABLE_CENSUS}
+)
 # Cover supervised tick jitter and sample RPCs between configured samples;
 # the default sampling cadence remains 300s.
 TIMELINESS_LEASE_GRACE_SECONDS = 60.0

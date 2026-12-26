@@ -13307,7 +13307,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Tên người nói, tự động nhận diện';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Hỏi Unlimited, trong mọi cuộc trò chuyện';
+  String get paywallTrialSlideAskTitle => '1.000 câu hỏi mỗi tháng, trong mọi cuộc trò chuyện';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Soạn email theo dõi từ cuộc họp này.';
@@ -13352,7 +13352,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get paywallTrialProofLabel => 'Mọi người nói gì';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 câu hỏi cho Omi mỗi tháng';
 
   @override
   String get paywallTrialBilledMonthly => 'Thanh toán hàng tháng';
@@ -17836,6 +17836,21 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Khôi phục chưa hoàn tất';
+
+  @override
+  String get summaryReadingTranscript => 'Đang đọc bản chép lời…';
+
+  @override
+  String get summaryGeneratingTitle => 'Đang tạo tiêu đề…';
+
+  @override
+  String get summarySafeToLeave => 'Chạy trong nền · có thể rời trang an toàn';
+
+  @override
+  String get summaryStageTranscriptReady => 'Bản chép lời đã sẵn sàng';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Tiêu đề & việc cần làm';
 
   @override
   String get freePlanPhoneOnlyDesc =>

@@ -13314,7 +13314,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Puhujien nimet tunnistetaan automaattisesti';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Rajoittamattomasti kysymyksiä, jokaisesta keskustelusta';
+  String get paywallTrialSlideAskTitle => '1 000 kysymystä kuukaudessa, kaikista keskusteluista';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Laadi seurantaviesti tästä kokouksesta.';
@@ -13359,7 +13359,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialProofLabel => 'Mitä ihmiset sanovat';
 
   @override
-  String get paywallTrialFeatureAsk => 'Rajoittamaton Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 kysymystä Omille kuukaudessa';
 
   @override
   String get paywallTrialBilledMonthly => 'Laskutetaan kuukausittain';
@@ -17855,6 +17855,21 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Palautus ei valmistunut';
+
+  @override
+  String get summaryReadingTranscript => 'Luetaan litterointia…';
+
+  @override
+  String get summaryGeneratingTitle => 'Luodaan otsikkoa…';
+
+  @override
+  String get summarySafeToLeave => 'Toimii taustalla · voit poistua rauhassa';
+
+  @override
+  String get summaryStageTranscriptReady => 'Litterointi valmis';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Otsikko ja tehtävät';
 
   @override
   String get freePlanPhoneOnlyDesc =>

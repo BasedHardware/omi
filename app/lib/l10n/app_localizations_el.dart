@@ -13396,7 +13396,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Ονόματα ομιλητών, αυτόματη ανίχνευση';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited ερωτήσεις, σε κάθε συζήτηση';
+  String get paywallTrialSlideAskTitle => '1.000 ερωτήσεις τον μήνα, σε κάθε συζήτηση';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Συντάξτε ένα email παρακολούθησης από αυτή τη συνάντηση.';
@@ -13441,7 +13441,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get paywallTrialProofLabel => 'Τι λένε οι άλλοι';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 ερωτήσεις στο Omi τον μήνα';
 
   @override
   String get paywallTrialBilledMonthly => 'Χρέωση μηνιαία';
@@ -17979,6 +17979,21 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Η επαναφορά δεν ολοκληρώθηκε';
+
+  @override
+  String get summaryReadingTranscript => 'Ανάγνωση απομαγνητοφώνησης…';
+
+  @override
+  String get summaryGeneratingTitle => 'Δημιουργία τίτλου…';
+
+  @override
+  String get summarySafeToLeave => 'Εκτελείται στο παρασκήνιο · μπορείτε να φύγετε με ασφάλεια';
+
+  @override
+  String get summaryStageTranscriptReady => 'Απομαγνητοφώνηση έτοιμη';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Τίτλος και εργασίες';
 
   @override
   String get freePlanPhoneOnlyDesc =>

@@ -13419,7 +13419,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Noms des intervenants, détectés automatiquement';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Questions Unlimited, pour chaque conversation';
+  String get paywallTrialSlideAskTitle => '1 000 questions par mois, sur toutes vos conversations';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Rédigez un e-mail de suivi à partir de cette réunion.';
@@ -13464,7 +13464,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get paywallTrialProofLabel => 'Ce que disent les gens';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 questions à Omi par mois';
 
   @override
   String get paywallTrialBilledMonthly => 'Facturé(e) mensuellement';
@@ -18007,6 +18007,21 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'La restauration n\'a pas abouti';
+
+  @override
+  String get summaryReadingTranscript => 'Lecture de la transcription…';
+
+  @override
+  String get summaryGeneratingTitle => 'Génération du titre…';
+
+  @override
+  String get summarySafeToLeave => 'S\'exécute en arrière-plan · vous pouvez partir sans risque';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcription prête';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Titre et actions à réaliser';
 
   @override
   String get freePlanPhoneOnlyDesc =>

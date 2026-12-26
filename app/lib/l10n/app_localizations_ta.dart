@@ -13402,7 +13402,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'பேசுபவர்களின் பெயர்கள், தானாகவே கண்டறியப்படும்';
 
   @override
-  String get paywallTrialSlideAskTitle => 'வரம்பற்ற கேள்விகள், ஒவ்வொரு உரையாடலிலும்';
+  String get paywallTrialSlideAskTitle => 'மாதத்திற்கு 1,000 கேள்விகள், ஒவ்வொரு உரையாடலிலும்';
 
   @override
   String get paywallTrialBubbleFollowUp => 'இந்த சந்திப்பிலிருந்து ஒரு பின்தொடர் மின்னஞ்சலை உருவாக்கவும்.';
@@ -13447,7 +13447,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get paywallTrialProofLabel => 'மக்கள் என்ன சொல்கிறார்கள்';
 
   @override
-  String get paywallTrialFeatureAsk => 'வரம்பற்ற Ask Omi';
+  String get paywallTrialFeatureAsk => 'மாதத்திற்கு Omi-யிடம் 1,000 கேள்விகள்';
 
   @override
   String get paywallTrialBilledMonthly => 'மாதாந்திர கட்டணம்';
@@ -17992,6 +17992,21 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'மீட்டமைப்பு முடிக்கப்படவில்லை';
+
+  @override
+  String get summaryReadingTranscript => 'உரையாடல் எழுத்துப்பதிவைப் படிக்கிறது…';
+
+  @override
+  String get summaryGeneratingTitle => 'தலைப்பை உருவாக்குகிறது…';
+
+  @override
+  String get summarySafeToLeave => 'பின்னணியில் இயங்குகிறது · பாதுகாப்பாக வெளியேறலாம்';
+
+  @override
+  String get summaryStageTranscriptReady => 'உரையாடல் எழுத்துப்பதிவு தயார்';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'தலைப்பு மற்றும் செயல் பணிகள்';
 
   @override
   String get freePlanPhoneOnlyDesc =>

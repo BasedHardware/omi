@@ -83,6 +83,7 @@ PER_UNIT_FIELDS = {
     'record_partial_parent',
 }
 UPLOAD_FIELDS = {
+    'archive_cut',
     'owner_id',
     'owner_key',
     'content_id',

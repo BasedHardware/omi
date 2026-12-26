@@ -23802,7 +23802,7 @@ abstract class AppLocalizations {
   /// Paywall carousel caption
   ///
   /// In en, this message translates to:
-  /// **'Unlimited questions, across every conversation'**
+  /// **'1,000 questions a month, across every conversation'**
   String get paywallTrialSlideAskTitle;
 
   /// Paywall example question
@@ -23880,7 +23880,7 @@ abstract class AppLocalizations {
   /// Paywall feature row
   ///
   /// In en, this message translates to:
-  /// **'Unlimited Ask Omi'**
+  /// **'1,000 questions to Omi a month'**
   String get paywallTrialFeatureAsk;
 
   /// Paywall plan card footnote
@@ -31124,6 +31124,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore didn’t finish'**
   String get playRestoreUnavailableTitle;
+
+  /// Status line on a conversation's Summary tab while Omi reads the transcript, before it starts writing the summary.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading transcript…'**
+  String get summaryReadingTranscript;
+
+  /// Placeholder drawn where the conversation's title goes while Omi is still writing the summary and has not named the conversation yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Generating title…'**
+  String get summaryGeneratingTitle;
+
+  /// Quiet note under the 'Writing summary…' status: the summary is written on the server, so the reader may leave the page.
+  ///
+  /// In en, this message translates to:
+  /// **'Runs in background · safe to leave'**
+  String get summarySafeToLeave;
+
+  /// First, finished step of the three-step progress card shown while a summary is generated.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcript ready'**
+  String get summaryStageTranscriptReady;
+
+  /// Third, last step of the three-step progress card shown while a summary is generated: Omi names the conversation and lists its action items.
+  ///
+  /// In en, this message translates to:
+  /// **'Title & action items'**
+  String get summaryStageTitleAndActionItems;
 
   /// Paywall body for a free-plan user who has no monthly cloud minutes. Replaces 'Your plan includes N free minutes per month'.
   ///

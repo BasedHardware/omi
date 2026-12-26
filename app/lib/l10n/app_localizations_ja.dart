@@ -13113,7 +13113,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => '話者名を自動検出';
 
   @override
-  String get paywallTrialSlideAskTitle => 'すべての会話で無制限の質問';
+  String get paywallTrialSlideAskTitle => 'すべての会話について月1,000件の質問';
 
   @override
   String get paywallTrialBubbleFollowUp => 'この会議からフォローアップメールを作成。';
@@ -13158,7 +13158,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialProofLabel => '利用者の声';
 
   @override
-  String get paywallTrialFeatureAsk => 'Ask Omi は無制限';
+  String get paywallTrialFeatureAsk => 'Omi への質問 月1,000件';
 
   @override
   String get paywallTrialBilledMonthly => '月額課金';
@@ -17556,6 +17556,21 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '復元が完了しませんでした';
+
+  @override
+  String get summaryReadingTranscript => '文字起こしを読み込み中…';
+
+  @override
+  String get summaryGeneratingTitle => 'タイトルを生成中…';
+
+  @override
+  String get summarySafeToLeave => 'バックグラウンドで実行中・離れても安全です';
+
+  @override
+  String get summaryStageTranscriptReady => '文字起こしの準備ができました';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'タイトルとアクションアイテム';
 
   @override
   String get freePlanPhoneOnlyDesc => '無料プランではスマートフォン上で文字起こしを行います。クラウドで文字起こしするにはアップグレードしてください。';

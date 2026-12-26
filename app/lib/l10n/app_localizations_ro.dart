@@ -13368,7 +13368,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Numele vorbitorilor, detectate automat';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Întrebări nelimitate, în fiecare conversație';
+  String get paywallTrialSlideAskTitle => '1.000 de întrebări pe lună, din toate conversațiile';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Redactează un e-mail de follow-up de la această întâlnire.';
@@ -13413,7 +13413,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get paywallTrialProofLabel => 'Ce spun oamenii';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 de întrebări către Omi pe lună';
 
   @override
   String get paywallTrialBilledMonthly => 'Facturat lunar';
@@ -17918,6 +17918,21 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Restaurarea nu s-a finalizat';
+
+  @override
+  String get summaryReadingTranscript => 'Se citește transcrierea…';
+
+  @override
+  String get summaryGeneratingTitle => 'Se generează titlul…';
+
+  @override
+  String get summarySafeToLeave => 'Rulează în fundal · poți pleca fără probleme';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcriere gata';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Titlu și sarcini';
 
   @override
   String get freePlanPhoneOnlyDesc =>

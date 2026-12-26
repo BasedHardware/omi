@@ -650,6 +650,7 @@ def record_blocked(
     Only a proven oversize dependency (``size_head``) can start a size run, never a bare size error.
     Holds pulled back into another failing closure end here (PULLED_BACK).
     ``full_card``: the quarantine feeds a full closed card (v3/full_card), so it is held as that rule holds it.
+    Returns when the first park since the last commit was, or None when a stale pass parked nothing.
     """
     client = firestore_client or get_firestore_client()
     ref = leases.lease_ref(client, uid, 'builder')
@@ -662,6 +663,7 @@ def record_blocked(
     pulling = bool(pulled) and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
+    stopped_since = None
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
     extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
@@ -675,14 +677,20 @@ def record_blocked(
 
     @firestore.transactional
     def park(tx):
+        nonlocal stopped_since
         row = ref.get(transaction=tx).to_dict() or {}
         now = datetime.now(timezone.utc)
         if row.get('token') != token or row.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= now:
             return False
         count = int(row.get('v3_blocked_count') or 0) + 1
         delay = min(BLOCKED_BACKOFF_MAX, timedelta(minutes=5) * (2 ** min(count - 1, 6)))
+        # A run of parks from before the field starts here too, and so does one whose stored start is no usable time.
+        stored_since = row.get('v3_blocked_since')
+        usable = count > 1 and isinstance(stored_since, datetime) and stored_since.tzinfo is not None
+        stopped_since = stored_since if usable else now
         update = {
             'v3_blocked_count': count,
+            'v3_blocked_since': stopped_since,
             'v3_blocked_reason': reason,
             'v3_backoff_until': now + delay,
             'v3_unlocked_paging_attempted': (
@@ -808,7 +816,7 @@ def record_blocked(
             outcome='degraded' if result == 'set_aside' else 'exhausted',
             log=logger,
         )
-    return bool(result)
+    return stopped_since if result else None
 
 
 def _speech_span(row) -> tuple[datetime, datetime] | None:
@@ -3890,21 +3898,26 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
 
     A card lists recordings it no longer holds, and they can be erased. A resumed merge passes
     over those: its result is already final, and a refusal would keep its sources for good.
+
+    Sync can move a card's speech to another recording after the caller read the card, so the
+    recordings of the stored row count too. The merged card then lists them, for its own delete.
     """
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
-    ids = {rid for row in sources for rid in row.get('v3_recording_ids') or []}
+    listed = {rid for row in sources for rid in row.get('v3_recording_ids') or []}
     source_ids = {r['id'] for r in sources}
 
     @firestore.transactional
     def transfer(tx):
-        target_row = coll.document(target['id']).get(transaction=tx).to_dict() or {}
+        target_ref = coll.document(target['id'])
+        target_row = target_ref.get(transaction=tx).to_dict() or {}
         target_mark = (
             client.collection('users').document(uid).collection('deleted_conversations').document(target['id'])
         )
         target_deleted = target_row.get('deleted') or target_mark.get(transaction=tx).exists
         source_rows = [(r['id'], coll.document(r['id']).get(transaction=tx)) for r in sources]
-        records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
+        stored = {rid for _, snap in source_rows for rid in (snap.to_dict() or {}).get('v3_recording_ids') or []}
+        records = [(rid, coll.document(rid).get(transaction=tx)) for rid in sorted(listed | stored)]
         if not target_row or target_deleted:
             raise Conflict('merge_target_unavailable')
         if any(holds_original(snap.to_dict()) for _, snap in source_rows):
@@ -3915,18 +3928,23 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             row = snapshot.to_dict() or {}
             if row.get('deleted'):
                 raise Conflict('merge_recording_unavailable')
+        held = set()
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
+            if any(c['conversation_id'] in {*source_ids, target['id']} for c in row.get('claims') or []):
+                held.add(rid)
             claims = [c for c in row.get('claims') or [] if c['conversation_id'] not in source_ids]
             claims.extend(
                 {**claim, 'conversation_id': target['id']}
                 for claim in row.get('claims') or []
                 if claim['conversation_id'] in source_ids
             )
-            unique = {(c['conversation_id'], c['start'], c['end']): c for c in claims}
             # The merged card is live and holds these intervals now, even if a source was deleted meanwhile.
             unblocked = recording_cuts.lift_blocks(row, source_ids)
-            tx.update(coll.document(rid), {'claims': list(unique.values()), **unblocked})
+            tx.update(coll.document(rid), {'claims': unique_claims(claims), **unblocked})
+        named = target_row.get('v3_recording_ids') or []
+        if unlisted := held - set(named):
+            tx.update(target_ref, {'v3_recording_ids': [*named, *sorted(unlisted)]})
         for cid, snapshot in source_rows:
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})

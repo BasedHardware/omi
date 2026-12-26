@@ -13247,7 +13247,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'ชื่อผู้พูด ตรวจจับอัตโนมัติ';
 
   @override
-  String get paywallTrialSlideAskTitle => 'ถามได้ไม่จำกัด ในทุกการสนทนา';
+  String get paywallTrialSlideAskTitle => 'ถามได้ 1,000 คำถามต่อเดือน ในทุกการสนทนา';
 
   @override
   String get paywallTrialBubbleFollowUp => 'ร่างอีเมลติดตามผลจากการประชุมนี้';
@@ -13292,7 +13292,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get paywallTrialProofLabel => 'เสียงจากผู้ใช้';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'ถาม Omi ได้ 1,000 คำถามต่อเดือน';
 
   @override
   String get paywallTrialBilledMonthly => 'เรียกเก็บเงินรายเดือน';
@@ -17752,6 +17752,21 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'คืนค่าไม่สำเร็จ';
+
+  @override
+  String get summaryReadingTranscript => 'กำลังอ่านบทถอดความ…';
+
+  @override
+  String get summaryGeneratingTitle => 'กำลังสร้างชื่อ…';
+
+  @override
+  String get summarySafeToLeave => 'ทำงานในเบื้องหลัง · ปิดหน้าได้อย่างปลอดภัย';
+
+  @override
+  String get summaryStageTranscriptReady => 'บทถอดความพร้อมแล้ว';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'ชื่อ & สิ่งที่ต้องทำ';
 
   @override
   String get freePlanPhoneOnlyDesc => 'แผนฟรีของคุณจะถอดความบนโทรศัพท์ของคุณ อัปเกรดเพื่อถอดความผ่านคลาวด์';

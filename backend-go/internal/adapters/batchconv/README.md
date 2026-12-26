@@ -34,7 +34,8 @@ and the lineage fingerprint, the new parts are written beside it, and a part
 the manifest stops naming is queued on the retirement marker for Python's
 sweep. Unchanged parts keep their IDs. Below the budget nothing changes. Only an
 owner `PartsEnabled` admits is promoted into parts (workerd:
-`CONVERSATIONS_V3_MULTIPART_WRITES` with its cohort). A conversation already in
+`CONVERSATIONS_V3_MULTIPART_WRITES` with its cohort), and only an `enhanced`
+conversation: readers of `standard` rows open the inline field. A conversation already in
 parts is always read and keeps taking words in parts with the switch off, Go-
 or Python-written. Locked rows, backfill lineage and recurring-voice links
 stay inline, as in Python. An empty placeholder with parts is never deleted by
@@ -56,6 +57,13 @@ and `TestSessionNativeAssignment` cover selection, publication and replay.
 Keep external Go intake off. Closure during recognition and later growth
 bypass initial selection. Named uploads can still block native admission
 with HTTP 422 (`bind_kind`). Existing rows remain unchanged.
+
+## Repeated empty cleanup
+
+Go removes an empty session's card from Firestore and then records that in SQL. After a
+restart between the two, the next pass finds no card. `endLost` in `sessionstore` then
+sends the session to recovery, which looks for the records a real deletion leaves. A pass
+that cannot read them waits. Tests: `session_lost_discard_test.go` in workerd.
 
 ## Provisional-record replacement
 

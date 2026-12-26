@@ -13309,7 +13309,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'বক্তাদের নাম, স্বয়ংক্রিয়ভাবে শনাক্তকৃত';
 
   @override
-  String get paywallTrialSlideAskTitle => 'সীমাহীন প্রশ্ন, প্রতিটি কথোপকথনে';
+  String get paywallTrialSlideAskTitle => 'মাসে 1,000 প্রশ্ন, প্রতিটি কথোপকথনে';
 
   @override
   String get paywallTrialBubbleFollowUp => 'এই মিটিং থেকে একটি ফলো-আপ ইমেল তৈরি করুন।';
@@ -13354,7 +13354,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialProofLabel => 'লোকে কী বলছে';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'মাসে Omi-কে 1,000 প্রশ্ন';
 
   @override
   String get paywallTrialBilledMonthly => 'মাসিক বিল করা হয়';
@@ -17823,6 +17823,21 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'পুনরুদ্ধার সম্পূর্ণ হয়নি';
+
+  @override
+  String get summaryReadingTranscript => 'প্রতিলিপি পড়া হচ্ছে…';
+
+  @override
+  String get summaryGeneratingTitle => 'শিরোনাম তৈরি হচ্ছে…';
+
+  @override
+  String get summarySafeToLeave => 'পটভূমিতে চলছে · নিরাপদে চলে যেতে পারেন';
+
+  @override
+  String get summaryStageTranscriptReady => 'প্রতিলিপি প্রস্তুত';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'শিরোনাম ও করণীয় কাজ';
 
   @override
   String get freePlanPhoneOnlyDesc =>

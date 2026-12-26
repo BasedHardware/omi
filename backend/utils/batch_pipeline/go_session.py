@@ -70,6 +70,11 @@ def chunk_key(owner, audio, capture_at):
     ).hexdigest()
 
 
+def successor_id(session):
+    """The session that takes the later speech of a closed one (session.SuccessorID)."""
+    return 'bss_' + hashlib.sha256(b'session-successor\0' + session.encode()).hexdigest()
+
+
 def upload_handle(keys):
     digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
     return 'bp_go_' + digest
@@ -127,8 +132,9 @@ class Upload:
     def bind_capture(self, facts):
         """Upload-wide facts for the new conversation. Facts workerd would refuse never cost the audio."""
         encoded = _json_bytes(facts)
-        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict.
-            encoded = _json_bytes({'v3': True}) if facts.get('v3') else None
+        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict or a held file's time.
+            kept = {name: facts[name] for name in ('v3', 'hold_accepted_at') if facts.get(name)}
+            encoded = _json_bytes(kept) if kept else None
         self._capture = encoded
 
     def bind_journal(self, bucket, claim):
@@ -288,6 +294,7 @@ AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
 AUDIO_PIECES_PER_CALL = 5000
+PIECES_PATH = '/internal/batch/session-pieces'
 EVIDENCE_PATH = '/internal/batch/session-evidence'
 MAX_EVIDENCE_BYTES = 64 << 20  # workerd stops adding results at 4 MiB, but always sends the first one.
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
@@ -582,6 +589,17 @@ def owns_pieces(uid, session, keys):
         if not reply['owned']:
             return False
     return True
+
+
+def pieces(uid, conversation_id, source, device, start, end):
+    """``[{key, start, end, state}]`` that Go holds of one conversation's time (cmd/workerd/session_pieces.go).
+
+    None when Go cannot tell: the route is missing, the account is being erased, or the stretch holds too many.
+    """
+    body = {'conversation_id': conversation_id, 'source': source, 'client_device_id': device}
+    reply = _call('POST', PIECES_PATH, uid, _json_bytes({**body, 'start': start, 'end': end}), timeout=15)
+    found = reply.get('pieces') if reply is not None and reply.get('version') == 1 else None
+    return found if isinstance(found, list) else None
 
 
 def unit_evidence(uid, keys, *, results=False, timeout):

@@ -13123,7 +13123,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => '화자 이름, 자동 감지';
 
   @override
-  String get paywallTrialSlideAskTitle => '모든 대화에서 Unlimited 질문';
+  String get paywallTrialSlideAskTitle => '모든 대화에 대해 월 1,000개 질문';
 
   @override
   String get paywallTrialBubbleFollowUp => '이 회의 내용을 바탕으로 후속 이메일 초안 작성.';
@@ -13168,7 +13168,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get paywallTrialProofLabel => '사용자 후기';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'Omi에게 월 1,000개 질문';
 
   @override
   String get paywallTrialBilledMonthly => '월별 청구';
@@ -17577,6 +17577,21 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '복원이 완료되지 않았습니다';
+
+  @override
+  String get summaryReadingTranscript => '녹취록 읽는 중…';
+
+  @override
+  String get summaryGeneratingTitle => '제목 생성 중…';
+
+  @override
+  String get summarySafeToLeave => '백그라운드에서 실행 중 · 나가도 안전합니다';
+
+  @override
+  String get summaryStageTranscriptReady => '녹취록 준비 완료';
+
+  @override
+  String get summaryStageTitleAndActionItems => '제목 및 액션 아이템';
 
   @override
   String get freePlanPhoneOnlyDesc => '무료 플랜은 휴대폰에서 텍스트 변환을 합니다. 클라우드에서 변환하려면 업그레이드하세요.';
