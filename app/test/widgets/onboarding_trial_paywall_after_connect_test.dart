@@ -121,6 +121,10 @@ class _OfflineHomeProvider extends HomeProvider {
 /// The first-memory step reads these when an Omi connected; without one the flow goes past it. A
 /// connected Omi streams, with nothing said yet.
 class _IdleCapture extends ChangeNotifier implements CaptureProvider {
+  // The phone may not record here, so the first-memory step is left out without an Omi.
+  @override
+  bool get canStartPhoneMic => false;
+
   @override
   RecordingState get recordingState => RecordingState.deviceRecord;
 

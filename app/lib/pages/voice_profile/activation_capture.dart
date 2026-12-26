@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 
 import 'package:opus_dart/opus_dart.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'package:provider/provider.dart';
 
@@ -19,6 +20,7 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart' show MicrophonePermissionDenied;
 import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -63,7 +65,7 @@ class ActivationResult {
 enum ActivationStart {
   listening,
 
-  /// The reader's Omi is not streaming and the phone microphone is not allowed yet: ask for it first.
+  /// The phone microphone is not allowed yet: ask for it first (only the reader's tap asks).
   needsMicrophone,
   failed,
 
@@ -80,8 +82,9 @@ enum ActivationStart {
 /// (`TeachVoiceView`).
 ///
 /// Uses the app's own capture pipeline, so the dictation becomes a real conversation that is first
-/// on Home: through the reader's Omi when it is already streaming, otherwise through the phone
-/// microphone. Replaceable in tests.
+/// on Home: through the reader's Omi when it is already streaming, or through the phone microphone
+/// when the host asked for it (the capture layer decides whether the phone may start). Replaceable
+/// in tests.
 abstract class ActivationCapture {
   /// Whether the words come from the reader's Omi (true) or the phone microphone.
   bool get usesDevice;
@@ -136,7 +139,8 @@ abstract class ResumesPausedCapture {
 
 class PipelineActivationCapture
     implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress, ResumesPausedCapture {
-  factory PipelineActivationCapture(BuildContext context, {bool expectDevice = false, bool standalone = false}) {
+  factory PipelineActivationCapture(BuildContext context,
+      {bool expectDevice = false, bool standalone = false, bool phone = false}) {
     final capture = context.read<CaptureProvider>();
     final live = context.read<ConversationsV3Provider?>();
     return PipelineActivationCapture.withProviders(
@@ -145,6 +149,7 @@ class PipelineActivationCapture
       context.read<HomeProvider>(),
       expectDevice: expectDevice,
       standalone: standalone,
+      phone: phone,
       ownedLiveId: () => ownedLiveConversationId(live, capture),
     );
   }
@@ -156,8 +161,16 @@ class PipelineActivationCapture
     this._home, {
     this.expectDevice = false,
     this.standalone = false,
+    this.phone = false,
     String? Function()? ownedLiveId,
-  }) : _ownedLiveId = ownedLiveId ?? _noOwnedLive;
+    Future<bool> Function()? microphoneGranted,
+  })  : _ownedLiveId = ownedLiveId ?? _noOwnedLive,
+        _microphoneGranted = microphoneGranted ?? _systemMicrophoneGranted;
+
+  /// Reads the permission; never asks. Only the reader's tap on Allow asks.
+  static Future<bool> _systemMicrophoneGranted() async => (await Permission.microphone.status).isGranted;
+
+  final Future<bool> Function() _microphoneGranted;
 
   static String? _noOwnedLive() => null;
 
@@ -214,8 +227,13 @@ class PipelineActivationCapture
   /// the page turned it off, and live capture reconnects so it uses the new profile.
   final bool standalone;
 
+  /// First run with no Omi, and the capture layer says the phone may record: the dictation listens
+  /// through the phone microphone. Its audio stays inside capture, so no voice sample is kept; the
+  /// voice profile is taught later, with an Omi, from Home or Settings.
+  final bool phone;
+
   /// Whether this dictation's audio is kept for the voice profile.
-  bool get _learnsVoice => standalone || !SharedPreferencesUtil().hasSpeakerProfile;
+  bool get _learnsVoice => !phone && (standalone || !SharedPreferencesUtil().hasSpeakerProfile);
 
   final CaptureProvider _capture;
   final ConversationProvider _conversations;
@@ -401,6 +419,7 @@ class PipelineActivationCapture
   @override
   Future<ActivationStart> start() async {
     try {
+      if (phone) return await _startPhone();
       if (pausedPendant(_capture)) return ActivationStart.paused;
       if (_busy) return ActivationStart.busy;
       _engaged = true;
@@ -456,6 +475,63 @@ class PipelineActivationCapture
     } catch (e) {
       Logger.debug('Activation capture could not start: $e');
       return ActivationStart.failed;
+    }
+  }
+
+  /// The phone microphone is running for this dictation, so [cancel] and [finish] must stop it.
+  bool _phoneRunning = false;
+
+  /// Listens through the phone. Reading the permission never asks: without it the reader is shown the
+  /// reason and an Allow button, and only that tap asks. The capture layer has the last word on whether
+  /// the phone may start (a kill switch, a call, another owner), also after the waits below.
+  Future<ActivationStart> _startPhone() async {
+    if (!await _microphoneGranted()) return ActivationStart.needsMicrophone;
+    if (_cancelled) return ActivationStart.failed;
+    _engaged = true;
+    // The phone starts only while Transcribe Later is off, as for the Omi.
+    _suspendedBatch = true;
+    _handedBack = false;
+    await _capture.suspendBatchModeForOnboarding();
+    if (_cancelled || !_capture.canStartPhoneMic) return ActivationStart.failed;
+    try {
+      await _capture.startPhoneMic();
+    } on MicrophonePermissionDenied {
+      return ActivationStart.needsMicrophone;
+    }
+    _phoneRunning = true;
+    if (_cancelled) {
+      // Skipped or left while the phone was starting: it must not keep recording behind the next screen.
+      await _stopPhone();
+      return ActivationStart.failed;
+    }
+    _device = false;
+    _capture.suppressShortCaptureNotice = true;
+    _startIndex = _capture.segments.length;
+    _listeningSince = DateTime.now();
+    _listening = true;
+    // omi-perf-allow: unselected-provider-listener -- Follow capture edges and in-place transcript updates.
+    _capture.addListener(_onCaptureChange);
+    _preview = _capture.livePreview?..addListener(_onCapture);
+    _screenCapturing = _capture.capturingForLiveWords;
+    _preview?.setScreenCapture(_screenCapturing, language: _language);
+    return ActivationStart.listening;
+  }
+
+  /// The one Finish (ux-contract 17.7): stops the phone, seals its audio and processes it. Whatever was
+  /// said becomes a conversation as with any phone recording; a Finish that cannot run falls back to a
+  /// plain stop, so no phone capture is left running into Home.
+  Future<void> _stopPhone() async {
+    if (!_phoneRunning) return;
+    _phoneRunning = false;
+    try {
+      await _capture.finishCaptureWithOutcome(liveConversationId: _ownedLiveId());
+    } on FinishMadeNoRequest {
+      // Nothing was left to process: the capture already stopped.
+    } catch (e) {
+      Logger.debug('Activation phone capture could not finish, stopping it: $e');
+      await _capture
+          .stopPhoneMic()
+          .catchError((Object e) => Logger.debug('Activation phone capture could not stop: $e'));
     }
   }
 
@@ -631,6 +707,10 @@ class PipelineActivationCapture
   Future<ActivationResult> finish({Duration timeout = const Duration(seconds: 30)}) async {
     final transcript = _heard;
     _stopListening();
+    if (phone) {
+      await _stopPhone();
+      return ActivationResult(transcript: transcript);
+    }
     final known = _conversations.conversations.map((c) => c.id).toSet();
     final created = Completer<ServerConversation>();
     void watch() {
@@ -704,6 +784,7 @@ class PipelineActivationCapture
     _stopListening();
     _voice.clear();
     _handBack();
+    await _stopPhone();
   }
 }
 

@@ -321,6 +321,7 @@ final onboardingScenarios = <AuditScenario>[
         OnboardingStepShell(
           child: FirstMemoryStep(
             deviceConnected: false,
+            listensThroughPhone: true,
             onDone: ({required bool made}) {},
             capture: AuditVoiceCapture(device: false, startResult: ActivationStart.needsMicrophone),
           ),

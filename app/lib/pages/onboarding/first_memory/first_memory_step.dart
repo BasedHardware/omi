@@ -6,12 +6,21 @@ import 'package:omi/pages/voice_profile/teach_voice_view.dart';
 import 'package:omi/ui/ui.dart';
 
 /// First run's "Omi is already listening" step: [TeachVoiceView] in the onboarding card. The
-/// reader's talk becomes their first conversation on Home and their voice profile.
+/// reader's talk becomes their first conversation on Home and, through an Omi, their voice profile.
 class FirstMemoryStep extends StatelessWidget {
-  const FirstMemoryStep({super.key, required this.deviceConnected, required this.onDone, this.capture});
+  const FirstMemoryStep({
+    super.key,
+    required this.deviceConnected,
+    required this.onDone,
+    this.capture,
+    this.listensThroughPhone = false,
+  });
 
   /// An Omi is paired and should be streaming.
   final bool deviceConnected;
+
+  /// No Omi, and the phone may record: the step listens through the phone microphone.
+  final bool listensThroughPhone;
 
   /// [made] is true when the reader's talk was handed over to become a conversation.
   final void Function({required bool made}) onDone;
@@ -23,6 +32,7 @@ class FirstMemoryStep extends StatelessWidget {
   Widget build(BuildContext context) {
     return TeachVoiceView(
       deviceConnected: deviceConnected,
+      listensThroughPhone: listensThroughPhone,
       onDone: onDone,
       capture: capture,
       events: TeachVoiceEvents.onboarding,

@@ -69,6 +69,10 @@ class _OfflineHomeProvider extends HomeProvider {
 }
 
 class _IdleCapture extends ChangeNotifier implements CaptureProvider {
+  // The phone may not record here, so the first-memory step is left out without an Omi.
+  @override
+  bool get canStartPhoneMic => false;
+
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }

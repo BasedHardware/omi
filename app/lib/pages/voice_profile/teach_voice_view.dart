@@ -53,8 +53,9 @@ class TeachVoiceEvents {
 /// The one way the app teaches Omi the reader's voice: the reader talks freely for a few sentences
 /// while the live transcript comes in. The talk becomes a real conversation on Home (the recording
 /// is closed on Continue so it is summarized now) and its audio becomes the voice profile. The words
-/// come from the reader's Omi; without one the page asks to connect it first (SCA-4440: the phone
-/// microphone no longer records conversations).
+/// come from the reader's Omi; without one the page asks to connect it first, except on first run
+/// when the capture layer lets the phone record ([listensThroughPhone]): the page then listens through
+/// the phone microphone, and keeps no voice sample.
 ///
 /// Hosts give it a [frame]: first run puts it in the onboarding card (`FirstMemoryStep`), Home and
 /// Settings in a pushed page (`VoiceProfilePage`).
@@ -67,6 +68,7 @@ class TeachVoiceView extends StatefulWidget {
     required this.events,
     this.capture,
     this.standalone = false,
+    this.listensThroughPhone = false,
   });
 
   /// An Omi is paired and should be streaming.
@@ -86,6 +88,11 @@ class TeachVoiceView extends StatefulWidget {
   /// Opened from Home or Settings rather than first run: a new voice sample replaces any existing
   /// profile (the reader chose to redo it), and capture returns to how it was when the page closes.
   final bool standalone;
+
+  /// No Omi, and the capture layer says the phone may record: listen through the phone microphone.
+  /// The microphone is asked for only after the reader taps Allow, with the reason shown. The phone's
+  /// audio stays inside capture, so no voice sample is taught from it.
+  final bool listensThroughPhone;
 
   /// Words heard before Continue appears when no voice sample is being learned: enough for a
   /// summary, not a speech.
@@ -113,14 +120,16 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     }
     return PipelineActivationCapture(
       context,
-      expectDevice: true,
+      expectDevice: !widget.listensThroughPhone,
       standalone: widget.standalone,
+      phone: widget.listensThroughPhone,
     );
   }
 
   _Phase _phase = _Phase.starting;
   bool _left = false;
-  late final bool _learnsVoice = widget.standalone || !SharedPreferencesUtil().hasSpeakerProfile;
+  late final bool _learnsVoice =
+      !widget.listensThroughPhone && (widget.standalone || !SharedPreferencesUtil().hasSpeakerProfile);
 
   /// The voice bar is the step's goal: Continue waits for it, and a full bar moves on by itself.
   late final ValueListenable<double>? _voiceGoal =
@@ -164,7 +173,11 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
 
   /// No Omi to listen through. Tests and the demo bring their own capture.
   bool get _needsDevice =>
-      !widget.deviceConnected && !_connectedHere && widget.capture == null && !DemoActivationCapture.enabled;
+      !widget.deviceConnected &&
+      !widget.listensThroughPhone &&
+      !_connectedHere &&
+      widget.capture == null &&
+      !DemoActivationCapture.enabled;
 
   Future<void> _connectDevice() async {
     OmiHaptics.selection();
@@ -348,7 +361,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         if (talk && !fresh) ...[
           const SizedBox(height: OmiSpacing.xs),
           Text(
-            l10n.firstMemoryFreeTalkDevice,
+            widget.listensThroughPhone ? l10n.firstMemoryFreeTalkPhone : l10n.firstMemoryFreeTalkDevice,
             style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
           ),
           const SizedBox(height: OmiSpacing.xs),
@@ -382,7 +395,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             text: _capture.liveText,
             level: _capture.level,
             listening: _phase == _Phase.listening,
-            source: l10n.firstMemoryListeningDevice,
+            source: widget.listensThroughPhone ? l10n.firstMemoryListeningPhone : l10n.firstMemoryListeningDevice,
           ),
       ],
       [

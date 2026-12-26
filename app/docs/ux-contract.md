@@ -459,7 +459,8 @@ primary action (Finish: `test/widgets/finish_outcome_test.dart`).
 7. **One job, one path.** Two controls that do the same thing call the same function and give the
    same feedback (Finish and Wrap Up; Share and the visibility menu). The phone mic has one Start
    (Record with Phone Mic in the sheet behind a disconnected or unpaired device pill, offered while
-   the capture layer says it may start; while it records the pill reads Phone and its running length)
+   the capture layer says it may start; while it records the pill reads Phone and its running length),
+   plus first run's voice step when no Omi is connected, which calls the same `startPhoneMic`,
    and no Stop of its own: Finish on its Listening page, or End on its conversation, is one Finish request that
    stops the phone, seals its audio and processes it, sent even when nothing was heard
    (`finishLiveCapture`, `finishPhoneCapture`). A failed Finish reports failed; it never offers to

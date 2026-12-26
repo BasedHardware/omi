@@ -17,6 +17,7 @@ import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/retention_tuning.dart';
@@ -41,7 +42,8 @@ int pocketOnboardingAfterSkips(int index, List<String> skip) {
 /// paywall (and its 30-day upsell, both owned by the wrapper, which may offer them after pairing
 /// instead through [afterPairing]): one screen per permission, language
 /// (before pairing, so the first conversation is transcribed in it), pairing, "Omi is already
-/// listening" (the reader's first real conversation and their voice profile), the device walkthrough
+/// listening" (the reader's first real conversation, through their Omi or else the phone microphone when capture lets it
+/// record, and their voice profile when an Omi hears it), the device walkthrough
 /// when an Omi CV1 connected, how did you find us, and which AI they use, with live examples of what a connected one can do. The name comes first, and only when sign-in
 /// did not provide one, so every later step (Omi's spoken greeting included) already uses it. The
 /// wrapper still owns completion through [onComplete].
@@ -92,12 +94,16 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// An Omi was connected when the first-memory step opened; the step listens through it.
   bool _deviceConnected = false;
 
+  /// No Omi was connected when the first-memory step opened, and the capture layer said the phone may
+  /// record: the step listens through the phone microphone.
+  bool _listensThroughPhone = false;
+
   /// v3: the name moved from last to first. v2: permissions split, language before pairing, first
   /// memory added.
   static String resumeKey(String uid) => 'onboarding/pocket/v3/resumeStep/$uid';
 
-  /// Set when the flow went past the first-memory step for want of an Omi; cleared when the step
-  /// opens. Kept on disk so Back takes the same path after a relaunch.
+  /// Set when the flow went past the first-memory step for want of an Omi or a phone that may record;
+  /// cleared when the step opens. Kept on disk so Back takes the same path after a relaunch.
   static String voiceStepBypassedKey(String uid) => 'onboarding/pocket/v3/voiceStepBypassed/$uid';
 
   bool get _voiceStepBypassed => SharedPreferencesUtil().getBool(voiceStepBypassedKey(SharedPreferencesUtil().uid));
@@ -128,11 +134,16 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     return devices.isConnected && devices.connectedDevice != null;
   }
 
-  /// The first-memory step listens through an Omi (the phone microphone no longer records,
-  /// SCA-4440). Without one it could only ask to pair again, one screen after the reader said Not
-  /// Now or pairing failed, so the flow goes past it. Read when the step would open, never from
-  /// what pairing reported: a pendant can connect or drop while an offer is on screen.
-  bool get _canTeach => _omiConnected || DemoActivationCapture.enabled;
+  /// Whether the capture layer lets the phone microphone start now (a kill switch, a call, another
+  /// owner or an unsupported platform say no).
+  bool get _phoneMayRecord => context.read<CaptureProvider?>()?.canStartPhoneMic ?? false;
+
+  /// The first-memory step listens through an Omi, or through the phone microphone when no Omi is
+  /// connected and capture lets the phone record. With neither it could only ask to pair again, one
+  /// screen after the reader said Not Now or pairing failed, so the flow goes past it. Read when the
+  /// step would open, never from what pairing reported: a pendant can connect or drop while an offer
+  /// is on screen.
+  bool get _canTeach => _omiConnected || _phoneMayRecord || DemoActivationCapture.enabled;
 
   /// Steps the tuning payload leaves out (`onboarding_skip`). Only these four can be named: the
   /// name, each permission, the language and pairing are always shown.
@@ -144,10 +155,13 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
       index == kFirstMemoryPage ? _resolveFirstMemory() : index, RetentionList.onboardingSkip.value);
 
   int _resolveFirstMemory() {
-    final teach = _canTeach && !_skipped('first_memory');
+    final omi = _omiConnected;
+    final phone = !omi && _phoneMayRecord;
+    final teach = (omi || phone || DemoActivationCapture.enabled) && !_skipped('first_memory');
     final key = voiceStepBypassedKey(SharedPreferencesUtil().uid);
     if (teach) {
-      _deviceConnected = _omiConnected;
+      _deviceConnected = omi;
+      _listensThroughPhone = phone;
       SharedPreferencesUtil().remove(key);
     } else {
       SharedPreferencesUtil().saveBool(key, true);
@@ -281,7 +295,11 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
         // connected since; leaving it again picks the next step from the connection then.
         return PocketPairingStep(onDone: _leavePairing, advanceOnReconnect: !_voiceStepBypassed);
       case kFirstMemoryPage:
-        return FirstMemoryStep(deviceConnected: _deviceConnected, onDone: _leaveFirstMemory);
+        return FirstMemoryStep(
+          deviceConnected: _deviceConnected,
+          listensThroughPhone: _listensThroughPhone,
+          onDone: _leaveFirstMemory,
+        );
       case kFoundOmiPage:
         return FoundOmiWidget(goNext: () => _step('Found Omi', kAgentsPage));
       case kAgentsPage:
@@ -308,7 +326,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
       case kFirstMemoryPage:
         _show(kPairingPage);
       // Back the way the reader came: past the first-memory step goes to pairing; through it reopens
-      // it only while an Omi is still there to listen.
+      // it only while an Omi, or the phone microphone, is still there to listen.
       case kFoundOmiPage:
         _show(_beforeFoundOmi);
       case kAgentsPage:
