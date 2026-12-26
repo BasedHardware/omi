@@ -229,7 +229,7 @@ func TestDueChargeWaitsForACompleteFirstComparison(t *testing.T) {
 	ctx := t.Context()
 	if err := f.queue.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 		c := coveredChunk{key: clipKey(102000), at: span{102000, 102040}, dated: true, due: true}
-		read, err := f.compareRecordings(ctx, sc.Admitting(), []coveredChunk{c}, false)
+		read, err := f.compareRecordings(ctx, sc.Admitting(), []coveredChunk{c}, false, false)
 		if _, ok := read[c.key]; ok {
 			t.Error("a partial comparison settled the first due charge")
 		}
