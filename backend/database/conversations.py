@@ -37,7 +37,7 @@ from functools import partial, wraps
 from datetime import datetime, timedelta, timezone
 from time import perf_counter_ns, time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
-from database import chat_edits
+from database import chat_edits, conversation_effect_fence
 from database import folders as folders_db
 from database import users as users_db
 from database.dream_dirty import after_write
@@ -5793,6 +5793,7 @@ def update_conversation_segments(
     require_row: Optional[Callable[[dict], bool]] = None,
     guard: Optional[Callable[[Any], None]] = None,
     on_end_tail: Optional[Callable[[str], None]] = None,
+    finish_upload: tuple[str, datetime, list[str]] | None = None,
 ):
     """Merge live speech transactionally against the current receipt and pinned timeline.
 
@@ -5841,6 +5842,49 @@ def update_conversation_segments(
             return False
         if guard is not None:
             guard(transaction)
+        terminal = {}
+        if finish_upload is not None:
+            session_id, revision, expected_words = finish_upload
+            # A replay may extend only the exact snapshot whose words it compared.
+            if (
+                revision is None
+                or firestore_revision_datetime(doc_snapshot.update_time) != revision
+                or (current.get('external_data') or {}).get('from_segments_client_session_id') != session_id
+                or current.get('deleted')
+                or current.get('recording')
+                or current.get('has_transcript_corrections')
+                or current.get('sync_live_target')
+                or current.get('sync_merged_into')
+                or not segments
+                or current.get('status') not in ('completed', 'in_progress', 'processing')
+                or (current.get('status') == 'processing' and not current.get('deferred'))
+                or (current.get('finalization_job_id') and current.get('finalization_status') in ('queued', 'leased'))
+            ):
+                return False
+            try:
+                conversation_effect_fence.require_active_account(transaction, client, uid)
+                for identity in (conversation_id, session_id):
+                    conversation_effect_fence.require_conversation_not_tombstoned(transaction, client, uid, identity)
+            except conversation_effect_fence.ConversationEffectFenced:
+                return False
+            terminal = claim_conversation_status_in_txn(
+                current,
+                expected_status=current['status'],
+                claimed_status=ConversationStatus.completed.value,
+                extra_updates={'deferred': False},
+            )
+            if terminal is None:
+                return False
+            # A display read may have hydrated identities or failed to decode. Append
+            # only to the verified stored segments and never rewrite an identical body.
+            try:
+                base = decode_transcript_segments_verified(
+                    uid, current.get('transcript_segments', []), bool(current.get('transcript_segments_compressed'))
+                )
+            except TranscriptSegmentsDecodeError:
+                return False
+            if [word for s in base for word in (s.get('text') or '').split()] != expected_words:
+                return False
         doc_level = current.get('data_protection_level') or data_protection_level or 'standard'
         receipt = decode_manual_speaker_assignments(
             uid, current.get('manual_speaker_assignments'), bool(current.get('manual_speaker_assignments_compressed'))
@@ -5869,6 +5913,8 @@ def update_conversation_segments(
         if remap:
             receipt = remap_absorbed_receipt(receipt, remap)
         incoming = planned.segments if planned is not None else list(segments)
+        if finish_upload is not None:
+            incoming = [*base, *incoming]
         if planned is not None:
             # Inference may update identity fields, never replay cached text/spans.
             identities = {s.get('id'): s for s in segments}
@@ -5931,6 +5977,7 @@ def update_conversation_segments(
         # Numeric snapshots never count as transcript content or reach live deltas.
         accepted = [{k: v for k, v in segment.items() if k != match_scores.FIELD} for segment in accepted]
         update_payload = {
+            **terminal,
             'transcript_segments': accepted,
             # Once a live generation has received content, empty cleanup must
             # never reclaim it even if an older in-memory snapshot is empty.

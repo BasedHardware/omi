@@ -560,6 +560,12 @@ Uploads carrying BYOK keys, deployments without Cloud Tasks and the developer AP
 run the notes in the API process, because a job cannot hold request keys and the
 developer API answers with the finished conversation.
 
+A desktop retry can replace the Mac's local words on success. Compare the ordered
+words for the same upload session before acknowledging it. If the server has only
+a prefix, commit the missing words under a revision check before returning 200.
+Keep existing segment identities and speaker assignments. A conflict or a lost
+write race returns the existing retryable 503 before starting notes.
+
 A delete during processing wins: the job finds the row gone, or the recording's
 session id tombstoned, and writes nothing. See the
 [change note](changes/2026-12-22-from-segments-durable-handoff.md).

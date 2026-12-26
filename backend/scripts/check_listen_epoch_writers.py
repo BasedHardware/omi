@@ -299,6 +299,11 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Unconditional status update (conversations.py:4088). No production caller in database/utils/routers/services, only tests and scripts',
     ),
+    'backend/database/conversations.py::update_conversation_segments': _writer(
+        NOT_LIVE,
+        'Only finish_upload changes status. It requires the desktop upload session and revision, '
+        'refuses recordings and live sync targets, and cannot flush a leased producer.',
+    ),
     'backend/database/conversations_v3.py::claim_audio_purge': _writer(
         NOT_LIVE,
         "Refuses unless status=='completed' (conversations_v3.py:3024). Donors get only custody-field clears (2971-2983)",

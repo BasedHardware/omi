@@ -353,3 +353,118 @@ def test_inline_notes_run_outside_the_shared_postprocess_pool(store, client, byo
 
     assert client.post(PATH, json=_body()).status_code == 200
     assert [name.startswith('from-segments') for name in threads] == [True]
+
+
+@pytest.mark.parametrize('state', ['in_progress', 'completed', 'deferred', 'empty'])
+def test_longer_upload_saves_tail_before_ack_without_calling_a_key(store, client, byok, monkeypatch, state):
+    conversation_id = developer._from_segments_conversation_id('uid1', 'session-1')
+    now = datetime.now(timezone.utc)
+    row = store.rows[conversation_id] = {
+        'id': conversation_id,
+        'external_data': {'from_segments_client_session_id': 'session-1'},
+        'status': {'deferred': 'processing', 'empty': 'completed'}.get(state, state),
+        'deferred': state == 'deferred',
+        'updated_at': now,
+        'transcript_segments': [] if state == 'empty' else [{'id': 'original', 'text': 'hello', 'speaker': 'edited'}],
+    }
+
+    def extend(_uid, cid, segments, *, finish_upload):
+        assert cid == conversation_id and finish_upload == ('session-1', now, [] if state == 'empty' else ['hello'])
+        row.update(transcript_segments=row['transcript_segments'] + segments, status='completed', deferred=False)
+        return True
+
+    monkeypatch.setattr(conversations_db, 'update_conversation_segments', extend)
+    for _ in range(2):
+        assert client.post(PATH, json=_body()).status_code == 200
+    if state == 'empty':
+        assert [s['text'] for s in row['transcript_segments']] == ['hello world']
+    else:
+        assert [s['text'] for s in row['transcript_segments']] == ['hello', 'world']
+        assert row['transcript_segments'][0]['speaker'] == 'edited'
+    assert store.jobs == []
+    developer.process_conversation.assert_not_called()
+
+
+@pytest.mark.parametrize('text', ['hello there', 'hello', 'other hello world', ''])
+def test_mismatched_or_uncommitted_words_never_get_acknowledged(store, client, byok, monkeypatch, text):
+    cid = developer._from_segments_conversation_id('uid1', 'session-1')
+    store.rows[cid] = {
+        'id': cid,
+        'status': 'completed',
+        'updated_at': datetime.now(timezone.utc),
+        'external_data': {'from_segments_client_session_id': 'session-1'},
+        'transcript_segments': [{'text': text}],
+    }
+    write = MagicMock(return_value=False)
+    monkeypatch.setattr(conversations_db, 'update_conversation_segments', write)
+    assert client.post(PATH, json=_body()).status_code == 503
+    assert write.call_count == int(text in ('hello', ''))
+    developer.process_conversation.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'case', ['append', 'empty', 'revision', 'words', 'session', 'row', 'account', 'worker', 'edits']
+)
+def test_desktop_receipt_commits_only_against_the_verified_revision(monkeypatch, case):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
+
+    revision = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', revision, raising=False)
+    monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda uid: None)
+    key = ('users', 'uid', 'conversations', 'row')
+    row = {
+        'id': 'row',
+        'status': 'processing',
+        'deferred': True,
+        'external_data': {'from_segments_client_session_id': 'session'},
+        'transcript_segments': (
+            []
+            if case == 'empty'
+            else [{'id': 'original', 'text': 'hello', 'speaker': 'edited', 'start': 0.0, 'end': 1.0}]
+        ),
+    }
+    if case == 'worker':
+        row.update(finalization_job_id='job', finalization_status='leased')
+    if case == 'edits':
+        row.update(has_transcript_corrections=True)
+    db = StrictFirestore({key: row}, require_begun=True)
+    if case in ('row', 'session'):
+        db.rows[('users', 'uid', conversation_tombstones.COLLECTION, case)] = {}
+    if case == 'account':
+        db.rows[('account_deletions', 'uid')] = {'wipe_status': 'in_progress'}
+    expected = [] if case in ('empty', 'words') else ['hello']
+    tail = [{'id': 'new', 'text': 'world', 'start': 1.0, 'end': 2.0}]
+    ok = conversations_db.update_conversation_segments(
+        'uid',
+        'row',
+        tail,
+        firestore_client=db,
+        finish_upload=('session', revision.replace(year=2025) if case == 'revision' else revision, expected),
+    )
+    saved = db.rows[key]
+    if case not in ('append', 'empty'):
+        assert not ok and saved == row
+        return
+    assert ok and saved['status'] == 'completed' and not saved['deferred']
+    decoded = conversations_db.decode_transcript_segments_verified(
+        'uid', saved['transcript_segments'], bool(saved.get('transcript_segments_compressed'))
+    )
+    assert [s['text'] for s in decoded] == expected + [s['text'] for s in tail]
+    if expected:
+        assert decoded[0]['id'] == 'original' and decoded[0]['speaker'] == 'edited'
+
+
+def test_resegmented_server_superset_needs_no_write_or_job(store, client, monkeypatch):
+    cid = developer._from_segments_conversation_id('uid1', 'session-1')
+    store.rows[cid] = {
+        'id': cid,
+        'status': 'completed',
+        'external_data': {'from_segments_client_session_id': 'session-1'},
+        'transcript_segments': [{'text': 'hello'}, {'text': 'world again'}],
+    }
+    write = MagicMock()
+    monkeypatch.setattr(conversations_db, 'update_conversation_segments', write)
+    assert client.post(PATH, json=_body()).status_code == 200
+    write.assert_not_called()
+    developer.process_conversation.assert_not_called()
+    assert not store.jobs
