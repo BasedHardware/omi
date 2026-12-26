@@ -361,6 +361,17 @@ def test_an_equal_task_on_another_day_goes_on_too(mine, its, moving):
     assert len(moved) == moving
 
 
+@pytest.mark.parametrize('others, moving', [([], []), ([None], ['old'])])
+def test_a_done_new_task_with_another_date_stands_for_the_old_one(others, moving):
+    """The merged notes can date a task anew. Only if they wrote one with the old date too is the done one another."""
+    said = lambda due_at, **more: {'description': 'Call mom', 'source': 'conversation', 'due_at': due_at, **more}
+    new = {'new0': said(datetime(2027, 1, 2, tzinfo=timezone.utc), completed=True)}
+    new.update({f'new{number}': said(due, deleted=True) for number, due in enumerate(others, 1)})
+    ledger = {key('Call mom'): [*new]}
+    found = carry({'old': said(None)}, {}, ['Call mom'], {}, new, {}, ledger, lambda _, number: f'new{number}')
+    assert list(found[1]) == moving
+
+
 def test_edits_and_hard_deletion_after_enrollment_are_not_recreated(world):
     world.write(['Send report'])
     world.store.rows[task_path('original')].update(description='My edited title', due_at=NOW, completed=True)

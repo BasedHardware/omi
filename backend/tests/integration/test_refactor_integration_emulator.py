@@ -1069,6 +1069,7 @@ def test_a_crowded_store_stops_a_reprocess_before_anything_goes(world, monkeypat
         broken.setattr(action_item_refresh, '_membership', crowded)
         with pytest.raises(ValueError):
             _notes_write(owner, target.id, 'Water the plants', trigger=ProcessingTrigger.USER_REPROCESS)
+        assert not process_conversation.delete_action_item_vectors_batch.called
         crowded.side_effect = action_item_refresh.RefreshBudgetExceeded
         assert action_item_refresh.replaceable(owner, target.id) is None
     assert _living(user, target.id) == ['Call the plumber']
