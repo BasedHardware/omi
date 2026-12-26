@@ -290,30 +290,39 @@ func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metere
 	return all, fresh, metered, rows.Err()
 }
 
-// waitingSQL counts a held file in every month Go may charge it to by itself: this month, which
-// the next upload's decision names, and those of the decisions that are still current. The
-// minute more is for a release that began in time and commits after it. A file that was over the
-// cap is charged to the month it was held in, whenever it goes.
+// waitingSQL counts each file in the month it is charged to. For these that month is not certain
+// yet, so they count in every month around now and in those of the decisions still current too:
+//   - a held one goes to the month of the decision that releases it, or to its own when the
+//     release is funded;
+//   - so does one whose hold ran out, while a covered release can still reopen it;
+//   - Python charges a journal's on the day it reads the result.
+//
+// One that was over the cap is charged to the month it was held in, whenever it goes. The minute
+// more than a decision lives is for a release that began in time and commits after it.
 const waitingSQL = `WITH files AS (
  SELECT COALESCE(c.metadata->>'hold_period',c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')) AS period,
  CASE WHEN c.state='complete' THEN c.speech_seconds ELSE c.capture_end_s-c.capture_start_s END AS seconds,
- c.state='pending' AND ` + parkedChunk + ` AND NOT COALESCE(c.metadata ? 'hold_period',false) AS held
+ c.state='failed' OR (c.state='pending' AND ` + parkedChunk + ` AND NOT COALESCE(c.metadata ? 'hold_period',false))
+  OR COALESCE(c.metadata ?| ARRAY['journal_generation','journal_content'],false) AS open
  FROM session_chunks c WHERE c.uid=$1 AND c.kind='external_upload' AND NOT ` + byokChunk + `
- AND (c.state IN ('pending','reserved') OR (c.state='complete' AND c.metadata ? 'speech_due'))
+ AND (c.state IN ('pending','reserved') OR (c.state='complete' AND c.metadata ? 'speech_due') OR (` + expiredHold + ` AND ` + copyKept + `))
  ), months AS (
  SELECT to_char(to_timestamp(at) AT TIME ZONE 'UTC','YYYY-MM') AS period FROM unnest(ARRAY[$3::float8,$4::float8]) AS at
  UNION SELECT period FROM session_audio_reservations WHERE uid=$1 AND request_key=$2||period AND seconds>=$3::float8)
- SELECT period,sum(seconds) FROM (SELECT period,seconds FROM files WHERE NOT held
- UNION ALL SELECT m.period,f.seconds FROM files f CROSS JOIN months m WHERE f.held) AS waiting GROUP BY period`
+ SELECT period,sum(seconds) FROM (SELECT period,seconds FROM files
+ UNION ALL SELECT m.period,f.seconds FROM files f JOIN months m ON m.period<>f.period WHERE f.open) AS waiting GROUP BY period`
 
-// OwnerWaiting is the most the owner's files can still add to each month without a new file, a
-// release somebody asks for, or a failed file that is sent again. Files Python charges itself, a
-// journal's and those that were over the cap, are here until they are transcribed.
+// waitingKept is how long a caller may use an answer: a month that begins meanwhile is in it.
+const waitingKept = 5 * time.Minute
+
+// OwnerWaiting is the most the owner's files can still add to each month without a new file or a
+// failed one that is sent again. Files Python charges itself, a journal's and those that were over
+// the cap, are here until they are transcribed.
 // A caller that needs both reads this before OwnerSpeech: a file that settles in between is
 // then in both, never in neither.
 func (s *Store) OwnerWaiting(ctx context.Context, uid string, now time.Time) (map[string]float64, error) {
 	since := float64(now.Add(-claimTTL - time.Minute).Unix())
-	rows, err := s.pool.Query(ctx, waitingSQL, uid, claimAtKey, since, float64(now.Unix()))
+	rows, err := s.pool.Query(ctx, waitingSQL, uid, claimAtKey, since, float64(now.Add(waitingKept).Unix()))
 	if err != nil {
 		return nil, err
 	}

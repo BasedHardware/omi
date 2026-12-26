@@ -71,6 +71,10 @@ func TestOnlyFilesThatCanStillBeChargedWait(t *testing.T) {
 	}
 	admitWithMetadata(t, s, "journal", 1000, 100, `{"journal_content":"c"}`, funded)
 	waitingFor(t, s, "journal", map[string]float64{thisMonth(): 100})
+	next := time.Now().AddDate(0, 0, 40) // Python charges it on the day it reads the result
+	if got, err := s.OwnerWaiting(t.Context(), "journal", next); err != nil || got[thisMonth()] != 100 || got[next.UTC().Format("2006-01")] != 100 {
+		t.Fatalf("a journal file waits for %v: %v", got, err)
+	}
 	// Python charges it to the month it was held in, also when it goes later.
 	admitWithMetadata(t, s, "cap", 1000, 100, `{"hold_content":"c","hold_period":"`+lastMonth()+`"}`, funded)
 	waitingFor(t, s, "cap", map[string]float64{lastMonth(): 100})
@@ -106,11 +110,14 @@ func TestAHeldFileWaitsInEveryMonthItCanBeReleasedIn(t *testing.T) {
 		}
 		waitingFor(t, s, "held", c.want)
 	}
-	// Ten minutes into a month, Python's last answer may still be for the one before.
-	start := time.Date(2027, 3, 1, 0, 10, 0, 0, time.UTC)
+	// Ten minutes into a month, Python's last answer may still be for the one before. Its own
+	// month stays: a funded release names none.
+	start := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
 	for now, want := range map[time.Time]map[string]float64{
-		start:                       {"2027-02": 100, "2027-03": 100},
-		start.Add(10 * time.Minute): {"2027-03": 100},
+		start.Add(-10 * time.Minute): {month: 100, "2027-02": 100},
+		start.Add(-2 * time.Minute):  {month: 100, "2027-02": 100, "2027-03": 100}, // the caller may still use it in March
+		start.Add(10 * time.Minute):  {month: 100, "2027-02": 100, "2027-03": 100},
+		start.Add(20 * time.Minute):  {month: 100, "2027-03": 100},
 	} {
 		got, err := s.OwnerWaiting(t.Context(), "held", now)
 		if err != nil || !maps.Equal(got, want) {
@@ -296,4 +303,55 @@ func TestAFileWhoseRepeatCheckIsOpenWaitsWithItsSpeech(t *testing.T) {
 	// A transcribed file is not held any more, whatever is left of its hold.
 	f.exec(`UPDATE session_chunks SET ready_at='infinity',metadata=metadata||'{"speech_due":true,"free_period":"2026-01"}'::jsonb`)
 	waitingFor(t, f.Store, "owner", map[string]float64{"2026-01": 30})
+}
+
+// A release for an owner who is funded by then names no month: the file goes to its own.
+func TestAHeldFileOfAnEarlierMonthIsSeenBeforeAFundedRelease(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.exec(`UPDATE session_chunks SET received_at=received_at-interval '31 days'`)
+	var own string
+	if err := f.pool.QueryRow(t.Context(), `SELECT to_char(received_at AT TIME ZONE 'UTC','YYYY-MM') FROM session_chunks`).Scan(&own); err != nil {
+		t.Fatal(err)
+	}
+	waitingFor(t, f.Store, "owner", map[string]float64{own: 40, thisMonth(): 40})
+	if got := f.release("payment", fullCover, false); got.Chunks != 1 {
+		t.Fatalf("release = %+v", got)
+	}
+	waitingFor(t, f.Store, "owner", map[string]float64{own: 40})
+	f.transcribe(30)
+	waitingFor(t, f.Store, "owner", map[string]float64{})
+	all, _, _, err := f.OwnerSpeech(t.Context(), "owner")
+	if err != nil || !maps.Equal(all, map[string]float64{own: 30}) {
+		t.Fatalf("charged %v: %v", all, err)
+	}
+}
+
+// A scheduled job reopens a file whose hold ran out, while its copy is kept, into the month of
+// that day's decision.
+func TestAFileWhoseHoldRanOutWaitsUntilItCannotBeReopened(t *testing.T) {
+	f := newCoverFixture(t)
+	f.DisableRepeatCheck = true
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.expire("owner")
+	f.exec(`UPDATE session_chunks SET received_at=received_at-interval '31 days'`)
+	stored := func(age string) {
+		t.Helper()
+		f.exec(`UPDATE session_chunks SET object_generation=1000000*extract(epoch FROM statement_timestamp()-$1::text::interval)`, age)
+	}
+	stored("14 days")
+	waitingFor(t, f.Store, "owner", map[string]float64{})
+	stored("1 hour")
+	look, done := follow(t, f.Store, "owner")
+	look()
+	got, err := f.ReleasePaid(t.Context(), "owner", "payment", &session.AllowanceClaim{Seconds: 90, Period: thisMonth()}, false)
+	if err != nil || got.Reopened != 1 {
+		t.Fatalf("release = %+v, %v", got, err)
+	}
+	look()
+	f.transcribe(30)
+	done()
+	if cost := speechOf(t, f.Store, "owner"); cost != 30 {
+		t.Fatalf("this month cost %v, want 30", cost)
+	}
 }
