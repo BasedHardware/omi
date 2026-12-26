@@ -21,7 +21,7 @@ class HeldAccountButton extends StatelessWidget {
   final ValueChanged<SuperwallPaywallActionAction> onAction;
 
   // The paywalls are always light, and this matches the Restore label across from it.
-  static const _color = Color(0xFF9A9AA0); // omi-ux-allow: color-literal -- fixed light design canvas
+  static final _color = Colors.black.withValues(alpha: 0.38);
 
   Future<void> _signOut(BuildContext context) async {
     if (!await confirmSignOut(context)) return;
