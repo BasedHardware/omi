@@ -222,9 +222,11 @@ jobs:
           DART_PR_SELECTION: ${{ vars.DART_PR_SELECTION }}
           DART_PR_SHARDING: ${{ vars.DART_PR_SHARDING }}
         run: |
-          git sparse-checkout add '/.github/scripts/select_dart_tests.py' \
-            '/app/lib/**/*.dart' '/app/lib/l10n/*.arb' '/app/test/**/*.dart' \
-            '/app/integration_test/**/*.dart' '/app/tool/**/*.dart'
+          if [[ "$(git config --bool core.sparseCheckout)" == true ]]; then
+            git sparse-checkout add '/.github/scripts/select_dart_tests.py' \
+              '/app/lib/**/*.dart' '/app/lib/l10n/*.arb' '/app/test/**/*.dart' \
+              '/app/integration_test/**/*.dart' '/app/tool/**/*.dart'
+          fi
           changed="$RUNNER_TEMP/dart-changed-files"
           scripts/changed-files "$DIFF_BASE...HEAD" > "$changed" || : > "$changed"
           python3 .github/scripts/select_dart_tests.py --base "$DIFF_BASE" \

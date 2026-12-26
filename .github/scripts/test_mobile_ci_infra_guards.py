@@ -49,6 +49,7 @@ Infrastructure failures on mobile-app-checks.yml:
   commit SHA, which GitHub resolves without a moving ref.
 """
 
+import json
 import os
 import re
 import shutil
@@ -295,6 +296,49 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertEqual(len(runs), 3)
         for command in runs:
             self.assertRegex(command.replace("\\\n", " "), r"test\.sh\s+-j 4\b")
+
+    def test_dart_plan_reads_the_same_graph_from_full_and_sparse_checkouts(self):
+        plan = next(step for step in self.jobs["changes"]["steps"] if step.get("id") == "dart_plan")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                               cwd=root, capture_output=True, check=True, timeout=15)
+
+            git("init", "-q")
+            for name in ("scripts/changed-files", ".github/scripts/select_dart_tests.py"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(REPO_ROOT / name, root / name)
+            files = {
+                "app/lib/l10n/app_en.arb": '{"welcome":"hello"}',
+                "app/lib/home.dart": "context.l10n.welcome",
+                "app/test/home_test.dart": "import 'package:omi/home.dart';",
+                "app/test/perf/app_budget_test.dart": "",
+                "app/test/unit/unrelated_test.dart": "",
+            }
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            git("add", ".")
+            git("commit", "-qm", "base")
+            (root / "app/lib/l10n/app_en.arb").write_text('{"welcome":"hi"}')
+            git("commit", "-qam", "change")
+            for sparse in (False, True):
+                if sparse:
+                    git("sparse-checkout", "set", "--no-cone", "/scripts/changed-files")
+                    self.assertFalse((root / "app/test/home_test.dart").exists())
+                output = root / f"output-{sparse}"
+                subprocess.run(
+                    ["bash", "-e", "-c", plan["run"]], cwd=root, capture_output=True, check=True, timeout=20,
+                    env=dict(os.environ, RUNNER_TEMP=temp, GITHUB_OUTPUT=str(output), DIFF_BASE="HEAD^",
+                             DART_PR_SELECTION="", DART_PR_SHARDING="", GITHUB_STEP_SUMMARY=""),
+                )
+                fields = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(fields["shard_count"], "1")
+                self.assertEqual(json.loads(fields["shards"]), [
+                    {"id": 1, "files": "test/home_test.dart\ntest/perf/app_budget_test.dart"}
+                ])
 
     def test_dart_gate_requires_success_and_each_planned_receipt(self):
         gate = self.jobs["analyze-and-test"]
