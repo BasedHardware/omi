@@ -17,6 +17,12 @@ from database import apps as apps_db  # noqa: E402
 from utils import apps as apps_utils  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def confirmed_installs(monkeypatch):
+    access = {'capability:external_integration', 'trigger:transcript_processed'}
+    monkeypatch.setattr(apps_utils.app_state, 'get_app_grants', lambda uid, ids: {key: access for key in ids})
+
+
 class _PassThroughCache:
     def get_or_fetch(self, _key, fetcher, ttl=None):
         return fetcher()
