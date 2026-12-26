@@ -45,6 +45,7 @@ def test_support_can_open_one_for_its_owner_and_undo_it(account, fake_firestore,
     from scripts.support import ops
     from utils.support import early_recordings
 
+    monkeypatch.setattr(early_recordings, 'PROOF_RULE_APPROVED', True)
     monkeypatch.setattr(early_recordings, '_firestore_client', lambda: fake_firestore)
 
     def support(command, *options):
