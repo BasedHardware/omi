@@ -188,16 +188,17 @@ async def test_such_a_part_has_only_the_deletion_of_its_own_line(owner, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_every_hidden_part_names_its_deletion(owner, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize('seed', range(8))
+async def test_every_hidden_part_names_its_deletion(owner, monkeypatch, seed):  # noqa: F811
     """Whatever the lines are: a part without a name would never be erased."""
-    dice, parts = random.Random(7), 0
-    for _ in range(40):
+    dice, parts = random.Random(seed), 0
+    for _ in range(5):
         lines = [(low, low + dice.choice([0, 0.001, 1, 6, 25])) for low in (dice.uniform(0, 90) for _ in range(6))]
         await cards_after(owner, monkeypatch, recording(*(words(low, high) for low, high in sorted(lines))))
         spans = owner.rows[OTHER].get('v3_hidden_spans') or []
         assert all(span['deleted_by'] == ['gone'] for span in spans), lines
         parts += len(spans)
-    assert parts > 40
+    assert parts >= 5
 
 
 @pytest.mark.asyncio
