@@ -1,28 +1,52 @@
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/http/shared.dart' show accountDeletionCodes;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/startup_auth.dart';
 
+const _tooSlow = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.transport, detail: 'too_slow'));
+const _refused = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.authTerminal));
+
+/// Ending a refused session takes a few seconds, and only then does the request itself return.
+ApiResult<AccountDeletionStatus> _noAnswerInTime() =>
+    AuthService.instance.captureSessionSnapshot() == null ? _refused : _tooSlow;
+
+/// With [allowCachedOfflineAccount] (see [canUseCachedAccountOffline]) a server that gives no clear answer in time
+/// does not keep the app closed (see [AccountDeletionStatus.unanswered]).
 Future<ApiResult<AccountDeletionStatus>> readAccountDeletionForSignIn({
   AccountDeletionApi api = const AccountDeletionApi(),
   void Function(ApiFallbackEvent)? fallback,
   bool allowCachedOfflineAccount = false,
 }) async {
-  final result = await api.status();
+  final answer = api.status();
+  final result =
+      await (allowCachedOfflineAccount ? answer.timeout(startupAuthTimeout, onTimeout: _noAnswerInTime) : answer);
   if (result case ApiFailure<AccountDeletionStatus>(:final problem)) {
-    if (problem.kind == ApiProblemKind.transport && allowCachedOfflineAccount) {
-      (fallback ?? recordFallback)(
-          const ApiFallbackEvent(reason: ApiFallbackReason.offline, outcome: ApiFallbackOutcome.degraded));
-      return const ApiSuccess(AccountDeletionStatus());
+    if (accountDeletionCodes.contains(problem.detail)) {
+      return const ApiSuccess(AccountDeletionStatus(pendingDeletion: true));
     }
     if (problem.statusCode == 404 || problem.statusCode == 405) {
       (fallback ?? recordFallback)(
           const ApiFallbackEvent(reason: ApiFallbackReason.error, outcome: ApiFallbackOutcome.degraded));
       return const ApiSuccess(AccountDeletionStatus());
+    }
+    // A session the server or Firebase refuses is an answer, also when it could not be renewed after that.
+    final refused = problem.kind == ApiProblemKind.authTerminal ||
+        (problem.kind == ApiProblemKind.authTransient && problem.statusCode != null);
+    if (allowCachedOfflineAccount && !refused) {
+      final reason = switch (problem.kind) {
+        _ when identical(result, _tooSlow) => ApiFallbackReason.timeout,
+        ApiProblemKind.transport || ApiProblemKind.authTransient => ApiFallbackReason.offline,
+        _ => ApiFallbackReason.error,
+      };
+      (fallback ?? recordFallback)(ApiFallbackEvent(reason: reason, outcome: ApiFallbackOutcome.degraded));
+      return ApiSuccess(AccountDeletionStatus(unanswered: reason));
     }
   }
   return result;

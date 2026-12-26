@@ -43,6 +43,8 @@ func TestDeletedSpanCoverage(t *testing.T) {
 		"hole between cuts":    {spans: []*pb.Value{list(cut(at(0), at(400)), cut(at(401), at(whole)))}, err: ErrSpanOverlap},
 		"joined across cards":  {spans: []*pb.Value{list(cut(at(300), at(whole))), list(cut(at(-9), at(300)))}, gone: true},
 		"nested cuts":          {spans: []*pb.Value{list(cut(at(0), at(whole)), cut(at(5), at(6)))}, gone: true},
+		"instant elsewhere":    {spans: []*pb.Value{list(cut(at(-7), at(-7)))}},
+		"instant inside":       {spans: []*pb.Value{list(cut(at(7), at(7)))}, err: ErrSpanOverlap},
 		"reversed":             {spans: []*pb.Value{list(cut(at(9), at(3)))}, err: ErrSpanUnknown},
 		"no end":               {spans: []*pb.Value{list(cut(at(0), nil))}, err: ErrSpanUnknown},
 		"not a list":           {spans: []*pb.Value{at(0)}, err: ErrSpanUnknown},

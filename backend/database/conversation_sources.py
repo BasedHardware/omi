@@ -188,7 +188,13 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
     return False
 
 
-def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False) -> set[str]:
+def shared_summary_source_gone(uid: str, row: dict, *, client) -> bool:
+    """A recap mixes every source in its text, so one that is gone closes the public link."""
+    named = {key for key in _summary_sources(row) if isinstance(key, str) and _names_a_document(key)}
+    return _source_removed(uid, named, set(), client=client)
+
+
+def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False, budget=None) -> set[str]:
     """Preserve the answer while removing unavailable supplemental references."""
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
     removed: set[str] = set()
@@ -200,7 +206,7 @@ def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool 
             # The text can quote the source, so removing the reference is not enough for a stranger.
             raise SourceRemoved()
     elif ids:
-        removed = deleted_ids(uid, ids, client=client)
+        removed = deleted_ids(uid, ids, client=client, budget=budget)
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:

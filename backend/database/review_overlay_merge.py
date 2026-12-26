@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from google.cloud import firestore
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database import review_store as store
-from utils.agent_capabilities.transcripts import original_fingerprint, apply_entries
+from utils.agent_capabilities.transcripts import apply_entries, corrected_line, line_places, original_fingerprint
 
 
 def transfer(
@@ -82,6 +82,9 @@ def transfer(
                 raise store.ReviewConflict('Merge source unavailable')
             if source.get('transcript_corrections_moved_to'):
                 raise store.ReviewConflict('Correction anchors already moved by another merge')
+            if owner.collection('deleted_conversations').document(source_id).get(transaction=tx).exists:
+                # Deleted after the merge read it. The merge rolls back, and its text does not live on in the target.
+                raise store.ReviewConflict('Merge source deleted')
             sources.append(source_ref)
             source_rows[source_id] = source
             captured = decode_transcript_segments_verified(
@@ -96,9 +99,19 @@ def transfer(
             if source.get('has_transcript_corrections'):
                 overlay = owner.collection('transcript_corrections').document(source_id).get(transaction=tx).to_dict()
                 rows = store.require_doc(uid, overlay)['source']
+                places = line_places(captured)
+                named = {segment.get(key) for segment in captured for key in ('id', 'segment_id')}
                 for row in rows:
+                    line = corrected_line(captured, places, row)
+                    if line is None:
+                        if row['undone']:
+                            continue  # It shows nowhere, so there is nothing to lose.
+                        if not row['segment_id'] or row.get('legacy_anchor') or row['segment_id'] in named:
+                            # Its line may still be here, and the merge deletes the source with the only copy.
+                            raise store.ReviewConflict('Transcript correction anchor changed')
+                        continue  # Its line is gone, so no reader showed it. It must not land on another line.
                     moved = deepcopy(row)
-                    moved['segment_index'] = positions[moved['segment_index']]
+                    moved['segment_index'] = positions[line]
                     anchor = segments[moved['segment_index']]
                     moved.update(
                         segment_id=anchor.get('id'),
