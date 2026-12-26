@@ -5060,6 +5060,15 @@ _add(
 
 _add(
     DriverEntry(
+        'utils.enrichment.tail_repair.sweep',
+        neutrals={'now': (T0.timestamp(), 'retry clock operand only')},
+        patchers=(_stub('utils.enrichment.outbox.owns_runtime', True),),
+    )
+)
+
+
+_add(
+    DriverEntry(
         'utils.enrichment.outbox.due_rows',
         neutrals={
             'now': (T0.timestamp(), 'operand clock only'),
