@@ -356,59 +356,62 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
     return Consumer<DeveloperModeProvider>(
       builder: (context, provider, child) {
         final dirty = provider.hasUnsavedWebhookChanges;
-        return PopScope(
-          canPop: !dirty,
-          onPopInvokedWithResult: (didPop, _) async {
-            if (didPop) return;
-            if (await _confirmDiscard(provider) && context.mounted) Navigator.of(context).pop();
-          },
-          child: GestureDetector(
-            onTap: () => FocusScope.of(context).unfocus(),
-            child: Scaffold(
-              appBar: AppBar(
-                leading: const OmiBackButton(),
-                title: Text(l10n.developerSettings),
-                actions: [
-                  if (dirty || provider.savingSettingsLoading)
-                    Padding(
-                      padding: const EdgeInsets.only(right: OmiSpacing.xs),
-                      child: Center(
-                        child: OmiButton.tertiary(
-                          label: l10n.save,
-                          size: OmiButtonSize.compact,
-                          isLoading: provider.savingSettingsLoading,
-                          onPressed: provider.saveSettings,
+        return OmiPaneLeaveGuard(
+          confirm: dirty ? () => _confirmDiscard(provider) : null,
+          child: PopScope(
+            canPop: !dirty,
+            onPopInvokedWithResult: (didPop, _) async {
+              if (didPop) return;
+              if (await _confirmDiscard(provider) && context.mounted) omiPop(context);
+            },
+            child: GestureDetector(
+              onTap: () => FocusScope.of(context).unfocus(),
+              child: Scaffold(
+                appBar: AppBar(
+                  leading: const OmiBackButton(),
+                  title: Text(l10n.developerSettings),
+                  actions: [
+                    if (dirty || provider.savingSettingsLoading)
+                      Padding(
+                        padding: const EdgeInsets.only(right: OmiSpacing.xs),
+                        child: Center(
+                          child: OmiButton.tertiary(
+                            label: l10n.save,
+                            size: OmiButtonSize.compact,
+                            isLoading: provider.savingSettingsLoading,
+                            onPressed: provider.saveSettings,
+                          ),
                         ),
                       ),
+                  ],
+                ),
+                body: ListView(
+                  padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.lg, OmiSpacing.xxl),
+                  children: [
+                    OmiSettingsGroup(
+                      header: l10n.appCreators,
+                      children: [
+                        OmiSettingsRow(
+                          leading: const FaIcon(FontAwesomeIcons.solidCreditCard),
+                          title: l10n.creatorPayouts,
+                          onTap: () => openSettingsDestination(context, SettingsDestination.creatorPayouts),
+                        ),
+                      ],
                     ),
-                ],
-              ),
-              body: ListView(
-                padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.lg, OmiSpacing.xxl),
-                children: [
-                  OmiSettingsGroup(
-                    header: l10n.appCreators,
-                    children: [
-                      OmiSettingsRow(
-                        leading: const FaIcon(FontAwesomeIcons.solidCreditCard),
-                        title: l10n.creatorPayouts,
-                        onTap: () => openSettingsDestination(context, SettingsDestination.creatorPayouts),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  _buildDebugLogs(),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  const DeveloperApiKeysSection(),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  const DeveloperMcpSection(),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  if (!kReleaseMode) ...[_buildCustomBackendUrl(provider), const SizedBox(height: OmiSpacing.xxl)],
-                  _buildWebhooks(provider),
-                  const SizedBox(height: OmiSpacing.xxl),
-                  _buildExperimental(provider),
-                  _buildFirmware(),
-                ],
+                    const SizedBox(height: OmiSpacing.xxl),
+                    _buildDebugLogs(),
+                    const SizedBox(height: OmiSpacing.xxl),
+                    const DeveloperApiKeysSection(),
+                    const SizedBox(height: OmiSpacing.xxl),
+                    const DeveloperMcpSection(),
+                    const SizedBox(height: OmiSpacing.xxl),
+                    if (!kReleaseMode) ...[_buildCustomBackendUrl(provider), const SizedBox(height: OmiSpacing.xxl)],
+                    _buildWebhooks(provider),
+                    const SizedBox(height: OmiSpacing.xxl),
+                    _buildExperimental(provider),
+                    _buildFirmware(),
+                  ],
+                ),
               ),
             ),
           ),

@@ -467,7 +467,7 @@ def test_discovered_schedule_is_protected_before_stored_cancellation(cancel_worl
     stored = _base_sub()
     extra = _base_sub(id='sub_extra', schedule='sub_sched_1')
     cancel_world.discovery.return_value = ({'sub_active_1', 'sub_extra'}, True)
-    cancel_world.retrieve.side_effect = [stored, extra]
+    cancel_world.retrieve.side_effect = [stored, extra, stored]
     coupon = PREPAID_YEAR_COUPON if prepaid else 'SAVE20'
     schedule = _future_schedule([{'discount': {'id': 'di_extra', 'coupon': coupon}}])
     cancel_world.schedule_retrieve.return_value = schedule
@@ -485,7 +485,7 @@ def test_discovered_schedule_is_protected_before_stored_cancellation(cancel_worl
     assert cancel_world.schedule_modify.call_args.args == ('sub_sched_1',)
     assert cancel_world.schedule_modify.call_args.kwargs['end_behavior'] == 'cancel'
     cancel_world.schedule_release.assert_not_called()
-    cancel_world.modify.assert_called_once_with(stored['id'], cancel_at_period_end=True)
+    cancel_world.modify.assert_called_once_with(stored['id'], cancel_at_period_end=True, proration_behavior='none')
     cancel_world.update.assert_called_once_with(
         'uid_contract', stored['id'], cancel_at_period_end=True, expected_revision='rev_1'
     )
