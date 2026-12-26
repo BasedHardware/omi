@@ -6,7 +6,7 @@ backend. Its routes map to the same Firebase-auth app-client OpenAPI surface the
 Flutter app uses (`docs/api-reference/app-client-openapi.json`). This test:
 
 - Extracts every backend REST route string hardcoded in the APIClient sources.
-- Excludes out-of-scope protocols (Rust desktop backend `/v2/realtime/*`, `/v1/config/api-keys`, integration OAuth `/v1/x/*`, local
+- Excludes out-of-scope protocols (Rust desktop backend `/v2/realtime/*`, `/v1/config/api-keys`, X import `/v1/x/*`, local
   VM, WebSocket/SSE/binary).
 - Asserts each in-scope route exists in the app-client OpenAPI spec.
 
@@ -38,7 +38,7 @@ CONVERSATIONS_DB = ROOT_DIR / 'backend' / 'database' / 'conversations.py'
 OUT_OF_SCOPE_PREFIXES = (
     '/v2/realtime',  # Rust desktop backend
     '/v1/config/api-keys',  # Rust desktop backend
-    '/v1/x/',  # integration OAuth (desktop-mediated)
+    '/v1/x/',  # X public-post import
     '/v1/tts/synthesize',  # Rust desktop backend
     '/v2/chat/',  # streaming chat / Rust
     '/v2/chat-sessions',  # Rust desktop backend
@@ -188,6 +188,9 @@ KNOWN_MISSING_ROUTES: Set[str] = {
     # `unmodeled_success_response_count == 0` gate. They are tracked for a
     # follow-up that adds Pydantic response_models first, then exports them.
     '/v1/personas',
+    # Finds the account for the X public-post import. Like the import's own /v1/x/ routes it
+    # is not published in the app-client spec; both would be exported together.
+    '/v1/personas/twitter/profile',
     '/v1/scores',  # apid serves it; never published in the app-client spec
     '/v1/staged-tasks',
     '/v1/staged-tasks/{param}',
