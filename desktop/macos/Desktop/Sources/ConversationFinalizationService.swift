@@ -245,8 +245,10 @@ actor ConversationFinalizationService {
     } catch  where FinalizationFailureClass.classify(error) == .permanent {
       return false
     }
-    // An Omi device or phone uploads audio, so its unfinished conversation still gets its words.
-    let awaitsWords = copy.status == .inProgress && session.source != ConversationSource.desktop.rawValue
+    // The words can still come: the server is transcribing, or an Omi device or phone uploads audio.
+    let awaitsWords =
+      copy.status == .processing
+      || (copy.status == .inProgress && session.source != ConversationSource.desktop.rawValue)
     guard !copy.transcriptSegments.isEmpty || awaitsWords else { return false }
     do {
       guard
@@ -633,6 +635,7 @@ actor ConversationFinalizationService {
         status: conversation.status,
         source: conversation.source
       ) {
+        try await requireServerWords(conversation, sessionId: sessionId)
         let status = LocalConversationStatus(rawValue: conversation.status.rawValue) ?? .processing
         try await TranscriptionStorage.shared.markSessionCompleted(
           id: sessionId,
@@ -842,6 +845,7 @@ actor ConversationFinalizationService {
       return false
     }
 
+    try await requireServerWords(conversation, sessionId: sessionId)
     let status = LocalConversationStatus(rawValue: conversation.status.rawValue) ?? .processing
     try await TranscriptionStorage.shared.markSessionCompleted(
       id: sessionId,
@@ -851,6 +855,13 @@ actor ConversationFinalizationService {
     )
     log("ConversationFinalization: Reconciled cloud session \(sessionId) by conversation id \(conversation.id)")
     return true
+  }
+
+  /// A server copy without words is not the recording while this Mac still has its text.
+  private func requireServerWords(_ copy: ServerConversation, sessionId: Int64) async throws {
+    guard copy.transcriptSegmentsIncluded, copy.transcriptSegments.isEmpty else { return }
+    guard try await TranscriptionStorage.shared.getSegmentCount(sessionId: sessionId) > 0 else { return }
+    throw TranscriptionStorageError.invalidState("Server copy has no words")
   }
 
   private func markRetryableFailure(sessionId: Int64, error: Error) async {
@@ -889,6 +900,7 @@ actor ConversationFinalizationService {
         // fallback, so they only wait for the next one.
         if let session, session.retryCount < maxRetries {
           do {
+            if try await completeFromServerCopy(session: session) { return }
             let outcome = try await resolveExhaustedCloudReconciliation(session: session, sessionId: sessionId)
             if outcome.handled {
               log(
