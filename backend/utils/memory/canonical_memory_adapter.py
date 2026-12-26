@@ -2688,18 +2688,46 @@ def replace_conversation_sourced_memories(
                 }
         replacement_digest = _conversation_replacement_digest(uid, conversation_id, items)
         replacement_id = f"replace_{replacement_digest[:32]}"
-        terminal_source_ids = sorted(
-            retracted_lineage_target_ids({item.memory_id: item for item in expected_source_items})
-        )
-        expected_reactivation_items = [
-            item
-            for item in fetch_authoritative_superseded_memory_items_for_targets(
-                uid,
-                terminal_source_ids,
-                db_client=client,
+        if not items:
+            # On deletion, walk the full superseded predecessor tree below every
+            # source item so merged facts and multi-hop chains are visible inside
+            # the transaction (a superseded intermediate row may also need to be
+            # tombstoned or reactivated).
+            seen_ids = {item.memory_id for item in expected_source_items}
+            frontier = sorted(seen_ids)
+            expected_reactivation_items: List[MemoryItem] = []
+            for _hop in range(16):
+                if not frontier:
+                    break
+                next_frontier: List[str] = []
+                for item in fetch_authoritative_superseded_memory_items_for_targets(
+                    uid,
+                    frontier,
+                    db_client=client,
+                ):
+                    if item.memory_id in seen_ids:
+                        continue
+                    seen_ids.add(item.memory_id)
+                    if item.source_state == SourceState.active and not _item_sourced_from_conversation(
+                        item, conversation_id
+                    ):
+                        expected_reactivation_items.append(item)
+                        next_frontier.append(item.memory_id)
+                frontier = sorted(next_frontier)
+        else:
+            terminal_source_ids = sorted(
+                retracted_lineage_target_ids({item.memory_id: item for item in expected_source_items})
             )
-            if item.source_state == SourceState.active and not _item_sourced_from_conversation(item, conversation_id)
-        ]
+            expected_reactivation_items = [
+                item
+                for item in fetch_authoritative_superseded_memory_items_for_targets(
+                    uid,
+                    terminal_source_ids,
+                    db_client=client,
+                )
+                if item.source_state == SourceState.active
+                and not _item_sourced_from_conversation(item, conversation_id)
+            ]
         if not items and not expected_source_items:
             # Nothing extracted, and nothing of this conversation's already in
             # the ledger. Falling through sends an empty write set into
