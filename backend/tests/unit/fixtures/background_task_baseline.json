@@ -400,6 +400,13 @@
       "why": "pre-existing; unreviewed"
     },
     {
+      "path": "utils/task_sync.py",
+      "function": "queue_created_task_export",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "Automatic export of a task the user asked for by voice or chat (#29690), on postprocess_executor like the export in POST /v1/action-items, so the reply never waits up to 10 s on the task app. The task is saved in Omi before this is queued. Losing it at SIGKILL loses only the external copy: the task stays in Omi without an export marker, the same exposure as the conversation export in _write_action_items."
+    },
+    {
       "path": "utils/conversations/v3/context.py",
       "function": "outline_sources",
       "kind": "submit_with_context",

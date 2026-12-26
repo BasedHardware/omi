@@ -1,6 +1,7 @@
 """Shared task row normalization for ordinary writes and conditional inverses."""
 
 from datetime import datetime, timezone
+import json
 import logging
 from typing import Any, Dict
 
@@ -118,3 +119,27 @@ def prepare_action_item_for_read(action_item_data: Dict[str, Any]) -> Dict[str, 
             except (ValueError, OverflowError):
                 action_item_data.pop(field, None)
     return action_item_data
+
+
+# What an automatic export writes on a task: its own marker plus the ``updated_at`` of that write.
+_EXPORT_MARKER_FIELDS = frozenset(
+    {
+        'exported',
+        'export_platform',
+        'export_date',
+        'external_task_id',
+        'apple_reminder_id',
+        'sync_requested',
+        'updated_at',
+    }
+)
+
+
+def same_task_apart_from_export(current: Dict[str, Any], expected: Dict[str, Any]) -> bool:
+    """True when ``current`` is still the ``expected`` row, or differs only by an export that landed since."""
+    if any(current.get(field) and not expected.get(field) for field in ('exported', 'sync_requested')):
+        current, expected = (
+            {field: value for field, value in row.items() if field not in _EXPORT_MARKER_FIELDS}
+            for row in (current, expected)
+        )
+    return json.dumps(current, sort_keys=True, default=str) == json.dumps(expected, sort_keys=True, default=str)

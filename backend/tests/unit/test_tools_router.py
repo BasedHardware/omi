@@ -282,6 +282,8 @@ class FakeCalendarEventTool:
         return f"✅ Successfully created calendar event: {tool_input['title']}"
 
 
+task_sync_mod = _stub_module("utils.task_sync")
+task_sync_mod.queue_created_task_export = MagicMock()
 calendar_tools_mod = _stub_module("utils.retrieval.tools.calendar_tools")
 calendar_tools_mod.create_calendar_event_tool = FakeCalendarEventTool()
 

@@ -47,6 +47,7 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.action_item_codec import (
     prepare_action_item_for_read,
     prepare_action_item_for_write as _prepare_action_item_for_write,
+    same_task_apart_from_export,
 )
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.firestore_read_metrics import FirestoreReadFamily, FirestoreReadMode, record_firestore_read
@@ -1546,8 +1547,7 @@ class FirestoreActionItems:
         self, action_item_id: str, expected: Dict[str, Any], before: Optional[Dict[str, Any]]
     ) -> bool:
         uid = self.space_id
-        'Undo a channel task write only if the complete observed row is unchanged.'
-        import json
+        'Undo a channel task write only if the observed row is unchanged, apart from a later export marker.'
 
         ref = self.client.collection('users').document(uid).collection(action_items_collection).document(action_item_id)
 
@@ -1559,7 +1559,7 @@ class FirestoreActionItems:
             current = typed_doc(snapshot)
             current['id'] = snapshot.id
             current = prepare_action_item_for_read(current)
-            if json.dumps(current, sort_keys=True, default=str) != json.dumps(expected, sort_keys=True, default=str):
+            if not same_task_apart_from_export(current, expected):
                 return False
             if before is None:
                 self._transaction_write(tx, 'delete', ref)

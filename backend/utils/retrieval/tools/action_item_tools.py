@@ -31,6 +31,7 @@ from utils.retrieval.transcript_recall import register_sources
 from utils.retrieval.turn_refs import register_record_ref, resolve_edit_ref
 from utils.retrieval.tool_services.action_items import create_action_item
 from utils.task_intelligence.task_source_validation import TaskSourceValidationError
+from utils.task_sync import queue_created_task_export
 import logging
 
 logger = logging.getLogger(__name__)
@@ -564,6 +565,8 @@ def create_action_item_tool(
             result += '. ' + confirmation
             receipt_data['_channel_reminder_confirmation'] = confirmation
         result += record_write(uid, 'task', action_item_id, None, receipt_data)
+        # After the undo receipt, which holds the row as the user saw it, without an export marker.
+        queue_created_task_export(uid, created_item)
 
         # Send immediate notification that task was created
         try:
