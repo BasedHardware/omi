@@ -12,6 +12,8 @@ from utils.conversations import summary_delivery  # noqa: F401 - same, for the s
 from testing.import_isolation import load_module_fresh, stub_modules
 from utils.mcp_memories import parse_mcp_bool
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 BACKEND = Path(__file__).resolve().parents[2]
 
 

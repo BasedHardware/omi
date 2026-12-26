@@ -11,6 +11,8 @@ from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import conversations
 from utils.other.list_budget import ListReadBudgetExhausted
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 OWNER = 'synthetic-feed-owner'
 
 

@@ -15,9 +15,10 @@ CLOCK_SLOP = RATE
 ANCHOR = RATE // 4
 
 
-def eligible(context, *, device, platform, conversation, record, sampled, group, decode, platforms=('ios',)):
+def eligible(context, *, device, platform, conversation, record, sampled, group, decode):
+    """Python WAL intake keeps the original unit when it carries recording or frame provenance."""
     return bool(
-        platform in platforms
+        platform == 'ios'
         and device
         and not (conversation or record or sampled or group or decode is not None)
         and not any(
@@ -33,10 +34,14 @@ def eligible(context, *, device, platform, conversation, record, sampled, group,
 
 
 def trimmable(unit, now):
-    """Only a unit placed by its own trusted clock, with no stored proof of its own, may be compared."""
+    """Python stores the frame map with the unit and must keep it intact."""
+    return not unit.coverage_runs and trusted_clock(unit, now)
+
+
+def trusted_clock(unit, now):
+    """Both paths require a unit placed by its own trusted clock."""
     return not (
         unit.stored_capture_at is not None
-        or unit.coverage_runs
         or unit.recovery_id
         or is_early_capture_time(unit.capture_at)
         or is_implausible_future_capture_time(unit.capture_at, now=now)

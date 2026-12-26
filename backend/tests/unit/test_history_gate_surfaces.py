@@ -132,7 +132,7 @@ class World:
 
 
 @pytest.fixture
-def world(monkeypatch):
+def world(monkeypatch, nothing_deleted):
     state = World()
 
     def snapshot():
@@ -346,7 +346,6 @@ def developer_list(world):
 
 
 def developer_detail(world):
-    world.patch(developer_item_reads, deleted_ids=lambda *_a, **_k: set())
     return developer_item_reads.read_conversation_item(
         'old', True, SimpleNamespace(uid=UID), None, conversations_db=conversations_db, cache_client=MagicMock(),
         check_transcript=MagicMock(), populate_speaker_names=MagicMock(), populate_folder_names=MagicMock(),
@@ -466,6 +465,15 @@ def test_the_legal_export_returns_every_hidden_note_in_full(world):
     exported = list(conversations_db.iter_all_conversations(UID, include_discarded=True))
     assert {row['id']: row for row in exported} == world.rows
     assert world.account_reads == 0
+
+
+def test_history_hidden_conversation_cannot_be_edited(world):
+    write = MagicMock()
+    world.patch(conversations_db, update_conversation_title=write)
+    with pytest.raises(HTTPException) as refusal:
+        developer.update_conversation_endpoint('old', developer.UpdateConversationRequest(title='new'), uid=UID)
+    assert refusal.value.status_code == 402
+    write.assert_not_called()
 
 
 def test_a_hidden_note_can_be_deleted_by_a_developer_key(world):

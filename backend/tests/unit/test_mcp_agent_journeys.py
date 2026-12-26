@@ -22,6 +22,8 @@ from utils.mcp_server.handlers import conversations, transcripts
 from utils.mcp_server.payloads import tool_response_serialized_chars, tool_result_payload
 from utils.mcp_server.registry import TOOLS_BY_NAME, execute_tool
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 OWNER = 'synthetic-owner'
 DAY = datetime(2026, 11, 16, 9, tzinfo=timezone.utc)
 LINES = [
