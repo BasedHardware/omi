@@ -496,12 +496,8 @@ def finish_run(
                 state = marker.get(transaction=transaction).to_dict() or {}
                 if state.get('legal_hold_deferred') is True and state.get('erasure_armed') is True:
                     legal_holds.assert_legal_hold_inactive_transaction(transaction, client, uid=row['uid'])
-                    if (
-                        not user.collection('conversations')
-                        .document(row['conversation_id'])
-                        .get(transaction=transaction)
-                        .exists
-                    ):
+                    conversation = user.collection('conversations').document(row['conversation_id'])
+                    if not conversation.get(transaction=transaction, field_paths=['deleted']).exists:
                         transaction.update(marker, {'legal_hold_deferred': False})
             if not row.get('post_window'):
                 stage_queue_rows(
