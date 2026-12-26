@@ -632,6 +632,7 @@ def test_speaker_answer_delegates_existing_teaching(harness, monkeypatch):
         'structured': {'title': 'Meeting'},
         'transcript_segments': [{'id': 's', 'text': 'A useful quote', 'speaker_id': 0, 'start': 1}],
     }
+    user.collection('conversations').document('c').set(conversation)
     monkeypatch.setattr(review.conversations, 'get_conversation', lambda *a: conversation)
     teaching = Mock()
     monkeypatch.setattr(review.speakers, 'apply_answer', teaching)

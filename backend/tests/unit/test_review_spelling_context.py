@@ -161,6 +161,7 @@ def test_local_http_list_enriches_queued_items_and_offers_encrypted_context(stor
     monkeypatch.setattr(store, 'list_proposals', lambda uid: [store.require_doc(uid, raw)])
     loader = Mock(return_value=ROW)
     monkeypatch.setattr(review.conversations, 'get_conversation', loader)
+    monkeypatch.setattr(review.conversations, 'get_conversation_raw_snapshot', lambda uid, key: ROW)
     app = FastAPI()
     app.include_router(router.router)
     app.dependency_overrides[router.auth.get_current_user_uid] = lambda: UID
@@ -203,6 +204,7 @@ class _User:
 
 
 def _quiet_review(monkeypatch):
+    monkeypatch.setattr(review.conversations, 'get_conversation_raw_snapshot', lambda uid, key: ROW)
     monkeypatch.setenv('DREAM_AGENT_ELIGIBILITY', 'allowlist')
     monkeypatch.setenv('DREAM_AGENT_UID_ALLOWLIST', UID)
     monkeypatch.setattr(review.store, 'user', lambda uid: _User())
@@ -348,6 +350,7 @@ def test_unmarked_preexisting_dream_question_is_hidden_when_the_owner_becomes_in
     person_row = store.require_doc(UID, storage.rows[('users', UID, 'review_proposals', store.safe_id(person.item_id))])
     assert person_row.get('dream_origin') is not True
     plain = item()
+    monkeypatch.setattr(review.conversations, 'get_conversation_raw_snapshot', lambda uid, key: ROW)
     monkeypatch.setenv('DREAM_AGENT_ELIGIBILITY', 'allowlist')
     monkeypatch.setenv('DREAM_AGENT_UID_ALLOWLIST', UID)
     monkeypatch.setattr(review.store, 'remaining_today', lambda uid: 3)

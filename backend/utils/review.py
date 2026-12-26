@@ -2,12 +2,14 @@
 
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timedelta, timezone
+import logging
 from typing import Sequence
 
 from database import candidates, conversations, review_changes, review_store as store
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from database.transcript_part_retirement import TranscriptRetirementQueueFull
 from models.action_item import TaskCreatePayload
+from models.agent_refs import base_ref
 from models.review_context import enrich_spelling
 from models.candidate import CandidateAction, CandidateStatus, CandidateSubjectKind
 from models.review import (
@@ -34,6 +36,45 @@ from utils.speaker_tag_prompts import service as speakers
 from utils.task_intelligence import candidate_service
 from config.dream_agent import eligible
 from utils.task_intelligence.task_links import TaskLinkValidationError
+
+logger = logging.getLogger(__name__)
+
+
+def _conversation_visible(uid: str, key: str, seen: dict[str, tuple[bool, bool]], discarded: bool) -> bool:
+    if key not in seen:
+        row = read_product_conversation(conversations.get_conversation_raw_snapshot, uid, key)
+        seen[key] = (
+            conversations.is_visible_conversation(row),
+            conversations.is_visible_conversation(row, include_discarded=True),
+        )
+    return seen[key][discarded]
+
+
+def sources_visible(
+    uid: str,
+    item: ReviewItem | ReviewItemV2,
+    source: dict,
+    seen: dict[str, tuple[bool, bool]],
+    discarded: bool = False,
+) -> bool:
+    """Whether every conversation a stored question was made from may still be shown.
+
+    ``discarded`` also accepts a discarded conversation, which its owner can bring back.
+    """
+    refs = {base_ref(ref) for ref in [item.source_ref or '', *(source.get('records') or {})]}
+    keys = {ref.partition('/')[2] for ref in refs if ref.startswith('conversations/')}
+    if item.speaker:
+        keys.add(item.speaker.conversation_id)
+    return all(_conversation_visible(uid, key, seen, discarded) for key in sorted(keys))
+
+
+def may_show(uid: str, item: ReviewItem | ReviewItemV2, source: dict, seen: dict[str, tuple[bool, bool]]) -> bool:
+    """A question that cannot be checked is left out. The others stay in the list."""
+    try:
+        return sources_visible(uid, item, source, seen)
+    except Exception as error:
+        logger.warning('Review question left out, its source could not be checked (%s)', type(error).__name__)
+        return False
 
 
 def dream_visible(uid: str) -> bool:
@@ -174,6 +215,7 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
             source = candidate.model_dump(mode='python')
             result.append((_task_item(uid, candidate), source, store.fingerprint(source)))
     show_dream = dream_visible(uid)
+    seen: dict[str, tuple[bool, bool]] = {}
     for proposal in store.list_proposals(uid):
         item = ReviewItemV2.model_validate(proposal['item'])
         if store.proposal_record_is_dream_origin(uid, proposal) and not show_dream:
@@ -181,6 +223,8 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
         if (item.kind == 'agent_proposal' or item.agent_proposal) and not show_dream:
             continue
         if item.agent_proposal and not review_changes.agent_change_allowed(uid, proposal['source']['edit_key']):
+            continue
+        if not may_show(uid, item, proposal.get('source', {}), seen):
             continue
         result.append((item, proposal.get('source', {}), proposal['evidence_version']))
     return result
@@ -230,6 +274,15 @@ def answer_item(uid: str, item_id: str, answer: ReviewAnswer | ReviewAnswerV2, *
             raise store.ReviewConflict('Answer kind does not match item')
         if store.proposal_is_dream_origin(uid, item_id) and not dream_visible(uid):
             raise store.ReviewConflict('Dream proposals are not available for this account')
+        try:
+            seen: dict[str, tuple[bool, bool]] = {}
+            visible = sources_visible(uid, item, state['source'], seen)
+            can_return = visible or sources_visible(uid, item, state['source'], seen, discarded=True)
+        except Exception as error:
+            raise store.ReviewConflict('Question source could not be checked') from error
+        if not visible:
+            stale = store.ReviewConflict if can_return else store.ReviewStale
+            raise stale('Question source is no longer available')
         if uncertain:
             # Do not call speaker skip: it permanently marks that source answered.
             # Review stores an evidence version, permitting a new-evidence question.

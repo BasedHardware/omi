@@ -412,11 +412,12 @@ def conversation_entities(uid: str, conversation_id: str, *, budget: ListReadBud
 
 
 def _pending_identity_question(uid: str, identities: list[str]) -> ReviewItem | None:
-    from utils.review import dream_visible
+    from utils.review import dream_visible, may_show
 
     if not store.remaining_today(uid):
         return None
     show_dream = None
+    seen: dict[str, tuple[bool, bool]] = {}
     for proposal in store.list_proposals(uid):
         if proposal['item']['kind'] != 'same_person':
             continue
@@ -430,6 +431,8 @@ def _pending_identity_question(uid: str, identities: list[str]) -> ReviewItem | 
                 show_dream = dream_visible(uid)
             if not show_dream:
                 continue
+        if not may_show(uid, item, proposal.get('source', {}), seen):
+            continue
         if store.offer_item(uid, item, proposal.get('source', {}), proposal['evidence_version']):
             return item
     return None
