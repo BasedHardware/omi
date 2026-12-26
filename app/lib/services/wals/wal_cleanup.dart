@@ -94,6 +94,15 @@ extension _WalCleanup on LocalWalSyncImpl {
   Future<Map<Wal, int>> _probeCopies(List<Wal> copies, int generation, {bool existenceOnly = false}) async {
     final sizes = HashMap<Wal, int>.identity();
     if (copies.isEmpty) return sizes;
+    if (!existenceOnly && (!_workerCleanup || _walFileLengthOverride != null)) {
+      for (var i = 0; i < copies.length && _isCurrent(generation); i++) {
+        if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
+        final wal = copies[i];
+        final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
+        if (length != null) sizes[wal] = length;
+      }
+      return sizes;
+    }
     final documents = (await getApplicationDocumentsDirectory()).path;
     String? cache;
     for (var start = 0; start < copies.length && _isCurrent(generation); start += 100) {
@@ -205,7 +214,7 @@ extension _WalCleanup on LocalWalSyncImpl {
               fileKey,
               wal.liveFileWriteId,
               authorized,
-              if (!purge && !wal.playbackCopy) wal.custodyDigest
+              if (!purge && !wal.playbackCopy) ...[wal.custodyDigest, DateTime.now().microsecondsSinceEpoch]
             ]);
             counts[fileKey] = refs;
           }

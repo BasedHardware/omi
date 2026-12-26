@@ -548,7 +548,7 @@ void main() {
 
     for (final flag in ['true', 'absent', 'unreadable', 'false']) {
       test('existing install retention off=$flag, real file and export/playback leases', () async {
-        SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+        SharedPreferencesUtil().autoRemoveSyncedCopies = true;
         final row = _wal(8)..custodyDigest = confirmedDigest();
         final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
         final ledger = LocalWalSyncImpl(_Listener(),
@@ -579,7 +579,7 @@ void main() {
     }
 
     test('reclaimed confirmed onDeviceOnly row clears local-only flags in inventory (F2)', () async {
-      SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final row = _wal(8)
         ..onDeviceOnly = true
         ..custodyDigest = confirmedDigest();
