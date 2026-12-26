@@ -60,12 +60,12 @@ from models.note_claims import claim_references_segment
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
-from models.conversation_enums import ConversationStatus, PostProcessingModel, PostProcessingStatus
+from models.conversation_enums import ConversationStatus
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
-from models.transcript_segment import TranscriptSegment, legacy_conversation_segment_id
+from models.transcript_segment import legacy_conversation_segment_id
 from utils import encryption
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
 from config.firestore_read_levers import lever_enabled
@@ -3027,16 +3027,6 @@ def get_public_shared_conversation_bounded(
         return None
 
 
-def get_conversation_audio_stamp(uid: str, conversation_id: str) -> Optional[dict]:
-    """Field-masked read of just the conversation_audio stamp — cheap enough for
-    the pusher's per-batch staleness check (the full doc carries transcripts)."""
-    doc_ref = db.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
-    snapshot = doc_ref.get(field_paths=['conversation_audio'])
-    if not snapshot.exists:
-        return None
-    return (snapshot.to_dict() or {}).get('conversation_audio')
-
-
 @transcript_multipart.bounded_read_attempt
 @_with_conversation_cursor_envelope
 @prepare_for_read(decrypt_func=prepare_listed_conversation, complete_func=prepare_conversation_for_read)
@@ -3925,11 +3915,6 @@ def get_conversation_quarantine_status(
     if is_pre_pairing_quarantined(data):
         return 'quarantined'
     return 'active'
-
-
-def is_conversation_pre_pairing_quarantined(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
-    """Raw internal point lookup returning whether one conversation document is pre-pairing quarantined."""
-    return get_conversation_quarantine_status(uid, conversation_id, firestore_client=firestore_client) == 'quarantined'
 
 
 class AudioFilesChanged(RuntimeError):
@@ -6474,39 +6459,6 @@ def unlock_all_conversations(uid: str, *, limit: Optional[int] = None) -> int:
 # ****************************************
 # ********** POSTPROCESSING **************
 # ****************************************
-
-
-def set_postprocessing_status(
-    uid: str,
-    conversation_id: str,
-    status: PostProcessingStatus,
-    fail_reason: str = None,
-    model: PostProcessingModel = PostProcessingModel.prerecorded,
-):
-    user_ref = db.collection('users').document(uid)
-    conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-    conversation_ref.update(
-        {'postprocessing.status': status, 'postprocessing.model': model, 'postprocessing.fail_reason': fail_reason}
-    )
-
-
-def store_model_segments_result(uid: str, conversation_id: str, model_name: str, segments: List[TranscriptSegment]):
-    user_ref = db.collection('users').document(uid)
-    conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-    segments_ref = conversation_ref.collection(model_name)
-    batch = db.batch()
-    count = 0
-    for segment in segments:
-        segment_id = str(uuid.uuid4())
-        segment_ref = segments_ref.document(segment_id)
-        batch.set(segment_ref, segment.model_dump())
-        count += 1
-        if count >= 400:
-            batch.commit()
-            batch = db.batch()
-            count = 0
-    if count > 0:
-        batch.commit()
 
 
 def get_conversation_transcripts_by_model(uid: str, conversation_id: str):

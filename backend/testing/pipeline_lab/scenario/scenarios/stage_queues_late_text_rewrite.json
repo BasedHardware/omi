@@ -147,7 +147,7 @@
     }
   ],
   "budget": {
-    "reads": 338,
+    "reads": 350,
     "writes": 87,
     "deletes": 2,
     "noop_writes": 7,
@@ -155,6 +155,6 @@
       "stt": 0,
       "llm": 10
     },
-    "note": "Measured 2026-11-30 at the head that added it (307 reads, 79 writes, 2 delete(s), 7 no-op, 0 STT, 9 LLM; reads and writes capped about +10%). noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event)."
+    "note": "Measured 2026-11-30 at the head that added it (307 reads, 79 writes, 2 delete(s), 7 no-op, 0 STT, 9 LLM; reads and writes capped about +10%). Reads measured again 2026-12-26: 339 in every run, capped at 350 (+3%). Twelve of them come from #30335: the summary (one recording) and its rewrite (two recordings) each look twice for a deleted piece of the conversation, before the text goes to the model and right before the save, and a look reads every recording and its deletion marker. Both looks are needed: the first keeps deleted speech from the model, the second catches a delete that lands while the model works. noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event)."
   }
 }

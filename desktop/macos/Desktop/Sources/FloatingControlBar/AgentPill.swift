@@ -249,6 +249,7 @@ final class AgentPillsManager: ObservableObject {
   private var viewedExpirationWorkItemsByPill: [UUID: DispatchWorkItem] = [:]
   private var pendingFollowUpsByPill: [UUID: [PendingAgentFollowUp]] = [:]
   private var producingJournalSurfaceByPill: [UUID: AgentSurfaceReference] = [:]
+  private var dismissedRunIDs: Set<String> = []
 
   private let viewedFinishedTTL: TimeInterval = 10 * 60
 
@@ -473,15 +474,6 @@ final class AgentPillsManager: ObservableObject {
     }
 
     trimForNewPillIfNeeded()
-    if pills.count >= maxPills {
-      // Last-resort trim: drop the oldest non-active pill. Never clean up
-      // the pill the user is actively viewing in the agent chat surface —
-      // doing so would drop the window state to stale/blank content.
-      let activeChatPillID = FloatingControlBarManager.shared.activeAgentChatPillID
-      if let victimID = pills.first(where: { $0.id != activeChatPillID })?.id {
-        cleanup(pillID: victimID)
-      }
-    }
 
     let surfaceRef = AgentSurfaceReference.floatingPill(pillId: pill.id)
     pills.append(pill)
@@ -932,7 +924,22 @@ final class AgentPillsManager: ObservableObject {
     if FloatingControlBarManager.shared.activeAgentChatPillID == pillID {
       FloatingControlBarManager.shared.leaveActiveAgentSurfaceFromPillDismiss()
     }
+    keepDismissed(pillID: pillID)
     cleanup(pillID: pillID)
+  }
+
+  /// Every refresh lists recent runs again, so a removed pill returns unless its run is
+  /// saved as dismissed. `dismissedRunIDs` covers a refresh already under way.
+  private func keepDismissed(pillID: UUID) {
+    guard let runId = pills.first(where: { $0.id == pillID })?.canonicalRunId, !runId.isEmpty else { return }
+    dismissedRunIDs.insert(runId)
+    Task {
+      do {
+        try await DesktopCoordinatorService.shared.dismissFloatingRunAttention(runId: runId)
+      } catch {
+        logError("AgentPills: failed to save a dismissed agent", error: error)
+      }
+    }
   }
 
   func stop(pillID: UUID) {
@@ -1010,48 +1017,33 @@ final class AgentPillsManager: ObservableObject {
       }
       .map(\.id)
     for id in expiredIDs {
+      keepDismissed(pillID: id)
       cleanup(pillID: id)
     }
   }
 
   private func trimForNewPillIfNeeded() {
     expireViewedFinishedPills()
-    guard pills.count >= maxPills else { return }
-
-    let activeChatPillID = FloatingControlBarManager.shared.activeAgentChatPillID
-
-    if let oldestDoneID =
-      pills
-      .filter({ $0.status == .done && $0.id != activeChatPillID })
-      .sorted(by: { ($0.completedAt ?? $0.createdAt) < ($1.completedAt ?? $1.createdAt) })
-      .first?.id
-    {
-      cleanup(pillID: oldestDoneID)
-      return
-    }
-
-    if let oldestFinishedID =
-      pills
-      .filter({ $0.status.isFinished && $0.id != activeChatPillID })
-      .sorted(by: { ($0.completedAt ?? $0.createdAt) < ($1.completedAt ?? $1.createdAt) })
-      .first?.id
-    {
-      cleanup(pillID: oldestFinishedID)
+    let victims = Self.pillsToTrim(
+      pills, limit: maxPills, activeChatPillID: FloatingControlBarManager.shared.activeAgentChatPillID)
+    for id in victims {
+      cleanup(pillID: id)
     }
   }
 
-  @discardableResult
-  func dismiss(pillIdString: String) -> Bool {
-    guard let id = findPillId(from: pillIdString) else { return false }
-    guard let pill = pills.first(where: { $0.id == id }) else { return false }
-    if let runId = pill.canonicalRunId, !runId.isEmpty {
-      Task {
-        try? await DesktopCoordinatorService.shared.dismissFloatingRunAttention(runId: runId)
-        await refreshProjectedPillsFromKernel()
+  /// Finished pills to remove so one more fits: done before failed or stopped, oldest first.
+  /// Never the pill being viewed, and never a running one, since removing it cancels its work;
+  /// the row grows past `limit` instead.
+  static func pillsToTrim(_ pills: [AgentPill], limit: Int, activeChatPillID: UUID?) -> [UUID] {
+    pills
+      .filter { $0.status.isFinished && $0.id != activeChatPillID }
+      .sorted {
+        let bothSame = ($0.status == .done) == ($1.status == .done)
+        return bothSame
+          ? ($0.completedAt ?? $0.createdAt) < ($1.completedAt ?? $1.createdAt) : $0.status == .done
       }
-    }
-    dismiss(pillID: id)
-    return true
+      .prefix(max(0, pills.count - limit + 1))
+      .map(\.id)
   }
 
   func replaceWithAutomationPills(count requestedCount: Int) -> [AgentPill] {
@@ -1492,6 +1484,7 @@ final class AgentPillsManager: ObservableObject {
         missingRunIDCount += 1
         continue
       }
+      guard !dismissedRunIDs.contains(runId) else { continue }
       seen.insert(pillId)
       let query = (entry["query"] as? String) ?? (entry["latestActivity"] as? String) ?? ""
       let model =
@@ -1758,18 +1751,6 @@ final class AgentPillsManager: ObservableObject {
       "- \(snapshot.title) [\(snapshot.id.prefix(8))]: \(snapshot.status); \(snapshot.latestActivity)"
     }
     return "Floating agent pills:\n" + lines.joined(separator: "\n")
-  }
-
-  private func findPillId(from text: String) -> UUID? {
-    let needle = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard !needle.isEmpty else { return nil }
-    if let exact = UUID(uuidString: text) {
-      return pills.first(where: { $0.id == exact })?.id
-    }
-    return pills.first { pill in
-      let id = pill.id.uuidString.lowercased()
-      return id == needle || id.hasPrefix(needle)
-    }?.id
   }
 
   private func pollCanonicalRun(for pill: AgentPill, generation: Int) async {

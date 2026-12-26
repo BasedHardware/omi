@@ -64,12 +64,16 @@ class PostHogManager {
     // `floating_bar_ptt_ended` and other per-event tracks that previously carried no
     // identity) can be sliced by release cohort without per-event plumbing. These
     // persist across sessions.
-    PostHogSDK.shared.register([
+    PostHogSDK.shared.register(Self.releaseIdentity)
+  }
+
+  private static var releaseIdentity: [String: Any] {
+    [
       "platform": "macos",
       "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
       "app_build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
       "update_channel": AppBuild.currentUpdateChannel,
-    ])
+    ]
   }
 
   // MARK: - User Identification
@@ -82,8 +86,10 @@ class PostHogManager {
     var email: String?
     var name: String?
 
-    // Try Firebase Auth first, but only after Firebase has been configured.
-    if FirebaseApp.app() != nil, let user = Auth.auth().currentUser {
+    // Try Firebase Auth first, but only after Firebase has been configured, and never for an
+    // account other than the one this session saves to.
+    let sessionUserId = AuthState.shared.isSignedIn ? AuthState.shared.userId : nil
+    if FirebaseApp.app() != nil, let user = Auth.auth().currentUser, user.uid == sessionUserId ?? user.uid {
       userId = user.uid
       email = user.email
       name = user.displayName
@@ -100,12 +106,7 @@ class PostHogManager {
       return
     }
 
-    var properties: [String: Any] = [
-      "platform": "macos",
-      "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
-      "app_build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-      "update_channel": AppBuild.currentUpdateChannel,
-    ]
+    var properties = Self.releaseIdentity
 
     if let email = email {
       properties["email"] = email
@@ -231,6 +232,7 @@ class PostHogManager {
   func reset() {
     guard isInitialized else { return }
     PostHogSDK.shared.reset()
+    registerReleaseIdentity()
     OmiFlagStore.shared.reset()
     flagOwnerID = nil
     log("PostHog: Reset user")
@@ -375,33 +377,29 @@ extension PostHogManager {
       properties: Self.transcriptionStartedProperties(attemptId: attemptId, mode: mode, intent: intent))
   }
 
-  /// `signedOut` is sent only when true, so a recording that waits on this Mac for a sign-in can be counted.
   static func transcriptionStoppedProperties(
-    wordCount: Int, attemptId: String? = nil, reason: String? = nil, signedOut: Bool = false
+    wordCount: Int, attemptId: String? = nil, reason: String? = nil, uploadQueue: [String: String] = [:]
   ) -> [String: Any] {
     var properties: [String: Any] = [
       "platform": "macos",
       "word_count": wordCount,
     ]
+    properties.merge(uploadQueue) { current, _ in current }
     if let attemptId {
       properties["attempt_id"] = attemptId
     }
     if let reason {
       properties["finalization_reason"] = reason
     }
-    if signedOut {
-      properties["signed_out"] = true
-    }
     return properties
   }
 
-  func transcriptionStopped(
-    wordCount: Int, attemptId: String? = nil, reason: String? = nil, signedOut: Bool = false
-  ) {
+  func transcriptionStopped(wordCount: Int, attemptId: String? = nil, reason: String? = nil) {
     track(
       "Desktop Recording Stopped",
       properties: Self.transcriptionStoppedProperties(
-        wordCount: wordCount, attemptId: attemptId, reason: reason, signedOut: signedOut))
+        wordCount: wordCount, attemptId: attemptId, reason: reason,
+        uploadQueue: TranscriptionRetryService.shared.uploadQueueProperties()))
   }
 
   // MARK: - Capture Attempt Outcome

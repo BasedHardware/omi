@@ -1,0 +1,3 @@
+{
+  "change": "Fixed 15 seconds of speech going missing from the transcript when on-device transcription hit a momentary error"
+}

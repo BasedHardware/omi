@@ -10,7 +10,7 @@ recording with a deleted part teaches no voice.
 from collections.abc import Mapping
 from typing import Any
 
-from database import conversation_disclosure, conversation_tombstones
+from database import conversation_disclosure, conversation_markers
 
 # The capture's own clock and state. Notes, photos, claims and receipts stay behind.
 _LIVE_FIELDS = (
@@ -33,8 +33,7 @@ def require_assignable(
     """Raise ``LookupError`` unless the owner can see this row. Reads only, inside the assignment transaction."""
     from database.conversations import is_visible_conversation
 
-    marker = user_ref.collection(conversation_tombstones.COLLECTION).document(conversation_id)
-    if marker.get(transaction=transaction).exists:
+    if conversation_markers.deleted_in(transaction, user_ref, conversation_id, row.get('id')):
         raise LookupError('Conversation not found')
     if not row.get('recording'):
         return

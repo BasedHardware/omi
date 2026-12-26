@@ -464,11 +464,8 @@ class AnalyticsManager {
     PostHogManager.shared.transcriptionStarted(attemptId: attemptId, mode: mode, intent: intent)
   }
 
-  func transcriptionStopped(
-    wordCount: Int, attemptId: String? = nil, reason: String? = nil, signedOut: Bool = false
-  ) {
-    PostHogManager.shared.transcriptionStopped(
-      wordCount: wordCount, attemptId: attemptId, reason: reason, signedOut: signedOut)
+  func transcriptionStopped(wordCount: Int, attemptId: String? = nil, reason: String? = nil) {
+    PostHogManager.shared.transcriptionStopped(wordCount: wordCount, attemptId: attemptId, reason: reason)
   }
 
   /// Terminal outcome of one armed ambient-capture attempt. Observes the
