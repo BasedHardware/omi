@@ -733,3 +733,36 @@ def test_a_neighbour_gets_new_notes_only_after_the_erasure(monkeypatch, talk_at_
     kept = _rows(plane).document('kept').get().to_dict()
     assert 'v3_notes_after_erasure' not in kept and kept['v3_process_pending'] is True
     assert woken == ['beside_deletion'] and 'v3_notes_beside' not in _mark(plane).to_dict()
+
+
+def test_a_conversation_of_another_device_is_found_by_its_time(monkeypatch, talk_at_once):
+    """No recording in common: only the query of ``overlapping`` leads to it. One hours later is not touched."""
+    from google.cloud.firestore_v1 import DocumentReference
+
+    plane, kept = talk_at_once, _rows(talk_at_once).document('kept').get().to_dict()
+    monkeypatch.setattr('utils.conversations.v3.triggers.enqueue', lambda *_, **__: None)
+    heard = {**kept, 'v3_recording_ids': ['mac'], 'started_at': _at(60), 'finished_at': _at(120)}
+    heard['transcript_segments'] = [_line('m', 0, 10, 'the zebra again'), _line('n', 11, 60, ' '.join(['garden'] * 30))]
+    _rows(plane).document('elsewhere').set({**heard, 'id': 'elsewhere'})
+    _rows(plane).document('mac').set(
+        {
+            **_rows(plane).document('rec').get().to_dict(),
+            'claims': [_claim('elsewhere', 60, 120)],
+            'transcript_segments': [_line('m', 60, 70, 'the zebra again')],
+        }
+    )
+    _rows(plane).document('later').set({**heard, 'id': 'later', 'started_at': _at(7200), 'finished_at': _at(7260)})
+    owed, update = [], DocumentReference.update
+
+    def watched(self, patch, *args, **kwargs):
+        owed.append(_mark(plane).to_dict().get('v3_beside_unchecked'))
+        return update(self, patch, *args, **kwargs)
+
+    monkeypatch.setattr(DocumentReference, 'update', watched)
+    tombstones.record_deletion(plane.uid, 'gone')
+    row = _rows(plane).document('elsewhere').get().to_dict()
+    assert row['structured']['title'] == '' and row['v3_process_pending'] is True and 'zebra' not in str(row)
+    assert [mark['id'] for mark in _rows(plane).document('mac').get().to_dict()['v3_deleted_lines']] == ['m']
+    assert _rows(plane).document('later').get().to_dict()['structured'] == kept['structured']
+    assert owed[0]['recordings'] and 'left' not in owed[0], 'written with the mark'
+    assert 'v3_beside_unchecked' not in _mark(plane).to_dict()

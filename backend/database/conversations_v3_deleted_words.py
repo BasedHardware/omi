@@ -20,7 +20,7 @@ _WORD = regex.compile(r'[\p{L}\p{N}\p{M}]+')
 _JOINERS = '\u200c\u200d'
 _NOTED_TOGETHER = 2
 # How far the clocks of two devices may lie apart when both heard one line.
-_CLOCKS = timedelta(seconds=15)
+_CLOCKS = timedelta(seconds=5)
 # Words of any title or summary. They name nothing that was said.
 _EVERYDAY = frozenset(
     'about action actions address addressed addresses addressing advance advice advised after afternoon again agree '
@@ -107,9 +107,10 @@ class Said:
     def of(cls, row: Mapping[str, Any], notes: Iterable[Any]) -> 'Said':
         origin, lines = row.get('started_at'), []
         segments = row.get('transcript_segments') or []
-        for segment in segments if origin else []:
-            start, end = (origin + timedelta(seconds=float(segment.get(key) or 0)) for key in ('start', 'end'))
-            lines.append((start, end, words([segment.get('text')])))
+        if origin:
+            for segment in segments:
+                start, end = (origin + timedelta(seconds=float(segment.get(key) or 0)) for key in ('start', 'end'))
+                lines.append((start, end, words([segment.get('text')])))
         return cls(words(segment.get('text') for segment in segments), words(notes), tuple(lines))
 
     def named_in(self, texts: Iterable[Any], own: Collection[str] = frozenset()) -> bool:
@@ -118,7 +119,9 @@ class Said:
         return bool(found & self.spoken) or len(found & self.noted) >= _NOTED_TOGETHER
 
     def heard_in(self, text: Any, start: datetime, end: datetime) -> bool:
-        """Whether a line of another device is one of these lines: at the same time, at least half of its words."""
-        near = [line[2] for line in self.lines if line[0] - _CLOCKS <= end and line[1] + _CLOCKS >= start]
-        mine = words([text])
-        return bool(mine) and 2 * len(mine & frozenset().union(*near)) >= len(mine)
+        """Whether a line of another device is one of these: spoken while they were, with at least half of its words."""
+        near = [line for line in self.lines if line[0] - _CLOCKS <= end and line[1] + _CLOCKS >= start]
+        middle, mine = start + (end - start) / 2, words([text])
+        if not mine or not any(first - _CLOCKS <= middle <= last + _CLOCKS for first, last, _ in near):
+            return False
+        return 2 * len(mine & frozenset().union(*(line[2] for line in near))) >= len(mine)

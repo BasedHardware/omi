@@ -1409,11 +1409,19 @@ async def test_a_title_from_another_device_is_compared_without_a_common_line(wor
     assert world.shown() == ('', '') and len(world.cards['kept']['transcript_segments']) == 2
 
 
-async def test_only_the_same_words_at_the_same_time_are_one_line(world):
-    late = f'the {SECRET} again'
-    two_devices(world, (40, 44, f'{MORE} {SECRET}'), (200, 210, late), (211, 240, OWN))
+@pytest.mark.parametrize(
+    'start, end, text, own',
+    [
+        (54, 56, f'the {SECRET}', False),  # the clocks of two devices differ a little
+        (58, 62, f'the {SECRET}', True),
+        (49, 70, f'the {SECRET}', True),  # it only began while the deleted one was still going
+        (30, 40, f'the {SECRET}, synthetic paint and garden colours', True),  # most of it is something else
+    ],
+)
+async def test_only_the_same_words_at_the_same_time_are_one_line(world, start, end, text, own):
+    two_devices(world, (40, 44, MORE), (start, end, text), (211, 240, OWN))
     world.delete('gone')
-    assert len(world.cards['kept']['transcript_segments']) == 3
+    assert (text in [line['text'] for line in world.cards['kept']['transcript_segments']]) is own
 
 
 async def test_a_line_without_room_for_its_mark_still_goes_and_is_counted(world, fallbacks):
