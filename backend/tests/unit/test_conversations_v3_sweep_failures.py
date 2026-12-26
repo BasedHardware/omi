@@ -143,6 +143,16 @@ async def test_a_failed_first_owner_does_not_stop_the_second_or_a_pending_purge(
 
 
 @pytest.mark.asyncio
+async def test_sound_with_a_later_erasure_date_is_kept_until_that_date(sweep):
+    now = datetime.now(timezone.utc)
+    sweep.scans.add('v3_audio_purge_pending', 'u', 'kept', v3_audio_purge_retry_after=now + timedelta(days=15))
+    sweep.scans.add('v3_audio_purge_pending', 'u', 'due', v3_audio_purge_retry_after=now - timedelta(seconds=1))
+    sweep.scans.add('v3_audio_purge_pending', 'u', 'deleted since', v3_audio_purge_retry_after=None)
+    assert (await post_sweep()).status_code == 200
+    assert sweep.purged == [('u', 'due'), ('u', 'deleted since')]
+
+
+@pytest.mark.asyncio
 async def test_a_sweep_without_failures_still_answers_with_its_counts(sweep):
     sweep.scans.add('v3_pending', 'first', 'r')
     sweep.scans.add('v3_process_pending', 'second', 'c')

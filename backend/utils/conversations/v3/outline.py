@@ -297,6 +297,7 @@ def sitdown(silence_gap):
 
 # Clock slack when matching the same speech captured by two recordings.
 DUPLICATE_OVERLAP_SLACK = timedelta(seconds=2)
+DELETED_EDGE = timedelta(milliseconds=1)  # a margin for a time that was stored and read back
 
 
 def group_rids(group):
@@ -467,6 +468,19 @@ def _timed_lines(members):
     return lines
 
 
+def _deleted(start, end, span):
+    """Whether a line belongs to a conversation the person deleted (one of its recording's ``deleted_spans``).
+
+    A line overlaps the span, or one of the two has no length and lies on its edge: recognizers give single words
+    no length. Such a word left over as the first one plans the deleted conversation's own id again, which every
+    commit refuses, and that can stop the account. As the last one it comes back as a card.
+    """
+    first, last = utc(span['start']), utc(span['end'])
+    if start < last and end > first:
+        return True
+    return (start == end or first == last) and first - DELETED_EDGE <= start <= last + DELETED_EDGE
+
+
 def stretches(
     members,
     now,
@@ -557,7 +571,7 @@ def stretches(
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
             if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment, row):
                 covering.append((start, end, text))
-            if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
+            if any(_deleted(start, end, span) for span in row.get('deleted_spans') or []):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
