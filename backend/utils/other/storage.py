@@ -1344,7 +1344,9 @@ def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> i
     return count
 
 
-def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_into: str | None = None) -> None:
+def delete_conversation_audio_files(
+    uid: str, conversation_id: str, *, merged_into: str | None = None, keep_shared_originals: bool = False
+) -> None:
     """Purge canonical and derived conversation objects, including old generations."""
     if os.getenv('BUCKET_CANONICAL_AUDIO') and merged_into:
         with destructive_operation_gate(uid, kind='audio_conversation_deletion'):
@@ -1371,7 +1373,13 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
                 tolerate_object_races=False,
             )
         if bucket_name == private_cloud_sync_bucket:
-            audio_purge.delete_linked_originals(bucket, uid, conversation_id, real_gcs=uses_real_gcs_bucket(bucket))
+            audio_purge.delete_linked_originals(
+                bucket,
+                uid,
+                conversation_id,
+                real_gcs=uses_real_gcs_bucket(bucket),
+                keep_shared=keep_shared_originals,
+            )
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
         raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
@@ -3233,7 +3241,9 @@ def audio_purge_gate(uid: str):
     )
 
 
-def delete_privacy_conversation_audio(uid: str, conversation_id: str, *, source_ids: List[str] | None = None) -> None:
+def delete_privacy_conversation_audio(
+    uid: str, conversation_id: str, *, source_ids: List[str] | None = None, keep_shared_originals: bool = False
+) -> None:
     """Keep the account fenced across pack rewrites and replayable prefix deletes."""
     with audio_purge_gate(uid):
         if os.getenv('BUCKET_CANONICAL_AUDIO'):
@@ -3244,4 +3254,4 @@ def delete_privacy_conversation_audio(uid: str, conversation_id: str, *, source_
             for cid in {conversation_id, *merged_sources.claim(uid, conversation_id, source_ids or [])}:
                 audio_packs.delete_conversation(canonical, uid, cid)
         with delegated_audio_prefixes(uid) if not os.getenv('OMI_LOCAL_STORAGE_ROOT') else nullcontext():
-            delete_conversation_audio_files(uid, conversation_id)
+            delete_conversation_audio_files(uid, conversation_id, keep_shared_originals=keep_shared_originals)

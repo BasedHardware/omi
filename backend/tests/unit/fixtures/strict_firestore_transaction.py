@@ -37,7 +37,7 @@ from threading import RLock
 from typing import Any
 
 from google.cloud.firestore_v1.base_query import FieldFilter, Or
-from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
+from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, ArrayUnion, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
 
@@ -735,10 +735,25 @@ class StrictFirestoreTransaction:
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
+            elif (
+                len(ref.path) == 4
+                and ref.path[0] == 'users'
+                and ref.path[2] == 'deleted_conversations'
+                and set(data) == {'unresolved_source_ids'}
+                and isinstance(data['unresolved_source_ids'], ArrayUnion)
+            ):
+                row = self._database.rows.setdefault(ref.path, {})
+                prior_ids = row.get('unresolved_source_ids', [])
+                row['unresolved_source_ids'] = list(dict.fromkeys([*prior_ids, *data['unresolved_source_ids'].values]))
             elif ref.path[0] == 'batch_pipeline_privacy' and len(ref.path) == 2 and data == {'go_batch_custody': True}:
                 # The Go enrollment marker merges one scalar into existing revocation state.
                 self._database.rows.setdefault(ref.path, {}).update(payload)
-            elif ref.path[0] in ('conversation_erasure_jobs', 'session_audio_purge_jobs') and len(ref.path) == 2:
+            elif len(ref.path) == 2 and ref.path[0] in (
+                'conversation_batch_purge_jobs',
+                'conversation_erasure_jobs',
+                'conversation_partial_erasure_jobs',
+                'session_audio_purge_jobs',
+            ):
                 # A delete's obligation merges flat fields into any earlier arm.
                 self._database.rows.setdefault(ref.path, {}).update(deepcopy(payload))
             elif ref.path[0] == 'users' and len(ref.path) == 2:

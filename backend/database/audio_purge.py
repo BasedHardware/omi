@@ -36,10 +36,26 @@ def recoverable() -> bool:
     return not (os.getenv('BUCKET_CANONICAL_AUDIO') or os.getenv('OMI_LOCAL_STORAGE_ROOT'))
 
 
-def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs):
+def _shared(metadata, conversation_id):
+    """Whether an original may belong to another conversation. Links that cannot be read count as shared."""
+    raw, owner = metadata.get('conversation_ids'), metadata.get('conversation_id')
+    try:
+        links = [] if raw is None else json.loads(raw)
+    except (TypeError, ValueError):
+        links = None
+    if not isinstance(links, list) or any(not isinstance(link, str) for link in links):
+        from database.merged_sources import SOURCES
+
+        SOURCES.labels('kept', 'unreadable_links').inc()
+        return True
+    return any(link != conversation_id for link in [*links, owner or conversation_id])
+
+
+def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shared=False):
     # Original sync files may span conversations; deleting a linked
     # conversation removes the shared original too, so its audio cannot
-    # remain in another conversation's canonical object.
+    # remain in another conversation's canonical object. ``keep_shared`` leaves
+    # it for now: its links and the deletion tombstone still say what is owed.
     for prefix in ('raw-sync', 'raw-mobile-batch'):
         for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
             metadata = blob.metadata or {}
@@ -48,6 +64,9 @@ def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs):
             except (TypeError, ValueError):
                 links = []
             if metadata.get('conversation_id') == conversation_id or conversation_id in links:
+                if keep_shared and _shared(metadata, conversation_id):
+                    logger.info('event=conversation_audio_purge outcome=shared_original_kept')
+                    continue
                 if real_gcs and holds.audio_purge_authority() is not None:
                     delete_generation(blob)
                 else:

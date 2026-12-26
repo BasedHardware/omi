@@ -12,6 +12,7 @@ from utils.conversations.layer import read_product as read_product_conversation
 import config.speaker_match_scores as match_scores
 from config import historical_tier
 from config.batch_pipeline import PLACEMENT_RUN_FIELD
+from config.conversations_v3 import released_audio_purge_paused
 from config.record_wal_storage import canonical_regional_bucket
 
 import copy
@@ -1410,9 +1411,11 @@ def _delete_conversation_and_related_data(
     try:
         # Delete audio chunks from GCS
         if merged_into:
-            delete_conversation_audio_files(uid, conversation_id, merged_into=merged_into)
+            delete_conversation_audio_files(
+                uid, conversation_id, merged_into=merged_into, keep_shared_originals=released_audio_purge_paused()
+            )
         else:
-            delete_conversation_audio_files(uid, conversation_id)
+            delete_conversation_audio_files(uid, conversation_id, keep_shared_originals=released_audio_purge_paused())
     except Exception as e:
         if merged_into or owner_source:
             raise
@@ -1488,7 +1491,9 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str, source_id
     except Exception as e:
         logger.error(f"Error deleting merged conversation photos for {merged_conversation_id}: {e}")
     try:
-        delete_conversation_audio_files(uid, merged_conversation_id)
+        delete_conversation_audio_files(
+            uid, merged_conversation_id, keep_shared_originals=released_audio_purge_paused()
+        )
     except Exception as e:
         logger.error(f"Error deleting merged conversation audio for {merged_conversation_id}: {e}")
     try:

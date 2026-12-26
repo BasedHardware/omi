@@ -164,7 +164,11 @@ from utils.memory.retraction_scope import retraction_can_be_skipped
 from utils.memory.canonical_memory_adapter import ConversationReplacementConflictError
 from utils import byok
 from utils.cloud_tasks import is_listen_finalization_dispatch_enabled
-from utils.conversations.deletion_batch_purge import accepts_conversation_deletes, deferred_batch_purges
+from utils.conversations.deletion_batch_purge import (
+    accepts_conversation_deletes,
+    deferred_batch_purges,
+    settle_interrupted_delete,
+)
 from utils.conversations.search import (
     ConversationSearchUnavailableError,
     clamp_conversation_search_pagination,
@@ -236,7 +240,12 @@ CONVERSATION_SEARCH_503_RAISE_SITE = 'conversation_search_typesense_unavailable'
 CONVERSATION_SEARCH_BUDGET_RAISE_SITE = 'conversation_search_request_budget_exhausted'
 
 from config.llm_spend import background_outline_flex_enabled, pinecone_enabled, v3_summary_first_open_gating_enabled
-from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
+from config.conversations_v3 import (
+    conversations_v3_enabled,
+    live_recap_enabled,
+    released_audio_purge_paused,
+    v3_intake_held_out,
+)
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
 from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
@@ -2843,7 +2852,11 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
     for func, args, kwargs in cleanup.calls:
         if func is delete_privacy_conversation_audio:
             known = list(kwargs.get('source_ids') or [])
-            kwargs = {**kwargs, 'source_ids': known + [source for source in audio_source_ids if source not in known]}
+            kwargs = {
+                **kwargs,
+                'source_ids': known + [source for source in audio_source_ids if source not in known],
+                'keep_shared_originals': released_audio_purge_paused(),
+            }
         func(*args, **kwargs)
 
 
@@ -2857,7 +2870,9 @@ def _delete_privacy_audio_after_response(
     from utils.other.firestore_contention import is_contention
 
     try:
-        delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
+        delete_privacy_conversation_audio(
+            uid, conversation_id, source_ids=source_ids, keep_shared_originals=released_audio_purge_paused()
+        )
     except LegalHoldActive:
         # Keep the merge donors after the primary row is gone. The runner can
         # resume even if the hold releases before this write reaches support's scan.
@@ -2906,12 +2921,16 @@ def _delete_conversation_under_gate(
     *,
     record_event=True,
     expected_exists=False,
+    audio_source_ids=(),
+    finish_inactive=False,
 ):
     logger.info('event=conversation_delete cascade=%s', cascade)
 
     if cascade:
         # Commit intent before retraction or cleanup; failures must never undo this guard.
-        cascade_sources = conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+        cascade_sources = conversation_tombstones.record_deletion(
+            uid, conversation_id, expected_exists=expected_exists, owes=conversation_tombstones.DeleteScope.EVERYTHING
+        )
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
 
@@ -2995,7 +3014,7 @@ def _delete_conversation_under_gate(
         # Acquire before intent so contention leaves no tombstone. Keep exclusion through
         # prompt, audio and frames, delegating only the replayable GCS prefix deletes.
         # Release before retained sync-donor cleanup needs a different gate kind.
-        # Never arm conversation_erasure_jobs here because its runner cascades.
+        # The obligation it owes keeps the tasks and memories, as this request does.
         with destructive_operation_gate(
             uid,
             kind='audio_conversation_deletion',
@@ -3004,7 +3023,12 @@ def _delete_conversation_under_gate(
             wait_seconds=CONVERSATION_DELETE_GATE_WAIT_SECONDS,
             peer_kinds=frozenset({'explicit_memory_deletion'}),
         ):
-            conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+            cascade_sources = conversation_tombstones.record_deletion(
+                uid,
+                conversation_id,
+                expected_exists=expected_exists,
+                owes=conversation_tombstones.DeleteScope.CONVERSATION,
+            )
             delete_owner_prompt_embedding_cache(uid, conversation_id)
             source_ids = []
             if os.getenv('BUCKET_CANONICAL_AUDIO'):
@@ -3016,14 +3040,16 @@ def _delete_conversation_under_gate(
                     )
                 except Exception as error:
                     raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
-                source_ids = merged_sources.named_by(raw or {})
+                source_ids = list(dict.fromkeys([*merged_sources.named_by(raw or {}), *audio_source_ids]))
             from database.account_deletion_operational_holds import (
                 StoragePrefixPurgeBlocked,
                 StoragePrefixPurgeError,
             )
 
             try:
-                delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
+                delete_privacy_conversation_audio(
+                    uid, conversation_id, source_ids=source_ids, keep_shared_originals=released_audio_purge_paused()
+                )
             except StoragePrefixPurgeError as error:
                 logger.error(
                     'event=conversation_audio_purge uid=%s conversation_id=%s outcome=%s reason=%s',
@@ -3036,16 +3062,67 @@ def _delete_conversation_under_gate(
             delete_conversation_screen_frames(uid, conversation_id)
 
     try:
-        delete_conversation_and_frame_evidence(uid, conversation_id)
+        if finish_inactive:
+            # As on the developer route, finish history under the memory gate after the audio gate.
+            with destructive_operation_gate(
+                uid,
+                kind='explicit_memory_deletion',
+                firestore_client=db_client,
+                wait_seconds=ACCEPTED_ERASURE_GATE_WAIT_SECONDS,
+                peer_kinds=frozenset({'audio_conversation_deletion'}),
+            ):
+                memory_service.retract_inactive_conversation_memories(uid, conversation_id, cascade_sources)
+                delete_conversation_and_frame_evidence(uid, conversation_id)
+        else:
+            delete_conversation_and_frame_evidence(uid, conversation_id)
     except object_lake.LakeFetchError as error:
         raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
 
     delete_vector(uid, conversation_id)
     delete_transcript_chunk_vectors(uid, conversation_id)
+    if record_event and not cascade:
+        settle_interrupted_delete(uid, conversation_id, conversation_tombstones.DeleteScope.CONVERSATION)
 
     if record_event:
         record_product_event('conversation_deleted', request=http_request)
     # 204, no body: released mobile clients gate delete success on exactly 204.
+
+
+def erase_interrupted_delete(
+    uid: str, conversation_id: str, audio_source_ids: List[str], *, retract_memories: bool = False
+) -> None:
+    """The obligation runner's erasure of a delete that keeps the tasks; raises while a gate is busy.
+
+    The same steps as the request that did not finish, each of them idempotent. Memories go only
+    where that request asked for it.
+    """
+    db_client = getattr(db_client_module, 'db', None)
+    with deferred_batch_purges(uid):
+        memory_service = None
+        if retract_memories:
+            memory_service = MemoryService(db_client=db_client)
+            with destructive_operation_gate(
+                uid,
+                kind='explicit_memory_deletion',
+                firestore_client=db_client,
+                wait_seconds=ACCEPTED_ERASURE_GATE_WAIT_SECONDS,
+            ):
+                if not retraction_can_be_skipped(
+                    uid, conversation_id, memory_service=memory_service, db_client=db_client
+                ):
+                    memory_service.retract_conversation_memories(uid, conversation_id)
+        _delete_conversation_under_gate(
+            conversation_id,
+            _DeferredCleanup(),
+            False,
+            None,
+            uid,
+            memory_service,
+            db_client,
+            record_event=False,
+            audio_source_ids=audio_source_ids,
+            finish_inactive=retract_memories,
+        )
 
 
 @router.get(
@@ -4444,9 +4521,13 @@ async def conversation_summary_stream(
     token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
     if gated and promote_llm:
         # Claim the foreground writer first. The queued task reuses its notes and handles memories.
-        if not await run_blocking(db_executor, v3_unopened.promote, uid, conversation):
-            if token:
+        promoted = False
+        try:
+            promoted = await run_blocking(db_executor, v3_unopened.promote, uid, conversation)
+        finally:
+            if token and not promoted:
                 await run_blocking(db_executor, v3_summary.leases.release, uid, 'summary-' + conversation['id'], token)
+        if not promoted:
             raise HTTPException(409, 'summary_promotion_failed')
     return StreamingResponse(
         v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),

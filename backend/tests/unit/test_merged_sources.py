@@ -717,13 +717,13 @@ def test_a_delete_that_stops_after_a_source_still_finishes_what_that_source_was_
 class Originals:
     """The phone's original uploads, by what their labels say. The purge that finds them is the real one."""
 
-    def __init__(self, db, **labels):
+    def __init__(self, db, *, keep_shared=False, **labels):
         self.kept = dict(labels)
         files = db.erase
 
         def erase(uid, cid, **kwargs):
             files(uid, cid, **kwargs)
-            audio_purge.delete_linked_originals(self, uid, cid, real_gcs=False)
+            audio_purge.delete_linked_originals(self, uid, cid, real_gcs=False, keep_shared=keep_shared)
 
         db.erase = erase
 
@@ -827,6 +827,37 @@ def test_terminal_and_unrelated_jobs_do_not_decide_a_source(world):
             'conversation_ids': ['d'],
         }
     assert merged_sources.claim('u', 's', ['d']) == ['d']
+
+
+@pytest.mark.parametrize('block', ['listed', 'held', 'unlisted'])
+def test_paused_originals_remain_linked_when_the_parent_is_erased(world, monkeypatch, block):
+    from config.conversations_v3 import released_audio_purge_paused
+
+    db = world(s={'sync_merged_from': ['d']})
+    monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', raising=False)
+    if block == 'listed':
+        db.rows[row_of('other')] = {'sync_merged_from': ['d']}
+    elif block == 'held':
+        db.rows[(JOBS, 'j')] = {
+            'uid': 'u',
+            'kind': conversation_merge_jobs.KIND,
+            'phase': 'held',
+            'status': 'dead_letter',
+            'conversation_ids': ['d'],
+        }
+    originals = Originals(
+        db,
+        keep_shared=released_audio_purge_paused(),
+        shared={'conversation_id': 's', 'conversation_ids': '["s", "d"]'},
+        own={'conversation_id': 's'},
+        source={'conversation_id': 'd'},
+    )
+    if block == 'held':
+        with pytest.raises(conversation_tombstones.SourcesUndecided):
+            request_delete(db, 's')
+    else:
+        request_delete(db, 's')
+    assert set(originals.kept) == ({'shared'} if block == 'unlisted' else {'shared', 'source'})
 
 
 def test_merge_cleanup_passes_on_a_long_chain(world):

@@ -155,8 +155,6 @@
 {"unit":"phone-calls","method":"POST","path":"/v1/phone/numbers/verify/check","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"phone-calls","method":"POST","path":"/v1/phone/token","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"phone-calls","method":"POST","path":"/v1/phone/twiml","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
-{"unit":"pilot","method":"GET","path":"/v3/memories","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
-{"unit":"pilot","method":"POST","path":"/v3/memories","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"review","method":"GET","path":"/v1/entities","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"review","method":"GET","path":"/v1/review/changes","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"review","method":"GET","path":"/v1/review/open-loops","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}

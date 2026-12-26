@@ -97,8 +97,9 @@ def test_held_jobs_that_fill_the_scan_are_not_an_all_clear(plane):  # noqa: F811
     assert _pass(plane, since + timedelta(days=1)) == 'error'
 
 
+@pytest.mark.parametrize('collection', [FULL, purge_jobs.PARTIAL_ERASURE_COLLECTION])
 @pytest.mark.parametrize('fails', ['scan', 'check'])
-def test_a_failure_is_counted_and_a_failed_check_never_stops_the_dispatch(fails):
+def test_a_failure_is_counted_and_a_failed_check_never_stops_the_dispatch(fails, collection):
     class Broken:
         """The scan of due jobs is the first query and the overdue check is the second."""
 
@@ -118,9 +119,9 @@ def test_a_failure_is_counted_and_a_failed_check_never_stops_the_dispatch(fails)
     before = REGISTRY.get_sample_value(METRIC, {'result': 'error', 'reason': 'other'})
     if fails == 'scan':
         with pytest.raises(ConnectionError):
-            purge_jobs.due_jobs(firestore_client=Broken(), collection=FULL)
+            purge_jobs.due_jobs(firestore_client=Broken(), collection=collection)
     else:
-        assert purge_jobs.due_jobs(firestore_client=Broken(), collection=FULL) == []
+        assert purge_jobs.due_jobs(firestore_client=Broken(), collection=collection) == []
     assert REGISTRY.get_sample_value(METRIC, {'result': 'error', 'reason': 'other'}) == before + 1
 
 

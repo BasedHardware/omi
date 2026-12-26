@@ -59,6 +59,11 @@ logger = logging.getLogger(__name__)
 COLLECTION = 'conversation_batch_purge_jobs'
 # Accepted deletes owing their cascade erasure (a collection older code never reads).
 ERASURE_COLLECTION = 'conversation_erasure_jobs'
+# Deletes that keep the tasks, and the memories unless ``retract_memories``. Never in ERASURE_COLLECTION:
+# an older runner erases everything for any row it finds there.
+PARTIAL_ERASURE_COLLECTION = 'conversation_partial_erasure_jobs'
+# A delete that runs inside its request owes itself this late: after the request's own limit of 600 s.
+INTERRUPTED_DELETE_SECONDS = 900
 # Audio-only obligations of deletes and playable-audio saves (``session_audio_purge_jobs``).
 SESSION_AUDIO_COLLECTION = 'session_audio_purge_jobs'
 SEGMENTS = 'segments'
@@ -126,8 +131,8 @@ def erasure_job_id(uid: str, conversation_id: str) -> str:
     return hashlib.sha256(f'erasure\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40]
 
 
-def erasure_job_ref(client: Any, uid: str, conversation_id: str) -> Any:
-    return client.collection(ERASURE_COLLECTION).document(erasure_job_id(uid, conversation_id))
+def erasure_job_ref(client: Any, uid: str, conversation_id: str, *, collection: str = ERASURE_COLLECTION) -> Any:
+    return client.collection(collection).document(erasure_job_id(uid, conversation_id))
 
 
 def accept_fields(
@@ -260,14 +265,14 @@ def due_jobs(
     except Exception:
         if session_audio:
             observe_session_audio_scan_failure()
-        if collection == ERASURE_COLLECTION:
+        if collection in (ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION):
             observe_erasure_scan_failure()
         raise
     if collection == COLLECTION and not post_window:
         observe_post_window_pending(queue, 'post_window_due_at', 'conversation_execution')
     if session_audio:
         observe_session_audio_overdue(queue, now or _now())
-    if collection == ERASURE_COLLECTION:
+    if collection in (ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION):
         observe_erasures_overdue(queue, now or _now())
     return rows
 
@@ -1005,10 +1010,11 @@ def run_erasure_job(
     job: str,
     generation: int,
     *,
-    erase: Callable[[str, str, list[str]], None],
+    erase: Callable[..., None],
     firestore_client: Any = None,
+    collection: str = ERASURE_COLLECTION,
 ) -> str:
-    """Erase one accepted delete: the request's own cascade, serially under the account gate.
+    """Erase one accepted or interrupted delete as its request would, serially under the account gate.
 
     ``erase(uid, conversation_id, audio_source_ids)`` acquires the gate (its
     acquisition re-checks the hold and refuses an account wipe's gate) and raises
@@ -1018,11 +1024,12 @@ def run_erasure_job(
     from database.conversation_tombstones import HeldMerge, MergeDepthExceeded, source_list
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    claim, row, token = begin_run(job, generation, firestore_client=client, collection=ERASURE_COLLECTION)
+    claim, row, token = begin_run(job, generation, firestore_client=client, collection=collection)
     if claim != 'run' or row is None or token is None:
         return claim
     uid, conversation_id = str(row['uid']), str(row['conversation_id'])
     audio_source_ids = []
+    options = {'retract_memories': True} if row.get('retract_memories') is True else {}
 
     def finish(outcome: str, *, erased_audio_source_ids: list[str] | None = None) -> bool:
         return finish_run(
@@ -1031,7 +1038,7 @@ def run_erasure_job(
             token,
             outcome,
             firestore_client=client,
-            collection=ERASURE_COLLECTION,
+            collection=collection,
             erased_audio_source_ids=erased_audio_source_ids,
         )
 
@@ -1049,7 +1056,7 @@ def run_erasure_job(
             finish('held')
             return 'held'
         try:
-            erase(uid, conversation_id, [str(source) for source in audio_source_ids])
+            erase(uid, conversation_id, [str(source) for source in audio_source_ids], **options)
         except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked):
             raise
         except Exception as error:
@@ -1087,6 +1094,8 @@ __all__ = [
     'COLLECTION',
     'DISPATCHED',
     'ERASURE_COLLECTION',
+    'INTERRUPTED_DELETE_SECONDS',
+    'PARTIAL_ERASURE_COLLECTION',
     'SESSION_AUDIO_COLLECTION',
     'RunProgress',
     'RunSuperseded',

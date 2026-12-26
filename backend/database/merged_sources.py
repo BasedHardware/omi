@@ -38,6 +38,7 @@ SOURCES = Counter(
     ['outcome', 'reason'],
 )
 SOURCES.labels('kept', 'moved')
+SOURCES.labels('kept', 'unreadable_links')
 SOURCES.labels('waiting', 'held_merge')
 SOURCES.labels('waiting', 'hop_limit')
 SOURCES.labels('passed_on', 'hop_limit')

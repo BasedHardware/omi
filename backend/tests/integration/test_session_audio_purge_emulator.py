@@ -780,6 +780,79 @@ def test_a_delete_waits_for_a_held_merge_without_showing_the_conversation_again(
     assert not row.get().exists and not owed.get().exists and mark.get().exists
 
 
+@pytest.mark.parametrize('status,phase', [('leased', 'recovering'), ('dead_letter', 'held')])
+def test_developer_delete_keeps_partial_job_while_merge_waits(plane, route, monkeypatch, status, phase):
+    from routers import developer
+    from database import _client
+
+    monkeypatch.setattr(_client, 'db', plane.client)
+    monkeypatch.setattr('database.legal_holds._default_firestore_client', lambda: plane.client, raising=False)
+    monkeypatch.setattr('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock())
+    monkeypatch.setattr('utils.other.storage.delete_privacy_conversation_audio', MagicMock())
+    monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock())
+    monkeypatch.setattr(
+        developer.conversations_db, 'get_conversation', lambda *a, **k: _row(plane, CID).get().to_dict()
+    )
+    monkeypatch.setattr(
+        developer.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: _row(plane, CID).get().to_dict()
+    )
+    from services import conversation_frame_evidence as evidence
+
+    monkeypatch.setattr(evidence.conversations_db, 'get_conversation_photos', lambda *a, **k: [])
+    monkeypatch.setattr(evidence.frame_requests_db, 'list_all_frame_request_storage_ids', lambda *a, **k: [])
+    monkeypatch.setattr(evidence.frame_requests_db, 'persist_conversation_frame_deletion_outbox', MagicMock())
+    waiting = merged_sources.SOURCES.labels('waiting', 'held_merge' if phase == 'held' else 'no_row')._value
+    before = waiting.get()
+    route.app.include_router(developer.router)
+    route.app.dependency_overrides[developer.get_auth_for_conversation_delete] = lambda: SimpleNamespace(uid=plane.uid)
+    _row(plane, CID).set({'id': CID, 'status': 'completed', 'sync_merged_from': ['lost']})
+    merge = plane.client.collection(conversation_merge_jobs.COLLECTION).document()
+    merge.set(
+        {
+            'uid': plane.uid,
+            'kind': conversation_merge_jobs.KIND,
+            'conversation_ids': ['lost', OTHER],
+            'status': status,
+            'phase': phase,
+        }
+    )
+    with TestClient(route.app) as client:
+        response = client.delete(f'/v1/dev/user/conversations/{CID}')
+        assert response.status_code == 503, response.text
+        assert 'storage deletion is busy' in response.text
+    assert waiting.get() > before
+    assert _row(plane, CID).get().to_dict()['deleted']
+    jobs = conversation_batch_purge_jobs
+    job = jobs.erasure_job_ref(plane.client, plane.uid, CID, collection=jobs.PARTIAL_ERASURE_COLLECTION)
+    owed = job.get().to_dict()
+    assert owed['due_at'] and owed['accepted_at'] and 'lost' in owed['audio_source_ids']
+    assert not jobs.erasure_job_ref(plane.client, plane.uid, CID).get().exists
+    from database.privacy_check_metrics import ERASURE_OVERDUE, ERASURE_PASSES
+
+    queue = jobs.PARTIAL_ERASURE_COLLECTION
+    generation, _ = jobs.claim_dispatch(job.id, now=owed['due_at'], firestore_client=plane.client, collection=queue)
+    with pytest.raises(conversation_tombstones.SourcesUndecided):
+        jobs.run_erasure_job(
+            job.id,
+            generation,
+            erase=route.routes.erase_interrupted_delete,
+            firestore_client=plane.client,
+            collection=queue,
+        )
+    pending = job.get().to_dict()
+    assert pending['accepted_at'] == owed['accepted_at']
+    assert pending['last_outcome'] == ('held_merge' if phase == 'held' else 'failed')
+    if phase == 'held':
+        overdue = ERASURE_PASSES.labels('overdue', 'held_merge')._value
+        previous = overdue.get()
+        jobs.due_jobs(
+            firestore_client=plane.client,
+            collection=jobs.PARTIAL_ERASURE_COLLECTION,
+            now=owed['accepted_at'] + ERASURE_OVERDUE,
+        )
+        assert overdue.get() == previous + 1
+
+
 def test_a_verified_shorter_redirect_allows_the_waiting_delete_to_finish(plane, route, monkeypatch):
     from database.go_conversation_purge import MAX_MERGE_HOPS
     from tests.integration.test_conversation_batch_purge_emulator import _drain_erasures
