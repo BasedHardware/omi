@@ -1,5 +1,6 @@
 {
   "changes": [
-    "If your session expires during a meeting, what the others said until then is saved, and is there when you sign in again."
+    "If your session expires during a meeting, what the others said until then is saved, and is there when you sign in again.",
+    "If a meeting's text can't be saved, for example because the disk is full, Omi now tells you, even when the meeting is already over."
   ]
 }

@@ -32,11 +32,12 @@ import { getForegroundExePath, getForegroundWindowTitle, subscribeForegroundChan
 import { showMeetingToast, hideMeetingToast, getCurrentMeetingToast } from '../insight/toastWindow'
 import { onCaptureEventInMain } from '../ipc/captureBridge'
 import { getAppSettings, setAppSettings } from '../appSettings'
-import type { CaptureCommand, MeetingToastAction } from '../../shared/types'
+import type { CaptureCommand, MeetingToastAction, MeetingToastPayload } from '../../shared/types'
 
 const DEBOUNCE_MS = 3000
 const COALESCE_MS = 250
 const CAPTURE_START_TIMEOUT_MS = 5000
+const LOST_CHECK_MS = 1000
 
 type Deps = { getCaptureWc: () => WebContents | null }
 
@@ -58,6 +59,13 @@ let currentMeeting: {
   capturing: boolean
   captureAttemptId: number | null
 } | null = null
+// A save can fail after its meeting is over, so these outlive currentMeeting: what each
+// attempt recorded, and the cards still to be shown for text that was lost.
+type Recorded = { meetingId: string; appName: string }
+const attempts = new Map<number, Recorded>()
+let lost: Recorded[] = []
+let lostCard: MeetingToastPayload | null = null
+let lostTimer: NodeJS.Timeout | null = null
 let nextMeetingSeq = 1
 let nextCaptureAttemptSeq = 1
 
@@ -146,9 +154,35 @@ function startCapture(): boolean {
   if (sent) {
     currentMeeting.capturing = true
     currentMeeting.captureAttemptId = attemptId
+    attempts.set(attemptId, { meetingId: currentMeeting.id, appName: currentMeeting.appName })
     armCaptureStartupTimeout(currentMeeting.id, attemptId)
   }
   return sent
+}
+
+/** A card about lost text that went away by itself or was dismissed has done its job. */
+function settleLostCard(): void {
+  if (!lostCard || getCurrentMeetingToast() === lostCard) return
+  lost.shift()
+  lostCard = null
+}
+
+/** Shows a card of a running meeting. A card about lost text it replaces comes back later. */
+function showCard(payload: MeetingToastPayload): void {
+  settleLostCard()
+  lostCard = null
+  showMeetingToast(payload)
+}
+
+/** Shows the cards about lost text one by one, each once no other meeting card is up: a
+ *  running capture keeps its Stop button. */
+function tellLost(): void {
+  settleLostCard()
+  if (lost.length > 0 && !getCurrentMeetingToast()) {
+    lostCard = { ...lost[0], kind: 'error', errorKind: 'save' }
+    showMeetingToast(lostCard)
+  }
+  lostTimer = lost.length > 0 ? setTimeout(tellLost, LOST_CHECK_MS) : null
 }
 
 function clearCaptureStartupTimeout(): void {
@@ -168,7 +202,7 @@ function armCaptureStartupTimeout(meetingId: string, attemptId: number): void {
       return
     console.warn('[meeting] capture startup timed out')
     stopCapture()
-    showMeetingToast({
+    showCard({
       meetingId: currentMeeting.id,
       appName: currentMeeting.appName,
       kind: 'error',
@@ -187,9 +221,13 @@ function stopCapture(): void {
 }
 
 /** Hide the shared toast window ONLY if the meeting card currently on it belongs
- *  to this meeting — never clobber a proactive insight toast that replaced it. */
+ *  to this meeting — never clobber a proactive insight toast that replaced it. A card
+ *  about lost text stays: it matters most once the meeting is over. */
 function hideOwnMeetingToast(): void {
-  if (currentMeeting && getCurrentMeetingToast()?.meetingId === currentMeeting.id) hideMeetingToast()
+  const card = getCurrentMeetingToast()
+  if (currentMeeting && card?.meetingId === currentMeeting.id && card !== lostCard) {
+    hideMeetingToast()
+  }
 }
 
 /** Consume the one-time first-run flag (true exactly once). */
@@ -212,7 +250,7 @@ function handleEffect(effect: DetectorEffect): void {
       `[meeting] started: ${effect.match.name} (${effect.match.tier2Key}) mode=${effect.mode}`
     )
     const captureSent = effect.mode === 'auto' ? startCapture() : false
-    showMeetingToast({
+    showCard({
       meetingId: currentMeeting.id,
       appName: currentMeeting.appName,
       kind: effect.mode === 'auto' ? (captureSent ? 'starting' : 'error') : 'ask',
@@ -272,7 +310,7 @@ export function meetingToastAction(meetingId: string, action: MeetingToastAction
   }
   if (action === 'start') {
     const sent = startCapture()
-    showMeetingToast({
+    showCard({
       meetingId: currentMeeting.id,
       appName: currentMeeting.appName,
       kind: sent ? 'starting' : 'error',
@@ -312,7 +350,7 @@ export function startMeetingMonitor(d: Deps): void {
         currentMeeting.capturing = false // startCapture re-sets it on a live send
         currentMeeting.captureAttemptId = null
         const sent = startCapture()
-        showMeetingToast({
+        showCard({
           meetingId: currentMeeting.id,
           appName: currentMeeting.appName,
           kind: sent ? 'starting' : 'error',
@@ -325,27 +363,25 @@ export function startMeetingMonitor(d: Deps): void {
     // "Omi is capturing" notice instead of lying.
     if (ev.type !== 'meeting-capture-status') return
     if (process.env.OMI_E2E === '1') statusLog.push(`${ev.meetingId}:${ev.status}`)
-    if (!currentMeeting || ev.meetingId !== currentMeeting.id) return
-    if (ev.status === 'save-error') {
-      // A save can finish after Stop cleared the active attempt. Never let an
-      // older save failure overwrite a newer capture attempt.
-      if (currentMeeting.captureAttemptId === null) {
-        showMeetingToast({
-          meetingId: currentMeeting.id,
-          appName: currentMeeting.appName,
-          kind: 'error',
-          errorKind: 'save'
-        })
+    if (ev.status === 'saved' || ev.status === 'save-error') {
+      const recorded = attempts.get(ev.attemptId)
+      attempts.delete(ev.attemptId)
+      if (ev.status === 'save-error' && recorded) {
+        console.warn('[meeting] the transcript could not be saved:', ev.message)
+        lost.push(recorded)
+        if (!lostTimer) tellLost()
       }
       return
     }
+    if (ev.status === 'startup-error') attempts.delete(ev.attemptId)
+    if (!currentMeeting || ev.meetingId !== currentMeeting.id) return
     if (ev.attemptId !== currentMeeting.captureAttemptId) return
     if (ev.status === 'started') {
       clearCaptureStartupTimeout()
       if (currentMeeting.capturing && getCurrentMeetingToast()?.meetingId === currentMeeting.id) {
         // Do not resurrect a success notice the user dismissed, or replace an
         // insight that took over the shared toast while startup was pending.
-        showMeetingToast({
+        showCard({
           meetingId: currentMeeting.id,
           appName: currentMeeting.appName,
           kind: 'capturing'
@@ -357,7 +393,7 @@ export function startMeetingMonitor(d: Deps): void {
       // Stop every sibling lane before clearing the state. Otherwise one lane
       // can keep recording after the other fails while the notice is gone.
       stopCapture()
-      showMeetingToast({
+      showCard({
         meetingId: currentMeeting.id,
         appName: currentMeeting.appName,
         kind: 'error',
@@ -384,6 +420,11 @@ export function stopMeetingMonitor(): void {
   coalesceTimer = null
   if (deadlineTimer) clearTimeout(deadlineTimer)
   deadlineTimer = null
+  if (lostTimer) clearTimeout(lostTimer)
+  lostTimer = null
+  lostCard = null
+  lost = []
+  attempts.clear()
   clearCaptureStartupTimeout()
   stopCapture()
   currentMeeting = null
