@@ -60,10 +60,6 @@ class GoogleAPIError(Exception):
         return self.status_code == 401 or 'invalid_grant' in self.message.lower()
 
     @property
-    def is_rate_limit(self) -> bool:
-        return self.status_code == 429
-
-    @property
     def is_permission_error(self) -> bool:
         return self.status_code == 403
 

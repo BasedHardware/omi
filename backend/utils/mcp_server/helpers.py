@@ -49,9 +49,6 @@ def parse_mcp_date(value: Optional[str], field: str) -> Optional[datetime]:
         raise ToolExecutionError(f"Invalid {field} format: '{value}'. Expected YYYY-MM-DD.", code=-32602)
 
 
-_parse_mcp_date = parse_mcp_date
-
-
 def conversation_participants(conversation: Dict[str, Any], *, include_display: bool = True) -> Dict[str, Any]:
     """Expose stored speaker mappings, without guessing names from prose."""
     segments = conversation.get("transcript_segments")
@@ -138,8 +135,6 @@ def conversation_card(
     card["revision"] = card_revision(card)
     return card
 
-
-_conversation_card = conversation_card
 
 # What a sync client keeps from a card. updated_at moves on any document write, including ones that
 # change nothing visible, and participants/duration depend on whether a transcript was loaded.
@@ -278,9 +273,6 @@ def bounded_transcript_segments(
     if len(bounded) < len(source):
         truncated = True
     return bounded, truncated
-
-
-_bounded_transcript_segments = bounded_transcript_segments
 
 
 @dataclass(frozen=True)

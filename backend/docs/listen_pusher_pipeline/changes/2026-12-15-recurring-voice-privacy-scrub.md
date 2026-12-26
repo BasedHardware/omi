@@ -4,13 +4,12 @@ Private-cloud sync writes now return after consent commits. A scheduled
 cleanup resumes transcript scans without delaying opt-out. See the
 [privacy scrub contract](../speakers.md#recurring-voice-privacy-scrub).
 
-Roll out the API and `backend-sync-backfill` before reconciling
+Roll out the API and `backend-sync` before reconciling
 `recurring-voice-privacy-scrub` through the existing production Scheduler workflow.
 No separate backfill is required.
 Verify the serving revision and a successful authorized toggle with trace-correlated
 phase logs, request status and latency, and confirmation that consent applied.
-For rollback, revert the change and reconcile Scheduler against the reverted
-manifest. Use `PRIVACY_SCRUB_BUDGET_SECONDS=0` on both services only after
+To stop the sweep, pause the production Scheduler job. Use `PRIVACY_SCRUB_BUDGET_SECONDS=0` on both services only after
 the scheduled job has retired all legacy empty maps.
 
 ## Legacy indexes and scheduled cleanup
@@ -26,7 +25,7 @@ scan. A retry preserves the current cursor. The zero-budget switch also stops
 legacy discovery.
 
 The production `recurring-voice-privacy-scrub` Scheduler job invokes the
-OIDC-protected sweep on `backend-sync-backfill` once a minute. A tick has a 45-second
+OIDC-protected sweep on `backend-sync` once a minute. A tick has a 45-second
 budget. It pages past fenced owners, advances only through confirmed conversation
 writes and saves the cursor only for the job it read. The Firestore deletion
 fence still governs every transcript write and cursor update.

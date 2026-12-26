@@ -4563,24 +4563,6 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum by (outcome) (increase(omi_playback_index_derive_total[$__interval]))",
-      "file": "dashboards/general/batch-stuck-census.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_playback_index_derive_total"
-      ],
-      "owner_title": "Pipeline queues",
-      "owner_uid": "omi-batch-stuck-census",
-      "panel": {
-        "id": 123,
-        "title": "Playback index derives per hour, by outcome"
-      },
-      "pointer": "/panels/22/panels/3/targets/0/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
       "expression": "max(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"pending\"})",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],

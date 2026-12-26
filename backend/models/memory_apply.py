@@ -248,23 +248,6 @@ class MemoryControlState(BaseModel):
             }
         )
 
-    def advance_projection_watermark(self, event: "MemoryOutboxEvent") -> "MemoryControlState":
-        if not event.commit_id or not event.commit_id.strip():
-            raise ValueError("projection watermark commit_id must not be blank")
-        if event.account_generation != self.account_generation:
-            raise ValueError("projection watermark account_generation mismatch")
-        if event.commit_sequence != self.projection_watermark_sequence + 1:
-            raise ValueError("projection watermark cannot skip commits or move backwards")
-        if self.projection_watermark_commit_id and event.parent_commit_id != self.projection_watermark_commit_id:
-            raise ValueError("projection watermark parent chain mismatch")
-        return self.model_copy(
-            update={
-                "projection_watermark_commit_id": event.commit_id,
-                "projection_watermark_sequence": event.commit_sequence,
-                "updated_at": datetime.now(timezone.utc),
-            }
-        )
-
 
 class MemoryOutboxEvent(BaseModel):
     event_id: str

@@ -1512,8 +1512,6 @@ TOOL_REQUIRED_SCOPE: Dict[str, str] = {spec.name: spec.scope for spec in TOOL_SP
 # caching across requests).
 MCP_TOOLS: List[Dict[str, Any]] = [spec.list_entry() for spec in TOOL_SPECS]
 
-WRITE_OPERATION_NONE = _READ
-
 
 def spec_for_tool(tool_name: object) -> Optional[ToolSpec]:
     return TOOLS_BY_NAME.get(tool_name) if isinstance(tool_name, str) else None

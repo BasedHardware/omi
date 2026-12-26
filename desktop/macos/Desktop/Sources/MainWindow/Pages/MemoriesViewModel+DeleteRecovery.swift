@@ -154,3 +154,44 @@ final class MemoryDeleteRetryScheduler {
     try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
   }
 }
+
+// MARK: - Unconfirmed deletes
+
+extension MemoriesViewModel {
+  /// Re-send deletes the server never confirmed: Omi quit inside the undo window,
+  /// or the account gate stayed busy past the one deferred retry. Rows still in
+  /// their undo window or already being deleted are left alone.
+  func flushPendingDeletes() async {
+    guard AuthState.shared.isSignedIn, let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot(),
+      let pending = try? await MemoryStorage.shared.getPendingDeleteBackendIds()
+    else { return }
+    for id in pending {
+      guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { return }
+      guard pendingDeleteMemory?.id != id, !deferredDeleteRetry.hasPendingRetry(for: id),
+        finalizingDeleteMemoryIDs.insert(id).inserted
+      else { continue }
+      defer { finalizingDeleteMemoryIDs.remove(id) }
+      do {
+        try await deleteMemoryRequest(id)
+        guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { return }
+        try await MemoryStorage.shared.settlePendingDelete(backendId: id)
+      } catch  where TasksStore.isPermanentRejection(error) {
+        // The server will keep it, so hiding it here would be wrong.
+        logError("MemoriesViewModel: Server refused a saved memory delete", error: error)
+        try? await MemoryStorage.shared.restoreMemory(surfacedId: id)
+      } catch {
+        logError("MemoriesViewModel: Memory deletes retained for retry", error: error)
+        return
+      }
+    }
+  }
+
+  /// A server page can still list a memory whose delete is waiting to be sent.
+  func withoutPendingDeletes(_ memories: [ServerMemory]) async -> [ServerMemory] {
+    guard let pending = try? await MemoryStorage.shared.getPendingDeleteBackendIds(), !pending.isEmpty else {
+      return memories
+    }
+    let hidden = Set(pending)
+    return memories.filter { !hidden.contains($0.id) }
+  }
+}
