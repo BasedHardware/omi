@@ -375,8 +375,9 @@ extension PostHogManager {
       properties: Self.transcriptionStartedProperties(attemptId: attemptId, mode: mode, intent: intent))
   }
 
+  /// `signedOut` is sent only when true, so a recording that waits on this Mac for a sign-in can be counted.
   static func transcriptionStoppedProperties(
-    wordCount: Int, attemptId: String? = nil, reason: String? = nil
+    wordCount: Int, attemptId: String? = nil, reason: String? = nil, signedOut: Bool = false
   ) -> [String: Any] {
     var properties: [String: Any] = [
       "platform": "macos",
@@ -388,14 +389,19 @@ extension PostHogManager {
     if let reason {
       properties["finalization_reason"] = reason
     }
+    if signedOut {
+      properties["signed_out"] = true
+    }
     return properties
   }
 
-  func transcriptionStopped(wordCount: Int, attemptId: String? = nil, reason: String? = nil) {
+  func transcriptionStopped(
+    wordCount: Int, attemptId: String? = nil, reason: String? = nil, signedOut: Bool = false
+  ) {
     track(
       "Desktop Recording Stopped",
       properties: Self.transcriptionStoppedProperties(
-        wordCount: wordCount, attemptId: attemptId, reason: reason))
+        wordCount: wordCount, attemptId: attemptId, reason: reason, signedOut: signedOut))
   }
 
   // MARK: - Capture Attempt Outcome

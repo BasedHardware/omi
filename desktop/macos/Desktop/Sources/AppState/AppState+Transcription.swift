@@ -1571,7 +1571,8 @@ extension AppState {
     // stop so a stop/re-arm loop can be told apart from an explicit user stop.
     AnalyticsManager.shared.transcriptionStopped(
       wordCount: totalWordCount, attemptId: attemptIdForEvents,
-      reason: finalizationReason.rawValue)
+      reason: finalizationReason.rawValue,
+      signedOut: AuthState.shared.sessionPhase == .needsReauth)
     totalSegmentCount = 0
     totalWordCount = 0
     currentTranscript = ""

@@ -196,6 +196,12 @@ final class CaptureAttemptOutcomeTelemetryTests: XCTestCase {
       ["platform", "word_count"])
   }
 
+  func testRecordingStoppedSaysWhenItEndedSignedOut() {
+    let signedOut = PostHogManager.transcriptionStoppedProperties(wordCount: 7, signedOut: true)
+    XCTAssertEqual(signedOut["signed_out"] as? Bool, true)
+    XCTAssertNil(PostHogManager.transcriptionStoppedProperties(wordCount: 7)["signed_out"])
+  }
+
   func testRotationOfCapturingAttemptIsCompleted() {
     let disposition = CaptureAttemptOutcomeState.terminalReason(
       finalizationReason: .maxDurationRotation,
