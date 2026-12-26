@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from utils.llm.usage_tracker import Features, track_usage
 from .clients import get_llm
+from utils.log_sanitizer import error_type
 import logging
 
 logger = logging.getLogger(__name__)
@@ -124,7 +125,7 @@ def generate_conversation_topic(
             if failure.failure_class == BYOK_QUOTA_FAILURE_CLASS:
                 raise ConversationTopicByokQuotaError() from None
             raise ConversationTopicByokInvalidKeyError() from None
-        logger.exception("Error generating conversation topic for uid=%s", uid)
+        logger.error("Error generating conversation topic for uid=%s: %s", uid, error_type(error))
         return None
 
     emoji = parsed.emoji.strip()

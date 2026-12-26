@@ -18,6 +18,7 @@ from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.ai_profile import INSUFFICIENT_CREDITS
 from config.llm_spend import memory_model_call_reuse_enabled
 from utils.observability import memory_call_reuse
+from utils.log_sanitizer import error_type
 from .clients import get_llm
 import logging
 
@@ -294,8 +295,8 @@ def synthesize_ai_user_profile(
         profile_text = _invoke(uid, _STAGE1_SYSTEM_PROMPT, prompt)
     except ProfileSynthesisInsufficientCredits:
         raise
-    except Exception:
-        logger.exception("Error synthesizing AI user profile for uid=%s", uid)
+    except Exception as e:
+        logger.error("Error synthesizing AI user profile for uid=%s: %s", uid, error_type(e))
         return None
     if not profile_text:
         logger.error("AI user profile stage 1 returned empty content for uid=%s", uid)
@@ -328,8 +329,8 @@ def synthesize_ai_user_profile(
             # Stage 1 omits history and may replace a user-edited profile. Let the
             # refresh boundary record the failure and preserve the stored profile.
             raise
-        except Exception:
-            logger.exception("Error synthesizing AI user profile for uid=%s", uid)
+        except Exception as e:
+            logger.error("Error synthesizing AI user profile for uid=%s: %s", uid, error_type(e))
             return None
         else:
             if consolidated:

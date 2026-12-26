@@ -1221,7 +1221,7 @@ def update_goal_progress(
             redis_db.release_conversation_goal_lock(uid, conversation.id)
         return False
     except Exception as e:
-        logger.error(f"[GOAL] Error updating progress: {e}")
+        logger.error(f"[GOAL] Error updating progress: {type(e).__name__}")
         if idempotency_key_prefix is None:
             redis_db.release_conversation_goal_lock(uid, conversation.id)
         return False
@@ -3598,7 +3598,7 @@ def _process_conversation_steps(
                             f"AI assigned conversation {conversation.id} to folder {folder_id} (confidence: {confidence:.2f})"
                         )
             except Exception as e:
-                logger.error(f"Error during folder assignment for conversation {conversation.id}: {e}")
+                logger.error(f"Error during folder assignment for conversation {conversation.id}: {type(e).__name__}")
 
         yield
         if not discarded:
