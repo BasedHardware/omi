@@ -651,6 +651,9 @@ def test_only_speech_that_landed_while_the_time_stood_is_built_again(monkeypatch
 
 @pytest.mark.parametrize('off', ['off', '', None])
 def test_only_show_is_left_while_the_switch_is_off_and_it_says_so(operator, monkeypatch, off):
+    with monkeypatch.context() as nothing_set:
+        nothing_set.setenv('DELETED_TIME_ENABLED', off or '')
+        assert operator.run('show')['switch'] == 'off'
     operator.run('set', *EVERYTHING, '--apply')
     before, audits = json.dumps(operator.store.rows[PLACE], default=str), len(operator.audit.docs)
     monkeypatch.delenv('DELETED_TIME_ENABLED') if off is None else monkeypatch.setenv('DELETED_TIME_ENABLED', off)
