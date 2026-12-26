@@ -10,6 +10,7 @@ import {
   isCloudBacked,
   matchesType,
   mergeableRows,
+  shownRows,
   startOfLocalDay,
   type ConversationFilters,
   NO_DATE_RANGE
@@ -196,5 +197,12 @@ describe('groupConversationsByDate', () => {
   it('keys are stable local-midnight epochs', () => {
     const sections = groupConversationsByDate([row({ sortAt: NOW })], NOW)
     expect(sections[0].key).toBe(String(startOfLocalDay(NOW)))
+  })
+})
+
+describe('shownRows', () => {
+  it('leaves out discarded rows', () => {
+    const rows = [{ id: 'a' }, { id: 'b', discarded: true }, { id: 'c', discarded: false }]
+    expect(shownRows(rows).map((r) => r.id)).toEqual(['a', 'c'])
   })
 })

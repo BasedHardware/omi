@@ -173,8 +173,11 @@ export function useConversations(
         if (key !== activeKeyRef.current || generation !== replacementGeneration.current)
           return;
 
+        // A discarded row has nothing to show, but counts for the page length below
+        const shown = params.includeDiscarded ? data : data.filter((c) => !c.discarded);
+
         // Sort by date descending
-        const sorted = data.sort((a, b) => {
+        const sorted = shown.sort((a, b) => {
           const dateA = new Date(a.started_at || a.created_at);
           const dateB = new Date(b.started_at || b.created_at);
           return dateB.getTime() - dateA.getTime();
