@@ -102,7 +102,7 @@ void main() {
     final first = await cut();
     capture(3, 2);
     final second = await cut();
-    await first.keepIncompleteTranscript();
+    await first.setTranscriptPending('first', incomplete: true);
     await sync.stampConversationSnapshot(first, 'first');
     await sync.stampConversationSnapshot(second, 'second');
     final disk = await WalFileManager.loadIndexedWals();
@@ -116,9 +116,10 @@ void main() {
     capture(0, 3);
     final first = await cut();
     failuresRemaining = 1;
-    await expectLater(first.keepIncompleteTranscript(), throwsA(isA<FileSystemException>()));
+    await expectLater(first.setTranscriptPending('first', incomplete: true), throwsA(isA<FileSystemException>()));
     expect(sync.testWals.single.keptForTranscriptRecovery, isFalse);
-    await first.keepIncompleteTranscript();
+    expect(sync.testWals.single.conversationId, isNull);
+    await first.setTranscriptPending('first', incomplete: true);
     expect((await WalFileManager.loadIndexedWals()).single.keptForTranscriptRecovery, isTrue);
   });
 

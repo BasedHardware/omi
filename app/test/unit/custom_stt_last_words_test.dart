@@ -30,6 +30,7 @@ void main() {
         run.speak(seconds: 5);
         async.elapse(const Duration(seconds: 5));
         if (i == 120) {
+          run.socket.prepareForStop(clock.now(), () => true);
           run.stop();
           run.speak(seconds: 5); // never admit audio after Stop
           async.elapse(const Duration(milliseconds: 10080));
@@ -38,10 +39,30 @@ void main() {
         run.provider.requests.last.answer('part $i');
         async.flushMicrotasks();
       }
+      expect(run.stopped, isFalse, reason: 'the last send is not a server echo');
+      run.omi.echoWords('part 120');
+      async.flushMicrotasks();
       expect(run.stopped, isTrue);
       expect(run.provider.requests, hasLength(120));
       expect(run.omi.words, [for (var i = 1; i <= 120; i++) 'part $i']);
       expect(run.socket.transcriptIncomplete, isFalse);
+    });
+  });
+
+  test('an earlier transcript cannot acknowledge the final words, and a missing echo is bounded', () {
+    fakeAsync((async) {
+      final run = _Session(async);
+      run.speak(seconds: 2);
+      run.socket.prepareForStop(clock.now(), () => true);
+      run.stop();
+      run.provider.requests.single.answer('last');
+      async.flushMicrotasks();
+      run.omi.echoWords('earlier');
+      async.elapse(const Duration(milliseconds: 14999));
+      expect(run.stopped, isFalse);
+      async.elapse(const Duration(milliseconds: 1));
+      expect(run.stopped, isTrue);
+      expect(run.socket.transcriptIncomplete, isTrue);
     });
   });
 
@@ -400,6 +421,9 @@ class _OmiSocket implements IPureSocket {
   }
 
   void echo() => _listener?.onMessage('[]');
+  void echoWords(String words) => _listener?.onMessage(jsonEncode([
+        {'text': words}
+      ]));
 
   @override
   Future<bool> connect() async {

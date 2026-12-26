@@ -3,7 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/structured.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -74,21 +78,58 @@ class _Vad implements MobileBatchVad {
 void main() {
   const phone = CustomSttConfig(provider: SttProvider.onDeviceWhisper, sendRawAudioToOmi: false);
 
-  for (final scenario in ['fast reply', 'timeout', 'new recording']) {
-    test('Finish releases the mic and waits only for its own words ($scenario)', () async {
+  for (final scenario in [
+    'fast reply',
+    'timeout',
+    'restart 1',
+    'restart 5',
+    'restart 14',
+    'account change',
+    'save error',
+    'killed',
+    'rollover'
+  ]) {
+    test('Finish releases input and processes only its own words ($scenario)', () async {
       final timeout = scenario == 'timeout';
       final directory = await Directory.systemTemp.createTemp('mic-stop-tail-');
       final input = _Input();
+      final marked = Completer<void>();
+      final finished = Completer<void>();
+      final requests = <String>[];
+      final savedId = scenario == 'rollover' ? 'rotated' : 'old';
       final world = await CaptureReplayWorld.boot(
         tempDir: directory,
         initialPrefs: {'uid': 'owner', 'customSttConfig': jsonEncode(phone.toJson())},
         microphoneInput: () => input,
+        phonePersistWals: (wals) async {
+          final pending = wals.any((w) => w.keptForTranscriptRecovery);
+          if (pending && scenario == 'save error') {
+            if (!marked.isCompleted) marked.complete();
+            throw const FileSystemException('synthetic save failure');
+          }
+          if (!await WalFileManager.saveWals(wals)) throw const FileSystemException('test index save failed');
+          if (pending && !marked.isCompleted) marked.complete();
+          if (requests.isNotEmpty && !pending && !finished.isCompleted) finished.complete();
+        },
+        processSender: (request) async {
+          requests.add(request.url);
+          if (timeout || scenario == 'save error') {
+            if (!finished.isCompleted) finished.complete();
+          }
+          final saved = ServerConversation(
+              id: savedId,
+              createdAt: DateTime.utc(2026, 12, 26),
+              structured: Structured('Recording', ''),
+              status: ConversationStatus.processing);
+          return http.Response(jsonEncode({'conversation': saved.toJson(), 'messages': []}), 200);
+        },
       );
       final provider = _HeldWords();
       final primary = PurePollingSocket(config: const AudioPollingConfig(minBufferSizeBytes: 1), sttProvider: provider);
+      final old = ScriptedPureSocket();
       final socket = CompositeTranscriptionSocket(
           primarySocket: primary,
-          secondarySocket: ScriptedPureSocket(),
+          secondarySocket: old,
           stopDrainLimit: timeout ? const Duration(seconds: 1) : AudioPollingConfig.defaultStopDrainLimit,
           keepPrimaryWhenSecondaryFails: true,
           forwardRawAudioToSecondary: false);
@@ -99,42 +140,85 @@ void main() {
         await directory.delete(recursive: true);
       });
       await world.controller.startPhoneMic();
+      void binding(String id) => old.emitServerMessage(jsonEncode({
+            'type': 'conversation_session',
+            'conversation_id': id,
+            'status': 'in_progress',
+            'recording_session_id': 'server-session'
+          }));
+      binding('old');
       input.frame(0);
       final last = primary.flushNow();
-      final finished = Completer<void>();
-      world.onProcessInProgress = finished.complete;
-      final answer = await world.controller.finishCaptureWithOutcome().timeout(const Duration(seconds: 3));
+      var time = DateTime.now();
+      final answer = await withClock(Clock(() => time), () => world.controller.finishCaptureWithOutcome())
+          .timeout(const Duration(seconds: 3));
       expect(answer.awaitingLastWords, isTrue);
       expect(input.stopped, isTrue);
       expect(world.controller.canStartPhoneMic, isTrue);
-      expect(world.processCalls, 0);
+      expect(requests, isEmpty);
       input.frame(160);
+      await marked.future.timeout(const Duration(seconds: 3));
       final rows = await WalFileManager.loadIndexedWals();
       expect(rows.single.totalFrames, 1, reason: 'no audio accepted after Stop');
-      if (scenario != 'new recording') {
-        if (!timeout) {
-          provider.reply.complete(SttTranscriptionResult(segments: [SttSegment(text: 'last', start: 0, end: 1)]));
-        }
-        await finished.future.timeout(const Duration(seconds: 3));
-        expect(socket.transcriptIncomplete, timeout);
-        final saved = (await WalFileManager.loadIndexedWals()).single;
-        expect(saved.onDeviceOnly, isTrue);
-        expect(saved.keptForTranscriptRecovery, timeout);
-        expect(saved.totalFrames, 1);
-        expect(world.processCalls, 1);
+      if (scenario == 'killed') {
+        world.killProcess();
+        await world.reconstructProcess();
+        final restored = (await WalFileManager.loadIndexedWals()).single;
+        expect(restored.keptForTranscriptRecovery, isTrue);
+        expect(restored.conversationId, 'old');
+        expect(restored.onDeviceOnly, isTrue);
+        expect(requests, isEmpty);
         return;
       }
-      world.wrapSocket = null;
-      await world.controller.startPhoneMic();
-      provider.reply.complete(SttTranscriptionResult(segments: [SttSegment(text: 'last', start: 0, end: 1)]));
-      await last;
-      await socket.stop();
-      expect(socket.transcriptIncomplete, isTrue);
-      expect(world.processCalls, 0);
-      expect(world.socket!.closeCalls, 0);
-      await world.controller.stopPhoneMic();
+      final restart = scenario.startsWith('restart');
+      if (restart) {
+        final offset = Duration(seconds: int.parse(scenario.split(' ').last));
+        time = time.add(offset);
+        await world.elapse(offset);
+        world.wrapSocket = null;
+        await world.controller.startPhoneMic();
+        world.socket!.emitServerMessage(jsonEncode({
+          'type': 'conversation_session',
+          'conversation_id': 'new',
+          'status': 'in_progress',
+          'recording_session_id': 'new-session'
+        }));
+        time = time.add(const Duration(milliseconds: 250));
+      }
+      if (scenario == 'account change') SharedPreferencesUtil().uid = 'other';
+      if (scenario == 'rollover') binding('rotated');
+      if (!timeout) {
+        provider.reply.complete(SttTranscriptionResult(segments: [SttSegment(text: 'last', start: 0, end: 1)]));
+        await last;
+        if (scenario == 'account change') {
+          await socket.stop();
+          await world.settle();
+          expect(old.sentText.where((m) => m.contains('last')), isEmpty);
+          expect(requests, isEmpty);
+          return;
+        }
+        expect(old.sentText.where((m) => m.contains('last')), hasLength(1));
+        old.emitServerMessage('[{"text":"earlier","start":0,"end":1,"is_user":true,"id":"previous"}]');
+        await Future<void>.delayed(Duration.zero);
+        expect(requests, isEmpty, reason: 'wait for the transcript echo before processing');
+        old.emitServerMessage('[{"text":"last","start":0,"end":1,"is_user":true,"id":"word"}]');
+      }
+      await finished.future.timeout(const Duration(seconds: 3));
+      await world.settle();
+      expect(requests, [endsWith('/v1/conversations/$savedId/finalize')]);
+      expect(socket.transcriptIncomplete, timeout);
+      final saved = (await WalFileManager.loadIndexedWals()).single;
+      expect(saved.onDeviceOnly, isTrue);
+      expect(saved.keptForTranscriptRecovery, timeout);
+      expect(saved.totalFrames, 1);
+      if (restart) {
+        expect(world.socket!.sentText.where((m) => m.contains('last')), isEmpty);
+        expect(world.socket!.closeCalls, 0);
+        await world.controller.stopPhoneMic();
+      }
     });
   }
+
   test('offline mic protects the first frame and separates local audio across rapid switches', () async {
     final directory = await Directory.systemTemp.createTemp('mic-offline-route-');
     final input = _Input();

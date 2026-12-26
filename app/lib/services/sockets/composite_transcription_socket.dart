@@ -81,6 +81,10 @@ class CompositeTranscriptionSocket implements IPureSocket {
   }
 
   bool _drainingPrimary = false;
+  // A successful socket send only queues bytes. Listen echoes saved segments
+  // before we can safely request a summary. Never replay an unacknowledged
+  // direct send on another connection.
+  String? _lastWords;
 
   /// Text is all Omi gets, so Stop reconnects for the words it did not take: the audio may not be
   /// sent instead. What is left when Stop ends is lost.
@@ -135,6 +139,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
     _acceptsFinalWords = null;
     _deadlineAt = null;
     _incomplete = false;
+    _lastWords = null;
     _dropUnsentTranscripts();
     // A reused composite must not carry degraded state (or a stale retry
     // timer) from a previous session.
@@ -281,7 +286,8 @@ class CompositeTranscriptionSocket implements IPureSocket {
     // One more try for the words that are left, within the same limit. A connection that is lost
     // again puts its words back, so look again after each wake, for as long as a try can still come.
     if (_secondaryDegraded && _pendingSuggestedTranscripts.isNotEmpty) unawaited(_retrySecondary());
-    while (!deadline.isCompleted && (_unconfirmed.isNotEmpty || _pendingSuggestedTranscripts.isNotEmpty)) {
+    while (!deadline.isCompleted &&
+        (_lastWords != null || _unconfirmed.isNotEmpty || _pendingSuggestedTranscripts.isNotEmpty)) {
       final nextTryIsTooLate = _secondaryDegraded && _secondaryRetry == null && _secondaryRetryAt!.isAfter(deadlineAt);
       if (nextTryIsTooLate) break;
       final wake = _stopWake = Completer<void>();
@@ -290,6 +296,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
     if (deadline.isCompleted || !clock.now().isBefore(deadlineAt) || _acceptsFinalWords?.call() == false) {
       _incomplete = true;
     }
+    _lastWords = null;
     _acceptsFinalWords = null;
     _drainingPrimary = false;
     _clearDegraded();
@@ -510,6 +517,9 @@ class CompositeTranscriptionSocket implements IPureSocket {
       if (_secondaryDegraded) {
         _queueSuggestedTranscript(encoded);
       } else {
+        if (_drainingPrimary && _acceptsFinalWords != null && segments is List && segments.isNotEmpty) {
+          _lastWords = segments.last['text'] as String?;
+        }
         secondarySocket.send(encoded);
         if (_unconfirmed.isNotEmpty) _awaitConfirmation(encoded);
       }
@@ -573,7 +583,22 @@ class CompositeTranscriptionSocket implements IPureSocket {
   }
 
   void _onSecondaryMessage(dynamic message) {
-    if (message is String && message.startsWith('[')) _confirm();
+    if (message is String && message.startsWith('[')) {
+      final words = _lastWords;
+      if (words != null) {
+        try {
+          final rows = jsonDecode(message);
+          if (rows is List &&
+              rows.any(
+                  (row) => row is Map && row['text'] is String && (row['text'] as String).trim().endsWith(words))) {
+            _lastWords = null;
+          }
+        } on FormatException {
+          // The ordinary listener reports malformed server messages.
+        }
+      }
+      _confirm();
+    }
     onMessage(message);
   }
 

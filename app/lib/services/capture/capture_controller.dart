@@ -4541,23 +4541,26 @@ class CaptureController extends ChangeNotifier
         return;
       }
       _resetLiveConversationWindow();
-      Future<InProgressProcessOutcome> process() => _processInProgressOutcomeOverride != null
-          ? _processInProgressOutcomeOverride!()
-          : _processInProgressConversationOverride != null
-              ? _processInProgressConversationOverride!().then((result) =>
-                  InProgressProcessOutcome(response: result, absence: result == null ? ProcessAbsence.transport : null))
-              : processInProgressConversationOutcome(
-                  liveConversationId: liveConversationId,
-                  endedAt: endedAt,
-                  endTappedAt: endTappedAt,
-                  liveTail: liveTail,
-                  endId: end?.endId,
-                  endLane: endLane,
-                  endBarrier: end?.barrier,
-                  sendRequest: _processRequestSender);
+      Future<InProgressProcessOutcome> process([String? exactId, bool Function()? owns]) =>
+          _processInProgressOutcomeOverride != null
+              ? _processInProgressOutcomeOverride!()
+              : _processInProgressConversationOverride != null
+                  ? _processInProgressConversationOverride!().then((result) => InProgressProcessOutcome(
+                      response: result, absence: result == null ? ProcessAbsence.transport : null))
+                  : processInProgressConversationOutcome(
+                      finalizeId: exactId,
+                      canSend: owns,
+                      liveConversationId: liveConversationId,
+                      endedAt: endedAt,
+                      endTappedAt: endTappedAt,
+                      liveTail: liveTail,
+                      endId: end?.endId,
+                      endLane: endLane,
+                      endBarrier: end?.barrier,
+                      sendRequest: _processRequestSender);
       // StopPhoneLiveStage has already turned off input and verified the disk copy. Release the
       // coordinator now. Only the old socket and its own Process Now request wait for the text.
-      final tail = manualFinish ? _finishPhoneTranscript(close, endTappedAt) : null;
+      final tail = manualFinish ? _finishPhoneTranscript(close, endTappedAt, process) : null;
       final Future<InProgressProcessOutcome?> request;
       if (tail == null) {
         final immediate = process();
@@ -4569,15 +4572,12 @@ class CaptureController extends ChangeNotifier
           _lastProcessRequest = Future.value(const InProgressProcessOutcome(awaitingLastWords: true));
         }
         _processInFlight = null;
-        request = tail.then<InProgressProcessOutcome?>((current) {
-          if (!current || lifetime.isClosed || !_closeStoreIsCurrent(close) || superseded()) return null;
-          return process();
-        });
+        request = tail;
       }
       requestAdmitted = true;
       request.then<void>((outcome) async {
         if (outcome == null) {
-          // Retiring an old session is expected if another recording started while we waited.
+          // The account owning the detached close was retired.
           close.bind(null);
           _pendingProcessCloses.remove(close);
           if (_captureControllerDisposed || !_closeStoreIsCurrent(close) || lifetime.isClosed) return;
@@ -4599,7 +4599,10 @@ class CaptureController extends ChangeNotifier
             _unansweredEndAt = null;
             _unansweredEndCheckpoint = null;
           }
-          if (saved?.status != ConversationStatus.in_progress) liveWordsOnEndAccepted?.call(endedAt);
+          if (saved?.status != ConversationStatus.in_progress &&
+              (tail == null || ordinal == _endOrdinal && activeRecordingId == null)) {
+            liveWordsOnEndAccepted?.call(endedAt);
+          }
         }
         close.bind(conversationId);
         _pendingProcessCloses.remove(close);
