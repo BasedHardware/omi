@@ -104,17 +104,17 @@ type memoryPage struct {
 // filters. Sparse ordering needs a complete bounded result, never a sorted prefix.
 func mixedMemoryWindow(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, pos memoryResume, codec *crypt.Codec) (memoryPage, error) {
 	page := memoryPage{rows: []productRow{}}
-	budget := 5000
+	read := newMemoryRead()
 	target := min(5000, pos.Window+pos.Size)
 	if pos.Sparse {
 		target = 5000
 	}
-	for page.scanned < target {
-		size := min(200, target-page.scanned, budget/6)
+	for round := 1; page.scanned < target; round++ {
+		size := min(200, target-page.scanned, read.budget/6)
 		if size == 0 {
 			return page, mcpoauth.ReadError(503, "Memory read budget exhausted. Narrow the query.")
 		}
-		rows, end, older, err := memoryStreams(tx, uid, pos, size, &budget)
+		rows, end, older, err := memoryStreams(tx, uid, pos, size, &read.budget)
 		if err != nil {
 			return page, err
 		}
@@ -126,11 +126,13 @@ func mixedMemoryWindow(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuer
 			end = rows[len(rows)-1].point
 			older = true
 		}
-		if err = page.collect(tx, uid, q, pos.Window, rows, codec, &budget); err != nil {
+		if err = page.collect(tx, uid, q, pos.Window, rows, codec, &read); err != nil {
 			return page, err
 		}
 		page.end, page.older = end, older
-		if !older || pos.Natural {
+		// Like Python's budgeted keyset page, allow one refill. The cursor
+		// still advances past the raw tail if both windows were hidden.
+		if !older || pos.Natural && (round == 2 || len(page.rows) >= pos.Offset+q.Limit) {
 			break
 		}
 		pos.advance(end)
@@ -147,21 +149,29 @@ func (pos *memoryResume) advance(end memoryPoint) {
 	}
 }
 
-func (page *memoryPage) collect(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, skip int, rows []sourceRow, codec *crypt.Codec, budget *int) error {
+func (page *memoryPage) collect(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, skip int, rows []sourceRow, codec *crypt.Codec, read *memoryRead) error {
 	ids := legacyIDs(rows)
-	*budget -= 3 * len(ids)
+	read.budget -= 3 * len(ids)
 	excluded, err := historicalExclusions(tx, codec, uid, ids)
 	if err != nil {
 		return err
 	}
+	var candidates []mcpProjection
 	for _, r := range rows {
 		if r.legacy && excluded[r.point.ID] {
 			continue
 		}
 		item, ok := projectMemory(uid, r, q, codec)
-		if !ok {
-			continue
+		if ok {
+			candidates = append(candidates, mcpProjection{source: r, item: item})
 		}
+	}
+	visible, err := read.visible(tx, candidates)
+	if err != nil {
+		return err
+	}
+	for _, v := range visible {
+		r, item := v.source, v.item
 		page.scanned++
 		if page.scanned > skip && mcpMatches(q, item, r.raw) {
 			if q.HostedMemory {
