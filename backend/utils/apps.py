@@ -12,6 +12,7 @@ from typing import List, Tuple, Dict, Any, Optional, Set, cast
 import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
+from database.app_subscription_stops import order_new_link, was_taken_away
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
@@ -43,6 +44,7 @@ from database.apps import (
     get_api_key_by_hash_db,
     get_popular_apps_db,
     is_listable_popular_app,
+    record_app_subscription_ask,
 )
 from database.auth import get_user_name
 from database.persona_sources import save_persona_build
@@ -944,6 +946,8 @@ def upsert_app_payment_link(
             'payment_link': app.payment_link,
         }
     )
+    if app_data.get('payment_link_id') and (app.private or not app.approved):
+        order_new_link(app_id)
     return app
 
 
@@ -985,7 +989,13 @@ def find_app_subscription(app_id: str, uid: str, status_filter: str = 'all') -> 
 
     Returns:
         Dictionary representation of the subscription or None if not found
+
+    Both the billing page and the cancel request of an app start here. Once the app was taken away its
+    subscription ends anyway, so a cancel request would leave no trace of its own: it is recorded first, and
+    a person who asked is not taken back when the app returns (utils.app_subscription_stops).
     """
+    if was_taken_away(app_id):
+        record_app_subscription_ask(uid, app_id)
     try:
         cached_customer_id = get_user_app_subscription_customer_id(app_id, uid)
         latest_subscription = None

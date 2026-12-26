@@ -134,6 +134,7 @@ apps_collection = 'plugins_data'
 app_analytics_collection = 'plugins'
 testers_collection = 'testers'
 APP_SUBSCRIPTION_IDS_FIELD = 'paid_app_subscription_ids'
+APP_SUBSCRIPTION_ASKS_FIELD = 'app_subscription_asked_at'
 _FIRESTORE_IN_LIMIT = 30
 
 
@@ -148,6 +149,32 @@ def get_paid_app_subscription_ids(uid: str, app_id: str) -> list[str]:
     snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[field])
     app_ids = (_typed_doc(snapshot).get(APP_SUBSCRIPTION_IDS_FIELD) or {}).get(app_id) or []
     return [subscription_id for subscription_id in app_ids if isinstance(subscription_id, str) and subscription_id]
+
+
+def get_all_paid_app_subscription_ids(uid: str) -> dict[str, list[str]]:
+    """Every checkout receipt of this person, by app."""
+    snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[APP_SUBSCRIPTION_IDS_FIELD])
+    receipts = _typed_doc(snapshot).get(APP_SUBSCRIPTION_IDS_FIELD) or {}
+    return {app_id: [i for i in ids if isinstance(i, str) and i] for app_id, ids in receipts.items()}
+
+
+def record_app_subscription_ask(uid: str, app_id: str) -> None:
+    """Remember that this person looked for the app's billing: they may have wanted it to end."""
+    field = FieldPath(APP_SUBSCRIPTION_ASKS_FIELD, app_id).to_api_repr()
+    try:
+        get_firestore_client().collection('users').document(uid).update({field: datetime.now(timezone.utc)})
+    except NotFound:
+        logger.warning('app subscription ask not recorded: no user record')
+
+
+def asked_about_app_subscription(uid: str, app_id: str, since: datetime) -> bool:
+    """Whether they did since then. A missing record counts as yes: nobody can tell. A failed read raises."""
+    field = FieldPath(APP_SUBSCRIPTION_ASKS_FIELD, app_id).to_api_repr()
+    snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[field])
+    if not snapshot.exists:
+        return True
+    asked_at = (_typed_doc(snapshot).get(APP_SUBSCRIPTION_ASKS_FIELD) or {}).get(app_id)
+    return asked_at is not None and asked_at >= since
 
 
 def get_app_by_id_db(app_id: str) -> Optional[Dict[str, Any]]:

@@ -36,6 +36,13 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    with the usual source pin and `OMI_ANDROID_BUILD_ONLY=true`. It retains
    the AAB without uploading or issuing a distribution receipt. Verify its
    public certificate fingerprint before restoring the previous variable state.
+   For the key stored in GitHub, set `ANDROID_INTERNAL_BUILD_DIRECT_GHA=true` and
+   dispatch `android_internal_build.yml` with `build_only=true`. It keeps no AAB,
+   the fingerprint is in the run summary. While paused it refuses any other run.
+   Every run stops before Play unless the AAB carries the certificate in
+   `PLAY_UPLOAD_CERT_SHA1`; update that value with the upload key. This route
+   makes no Shorebird release, so do not ship its builds to production while
+   `OMI_SHOREBIRD_ANDROID=true`.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
@@ -92,12 +99,11 @@ The hold takes one build, so first make sure that it no longer protects another 
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
 dispatch `train` with `platform=ios`, `pin_ios=X.Y.Z/build` and `ios_urgent`
-set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL` because
-the submission receipt can hide the paywall after the urgent precheck. The
+set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL`. The
 approved build needs normal soak, health, phase and paywall admission.
 On a paywall hold, Release checks the exact ASC version/build against
-`omi-uc1` before release and again at first live observation. Preserve active
-review hides. Clear only a confirmed matching stale hide and verify again.
+`omi-uc1` before release and again at first live observation. Clear only a
+confirmed matching stale hide and verify again.
 Request expedited review at https://developer.apple.com/contact/app-store/?topic=expedite
 after submission. Never withdraw another submission.
 
@@ -365,6 +371,21 @@ newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
 
+When Codemagic signs with a key that Play does not accept, dispatch
+`android_resign_upload.yml` from `main` with the Codemagic build id and the
+sha256 of its AAB. It replaces only the signature with the upload key from the
+`release` environment, compares every other file, and stops unless the
+certificate equals `PLAY_UPLOAD_CERT_SHA1`. The fingerprint is in the run
+summary and the AAB is not kept. The bundle stays the same Shorebird release.
+By default nothing is uploaded. `upload=true` publishes to the internal track
+only and is refused while `ANDROID_INTERNAL_BUILD_PAUSED=true`. The Codemagic
+build must be `finished`, so start it with `OMI_ANDROID_BUILD_ONLY=true`.
+Update `PLAY_UPLOAD_CERT_SHA1` together with the upload key.
+An upload here leaves no distribution receipt, so the dispatcher still sees the
+source as unbuilt: while Codemagic holds the old key, set the pause again right
+after the upload. The daily train can promote the uploaded build like any other
+internal build.
+
 Manual promotion retains the held setting introduced on 2026-11-21. The brake always
 commits immediately and fails without committing when Play requires manual review.
 The daily train uses the guarded automatic path described below. Its only
@@ -470,11 +491,9 @@ already-uploaded build, and attaches the derived notes as the store "What's
 New" text. Deriving notes never submits anything; a missing or invalid release
 file fails the promotion closed. With held-changes mode enabled, an Android
 production release is written as `draft` and committed with
-`changesNotSentForReview=true`; it stays hidden until Play reports the release
-as completed. A successful manual submission and the daily train both emit an
-app-review receipt. If a receipt is missing, the lifecycle sweep creates a
-bounded hide on first sight of a non-completed production release; an expired
-tombstone prevents later sweeps from re-arming that version.
+`changesNotSentForReview=true`. A successful manual submission and the daily
+train both emit an app-review receipt. It records the submission and never hides
+subscription screens from store reviewers.
 
 ## Daily store train
 
@@ -888,11 +907,10 @@ further human console press (previously: manual developer release on iOS and
 a Play production draft). The Play Publishing overview → Send for review
 press required 2026-10-26 → 10-27, 2026-10-28 → 11-21 and again since 2026-11-21 is part of
 Play's held-changes mode (see "Store and distribution behavior"). The app-review
-lease begins when the successful held submission is recorded, or when the
-sweep first observes its non-completed production release if the receipt is
-missing. It does not begin when an operator later presses Send for review;
-time spent waiting in Publishing overview therefore uses part of the 14-day
-protection window. A held production draft also blocks the rollout brake's
+record's 14-day deadline begins when the held submission is recorded, not when
+an operator later presses Send for review. The record hides nothing. For a
+version that is already in `hidden_versions` and has no record, the deadline
+begins when the sweep first sees its non-completed production release. A held production draft also blocks the rollout brake's
 stage path by design; use Play Console to resolve that state during an
 incident.
 

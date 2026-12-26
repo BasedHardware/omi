@@ -3208,6 +3208,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get public => 'सार्वजनिक';
 
   @override
+  String get transcriptEditLimitReached => 'इस ट्रांसक्रिप्ट की संपादन सीमा पूरी हो गई है। आपका बदलाव सहेजा नहीं गया।';
+
+  @override
   String get failedToSaveCheckConnection => 'सहेजने में विफल। कृपया अपना कनेक्शन जांचें।';
 
   @override

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Τι θα θέλατε να θυμάστε;",
     "category": "Κατηγορία",
     "public": "Δημόσιο",
+    "transcriptEditLimitReached": "Αυτή η μεταγραφή έφτασε το όριο επεξεργασιών. Η αλλαγή σας δεν αποθηκεύτηκε.",
     "failedToSaveCheckConnection": "Αποτυχία αποθήκευσης. Ελέγξτε τη σύνδεσή σας.",
     "createMemory": "Δημιουργία μνήμης",
     "deleteMemoryConfirmation": "Διαγραφή αυτής της ανάμνησης; Αυτή η ενέργεια δεν μπορεί να αναιρεθεί.",

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Bạn muốn nhớ điều gì?",
     "category": "Danh mục",
     "public": "Công khai",
+    "transcriptEditLimitReached": "Bản ghi này đã đạt giới hạn chỉnh sửa. Thay đổi của bạn chưa được lưu.",
     "failedToSaveCheckConnection": "Lưu thất bại. Vui lòng kiểm tra kết nối của bạn.",
     "createMemory": "Tạo bộ nhớ",
     "deleteMemoryConfirmation": "Xóa kỷ niệm này? Hành động này không thể hoàn tác.",

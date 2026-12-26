@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from database.apps import get_app_by_id_db
-from utils.app_subscription_stops import billing_app_subscriptions
+from utils.app_subscription_stops import billing_app_subscriptions, end_date
 from utils.other import endpoints as auth
 
 logger = logging.getLogger(__name__)
@@ -28,6 +28,7 @@ class PaidAppSubscription(BaseModel):
     amount: int
     currency: str
     interval: Optional[str] = None
+    # The day it ends when ``ends`` is set, else the day of the next charge.
     current_period_end: Optional[int] = None
     # Every subscription this person holds for the app is already set to end.
     ends: bool
@@ -46,21 +47,23 @@ def _name(app_id: str, price: Any) -> str:
 
 
 @router.get('/v1/app-subscriptions', tags=['v1'], response_model=PaidAppSubscriptionsResponse)
-def list_app_subscriptions(uid: str = Depends(auth.get_current_user_uid)):
+def list_app_subscriptions(
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'payments:app_subscriptions')),
+):
     try:
         by_app: dict[str, PaidAppSubscription] = {}
-        for subscription in billing_app_subscriptions(uid):
-            app_id = subscription['metadata']['app_id']
+        for app_id, subscription in billing_app_subscriptions(uid):
             item = subscription['items']['data'][0]
             price = item['price']
             amount = (price['unit_amount'] or 0) * (item.get('quantity') or 1)
-            ends = bool(subscription['cancel_at_period_end'])
+            end = end_date(subscription)
+            ends, day = end is not None, end or subscription['current_period_end']
             known = by_app.get(app_id)
             if known:
                 # Each purchase makes its own subscription, and ending the app's billing ends them all.
                 known.amount += amount
                 known.ends = known.ends and ends
-                known.current_period_end = max(known.current_period_end or 0, subscription['current_period_end'])
+                known.current_period_end = max(known.current_period_end or 0, day)
                 continue
             by_app[app_id] = PaidAppSubscription(
                 app_id=app_id,
@@ -68,7 +71,7 @@ def list_app_subscriptions(uid: str = Depends(auth.get_current_user_uid)):
                 amount=amount,
                 currency=price['currency'],
                 interval=(price.get('recurring') or {}).get('interval'),
-                current_period_end=subscription['current_period_end'],
+                current_period_end=day,
                 ends=ends,
             )
     except stripe.StripeError as error:
