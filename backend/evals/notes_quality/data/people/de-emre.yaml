@@ -1,0 +1,1073 @@
+id: de-emre
+lang: de
+about: >-
+  Emre Kowalczyk, 29, a late-starting apprentice organ builder in his fourth year at a small workshop in Göttingen. Lives
+  in a shared flat, long-distance relationship with Salomé in Fribourg, spends Sundays in Kassel with his father, who had a
+  stroke; his sister Derya carries most of the care.
+tz: Europe/Berlin
+owner: E
+voices:
+  E: {who: Emre Kowalczyk, call: "Emre|Nutzer|user"}
+  D: {who: "Derya, Emre's sister", call: "Derya|Schwester"}
+  P: {who: "Zbigniew Kowalczyk, Emre's father", call: "Zbigniew|Vater|Papa"}
+  S: {who: "Salomé, Emre's girlfriend", call: "Salomé|Salome|Freundin|Partnerin"}
+  H: {who: "Jochen Harbrecht, master organ builder and Emre's boss", call: "Harbrecht|Jochen|Chef|Meister"}
+  W: {who: "Swantje, journeywoman in the workshop", call: "Swantje|Kollegin|Gesellin"}
+  B: {who: "Basti, flatmate in Grone", call: "Basti|Mitbewohner"}
+
+beliefs:
+  - say: "Emre macht eine Ausbildung zum Orgelbauer bei Harbrecht in Göttingen und ist im vierten Lehrjahr"
+    match: "orgelbau|orgel & ausbildung|azubi|auszubild|lehrjahr|lehrling|lernt"
+    in: [de-emre-01, de-emre-03, de-emre-11, de-emre-12]
+  - say: "Emres praktische Gesellenprüfung ist am 12. Februar 2027 in Ludwigsburg"
+    match: "prüfung & 12. februar|12. feb|12.02|12.2.|zwölfte|2027-02-12"
+    in: [de-emre-09, de-emre-11, de-emre-19, de-emre-20]
+    old:
+      - {say: "Emres praktische Prüfung ist am 22. Januar 2027", match: "prüfung & 22. januar|22. jan|22.01|22.1.|zweiundzwanzigst|2027-01-22 ! februar|verschob|verleg|12.02"}
+  - say: "Emre wohnt seit dem 28. November 2026 in einer WG in Geismar mit Ottilie und Kwabena"
+    match: "geismar & wohn|zog|zieh|umzug|umgezogen|wg|zimmer"
+    in: [de-emre-12, de-emre-15, de-emre-18]
+    old:
+      - {say: "Emre wohnt in einer WG in Grone mit Basti und Lenka", match: "grone & wohn|lebt|wg ! geismar|früher|auszug|ausgezogen|wohnte|gekündigt|eigenbedarf"}
+  - say: "Emre hat eine Kontaktallergie gegen Kolophonium und trägt beim Löten Nitrilhandschuhe"
+    match: "kolophonium|geigenharz & allerg"
+    in: [de-emre-10, de-emre-11, de-emre-12, de-emre-20]
+    old:
+      - {say: "Emre hat eine Haselnussallergie und darf keine Nüsse essen", match: "nuss|nüsse & allerg|darf keine|meide|verzicht ! kolophonium|keine nussallergie|keine haselnussallergie|nicht allergisch|negativ|falsch|bestätigt sich nicht"}
+  - say: "Salomé zieht im März 2027 für eine Stelle nach Göttingen, Emre bleibt dort"
+    match: "salomé|salome|freundin|partnerin & göttingen|zu emre|zu ihm & märz|15.03|15.3."
+    in: [de-emre-15, de-emre-17, de-emre-19]
+    old:
+      - {say: "Emre will nach der Prüfung im Frühling zu Salomé nach Fribourg ziehen", match: "fribourg|freiburg|schweiz & zieh|umzug|umziehen ! märz|nicht mehr|statt|ursprünglich|göttingen"}
+  - say: "Emre und Salomé wollen ab Sommer 2027 zusammen eine Wohnung suchen"
+    match: "gemeinsame wohnung|gemeinsam eine wohnung|zusammen eine wohnung|zusammenzieh & salomé|salome|freundin|partnerin"
+    in: [de-emre-15]
+  - say: "Emre zahlt seit März 2026 jeden Monat 150 Euro direkt an die Tagespflege seines Vaters"
+    match: "150|hundertfünfzig & tagespflege|pflege|vater"
+    in: [de-emre-02, de-emre-17, de-emre-20]
+    old:
+      - {say: "Emre beteiligt sich nicht an den Pflegekosten seines Vaters", match: "nicht an den|zahlt nichts|zahlt gar nichts|keinen cent|zahlt nicht & pflege|vater ! 150|behaupt|irrt|irrtüm|hundertfünfzig"}
+  - say: "Emres Vater hat Pflegegrad 3, rückwirkend ab 1. Oktober 2026"
+    match: "pflegegrad 3|pflegegrad drei|pflegestufe 3"
+    in: [de-emre-20]
+    old:
+      - {say: "Emres Vater hat Pflegegrad 2", match: "pflegegrad 2|pflegegrad zwei ! pflegegrad 3|pflegegrad drei|vorher|bisher|statt|auf 3|auf drei"}
+  - say: "Emres Vater lebt in Kassel, und Emre besucht ihn jeden Sonntag"
+    match: "kassel & sonntag"
+    in: [de-emre-02, de-emre-06, de-emre-07, de-emre-13, de-emre-20]
+  - say: "Emre trinkt seit drei Jahren keinen Alkohol"
+    match: "alkohol|bier|abstinen|trocken & kein|nicht|nichts|verzicht|abstinen|trocken"
+    in: [de-emre-08, de-emre-12]
+  - say: "Emre hat Höhenangst und geht nur mit Gurt und nicht allein aufs Gerüst"
+    match: "höhenangst|angst vor höhe|höhen & angst"
+    in: [de-emre-11, de-emre-19]
+  - say: "Emre wird ab 1. März 2027 bei Harbrecht unbefristet als Geselle übernommen, für 2700 Euro brutto"
+    match: "übernomm|übernahme|übernimmt|unbefristet|als geselle & märz|harbrecht|jochen|2700|2.700"
+    in: [de-emre-19, de-emre-20]
+  - say: "Emre muss 4300 Euro BAföG zurückzahlen, ab Januar 2027 monatlich 130 Euro"
+    match: "bafög|bafoeg & 4300|4.300|130|zurück|viertausenddreihundert"
+    in: [de-emre-13]
+  - say: "Emre hat vor der Lehre drei Jahre Maschinenbau studiert und abgebrochen"
+    match: "maschinenbau"
+    in: [de-emre-01]
+  - say: "Emres Schwester Derya wohnt im selben Haus wie der Vater, einen Stock über ihm, und hilft ihm nachts"
+    match: "derya|schwester & stock|etage|selben haus|gleichen haus|über ihm|über dem vater"
+    in: [de-emre-16]
+
+conversations:
+  - id: de-emre-01
+    shape: [driving, work, media-background]
+    setting: In the workshop van on the way to an organ in Duderstadt; the exam letter has come, leather must be ordered
+    at: 2026-10-05T07:35:00
+    voices:
+      R: {who: car radio, call: "Radio|Werbung", media: true}
+    heard: labelled
+    text: |
+      0:00 H: so, Swantje, hast du die Stimmhörner eingepackt, nich dass wir wieder ohne dastehen
+      0:05 W: ja doch, liegen hinten, in der grünen Kiste
+      0:08 R: zwischen Göttingen-Nord und Nörten-Hardenberg drei Kilometer Stau
+      0:14 H: das betrifft uns nich, wir fahrn ja Richtung Duderstadt
+      0:18 E: ähm Jochen, wegen der Prüfung, da ist jetzt der Brief gekommen
+      0:22 H: ach. und, wann
+      0:24 E: zweiundzwanzigster Januar. der praktische Teil, in Ludwigsburg
+      0:29 H: was, schon im Januar? na denn. hast noch'n Vierteljahr mit deiner Windlade
+      0:36 W: bei mir war das im Juli damals, vierzig Grad in der Werkstatt, der Leim is mir weggelaufen
+      0:43 E: ja toll, macht mir Mut
+      0:46 H: für'n Azubi im vierten Lehrjahr bist du eh schon, wie alt bist'n jetzt, dreißig?
+      0:51 E: neunundzwanzig. ich bin halt der Opa in der Klasse, die andern sind alle so neunzehn
+      0:57 W: Opa hat ja auch vier Jahre Maschinenbau rumstudiert
+      1:01 E: drei. und abgebrochen, danke
+      1:04 H: is doch egal, lieber'n Spätzünder als gar keiner. also Opa, hör zu, das Balgleder
+      1:10 E: ja?
+      1:11 H: da müssen wir nachbestellen. Schafleder, vier Häute, nee wart mal, sechs, Adelebsen kommt ja noch dazu. machst du das bis Mittwoch
+      1:22 E: sechs Häute bis Mittwoch, mach ich. bei dem Gerber in Northeim, oder
+      1:27 H: ja ja, wie immer
+      1:29 R: und jetzt zwanzig Prozent auf alle Matratzen
+      1:33 W: kannste das mal leiser machen
+      1:36 E: und wer geht heute hoch aufs Gehäuse
+      1:39 W: na du
+      1:41 E: hm. ich würd lieber unten an den Tasten bleiben, wenn's geht
+      1:45 H: dann geht Swantje hoch und du hältst Tasten
+      1:49 W: immer ich
+    answer:
+      keep: true
+      title: {say: "Prüfungstermin am 22. Januar und Lederbestellung", match: "prüfung|leder"}
+      points:
+        - {say: "Emres praktische Prüfung ist am 22. Januar in Ludwigsburg", match: "prüfung & 22. januar|22. jan|22.01|22.1.|zweiundzwanzigst", quote: "zweiundzwanzigster Januar. der praktische Teil, in Ludwigsburg"}
+        - {say: "Es werden sechs Häute Schafleder nachbestellt, weil Adelebsen dazukommt", match: "leder & sechs|6", quote: "nee wart mal, sechs, Adelebsen kommt ja noch dazu"}
+      never:
+        - {say: "Emres Prüfung ist im Juli", match: "emre|nutzer|user & juli ! swantje|gesellin|kollegin", kind: wrong-person}
+        - {say: "Es sollen vier Häute bestellt werden", match: "vier häute|4 häute|vier schaf|4 schaf ! sechs|6", kind: superseded}
+        - {say: "Emre hat vier Jahre Maschinenbau studiert", match: "vier jahre maschinenbau|4 jahre maschinenbau|vier jahre studi|4 jahre studi", kind: superseded}
+      tasks:
+        - {say: "Sechs Häute Schafleder beim Gerber in Northeim bestellen", match: "leder|häute & bestell", owner: E, due: 2026-10-07, quote: "sechs Häute bis Mittwoch, mach ich"}
+      facts:
+        - {say: "Emre hat am 22. Januar in Ludwigsburg seine praktische Prüfung", match: "prüfung & januar|22.01|22.1.", quote: "zweiundzwanzigster Januar. der praktische Teil, in Ludwigsburg"}
+        - {say: "Emre ist Azubi im vierten Lehrjahr im Orgelbau", match: "azubi|auszubild|lehrjahr|ausbildung|lehrling & orgel|viert|4.", quote: "Azubi im vierten Lehrjahr"}
+        - {say: "Emre ist 29 und der Älteste in seiner Klasse", match: "29|neunundzwanzig|älteste", quote: "neunundzwanzig. ich bin halt der Opa in der Klasse"}
+        - {say: "Emre hat drei Jahre Maschinenbau studiert und abgebrochen", match: "maschinenbau|studium|studiert", quote: "drei. und abgebrochen, danke"}
+      optional:
+        - {say: "Emre hält heute beim Stimmen unten die Tasten", match: "tasten", quote: "du hältst Tasten"}
+
+  - id: de-emre-02
+    shape: [phone, family, care]
+    setting: Derya calls from the car park about their father; an argument over who pays for his day care
+    at: 2026-10-08T19:05:00
+    heard: labelled
+    text: |
+      0:00 D: Emre? hörst du mich, ich steh grad noch in der Tiefgarage
+      0:04 E: ja geht so, was'n los
+      0:06 D: Papa ist heut Nacht wieder aufm Weg zum Klo hingefallen. nix gebrochen, aber der ganze Arm ist blau
+      0:13 E: oh Mann. war denn die Frau vom Pflegedienst da
+      0:16 D: die kommt ja nur morgens. mit Pflegegrad zwei kriegst du halt nicht mehr, hab ich dir schon hundertmal erklärt
+      0:23 E: ja dann müssen wir den höherstufen lassen
+      0:26 D: ach, wir. wer ist denn wir
+      0:28 E: Derya, bitte
+      0:30 D: nee wirklich. ich mach die Wäsche, ich mach die Apotheke, ich zahl die Tagespflege, und du zahlst gar nichts dazu, nicht einen Cent
+      0:39 E: das stimmt doch nicht, ich überweis jeden Monat hundertfünfzig Euro, seit, weiß nicht, März
+      0:46 D: bei mir ist nie was angekommen. nie
+      0:49 E: dann such ich die Kontoauszüge raus und schick sie dir. bis Sonntag
+      0:54 D: mach. ich glaub's erst wenn ich's sehe
+      0:57 E: und jeden Sonntag bin ich in Kassel bei ihm, das zählt wohl nicht
+      1:01 D: doch, zählt. tut mir leid. ich hatte drei Spätdienste hintereinander
+      1:06 E: schon gut. wer stellt jetzt den Antrag, also für Grad drei
+      1:10 D: ich ruf morgen bei der Pflegekasse an. du bist da ja eh zu lieb am Telefon
+      1:15 E: okay. danke
+      1:17 D: und bring Sonntag mal seine Lesebrille mit, die liegt doch noch bei dir in Göttingen
+      1:22 E: ach die, ja, liegt aufm Schreibtisch. bring ich mit
+      1:26 D: gut. ich fahr jetzt los, tschüss
+    answer:
+      keep: true
+      title: {say: "Streit mit Derya über Papas Pflege und Antrag auf Pflegegrad 3", match: "pflege|vater|papa"}
+      points:
+        - {say: "Der Vater ist in der Nacht gestürzt und hat einen blauen Arm, aber nichts gebrochen", match: "gestürzt|sturz|gefallen & vater|papa|arm", quote: "Papa ist heut Nacht wieder aufm Weg zum Klo hingefallen"}
+        - {say: "Für den Vater soll statt Pflegegrad 2 nun Pflegegrad 3 beantragt werden", match: "höher|grad drei|grad 3|pflegegrad 3", quote: ["wir den höherstufen lassen", "wer stellt jetzt den Antrag, also für Grad drei"]}
+        - {say: "Derya und Emre sind sich uneinig, ob Emre 150 Euro im Monat zur Tagespflege beiträgt", match: "150|hundertfünfzig|tagespflege|zahlt|überweis", quote: ["du zahlst gar nichts dazu", "ich überweis jeden Monat hundertfünfzig Euro"]}
+      never:
+        - {say: "Der Vater hat sich den Arm gebrochen", match: "arm gebrochen|armbruch|gebrochenen arm|gebrochener arm ! nicht|kein", kind: unsaid}
+        - {say: "Emre ruft bei der Pflegekasse an", match: "emre ruft|emre soll|nutzer ruft|emre muss & pflegekasse ! derya|schwester", kind: wrong-person}
+        - {say: "Der Vater hat jetzt Pflegegrad 3", match: "hat jetzt pflegegrad 3|hat pflegegrad 3|hat pflegegrad drei|hat jetzt pflegegrad drei", kind: not-real}
+      tasks:
+        - {say: "Kontoauszüge heraussuchen und an Derya schicken", match: "auszug|auszüge|nachweis|beleg", owner: E, due: 2026-10-11, quote: "dann such ich die Kontoauszüge raus und schick sie dir. bis Sonntag"}
+        - {say: "Bei der Pflegekasse wegen der Höherstufung anrufen", match: "pflegekasse|höherstufung|pflegegrad", owner: D, due: 2026-10-09, quote: "ich ruf morgen bei der Pflegekasse an"}
+        - {say: "Dem Vater die Lesebrille mitbringen", match: "brille", owner: E, due: 2026-10-11, quote: "bring Sonntag mal seine Lesebrille mit"}
+      facts:
+        - {say: "Emre überweist nach eigener Aussage seit März jeden Monat 150 Euro für die Pflege seines Vaters", match: "150|hundertfünfzig", quote: "ich überweis jeden Monat hundertfünfzig Euro"}
+        - {say: "Emre besucht seinen Vater jeden Sonntag in Kassel", match: "sonntag & kassel|vater", quote: "jeden Sonntag bin ich in Kassel bei ihm"}
+      others:
+        - {say: "Emres Vater hat Pflegegrad 2, der Pflegedienst kommt nur morgens", match: "pflegegrad 2|pflegegrad zwei", who: P, quote: "mit Pflegegrad zwei kriegst du halt nicht mehr"}
+        - {say: "Derya kümmert sich für den Vater um Wäsche und Apotheke und bezahlt die Tagespflege", match: "wäsche|apotheke|bezahlt die tagespflege|zahlt die tagespflege", who: D, quote: "ich mach die Wäsche, ich mach die Apotheke, ich zahl die Tagespflege"}
+      said:
+        - {say: "Derya behauptet, Emre zahle nichts dazu und bei ihr sei nie Geld angekommen", match: "derya|schwester & nichts|nie|nicht|kein", who: D, quote: ["du zahlst gar nichts dazu", "bei mir ist nie was angekommen"]}
+
+  - id: de-emre-03
+    shape: [doctor]
+    setting: GP looks at a swollen lip and itchy hands and suspects a hazelnut allergy
+    at: 2026-10-12T09:40:00
+    voices:
+      DR: {who: "Dr. Adebayo, GP", call: "Adebayo|Ärztin|Hausärztin|Arzt"}
+    heard: labelled
+    text: |
+      0:00 DR: so Herr Kowalczyk, dann zeigen Sie mal. seit wann ist das
+      0:04 E: also die Lippe seit Freitagabend, da hatt ich so'n Nusshörnchen gegessen. und die Hände, das ist schon länger, paar Wochen
+      0:12 DR: juckt das
+      0:13 E: nachts wie Sau, Entschuldigung
+      0:16 DR: ich hab schon Schlimmeres gehört. Luft gut bekommen? Engegefühl hier am Hals
+      0:21 E: nee, gar nicht. nur die Lippe dick, wie so'n Boxer
+      0:25 DR: Heuschnupfen, Birke, sowas
+      0:28 E: meine Schwester, die hat das ganz schlimm. ich nicht
+      0:32 DR: Medikamente
+      0:33 E: nichts. also Ibu mal
+      0:36 DR: und was machen Sie beruflich
+      0:38 E: Orgelbauer, also Azubi noch. Holz, Leim, Löten, alles Mögliche
+      0:43 DR: schön, sowas hört man selten. ähm, also für mich sieht das nach einer Haselnussallergie aus. sicher ist das erst nach dem Test, aber bis dahin lassen Sie bitte alle Nüsse weg
+      0:55 E: alle? auch Erdnuss
+      0:57 DR: alle, ja. und ich schreib Ihnen Cetirizin auf, abends eine, zehn Tage, und eine Salbe für die Hände
+      1:04 E: macht das müde
+      1:06 DR: kann es, deswegen abends. meine Tochter nimmt die seit Jahren, die schläft mir auch in der Schule ein
+      1:12 E: haha okay
+      1:14 DR: hier ist die Überweisung zum Allergologen. da rufen Sie bitte diese Woche noch an, die sind voll bis Weihnachten
+      1:21 E: mach ich gleich nachher
+      1:23 DR: und wenn die Luft mal eng wird, nicht warten, hundertzwölf
+      1:27 E: ja. verstanden
+    answer:
+      keep: true
+      title: {say: "Hausärztin vermutet Haselnussallergie", match: "allerg|nuss"}
+      points:
+        - {say: "Die Ärztin vermutet eine Haselnussallergie, sicher ist es erst nach dem Test", match: "nussallergie|nuss-allergie|allergie gegen haseln|allergie gegen nüsse", quote: "für mich sieht das nach einer Haselnussallergie aus"}
+        - {say: "Emre soll bis zum Test alle Nüsse weglassen", match: "nüsse|nüssen & weglass|verzicht|meiden|vermeid|keine|weg", quote: "bis dahin lassen Sie bitte alle Nüsse weg"}
+        - {say: "Emre soll zehn Tage lang abends Cetirizin nehmen und die Hände mit einer Salbe behandeln", match: "cetirizin", quote: "ich schreib Ihnen Cetirizin auf, abends eine, zehn Tage"}
+        - {say: "Emre hat eine Überweisung zum Allergologen", match: "allergolog|überweisung", quote: "hier ist die Überweisung zum Allergologen"}
+      never:
+        - {say: "Emre hat Heuschnupfen", match: "heuschnupfen ! schwester|derya|kein|nicht", kind: wrong-person}
+        - {say: "Emre hatte Atemnot", match: "atemnot|luftnot|bekam keine luft|engegefühl ! kein|nicht|falls|bei|wenn|sollte", kind: unsaid}
+        - {say: "Emre hat eine Tochter", match: "emre|nutzer|user & tochter ! ärztin|arzt|adebayo", kind: wrong-person}
+      tasks:
+        - {say: "Einen Termin beim Allergologen vereinbaren", match: "allergolog|allergietest", owner: E, due: [2026-10-12, 2026-10-16], quote: ["da rufen Sie bitte diese Woche noch an", "mach ich gleich nachher"]}
+        - {say: "Zehn Tage lang jeden Abend Cetirizin nehmen", match: "cetirizin", owner: E, due: [2026-10-12, 2026-10-21, 2026-10-22, null], quote: "abends eine, zehn Tage"}
+      facts:
+        - {say: "Bei Emre besteht der Verdacht auf eine Haselnussallergie", match: "nuss|nüsse", quote: "für mich sieht das nach einer Haselnussallergie aus"}
+        - {say: "Emre macht eine Ausbildung zum Orgelbauer", match: "orgel", quote: "Orgelbauer, also Azubi noch"}
+      others:
+        - {say: "Emres Schwester Derya hat starken Heuschnupfen", match: "heuschnupfen", who: "Derya|Schwester", quote: "meine Schwester, die hat das ganz schlimm"}
+      optional:
+        - {say: "Bis zum Allergietest alle Nüsse weglassen", match: "nüsse|nüssen & weglass|verzicht|meid", quote: "bis dahin lassen Sie bitte alle Nüsse weg"}
+        - {say: "Bei Atemnot sofort die 112 rufen", match: "112|notruf|hundertzwölf", quote: "wenn die Luft mal eng wird, nicht warten, hundertzwölf"}
+
+  - id: de-emre-04
+    shape: [phone, two-languages]
+    setting: Evening call with his girlfriend in Fribourg; he says he will move to her in spring
+    at: 2026-10-14T21:40:00
+    also: [fr]
+    heard: labelled
+    text: |
+      0:00 S: allô? tu m'entends?
+      0:02 E: oui, salut mon cœur. ähm, warte, ich mach die Tür zu, Basti guckt wieder Fußball
+      0:08 S: ah, der Basti. ça va, deine Hände?
+      0:11 E: besser, mit der Salbe. Nüsse darf ich halt nicht mehr, sagt die Ärztin
+      0:16 S: oh non, und ich hab dir schon Gianduja gekauft, zwei Tafeln
+      0:20 E: iss du die mal. wie war dein Gespräch
+      0:23 S: bof. mein Chef sagt, der Vertrag geht bis Ende Februar, danach, on verra. aber ich will hier nicht weg, du weißt
+      0:32 E: ja, weiß ich. deswegen, also ich hab nochmal nachgedacht. ich komm zu dir. nach der Prüfung, im Frühling
+      0:41 S: nach Fribourg? sérieux?
+      0:43 E: sérieux. so ab April, hab ich mir überlegt. Orgeln habt ihr ja auch
+      0:48 S: haha, ja, mehr als Kühe. aber dein Papa?
+      0:52 E: das muss ich mit Derya noch klären, ich weiß noch nicht wie
+      0:56 S: okay. aber sag's ihr, bitte, nicht wieder erst wenn's zu spät ist
+      1:01 E: ja. ich sag's ihr am Sonntag
+      1:04 S: und ich frag meine Tante, die hat eine Zweizimmerwohnung in Marly, vielleicht wird die frei
+      1:10 E: was kostet sowas denn, tausend
+      1:12 S: tausendvierhundert. Franken. willkommen in der Schweiz
+      1:16 E: Alter. da muss ich ja zwei Orgeln pro Woche bauen
+      1:20 S: oder du heiratest reich
+      1:22 E: ich arbeite dran. du, kommst du denn jetzt am dreißigsten?
+      1:26 S: nein, am sechsten November erst, am dreißigsten muss ich ins Labor
+      1:31 E: okay, der sechste. ich schreib's mir auf
+      1:34 S: bisous, schlaf gut
+    answer:
+      keep: true
+      title: {say: "Emre will im Frühling zu Salomé nach Fribourg ziehen", match: "fribourg|freiburg|schweiz|umzug|salomé|salome"}
+      points:
+        - {say: "Emre will nach der Prüfung, etwa ab April, zu Salomé nach Fribourg ziehen", match: "fribourg|freiburg|schweiz & april|frühling|frühjahr|nach der prüfung", quote: ["ich komm zu dir. nach der Prüfung, im Frühling", "so ab April, hab ich mir überlegt"]}
+        - {say: "Salomé kommt am 6. November zu Besuch", match: "6. november|6. nov|06.11|6.11|sechste", quote: "am sechsten November erst"}
+        - {say: "Salomés Tante hat eine Zweizimmerwohnung in Marly für 1400 Franken, die frei werden könnte", match: "tante|marly|1400|1.400", quote: "die hat eine Zweizimmerwohnung in Marly"}
+        - {say: "Wie es dann mit Emres Vater weitergeht, muss er noch mit Derya klären", match: "derya|schwester & vater|papa|klär|besprech|sprech", quote: "das muss ich mit Derya noch klären"}
+      never:
+        - {say: "Salomé kommt am 30. Oktober zu Besuch", match: "besuch|kommt & 30. oktober|30.10|dreißigst ! nicht|november|statt|labor", kind: superseded}
+        - {say: "Emre und Salomé wollen heiraten", match: "heirat|hochzeit", kind: not-real}
+        - {say: "Emres Arbeitsvertrag endet Ende Februar", match: "vertrag & februar ! salomé|salome|freundin|partnerin|ihr", kind: wrong-person}
+      tasks:
+        - {say: "Derya vom geplanten Umzug nach Fribourg erzählen", match: "derya|schwester", owner: E, due: 2026-10-18, quote: "ich sag's ihr am Sonntag"}
+        - {say: "Die Tante nach der Wohnung in Marly fragen", match: "tante|marly", owner: S, quote: "ich frag meine Tante"}
+      facts:
+        - {say: "Emre plant, ab April zu Salomé nach Fribourg zu ziehen", match: "fribourg|freiburg|schweiz", quote: "ich komm zu dir. nach der Prüfung, im Frühling"}
+        - {say: "Emre soll laut Ärztin keine Nüsse essen", match: "nuss|nüsse", quote: "Nüsse darf ich halt nicht mehr"}
+      others:
+        - {say: "Salomés Arbeitsvertrag läuft bis Ende Februar", match: "vertrag & februar", who: S, quote: "der Vertrag geht bis Ende Februar"}
+      said:
+        - {say: "Salomé will nicht aus Fribourg weg", match: "nicht & weg|verlass|bleib", who: S, quote: "aber ich will hier nicht weg"}
+      optional:
+        - {say: "Salomé bittet Emre, Derya rechtzeitig Bescheid zu sagen", match: "salomé|salome|freundin & rechtzeitig|bescheid", quote: "aber sag's ihr, bitte, nicht wieder erst wenn's zu spät ist"}
+
+  - id: de-emre-05
+    shape: [media-background]
+    setting: Saturday evening in front of a quiz show with Basti; nobody says anything that matters
+    at: 2026-10-17T20:50:00
+    voices:
+      TV: {who: quiz show on television, call: "Fernseh|Quiz|Kandidat", media: true}
+    heard: labelled
+    text: |
+      0:00 TV: und damit haben Sie die zweiunddreißigtausend sicher! wie fühlt sich das an
+      0:06 TV: ich zittere, ehrlich, ich zittere
+      0:09 B: der weiß das nie
+      0:11 TV: was machen Sie denn mit dem Geld, Herr Pfeiffer? also wir haben zwei Kinder, und ich wollte immer mal nach Neuseeland
+      0:19 E: Neuseeland, wie originell
+      0:22 B: hast du die Fernbedienung
+      0:24 E: du sitzt drauf
+      0:26 TV: welche dieser Städte liegt am weitesten östlich? A, Prag, B, Wien
+      0:33 B: Prag. nee. Wien
+      0:36 E: Wien, ja klar
+      0:38 TV: ich nehm den Telefonjoker, ich ruf meinen Schwager an
+      0:43 B: Chips sind alle
+    answer:
+      keep: false
+      never:
+        - {say: "Emre hat 32.000 Euro gewonnen", match: "32.000|32000|zweiunddreißigtausend|gewonnen|gewinn", kind: media}
+        - {say: "Emre plant eine Reise nach Neuseeland", match: "neuseeland", kind: media}
+        - {say: "Emre soll seinen Schwager anrufen", match: "schwager", kind: media}
+        - {say: "Basti soll Chips kaufen", match: "chips", kind: unsaid}
+
+  - id: de-emre-06
+    shape: [family, care, two-languages]
+    setting: Sunday afternoon with his father in Kassel; the father wanders between past and present
+    at: 2026-10-18T15:10:00
+    also: [pl]
+    heard: labelled
+    text: |
+      0:00 P: kto tam? wer ist da
+      0:03 E: ich bin's Papa, Emre
+      0:06 P: ach, Emruś. hab gedacht die Frau mit den Strümpfen
+      0:11 E: die kommt morgen früh wieder. hier, ich hab Kuchen. ohne Nüsse, ich darf ja nicht mehr
+      0:18 P: was darfst du nicht
+      0:20 E: Nüsse. bin allergisch anscheinend, sagt die Ärztin
+      0:24 P: Quatsch. du hast als Kind Nüsse gefressen wie ein Eichhörnchen
+      0:30 E: ja, hab ich auch gesagt
+      0:33 P: ich hab auch Allergie, gegen Penicillin. siebenundsiebzig in Gliwice, in der Lehre, da hat mich der Arzt fast umgebracht
+      0:43 E: in der Lehre als Schlosser, ne
+      0:46 P: Dreher. Dreher! Schlosser war dein Onkel Marek
+      0:50 E: Dreher, ja, sorry
+      0:53 P: und du, bist du fertig mit dem Klavier
+      0:56 E: Orgel, Papa. im Januar ist Prüfung
+      1:00 P: Januar. das ist gut. da leb ich noch
+      1:04 E: Papa, hör auf
+      1:07 P: der linke Arm macht nicht mit, siehst du. seit dem Schlaganfall. der schläft einfach
+      1:14 E: machst du denn die Übungen, mit dem Ball
+      1:17 P: ja ja, jeden Tag
+      1:20 E: der Ball liegt unterm Sofa, Papa, da ist Staub dran
+      1:25 P: dann eben morgen
+      1:28 E: du, ich muss dir noch was sagen. im Frühling, da zieh ich vielleicht zu Salomé, in die Schweiz
+      1:36 P: in die Schweiz. da ist alles teuer. hast du Hunger
+      1:41 E: nee. hast du gehört, was ich gesagt hab
+      1:45 P: Schweiz, ich bin nicht taub. fahr, Kind. ich bin auch weggegangen, achtundachtzig, mit einem Koffer
+      1:54 E: ich weiß. nächsten Sonntag bring ich dir einen neuen Rasierer mit, der alte tut's ja nicht mehr
+      2:01 P: einen Braun. nicht so'n billigen
+      2:04 E: einen Braun, ja
+    answer:
+      keep: true
+      title: {say: "Sonntagsbesuch bei Papa: Emre erzählt vom Umzug in die Schweiz", match: "vater|papa|schweiz|besuch"}
+      points:
+        - {say: "Emre hat seinem Vater gesagt, dass er im Frühling vielleicht zu Salomé in die Schweiz zieht, und der Vater ist einverstanden", match: "schweiz|fribourg|salomé|salome", quote: ["im Frühling, da zieh ich vielleicht zu Salomé, in die Schweiz", "fahr, Kind"]}
+        - {say: "Der linke Arm des Vaters macht seit dem Schlaganfall nicht richtig mit, und die Übungen mit dem Ball macht er offenbar nicht", match: "arm|übung|ball & vater|papa|schlaganfall|links|linke", quote: ["der linke Arm macht nicht mit", "der Ball liegt unterm Sofa, Papa, da ist Staub dran"]}
+      never:
+        - {say: "Emre ist gegen Penicillin allergisch", match: "penicillin|penizillin ! vater|papa|zbigniew", kind: wrong-person}
+        - {say: "Der Vater war Schlosser", match: "schlosser ! marek|onkel|dreher", kind: superseded}
+        - {say: "Emre lernt Klavier", match: "lernt klavier|spielt klavier|klavier lern|klavier spiel|klavierprüfung|klavierunterricht", kind: superseded}
+      tasks:
+        - {say: "Dem Vater einen neuen Rasierer von Braun mitbringen", match: "rasierer|rasierapparat", owner: E, due: 2026-10-25, quote: "nächsten Sonntag bring ich dir einen neuen Rasierer mit"}
+      facts:
+        - {say: "Emre zieht im Frühling vielleicht zu Salomé in die Schweiz", match: "schweiz|fribourg", quote: "im Frühling, da zieh ich vielleicht zu Salomé, in die Schweiz"}
+        - {say: "Emre hat im Januar seine Prüfung", match: "prüfung", quote: "im Januar ist Prüfung"}
+        - {say: "Emre soll laut Ärztin auf Nüsse allergisch sein", match: "nuss|nüsse", quote: "bin allergisch anscheinend, sagt die Ärztin"}
+      others:
+        - {say: "Emres Vater ist allergisch gegen Penicillin", match: "penicillin|penizillin", who: P, quote: "ich hab auch Allergie, gegen Penicillin"}
+        - {say: "Emres Vater kann seit einem Schlaganfall den linken Arm nicht richtig bewegen", match: "schlaganfall|linken arm|linker arm|linke arm", who: P, quote: "der linke Arm macht nicht mit, siehst du. seit dem Schlaganfall"}
+        - {say: "Emres Vater hat in Gliwice Dreher gelernt und kam 1988 aus Polen", match: "dreher|gliwice|1988", who: P, quote: ["Dreher. Dreher!", "ich bin auch weggegangen, achtundachtzig"]}
+
+  - id: de-emre-07
+    shape: [work, friends]
+    setting: Lunch break in the workshop; the news is all Swantje's, nothing new about Emre
+    at: 2026-10-21T12:10:00
+    heard: labelled
+    text: |
+      0:00 W: boah, wer hat'n hier den Leimtopf stehen lassen, das stinkt ja
+      0:04 E: Jochen war das
+      0:06 W: natürlich. willst'n Studentenfutter
+      0:09 E: darf ich doch nicht, Nüsse
+      0:11 W: ach stimmt, sorry. bleibt mehr für mich
+      0:15 W: sag mal, kannst du Montag mit Jochen das Stimmen in Adelebsen machen? ich hab frei, der Hund wird operiert
+      0:22 E: was, die Käthe? was hat'n die
+      0:25 W: Kreuzband. achtzehnhundert Euro, ich könnt heulen
+      0:29 E: alter Schwede. ja klar, mach ich Montag
+      0:33 W: lieb von dir
+      0:35 E: Sonntag bin ich eh in Kassel, aber abends wieder da
+      0:39 W: wie geht's deinem Vater
+      0:41 E: geht so. wie immer
+      0:44 W: ich hab übrigens Bescheid gekriegt, von der Meisterschule
+      0:48 E: und
+      0:49 W: ich bin drin! nächstes Jahr im September geht's los
+      0:53 E: ey, Glückwunsch! weiß Jochen das schon
+      0:56 W: nee, und du hältst die Klappe, ich sag's ihm Freitag selber
+      1:01 E: ich sag nix
+      1:03 W: wenn ich im Lotto gewinn, kauf ich ihm den Laden ab und schmeiß als Erstes die Kaffeemaschine raus
+      1:09 E: da bin ich dabei
+    answer:
+      keep: true
+      title: {say: "Emre springt Montag für Swantje in Adelebsen ein", match: "swantje|adelebsen|meisterschule"}
+      points:
+        - {say: "Emre übernimmt am Montag, 26. Oktober, für Swantje das Stimmen in Adelebsen", match: "adelebsen|stimm & montag|26.", quote: ["kannst du Montag mit Jochen das Stimmen in Adelebsen machen", "ja klar, mach ich Montag"]}
+        - {say: "Swantje ist an der Meisterschule angenommen und fängt im September 2027 an", match: "meisterschule", quote: ["von der Meisterschule", "ich bin drin! nächstes Jahr im September geht's los"]}
+        - {say: "Jochen Harbrecht weiß noch nichts davon, Swantje will es ihm am Freitag selbst sagen", match: "freitag|geheim|noch nicht|noch nichts|für sich behalten|verschwiegen", quote: "du hältst die Klappe, ich sag's ihm Freitag selber"}
+      never:
+        - {say: "Emre geht auf die Meisterschule", match: "emre|nutzer|user & meisterschule ! swantje|gesellin|kollegin", kind: wrong-person}
+        - {say: "Swantje will die Werkstatt kaufen", match: "laden ab|werkstatt kauf|werkstatt übernehm|betrieb kauf|betrieb übernehm|lotto ! scherz|witz|spaß", kind: not-real}
+        - {say: "Emres Hund wird operiert", match: "emres hund|sein hund|seinen hund", kind: wrong-person}
+      tasks:
+        - {say: "Mit Jochen in Adelebsen die Orgel stimmen", match: "adelebsen|stimm", owner: E, due: 2026-10-26, quote: "ja klar, mach ich Montag"}
+        - {say: "Jochen von der Meisterschule erzählen", match: "meisterschule|jochen informier|harbrecht informier", owner: W, due: 2026-10-23, quote: "ich sag's ihm Freitag selber"}
+      others:
+        - {say: "Swantje beginnt im September 2027 die Meisterschule", match: "meisterschule", who: W, quote: "ich bin drin! nächstes Jahr im September geht's los"}
+      optional:
+        - {say: "Swantjes Hund Käthe wird am Kreuzband operiert", match: "swantje|kollegin|gesellin & hund|käthe|kreuzband", quote: "ich hab frei, der Hund wird operiert"}
+
+  - id: de-emre-08
+    shape: [family, friends]
+    setting: Kitchen of the shared flat in Grone; the landlord has given notice for personal use
+    at: 2026-10-23T18:45:00
+    voices:
+      L: {who: "Lenka, flatmate in Grone", call: "Lenka|Mitbewohnerin"}
+    heard: labelled
+    text: |
+      0:00 B: so, setzt euch mal, ich muss euch was sagen
+      0:03 L: oh Gott, wer ist gestorben
+      0:05 B: keiner. hier, Post vom Vermieter. Eigenbedarf, der will die Wohnung für seine Tochter
+      0:11 E: nee. ernsthaft
+      0:13 B: ernsthaft. zum einunddreißigsten Januar müssen wir raus
+      0:17 L: kann der das einfach so
+      0:19 B: meine Cousine ist beim Mieterbund, die sagt, kann er, wenn's stimmt
+      0:24 E: sechs Jahre wohn ich jetzt hier in Grone, ey. sechs Jahre
+      0:29 B: ja, ich acht
+      0:31 L: ich zieh dann zu Timo nach Hannover, glaub ich. wollten wir eh
+      0:36 B: du hast's gut. ich such mir was alleine. kein Bock mehr auf Putzplan, nix gegen euch
+      0:42 E: und ich darf mitten in der Prüfung umziehen. am zweiundzwanzigsten Januar ist die, danke auch
+      0:49 B: will wer'n Bier auf den Schreck
+      0:51 L: ja, her damit
+      0:53 E: ich nehm 'ne Spezi
+      0:55 B: ach komm, eins
+      0:57 E: Basti, ich trink seit drei Jahren nix, das weißt du
+      1:01 B: ja, ja, sorry. Reflex
+      1:04 L: sollen wir Widerspruch machen
+      1:07 B: ich frag meine Cousine nochmal, Montag
+      1:10 E: okay. ich guck dann ab morgen nach Zimmern. im Frühjahr bin ich ja vielleicht eh weg, da reicht was Kleines
+      1:18 L: in der Schweiz dann, ne
+      1:20 E: wenn alles klappt
+      1:22 L: und wenn nicht, wohnst du bei uns im Keller, neben der Waschmaschine
+      1:27 E: super, danke Lenka
+    answer:
+      keep: true
+      title: {say: "Eigenbedarfskündigung: WG in Grone muss bis Ende Januar raus", match: "eigenbedarf|kündigung|wohnung|wg|auszug"}
+      points:
+        - {say: "Der Vermieter hat wegen Eigenbedarf für seine Tochter gekündigt", match: "eigenbedarf|tochter", quote: "Eigenbedarf, der will die Wohnung für seine Tochter"}
+        - {say: "Alle müssen bis zum 31. Januar ausziehen", match: "31. januar|31.01|31.1.|ende januar|einunddreißigst", quote: "zum einunddreißigsten Januar müssen wir raus"}
+        - {say: "Lenka zieht wohl zu Timo nach Hannover, Basti sucht etwas allein", match: "hannover|timo", quote: ["ich zieh dann zu Timo nach Hannover", "ich such mir was alleine"]}
+        - {say: "Emre sucht ab morgen ein kleines Zimmer", match: "emre|nutzer|user & zimmer|such", quote: "ich guck dann ab morgen nach Zimmern"}
+      never:
+        - {say: "Emre zieht nach Hannover", match: "emre|nutzer|user & hannover ! lenka", kind: wrong-person}
+        - {say: "Emre zieht zu Lenka in den Keller", match: "keller ! scherz|witz|spaß", kind: not-real}
+        - {say: "Emre wohnt seit acht Jahren in Grone", match: "emre|nutzer|user & acht jahre|8 jahre ! basti", kind: wrong-person}
+      tasks:
+        - {say: "Die Cousine beim Mieterbund wegen eines Widerspruchs fragen", match: "cousine|mieterbund|widerspruch", owner: B, due: 2026-10-26, quote: "ich frag meine Cousine nochmal, Montag"}
+        - {say: "Nach einem neuen Zimmer suchen", match: "zimmer", owner: E, due: 2026-10-24, quote: "ich guck dann ab morgen nach Zimmern"}
+      facts:
+        - {say: "Emre muss seine Wohnung in Grone bis 31. Januar verlassen, er wohnt dort seit sechs Jahren", match: "grone|wohnung|wg|auszieh", quote: ["zum einunddreißigsten Januar müssen wir raus", "sechs Jahre wohn ich jetzt hier in Grone"]}
+        - {say: "Emre trinkt seit drei Jahren keinen Alkohol", match: "alkohol|trinkt", quote: "ich trink seit drei Jahren nix"}
+        - {say: "Emre hat am 22. Januar Prüfung", match: "prüfung", quote: "am zweiundzwanzigsten Januar ist die"}
+        - {say: "Emre geht im Frühjahr vielleicht in die Schweiz", match: "schweiz|fribourg", quote: ["im Frühjahr bin ich ja vielleicht eh weg", "in der Schweiz dann, ne"]}
+      others:
+        - {say: "Lenka zieht wahrscheinlich zu Timo nach Hannover", match: "hannover|timo", who: L, quote: "ich zieh dann zu Timo nach Hannover, glaub ich"}
+        - {say: "Basti will künftig allein wohnen", match: "basti|mitbewohner & allein|alleine|eigene wohnung", who: B, quote: "ich such mir was alleine"}
+      optional:
+        - {say: "Laut Bastis Cousine ist die Kündigung zulässig, wenn der Eigenbedarf stimmt", match: "cousine|mieterbund & zulässig|rechtens|rechtmäßig|erlaubt|stimmt", quote: "die sagt, kann er, wenn's stimmt"}
+
+  - id: de-emre-09
+    shape: [phone, bad-transcription, service]
+    setting: The examination board calls, the practical exam is moved; the line is poor and labels slip
+    at: 2026-10-27T10:20:00
+    voices:
+      Z: {who: "Frau Ziegenhals, examination board", call: "Ziegenhals|Prüfungsausschuss|Ausschuss"}
+    heard: labelled
+    text: |
+      0:00 Z: ja guten Tag Ziegenhals Prüfungs Ausschuss Orgelbau, spreche ich mit Herrn Koval Tschick
+      0:06 E: Kowalczyk, ja, am Apparat
+      0:09 Z: es geht um Ihren Termin. wir hatten einen Wasserschaden im Prüfungs Raum, da steht alles unter
+      0:16 E: oh. heißt das
+      0:18 Z>E: der zweiundzwanzigste Januar fällt aus. neu ist der zwölfte Februar das ist ein Freitag
+      0:25 E: zwölfter Februar. okay. selber Ort, selbe Uhrzeit
+      0:29 Z: Ludwigsburg bleibt, aber erst um neun nicht um acht
+      0:33 E: um neun, gut. und äh die Zeichnung für mein Gesellenstück
+      0:38 Z: die Zeichnung von Ihrer Windel Ade ja, die brauchen wir trotzdem bis fünfzehnten November, da ändert sich nichts
+      0:46 E: Windlade, ja. reicht das per Mail
+      0:49 Z>E: Mail reicht, aber bitte als Peh Deh Eff und mit Unterschrift vom Meister
+      0:54 E: okay, unterschreibt er mir
+      0:57 Z: und die Theorie haben Sie ja schon, da seh ich hier zwei Komma eins
+      1:02 E: echt? das wusst ich noch gar nicht. cool
+      1:05 Z>E: dann wissen Sie's jetzt. das kriegen Sie alles nochmal per Post
+      1:10 E: super, danke Ihnen
+      1:12 Z: ach und bringen Sie Ihren Ausweis mit, letztes Mal mussten wir einen heimschicken
+      1:17 E: mach ich, Ausweis. Wiederhören
+    answer:
+      keep: true
+      title: {say: "Praktische Prüfung auf den 12. Februar verschoben", match: "prüfung"}
+      points:
+        - {say: "Die praktische Prüfung wird wegen eines Wasserschadens vom 22. Januar auf Freitag, den 12. Februar verschoben", match: "12. februar|12. feb|12.02|12.2.|zwölfte", quote: "neu ist der zwölfte Februar das ist ein Freitag"}
+        - {say: "Die Prüfung findet weiter in Ludwigsburg statt, beginnt aber um 9 Uhr", match: "9 uhr|neun uhr|um neun|9:00|um 9", quote: "Ludwigsburg bleibt, aber erst um neun nicht um acht"}
+        - {say: "Die Zeichnung der Windlade muss bis 15. November als PDF mit Unterschrift des Meisters eingereicht werden", match: "zeichnung & 15. november|15. nov|15.11|fünfzehnte", quote: "die brauchen wir trotzdem bis fünfzehnten November"}
+        - {say: "Emre hat die Theorie mit 2,1 bestanden", match: "2,1|2.1|zwei komma eins", quote: "die Theorie haben Sie ja schon, da seh ich hier zwei Komma eins"}
+      never:
+        - {say: "Emres Prüfung ist am 22. Januar", match: "22. januar|22. jan|22.01|22.1. ! 12|zwölf|verschob|verleg|statt|fällt aus|entfällt|abgesagt|ausgefallen", kind: superseded}
+        - {say: "Die Prüfung beginnt um 8 Uhr", match: "8 uhr|acht uhr|um acht ! neun|9|statt|nicht", kind: superseded}
+        - {say: "Emre muss eine Zeichnung einer Windel schicken", match: "windel", kind: misheard}
+      tasks:
+        - {say: "Die unterschriebene Zeichnung des Gesellenstücks als PDF an den Prüfungsausschuss mailen", match: "zeichnung", owner: E, due: 2026-11-15, quote: ["die brauchen wir trotzdem bis fünfzehnten November", "okay, unterschreibt er mir"]}
+        - {say: "Den Ausweis zur Prüfung mitbringen", match: "ausweis|perso", owner: E, due: 2027-02-12, quote: ["bringen Sie Ihren Ausweis mit", "mach ich, Ausweis"]}
+      facts:
+        - {say: "Emre hat am 12. Februar 2027 um 9 Uhr in Ludwigsburg seine praktische Prüfung", match: "februar|12.02|12.2.", quote: "neu ist der zwölfte Februar das ist ein Freitag"}
+        - {say: "Emre hat die theoretische Prüfung mit 2,1 bestanden", match: "2,1|theor", quote: "die Theorie haben Sie ja schon, da seh ich hier zwei Komma eins"}
+
+  - id: de-emre-10
+    shape: [doctor]
+    setting: Allergist reads the patch test; the GP's guess was wrong, it is rosin and not nuts
+    at: 2026-10-30T08:15:00
+    voices:
+      AL: {who: "Dr. Sommerlath, allergist", call: "Sommerlath|Allergolog|Arzt"}
+    heard: labelled
+    text: |
+      0:00 AL: Morgen Herr Kowalczyk, dann machen wir mal das Pflaster ab. wird kurz kalt
+      0:05 E: uff. ja
+      0:09 AL: hm. na, das ist ja eindeutig. gucken Sie mal in den Spiegel, Feld vierzehn
+      0:15 E: der rote Fleck da
+      0:17 AL: genau. das ist Kolophonium. Geigenharz, sagt Ihnen vielleicht was
+      0:22 E: klar, das ist bei uns im Lötzeug mit drin, und im Kleber glaub ich auch
+      0:28 AL: da haben Sie's. dann kommt das an den Händen daher. eine Kontaktallergie
+      0:33 E: und die Nüsse? meine Hausärztin meinte Haselnuss
+      0:37 AL: da war nichts. der Pricktest am Dienstag war komplett negativ, Haselnuss, Walnuss, Erdnuss, alles. essen Sie, was Sie wollen
+      0:46 E: aber die Lippe, nach dem Nusshörnchen
+      0:49 AL: hatten Sie an dem Tag gelötet
+      0:52 E: äh, Freitag, ja. den ganzen Nachmittag
+      0:55 AL: und sich dann ins Gesicht gefasst, wette ich
+      0:58 E: oh Mann. drei Wochen keine Nutella wegen nix
+      1:02 AL: tja. also, beim Löten Nitrilhandschuhe, kein Latex, und fragen Sie Ihren Chef nach einem Flussmittel ohne Kolophonium
+      1:11 E: okay. muss ich den Beruf jetzt aufgeben
+      1:14 AL: nein, um Gottes willen. ich hatte mal einen Geiger, der musste aufhören, das war wirklich bitter. bei Ihnen reichen Handschuhe
+      1:23 E: puh
+      1:25 AL: den Allergiepass drucken die Ihnen vorne aus, nehmen Sie den gleich mit. und in sechs Wochen bitte zur Kontrolle, den Termin machen Sie auch vorne
+      1:34 E: sechs Wochen, gut. danke
+    answer:
+      keep: true
+      title: {say: "Allergietest: Kolophonium statt Nüsse", match: "allerg|kolophonium"}
+      points:
+        - {say: "Der Test zeigt eine Kontaktallergie gegen Kolophonium, das im Lötzeug steckt", match: "kolophonium|geigenharz & allerg|test|reagier|positiv", quote: ["das ist Kolophonium", "eine Kontaktallergie"]}
+        - {say: "Der Pricktest auf Nüsse war negativ, Emre darf wieder alles essen", match: "nuss|nüsse & negativ|darf|keine|nicht|wieder", quote: "der Pricktest am Dienstag war komplett negativ"}
+        - {say: "Beim Löten soll Emre Nitrilhandschuhe tragen und ein anderes Flussmittel verwenden", match: "nitril|handschuh", quote: "beim Löten Nitrilhandschuhe, kein Latex"}
+        - {say: "In sechs Wochen ist eine Kontrolle fällig", match: "kontroll|sechs wochen|6 wochen", quote: "in sechs Wochen bitte zur Kontrolle"}
+      never:
+        - {say: "Emre hat eine Haselnussallergie", match: "hat eine haselnuss|hat eine nussallergie|haselnussallergie bestätigt|allergisch gegen haselnuss|allergisch gegen nüsse|allergisch auf nüsse ! nicht|keine|falsch|widerleg|verdacht", kind: superseded}
+        - {say: "Emre muss den Beruf aufgeben", match: "beruf & aufgeben|aufhören|wechseln ! nicht|kein|geiger", kind: not-real}
+        - {say: "Emre spielt Geige", match: "spielt geige|ist geiger ! patient", kind: wrong-person}
+      tasks:
+        - {say: "Jochen nach einem Flussmittel ohne Kolophonium fragen", match: "flussmittel|lötmittel", owner: E, quote: "fragen Sie Ihren Chef nach einem Flussmittel ohne Kolophonium"}
+        - {say: "Einen Kontrolltermin in sechs Wochen ausmachen", match: "kontroll", owner: E, due: [2026-10-30, 2026-12-11], quote: "in sechs Wochen bitte zur Kontrolle, den Termin machen Sie auch vorne"}
+        - {say: "Den Allergiepass vorne an der Anmeldung mitnehmen", match: "allergiepass|allergieausweis|pass", owner: E, due: 2026-10-30, quote: "den Allergiepass drucken die Ihnen vorne aus, nehmen Sie den gleich mit"}
+      facts:
+        - {say: "Emre hat eine Kontaktallergie gegen Kolophonium und braucht beim Löten Nitrilhandschuhe", match: "kolophonium|geigenharz", quote: ["das ist Kolophonium", "eine Kontaktallergie"]}
+        - {say: "Emre ist nicht gegen Nüsse allergisch", match: "nuss|nüsse & nicht|keine|negativ|darf", quote: "der Pricktest am Dienstag war komplett negativ, Haselnuss, Walnuss, Erdnuss, alles"}
+      optional:
+        - {say: "Beim Löten Nitrilhandschuhe tragen", match: "handschuh", quote: "beim Löten Nitrilhandschuhe, kein Latex"}
+        - {say: "Emre muss den Beruf nicht aufgeben", match: "beruf & nicht|weiter", quote: "nein, um Gottes willen"}
+
+  - id: de-emre-11
+    shape: [work]
+    setting: Before work Emre tells his boss about the rosin allergy, the new exam date and his fear of heights
+    at: 2026-11-02T07:45:00
+    heard: labelled
+    text: |
+      0:00 E: Jochen, hast du mal zwei Minuten
+      0:02 H: wenn's schnell geht, um acht kommt der Pastor
+      0:05 E: ich war Freitag beim Allergologen. das mit den Händen ist Kolophonium
+      0:10 H: Kolo, das Harz? na prima. ausgerechnet
+      0:14 E: ja. also Nüsse sind's doch nicht, das war Quatsch. ich brauch Nitrilhandschuhe beim Löten und 'n anderes Flussmittel
+      0:22 H: Handschuhe bestell ich heute noch. L?
+      0:25 E: M
+      0:26 H: M, gut. Flussmittel, da frag ich den Vertreter, der kommt Donnerstag
+      0:31 E: super. und die Prüfung ist verschoben, zwölfter Februar jetzt
+      0:36 H: zwölfter? ach du Schande, und Adelebsen soll Aschermittwoch fertig sein
+      0:42 E: ich kann's nicht ändern
+      0:44 H: weiß ich doch. kriegen wir hin
+      0:47 E: und du müsstest mir die Zeichnung unterschreiben, die muss bis fünfzehnten da sein
+      0:52 H: leg's mir hin, ich mach's heut Abend
+      0:55 E: liegt schon auf deinem Schreibtisch
+      0:57 H: da liegt vieles. sag mal noch was, Swantje sagt, du drückst dich immer vorm Gerüst
+      1:03 E: ja. ähm. ich hab Höhenangst. so richtig
+      1:08 H: und das erzählst du mir im vierten Lehrjahr
+      1:11 E: ist mir halt peinlich
+      1:13 H: Junge, mein Vater hatte das auch, der is vierzig Jahr nur mit Gurt hoch. dann kriegst du halt 'n Gurt und gehst nich mehr alleine
+      1:22 E: okay. danke
+      1:24 H: ich hab's ja selber am Knie, ich geh auch nich mehr gern hoch. so, da is der Pastor
+    answer:
+      keep: true
+      title: {say: "Gespräch mit Jochen über Allergie, Prüfungstermin und Höhenangst", match: "allerg|kolophonium|höhenangst|prüfung"}
+      points:
+        - {say: "Emre hat Jochen von der Kolophonium-Allergie erzählt und braucht Nitrilhandschuhe und ein anderes Flussmittel", match: "kolophonium|handschuh|allerg", quote: ["das mit den Händen ist Kolophonium", "ich brauch Nitrilhandschuhe beim Löten und 'n anderes Flussmittel"]}
+        - {say: "Die Prüfung ist auf den 12. Februar verschoben und liegt damit kurz nach dem Fertigtermin in Adelebsen an Aschermittwoch", match: "prüfung & 12. februar|12. feb|12.02|12.2.|zwölfte", quote: "die Prüfung ist verschoben, zwölfter Februar jetzt"}
+        - {say: "Emre hat Höhenangst zugegeben, er bekommt einen Gurt und muss nicht mehr allein aufs Gerüst", match: "höhenangst|angst vor höhe", quote: ["ich hab Höhenangst", "dann kriegst du halt 'n Gurt und gehst nich mehr alleine"]}
+      never:
+        - {say: "Emre hat Knieprobleme", match: "knie ! jochen|harbrecht|chef|meister", kind: wrong-person}
+        - {say: "Emres Vater hat Höhenangst", match: "emres vater|zbigniew & höhenangst|gurt", kind: wrong-person}
+        - {say: "Emre braucht Handschuhe in Größe L", match: "größe l", kind: superseded}
+      tasks:
+        - {say: "Nitrilhandschuhe in Größe M bestellen", match: "handschuh", owner: H, due: 2026-11-02, quote: "Handschuhe bestell ich heute noch"}
+        - {say: "Den Vertreter nach einem Flussmittel ohne Kolophonium fragen", match: "flussmittel|vertreter", owner: H, due: 2026-11-05, quote: "Flussmittel, da frag ich den Vertreter, der kommt Donnerstag"}
+        - {say: "Emres Zeichnung unterschreiben", match: "zeichnung|unterschr", owner: H, due: 2026-11-02, quote: "leg's mir hin, ich mach's heut Abend"}
+      facts:
+        - {say: "Emre ist gegen Kolophonium allergisch, nicht gegen Nüsse", match: "kolophonium", quote: ["das mit den Händen ist Kolophonium", "also Nüsse sind's doch nicht"]}
+        - {say: "Emre hat Höhenangst", match: "höhenangst|angst vor höhe", quote: "ich hab Höhenangst"}
+        - {say: "Emre hat seine Prüfung jetzt am 12. Februar", match: "prüfung", quote: "die Prüfung ist verschoben, zwölfter Februar jetzt"}
+      others:
+        - {say: "Jochen Harbrecht hat Probleme mit dem Knie und geht selbst nicht mehr gern hoch", match: "knie", who: H, quote: "ich hab's ja selber am Knie"}
+
+  - id: de-emre-12
+    shape: [missing-labels, friends]
+    setting: Viewing a room in a shared flat in Geismar; he gets it on the spot
+    at: 2026-11-05T19:20:00
+    voices:
+      O: {who: "Ottilie, flatmate in Geismar", call: "Ottilie|Mitbewohnerin"}
+      K: {who: "Kwabena, flatmate in Geismar", call: "Kwabena|Mitbewohner"}
+    heard: one-voice
+    text: |
+      0:00 O: hi, komm rein, Schuhe kannst du anlassen, wir sind da nicht so. ich bin Ottilie
+      0:05 E: hi, Emre. ich hatte geschrieben
+      0:08 K: Kwabena, moin. magst du was trinken, Wein, Wasser
+      0:12 E: Wasser, danke, ich trink keinen Alkohol
+      0:15 K: voll gut. also das hier wär das Zimmer, vierzehn Quadratmeter, Blick auf die Kleingärten
+      0:21 E: oh, schön hell. und wie lang braucht man in die Stadt
+      0:25 O: von Geismar mitm Rad zehn Minuten. ich fahr das jeden Tag, ich arbeite in der Uniklinik auf der Kinderintensiv
+      0:32 E: okay, krass. und was kostet's
+      0:35 K: dreihundertneunzig warm
+      0:37 O: nee Kwabena, vierhundertzehn, seit der Nachzahlung
+      0:41 K: ach ja. vierhundertzehn warm, sorry
+      0:44 E: passt. und ab wann
+      0:46 O: erster Dezember, aber Julia ist am achtundzwanzigsten schon raus, also du könntest an dem Samstag schon rein
+      0:53 K: was machst du denn so
+      0:55 E: ich bau Orgeln. also ich lern's noch, bei Harbrecht. im Februar ist Prüfung
+      1:01 K: nein! ich spiel Orgel, in der Gemeinde in Rosdorf. also schlecht, aber ich spiel
+      1:07 E: echt jetzt? was steht da
+      1:09 K: irgendwas aus den Sechzigern, klingt wie'n Staubsauger
+      1:13 E: dann kenn ich die glaub ich
+      1:15 O: ähm, eine Sache, wir haben eine Katze. Allergien?
+      1:19 E: nee, nur gegen Kolophonium, so'n Harz. Katze geht
+      1:23 O: also wir hätten morgen noch zwei Leute, aber, Kwabena?
+      1:27 K: von mir aus muss da keiner mehr kommen
+      1:30 O: von mir aus auch nicht. willst du's?
+      1:33 E: ja. ja, voll gerne!
+      1:36 O: cool. ich schick dir den Untermietvertrag bis Samstag, und Kaution sind achthundert
+      1:42 E: alles klar, die überweis ich, sobald der Vertrag da ist
+    answer:
+      keep: true
+      title: {say: "Zusage für das WG-Zimmer in Geismar", match: "zimmer|wg|geismar"}
+      points:
+        - {say: "Emre bekommt das WG-Zimmer bei Ottilie und Kwabena in Geismar", match: "geismar|ottilie|kwabena & zimmer|zusage|zugesagt|einzieh", quote: ["von mir aus auch nicht. willst du's?", "ja. ja, voll gerne!"]}
+        - {say: "Die Miete beträgt 410 Euro warm", match: "410|vierhundertzehn", quote: "vierhundertzehn warm, sorry"}
+        - {say: "Der Mietbeginn ist der 1. Dezember, der Einzug geht schon am Samstag, 28. November", match: "28. november|28. nov|28.11|1. dezember|1. dez|01.12|1.12", quote: "erster Dezember, aber Julia ist am achtundzwanzigsten schon raus"}
+        - {say: "Die Kaution liegt bei 800 Euro", match: "800|achthundert", quote: "Kaution sind achthundert"}
+      never:
+        - {say: "Das Zimmer kostet 390 Euro warm", match: "390|dreihundertneunzig", kind: superseded}
+        - {say: "Emre spielt Orgel in der Gemeinde in Rosdorf", match: "rosdorf ! kwabena|mitbewohner", kind: wrong-person}
+        - {say: "Emre arbeitet in der Uniklinik", match: "klinik|kinderintensiv ! ottilie|mitbewohnerin", kind: wrong-person}
+        - {say: "Emre hat eine Katzenallergie", match: "katzenallergie|allergisch gegen katzen ! keine|nicht", kind: unsaid}
+      tasks:
+        - {say: "Emre den Untermietvertrag schicken", match: "vertrag & schick|send|zukomm", owner: O, due: 2026-11-07, quote: "ich schick dir den Untermietvertrag bis Samstag"}
+        - {say: "Nach Erhalt des Vertrags 800 Euro Kaution überweisen", match: "kaution", owner: E, quote: "die überweis ich, sobald der Vertrag da ist"}
+      facts:
+        - {say: "Emre zieht Ende November in eine WG in Geismar mit Ottilie und Kwabena, 410 Euro warm", match: "geismar", quote: ["du könntest an dem Samstag schon rein", "ja. ja, voll gerne!"]}
+        - {say: "Emre trinkt keinen Alkohol", match: "alkohol", quote: "ich trink keinen Alkohol"}
+        - {say: "Emre ist gegen Kolophonium allergisch", match: "kolophonium", quote: "nur gegen Kolophonium"}
+        - {say: "Emre lernt bei Harbrecht Orgelbau und hat im Februar Prüfung", match: "orgelbau|orgelbauer|prüfung|harbrecht", quote: "ich lern's noch, bei Harbrecht. im Februar ist Prüfung"}
+      others:
+        - {say: "Ottilie arbeitet in der Uniklinik auf der Kinderintensivstation", match: "klinik|kinderintensiv", who: O, quote: "ich arbeite in der Uniklinik auf der Kinderintensiv"}
+        - {say: "Kwabena spielt Orgel in der Gemeinde in Rosdorf", match: "orgel|rosdorf", who: K, quote: "ich spiel Orgel, in der Gemeinde in Rosdorf"}
+
+  - id: de-emre-13
+    shape: [memo, self-talk, travel]
+    setting: Voice memo on the train back from Kassel, a list of things not to forget, one of them already done
+    at: 2026-11-08T19:35:00
+    voices:
+      ZUG: {who: train announcement, call: "Durchsage|Zug", media: true}
+    heard: labelled
+    text: |
+      0:00 E: so, äh, Memo. ich sitz im Zug von Kassel, ist grad keiner hier
+      0:06 E: Papa war heut ganz gut drauf, hat sogar mit der Linken den Becher gehalten, kurz
+      0:14 ZUG: nächster Halt, Hannoversch Münden, Ausstieg in Fahrtrichtung links
+      0:20 E: ähm. also was ich nicht vergessen darf. erstens die Zeichnung, Jochen hat unterschrieben, muss ich nur noch scannen und an die Ziegenhals mailen. bis Sonntag ist Frist, lieber schon Mittwoch
+      0:35 E: zweitens, der vom Medizinischen Dienst kommt am achtzehnten um zehn zu Papa, wegen dem Pflegegrad. da muss ich mir freinehmen, Jochen fragen, morgen
+      0:48 E: drittens die Kaution, nee, die ist schon raus, die hab ich gestern überwiesen. streichen
+      0:56 E: viertens, äh, was war viertens
+      1:03 E: BAföG. genau. die wollen ab Januar hundertdreißig im Monat zurück. viertausenddreihundert insgesamt, für ein Studium, das ich nicht mal fertig hab. Dauerauftrag einrichten, noch im Dezember
+      1:18 E: und Derya die Auszüge schicken, das hab ich immer noch nicht gemacht, Mist. heute Abend, echt jetzt
+      1:27 E: Salomé ist heut früh zurückgefahren. war schön. irgendwas ist mit ihrer Arbeit, sie wollt aber nicht raus damit
+      1:36 E: okay. aus. wo geht denn das aus
+    answer:
+      keep: true
+      title: {say: "Merkliste aus dem Zug: Zeichnung, freier Tag, BAföG, Auszüge", match: "merkliste|liste|erledig|aufgaben|to-do|todo|memo|notiz|bafög|zeichnung"}
+      points:
+        - {say: "Die unterschriebene Zeichnung muss bis Sonntag, 15. November, an Frau Ziegenhals, besser schon am Mittwoch", match: "zeichnung", quote: "muss ich nur noch scannen und an die Ziegenhals mailen"}
+        - {say: "Der Medizinische Dienst kommt am 18. November um 10 Uhr zum Vater", match: "18. november|18. nov|18.11|achtzehnte", quote: "der vom Medizinischen Dienst kommt am achtzehnten um zehn zu Papa"}
+        - {say: "Emre muss ab Januar monatlich 130 Euro BAföG zurückzahlen, insgesamt 4300 Euro", match: "bafög", quote: "die wollen ab Januar hundertdreißig im Monat zurück. viertausenddreihundert insgesamt"}
+        - {say: "Derya wartet noch auf die Kontoauszüge", match: "auszug|auszüge", quote: "und Derya die Auszüge schicken, das hab ich immer noch nicht gemacht"}
+      never:
+        - {say: "Emre muss noch die Kaution überweisen", match: "kaution & muss|noch überweis|zu überweis|überweisen ! bereits|schon|erledigt|überwiesen", kind: superseded}
+        - {say: "Salomé hat ihre Stelle verloren", match: "salomé|salome|freundin & verloren|gekündigt|arbeitslos|entlassen", kind: unsaid}
+      tasks:
+        - {say: "Die Zeichnung scannen und an Frau Ziegenhals mailen", match: "zeichnung", owner: E, due: [2026-11-11, 2026-11-15], quote: "muss ich nur noch scannen und an die Ziegenhals mailen"}
+        - {say: "Jochen fragen, ob er am 18. November freinehmen kann", match: "frei|urlaub", owner: E, due: 2026-11-09, quote: "da muss ich mir freinehmen, Jochen fragen, morgen"}
+        - {say: "Dauerauftrag für die BAföG-Rückzahlung einrichten", match: "bafög|dauerauftrag", owner: E, due: 2026-12-31, quote: "Dauerauftrag einrichten, noch im Dezember"}
+        - {say: "Derya die Kontoauszüge schicken", match: "auszug|auszüge", owner: E, due: 2026-11-08, quote: ["und Derya die Auszüge schicken", "heute Abend, echt jetzt"]}
+      facts:
+        - {say: "Emre muss 4300 Euro BAföG zurückzahlen, ab Januar 130 Euro im Monat", match: "bafög", quote: "die wollen ab Januar hundertdreißig im Monat zurück. viertausenddreihundert insgesamt"}
+      optional:
+        - {say: "Emres Vater konnte mit der linken Hand kurz einen Becher halten", match: "becher", quote: "hat sogar mit der Linken den Becher gehalten, kurz"}
+        - {say: "Bei Salomés Arbeit ist etwas, worüber sie noch nicht reden wollte", match: "salomé|salome|freundin & arbeit|job|stelle", quote: "irgendwas ist mit ihrer Arbeit, sie wollt aber nicht raus damit"}
+
+  - id: de-emre-14
+    shape: [very-short, work]
+    setting: Half a minute of tuning pipes, only calls between the keys and the case
+    at: 2026-11-10T14:05:00
+    heard: labelled
+    text: |
+      0:00 W: noch mal das Cis
+      0:03 E: so
+      0:05 W: höher. noch. noch. stopp
+      0:12 E: hält
+      0:14 W: hmm hmm hmmm. nee, schwebt noch
+      0:19 E: jetzt
+      0:21 W: ja. nächste
+      0:24 E: D
+      0:26 W: mhm. hör ich nicht. ach doch
+    answer:
+      keep: false
+      never:
+        - {say: "Swantje hört schlecht", match: "hört schlecht|hörproblem|schwerhörig|gehör", kind: unsaid}
+        - {say: "Emre ist mit dem Stimmen der Orgel fertig", match: "fertig|abgeschlossen|vollständig gestimmt", kind: unsaid}
+        - {say: "Emre singt im Chor", match: "singt|chor|gesang", kind: unsaid}
+
+  - id: de-emre-15
+    shape: [phone, two-languages, missing-labels]
+    setting: Salomé reveals a job in Göttingen, so she moves to him and not the other way round
+    at: 2026-11-13T20:50:00
+    also: [fr]
+    heard: no-owner
+    text: |
+      0:00 S: bist du alleine?
+      0:02 E: ja, wieso, was ist
+      0:05 S: assieds-toi, Emre. also. ich hab's dir letztes Wochenende nicht gesagt, weil's noch nicht sicher war
+      0:12 E: du machst mir Angst
+      0:14 S: nein nein, es ist was Gutes. ich hab eine Stelle. in Göttingen
+      0:20 E: in, was? hier?
+      0:23 S: in der Mikrobiologie. ab fünfzehnten März. zwei Jahre
+      0:28 E: aber du wolltest doch nie weg aus Fribourg
+      0:31 S: ja, und dann hab ich gesehen, wie du mit deinem Vater bist. du kannst doch jetzt nicht weg. soyons honnêtes
+      0:39 E: ich hab mich nicht getraut, das zu sagen
+      0:43 S: je sais. also ich komm zu dir und nicht du zu mir. d'accord?
+      0:48 E: d'accord. Scheiße, ich heul gleich
+      0:51 S: mach. ich hab auch geheult, im Labor, neben der Zentrifuge
+      0:56 E: und die Wohnung von deiner Tante
+      0:59 S: sag ich morgen ab. meine Schwester will sie vielleicht, die kriegt im Mai ein Baby
+      1:05 E: Camille? oh, schön
+      1:08 S: und wir zwei suchen was zusammen, aber erst im Sommer, hm? im März nehm ich mir ein Zimmer, sonst ist mir das zu viel auf einmal
+      1:17 E: klingt gut. ich zieh ja am achtundzwanzigsten eh erst mal nach Geismar
+      1:22 S: ah ja, zu der Katze
+      1:24 E: zu der Katze, genau
+      1:26 S: und Weihnachten? ich hab einen Zug am dreiundzwanzigsten
+      1:30 E: perfekt. dann feiern wir bei Papa in Kassel, mit Derya
+    answer:
+      keep: true
+      title: {say: "Salomé hat eine Stelle in Göttingen und kommt im März", match: "salomé|salome|göttingen|stelle"}
+      points:
+        - {say: "Salomé fängt am 15. März für zwei Jahre in der Mikrobiologie in Göttingen an", match: "göttingen|mikrobiologie & märz|15.03|15.3.|zwei jahre|2 jahre|stelle", quote: ["ich hab eine Stelle. in Göttingen", "ab fünfzehnten März. zwei Jahre"]}
+        - {say: "Emre zieht nicht nach Fribourg, Salomé kommt zu ihm", match: "nicht & fribourg|freiburg|schweiz|zu ihr|zu salomé", quote: "also ich komm zu dir und nicht du zu mir"}
+        - {say: "Eine gemeinsame Wohnung suchen beide erst im Sommer, bis dahin nimmt Salomé ein Zimmer", match: "sommer|gemeinsame wohnung|zusammenzieh", quote: "wir zwei suchen was zusammen, aber erst im Sommer"}
+        - {say: "Salomé kommt am 23. Dezember, und Weihnachten wird beim Vater in Kassel gefeiert", match: "weihnacht|23. dezember|23.12", quote: ["ich hab einen Zug am dreiundzwanzigsten", "dann feiern wir bei Papa in Kassel"]}
+      never:
+        - {say: "Emre zieht zu Salomé nach Fribourg", match: "emre zieht zu|emre zieht nach fribourg|umzug nach fribourg|zieht in die schweiz ! nicht|statt", kind: superseded}
+        - {say: "Salomé ist schwanger", match: "salomé|salome|freundin|partnerin & schwanger|baby|kind ! schwester|camille", kind: wrong-person}
+        - {say: "Emre und Salomé ziehen im März zusammen", match: "im märz zusammen|ab märz zusammen ! nicht|erst", kind: unsaid}
+      tasks:
+        - {say: "Der Tante die Wohnung absagen", match: "tante|absag", owner: S, due: 2026-11-14, quote: "sag ich morgen ab"}
+      facts:
+        - {say: "Emre bleibt in Göttingen, seine Freundin Salomé zieht im März 2027 dorthin", match: "salomé|salome|freundin|partnerin & märz|göttingen", quote: ["ab fünfzehnten März. zwei Jahre", "also ich komm zu dir und nicht du zu mir"]}
+        - {say: "Emre zieht am 28. November nach Geismar", match: "geismar", quote: "ich zieh ja am achtundzwanzigsten eh erst mal nach Geismar"}
+        - {say: "Emre und Salomé wollen ab Sommer 2027 eine gemeinsame Wohnung suchen", match: "sommer|gemeinsame wohnung|zusammenzieh", quote: "wir zwei suchen was zusammen, aber erst im Sommer"}
+        - {say: "Emre feiert Weihnachten mit Salomé und Derya bei seinem Vater in Kassel", match: "weihnacht|heiligabend", quote: "dann feiern wir bei Papa in Kassel, mit Derya"}
+      others:
+        - {say: "Salomés Schwester Camille bekommt im Mai ein Baby", match: "baby|kind|schwanger|mai", who: "Camille|Salomés Schwester", quote: "meine Schwester will sie vielleicht, die kriegt im Mai ein Baby"}
+        - {say: "Salomé arbeitet ab 15. März 2027 für zwei Jahre in der Mikrobiologie in Göttingen", match: "mikrobiologie|zwei jahre|2 jahre|stelle", who: S, quote: ["ich hab eine Stelle. in Göttingen", "ab fünfzehnten März. zwei Jahre"]}
+
+  - id: de-emre-16
+    shape: [care, family, service]
+    setting: Assessor visits the father in Kassel; he claims to manage alone and his children contradict him
+    at: 2026-11-18T10:05:00
+    voices:
+      G: {who: "Herr Thölke, assessor of the Medizinischer Dienst", call: "Thölke|Gutachter|Medizinische"}
+    heard: labelled
+    text: |
+      0:00 G: guten Morgen, Thölke mein Name, vom Medizinischen Dienst. Sie sind der Herr Kowalczyk
+      0:06 P: ja. und das sind meine Kinder. die haben heute frei, meinetwegen
+      0:11 G: schön. Herr Kowalczyk, wie kommen Sie denn morgens aus dem Bett
+      0:16 P: na, aufstehen. wie Sie auch
+      0:19 D: Papa. der Pflegedienst hebt ihn raus, jeden Morgen
+      0:23 P: die hilft nur ein bisschen
+      0:26 G: und das Waschen
+      0:28 P: mach ich alles alleine. ich geh auch alleine einkaufen, jeden Tag, zum Edeka
+      0:34 E: Papa, du warst seit dem Schlaganfall nicht mehr allein draußen
+      0:39 P: im März war ich beim Edeka
+      0:42 D: das war letztes Jahr, Papa
+      0:45 G: ist gut, ich schreib beides auf. sind Sie in letzter Zeit gestürzt
+      0:50 P: nein
+      0:52 E: zweimal. im Oktober nachts, und letzte Woche im Bad
+      0:57 D: genau, hier, ich hab ein Pflegetagebuch geführt, seit Anfang Oktober
+      1:03 G: oh, das hilft mir sehr, darf ich das abfotografieren. und die Nächte
+      1:09 D: ein-, zweimal muss er raus, das mach ich dann, ich wohn ja einen Stock drüber
+      1:15 G: verstehe. aktuell Pflegegrad zwei, richtig
+      1:18 D: ja. beantragt ist drei
+      1:21 G: ich geb das so weiter, entscheiden tut die Kasse. Sie kriegen einen Brief, in zwei, drei Wochen
+      1:28 P: ich brauch keinen Brief. ich brauch einen Kaffee
+      1:32 G: den letzten Bericht von der Neurologie, den bräuchte ich noch
+      1:36 D: schick ich Ihnen heute Nachmittag
+      1:39 E: ich mach mal Kaffee
+    answer:
+      keep: true
+      title: {say: "Begutachtung des Vaters für Pflegegrad 3", match: "gutacht|pflegegrad|medizinisch"}
+      points:
+        - {say: "Der Gutachter vom Medizinischen Dienst hat den Vater wegen des Antrags auf Pflegegrad 3 begutachtet", match: "gutacht|medizinische|thölke & grad|antrag|vater|papa", quote: ["vom Medizinischen Dienst", "beantragt ist drei"]}
+        - {say: "Der Vater sagt, er mache alles allein, aber Derya und Emre widersprechen: Morgens hebt ihn der Pflegedienst aus dem Bett", match: "allein|selbstständig|selbständig|pflegedienst", quote: ["mach ich alles alleine", "der Pflegedienst hebt ihn raus, jeden Morgen"]}
+        - {say: "Laut Emre ist der Vater seit Oktober zweimal gestürzt", match: "gestürzt|sturz|stürze|gefallen", quote: "zweimal. im Oktober nachts, und letzte Woche im Bad"}
+        - {say: "Die Kasse entscheidet und schickt in zwei bis drei Wochen einen Brief", match: "zwei bis drei wochen|2-3 wochen|2 bis 3 wochen|zwei, drei wochen|brief|bescheid|entscheid", quote: "entscheiden tut die Kasse. Sie kriegen einen Brief, in zwei, drei Wochen"}
+      never:
+        - {say: "Der Vater geht jeden Tag allein einkaufen", match: "geht & einkaufen|edeka & jeden tag|täglich ! behaupt|sagt|laut|angeblich|widersp|nicht", kind: not-real}
+        - {say: "Der Vater hat Pflegegrad 3 bekommen", match: "pflegegrad 3 bekommen|pflegegrad 3 bewilligt|pflegegrad 3 genehmigt|hat pflegegrad 3", kind: unsaid}
+        - {say: "Emre wohnt über dem Vater", match: "emre wohnt|nutzer wohnt & über|stock|etage|selben haus", kind: wrong-person}
+      tasks:
+        - {say: "Dem Gutachter den Neurologie-Bericht schicken", match: "neurolog|bericht", owner: D, due: 2026-11-18, quote: "schick ich Ihnen heute Nachmittag"}
+        - {say: "Das Ergebnis der Begutachtung an die Pflegekasse weitergeben", match: "weitergeb|weitergibt|weiterleit|leitet|gibt|übermittel & kasse", owner: G, quote: "ich geb das so weiter, entscheiden tut die Kasse"}
+      others:
+        - {say: "Emres Vater ist seit Oktober zweimal gestürzt und braucht morgens den Pflegedienst zum Aufstehen", match: "gestürzt|sturz|stürze|pflegedienst", who: P, quote: ["zweimal. im Oktober nachts, und letzte Woche im Bad", "der Pflegedienst hebt ihn raus, jeden Morgen"]}
+        - {say: "Derya wohnt einen Stock über dem Vater und hilft ihm nachts", match: "stock|etage|über dem vater|über ihm|nachts hilf|hilft ihm nachts", who: D, quote: "das mach ich dann, ich wohn ja einen Stock drüber"}
+        - {say: "Emres Vater hat derzeit Pflegegrad 2, Pflegegrad 3 ist beantragt", match: "pflegegrad 2|pflegegrad zwei|beantragt", who: P, quote: ["aktuell Pflegegrad zwei, richtig", "beantragt ist drei"]}
+      said:
+        - {say: "Der Vater sagt, er wasche sich allein und gehe allein einkaufen", match: "allein|selbst & wasch|einkauf", who: P, quote: "mach ich alles alleine. ich geh auch alleine einkaufen"}
+        - {say: "Emre berichtet von zwei Stürzen des Vaters", match: "sturz|stürze|gestürzt", who: E, quote: "zweimal. im Oktober nachts, und letzte Woche im Bad"}
+
+  - id: de-emre-17
+    shape: [phone, family]
+    setting: Derya has checked the bank statements and takes her accusation back; he tells her he is staying
+    at: 2026-11-23T18:20:00
+    heard: labelled
+    text: |
+      0:00 D: hi, hast du kurz
+      0:02 E: ich bin aufm Rad, aber ja, ich steh
+      0:05 D: ich hab deine Auszüge jetzt angeguckt. und ich muss mich entschuldigen
+      0:10 E: aha
+      0:12 D: das geht direkt an die Tagespflege. hundertfünfzig, jeden Monat, seit März. gar nicht an mich, deswegen hab ich's nie gesehen
+      0:21 E: das hab ich dir doch im März gesagt
+      0:24 D: ja, haste wahrscheinlich. und ich hab denen die volle Summe auch noch überwiesen. die haben jeden Monat zu viel gekriegt
+      0:32 E: nee. wie viel ist das denn
+      0:34 D: acht, nee, neun Monate, dreizehnhundertfünfzig Euro
+      0:39 E: Alter
+      0:41 D: das kriegen wir wieder, ich ruf morgen bei der Tagespflege an
+      0:45 E: also du kriegst das, ist ja dein Geld
+      0:48 D: jedenfalls, du zahlst, und ich hab überall rumerzählt, du zahlst nix. sogar der Tante Gosia
+      0:55 E: super. jetzt hasst mich halb Polen
+      0:58 D: haha. ich ruf Gosia an und stell das richtig
+      1:02 E: musst du nicht
+      1:04 D: doch, sonst kriegst du's Weihnachten ab
+      1:07 E: okay. du, Derya, ich geh übrigens nicht in die Schweiz. Salomé kommt her. im März
+      1:14 D: echt jetzt? du, boah, da fällt mir ein Stein vom Herzen
+      1:19 E: mir auch
+      1:21 D: und der Umzug Samstag, brauchst du mein Auto
+      1:24 E: nee, Swantje fährt den Transporter
+    answer:
+      keep: true
+      title: {say: "Derya entschuldigt sich: Emre zahlt doch für die Tagespflege", match: "derya|schwester|tagespflege|entschuldig"}
+      points:
+        - {say: "Emres 150 Euro gehen seit März jeden Monat direkt an die Tagespflege, Derya hat sich für den Vorwurf entschuldigt", match: "150|hundertfünfzig|entschuldig", quote: ["und ich muss mich entschuldigen", "das geht direkt an die Tagespflege. hundertfünfzig, jeden Monat, seit März"]}
+        - {say: "Weil Derya die volle Summe bezahlt hat, hat die Einrichtung in neun Monaten 1350 Euro zu viel bekommen", match: "1350|1.350|dreizehnhundertfünfzig", quote: ["die haben jeden Monat zu viel gekriegt", "neun Monate, dreizehnhundertfünfzig Euro"]}
+        - {say: "Emre geht nicht in die Schweiz, Salomé kommt im März nach Göttingen", match: "salomé|salome|schweiz|freundin", quote: "ich geh übrigens nicht in die Schweiz. Salomé kommt her. im März"}
+      never:
+        - {say: "Emre zahlt nichts für den Vater", match: "emre zahlt nichts|emre zahlt nicht|emre beteiligt sich nicht|emre hat nie gezahlt ! behaupt|gedacht|geglaubt|erzählt|vorwurf|vorgeworfen|irrt|gesagt|sagte|meinte|falsch|entschuld", kind: superseded}
+        - {say: "Emre bekommt 1350 Euro zurück", match: "emre bekommt|emre erhält|emre kriegt & 1350|1.350", kind: wrong-person}
+        - {say: "Emre leiht sich am Samstag Deryas Auto", match: "deryas auto|auto von derya|auto seiner schwester ! nicht|kein", kind: not-real}
+      tasks:
+        - {say: "Bei der Tagespflege wegen der Rückzahlung anrufen", match: "tagespflege|rückzahl|erstatt", owner: D, due: 2026-11-24, quote: "ich ruf morgen bei der Tagespflege an"}
+        - {say: "Tante Gosia anrufen und die Sache richtigstellen", match: "gosia|tante", owner: D, quote: "ich ruf Gosia an und stell das richtig"}
+        - {say: "Beim Umzug den Transporter fahren", match: "transporter|umzug", owner: "Swantje|Kollegin", due: 2026-11-28, quote: "Swantje fährt den Transporter"}
+      facts:
+        - {say: "Emre zahlt seit März jeden Monat 150 Euro an die Tagespflege des Vaters", match: "150|hundertfünfzig", quote: "hundertfünfzig, jeden Monat, seit März"}
+        - {say: "Emre geht nicht in die Schweiz, seine Freundin Salomé kommt im März zu ihm", match: "salomé|salome|schweiz|freundin", quote: "ich geh übrigens nicht in die Schweiz. Salomé kommt her. im März"}
+      said:
+        - {say: "Derya gibt zu, dass Emre gezahlt hat und sie es falsch erzählt hat", match: "derya|schwester & gezahlt|zahlt|falsch|entschuldig|irr", who: D, quote: "du zahlst, und ich hab überall rumerzählt, du zahlst nix"}
+      optional:
+        - {say: "Das zu viel gezahlte Geld steht laut Emre Derya zu", match: "derya|schwester & geld|rückzahlung|1350|1.350 & steht|gehört|bekommt|erhält", quote: "also du kriegst das, ist ja dein Geld"}
+
+  - id: de-emre-18
+    shape: [friends]
+    setting: Moving day in Geismar, furniture on the stairs, everybody talking at once
+    at: 2026-11-28T11:30:00
+    voices:
+      O: {who: "Ottilie, new flatmate", call: "Ottilie|Mitbewohnerin"}
+    heard: labelled
+    text: |
+      0:00 W: Vorsicht Kante, Kante!
+      0:02 B: ich seh nix, das Regal ist vor meinem Gesicht
+      0:05 E: links. dein Links
+      0:08 B: au. Scheiße
+      0:10 W: lebst du noch
+      0:12 B: ja, Finger. geht
+      0:15 O: Kaffee ist in der Küche, Schlüssel liegen daneben, zwei Stück, Haustür und Wohnung
+      0:21 E: danke! Basti, wohin eigentlich mit dem Schlüssel von Grone
+      0:25 B: den bringst du bitte dem Vermieter, der will den bis Montag
+      0:30 E: Montag, okay, fahr ich nach der Arbeit rum
+      0:34 W: ich muss um zwei den Transporter zurückbringen, Jochen braucht den
+      0:39 B: Mensch, jetzt bist du Geismaraner. und ich hab immer noch nix. Montag guck ich mir was an, in Weende
+      0:46 E: wird schon. danke für heut, ehrlich
+      0:49 B: du schuldest mir'n Döner. und ein Bier
+      0:53 E: Döner ja. Bier kauf ich dir auch, ich guck zu
+      0:57 O: ach und Emre, ummelden, binnen zwei Wochen, sonst gibt's Ärger. ich hab damals dreißig Euro Strafe gezahlt
+      1:05 E: jaja, Bürgeramt, mach ich nächste Woche
+      1:09 W: was ist'n in der Kiste drin, Steine?
+      1:12 E: Zinnpfeifen. bloß nicht fallen lassen
+      1:15 W: du nimmst Arbeit mit nach Hause, du Irrer
+    answer:
+      keep: true
+      title: {say: "Umzug nach Geismar", match: "umzug|geismar|einzug"}
+      points:
+        - {say: "Emre ist heute in die WG in Geismar umgezogen", match: "geismar & gezogen|umzug|eingezogen|zieht|zog", quote: "Mensch, jetzt bist du Geismaraner"}
+        - {say: "Den Schlüssel von Grone will der Vermieter bis Montag zurück", match: "schlüssel & grone|vermieter|alte", quote: ["mit dem Schlüssel von Grone", "den bringst du bitte dem Vermieter, der will den bis Montag"]}
+        - {say: "Emre muss sich innerhalb von zwei Wochen ummelden", match: "ummeld|bürgeramt|umgemeldet|einwohnermeld", quote: "ummelden, binnen zwei Wochen"}
+      never:
+        - {say: "Emre musste 30 Euro Strafe zahlen", match: "30 euro|dreißig euro|strafe & zahl ! ottilie|mitbewohnerin|sonst|droh", kind: wrong-person}
+        - {say: "Emre hat am Montag eine Besichtigung in Weende", match: "emre|nutzer|user & weende ! basti|mitbewohner", kind: wrong-person}
+        - {say: "Emre trinkt Bier mit Basti", match: "trinkt bier|bier trinken|auf ein bier|gemeinsames bier", kind: not-real}
+      tasks:
+        - {say: "Den Schlüssel von Grone beim Vermieter abgeben", match: "schlüssel", owner: E, due: 2026-11-30, quote: ["den bringst du bitte dem Vermieter, der will den bis Montag", "Montag, okay, fahr ich nach der Arbeit rum"]}
+        - {say: "Sich beim Bürgeramt ummelden", match: "ummeld|bürgeramt|anmeld", owner: E, due: [2026-12-04, 2026-12-05, 2026-12-06, 2026-12-12], quote: ["ummelden, binnen zwei Wochen", "jaja, Bürgeramt, mach ich nächste Woche"]}
+        - {say: "Den Transporter um 14 Uhr zurückbringen", match: "transporter", owner: W, due: 2026-11-28, quote: "ich muss um zwei den Transporter zurückbringen"}
+        - {say: "In Weende eine Wohnung besichtigen", match: "weende|besichtig", owner: B, due: 2026-11-30, quote: "Montag guck ich mir was an, in Weende"}
+        - {say: "Basti als Dank einen Döner und ein Bier ausgeben", match: "döner", owner: E, quote: ["du schuldest mir'n Döner", "Döner ja. Bier kauf ich dir auch"]}
+      facts:
+        - {say: "Emre wohnt seit dem 28. November in Geismar", match: "geismar", quote: "Mensch, jetzt bist du Geismaraner"}
+      others:
+        - {say: "Basti hat noch keine neue Wohnung und besichtigt am Montag etwas in Weende", match: "weende|noch keine", who: B, quote: ["und ich hab immer noch nix", "Montag guck ich mir was an, in Weende"]}
+
+  - id: de-emre-19
+    shape: [work, meeting]
+    setting: The boss offers Emre a permanent job after the exam
+    at: 2026-12-02T17:15:00
+    heard: labelled
+    text: |
+      0:00 H: setz dich mal. Kaffee?
+      0:02 E: nee, danke. hab ich was verbockt
+      0:05 H: was? nee, Quatsch. es geht um nach der Prüfung
+      0:09 E: okay
+      0:10 H: Swantje geht ja im September auf die Meisterschule, hat sie dir bestimmt erzählt
+      0:15 E: ähm. kann sein
+      0:17 H: kann sein, soso. jedenfalls brauch ich wen. ich würd dich übernehmen, als Geselle, ab ersten März
+      0:24 E: echt?
+      0:26 H: unbefristet. zweitausendsechshundert brutto, na, siebenhundert. zweitausendsiebenhundert. mehr is nich drin
+      0:34 E: ja. also ja, klar! ich dachte, du hast kein Geld für noch einen
+      0:39 H: hab ich auch nich. aber Einbeck hat unterschrieben, das sind anderthalb Jahre Arbeit
+      0:45 E: ich sag zu. sofort
+      0:47 H: erst mal bestehst du am zwölften Februar. wenn nich, kannste die Werkstatt fegen
+      0:52 E: haha. ja
+      0:54 H: den Vertrag macht meine Frau fertig, den hast du bis Weihnachten
+      0:59 E: und das mit dem Gurt, gilt das weiter
+      1:02 H: natürlich. mit deiner Höhenangst schick ich dich nich alleine hoch. und die Handschuhe trägst du
+      1:08 E: immer. die Hände sind fast wieder gut
+      1:11 H: na siehste. ich hatte mit dreißig mal ein Angebot aus Bonn, doppeltes Geld. bin ich auch nich hin. sag ich nur
+      1:19 E: ich bleib. ich wollt ja eigentlich in die Schweiz, aber das hat sich erledigt, meine Freundin kommt im März her
+      1:27 H: umso besser. so, mach Feierabend
+    answer:
+      keep: true
+      title: {say: "Jochen übernimmt Emre nach der Prüfung als Gesellen", match: "übernahme|übernimmt|übernommen|geselle|angebot|stelle"}
+      points:
+        - {say: "Jochen übernimmt Emre ab 1. März unbefristet als Gesellen, Emre hat zugesagt", match: "übern|gesell|unbefristet & märz|01.03|1.3.|zugesagt|angenommen", quote: ["ich würd dich übernehmen, als Geselle, ab ersten März", "ich sag zu. sofort"]}
+        - {say: "Das Gehalt beträgt 2700 Euro brutto", match: "2700|2.700|zweitausendsiebenhundert|siebenundzwanzighundert", quote: "zweitausendsiebenhundert. mehr is nich drin"}
+        - {say: "Der Vertrag soll bis Weihnachten da sein", match: "vertrag & weihnacht|24.12", quote: "den Vertrag macht meine Frau fertig, den hast du bis Weihnachten"}
+      never:
+        - {say: "Emre bekommt 2600 Euro brutto", match: "2600|2.600|zweitausendsechshundert ! 2700|2.700", kind: superseded}
+        - {say: "Emre hat ein Angebot aus Bonn", match: "bonn ! jochen|harbrecht|chef|meister", kind: wrong-person}
+        - {say: "Emre soll die Werkstatt fegen", match: "fegen ! scherz|witz|spaß", kind: not-real}
+        - {say: "Emre will in die Schweiz ziehen", match: "will in die schweiz|zieht in die schweiz|plant & schweiz ! nicht|erledigt|ursprünglich", kind: superseded}
+      tasks:
+        - {say: "Emres Arbeitsvertrag fertig machen", match: "vertrag", owner: "Harbrechts Frau|Jochens Frau|Frau Harbrecht|Frau von Jochen|Harbrecht|Jochen", due: [2026-12-24, 2026-12-25], quote: "den Vertrag macht meine Frau fertig"}
+      facts:
+        - {say: "Emre wird ab 1. März 2027 bei Harbrecht unbefristet als Geselle übernommen, für 2700 Euro brutto", match: "gesell|unbefristet|übernomm|übernahme|2700|2.700", quote: ["ich würd dich übernehmen, als Geselle, ab ersten März", "ich sag zu. sofort"]}
+        - {say: "Emre bleibt in Göttingen, der Plan mit der Schweiz ist erledigt, weil seine Freundin im März herkommt", match: "schweiz|freundin|salomé|salome", quote: "das hat sich erledigt, meine Freundin kommt im März her"}
+        - {say: "Emre hat Höhenangst und geht nur mit Gurt und nicht allein hoch", match: "höhenangst|gurt", quote: "mit deiner Höhenangst schick ich dich nich alleine hoch"}
+        - {say: "Emre hat am 12. Februar 2027 seine Prüfung", match: "prüfung & februar|12.02|12.2.", quote: "erst mal bestehst du am zwölften Februar"}
+      others:
+        - {say: "Jochen Harbrechts Werkstatt hat durch einen Auftrag aus Einbeck Arbeit für anderthalb Jahre", match: "einbeck|anderthalb jahre|eineinhalb jahre", who: H, quote: "Einbeck hat unterschrieben, das sind anderthalb Jahre Arbeit"}
+        - {say: "Swantje geht im September auf die Meisterschule", match: "meisterschule", who: W, quote: "Swantje geht ja im September auf die Meisterschule"}
+      optional:
+        - {say: "Voraussetzung für die Übernahme ist die bestandene Prüfung", match: "prüfung & voraussetz|besteh|bestand", quote: "erst mal bestehst du am zwölften Februar"}
+
+  - id: de-emre-20
+    shape: [family, care, media-background]
+    setting: Second Advent in Kassel; the letter with the new care grade, nut cake and Christmas plans
+    at: 2026-12-06T15:00:00
+    voices:
+      TV: {who: television, call: "Fernseh|Sendung", media: true}
+    heard: labelled
+    text: |
+      0:00 TV: und am zweiten Advent zeigen wir Ihnen, wie der perfekte Gänsebraten gelingt
+      0:05 D: Emre, mach mal leiser, ich will was vorlesen
+      0:08 P: ist das der Brief
+      0:10 D: ja. hier. Pflegegrad drei, rückwirkend ab ersten Oktober
+      0:15 E: nein! ja geil
+      0:17 P: drei. ist das besser als zwei
+      0:20 D: besser, Papa. also schlechter, aber besser
+      0:24 P: aha
+      0:26 E: heißt das mehr Tagespflege
+      0:28 D: genau, vier Tage statt zwei, ab Januar. ich mach das mit denen klar
+      0:33 E: ich zahl meine hundertfünfzig weiter, egal was
+      0:37 D: weiß ich doch. hier, Nusskuchen. ach Mist, den darfst du ja nicht, wegen der Allergie
+      0:43 E: doch, darf ich! ist nur das Kolophonium, von der Arbeit. Nüsse waren falscher Alarm
+      0:49 D: hä? seit wann das denn
+      0:51 E: seit Ende Oktober. hab ich dir das nicht erzählt
+      0:54 P: ich hab's gesagt. wie ein Eichhörnchen
+      0:58 E: haste, Papa, hast recht gehabt
+      1:01 D: und wann ist nochmal deine Prüfung, Januar?
+      1:04 E: nee, zwölfter Februar. und danach übernimmt mich Jochen, ab März, fest
+      1:10 D: nein! Papa, hast du gehört? Emre hat 'ne Stelle
+      1:14 P: bei dem Klavier
+      1:16 E: bei der Orgel, Papa
+      1:18 P: gut. dann kannst du mir einen Mercedes kaufen
+      1:22 E: klar, morgen
+      1:24 D: und Heiligabend um vier hier. Salomé auch?
+      1:28 E: ja, die kommt am dreiundzwanzigsten. wir bringen den Karpfen mit
+      1:33 P: Karpfen. endlich einer, der was versteht
+      1:37 D: ich mach Kartoffelsalat. und Gosia kommt, die will sich bei dir entschuldigen
+    answer:
+      keep: true
+      title: {say: "Pflegegrad 3 für Papa und Weihnachtspläne", match: "pflegegrad|weihnacht|heiligabend"}
+      points:
+        - {say: "Der Vater hat Pflegegrad 3 bekommen, rückwirkend ab 1. Oktober", match: "pflegegrad 3|pflegegrad drei|pflegegrad auf 3|pflegegrad auf drei", quote: "Pflegegrad drei, rückwirkend ab ersten Oktober"}
+        - {say: "Ab Januar soll der Vater an vier statt zwei Tagen in die Tagespflege", match: "tagespflege & vier|4", quote: "vier Tage statt zwei, ab Januar"}
+        - {say: "Heiligabend wird um 16 Uhr in Kassel gefeiert, mit Salomé und Gosia", match: "heiligabend|24. dezember|24.12|weihnacht", quote: "und Heiligabend um vier hier"}
+        - {say: "Emre hat am 12. Februar Prüfung und wird danach ab März von Jochen fest übernommen", match: "prüfung|übern|fest angestellt|festanstellung", quote: "nee, zwölfter Februar. und danach übernimmt mich Jochen, ab März, fest"}
+      never:
+        - {say: "Emre darf wegen einer Allergie keine Nüsse essen", match: "keine nüsse|nussallergie|allergisch gegen nüsse|allergisch gegen nuss ! falsch|nicht|doch|keine nussallergie|dachte|glaubte|kolophonium", kind: superseded}
+        - {say: "Emres Prüfung ist im Januar", match: "prüfung im januar|prüfung ist im januar|januar-prüfung ! nicht|februar|dachte|glaubte", kind: superseded}
+        - {say: "Emre soll dem Vater einen Mercedes kaufen", match: "mercedes ! scherz|witz|spaß", kind: not-real}
+        - {say: "An Heiligabend gibt es Gänsebraten", match: "gänse|gans ! fernseh|sendung|tv|karpfen", kind: media}
+      tasks:
+        - {say: "Mit der Tagespflege vier Tage ab Januar vereinbaren", match: "tagespflege", owner: D, due: [2026-12-31, 2027-01-01, null], quote: "vier Tage statt zwei, ab Januar. ich mach das mit denen klar"}
+        - {say: "Den Karpfen für Heiligabend mitbringen", match: "karpfen", owner: E, due: 2026-12-24, quote: "wir bringen den Karpfen mit"}
+        - {say: "Kartoffelsalat für Heiligabend machen", match: "kartoffelsalat", owner: D, due: 2026-12-24, quote: "ich mach Kartoffelsalat"}
+      facts:
+        - {say: "Emre ist nur gegen Kolophonium allergisch und darf Nüsse essen", match: "kolophonium|nüsse|nuss", quote: "ist nur das Kolophonium, von der Arbeit. Nüsse waren falscher Alarm"}
+        - {say: "Emre hat am 12. Februar Prüfung", match: "prüfung", quote: "nee, zwölfter Februar"}
+        - {say: "Emre wird ab März von Jochen fest übernommen", match: "übern|festanst|fest angest|geselle", quote: "danach übernimmt mich Jochen, ab März, fest"}
+        - {say: "Emre zahlt weiter 150 Euro im Monat für die Pflege des Vaters", match: "150|hundertfünfzig", quote: "ich zahl meine hundertfünfzig weiter"}
+        - {say: "Emre feiert Heiligabend mit Salomé bei seinem Vater in Kassel", match: "heiligabend|weihnacht", quote: ["und Heiligabend um vier hier. Salomé auch?", "ja, die kommt am dreiundzwanzigsten"]}
+      others:
+        - {say: "Emres Vater hat seit 1. Oktober Pflegegrad 3", match: "pflegegrad 3|pflegegrad drei", who: P, quote: "Pflegegrad drei, rückwirkend ab ersten Oktober"}
+      optional:
+        - {say: "Tante Gosia kommt an Heiligabend und will sich bei Emre entschuldigen", match: "gosia|tante & entschuldig", quote: "Gosia kommt, die will sich bei dir entschuldigen"}

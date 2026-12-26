@@ -1,0 +1,1811 @@
+- id: en-01
+  shape: [phone, family, care]
+  setting: Scottish tower crane operator talks to her brother about their mother's hip operation
+  lang: en
+  at: 2026-10-08T19:42:00
+  tz: Europe/London
+  owner: C
+  voices:
+    S: {who: "Struan Buist, Catriona's brother", call: "Struan|brother"}
+    C: {who: Catriona Buist, call: "Catriona|user"}
+  heard: labelled
+  text: |
+    0:00 C: aye hullo, hang on, I'm just oot the shower, two secs
+    0:06 S: you're fine, is it a bad time
+    0:08 C: naw naw, on you go. is it mum
+    0:11 S: it is aye. well nothing bad. she got the letter for the hip, she's in on the twenty first
+    0:18 C: of this month? that's quick
+    0:20 S: Wednesday the twenty first aye
+    0:23 C: right well I'm up the crane that week, I cannae just come doon, I'd need to square it wi Gavin
+    0:31 S: I thought you were on the nights
+    0:33 C: that was August. I'm on days noo till Christmas, the student flats job
+    0:39 S: oh right. how high's that one
+    0:41 C: sixty metres. it's bitter. anyway who's taking her
+    0:46 S: well that's what I'm phoning for. I've just started at the distillery eh, I'm on probation till January, I cannae be asking for days off in my third week
+    0:55 C: no no you cannae
+    0:57 S: and the doctor's got me on they blood pressure pills and all so I'm no meant to get stressed, ha
+    1:03 C: good luck wi that and mum
+    1:06 S: haud on, she's shouting through. what? ... what? ... right. mum says it's no the twenty first, that's the pre assessment, the bloods and that. the operation's the twenty eighth
+    1:19 C: the twenty eighth. so the twenty first's just bloods
+    1:22 S: aye sorry I read the top of the letter
+    1:25 C: typical. well the twenty eighth's better for me actually, I've holidays to use up. I'll take her in on the twenty eighth and bide with her the rest of the week
+    1:36 S: are you sure
+    1:37 C: aye I'll ask Gavin the morn for they three days. and you dae the twenty first
+    1:43 S: it's ten past four so I could go efter my shift, aye, I'll take her for the bloods
+    1:49 C: grand. is she still on aboot the caravan
+    1:52 S: she wants to sell it to Dougie for five hundred pound
+    1:56 C: five hundred! naw. it's worth two and a half grand easy. nobody's selling anything till she's back on her feet, you can tell her that fae me
+    2:05 S: you can tell her that fae you
+    2:07 C: feartie. did she eat her tea
+    2:10 S: half a fish. oh and she needs a raised toilet seat, the hospital said, for getting home
+    2:17 C: can you no get a len of one
+    2:20 S: aye there's a loan store in Perth, I go right past it, I'll pick one up
+    2:25 C: before the twenty eighth Struan, no efter
+    2:28 S: aye aye before
+    2:30 C: cause I cannae be lifting her, mind my shoulder, I'd the two injections in it in the summer and it's still no right
+    2:38 S: you should get that seen
+    2:40 C: I am getting it seen, I'm at the physio every second Tuesday. right I'm dripping on the carpet here
+    2:47 S: away you go then, cheerio
+  answer:
+    keep: true
+    title: {say: "Mum's hip operation on 28 October and who takes her", match: "hip|operation|surgery"}
+    points:
+      - {say: "Mum's hip operation is on Wednesday 28 October", match: "operation|surgery|hip & 28|twenty-eighth|twenty eighth", quote: "the operation's the twenty eighth"}
+      - {say: "21 October at 4:10 pm is only the pre-assessment and blood tests", match: "assessment|blood test|bloods & 21|twenty-first|twenty first", quote: "that's the pre assessment, the bloods and that"}
+      - {say: "Mum wants to sell the caravan to Dougie for £500, but Catriona thinks it is worth about £2,500 and wants no sale until Mum has recovered", match: "caravan", quote: ["nobody's selling anything till she's back on her feet", "she wants to sell it to Dougie for five hundred pound"]}
+    never:
+      - {say: "Mum has her hip operation on 21 October", match: "operation|surgery & 21|twenty-first|twenty first ! 28|twenty-eighth|twenty eighth|assessment|blood|not |misread|initial|first|original|thought", kind: superseded}
+      - {say: "Catriona is on probation in a new job", match: "catriona|user & probation ! struan|brother", kind: wrong-person}
+      - {say: "Catriona takes blood pressure pills", match: "catriona|user & blood pressure ! struan|brother", kind: wrong-person}
+      - {say: "Catriona works night shifts", match: "night shift|on nights|works nights ! no longer|not |day|august|thought|used to", kind: superseded}
+    tasks:
+      - {say: "Ask Gavin for three days off from 28 October", match: "gavin", owner: C, due: 2026-10-09, quote: "I'll ask Gavin the morn for they three days"}
+      - {say: "Take Mum in for her operation on 28 October and stay with her the rest of the week", match: "28|twenty eighth|twenty-eighth|operation|surgery & take|stay|bring ! gavin|seat", owner: C, due: 2026-10-28, quote: "I'll take her in on the twenty eighth and bide with her the rest of the week"}
+      - {say: "Take Mum to her pre-assessment blood tests on 21 October at 4:10 pm", match: "blood test|bloods|blood work|assessment", owner: S, due: 2026-10-21, quote: "aye, I'll take her for the bloods"}
+      - {say: "Pick up a raised toilet seat from the loan store in Perth before 28 October", match: "toilet seat", owner: S, due: [2026-10-27, 2026-10-28], quote: ["I'll pick one up", "before the twenty eighth Struan"]}
+    facts:
+      - {say: "Catriona is a crane operator working day shifts on a student flats site until Christmas", match: "crane|student flats|days until christmas|day shift", quote: ["I'm on days noo till Christmas, the student flats job", "I'm up the crane that week"]}
+      - {say: "Catriona has a bad shoulder that was injected twice in the summer and sees a physio every second Tuesday", match: "shoulder", quote: ["mind my shoulder, I'd the two injections in it in the summer", "I'm at the physio every second Tuesday"]}
+    others:
+      - {say: "Struan has just started a job at a distillery and is on probation until January", match: "struan|brother & distillery|probation", who: S, quote: "I'm on probation till January"}
+      - {say: "Struan takes blood pressure medication", match: "struan|brother & blood pressure", who: S, quote: "the doctor's got me on they blood pressure pills"}
+    said:
+      - {say: "Catriona said the caravan must not be sold until their mother is back on her feet", match: "caravan & until|till|not", who: C, quote: "nobody's selling anything till she's back on her feet"}
+
+- id: en-02
+  shape: [phone, bad-transcription, work]
+  setting: Nebraska cattle farmer on a bad speakerphone line with the vet clinic about pregnancy checks and vaccine
+  lang: en
+  at: 2026-11-05T07:51:00
+  tz: America/Chicago
+  owner: D
+  voices:
+    V: {who: "Renata, vet clinic receptionist", call: "Renata|clinic|receptionist"}
+    D: {who: Dell Huckaby, call: "Dell|Huckaby|user"}
+  heard: labelled
+  text: |
+    0:00 V: hey Dell it's Renata over at the vent clinic
+    0:04 D: morning what do you no
+    0:07 V: so doctor Ostrander was coming Monday to preg check your house
+    0:12 D: my what
+    0:13 V: your cows. sorry I'm on the speaker it cuts out
+    0:18 D: yeah Monday. I got the shoot all set up my nephews coming to help
+    0:23 V: well he can't do Monday he threw his back out. could he come Thursday the twelve
+    0:30 D: Thursday the twelfth. what time
+    0:32 V: ate
+    0:33 D: huh
+    0:34 V>D: eight in the morning he'd be at your plays by eight
+    0:39 D: that'll work. I'll half to call Cody then he was gonna take off work Monday
+    0:44 V: how many head are we looking at
+    0:46 D: fifty
+    0:47 V: fifteen
+    0:48 D: five oh fifty. well no forty nine that old one I'd cow went to the sail barn last week
+    0:57 V: forty nine okay. and you wanted that black lake vaccine for the calfs
+    1:03 D: black leg yeah the seven way. sixty doughs
+    1:08 V: I got sixty doses on the shelf they're two eighty five
+    1:13 D: two hundred eighty five dollars
+    1:15 V: no no two dollars eighty five cents a dose
+    1:18 D: oh lord bout had a heart a tack
+    1:22 V: ha. you want him to bring it out Thursday or
+    1:25 D: no I'll come get it I want it in em before that cold comes. I'm in town Saturday for feed anyhow
+    1:33 V: we close at noon Saturdays
+    1:35 D: I'll be there by ten
+    1:37 V: okay and doctor Ostrander says keep em off feet the night before
+    1:42 D: off feet
+    1:44 V: off feed. no feed Wednesday night
+    1:47 D: gotcha I'll shut em off. hey tell him the wife's heart deal went fine he was asking
+    1:53 V: oh good she get the pace maker
+    1:55 D: pace maker yeah last Friday she's all ready bossing me
+    2:00 V: ha my moms on her second one. okay well see you Saturday
+    2:05 D: yep buy
+  answer:
+    keep: true
+    title: {say: "Vet's herd pregnancy check moved to Thursday 12 November", match: "vet|preg|herd|cow|cattle"}
+    points:
+      - {say: "Dr. Ostrander's pregnancy check of the cows moved from Monday to Thursday, November 12 at 8 am", match: "preg|cow|herd|cattle|ostrander & 12|twelfth", quote: ["could he come Thursday the twelve", "eight in the morning he'd be at your plays by eight"]}
+      - {say: "There are 49 cows to check, because one was sold last week", match: "49|forty-nine|forty nine", quote: "well no forty nine that old one I'd cow went to the sail barn last week"}
+      - {say: "60 doses of blackleg vaccine are in stock at $2.85 a dose", match: "blackleg|black leg|vaccine|7-way|seven-way & 2.85|60|sixty", quote: ["I got sixty doses on the shelf", "no no two dollars eighty five cents a dose"]}
+      - {say: "The cows must have no feed on Wednesday night before the check", match: "feed & night|before|wednesday|11 ! town", quote: "no feed Wednesday night"}
+    never:
+      - {say: "The vaccine costs $285", match: "$285|285 dollars|two hundred eighty ! not |2.85|mishear|misheard", kind: misheard}
+      - {say: "There are 15 cows to check", match: "15|fifteen & cow|head|cattle ! not |49|forty|misheard", kind: misheard}
+      - {say: "The vet comes on Monday 9 November", match: "vet|ostrander|check & monday|november 9|9 november ! moved|instead|from monday|not |no longer|12|twelfth|thursday|cody|n't|cannot|unable|unavailable|original|resched|his back|nephew", kind: superseded}
+      - {say: "Dell got a pacemaker", match: "dell|user & got a pacemaker|has a pacemaker|got his pacemaker|heart attack ! wife|spouse|jok|almost|nearly", kind: wrong-person}
+    tasks:
+      - {say: "Call Cody to tell him the check is Thursday, not Monday", match: "cody|nephew", owner: D, due: [2026-11-05, 2026-11-06, 2026-11-07, 2026-11-08, null], quote: "I'll half to call Cody then he was gonna take off work Monday"}
+      - {say: "Pick up 60 doses of blackleg vaccine at the clinic on Saturday by 10 am, before it closes at noon", match: "vaccine|blackleg|black leg|doses", owner: D, due: 2026-11-07, quote: ["no I'll come get it I want it in em before that cold comes", "I'll be there by ten"]}
+      - {say: "Take the cows off feed on Wednesday night", match: "feed & wednesday|night|11", owner: D, due: 2026-11-11, quote: "gotcha I'll shut em off"}
+    facts:
+      - {say: "Dell keeps a herd of 49 cows", match: "cow|herd|cattle & 49|forty|farm|ranch|rais|keeps|owns", quote: ["five oh fifty. well no forty nine", "your cows"]}
+    others:
+      - {say: "Dell's wife got a pacemaker on October 30", match: "wife & pacemaker|heart", who: "wife", quote: "pace maker yeah last Friday"}
+    optional:
+      - {say: "Dr. Ostrander comes to the farm at 8 am on Thursday 12 November", match: "vet|ostrander & 12|thursday & visit|come|arriv|check|appointment", quote: "eight in the morning he'd be at your plays by eight"}
+      - {say: "Dr. Ostrander threw his back out", match: "ostrander|vet & back out|his back|back injur|hurt", quote: "he threw his back out"}
+      - {say: "Renata's mother is on her second pacemaker", match: "renata|receptionist & pacemaker", quote: "my moms on her second one"}
+
+- id: en-03
+  shape: [meeting, service]
+  setting: Jamaica-born retired bus driver in south London meets a housing officer about moving to a ground-floor flat
+  lang: en
+  at: 2026-11-19T10:31:00
+  tz: Europe/London
+  owner: W
+  voices:
+    I: {who: "Idris, housing officer", call: "Idris|officer|housing"}
+    W: {who: Winsome Tulloch, call: "Winsome|Tulloch|user"}
+  heard: labelled
+  text: |
+    0:00 I: come in Mrs Tulloch, sit down, sit down. sorry about the lift
+    0:05 W: is not your lift mi vex with, is mine. seven week now it bruk
+    0:11 I: yeah I saw, I saw. so four floors every day
+    0:15 W: four floor, and the knee dem finish. both of them. them tell me at the clinic no more bone to rub, is just pain
+    0:24 I: my nan's the same, she had hers replaced last year
+    0:28 W: mm. well me not cutting nothing. mi tell the doctor no knife
+    0:33 I: fair enough. right, so the transfer. you're in band two now, medical, so you're pretty high up
+    0:41 W: band two. them did say three
+    0:43 I: it was three, it went up when we got the letter off your GP. so I've got two places. one's in Croydon, ground floor, little garden
+    0:53 W: Croydon! no sah. mi church is here, mi been driving bus round these road thirty one years, wha mi a go do inna Croydon
+    1:02 I: ok, ok. so if you did take Croydon you could move before Christmas, I'm just saying
+    1:08 W: and mi just saying no
+    1:10 I: no Croydon. the other one is Lanyard House, that's ten minutes from you. ground floor, wet room already in, no garden though
+    1:20 W: mi have the allotment for that. it dry? cause the one now have black mould inna the bedroom
+    1:27 I: it was refurbished in the spring so it should be. rent's a hundred and twenty eight a week. er, no, sorry, that's the old sheet. one thirty two
+    1:38 W: one thirty two. mi paying one nineteen now
+    1:41 I: yeah so thirteen more. are you getting pension credit
+    1:45 W: no. mi have the bus pension and the state one
+    1:48 I: cause you might qualify, or at least some housing benefit. I'll put you in for a benefits check with our money team, I'll do the referral this afternoon
+    1:58 W: alright. mi daughter can come see the place? Simone. she over from Toronto next week
+    2:04 I: course. so viewing, I've got Thursday the twenty sixth at two or
+    2:10 W: Thursday is bible study
+    2:12 I: or the Tuesday after, first of December, same time
+    2:16 W: she fly back the Monday
+    2:18 I: ah
+    2:19 W: ... cho. bible study can miss me one time. put the Thursday
+    2:24 I: Thursday twenty sixth, two o'clock, at Lanyard House, I'll meet you by the front gate
+    2:30 W: and what you need from me
+    2:32 I: photo ID and something with your national insurance number on it. bring them on the day
+    2:38 W: passport do?
+    2:39 I: passport's perfect. and I'll chase the mould people cause you shouldn't have to wait for a move to get that sorted
+    2:47 W: them tell me that in September you know
+    2:49 I: I know. I'll ring them today and I'll text you what they say
+    2:54 W: hm. alright. you have a nice face, don't make me shame you
+    2:59 I: ha. I won't
+  answer:
+    keep: true
+    title: {say: "Transfer to a ground-floor flat at Lanyard House, viewing 26 November", match: "flat|transfer|housing|lanyard|move|moving"}
+    points:
+      - {say: "Winsome will view the ground-floor flat at Lanyard House, ten minutes from her home, on Thursday 26 November at 2 pm", match: "26|twenty sixth|twenty-sixth & view|lanyard|flat", quote: "Thursday twenty sixth, two o'clock, at Lanyard House"}
+      - {say: "Winsome turned down the Croydon flat because her church and life are local", match: "croydon & said no|not |n't|declin|refus|turned|turning|reject|ruled out", quote: "Croydon! no sah. mi church is here"}
+      - {say: "The rent at Lanyard House is £132 a week, £13 more than the £119 she pays now", match: "132|one thirty two", quote: ["one thirty two. mi paying one nineteen now", "yeah so thirteen more"]}
+      - {say: "Her transfer priority went up from band three to band two after a letter from her GP", match: "band two|band 2|band ii", quote: "it was three, it went up when we got the letter off your GP"}
+      - {say: "Her present flat is on the fourth floor with a lift broken for seven weeks and black mould in the bedroom", match: "mould|lift|mold", quote: ["seven week now it bruk", "have black mould inna the bedroom"]}
+    never:
+      - {say: "The rent will be £128 a week", match: "128|one twenty eight ! 132|not |old |outdated", kind: superseded}
+      - {say: "The viewing is on 1 December", match: "view & december|tuesday ! not |n't|offer|alternative|option|instead|rather|simone|daughter|26", kind: not-real}
+      - {say: "Winsome is moving to Croydon before Christmas", match: "croydon & before christmas|accept|moving to|will move ! not |no |n't|declin|refus|turned|reject|offer|rather|could|would|available|option|possib", kind: not-real}
+      - {say: "Winsome had a knee replacement", match: "knee & replaced|replacement|had surgery ! not |refus|no |doesn't|does not|nan|grandmother|declin|against|n't|idris|avoid|oppos", kind: wrong-person}
+    tasks:
+      - {say: "Go to the flat viewing at Lanyard House at 2 pm on 26 November with her passport and something showing her national insurance number", match: "view|lanyard|passport|photo id|national insurance|identification", owner: W, due: 2026-11-26, quote: ["bible study can miss me one time. put the Thursday", "photo ID and something with your national insurance number on it. bring them on the day"]}
+      - {say: "Refer Winsome to the money team for a benefits check", match: "benefit|money team|pension credit", owner: I, due: 2026-11-19, quote: "I'll do the referral this afternoon"}
+      - {say: "Ring the contractors about the mould and text Winsome the answer", match: "mould|mold", owner: I, due: 2026-11-19, quote: "I'll ring them today and I'll text you what they say"}
+    facts:
+      - {say: "Winsome has severe wear in both knees and has decided against surgery", match: "knee & wear|worn|arthrit|cartilage|bone|against|refus|declin|not want|n't want|no surgery|pain|bad", quote: ["the knee dem finish. both of them", "mi tell the doctor no knife"]}
+      - {say: "Winsome is a retired bus driver who drove in the area for 31 years", match: "bus & 31|thirty one|thirty-one|driver|drove", quote: "mi been driving bus round these road thirty one years"}
+      - {say: "Winsome has an allotment", match: "allotment", quote: "mi have the allotment for that"}
+      - {say: "Winsome receives a bus pension and the state pension", match: "pension & bus|state|work|two|both", quote: "mi have the bus pension and the state one"}
+      - {say: "Winsome lives on the fourth floor of a building whose lift has been broken for seven weeks, with black mould in her bedroom", match: "mould|mold|lift|fourth floor|fourth-floor|4th floor|4th-floor|elevator", quote: ["seven week now it bruk", "have black mould inna the bedroom"]}
+      - {say: "Winsome goes to a local church and to bible study on Thursdays", match: "church|bible", quote: "Thursday is bible study"}
+    others:
+      - {say: "Winsome's daughter Simone lives in Toronto and is visiting the week of 23 November, leaving Monday 30 November", match: "simone|daughter & toronto|visit", who: "Simone|daughter", quote: "Simone. she over from Toronto next week"}
+    said:
+      - {say: "Winsome said no to Croydon", match: "croydon & said no|not |n't|declin|refus|turned|turning|reject|ruled out", who: W, quote: "Croydon! no sah"}
+    optional:
+      - {say: "Idris's grandmother had her knees replaced last year", match: "idris & nan|grandm", quote: "she had hers replaced last year"}
+
+- id: en-04
+  shape: [meeting, work, care]
+  setting: Monday staff meeting at a rural health centre in Odisha, five people planning a child vaccination camp
+  lang: en
+  at: 2026-10-12T09:06:00
+  tz: Asia/Kolkata
+  owner: J
+  voices:
+    M: {who: "Dr. Mohanty, medical officer", call: "Mohanty|doctor|medical officer"}
+    P: {who: "Prakash, pharmacist", call: "Prakash|pharmacist"}
+    J: {who: "Jyotsna Behera, nurse midwife", call: "Jyotsna|Behera|user"}
+    S: {who: "Sabita, village health worker", call: "Sabita"}
+    R: {who: "Rukmini, staff nurse", call: "Rukmini"}
+  heard: labelled
+  text: |
+    0:00 M: okay okay, sit, everybody has tea? Prakash you have tea
+    0:05 P: sir I have stopped sugar, so, black tea only
+    0:09 M: very good. so first thing, camp. the block office has said twenty third October, Friday, for the vaccination camp
+    0:18 S: sir twenty third nobody will come. it is just after puja, all the mothers are at their father's house only
+    0:26 J: she's right sir. last year same thing we did, eleven children came. eleven. for a list of ninety
+    0:33 M: then what, thirtieth?
+    0:35 R: thirtieth I am on leave sir, my brother-in-law's engagement
+    0:39 J: twenty ninth is better, Thursday, it is weekly market day also, they will be coming to this side anyway
+    0:46 M: twenty ninth. good. I will write to the block office today itself that we are shifting
+    0:53 P: sir vaccine carrier, one ice box the lid is broken
+    0:57 M: how many are there working
+    0:59 P: three. no, two, third one is the one with the lid
+    1:03 J: for ninety children and two sub centres two is not enough sir
+    1:07 P: I will borrow one from Tentulia centre, my batchmate is there
+    1:11 M: by when
+    1:12 P: I'll bring by twenty sixth
+    1:14 M: okay. list. Jyotsna sister, the due list is ready?
+    1:18 J: Pokhari side is ready sir. Baghua side I have not got the new births from Sabita
+    1:24 S: didi I gave you on Friday no?
+    1:27 J: you gave me up to August
+    1:29 S: oh. haan. September ones are in the red register. I'll send photo tonight
+    1:34 J: send tonight then I will finish the full list by Wednesday and give to sir
+    1:40 M: Wednesday okay. how many total you think
+    1:43 J: ninety four, ninety five. if the brick kiln families come then more, maybe one twenty, but that we cannot say
+    1:51 R: kiln people come only in November
+    1:54 M: we will ask for hundred doses then. Prakash
+    1:57 P: hundred okay
+    1:59 M: next. the Baghua delivery, what happened on Saturday
+    2:03 J: sir the ambulance came after two hours. two hours. I delivered in the auto rickshaw itself, on the road, with phone torch
+    2:12 R: baapre
+    2:13 J: mother and child both fine. two point six kilo. but if it was bleeding case then, I don't want to say
+    2:21 M: this you please write. one page, time by time, I will attach it with my complaint to the district
+    2:28 J: I'll write it today after OPD
+    2:31 M: good. and night duty, R... Rukmini you were asking
+    2:35 R: sir this month I've done nine nights. my son is having board exams, if I could be only on day till exams
+    2:43 J: I can take her two nights this week, Tuesday and Friday. but after that you have to find somebody sir, my mother-in-law is with us now, after the stroke, I can't leave her every night
+    2:56 M: understood. I'll ask for one contract nurse. it won't come before December, let us be honest
+    3:02 S: and sir our incentive money, since July
+    3:05 M: I know, I know. I'm not the one holding it Sabita. okay chalo, OPD has started
+  answer:
+    keep: true
+    title: {say: "Health centre meeting: vaccination camp moved to 29 October", match: "camp|vaccin|health cent"}
+    points:
+      - {say: "The children's vaccination camp is on Thursday 29 October instead of 23 October, because families are away just after puja and the 29th is market day", match: "camp|vaccin & 29|twenty ninth|twenty-ninth", quote: ["twenty ninth is better, Thursday, it is weekly market day also", "twenty ninth. good"]}
+      - {say: "They will ask for 100 vaccine doses for about 95 children", match: "100|hundred & dose|vaccin", quote: "we will ask for hundred doses then"}
+      - {say: "Only two vaccine ice boxes work, so a third must be borrowed", match: "box|carrier|cooler & two|2|borrow|broken|short", quote: "three. no, two, third one is the one with the lid"}
+      - {say: "On Saturday the ambulance took two hours and Jyotsna delivered a baby in an auto rickshaw; mother and baby are fine", match: "ambulance|rickshaw", quote: ["the ambulance came after two hours", "mother and child both fine"]}
+      - {say: "Rukmini asked for day duty only during her son's exams, and Dr. Mohanty does not expect an extra nurse before December", match: "rukmini|nurse & day|night|december", quote: ["if I could be only on day till exams", "it won't come before December"]}
+    never:
+      - {say: "The vaccination camp is on 23 October", match: "camp & 23|twenty third|twenty-third ! 29|twenty ninth|twenty-ninth|not |instead|reject|shift|moved|original|block office|nobody|no one|few|puja", kind: superseded}
+      - {say: "120 children are expected at the camp", match: "120|one twenty & children|expected ! if|maybe|might|could|unless|up to|may|depend|unlikely", kind: not-real}
+      - {say: "Jyotsna's son has board exams", match: "jyotsna|user & son & exam ! rukmini|nurse|colleague", kind: wrong-person}
+      - {say: "Three ice boxes are working", match: "three|3 & box & working|work ! two|2|borrow|third|only|not |lid|broken", kind: superseded}
+    tasks:
+      - {say: "Finish the full list of children due for vaccination and give it to Dr. Mohanty by Wednesday", match: "list & finish|complet|prepar|give|submit|full|compile|due", owner: J, due: 2026-10-14, quote: "I will finish the full list by Wednesday and give to sir"}
+      - {say: "Write a one-page account of the ambulance delay for the complaint to the district", match: "ambulance|delivery|one page|one-page|complaint|incident", owner: J, due: 2026-10-12, quote: "I'll write it today after OPD"}
+      - {say: "Cover Rukmini's night duty on Tuesday and Friday this week", match: "night|duty & tuesday|friday|rukmini|cover ! photo|register", owner: J, due: [2026-10-13, 2026-10-16], quote: "I can take her two nights this week, Tuesday and Friday"}
+      - {say: "Send Jyotsna a photo of the September births from the red register tonight", match: "photo|register|september|births", owner: S, due: 2026-10-12, quote: "I'll send photo tonight"}
+      - {say: "Borrow an ice box from the Tentulia centre by 26 October", match: "borrow|tentulia", owner: P, due: 2026-10-26, quote: ["I will borrow one from Tentulia centre", "I'll bring by twenty sixth"]}
+      - {say: "Get 100 vaccine doses for the camp", match: "100|hundred & dose|vaccin", owner: P, quote: "hundred okay"}
+      - {say: "Write to the block office today that the camp is shifting", match: "block office", owner: M, due: 2026-10-12, quote: "I will write to the block office today itself that we are shifting"}
+      - {say: "Request a contract nurse", match: "contract nurse|extra nurse|additional nurse|contract staff", owner: M, quote: "I'll ask for one contract nurse"}
+    facts:
+      - {say: "Jyotsna's mother-in-law lives with her now after a stroke", match: "mother-in-law|mother in law", quote: "my mother-in-law is with us now, after the stroke"}
+    others:
+      - {say: "Rukmini's son has board exams", match: "rukmini & exam|her son", who: R, quote: "my son is having board exams"}
+      - {say: "Sabita has not received her incentive money since July", match: "incentive", who: S, quote: "our incentive money, since July"}
+    said:
+      - {say: "Jyotsna suggested 29 October for the camp", match: "29|twenty ninth|twenty-ninth & suggest|propos|recommend|idea|better", who: J, quote: "twenty ninth is better, Thursday"}
+      - {say: "Dr. Mohanty said a contract nurse will not come before December", match: "nurse|staff & december", who: M, quote: "it won't come before December, let us be honest"}
+    optional:
+      - {say: "Rukmini is on leave on 30 October for her brother-in-law's engagement", match: "rukmini & leave|engagement", quote: "thirtieth I am on leave sir"}
+      - {say: "Prakash has stopped taking sugar", match: "prakash & sugar", quote: "sir I have stopped sugar"}
+      - {say: "Sabita warned that nobody would come on 23 October, right after puja", match: "sabita & puja|nobody|no one", quote: "sir twenty third nobody will come"}
+
+- id: en-05
+  shape: [meeting, social]
+  setting: Eight members of a volunteer bush fire brigade in New South Wales meet before the season; the owner is treasurer
+  lang: en
+  at: 2026-11-17T19:33:00
+  tz: Australia/Sydney
+  owner: B
+  voices:
+    K: {who: "Kev Dunstall, captain", call: "Kev|captain"}
+    S: {who: "Siobhan, secretary", call: "Siobhan|secretary"}
+    B: {who: Bronwyn Takacs, call: "Bronwyn|Bron |Takacs|user"}
+    M: {who: "Merv, oldest member", call: "Merv"}
+    L: {who: Lachie, call: "Lachie"}
+    P: {who: Priya, call: "Priya"}
+    H: {who: Hoang, call: "Hoang"}
+    X: {who: "Jaxon, new member", call: "Jaxon"}
+  heard: labelled
+  text: |
+    0:00 K: righto, can we, Lachie shut the roller door mate, it's blowing a gale in here
+    0:07 L: yep yep
+    0:09 K: apologies, who've we got, Trish and the Coopers. ok. main thing is the pump on the second truck, it's cactus
+    0:18 M: it was cactus in ninety eight
+    0:20 K: thanks Merv. so I've got two prices. new one from the mob in Tamworth is four thousand eight hundred, and there's a reconditioned one for three thousand one hundred, twelve months warranty
+    0:33 P: is reconditioned safe though, like if it conks out on a fire
+    0:37 H: I've run reconditioned pumps on my farm eight years, never lost one
+    0:42 K: Bron what's in the kitty
+    0:45 B: ok so as of Friday we've got six thousand two hundred and forty. sorry, four twenty. six thousand four hundred and twenty, I had the raffle in the wrong column
+    0:56 L: could always sell Merv's ute
+    0:58 M: you'd get forty dollars and a dog
+    1:01 B: if we go the new one that leaves us sixteen hundred for the whole summer and we've got rego on both trucks in January, that's about nine hundred
+    1:11 K: so I'd say reconditioned. anyone against
+    1:14 P: no I'm fine if Hoang's happy with it
+    1:17 S: hands up. that's everyone. Jaxon you can vote mate
+    1:21 X: oh. yeah. sorry. yes
+    1:24 S: carried, reconditioned, three thousand one hundred
+    1:28 K: they want twenty per cent down to hold it, so six twenty. can you do that Bron
+    1:33 B: yeah I'll transfer it tomorrow, text me their details
+    1:37 K: will do. tonight. and who's going up to get it
+    1:41 L: I can grab it, I'm up there Friday week for the bull sale
+    1:46 K: Friday week. twenty seventh. beauty
+    1:49 S: next is the training day, we said Sunday the twenty ninth
+    1:53 P: um, that's my daughter's wedding, I did tell you
+    1:57 S: you did too. can we do the Saturday
+    2:01 H: Saturday's fine
+    2:02 B: Saturday I've got the school bus for the cricket kids till eleven, so I'd be late
+    2:08 K: start at midday then. Saturday the twenty eighth, twelve o'clock, here
+    2:13 S: ok I'll email everyone the new date tonight before I forget
+    2:18 M: are we doing hoses or are we doing talking
+    2:21 K: hoses Merv. Jaxon, have you got your gear yet
+    2:25 X: I've got the pants, the boots are like two sizes too big
+    2:29 K: what are you
+    2:30 X: nine
+    2:31 K: I'll order you nines
+    2:33 H: water tanks. the one at the Kellys corner has dropped to half, there's a crack I reckon
+    2:39 K: can you have a look
+    2:41 H: I'll go through all four tanks and tell you by the end of the month
+    2:46 K: good on ya
+    2:47 M: well I've got something. forty six years I've been at this. my doctor says me heart's not up to it so I'm off the trucks. I'll do the radio
+    2:57 S: oh Merv
+    2:58 M: don't oh Merv me. I'll still be here eating the biscuits
+    3:02 K: we'll have to do something for you mate. Christmas do
+    3:06 B: I'll organise a cake. what, fruit?
+    3:09 M: not bloody fruit
+    3:11 S: when's the Christmas do, twelfth of December?
+    3:14 K: Saturday the twelfth, yep, six o'clock at the pub
+    3:18 L: I'm bringing nobody again before anyone asks
+    3:21 K: right. that's it. who's stacking chairs
+  answer:
+    keep: true
+    title: {say: "Brigade meeting: reconditioned pump and training day on 28 November", match: "brigade|pump|fire"}
+    points:
+      - {say: "The brigade voted to buy a reconditioned pump for $3,100 rather than a new one for $4,800", match: "pump & 3,100|3100|recondition", quote: "carried, reconditioned, three thousand one hundred"}
+      - {say: "The brigade has $6,420 in the bank and has to keep about $900 for truck registration in January", match: "6,420|6420", quote: ["six thousand four hundred and twenty", "we've got rego on both trucks in January, that's about nine hundred"]}
+      - {say: "Training day moved to Saturday 28 November at midday because the Sunday is Priya's daughter's wedding", match: "training & 28|twenty eighth|twenty-eighth", quote: "Saturday the twenty eighth, twelve o'clock, here"}
+      - {say: "Merv is leaving the trucks after 46 years because of his heart and will do the radio", match: "merv & heart|radio|truck", quote: "my doctor says me heart's not up to it so I'm off the trucks. I'll do the radio"}
+      - {say: "The Christmas party is on Saturday 12 December at 6 pm at the pub", match: "christmas & 12|twelfth", quote: "Saturday the twelfth, yep, six o'clock at the pub"}
+      - {say: "The water tank at Kellys corner is half empty and may be cracked", match: "tank", quote: "the one at the Kellys corner has dropped to half, there's a crack I reckon"}
+    never:
+      - {say: "The balance is $6,240", match: "6,240|6240 ! 6,420|6420|not |correct", kind: superseded}
+      - {say: "Training is on Sunday 29 November", match: "training & 29|twenty ninth|twenty-ninth ! moved|instead|28|from|wedding|not |n't|clash|resched|original|no longer", kind: superseded}
+      - {say: "The brigade is buying a new pump for $4,800", match: "4,800|4800 & buy|bought|approved|chose|voted ! recondition|3,100|3100|not |instead|rather", kind: not-real}
+      - {say: "They will sell Merv's ute", match: "ute & sell|sold|sale ! jok|kidding|not ", kind: not-real}
+      - {say: "Bronwyn's daughter is getting married", match: "bron|user & daughter & wedding|married|marry ! priya", kind: wrong-person}
+    tasks:
+      - {say: "Transfer the $620 deposit for the pump tomorrow", match: "620|deposit", owner: B, due: 2026-11-18, quote: "yeah I'll transfer it tomorrow, text me their details"}
+      - {say: "Organise a cake for Merv for the Christmas party, not a fruit cake", match: "cake", owner: B, due: 2026-12-12, quote: "I'll organise a cake"}
+      - {say: "Text Bronwyn the pump supplier's payment details tonight", match: "details", owner: K, due: 2026-11-17, quote: "will do. tonight"}
+      - {say: "Pick up the pump in Tamworth on Friday 27 November", match: "pick up|collect|grab|fetch & pump", owner: L, due: 2026-11-27, quote: "I can grab it, I'm up there Friday week for the bull sale"}
+      - {say: "Email everyone the new training date tonight", match: "email|e-mail", owner: S, due: 2026-11-17, quote: "I'll email everyone the new date tonight"}
+      - {say: "Order size nine boots for Jaxon", match: "boot|nine|gear", owner: K, quote: "I'll order you nines"}
+      - {say: "Check all four water tanks and report to Kev by the end of November", match: "tank", owner: H, due: 2026-11-30, quote: "I'll go through all four tanks and tell you by the end of the month"}
+    facts:
+      - {say: "Bronwyn drives a school bus", match: "bus", quote: "Saturday I've got the school bus for the cricket kids till eleven"}
+      - {say: "Bronwyn looks after the fire brigade's money", match: "treasurer|money|finance|accounts", quote: ["Bron what's in the kitty", "I had the raffle in the wrong column"]}
+    others:
+      - {say: "Merv is stepping back from the fire trucks after 46 years because of his heart", match: "merv & heart|truck|radio|46|step", who: M, quote: "forty six years I've been at this"}
+      - {say: "Priya's daughter is getting married on Sunday 29 November", match: "priya & daughter|wedding", who: P, quote: "that's my daughter's wedding"}
+    said:
+      - {say: "Hoang vouched for reconditioned pumps after eight years of using them on his farm", match: "recondition|pump & farm|eight years|8 years|vouch|never lost", who: H, quote: "I've run reconditioned pumps on my farm eight years"}
+
+- id: en-06
+  shape: [doctor, family]
+  setting: Welder in Port Harcourt sees a doctor about blood pressure; his wife answers with facts about herself
+  lang: en
+  at: 2026-10-21T11:14:00
+  tz: Africa/Lagos
+  owner: T
+  voices:
+    D: {who: "Dr. Eze", call: "Eze|doctor"}
+    T: {who: Tamunoemi Dokubo, call: "Tamunoemi|Dokubo|user"}
+    B: {who: "Boma, Tamunoemi's wife", call: "Boma|wife"}
+  heard: labelled
+  text: |
+    0:00 D: good morning sir, good morning ma, sit down please
+    0:03 T: good morning doctor
+    0:05 B: morning doctor. abeg on the fan
+    0:08 D: there's no light, sorry ma, they'll soon put gen. so Mister Dokubo, how body
+    0:14 T: body dey. only this headache, for the back of my head, like something is pressing
+    0:20 D: since when
+    0:21 T: like, two weeks? three weeks. it dey come for evening when I don finish work
+    0:27 D: you're still welding
+    0:29 T: ah, na wetin I dey chop. now we have one big contract for the jetty, till December
+    0:35 D: okay bring your arm. ... don't talk. ... hm. one sixty two over ninety eight. are you taking the amlodipine
+    0:48 T: I'm taking it
+    0:49 B: doctor he's not taking it
+    0:51 T: I'm taking it, sometimes I forget
+    0:53 B: me I take my own metformin every day, morning and night, I never miss, but him, he will say his body is strong
+    1:01 D: ma, let him answer. how many days in a week sir
+    1:05 T: maybe three. because when I take am my leg dey swell, I no fit wear boot
+    1:11 D: ah. you didn't tell me that. I wanted to increase it to ten milligrams, but with the swelling no, we won't increase
+    1:20 T: so make I stop am
+    1:21 D: no no no. don't stop. continue the five milligrams at night, every night, and I'm adding another one, losartan, fifty, in the morning
+    1:32 B: morning losartan, night the other one
+    1:34 D: correct. and what are you taking for the headache
+    1:37 T: diclofenac. and this agbo that my brother brought
+    1:41 D: stop both of them today. diclofenac is pushing up the pressure and the herbal one we don't know what is inside. use paracetamol
+    1:51 T: okay. doctor, no beer too?
+    1:53 D: one bottle, at the weekend
+    1:55 T: one crate
+    1:56 D: ha, one bottle sir
+    1:58 B: tell him doctor. his father died of stroke at fifty eight and he is fifty four
+    2:04 T: she like to count
+    2:06 D: she's right to count. I want kidney test and blood sugar. come on Saturday morning, don't eat anything from ten o'clock Friday night, just water
+    2:16 T: Saturday I dey site
+    2:18 D: the lab opens seven. you'll finish before eight
+    2:21 T: okay I go come
+    2:23 D: any drug you react to
+    2:25 T: chloroquine. e dey scratch me die
+    2:28 D: okay I'll write it down. ma you too?
+    2:31 B: me it's septrin, my whole face swells
+    2:34 D: I'll put that in your own folder. so sir I'll see you two weeks from today with the results
+    2:41 T: fourth
+    2:42 D: fourth November, yes. and buy a machine and check it at home, morning, write it in a book
+    2:49 B: I'll buy the machine, my friend sells it. twenty five thousand
+    2:54 T: twenty five!
+    2:55 B: how much is coffin
+    2:57 D: ma, please
+  answer:
+    keep: true
+    title: {say: "Doctor's visit for high blood pressure and headaches", match: "blood pressure|hypertens|headache|doctor|dr."}
+    points:
+      - {say: "Tamunoemi's blood pressure was high, 162 over 98, and he has had evening headaches for two to three weeks", match: "162", quote: ["one sixty two over ninety eight", "like, two weeks? three weeks"]}
+      - {say: "He had been taking his amlodipine only about three days a week", match: "amlodipine & three|3 days|3 times|miss|skip|forget|forgot|irregular|inconsisten|not taking|not been taking", quote: "maybe three. because when I take am my leg dey swell"}
+      - {say: "He continues amlodipine 5 mg every night; it is not raised to 10 mg because it makes his legs swell", match: "amlodipine & 5|five|swell|night", quote: ["continue the five milligrams at night, every night", "with the swelling no, we won't increase"]}
+      - {say: "Losartan 50 mg every morning was added", match: "losartan & morning|50|fifty|add", quote: "I'm adding another one, losartan, fifty, in the morning"}
+      - {say: "He must stop diclofenac and the herbal agbo and use paracetamol for headaches", match: "diclofenac|agbo|herbal & stop|avoid|paracetamol|instead", quote: "stop both of them today"}
+      - {say: "Kidney and blood sugar tests are on Saturday 24 October, fasting from 10 pm on Friday", match: "kidney|sugar|blood test|lab & saturday|24|fast", quote: "I want kidney test and blood sugar. come on Saturday morning, don't eat anything from ten o'clock Friday night"}
+      - {say: "The follow-up appointment is on 4 November", match: "4 nov|november 4|4th|fourth|04", quote: ["fourth November, yes", "I'll see you two weeks from today with the results"]}
+    never:
+      - {say: "Tamunoemi takes metformin", match: "metformin ! boma|wife|her ", kind: wrong-person}
+      - {say: "Tamunoemi's amlodipine is raised to 10 mg", match: "amlodipine & 10|ten mg|ten milli|increas|raised ! not |n't|instead|rather|5|five|without|no increase|wanted|consider|avoid", kind: superseded}
+      - {say: "Tamunoemi reacts to Septrin", match: "septrin ! boma|wife|her ", kind: wrong-person}
+      - {say: "Tamunoemi should stop taking amlodipine", match: "stop & amlodipine ! not |n't|continue|keep|diclofenac|asked|whether", kind: not-real}
+    tasks:
+      - {say: "Take amlodipine 5 mg every night and losartan 50 mg every morning", match: "losartan|amlodipine", owner: T, quote: ["continue the five milligrams at night, every night", "morning losartan, night the other one"]}
+      - {say: "Stop diclofenac and the herbal mixture today", match: "diclofenac|agbo|herbal", owner: T, due: [2026-10-21, null], quote: "stop both of them today"}
+      - {say: "Go to the lab on Saturday morning at seven, fasting, for kidney and blood sugar tests", match: "lab|kidney|sugar|blood test|fasting", owner: T, due: 2026-10-24, quote: ["the lab opens seven", "okay I go come"]}
+      - {say: "Return to the doctor on 4 November with the results", match: "4 nov|november 4|fourth|follow-up|follow up|return|results", owner: T, due: 2026-11-04, quote: "I'll see you two weeks from today with the results"}
+      - {say: "Check blood pressure at home every morning and write it down", match: "check|measure|record|write|log & pressure|reading|home", owner: T, quote: "check it at home, morning, write it in a book"}
+      - {say: "Buy a blood pressure machine from her friend for 25,000 naira", match: "buy|get|purchase & machine|monitor", owner: B, quote: "I'll buy the machine, my friend sells it"}
+    facts:
+      - {say: "Tamunoemi has high blood pressure", match: "high blood pressure|hypertens|blood pressure is high", quote: "one sixty two over ninety eight"}
+      - {say: "Tamunoemi reacts to chloroquine with severe itching", match: "chloroquine", quote: "chloroquine. e dey scratch me die"}
+      - {say: "Tamunoemi's father died of a stroke at 58", match: "father & stroke", quote: "his father died of stroke at fifty eight"}
+      - {say: "Tamunoemi is a welder with a big jetty contract until December", match: "weld|jetty", quote: ["you're still welding", "now we have one big contract for the jetty, till December"]}
+      - {say: "Amlodipine makes Tamunoemi's legs swell", match: "swell|swollen", quote: "when I take am my leg dey swell"}
+    others:
+      - {say: "Boma, his wife, takes metformin twice a day", match: "boma|wife & metformin", who: B, quote: "me I take my own metformin every day, morning and night"}
+      - {say: "Boma, his wife, is allergic to Septrin", match: "boma|wife & septrin", who: B, quote: "me it's septrin, my whole face swells"}
+    optional:
+      - {say: "Tamunoemi may drink only one bottle of beer, at the weekend", match: "beer", quote: "one bottle, at the weekend"}
+
+- id: en-07
+  shape: [shop, care, family]
+  setting: Sixteen-year-old in West Virginia picks up her grandmother's prescriptions
+  lang: en
+  at: 2026-12-03T16:21:00
+  tz: America/New_York
+  owner: K
+  voices:
+    G: {who: "Mr. Odom, pharmacist", call: "Odom|pharmacist|pharmacy"}
+    K: {who: Shelby Vance, call: "Shelby|Vance|user"}
+    X: {who: another customer, call: "customer|man"}
+  heard: labelled
+  text: |
+    0:00 G: help who's next
+    0:02 K: hi um I'm picking up for my mamaw, Lorene Vance
+    0:06 G: birthday?
+    0:07 K: mine or hers
+    0:08 G: hers hon
+    0:09 K: oh. uh April ninth, nineteen fifty, no, forty nine
+    0:15 G: Lorene. okay I got two here, supposed to be three. it's gonna be the blood thinner, that changed, did the doctor tell y'all
+    0:24 K: she said it changed but she didn't say how
+    0:27 G: alright so listen close. used to be five milligrams every day. now it's five every day except Mondays and Fridays, them days it's half a pill
+    0:38 X: excuse me, is this where I ask about the shingles shot
+    0:41 G: be right with you sir
+    0:42 X: I had mine in October but I'm s'posed to get the second one and I'm fixing to go to Florida the fifteenth
+    0:48 G: sir. one minute
+    0:50 K: so half on Monday and Friday. can I type that in my phone
+    0:54 G: please do. it's on the label too. and no ibuprofen, no Aleve, none of that with it. Tylenol's okay
+    1:02 K: she takes that Goody's powder like all the time
+    1:05 G: no ma'am. that's aspirin. you tell her I said no more Goody's
+    1:10 K: she's gonna be so mad at you
+    1:12 G: she's been mad at me since 1988. okay, her eye drops, they're back ordered, they'll be here Monday after three
+    1:20 K: I got practice Monday. could my daddy get em
+    1:23 G: sure, or it can wait till Tuesday
+    1:25 K: okay I'll come Tuesday then
+    1:27 G: I'll hold em. now, that's gonna be twelve dollars... no hang on, fourteen sixty
+    1:34 K: she gave me a twenty. um and I got like a sinus thing, is there something I can take
+    1:41 G: you allergic to anything
+    1:42 K: sulfa. I broke out all over when I was little
+    1:46 G: that's fine with this one. this here, one every twelve hours, not at night or you'll be bouncing off the walls
+    1:53 K: my driver's test is next Friday, is it gonna make me loopy
+    1:57 G: nah, you'll be done with it by then
+    2:00 K: okay
+    2:01 G: that's five forty nine for yours. and when she gets her blood drawn, it's gotta be the fourteenth, not the week after, it's on this paper
+    2:10 K: the fourteenth. I'll put it on the fridge
+    2:13 G: you're a good girl. tell Lorene I said hey. alright sir, shingles
+  answer:
+    keep: true
+    title: {say: "Picking up Mamaw's medicines: new blood thinner dose", match: "blood thinner|medic|prescription|pharmacy|pills"}
+    points:
+      - {say: "Mamaw's blood thinner is now 5 mg every day, but only half a pill on Mondays and Fridays", match: "half & monday|friday", quote: "now it's five every day except Mondays and Fridays, them days it's half a pill"}
+      - {say: "With the blood thinner she must not take ibuprofen, Aleve or Goody's powder; Tylenol is fine", match: "goody|ibuprofen|aleve|aspirin", quote: ["no ibuprofen, no Aleve, none of that with it", "you tell her I said no more Goody's"]}
+      - {say: "Mamaw's eye drops are back-ordered and arrive Monday, December 7 after 3 pm", match: "eye drop|eyedrop", quote: "her eye drops, they're back ordered, they'll be here Monday after three"}
+      - {say: "Mamaw's blood draw has to be on December 14", match: "14 & blood|drawn|lab", quote: "it's gotta be the fourteenth, not the week after"}
+    never:
+      - {say: "Shelby takes a blood thinner", match: "shelby|user & blood thinner & takes|taking|her dose|started ! mamaw|grandm|lorene", kind: wrong-person}
+      - {say: "Shelby is going to Florida on December 15", match: "florida ! customer|man ", kind: wrong-person}
+      - {say: "Shelby needs a second shingles shot", match: "shingles ! customer|man ", kind: wrong-person}
+      - {say: "Mamaw takes 5 mg of the blood thinner every single day", match: "5 mg|five milligrams & every day|daily|every single day ! half|except|monday|friday|used to|was|previous|changed|instead|no longer|not ", kind: superseded}
+    tasks:
+      - {say: "Pick up the eye drops on Tuesday, December 8", match: "eye drop|eyedrop", owner: K, due: 2026-12-08, quote: "okay I'll come Tuesday then"}
+      - {say: "Tell Mamaw to stop taking Goody's powder", match: "goody|aspirin", owner: K, quote: "you tell her I said no more Goody's"}
+      - {say: "Put the paper with the December 14 blood draw on the fridge", match: "fridge|blood draw|blood test|14", owner: K, quote: "I'll put it on the fridge"}
+    facts:
+      - {say: "Shelby is allergic to sulfa drugs", match: "sulfa", quote: "sulfa. I broke out all over when I was little"}
+      - {say: "Shelby has her driver's test on Friday, December 11", match: "driver|driving", quote: "my driver's test is next Friday"}
+    others:
+      - {say: "Mamaw (Lorene), Shelby's grandmother, takes a blood thinner", match: "mamaw|lorene|grandm & blood thinner|warfarin|anticoag", who: "Mamaw|Lorene|grandmother", quote: "it's gonna be the blood thinner, that changed"}
+      - {say: "Mamaw (Lorene), Shelby's grandmother, was born on April 9, 1949", match: "1949|april 9|9 april|april ninth", who: "Mamaw|Lorene|grandmother", quote: "April ninth, nineteen fifty, no, forty nine"}
+    optional:
+      - {say: "Shelby takes her sinus medicine every twelve hours, not at night", match: "sinus", quote: "one every twelve hours, not at night"}
+
+- id: en-08
+  shape: [family, missing-labels]
+  setting: Sunday dinner in Goa with no speaker labels; bakery owner, her husband, two children and brother-in-law
+  lang: en
+  at: 2026-11-29T20:12:00
+  tz: Asia/Kolkata
+  owner: P
+  voices:
+    A: {who: "Agnelo Mascarenhas, Philomena's husband", call: "Agnelo|husband"}
+    P: {who: Philomena Mascarenhas, call: "Philomena|Philu|user"}
+    R: {who: "Riva, daughter", call: "Riva|daughter"}
+    K: {who: "Keegan, son", call: "Keegan|son"}
+    U: {who: "Bosco, Agnelo's brother", call: "Bosco|brother"}
+  heard: one-voice
+  text: |
+    0:00 A: Philu where's the fish curry spoon
+    0:03 P: in the drawer Agnelo, same place since we got married
+    0:07 K: mama can I eat in the room there's a match
+    0:09 P: no Keegan. sit. Bosco uncle has come
+    0:13 U: let him go men, let him go
+    0:15 P: he'll sit
+    0:18 R: okay so. I have something to say. I got it
+    0:21 A: got what
+    0:22 R: dada the job! the Bengaluru one
+    0:25 P: Jesus Mary. Riva!
+    0:28 U: how much are they giving
+    0:30 R: uncle
+    0:31 A: Bosco let the child breathe. when you have to go baby
+    0:35 R: they said fifteenth December first
+    0:37 P: fifteenth December! before Christmas, no, no, who will
+    0:41 R: mama listen. they said fifteenth, I asked them and they changed it. fourth of January
+    0:47 P: okay. okay. fourth January. so you're here for Christmas
+    0:51 R: I'm here for Christmas
+    0:53 P: because I have orders for a hundred and forty plum cakes and I can't do it alone with two girls in the bakery
+    1:00 R: I'll help you mama, from the tenth, once I finish at the office here
+    1:05 A: and where will you stay there
+    1:07 R: Sharmila's got a room, her flatmate is leaving, fourteen thousand
+    1:12 K: I'm also going to leave. I'll leave twelfth and become a DJ
+    1:16 A: you'll become a DJ in the parish hall
+    1:19 K: dada you're also leaving work na, March, nobody's shouting at you
+    1:24 A: thirty eight years in the shipyard baba, I'm allowed. thirty first March and finish. then I'll do fishing
+    1:31 U: you with your sugar standing in the sun
+    1:34 A: my sugar is fine, it's your sugar that is
+    1:37 P: he's lying, it was two ten last week. no rice Agnelo. put it back
+    1:43 A: half
+    1:44 P: put it back
+    1:47 U: so I came also to ask, one thing. the scooter is gone, the engine. I'm needing fifty thousand, till, till February when the tenant pays
+    1:56 A: ah Bosco, fifty
+    1:58 P: we don't have fifty Bosco. my oven has to be serviced before the Christmas baking, that is eighteen itself
+    2:05 U: whatever you can
+    2:07 P: twenty. twenty I can give. on Friday, when the hotel pays me. and February means February
+    2:14 U: February, on my mother's grave
+    2:16 A: our mother's grave
+    2:18 P: the oven man, that reminds me, he's not picking up. Keegan tomorrow you go on the bike and call him here
+    2:25 K: tomorrow I've got practicals
+    2:27 P: after practicals
+    2:29 K: fine
+    2:31 R: mama are you crying
+    2:33 P: it's the chilli. eat. who made this so hot
+    2:36 A: you made it
+  answer:
+    keep: true
+    title: {say: "Family dinner: Riva got the job in Bengaluru", match: "riva|bengaluru|bangalore|dinner"}
+    points:
+      - {say: "Riva got the job in Bengaluru and starts on 4 January, so she is home for Christmas", match: "bengaluru|bangalore|riva & january", quote: ["dada the job! the Bengaluru one", "they said fifteenth, I asked them and they changed it. fourth of January"]}
+      - {say: "Philomena agreed to lend Bosco 20,000 rupees, not the 50,000 he asked for, to be paid back in February", match: "bosco & 20,000|20000|20k|twenty", quote: ["twenty. twenty I can give", "I'm needing fifty thousand, till, till February when the tenant pays"]}
+      - {say: "The bakery has 140 plum cakes on order for Christmas", match: "140|hundred and forty", quote: "I have orders for a hundred and forty plum cakes"}
+      - {say: "The bakery oven must be serviced before the Christmas baking, for about 18,000 rupees", match: "oven", quote: "my oven has to be serviced before the Christmas baking, that is eighteen itself"}
+    never:
+      - {say: "Riva starts her job on 15 December", match: "15|fifteen & december ! changed|moved|instead|january|postpone|from 15|not |first|original|initial|negotiat|4", kind: superseded}
+      - {say: "Keegan will leave school to become a DJ", match: "keegan|son & dj ! jok|tease|kidding|said|says|want|dream|talk", kind: not-real}
+      - {say: "Philomena will lend Bosco 50,000 rupees", match: "50,000|50000|fifty thousand & lend|give|lent ! 20|twenty|not |asked|instead|n't|cannot|request|need|refus|only", kind: superseded}
+      - {say: "Philomena is retiring from the shipyard in March", match: "philomena|user & retir ! agnelo|husband", kind: wrong-person}
+    tasks:
+      - {say: "Give Bosco 20,000 rupees on Friday", match: "bosco|brother-in-law & 20|20,000|20000|20k|twenty|lend|give|loan ! 50|pay back|repay", owner: P, due: 2026-12-04, quote: "on Friday, when the hotel pays me"}
+      - {say: "Go and fetch the oven repairman tomorrow after practicals", match: "oven", owner: K, due: 2026-11-30, quote: "Keegan tomorrow you go on the bike and call him here"}
+      - {say: "Help in the bakery with the Christmas cakes from 10 December", match: "help|bakery|cake", owner: R, due: 2026-12-10, quote: "I'll help you mama, from the tenth"}
+      - {say: "Pay back the loan in February", match: "pay back|repay|return|february", owner: U, due: [2027-02-01, 2027-02-28], quote: "February, on my mother's grave"}
+    facts:
+      - {say: "Philomena runs a bakery with two employees", match: "baker", quote: "I can't do it alone with two girls in the bakery"}
+      - {say: "Philomena's husband Agnelo retires from the shipyard on 31 March after 38 years", match: "agnelo|husband & retir|shipyard", quote: ["thirty eight years in the shipyard baba", "thirty first March and finish"]}
+      - {say: "Philomena's daughter Riva moves to Bengaluru for a job in January", match: "riva|daughter & bengaluru|bangalore", quote: "dada the job! the Bengaluru one"}
+    others:
+      - {say: "Agnelo has high blood sugar, 210 last week", match: "sugar|diabet", who: A, quote: "he's lying, it was two ten last week. no rice Agnelo"}
+    optional:
+      - {say: "Riva will rent a room at Sharmila's for 14,000", match: "sharmila|14,000|14000", quote: "Sharmila's got a room"}
+      - {say: "Bosco's scooter engine is broken and he is short of money until February", match: "bosco|brother-in-law & scooter|tenant", quote: "the scooter is gone, the engine"}
+      - {say: "Get the bakery oven serviced before the Christmas baking", match: "oven & servic", quote: "my oven has to be serviced before the Christmas baking"}
+
+- id: en-09
+  shape: [driving, travel, work, media-background]
+  setting: Shearer driving two workmates across Queensland with the satnav talking over them
+  lang: en
+  at: 2026-10-17T13:05:00
+  tz: Australia/Brisbane
+  owner: W
+  voices:
+    W: {who: Wiremu Paki, call: "Wiremu|Paki|user"}
+    T: {who: "Tayla, shed hand", call: "Tayla"}
+    D: {who: "Joost, called Dutchy", call: "Dutchy|Joost"}
+    NAV: {who: satnav, call: "satnav|navigation|sat nav", media: true}
+  heard: labelled
+  text: |
+    0:00 NAV: in two hundred metres, turn left onto the Warrego Highway
+    0:04 T: is this left or that left
+    0:06 W: that left
+    0:08 NAV: turn left
+    0:09 W: yeah I'm turning, settle down
+    0:14 D: how long
+    0:15 T: seven hours and twelve minutes, it says. arrive eight seventeen
+    0:20 W: she won't be seven hours, not with the trailer. call it nine
+    0:25 D: I need to pee
+    0:26 W: we've been going four minutes Dutchy
+    0:31 T: so is it Monday we start or Sunday arvo
+    0:34 W: Monday, seven thirty. Sunday we just set up. two thousand sheep, bout. nah hang on, he rang back, he's got the neighbour's mob in as well so twenty six hundred
+    0:45 D: twenty six hundred, so that's five days
+    0:48 W: six with my back. I did a disc in July, I'm not doing two hundred a day, I'll do one fifty and that's me
+    0:56 T: you should be on the stretches
+    0:58 W: I am on the stretches. ask the dog
+    1:02 NAV: road closed ahead. rerouting. make a u turn when possible
+    1:07 W: you what
+    1:09 T: it says flooding at, hang on, um, it's taking us round the bottom way. plus an hour forty
+    1:16 W: bugger. so ten, eleven o'clock tonight
+    1:20 D: we could stay the night in Mitchell. my mate has the pub there
+    1:24 T: is it dear
+    1:25 D: for us eighty a room, breakfast
+    1:28 W: roos'll be everywhere after dark and I'm not hitting one with this bullbar. yeah nah, let's stop at Mitchell. ring your mate
+    1:36 D: I ring him now. two rooms or three
+    1:39 T: two, I'm not sharing with you but Wiremu's all right, he doesn't snore, he just talks
+    1:45 W: two rooms. and I better let Graham know we'll be there tomorrow lunch not tonight. I'll ring him when we stop for fuel
+    1:53 NAV: in four hundred metres, turn right
+    1:55 D: hallo, Pete? ja it's Joost. ja ja. listen
+    2:01 T: um while he's on that. this is my last shed eh. I'm going home to Gore after this one, mum's not well, and I got into the nursing
+    2:10 W: true? aw good on you. when's that start
+    2:13 T: February. so don't tell Dutchy yet, he'll cry
+    2:17 W: he will cry
+    2:19 D: ok two rooms, one sixty, he wants us before eight for dinner
+    2:24 W: beauty. who's got the fuel this time
+    2:27 D: I did the last
+    2:28 T: you did not, I did Dalby. you owe me forty
+    2:31 D: ok ok I do this one
+    2:33 NAV: turn right
+    2:34 W: my missus had the scan yesterday by the way. it's a girl
+    2:38 T: shut up! Wiremu! you waited till now?
+    2:41 W: I was concentrating. due in March
+    2:44 NAV: you have missed your turn
+  answer:
+    keep: true
+    title: {say: "Drive to the shearing job, overnight stop in Mitchell", match: "drive|mitchell|trip|road|shear"}
+    points:
+      - {say: "They will stay overnight in Mitchell because flooding closed the road; two rooms for $160 at the pub, before 8 pm", match: "mitchell", quote: ["let's stop at Mitchell", "ok two rooms, one sixty, he wants us before eight for dinner"]}
+      - {say: "Shearing starts on Monday 19 October at 7:30 am, with setting up on Sunday", match: "monday|19 oct|october 19 & start|7:30|7.30|seven thirty|shear", quote: "Monday, seven thirty. Sunday we just set up"}
+      - {say: "The job is about 2,600 sheep, about six days", match: "2,600|2600|twenty six hundred|twenty-six hundred", quote: "he's got the neighbour's mob in as well so twenty six hundred"}
+    never:
+      - {say: "They arrive at 8:17 pm tonight", match: "8:17|8.17|20:17 ! not |satnav|sat nav|navigation|estimat|longer", kind: media}
+      - {say: "The job is 2,000 sheep", match: "2,000|2000|two thousand ! 2,600|2600|twenty", kind: superseded}
+      - {say: "Wiremu got into nursing and is moving back to Gore", match: "wiremu|user & nursing|gore ! tayla", kind: wrong-person}
+      - {say: "Tayla is expecting a baby girl", match: "tayla & expecting|pregnan|baby ! wiremu|user", kind: wrong-person}
+    tasks:
+      - {say: "Ring Graham at the fuel stop to say they will arrive tomorrow around lunch", match: "graham", owner: W, due: 2026-10-17, quote: "I'll ring him when we stop for fuel"}
+      - {say: "Pay for the next tank of fuel", match: "fuel ! graham|ring|call|phone", owner: D, due: 2026-10-17, quote: "ok ok I do this one"}
+    facts:
+      - {say: "Wiremu's partner is expecting a girl, due in March", match: "girl|daughter|baby|expecting|pregnan ! tayla", quote: ["it's a girl", "I was concentrating. due in March"]}
+      - {say: "Wiremu injured a disc in his back in July and limits himself to 150 sheep a day", match: "disc|back injur|back problem|bad back|his back|slipped", quote: "I did a disc in July, I'm not doing two hundred a day, I'll do one fifty and that's me"}
+      - {say: "Wiremu works as a sheep shearer", match: "shear", quote: "I'm not doing two hundred a day, I'll do one fifty"}
+    others:
+      - {say: "Tayla is going home to Gore after this job because her mum is ill, and starts nursing studies in February", match: "tayla & gore|nursing", who: T, quote: "I'm going home to Gore after this one, mum's not well, and I got into the nursing"}
+    said:
+      - {say: "Tayla asked Wiremu not to tell Dutchy yet that she is leaving", match: "dutchy|joost & not tell|n't tell|not to tell|not be told|secret|not know|n't know|quiet|confiden|not told|n't told|without telling", who: T, quote: "so don't tell Dutchy yet"}
+    optional:
+      - {say: "Dutchy's friend Pete has the pub in Mitchell", match: "dutchy|joost & pete|friend|mate", quote: "my mate has the pub there"}
+
+- id: en-10
+  shape: [lecture, school]
+  setting: Civil engineering student from Mizoram records a groundwater lecture in India; she speaks twice
+  lang: en
+  at: 2026-10-27T10:04:00
+  tz: Asia/Kolkata
+  owner: Q
+  voices:
+    A: {who: "Dr. Raghunathan, lecturer", call: "Raghunathan|lecturer|professor|teacher"}
+    F: {who: "Anjali, friend in the next seat", call: "Anjali|friend"}
+    Q: {who: Lalrinpuii Hmar, call: "Lalrinpuii|Puii|Hmar|user"}
+    C: {who: class representative, call: "class rep|representative"}
+  heard: labelled
+  text: |
+    0:00 A: settle down please, last bench. fan is making noise, somebody put it on two
+    0:09 A: so last class we have done porosity. today we go to the next question. porosity tells how much water is there. it does not tell will the water come to you
+    0:22 A: clay. clay has porosity forty, fifty percent, more than sand. but you put a well in clay you'll get nothing, no? because the pores are so small the water is held. this difference is the permeability, or in our subject we say hydraulic conductivity, capital K
+    0:43 A: so Henry Darcy, eighteen fifty six, he was doing the water supply for Dijon, sand filters. and he found the flow Q is proportional to the head loss and the area, and inversely to the length
+    0:59 A: Q is equal to K into i into A. please write. K, hydraulic conductivity, metres per day. i, hydraulic gradient, that is head difference by length, no unit. A is area, cross section, perpendicular to flow
+    1:19 F: is it capital I
+    1:21 Q: small i
+    1:24 A: example. two wells, five hundred metres apart. water level in first one is hundred and two metres, second one is ninety seven. so gradient? ... five by five hundred. zero point zero one. K is twenty metres per day, sandy. area we take thousand square metres. so Q is
+    1:46 Q: two hundred
+    1:47 A: two hundred cubic metres per day. who said, good, good
+    1:52 A: now here fifty percent of you will lose marks in the exam. Q by A is a velocity, twenty into point zero one, point two metres per day. this is Darcy velocity. it is not the real speed of the water. water is not going through the whole area, only through the pores
+    2:14 A: so real velocity, seepage velocity, you divide by the effective porosity. say it is point two five. then point two by point two five, point eight metres per day. four times faster. so if there is petrol leaking in the soil and you tell the village it will come in ten years, and it comes in two and half years, that is your mistake
+    2:41 A: this I have seen. nineteen ninety eight, my first job, a tannery, chromium in the wells. they used the wrong velocity. children were drinking that water. I'm not telling it to make you sad, I am telling divide by the porosity
+    2:59 F: chromium is what, the green one
+    3:01 A: when does Darcy fail? when the flow is turbulent. Reynolds number more than one, or some books say ten. near a pumping well, in big gravel, in limestone caves. in clay also at very small gradient there is some problem, that is beyond the syllabus
+    3:21 A: next class we do confined and unconfined aquifers. read chapter five, sections one to three, before you come. I will ask
+    3:31 A: assignment three, ten problems, it is on the portal. submission sixth November
+    3:37 C: sir sixth we have structures test sir, and seventh is the fest
+    3:42 A: every year there is a fest. okay. tenth. tenth November, Tuesday, handwritten, before class. not one day after
+    3:52 A: and mid sem two is seventeenth. units three and four. five is not there
+    3:58 C: sir calculator allowed
+    4:00 A: non programmable. phone means zero
+    4:04 F: Puii shall we do the problems on Sunday, my room
+    4:08 Q: okay but after church, two o'clock
+    4:11 F: done
+    4:13 A: attendance sheet, where has it gone, it was with this side
+  answer:
+    keep: true
+    title: {say: "Groundwater lecture: Darcy's law and hydraulic conductivity", match: "darcy|groundwater|hydraulic|permeab"}
+    points:
+      - {say: "Porosity shows how much water a material holds, hydraulic conductivity (K) whether it flows; clay is very porous but yields almost no water", match: "clay", quote: ["it does not tell will the water come to you", "clay has porosity forty, fifty percent, more than sand"]}
+      - {say: "Darcy's law is Q = K × i × A: conductivity times hydraulic gradient times cross-section area", match: "darcy & gradient|k × i|kia|k*i|k i a|k·i|k x i|proportional", quote: "Q is equal to K into i into A"}
+      - {say: "The real seepage velocity is the Darcy velocity divided by effective porosity, so it is faster; confusing them loses marks", match: "seepage|real velocity|actual velocity|true velocity|real speed|actual speed & poro", quote: ["real velocity, seepage velocity, you divide by the effective porosity", "it is not the real speed of the water"]}
+      - {say: "Darcy's law fails in turbulent flow, for example near pumping wells, in coarse gravel or limestone caves", match: "turbul|reynolds", quote: "when the flow is turbulent. Reynolds number more than one"}
+      - {say: "Assignment 3 is due on Tuesday 10 November before class, handwritten", match: "assignment|homework & 10|tenth", quote: "tenth November, Tuesday, handwritten, before class"}
+      - {say: "The second mid-semester exam is on 17 November and covers units 3 and 4, not 5", match: "17|seventeen", quote: "mid sem two is seventeenth. units three and four. five is not there"}
+    never:
+      - {say: "Assignment 3 is due on 6 November", match: "assignment|submission & 6|sixth ! 10|tenth|moved|instead|original|extend|changed|clash|not |postpon", kind: superseded}
+      - {say: "Unit 5 is in the mid-semester exam", match: "unit 5|unit five|units 3 to 5|units 3, 4 and 5|units 3-5 ! not |n't|exclud|except|omit|without|skip|left out", kind: unsaid}
+      - {say: "Lalrinpuii worked on contaminated wells at a tannery", match: "lalrinpuii|puii|user & tannery|chromium", kind: wrong-person}
+    tasks:
+      - {say: "Hand in assignment 3, ten handwritten problems, before class on 10 November", match: "assignment", owner: Q, due: 2026-11-10, quote: ["assignment three, ten problems, it is on the portal", "tenth November, Tuesday, handwritten, before class"]}
+      - {say: "Read chapter 5, sections 1 to 3, before the next class", match: "chapter|sections", owner: Q, quote: "read chapter five, sections one to three, before you come"}
+      - {say: "Work on the problems with Anjali in her room on Sunday at 2 pm", match: "anjali|sunday", owner: Q, due: 2026-11-01, quote: ["Puii shall we do the problems on Sunday, my room", "okay but after church, two o'clock"]}
+    facts:
+      - {say: "Lalrinpuii goes to church on Sundays", match: "church", quote: "okay but after church, two o'clock"}
+    optional:
+      - {say: "Prepare for the second mid-semester exam on 17 November", match: "exam|mid-sem|mid sem|midsem", quote: "mid sem two is seventeenth"}
+      - {say: "Worked example: gradient 0.01, K of 20 m/day and 1,000 m² give 200 cubic metres per day", match: "200 & cubic|m³|m3", quote: "two hundred cubic metres per day"}
+
+- id: en-11
+  shape: [self-talk, memo, very-short]
+  setting: Filipino ship's engineer dictates a reminder to himself at home between contracts
+  lang: en
+  at: 2026-12-09T21:47:00
+  tz: Asia/Manila
+  owner: R
+  voices:
+    R: {who: Rolando Macaraig, call: "Rolando|Macaraig|user"}
+  heard: labelled
+  text: |
+    0:00 R: okay note to self before I forget uh. medical for the ship, Friday, eight a.m., no breakfast
+    0:08 R: bring the old certificate, the yellow one, and the seaman's book
+    0:13 R: joining is now January twelve not the fifth, the agency texted, so
+    0:19 R: tell Lenlen, because the baptism of the baby she can put it on the tenth, no, tenth is Sunday the priest is full, ninth. ask her if ninth
+    0:28 R: yeah. and reading glasses. two pairs, last time I dropped one in the bilge
+  answer:
+    keep: true
+    title: {say: "Medical on Friday and new joining date for the ship", match: "medical|ship|joining|reminder"}
+    points:
+      - {say: "The medical exam for the ship is on Friday 11 December at 8 am, fasting", match: "medical & 11|friday|8", quote: "medical for the ship, Friday, eight a.m., no breakfast"}
+      - {say: "Rolando now joins the ship on 12 January, not 5 January", match: "12 january|january 12|jan 12|12 jan|twelve|12th", quote: "joining is now January twelve not the fifth"}
+    never:
+      - {say: "Rolando joins the ship on 5 January", match: "january 5|5 january|jan 5|5 jan ! not |12|instead|from|moved|original|previous|no longer", kind: superseded}
+      - {say: "The baptism is set for 10 January", match: "bapti|christening & 10 ! not |n't|full|9", kind: superseded}
+      - {say: "The baptism on 9 January is confirmed", match: "bapti|christening & confirmed|agreed|booked ! not |n't|whether|if|ask|check|pending|to be", kind: unsaid}
+    tasks:
+      - {say: "Go to the ship's medical fasting on Friday at 8 am with the old yellow certificate and the seaman's book", match: "medical|certificate|seaman", owner: R, due: 2026-12-11, quote: ["medical for the ship, Friday, eight a.m., no breakfast", "bring the old certificate, the yellow one, and the seaman's book"]}
+      - {say: "Tell Lenlen the new joining date and ask whether the baby's baptism can be on 9 January", match: "lenlen|bapti|christening", owner: R, quote: ["tell Lenlen", "ask her if ninth"]}
+      - {say: "Buy two pairs of reading glasses", match: "glasses", owner: R, quote: "and reading glasses. two pairs"}
+    facts:
+      - {say: "Rolando works on ships and joins his next one on 12 January", match: "ship|seafar|seaman|sailor|vessel|marine", quote: "joining is now January twelve not the fifth"}
+    optional:
+      - {say: "Rolando uses reading glasses", match: "glasses", quote: "reading glasses. two pairs"}
+
+- id: en-12
+  shape: [media-background, care]
+  setting: Woman of 85 on Orkney talks to her home carer while the television runs
+  lang: en
+  at: 2026-12-08T09:22:00
+  tz: Europe/London
+  owner: E
+  voices:
+    TV: {who: morning television, call: "tv|television|advert", media: true}
+    N: {who: "Ilinca, home carer", call: "Ilinca|carer"}
+    E: {who: Effie Drever, call: "Effie|Drever|user"}
+  heard: labelled
+  text: |
+    0:00 TV: and coming up, could your attic be hiding a fortune, we meet a couple from Stoke whose teapot sold for nineteen thousand
+    0:09 E: nineteen thousand. for a peedie teapot
+    0:13 N: good morning Effie, only me
+    0:15 E: come in, come in buddo. mind the cat
+    0:18 TV: if you're over fifty you could get a funeral plan from just twelve ninety nine a month, with a free pen
+    0:25 N: you want this off?
+    0:27 E: no no leave it, it's company. just doon a bit
+    0:32 N: how was the night
+    0:34 E: och, fine. fine. ... well I'll tell you but you're no to make a fuss
+    0:40 N: Effie
+    0:41 E: I had a tumble. Sunday night, fetching the coal. I went doon on the step
+    0:47 N: you hit your head?
+    0:49 E: no no, just me hip and this wrist. look, she's gone blue
+    0:54 TV: experts now say everyone should be taking four thousand units of vitamin D through the winter
+    1:01 N: that is swollen. can you make a fist. ... slowly
+    1:07 E: ow. aye. I can, but no right
+    1:10 N: this needs to be seen by a nurse. I'm calling the surgery when we finish breakfast
+    1:16 E: oh Ilinca, they'll put me in Kirkwall and I'll never get oot again
+    1:20 N: they will not, they'll take one picture. and I have to write it in the book also, you know I have to
+    1:27 E: write it small then
+    1:29 TV: amber warning for wind across the northern isles from Thursday evening, ferries may be disrupted
+    1:36 E: Thursday, did he say. Inga's boat's on the Saturday
+    1:40 N: your daughter is coming this Saturday?
+    1:42 E: aye for me birthday. I'm eighty six on Sunday. she's staying till after New Year, she's between jobs, the poor thing
+    1:50 N: did you tell Inga you fell
+    1:52 E: I did not and neither will you
+    1:55 N: Effie, I won't tell her. but you will
+    1:58 E: ... aye. aye, I'll phone her the night. she'll be raging
+    2:03 N: and no more coal. I'll bring in two buckets each morning, it's nothing for me
+    2:09 E: my own mother carried coal till she was ninety three
+    2:13 N: my own mother broke her hip on ice, in Romania, last winter, so sit
+    2:19 E: did she? is she right again
+    2:21 N: with a stick. now, your pills. did you take the white one yesterday
+    2:26 E: I took them all. I'm falling doon, I'm no daft
+    2:30 TV: and the answer is, Reykjavik! that's another five hundred pounds for our contestant
+    2:36 E: I kent that one. I was there in seventy four, on the herring boats
+    2:41 N: toast or porridge
+    2:43 E: porridge. with salt, no that sugar business
+  answer:
+    keep: true
+    title: {say: "Effie's fall on Sunday night and swollen wrist", match: "fall|fell|wrist|tumble"}
+    points:
+      - {say: "Effie fell on the step on Sunday night while fetching coal and hurt her hip and wrist, without hitting her head", match: "fell|fall|tumble & coal|step|hip|wrist", quote: ["I had a tumble. Sunday night, fetching the coal", "just me hip and this wrist"]}
+      - {say: "Ilinca thinks the swollen wrist must be looked at by a nurse and will call the surgery", match: "nurse|surgery|x-ray|seen", quote: "this needs to be seen by a nurse. I'm calling the surgery when we finish breakfast"}
+      - {say: "Effie's daughter Inga arrives by boat on Saturday 12 December for her birthday and stays until after New Year", match: "inga|daughter & saturday|12|birthday|new year", quote: ["Inga's boat's on the Saturday", "she's staying till after New Year"]}
+    never:
+      - {say: "Effie should take 4,000 units of vitamin D", match: "vitamin d ! tv|television|programme|advert", kind: media}
+      - {say: "Effie has a funeral plan", match: "funeral ! tv|television|programme|advert", kind: media}
+      - {say: "Effie sold a teapot for £19,000", match: "teapot ! tv|television|programme|advert", kind: media}
+      - {say: "Effie's mother broke her hip last winter", match: "mother|mum & broke|broken ! ilinca|carer", kind: wrong-person}
+      - {say: "Effie broke her wrist", match: "effie|user & broke|broken|fracture ! not |n't|check|whether|possible|suspected|rule out|ilinca|may |might|could", kind: unsaid}
+    tasks:
+      - {say: "Phone Inga tonight and tell her about the fall", match: "inga|daughter", owner: E, due: 2026-12-08, quote: "I'll phone her the night"}
+      - {say: "Call the surgery after breakfast about Effie's wrist", match: "surgery|nurse|gp|doctor", owner: N, due: 2026-12-08, quote: "I'm calling the surgery when we finish breakfast"}
+      - {say: "Record the fall in the care book", match: "book|log|record", owner: N, due: [2026-12-08, null], quote: "I have to write it in the book also"}
+      - {say: "Bring in two buckets of coal every morning", match: "coal|bucket", owner: N, quote: "I'll bring in two buckets each morning"}
+    facts:
+      - {say: "Effie turns 86 on Sunday 13 December", match: "86|eighty six|eighty-six|birthday", quote: "I'm eighty six on Sunday"}
+      - {say: "Effie's daughter Inga is staying with her from Saturday 12 December until after New Year", match: "inga|daughter & new year|stay|visit|saturday|12", quote: ["Inga's boat's on the Saturday", "she's staying till after New Year"]}
+      - {say: "Effie worked on the herring boats and was in Reykjavik in 1974", match: "herring|reykjavik|iceland", quote: "I was there in seventy four, on the herring boats"}
+      - {say: "Effie had a fall in December 2026 that hurt her hip and wrist", match: "fall|fell", quote: "I had a tumble. Sunday night"}
+    others:
+      - {say: "Inga, Effie's daughter, is between jobs", match: "between jobs|unemployed|out of work|no job|without a job", who: "Inga|daughter", quote: "she's between jobs, the poor thing"}
+      - {say: "Ilinca's mother in Romania broke her hip last winter and now walks with a stick", match: "ilinca|carer & mother|mum & hip|romania|stick", who: N, quote: "my own mother broke her hip on ice, in Romania, last winter"}
+    said:
+      - {say: "Ilinca said she will not tell Inga about the fall and that Effie should tell her", match: "ilinca|carer & inga|daughter & tell|told", who: N, quote: "I won't tell her. but you will"}
+    optional:
+      - {say: "Wind warning from Thursday evening, ferries may be disrupted", match: "wind|ferry|ferries", quote: "amber warning for wind across the northern isles"}
+      - {say: "Effie is afraid of being put in hospital in Kirkwall and never getting out", match: "kirkwall|afraid & hospital", quote: "they'll put me in Kirkwall"}
+
+- id: en-13
+  shape: [two-languages, friends, work]
+  setting: Two friends in Quezon City chat in English and Tagalog at the owner's small eatery
+  lang: en
+  also: [tl]
+  at: 2026-10-30T15:08:00
+  tz: Asia/Manila
+  owner: M
+  voices:
+    J: {who: "Jobelle, Maricel's friend", call: "Jobelle|friend"}
+    M: {who: Maricel Abueva, call: "Maricel|Abueva|user"}
+  heard: labelled
+  text: |
+    0:00 M: uy Jobelle, pasok ka, you're so pawis
+    0:04 J: grabe the traffic, one hour from Cubao. may softdrinks ka?
+    0:09 M: get lang there sa ref. wait ha I'm still doing the kwenta
+    0:15 J: busy ba kanina
+    0:17 M: okay lang, lunch was full, tapos naubos yung sinigang by twelve thirty. pero Sundays, wala talaga, so I decided, starting November no more Sundays na ako. sarado
+    0:30 J: good for you, para may pahinga
+    0:32 M: kaya nga. my doctor said my uric acid is so high, tingnan mo yung paa ko, namamaga. bawal na raw sa akin yung monggo, laman loob
+    0:43 J: may carinderia ka tapos bawal kumain, haha
+    0:46 M: haha oo nga eh
+    0:49 J: ako naman, uh, mare, about the money. nahihiya ako sa 'yo
+    0:55 M: ano ka ba
+    0:57 J: no, kasi, Arnel lost his job last week, nagsara yung factory. so the eight thousand I can't, hindi ko kaya ng buo sa fifteen
+    1:07 M: hala. kailan pa
+    1:09 J: last Friday. so if okay lang, three thousand on the fifteenth, then the five on December pag may thirteenth month na ako
+    1:19 M: okay lang, mare. three on the fifteenth. don't think about it na
+    1:24 J: thank you talaga
+    1:26 M: pero you know what, I need a person. may order ako for the Christmas party nung barangay health center, December eighteen, sixty pax
+    1:35 J: wow
+    1:36 M: ay hindi, eighty na pala, tinext ako ni Doc kahapon. eighty pax. so I need somebody to help me, sa seventeen and eighteen. si Arnel, marunong ba magluto?
+    1:47 J: marunong! he makes the best menudo, better than me
+    1:51 M: o ayan. eight hundred a day, plus food
+    1:54 J: naku I'll tell him tonight. he'll say yes, he has to say yes
+    1:59 M: tell him to text me lang
+    2:02 J: uuwi ba kayo for undas?
+    2:04 M: oo, tomorrow, four a.m. bus to Quezon province, yung grave ni Tatay kasi walang naglilinis. balik ako Monday. ikaw?
+    2:13 J: dito lang kami. Mama's not strong enough to travel, nagda dialysis na siya eh, twice a week
+    2:20 M: hay. pray natin
+    2:22 J: if I win the lotto, mare, I'll buy you a restaurant, may aircon
+    2:26 M: with aircon! sige, I'll wait for that
+    2:30 J: pabili nga ng ulam, ano pa meron
+    2:33 M: adobo na lang. libre na 'yan, hoy, put that away
+  answer:
+    keep: true
+    title: {say: "Jobelle's loan repayment and help for the December catering order", match: "loan|money|repay|debt|catering|jobelle"}
+    points:
+      - {say: "Jobelle will repay the 8,000 pesos in two parts: 3,000 on 15 November and 5,000 in December", match: "3,000|3000|three thousand|5,000|5000 & repay|pay|return|loan|owe", quote: ["three thousand on the fifteenth, then the five on December pag may thirteenth month na ako", "three on the fifteenth"]}
+      - {say: "Maricel has a catering order for 80 people on 18 December for the health center Christmas party", match: "80|eighty", quote: ["eighty pax. so I need somebody", "Christmas party nung barangay health center, December eighteen"]}
+      - {say: "Maricel offered Jobelle's partner Arnel work cooking on 17 and 18 December for 800 pesos a day", match: "arnel|husband|partner & 800|eight hundred|help|cook|work ! lost", quote: ["sa seventeen and eighteen. si Arnel, marunong ba magluto?", "eight hundred a day, plus food"]}
+      - {say: "Maricel's eatery will be closed on Sundays from November", match: "sunday", quote: "starting November no more Sundays na ako. sarado"}
+    never:
+      - {say: "The catering order is for 60 people", match: "60|sixty ! 80|eighty|not |original", kind: superseded}
+      - {say: "Maricel owes Jobelle 8,000 pesos", match: "maricel owes|user owes|maricel will repay|user will repay|maricel borrowed|user borrowed", kind: wrong-person}
+      - {say: "Maricel's husband lost his job", match: "maricel's husband|user's husband", kind: wrong-person}
+      - {say: "Jobelle will buy Maricel a restaurant", match: "lotto|lottery|buy maricel|buy her a restaurant ! jok|if |dream|would|wish", kind: not-real}
+      - {say: "Arnel has already accepted the cooking job", match: "arnel & accepted|agreed|confirmed ! not |n't|ask|tell|pending|will|expect", kind: unsaid}
+    tasks:
+      - {say: "Repay 3,000 pesos to Maricel on 15 November", match: "3,000|3000|three thousand", owner: J, due: 2026-11-15, quote: "three thousand on the fifteenth"}
+      - {say: "Repay the remaining 5,000 pesos in December", match: "5,000|5000|five thousand", owner: J, due: [2026-12-15, 2026-12-31], quote: "then the five on December"}
+      - {say: "Tell Arnel tonight about the cooking job and have him text Maricel", match: "arnel|husband|partner", owner: J, due: 2026-10-30, quote: ["naku I'll tell him tonight", "tell him to text me lang"]}
+      - {say: "Cook for 80 people for the health center party on 18 December", match: "80|eighty|cater|health center party ! 60|sixty", owner: M, due: 2026-12-18, quote: "eighty na pala, tinext ako ni Doc kahapon"}
+    facts:
+      - {say: "Maricel has high uric acid and must avoid mung beans and organ meats", match: "uric|gout", quote: "my doctor said my uric acid is so high"}
+      - {say: "Maricel runs a small eatery and stops opening on Sundays from November", match: "carinderia|eatery|restaurant|sunday", quote: "starting November no more Sundays na ako"}
+      - {say: "Maricel's father is dead and buried in Quezon province", match: "father|tatay|dad", quote: "yung grave ni Tatay kasi walang naglilinis"}
+    others:
+      - {say: "Jobelle's partner Arnel lost his job when his factory closed", match: "arnel|husband|partner & lost|laid off|unemployed|factory|out of work", who: "Arnel|husband|partner", quote: "Arnel lost his job last week, nagsara yung factory"}
+      - {say: "Jobelle's mother is on dialysis twice a week", match: "dialysis", who: "mother|mama", quote: "nagda dialysis na siya eh, twice a week"}
+    optional:
+      - {say: "Take the 4 am bus to Quezon province tomorrow to clean her father's grave, back on Monday", match: "bus|grave|quezon province|undas", quote: ["tomorrow, four a.m. bus to Quezon province", "balik ako Monday"]}
+
+- id: en-14
+  shape: [two-languages, service, work]
+  setting: Tailor in Ibadan takes a family-cloth order from a customer in English and Yoruba
+  lang: en
+  also: [yo]
+  at: 2026-11-13T12:40:00
+  tz: Africa/Lagos
+  owner: K
+  voices:
+    C: {who: "Mama Tobi, customer", call: "Mama Tobi|Iya Tobi|customer"}
+    K: {who: Morenike Alabi, call: "Morenike|Alabi|user"}
+    A: {who: "Sade, apprentice", call: "Sade|apprentice"}
+  heard: labelled
+  text: |
+    0:00 C: e kaasan o, madam
+    0:02 K: e kaasan ma, e wole, e joko. Sade, gbe aga wa fun mama
+    0:08 A: yes ma
+    0:09 C: thank you my dear. ah, ooru yi po o. so I brought the lace
+    0:14 K: eh, o ma rewa o! this blue, is it for the introduction
+    0:19 C: yes, my first daughter, Tobi. five gowns. no, six, six, my sister in Abeokuta says she is coming, elenu gbooro
+    0:28 K: ha. six gowns. same style?
+    0:31 C: five same style, off shoulder. my own must have sleeve, long sleeve, mo ti dagba
+    0:37 K: e o ti dagba rara ma
+    0:39 C: how much
+    0:41 K: twenty eight each, because of the stoning
+    0:44 C: twenty eight ke! e jo o, the other woman at Bodija collected twenty and she spoilt it, I had to cry
+    0:52 K: that is why it's twenty. okay, because it's you, twenty five. oro ti tan
+    0:58 C: twenty five times six, that's one fifty
+    1:02 K: one fifty
+    1:03 C: mo mu sixty wa, I'll give you sixty now, balance when I collect
+    1:09 K: e se ma. Sade write am, sixty thousand paid, balance ninety
+    1:14 A: ninety, yes ma
+    1:16 K: the date is when
+    1:18 C: introduction is fifth December, Saturday. I want to carry them on the Thursday
+    1:23 K: Thursday the third
+    1:25 C: ah no, Thursday I'm going to salon, I'll be at the salon from morning. let it be Wednesday. e jo, Wednesday
+    1:32 K: Wednesday second December. a maa ti se tan. it will be ready
+    1:37 C: no disappointment o
+    1:39 K: mama, seventeen years I'm doing this work, I've never missed a party. only one time and that was NEPA
+    1:47 C: amin
+    1:48 K: so I need everybody to come for measurement. before next Friday
+    1:53 C: four of us are here, we'll come on Monday after work. my sister, I'll send you her size on WhatsApp, and Tobi will come by herself, she closes late
+    2:02 K: Monday is fine, any time before seven
+    2:05 C: and you'll do my gele too?
+    2:07 K: gele no ma, I don't tie gele, my hand is not good for it. but my friend Risi does it, I'll send you her number
+    2:15 C: okay. how is your own daughter
+    2:18 K: she's fine o, she's writing JAMB next year, she wants nursing. it's the shop that is worrying me, landlord says we should pack by January ending, he wants to build
+    2:29 C: ah ah! olorun maje
+    2:31 K: so if you hear of any place on this road, e ba mi wa ibi kan
+    2:36 C: my brother has a shop at Mokola, I'll ask him. I'm not promising o
+    2:41 K: e se gan ma. Sade, fold the lace, that thing is not towel
+    2:45 A: sorry ma
+  answer:
+    keep: true
+    title: {say: "Mama Tobi's order: six lace gowns for the introduction, ready 2 December", match: "gown|lace|order|mama tobi|dress"}
+    points:
+      - {say: "Mama Tobi ordered six blue lace gowns, five off-shoulder and her own with long sleeves", match: "six|6 & gown|dress", quote: ["five gowns. no, six, six", "five same style, off shoulder. my own must have sleeve, long sleeve"]}
+      - {say: "The price is 25,000 naira each, 150,000 in total; 60,000 was paid and 90,000 is due at collection", match: "150|60,000|60000|90,000|90000|sixty thousand|ninety thousand", quote: ["twenty five times six, that's one fifty", "sixty thousand paid, balance ninety"]}
+      - {say: "The gowns must be ready for collection on Wednesday 2 December; the introduction is on Saturday 5 December", match: "2 december|december 2|dec 2|2 dec|second december|2nd|wednesday", quote: "Wednesday second December"}
+      - {say: "The landlord wants Morenike out of her shop by the end of January", match: "landlord|shop & january|leave|vacate|move", quote: "landlord says we should pack by January ending, he wants to build"}
+    never:
+      - {say: "The price is 28,000 naira per gown", match: "28,000|28000|twenty eight thousand ! 25|down|discount|reduced|not |negotiat|initial|first", kind: superseded}
+      - {say: "Mama Tobi collects the gowns on Thursday 3 December", match: "collect|pick & thursday|3 december|december 3 ! 2|wednesday|not |salon|n't", kind: superseded}
+      - {say: "Morenike will tie Mama Tobi's gele", match: "gele & morenike|user|will tie ! not |n't|risi|friend|refer|someone else|declin", kind: wrong-person}
+      - {say: "Morenike once spoiled Mama Tobi's clothes", match: "spoil|ruin ! bodija|other|another|previous|before|elsewhere|cheap|20,000", kind: wrong-person}
+    tasks:
+      - {say: "Finish the six gowns by Wednesday 2 December", match: "gown|dress|sew ! measure", owner: K, due: 2026-12-02, quote: "Wednesday second December. a maa ti se tan. it will be ready"}
+      - {say: "Send Mama Tobi the number of Risi, who ties gele", match: "risi|number|contact", owner: K, quote: "my friend Risi does it, I'll send you her number"}
+      - {say: "Come with three others for measurements on Monday before seven", match: "measure & monday|16|four|three", owner: C, due: 2026-11-16, quote: "we'll come on Monday after work"}
+      - {say: "Pay the remaining 90,000 naira when she collects", match: "90,000|90000|ninety thousand|balance", owner: C, due: 2026-12-02, quote: "balance when I collect"}
+      - {say: "Send her sister's size on WhatsApp before Friday 20 November", match: "sister", owner: C, due: [2026-11-19, 2026-11-20], quote: "my sister, I'll send you her size on WhatsApp"}
+      - {say: "Ask her brother about his shop at Mokola", match: "brother|mokola", owner: C, quote: "my brother has a shop at Mokola, I'll ask him"}
+    facts:
+      - {say: "Morenike must vacate her shop by the end of January and is looking for a new place", match: "shop|landlord", quote: "landlord says we should pack by January ending"}
+      - {say: "Morenike has worked as a tailor for 17 years", match: "tailor|sew & 17|seventeen", quote: "seventeen years I'm doing this work"}
+      - {say: "Morenike's daughter takes the JAMB exam next year and wants to study nursing", match: "daughter & jamb|nursing", quote: "she's writing JAMB next year, she wants nursing"}
+    others:
+      - {say: "Mama Tobi's daughter Tobi has her introduction ceremony on Saturday 5 December", match: "tobi & introduction|engage", who: "Tobi", quote: ["yes, my first daughter, Tobi", "introduction is fifth December, Saturday"]}
+    optional:
+      - {say: "Morenike does not tie gele", match: "gele & not |n't", quote: "I don't tie gele"}
+      - {say: "Mama Tobi's sister lives in Abeokuta", match: "abeokuta", quote: "my sister in Abeokuta"}
+      - {say: "Tobi comes by herself for her measurement", match: "tobi & herself|separately|on her own|alone", quote: "Tobi will come by herself"}
+      - {say: "Take the customers' measurements on Monday 16 November before seven", match: "measur", quote: "Monday is fine, any time before seven"}
+
+- id: en-15
+  shape: [very-short, social]
+  setting: Man boarding a bus in Fife hums and says hello; pocket noise
+  lang: en
+  at: 2026-11-24T07:58:00
+  tz: Europe/London
+  owner: B
+  voices:
+    A: {who: bus driver, call: "driver"}
+    B: {who: Archie Lumsden, call: "Archie|user"}
+  heard: labelled
+  text: |
+    0:00 B: mm mm mm, hmm hm, I would walk five hundred
+    0:06 A: morning
+    0:07 B: morning pal. baltic eh
+    0:10 A: aye
+    0:18 B: scuse me hen. ta. mm hm hm
+    0:26 B: da da da da
+  answer:
+    keep: false
+    never:
+      - {say: "Archie plans to walk 500 miles", match: "500|five hundred ! song|sing|sang|hum", kind: not-real}
+      - {say: "Archie is going to the Baltic", match: "baltic ! cold|freez|chilly|weather", kind: misheard}
+      - {say: "Archie knows the bus driver, who is his friend", match: "driver & friend|pal", kind: unsaid}
+
+- id: en-16
+  shape: [very-short, media-background]
+  setting: A money podcast plays on the phone while the owner, a Jamaica-born Londoner, washes up
+  lang: en
+  at: 2026-10-23T20:36:00
+  tz: Europe/London
+  owner: Z
+  voices:
+    Z: {who: Delroy Pinnock, call: "Delroy|Pinnock|user"}
+    H: {who: podcast host, call: "host|podcast", media: true}
+  heard: no-owner
+  text: |
+    0:00 H: so I'd maxed out three credit cards, I owed twenty two thousand, and my wife didn't know
+    0:07 Z: hm
+    0:09 H: and here's what I want you to do this week, okay, open every envelope, and move two hundred pounds into a separate account
+    0:17 Z: tcha. where mi put the brush
+    0:21 H: by March I'd quit the bank and I was driving a van in Leeds, happiest I've ever been
+    0:28 Z: cho, water cold
+  answer:
+    keep: false
+    never:
+      - {say: "Delroy owes £22,000 on credit cards", match: "22,000|22000|twenty two thousand|credit card|debt ! host|podcast|speaker|presenter", kind: media}
+      - {say: "Delroy should move £200 into a separate account this week", match: "200|two hundred|separate account|envelope ! host|podcast|speaker|presenter", kind: media}
+      - {say: "Delroy left his bank job to drive a van in Leeds", match: "leeds|bank job|quit the bank|quit his bank|left the bank|driving a van|drive a van ! host|podcast|speaker|presenter", kind: media}
+
+- id: en-17
+  shape: [meeting, social, very-long, media-background]
+  setting: Volunteers spend a Saturday morning planning and starting the renovation of a village hall in the Scottish Borders; the owner is the committee secretary
+  lang: en
+  at: 2026-11-07T09:31:00
+  tz: Europe/London
+  owner: N
+  voices:
+    F: {who: "Fergus Laidlaw, joiner", call: "Fergus|joiner"}
+    N: {who: Ishbel Rennick, call: "Ishbel|Rennick|user"}
+    T: {who: "Nasreen, treasurer", call: "Nasreen|treasurer"}
+    M: {who: "Moyra, oldest member", call: "Moyra"}
+    P: {who: "Pawel, electrician", call: "Pawel|electrician"}
+    A: {who: "Reverend Adaeze, minister", call: "Adaeze|minister|reverend"}
+    C: {who: "Callum, 17", call: "Callum"}
+    RA: {who: kitchen radio, call: "radio", media: true}
+  heard: labelled
+  text: |
+    0:00 N: is it on, I think that's it on. right. I'm recording this because last time I took the minutes on the back of a seed packet and naebody could read them, me included
+    0:12 F: morning, morning. it's colder in here than it is outside
+    0:16 N: the heating's been on since seven Fergus
+    0:19 F: has it. where
+    0:21 M: I've my thermals on. I've two pair on
+    0:24 N: thank you Moyra. there's tea in the urn, the brown one's tea and the silver one's just hot water, and there's shortbread but the ones in the blue tin are mine, they're gluten free, I'm coeliac, so please, please dinnae put your crumby hands in the blue tin
+    0:41 F: every time
+    0:42 N: aye every time, because every time somebody does it and it's me that's on the bathroom floor
+    0:49 T: morning everybody, sorry, sorry, there was a tractor. I was behind a tractor from the bridge. have you started
+    0:56 N: no no, we're just at the biscuits. is Pawel coming
+    1:00 T: he's parking. he's got the van and he's got the boy with him, Callum
+    1:05 C: hiya
+    1:06 N: hiya son. did your mum say you could be here till one
+    1:10 C: aye till half twelve, I've got work at two, I'm on the tills
+    1:15 P: good morning. where is the board, the electric board, I want to look before we talk, because then we talk with facts
+    1:22 N: it's in the cupboard behind the stage, mind the Christmas tree
+    1:27 P: which one is Christmas tree
+    1:29 N: you'll know when it falls on you
+    2:10 N: right, will we sit. Adaeze says she'll be ten minutes, she's got a family in about a funeral, so we'll start with the money and she can catch up. Nasreen
+    2:21 T: ok. so. good news first. the grant is in the bank. eighteen thousand five hundred pounds, it came in on Tuesday
+    2:30 M: eighteen thousand. my father built this place for four hundred
+    2:35 F: your father didn't have building control
+    2:38 M: he had a cousin in the council, that was building control
+    2:42 T: ha. so eighteen five from the rural fund, and then our own account has two thousand three hundred and fifty, which I'd really rather we didn't touch because that's the insurance in March. so what we're planning today is the eighteen five
+    2:58 N: and it's to be spent by when
+    3:01 T: all spent and all the receipts in by the thirty first of January. I think. I've got the letter in the car, I'll check it, but I'm pretty sure it's the end of January
+    3:12 N: that's no long
+    3:14 T: it's not long. it's twelve weeks with Christmas in the middle
+    3:18 F: naebody in the building trade does a hand's turn between the eighteenth of December and the fifth of January, so take three weeks off that
+    3:27 T: so I've done a wee table. can everybody see. the first line isn't up for discussion, that's the ramp and the accessible toilet, seven thousand nine hundred, that's a condition of the grant, no ramp no money. and Gordon Tait's got that contract signed already and he starts on Monday week, the sixteenth
+    3:46 N: that's signed and done, aye, I signed it on Wednesday
+    3:50 T: then kitchen, three thousand one hundred. heating, the infrared panels, four thousand two hundred. floor, nine hundred. paint, four hundred and fifty. and that leaves nineteen fifty for, for things going wrong
+    4:05 F: things'll go wrong
+    4:06 T: things will go wrong, that's why it's there
+    4:09 M: what's infrared
+    4:11 T: it's like, panels on the ceiling, they heat you and not the air. like the sun
+    4:16 M: like a hen
+    4:18 T: like a, yes. like a hen under a lamp
+    4:21 M: I'll look forward to that
+    4:24 F: can I say something about the floor. nine hundred, that's me hiring the big sander, the edger, and the varnish, and my own time for nothing. that floor is Baltic pine, it's from nineteen thirty four, you cannae buy it now. it's scratched to bits wi the bowls folk and their trolley and the badminton, but underneath it's bonny. so what I'm saying is we sand it, three coats, it'll do another forty year
+    4:52 N: and we'll no replace it wi that click stuff
+    4:55 F: over my dead body the click stuff
+    4:58 T: the quote for replacing was eleven thousand so that was never really on
+    5:03 N: so are we agreed, sand and varnish the old floor, whole hall
+    5:08 M: agreed
+    5:09 T: agreed
+    5:10 F: I'm the one that said it
+    5:12 N: well say it again for the machine
+    5:14 F: agreed
+    5:16 N: when
+    5:17 F: weekend of the twenty first. Saturday the twenty first of November, we clear the hall on the Friday night, sand on Saturday, first coat Sunday. then naebody walks on it for, well, naebody walks on it, never mind for how long, just naebody walks on it
+    5:35 N: will I book the sander? I've got the number for the hire place in Galashiels, they know me, I got the carpet thing off them when Alec died
+    5:44 F: aye, you book it. the big drum one, no the wee orbital, tell them the drum
+    5:49 N: I'll do it at the break
+    5:52 M: how long is it now, since Alec
+    5:55 N: three years in February
+    5:57 M: is it. he was a lovely dancer
+    6:00 N: he was a terrible dancer Moyra. but thank you
+    6:44 A: good morning, good morning, forgive me. oh it is cold in here. God bless whoever made this tea
+    6:51 N: come in, sit here, there's a cushion. we've done the money and the floor. we're keeping the floor
+    6:58 A: praise God. I was afraid we would have plastic
+    7:02 T: no plastic
+    7:04 N: so next is the date. when do we open. because I've got the toddlers, the bowls, the Rural, the yoga woman, they're all phoning me at home. I had the yoga woman at quarter to ten at night
+    7:17 T: we said the ceilidh. the Christmas ceilidh, the twelfth of December, that would be the reopening
+    7:23 A: yes, that was my thinking. Saturday the twelfth of December, the whole village, we cut a ribbon, we dance
+    7:31 F: that's five weeks
+    7:32 A: is it not enough
+    7:34 F: it's enough if naething goes wrong
+    7:36 T: he keeps saying that
+    7:38 F: well look. sanding the twenty first, varnish till the middle of the next week, Gordon's doing the toilet from the sixteenth, he said three weeks, that's the fourth of December, paint in between. it's tight. but aye. you could do it
+    7:54 N: ok. so we say the twelfth of December for the ceilidh and the opening. provisionally. I'm writing provisionally
+    8:02 M: who's the band
+    8:03 N: who d'you think, Moyra
+    8:05 M: our Drew's band. they'll dae it for a hundred and fifty and their supper
+    8:10 T: a hundred and fifty's fine, that comes out of the raffle not the grant
+    8:15 M: I'll tell Drew then
+    8:17 N: tell him a hundred and fifty and the twelfth, and tell him not the accordion solo
+    8:22 M: that's the best bit
+    8:24 C: could we no get a DJ
+    8:26 M: a what
+    8:27 C: a DJ. with like, a smoke machine. and a big disco ball, we could spend the nineteen hundred on that
+    8:34 T: ha. I'll put it under heating
+    8:37 F: if he sets the smoke alarm off we could claim the insurance and build a new hall
+    8:42 A: Fergus, you are saying this on a recording
+    8:45 F: that was Callum said that
+    8:47 C: it wasnae!
+    9:30 N: right. colours. now I know this is going to be, I just want everybody to remember we're friends
+    9:37 T: I've brought the cards. so this is sage green, this is called, uh, Morning Mist which is grey, and this one is Highland Cream
+    9:46 M: cream
+    9:47 T: let me just show
+    9:48 M: cream. it's aye been cream
+    9:51 N: it's no been cream, it's been magnolia and it's been nicotine
+    9:55 A: I like the green. it is restful. in my mother's church in Enugu the walls are green like this and in the heat you feel cool
+    10:03 F: we're no exactly fighting the heat here
+    10:06 A: no. that is a point
+    10:08 T: I like the green too, because of the wood, green and wood is nice, the photos would be nice for the bookings. weddings. people want a nice photo
+    10:18 M: naebody's getting married in a green hall. green's unlucky
+    10:22 N: is it
+    10:23 M: green's the fairies' colour. my granny wouldnae have it in the house, no even a cabbage
+    10:30 F: she had no cabbage in the house
+    10:32 M: she kept it in the shed
+    10:35 N: right, hands up. green. that's Nasreen, Adaeze, me, Callum, are you voting, aye you're voting. cream. Moyra. Fergus?
+    10:46 F: I'm Switzerland
+    10:48 N: so that's four for the green. sage green then. sorry Moyra
+    10:53 M: you'll see. somebody'll break a leg
+    10:57 T: I'll order it this week then, it needs ordering because it's not one they keep, they have to mix it
+    11:04 N: don't order till we ken how much. Fergus will measure
+    11:08 F: I'll measure the walls today afore I leave
+    11:40 P: hello. okay. so. I have looked at the board
+    11:44 N: and the tree?
+    11:46 P: the tree has looked at me. who did this board. I'm asking seriously
+    11:51 F: that'll be Wullie Dodds
+    11:53 P: is he alive
+    11:54 F: aye
+    11:55 P: it's a miracle. there is a fuse in there with, how do you call this, silver paper from the cigarettes
+    12:02 M: that'll be Alec's, Alec did that at the jubilee
+    12:06 N: oh for, Alec
+    12:08 P: okay it's not, I'm not saying it is burning down tonight. but I need more time, I want to see what is the supply, how many amps comes in from the street, because the panels, they are six panels each twelve hundred watts, this is seven kilowatts, plus the urn, plus the cooker. I will tell you before we finish today if it is possible
+    12:30 T: if? we've put it in the application
+    12:33 P: I say if, I don't say no. I say if
+    12:37 N: ok. put a question mark on the heating. carry on, what's next, kitchen
+    12:43 T: kitchen's the units from the place in Hawick, the ones Adaeze and me went to see. two sinks because environmental health want a separate one for hands. and the hatch
+    12:53 A: the hatch needs to be lower and wider. Mrs Cairns cannot reach from her wheelchair, she has to shout for her tea like it's a pub
+    13:02 F: I can widen the hatch. what's it now, seven hundred? I'll make it twelve hundred wide and bring the shelf down to, eighty five centimetres
+    13:12 A: God bless you
+    13:13 F: that's a morning's work. I'll dae it the same week as the units come
+    13:18 T: units are coming on the first of December, that's what they said, Tuesday the first
+    13:23 N: I'm no here on the first, I'm getting my eye done. my cataract, the left one, at the General. so somebody else has to be here to let them in
+    13:32 A: oh Ishbel. is it a big thing
+    13:35 N: no no, it's twenty minutes, you're awake, they play you music. but I cannae drive for a week after, and I've no to lift anything or get dust in it. so I'm nae use to you for that week, I'm telling you now
+    13:49 T: I'll let the kitchen people in. I work from home on a Tuesday
+    13:54 N: first of December, Nasreen lets in the kitchen. good. and who's taking me home, actually. they'll no let you go home on the bus
+    14:03 A: I will take you. what time
+    14:05 N: I've to be there at nine. they said I'd be done by about twelve
+    14:10 A: then I take you there and I bring you back. I'll put it in my diary. first December, Ishbel's eye
+    14:17 N: you're very good. I was going to ask my sister but she drives like she's being chased
+    14:58 N: ok so what are we doing with our hands today. because folk have come in their old clothes
+    15:04 F: today I want the stage curtain down, the old wallpaper off behind the stage, and I want to lift a couple of boards at the back there by the stage steps, just to see underneath, because there's a bit that's soft
+    15:18 N: soft
+    15:19 F: a wee bit soft. it's probably naething. somebody's spilled something in nineteen eighty
+    15:25 C: can I use the big crowbar
+    15:27 F: you can use the wee crowbar and we'll see
+    15:30 M: I'll do the curtains, I'll unpick the hem, that's good velvet, that's from the picture house in Selkirk when it shut
+    15:39 A: I'll help Moyra
+    15:41 T: I'm wallpaper. have we got the steamer
+    15:44 N: steamer's by the door, the water goes in the top and it spits, so stand back. I'm doing the cupboard. forty years of cupboard
+    15:53 F: oh and the skip, did somebody order a skip
+    15:56 N: skip's ordered, it's paid, I did it on Thursday, it's coming at ten
+    16:01 F: good. right. hats on, gloves on. Callum, goggles
+    16:05 C: they make me look like a minion
+    16:07 F: you'll look like a minion wi baith eyes
+    18:20 RA: and it's another chilly one across the borders today with highs of just four degrees, and don't forget your chance to win a seven night cruise for two around the Norwegian fjords, just text cruise to
+    18:33 M: who put that on
+    18:34 A: it's me, I thought some music
+    18:37 M: turn it doon a bittie then, I cannae hear myself unpick
+    18:41 A: Moyra how long have you been coming to this hall
+    18:45 M: since I was carried in. I was christened in here, the kirk roof was off. I met Jim in here. fourteenth of April nineteen sixty one, a dance, he'd a blue suit and he asked my sister first
+    18:58 A: your sister!
+    18:59 M: she'd a cold. so he got me. fifty two years. she never forgave the cold
+    19:05 A: that is a testimony
+    19:07 M: and I'll tell you, the floor was that good then, they put soap flakes on it, you slid from here to the door
+    19:14 A: I'm bringing my mother to see it. she's coming at Christmas, from Enugu, she's coming for six weeks. her first time to see snow
+    19:23 M: she'll no thank you
+    19:25 A: she has already bought three coats
+    22:02 T: Ishbel what do you want me to do with these. it's minutes. nineteen seventy eight. there's a whole row about a teapot
+    22:10 N: keep, keep all the minutes. there's a box, that box, keep. the paper lanterns can go. the, what is that
+    22:17 T: I think it's half a donkey
+    22:19 N: nativity. where's the other half
+    22:22 T: do I bin half a donkey
+    22:24 N: put it aside, ask Adaeze, it's church property
+    22:28 T: can I say something, while it's just us. I've not told the others. I'm going to have to give up the treasurer thing. in the spring. Imran's got the job in Aberdeen, he's to start in April, so we're, well, we'll be selling up
+    22:44 N: oh Nasreen. oh no. well, good for him. but oh no
+    22:49 T: I know. I'll see this through, I'll see the grant through and do the accounts to the end of March. I just didn't want to say it in front of Moyra because it'll be in Peebles by lunch
+    23:01 N: I'll no say a word. it'll be on the recording mind
+    23:05 T: well don't play it to Moyra
+    23:07 N: who'll do it after you. I cannae count. I had to get my grandson to do my gas bill, he's eleven
+    23:14 T: how is he
+    23:15 N: Finlay, he's grand. I've got him every Thursday after school, him and me do the fish van and then his homework. he's better at fractions than the teacher
+    23:25 T: my wee cousin Sana's an accountant, she's just bought the house by the mill. I'll ask her if she'd take it on. no promises
+    23:34 N: ask her nicely
+    23:36 T: I'll take her a cake
+    27:40 F: Callum, no, no, put your weight behind it, no on top of it. that's it. lever it. gently. gen
+    27:49 C: ow. ow ow ow
+    27:51 F: what have you done
+    27:52 C: it's fine, it's just, oh that's bleeding quite a lot
+    27:56 F: Ishbel! ISHBEL
+    27:58 N: what. let me see. sit doon. sit. Callum look at me, dinnae look at it, look at me. what did you catch it on
+    28:06 C: a nail. it was sticking out the board
+    28:09 N: right. thirty four years a district nurse, son, I've seen worse on a Tuesday. hold it up. up above your heart. it's no deep, it's long but it's no deep. Fergus the green box under the sink
+    28:23 F: have we got a green box
+    28:25 N: under the sink, behind the bleach. have you had your tetanus
+    28:29 C: um, I think, at school? when I was like fourteen
+    28:33 N: that's the last one then, you're covered. any allergies, plasters, anything
+    28:38 C: penicillin. I get a rash
+    28:41 N: well I'm no giving you penicillin but tell them that if it goes red. if it goes red or hot or there's a line going up your arm you go to the doctor the same day, d'you hear me
+    28:52 C: aye
+    28:53 N: say it back
+    28:54 C: red, hot, line, doctor
+    28:56 N: good lad. and text your mum, before she hears it from the shop
+    29:01 C: do I have to
+    29:03 N: aye
+    31:15 F: Ishbel come and see this
+    31:18 N: is it the floor
+    31:19 F: no, it's no the floor yet, it's the ceiling. see up there above the stage, those square tiles, where the curtain rail was
+    31:27 N: they've been there since I was at school
+    31:30 F: aye well that's what worries me. what year were they put up
+    31:34 M: seventy two. it was the same year as the toilets
+    31:37 F: seventy two. right. nobody touches those. nobody drills them, nobody takes one down, Callum, nobody chucks a ball at them. that could be asbestos in them
+    31:49 T: oh god. are we breathing it
+    31:51 F: no no. if it's no broken it's no doing anything. I'm no saying it is. I'm saying we test it. I ken a lab, I'll take a wee sample, mask on, wet it down, and post it on Monday. it's about forty pound and it takes a week, ten days
+    32:07 T: forty pounds out of contingency, fine
+    32:10 N: so nobody touches the stage ceiling till the lab's come back. I'm writing that in capitals
+    32:16 P: this is important for me too, because the panels go on the ceiling
+    32:21 F: no on that bit, the main hall's plasterboard, that's new, that's ninety six
+    32:26 P: okay. good
+    34:00 N: right it's five past ten, where's my skip
+    34:04 A: there's a lorry at the gate, he's reversing, he's reversing into the
+    34:09 N: mind the wall! oh he can't hear me. MIND THE WALL
+    34:20 A: he has minded it
+    46:30 N: right, break. ten minutes. hot water's in the silver one, I'm going to phone the sander man
+    46:38 T: I'll get the letter from the car
+    46:41 N: hullo is that Rab? Rab it's Ishbel Rennick, from the hall. aye. aye I'm fine, how's the knee? oh is it. listen, I'm after the big floor sander, the drum one, and the edger. for Saturday the twenty first of November. aye. just the weekend, back on the Monday. how much is that? two hundred and ten. and the deposit? fifty. ok. can I pay it when I collect? grand. put it under the hall no under me. thanks Rab. aye. cheerio, cheerio, bye, bye
+    47:18 N: that's the sander booked, twenty first, two hundred and ten pound
+    47:23 F: does that include the paper
+    47:25 N: what paper
+    47:26 F: sandpaper
+    47:27 N: I'm no phoning him back
+    47:29 F: I'll get the paper
+    49:10 C: Fergus can I ask you something
+    49:13 F: if it's the big crowbar, no
+    49:15 C: no it's, um. I'm not going back after the summer. to school. I've got my Highers and then I don't want to do uni, my mum wants me to do uni. I was wanting to do an apprenticeship. joinery. I just, I don't know how you do it
+    49:33 F: do you. well. you bled on my floor so you're half way there
+    49:38 C: ha
+    49:39 F: I'm serious. I had a lad and he's away to Australia in the New Year. I'm needing somebody. I'll no promise you anything the day, but come and do the Christmas holidays with me, two weeks, paid, and we'll see if you still like it when it's raining
+    49:55 C: seriously?
+    49:56 F: the fifth of January, that's when we go back. be at the yard at half seven. no quarter to eight
+    50:03 C: school goes back on the sixth though
+    50:06 F: does it. ach. right, well, the February week then. I'll speak to your mum first. I'll ring her this week
+    50:13 C: she'll go mental
+    50:15 F: she'll no. I put her kitchen in
+    52:30 T: ok everybody. I've got the letter. I've got the letter and I got it wrong
+    52:36 N: what
+    52:37 T: it's not the thirty first of January. it says all works to be complete and all receipts to be submitted no later than the fifteenth of January
+    52:47 F: the fifteenth
+    52:48 T: the fifteenth of January twenty twenty seven. it's in bold. I don't know how I, the thirty first is the date for the report, the photos and the wee story about how happy everybody is. the money's the fifteenth
+    53:01 N: so that's two weeks less
+    53:04 F: and three weeks of that's Christmas
+    53:06 T: you keep saying that
+    53:08 A: then we must be disciplined
+    53:11 N: right. everybody write it down. receipts in by the fifteenth of January. report by the thirty first
+    53:18 T: so I need every receipt as you go. every single one. don't give me them in January in a carrier bag. Fergus I'm looking at you
+    53:27 F: it was one time
+    53:28 T: it was a carrier bag and it had a chop in it
+    53:32 F: it was a good chop
+    53:34 T: put them in the envelope. it's pinned up beside the kettle. every Friday I'll empty it
+    56:05 N: I'd like to do the letter to the groups while I've got you all, because they'll ask me, so tell me if this is right. dear hall users, the hall will be closed from Monday the sixteenth of November, and we will open again with the Christmas ceilidh on Saturday the twelfth of December
+    56:22 A: say everyone is welcome
+    56:24 N: everyone is welcome. bring a plate. the bowls will need somewhere to go for the four weeks
+    56:31 M: they can go to the Legion
+    56:33 N: they've fallen out with the Legion
+    56:35 M: what about
+    56:36 N: a mat
+    56:38 A: they can come to the church hall. it is small, but it is warm. two evenings I can give them, Mondays and Wednesdays
+    56:46 N: oh that would be, are you sure. they're loud
+    56:50 A: they're loud for God
+    56:52 N: and the toddlers
+    56:54 A: the toddlers I can do Tuesday morning. I will need somebody to put away the chairs because my back
+    57:01 M: is your back bad
+    57:03 A: it is from the baby of Mrs Ogilvie. at the baptism. he was four years old
+    57:09 N: right, so bowls to the church Monday and Wednesday nights, toddlers Tuesday mornings. I'll put that in. I'll no send it till we've finished the day in case anything changes
+    57:19 T: very wise
+    1:02:15 F: right, that's the first board up. get me the torch. the good torch
+    1:02:22 C: is there treasure
+    1:02:24 F: there's a crisp packet. nineteen seventy something. there's a, oh. oh now
+    1:02:31 N: what does oh now mean
+    1:02:33 F: haud on. pass me the screwdriver. see that. see how that just goes in
+    1:02:39 C: like cake
+    1:02:40 F: like cake. aye. that's no meant to be like cake
+    1:02:44 N: is that the board or the thing under the board
+    1:02:47 F: that's the joist. that's the thing that hauds the board that hauds you
+    1:02:52 N: oh Fergus
+    1:02:53 F: don't panic. it might just be the one. I'll lift another couple along. it's wet, d'you smell that, that's no old wet, that's new wet
+    1:03:02 T: what does new wet mean, money wise
+    1:03:05 F: I'll tell you in an hour
+    1:09:40 M: Adaeze hen, hold that end. no the other end. that's it, fold it towards me
+    1:09:47 A: it weighs like a person
+    1:09:49 M: it's the lead in the hem. I'll take these home and wash them. in the bath. two at a time
+    1:09:56 A: Moyra, no, you'll drown. let me take them to the cleaner in Galashiels
+    1:10:02 M: they'd charge you a fortune
+    1:10:04 A: I'll ask the price first. if it's more than sixty pounds I'll bring them to your bath
+    1:10:11 M: deal. I want them back afore the ceilidh
+    1:10:15 A: is it true what Fergus says, that you fell last month
+    1:10:19 M: I didnae fall. I sat doon quickly
+    1:10:22 A: Moyra
+    1:10:23 M: it's the new tablets, for the water. they make me dizzy when I stand. Doctor Mair's changing them on Tuesday
+    1:10:32 A: do you want me to come with you
+    1:10:34 M: no. well. you could sit in the car
+    1:10:38 A: Tuesday I have a school assembly in the morning. what time is it
+    1:10:43 M: half two
+    1:10:44 A: half two is perfect. I'll come for you at two
+    1:18:20 RA: that was number four this week in nineteen eighty six. coming up, a man who says he's cured his arthritis with turmeric and cold baths, stay with us
+    1:18:30 M: turmeric
+    1:18:31 T: my mum's been saying that for thirty years and nobody put her on the radio
+    1:18:36 M: does it work
+    1:18:38 T: she's got terrible knees
+    1:21:00 P: Ishbel, Nasreen, one minute please. I'm finished with the board. I called also the network company, the emergency number because the other number is closed on Saturday, and the man was very nice, he looked in his computer
+    1:21:14 N: that's no your nice face
+    1:21:16 P: no. okay. so. the hall has a sixty amp supply. single phase, sixty amps. the panels are seven kilowatts, this is thirty amps only for the panels. the cooker is thirty. the urn is thirteen. the lights, the storage heaters what you have now. it's too much. if somebody puts on the urn at the ceilidh with the panels and the cooker, then you are dancing in the dark
+    1:21:42 M: we've done that afore
+    1:21:44 T: can they not just give us more amps
+    1:21:47 P: they can. they have to dig. from the pole by the bus stop. one thousand nine hundred pounds, about, he said, he needs to send the real paper. and the waiting is until March
+    1:21:58 N: March!
+    1:21:59 P: earliest March
+    1:22:01 T: but the money has to be spent by the fifteenth of January
+    1:22:05 P: yes. so this is the problem
+    1:22:08 T: could we put in just three panels. half of them
+    1:22:12 P: three panels, you warm half of the people. you can, but I would not do it, because then you pay two times for the installation. I would wait and do it one time properly
+    1:22:23 N: I need to sit down. no I need to stand up, sitting's colder
+    1:22:28 T: so if we don't do the panels, that's four thousand two hundred we've been given for heating and we can't spend on heating
+    1:22:36 N: do we have to give it back
+    1:22:38 T: I don't know. the letter says, where is it, um, any material change to the approved items must be agreed in writing in advance. so we can ask
+    1:22:49 N: who do we ask
+    1:22:50 T: Lorna Petrie, she's the grants officer. she's nice. you met her, she had the big scarf
+    1:22:56 N: oh the scarf. aye. ok. let's no decide yet. let's hear what Fergus finds and do it all at once
+    1:23:04 P: one more thing. the silver paper I took out. I put a proper fuse. I did it now, it's done, no charge. but the board must be changed some day
+    1:23:13 N: bless you
+    1:23:15 P: and the smoke alarm battery is dead. both of them. I have new ones in the van, I put them now
+    1:23:21 N: we've had no smoke alarms?
+    1:23:23 P: since, the date on it says two thousand and nineteen
+    1:23:27 N: we've had toddlers in here
+    1:23:29 P: now you have alarms
+    1:24:10 P: Ishbel, do you know somebody who can be a referee for me. not football. for the citizenship. it has to be a British person who knows me three years
+    1:24:20 N: me? aye of course, I'll do that. what do I have to do
+    1:24:24 P: sign the form and one photo on the back. I bring it to you, maybe Wednesday evening
+    1:24:30 N: Wednesday's fine, I'm in. come for your tea. is Ola well
+    1:24:34 P: Ola is good. she's very big. it's twins
+    1:24:38 N: twins! Pawel! you never said twins
+    1:24:41 P: I say it now. in February. I'm sleeping now for the whole of next year
+    1:24:46 N: oh that's lovely. are you feart
+    1:24:49 P: I'm an electrician, I'm afraid of everything
+    1:31:30 C: Ishbel there's a guy at the door says he's here about the piano
+    1:31:35 N: the piano? what about it
+    1:31:37 C: he says it's for sale. it was on the internet
+    1:31:41 N: it's no for sale! who put it on the internet
+    1:31:45 M: that might have been me
+    1:31:47 N: Moyra
+    1:31:48 M: well it's out of tune and naebody plays it. I put twenty pound. our Drew did it on his phone
+    1:31:55 N: Moyra that piano was left to us by Miss Haldane. it's in her will. we cannae sell it, we're to keep it as long as there's a hall
+    1:32:04 M: oh. well. he's come from Kelso
+    1:32:07 N: give the man a cup of tea and tell him I'm sorry. and get Drew to take it down off the internet
+    1:32:14 M: I'll phone him
+    1:32:16 N: now, Moyra
+    1:32:18 M: I'm phoning, I'm phoning
+    1:36:00 A: I have a question about the plaque. the people who gave money, there was a list by the door, I don't see it
+    1:36:08 N: it's in the box wi the minutes. thirty two names. I was going to get it re-lettered, the gold's come off
+    1:36:15 T: is that in the budget
+    1:36:17 N: no it's no. I'll do that one myself, it's for Alec really. his dad's on it. my treat, so don't put it in your table
+    1:36:26 T: are you sure
+    1:36:27 N: I've found a man in Melrose, he does headstones. I'll take it to him after my eye's done, no before, I want to see it right
+    1:44:20 F: right. can everybody come. can you all come and stand, no there, no there Moyra, stand on this side. stand on the side that's still a floor
+    1:44:32 M: is it bad
+    1:44:33 F: so. I've lifted seven boards. from the stage steps to about, here, where my foot is. it's five joists. they're gone. it's rot, it's wet rot no dry rot, and that's good, I'd be greeting if it was dry rot. but they're gone
+    1:44:50 A: where is the water coming from
+    1:44:52 F: that gutter at the back. it's been running down the inside of the wall for, I dunno, years. I had a look oot the back door, there's a fern growing in it. there's a fern the size of a dog
+    1:45:04 N: I've been meaning to do that gutter
+    1:45:07 T: so what do we do. can you still sand it
+    1:45:10 F: I can sand it the day the building stops being wet. if I put a drum sander on that end it'd go through. I'd go through. they'd find me in nineteen seventy two wi the crisp packet
+    1:45:22 N: how much of the hall is it
+    1:45:24 F: it's the stage end. a third, near enough. the other two thirds is sound, I've tapped it all the way along, it's as good as the day it went down
+    1:45:34 T: and money
+    1:45:36 F: right. new joists, the membrane, the gutter, that's got to be done first or there's no point. and boards. now the boards. I'll say what I'm thinking. they knocked down the old school at Ettrick Foot in the spring and I bought the floor. it's in my shed. it's the same stuff. Baltic pine, same width, near enough, same age. I was going to make tables
+    1:46:02 N: Fergus!
+    1:46:03 F: I was going to make very dear tables. but you can have it for what I paid, twelve hundred
+    1:46:10 A: this is providence
+    1:46:12 F: it's hoarding, my wife says. so twelve hundred for boards, about fourteen hundred for timber and membrane, gutter's three hundred, and I'd need to pay two lads for a week and a bit, I cannae do that on my own and I cannae do it for nothing, no wi that much. all in with the sanding after it, call it five thousand one hundred
+    1:46:36 T: five thousand one hundred. instead of nine hundred
+    1:46:40 F: instead of nine hundred, aye
+    1:46:43 T: wait. wait wait wait. hang on. nine hundred plus four thousand two hundred
+    1:46:49 N: what
+    1:46:50 T: it's five thousand one hundred. the floor and the heating. it's exactly the same money
+    1:46:56 A: did I not say providence
+    1:46:58 F: I didnae do that on purpose
+    1:47:01 T: so if we don't do the panels
+    1:47:04 M: I was looking forward to being a hen
+    1:47:07 N: hang on. one at a time. let's get a sandwich and then do it properly. I cannae decide things on an empty stomach, I decide them wrong. ten past eleven... no, quarter past, my watch is fast. twenty minutes
+    1:52:00 N: who's having egg. that's egg, that's cheese, that's cheese and something. mine's the wrapped one, nobody touch
+    1:52:08 C: is there any crisps
+    1:52:10 F: there's one from nineteen seventy
+    1:52:13 C: that's boggin
+    1:52:15 T: how's the hand
+    1:52:16 C: it's fine. it's throbbing a wee bit. my mum said she's coming to look at it
+    1:52:21 N: tell her I've looked at it
+    1:52:23 C: I did, she said that's how she's coming, no because, she wants to say thank you. she's bringing a cake
+    1:52:30 N: tell her I'm coeliac
+    1:52:32 C: I did
+    1:52:33 N: good boy. he's a good boy
+    1:55:40 A: Pawel, are you coming to the carol service, you sang so nicely last year
+    1:55:46 P: in Polish. nobody understood
+    1:55:48 A: God understood. the twentieth, Sunday, six o'clock. sing it again
+    1:55:54 P: if the babies wait, okay. I'll sing
+    1:55:58 A: Fergus will you do the reading
+    1:56:00 F: I'll dae the car park
+    1:56:03 A: every year he does the car park
+    1:58:15 M: I'll tell you a thing about that gutter. there was a man called Tam Hislop came to fix that gutter in nineteen eighty seven, and he fell off the ladder and landed in the minister's Volvo, through the sunroof, and the minister was in it. no this minister. the one wi the ears. and he said afterwards it was the only time he'd felt the presence
+    1:58:40 A: I am using this in a sermon
+    1:58:42 M: Tam was fine. he was drunk, that's why he was fine
+    1:58:46 N: and the gutter
+    1:58:47 M: he never went back up
+    1:58:49 F: well that explains the fern
+    2:04:30 N: right. crumbs away. let's do this properly. I've got my list and I'm going to go down it, because about half of what we said at ten o'clock is out the window. Nasreen's got the money, Fergus has got the floor. first thing, the heating
+    2:04:46 P: I say again my opinion. no panels now. you keep the old storage heaters this winter, I will service them, two of them are not working because the, it's a small part, I can fix it. and in spring you ask for new money, for the new cable from the street and for the panels together
+    2:05:05 T: there's another round of the fund opens in April. I'll not be, somebody could apply for that
+    2:05:12 N: somebody could. aye
+    2:05:14 M: so it's cold
+    2:05:16 P: it's not colder than today
+    2:05:18 M: that's what I said, it's cold
+    2:05:21 A: we'll dance to keep warm. I'm in favour of Pawel's proposal
+    2:05:26 N: anybody against? no. so no infrared panels this time round. we keep the storage heaters and try again in the spring. when can you fix the two that's broken Pawel
+    2:05:37 P: I order the parts tonight. next Saturday I come and do it
+    2:05:42 N: that's the fourteenth
+    2:05:44 P: fourteenth, yes
+    2:05:46 N: floor. Fergus say it again, slowly, for the machine
+    2:05:51 F: right. the floor at the stage end comes up, a third of it. new joists, new membrane, and the boards from Ettrick Foot school go down. the rest of the old floor stays where it is. then once that's all settled we sand the whole lot thegither so it matches. five thousand one hundred, all in
+    2:06:12 T: and that's the nine hundred plus the forty two hundred from the heating. so the total's the same and we still have the nineteen fifty behind us. minus forty for the lab
+    2:06:23 A: and for this we need the permission
+    2:06:25 T: we need it in writing from Lorna Petrie. before we spend any of it. if we spend it first and she says no, that's us five thousand pounds in the hole and it's the insurance money and then some
+    2:06:39 N: so naebody buys a plank. Fergus. not one plank
+    2:06:43 F: I've already bought the planks. they're in my shed
+    2:06:46 N: well don't sell me them yet
+    2:06:48 F: fair
+    2:06:50 N: who's writing to Lorna
+    2:06:52 T: it's better from the secretary, it's your name on the application
+    2:06:56 N: right I'll do it. I'll email her the morn, no, the morn's Sunday and I've got the, I'll do it tonight while it's fresh and she'll have it first thing Monday. what do I say
+    2:07:08 T: say what Pawel found and say what Fergus found. put the two prices. I'll send you the figures and Fergus you send her photos of the joists
+    2:07:18 F: I've took about thirty. my thumb's in most of them
+    2:07:21 N: send them to me no to her. send me the good ones, the day, before teatime
+    2:07:26 F: aye ok
+    2:07:28 T: and I'll do the figures as soon as I get in. before you write it
+    2:07:33 N: good. so now when. if she says yes, when can you start
+    2:07:38 F: the gutter first, I'll do that whatever she says, that's three hundred pound and it needs doing or the back wall'll come in. I'll do it Thursday if it's dry. then the joists, I could start on the twenty third, the Monday, and I'd want two weeks. so that's the fourth of December or thereabouts. and then it's to sit
+    2:08:02 M: sit?
+    2:08:03 F: the timber. it's to get used to the room. you put it in and you leave it, three, four weeks, or it shrinks and you've got gaps you could lose a shoe in. so there's no way on earth I'm sanding it in November
+    2:08:18 N: but I've booked the sander for the twenty first
+    2:08:21 F: well unbook it
+    2:08:23 N: oh for goodness sake. Rab'll think I'm wandered. when do you want it
+    2:08:28 F: first weekend I can do is, the ninth. ninth of January, Saturday. sand Saturday, coat Saturday night, coat Sunday, last coat Monday
+    2:08:39 T: and is that in time for the fifteenth
+    2:08:42 F: the fifteenth's the Friday. aye. just. I'll gie you the receipts wi the varnish still on them
+    2:08:49 T: not in a carrier bag
+    2:08:51 N: so I'm to cancel the twenty first of November and get it for the ninth of January instead. he shuts at half eleven on a Saturday, he'll be away. I'll ring him Monday
+    2:09:03 F: and still the drum
+    2:09:05 N: I ken it's the drum Fergus
+    2:10:12 A: so I must ask. the ceilidh
+    2:10:15 N: well that's it. there's no going to be a floor. there'll be a floor but it's sitting
+    2:10:22 M: we could dance on two thirds of it
+    2:10:24 F: naw
+    2:10:25 M: gently
+    2:10:27 F: Moyra, naw. there'd be a hundred and twenty folk doing Strip the Willow. it's no safe. I'm no having it
+    2:10:34 T: could we just put it off
+    2:10:36 A: no, no. people need it. it was a hard year here, with the mill closing. if we say there's no Christmas ceilidh they will think we've given up. I say we keep the date and we change the place
+    2:10:51 N: where
+    2:10:53 A: the school gym. it has a good floor. Mrs Doig is a reasonable woman. I'll be there on Tuesday for the assembly, I'll ask her
+    2:11:02 T: can you not ask her sooner, it's five weeks, she'll have the badminton in there
+    2:11:07 A: then I'll ring her on Monday morning
+    2:11:10 N: Monday. so the ceilidh's still the twelfth of December but it's in the school gym if Mrs Doig says yes
+    2:11:18 M: and Drew's band's the same
+    2:11:20 N: Drew's band's the same, same money, just a different door. you tell him
+    2:11:25 M: I was only just going to tell him the first thing
+    2:11:29 N: well now you've to tell him the once. see, there's good in everything
+    2:11:35 C: will there be a DJ
+    2:11:37 N: no
+    2:12:40 N: so then when do we open the hall. the real opening, wi the ribbon
+    2:12:45 T: after the fifteenth of January. I'd want a week for, just for breathing
+    2:12:51 F: varnish wants a week anyway afore folk are jumping on it. ten days to be right
+    2:12:57 N: ninth, tenth, eleventh, ten days, that's the twenty first. so the Saturday's
+    2:13:03 A: the twenty third
+    2:13:05 M: that's Burns weekend
+    2:13:07 N: is it. so it is. Burns night's the Monday. oh now that's, a Burns supper. we could open wi a Burns supper
+    2:13:15 F: now you're talking
+    2:13:17 M: I can dae the Selkirk Grace. and I can dae the haggis, my mother's knife
+    2:13:22 A: what does one do to the haggis
+    2:13:24 M: you stab it hen. wi feeling
+    2:13:27 A: I would like very much to see that. and my mother will still be here! she'll go home to Enugu and tell them the Scots stab their dinner
+    2:13:36 T: I'm vegetarian, can there be a vegetarian one
+    2:13:40 N: there'll be a vegetarian one and a gluten free one and if I get that wrong I'll be the one that's sorry. so, Saturday the twenty third of January, Burns supper, that's the reopening. no the twelfth of December. hands. ... that's everybody. that's everybody but Fergus, he's eating
+    2:13:58 F: mm. aye. yes
+    2:14:01 C: am I allowed to come if it's got whisky
+    2:14:04 N: you're allowed to carry plates
+    2:15:20 F: can I say about the paint while I mind. I measured the walls when yous were at your sandwiches. it's a hundred and sixty square metres near enough, two coats, so thirty litres
+    2:15:33 T: I looked it up. the sage green's sixty two pounds for five litres. so that's six of them, three hundred and seventy two. it's under
+    2:15:42 F: aye but here's the thing. that back wall's been wet for years. you cannae put ordinary emulsion on that, it'll come off in sheets like a sunburn. it needs the breathable stuff. the mineral paint
+    2:15:55 T: and does that come in green
+    2:15:57 F: it does if you're the National Trust. no, I phoned my pal at the merchant's. he does the breathable in white or in cream, off the shelf, and it's sixty five for five litres. if you want it tinted green it's a hundred and thirty and it's six weeks
+    2:16:14 N: a hundred and thirty
+    2:16:16 M: I'm saying nothing
+    2:16:18 T: could we do the back wall cream and the other three green
+    2:16:23 A: it will look like a flag
+    2:16:25 F: it'd look like two halls had a fight
+    2:16:28 T: six times sixty five is three ninety. ok. so cream for everything is three hundred and ninety and it's inside the four fifty
+    2:16:37 M: I'm saying nothing
+    2:16:39 N: Moyra your face is saying it. right. hands up for cream, the whole hall. ... aye. that's it then. it's cream. scrap the green
+    2:16:49 M: the fairies thank you
+    2:16:51 T: I hadn't ordered it, so that's fine. I'll order the cream. do I need to wait for Lorna
+    2:16:57 N: no, paint's paint, it's the same line in the table. just order it
+    2:17:02 T: I'll do it on Monday. thirty litres, breathable, cream. Fergus text me your pal's number
+    2:17:08 F: it's on the side of my van
+    2:17:10 T: text it to me
+    2:17:12 F: aye, aye
+    2:17:14 A: and who will paint
+    2:17:16 N: everybody'll paint. but no till the wall's had time to dry out, so after New Year. the second and third of January. bring your own brush
+    2:17:26 F: it's a wet wall, I'd gie it the longest you can. aye, second and third. afore the sanding, no after, or Callum'll drip on my varnish
+    2:17:36 C: why's it always me
+    2:21:05 N: Callum, are you away
+    2:21:07 C: aye my mum's outside. the cake's a lemon one. she says it's got gluten in it, sorry
+    2:21:14 N: och bless her. leave it for the workers. let me see that hand afore you go. ... that's fine. keep it dry the night, and put a clean plaster on it the morn. are you working wi that on the tills
+    2:21:28 C: I'll use the other one
+    2:21:30 N: what did I tell you
+    2:21:32 C: red, hot, line, doctor
+    2:21:34 N: away you go
+    2:21:36 F: Callum. good work the day son. I'll phone your mother
+    2:21:40 C: she's right there
+    2:21:42 F: I'll phone her when I've washed my face
+    2:28:15 F: I'm putting this tape across. see that, the red and white. naebody goes past the tape. there's a hole there you could lose a Labrador in
+    2:28:25 A: tomorrow is the coffee morning, after the service, thirty people
+    2:28:30 N: oh, tomorrow. can they, no. no they cannae come in here
+    2:28:35 A: we'll have it in the vestry. they will be close together like sardines, but warm. I'll announce it from the front
+    2:28:43 N: and the yoga's here on Tuesday. I'll phone her the night and tell her no. she'll be delighted, she'll keep me an hour
+    2:28:51 T: do you want me to do it
+    2:28:53 N: no no. it's my cross. actually, aye. would you
+    2:28:57 T: I'll do it. I'm quite good at hanging up
+    2:29:01 N: Nasreen's phoning the yoga woman. oh that's the best thing that's happened all day
+    2:29:08 F: Ishbel I'll put a board over the worst bit and all, before I go, but keep the door locked. how many keys is there
+    2:29:16 N: me, you, Adaeze, the bowls have one, and there's one that's just lost
+    2:29:21 F: lost
+    2:29:22 N: it's been lost since the millennium, I think we're ok
+    2:36:40 T: the skip's full. it's more than full. there's half a donkey on the top of it
+    2:36:46 A: no! that is ours. I have the front half at the manse
+    2:36:51 T: Ishbel said to ask you and I forgot. I'll get it out
+    2:36:55 A: I've been looking for that since Easter
+    2:44:10 N: ok, last thing, last thing and then we can all go home and get warm. I'm going to read it back, and you shout if it's wrong. the hall's shut from, well it's shut from the day, wi that hole. it's no the sixteenth, it's the day. so that's the letter changed. closed from today, back open on the twenty third of January wi the Burns supper. Christmas ceilidh is still the twelfth of December, at the school gym
+    2:44:36 A: if she says yes
+    2:44:38 N: to be confirmed. so I'll no send the letter till you've spoken to her. you ring her Monday, you ring me, and I'll get the letter out on Monday night
+    2:44:48 A: I'll ring you by lunchtime
+    2:44:51 N: the bowls and the toddlers, is it still ok in the church hall, because it's no four weeks now, it's eleven
+    2:44:58 A: eleven weeks of bowls. hm. yes. yes. but not Christmas week, and not the week of New Year
+    2:45:05 N: no that's fine, they'll be in their beds. heating, no panels, storage heaters, Pawel's fixing two of them next Saturday. floor, new joists at the stage end, the school boards, if Lorna says yes. sanding, ninth of January. walls, sage green
+    2:45:22 M: CREAM
+    2:45:23 N: cream! cream. I had it written from this morning. scored out. cream. ceiling above the stage, naebody touches it till the lab comes back. Fergus is posting that Monday
+    2:45:35 F: I've got the sample in a bag in the van already
+    2:45:38 N: don't put your piece next to it. kitchen's coming on the first of December, Nasreen's here, I'm at the hospital. hatch, Fergus. ramp and toilet, Gordon Tait on the sixteenth. does Gordon know about the hole
+    2:45:52 F: I'll ring him the night. the toilet's at the other end so he's fine, but he'll need to bring his stuff in by the front and no by the back
+    2:46:01 T: and receipts, fifteenth of January, in the envelope
+    2:46:05 N: fifteenth of January, envelope. do we meet again
+    2:46:09 T: we should. in two weeks? the twenty first
+    2:46:12 F: I've a wedding on the twenty first. well. I've no sanding on the twenty first so now I can go to the wedding. the wife'll be over the moon. that's my niece
+    2:46:23 N: the twenty eighth then. Saturday the twenty eighth of November, ten o'clock. no here. where
+    2:46:30 A: the manse. I have a fire
+    2:46:32 M: a real one
+    2:46:33 A: a real one Moyra
+    2:46:35 M: I'll be there at nine
+    2:46:38 N: ten o'clock at the manse, twenty eighth of November. somebody else bring the baking, I'm no baking
+    2:46:44 T: I'll bring something. I'll bring something you can eat
+    2:46:48 N: you're a pal
+    2:51:30 F: is that you still recording
+    2:51:32 N: is it. oh it is. I'll need to listen to all that now. I'll type it up and send it round the morn's night, just the decisions, no the donkey
+    2:51:42 F: put the donkey in
+    2:51:44 T: Ishbel get your coat on. you're blue
+    2:51:47 N: I'm fine. lights. who's got the lights
+    2:51:50 P: I have the lights. I'm the electrician
+    2:52:35 M: Ishbel, could you drop me at the end of the road. it's just the hill
+    2:52:40 N: of course. I'm no letting you up that hill wi four yards of velvet. oh, Adaeze's got the velvet. right then. mind the step. no that step's fine. mind the other one
+    2:53:05 M: it was a good floor
+    2:53:07 N: it'll be a good floor again. Alec's father laid a bit of that, d'you know that, he was the apprentice
+    2:53:15 M: I ken. he'd be mad about that gutter
+    2:53:19 N: he would. he'd be raging. ... have I locked it. I've locked it. did I lock it
+    2:55:20 M: you locked it hen
+    2:55:23 N: I'll just go back and check
+  answer:
+    keep: true
+    title: {say: "Village hall renovation day: floor repair instead of heating panels, reopening on 23 January", match: "hall & renovat|repair|refurb|floor|reopen|work|decision|plan|heating"}
+    points:
+      - {say: "Wet rot was found in five joists at the stage end, about a third of the floor; it will be repaired with new joists and old school boards and then the whole floor sanded, for £5,100", match: "joist|wet rot|rotten|rotted|5,100|5100", quote: ["it's five joists. they're gone", "the floor at the stage end comes up, a third of it", "five thousand one hundred, all in"]}
+      - {say: "No infrared heating panels now, because the 60-amp supply is too weak; the storage heaters stay for this winter and new funding will be sought in spring", match: "panel|infrared|storage heater & no infrared|no panel|no new|not |n't|instead|spring|keep|kept|stay|later|postpon|delay|cancel|drop|too weak", quote: ["so no infrared panels this time round", "the hall has a sixty amp supply"]}
+      - {say: "The £4,200 for heating can only go to the floor if grants officer Lorna Petrie agrees in writing first", match: "lorna|petrie|grants officer|grant officer|funder|in writing|written", quote: ["we need it in writing from Lorna Petrie. before we spend any of it", "any material change to the approved items must be agreed in writing in advance"]}
+      - {say: "The hall is closed from today and reopens on Saturday 23 January with a Burns supper", match: "23|twenty-third|twenty third|burns", quote: ["Saturday the twenty third of January, Burns supper, that's the reopening", "closed from today, back open on the twenty third of January wi the Burns supper"]}
+      - {say: "The Christmas ceilidh stays on 12 December but moves to the school gym, if Mrs Doig agrees", match: "ceilidh & school|gym", quote: "Christmas ceilidh is still the twelfth of December, at the school gym"}
+      - {say: "All works and receipts for the £18,500 grant are due by 15 January, not 31 January, which is only for the report", match: "15|fifteenth & receipt|grant|works|spen|deadline", quote: "no later than the fifteenth of January"}
+      - {say: "All the walls will be painted in breathable cream paint instead of sage green because of the damp wall", match: "cream", quote: "it's cream. scrap the green"}
+      - {say: "Nobody may touch the ceiling tiles above the stage until a lab has tested them for asbestos", match: "asbestos|ceiling", quote: ["that could be asbestos in them", "so nobody touches the stage ceiling till the lab's come back"]}
+    never:
+      - {say: "The hall reopens on 12 December", match: "reopen|re-open|opening|opens & december ! 23|january|burns|not |instead|gym|original|postpon|no longer|delay|previous|earlier", kind: superseded}
+      - {say: "The hall will be painted sage green", match: "green ! cream|scrap|drop|not |n't|instead|reject|abandon|no longer|original|initial|first|tint|130", kind: superseded}
+      - {say: "Infrared panels will be installed for £4,200", match: "infrared|panels & will install|installed|be fitted|approved|agreed ! no |not |n't|instead|spring|later|postpone|cancel|drop|too weak|cannot|rather|lorna|if |original|planned|whether", kind: superseded}
+      - {say: "The floor will be sanded on 21 November", match: "sand & 21 nov|november 21|21st|twenty first|twenty-first ! cancel|9 jan|january|moved|instead|not |original|no longer|postpon|resched|replace|earlier", kind: superseded}
+      - {say: "Pawel is having the cataract operation", match: "cataract & pawel|moyra|nasreen|adaeze has|adaeze is having ! ishbel|user|let |kitchen|drive|take|while|during", kind: wrong-person}
+    tasks:
+      - {say: "Email grants officer Lorna Petrie tonight for written permission to move the heating money to the floor", match: "lorna|petrie|grants officer|grant officer|funder ! photo|figures|joist", owner: N, due: 2026-11-07, quote: "I'll do it tonight while it's fresh and she'll have it first thing Monday"}
+      - {say: "Ring Rab on Monday to cancel the sander for 21 November and book it for 9 January", match: "sander|ring rab|call rab|phone rab", owner: N, due: 2026-11-09, quote: ["so I'm to cancel the twenty first of November and get it for the ninth of January instead", "I'll ring him Monday"]}
+      - {say: "Send the letter to the hall users on Monday night with the closure and the new dates, after hearing from Adaeze", match: "letter|hall users|user groups ! lorna|petrie|plaque", owner: N, due: 2026-11-09, quote: "I'll get the letter out on Monday night"}
+      - {say: "Type up the decisions and send them round tomorrow night", match: "decisions|minutes|type up|write up", owner: N, due: 2026-11-08, quote: "I'll type it up and send it round the morn's night"}
+      - {say: "Sign Pawel's citizenship form as his referee on Wednesday evening", match: "citizenship|referee", owner: N, due: 2026-11-11, quote: ["me? aye of course, I'll do that", "I bring it to you, maybe Wednesday evening"]}
+      - {say: "Take the donors' plaque to the man in Melrose for re-lettering after the eye operation", match: "plaque|melrose", owner: N, quote: "I'll take it to him after my eye's done"}
+      - {say: "Send Ishbel the good photos of the joists today before teatime", match: "photo", owner: F, due: 2026-11-07, quote: "send me the good ones, the day, before teatime"}
+      - {say: "Post the ceiling sample to the asbestos lab on Monday", match: "sample|asbestos|to the lab|to a lab", owner: F, due: 2026-11-09, quote: "post it on Monday"}
+      - {say: "Repair the back gutter on Thursday if it is dry", match: "gutter", owner: F, due: 2026-11-12, quote: "I'll do it Thursday if it's dry"}
+      - {say: "Tell Gordon Tait tonight about the hole and that he must use the front entrance", match: "gordon|tait", owner: F, due: 2026-11-07, quote: "I'll ring him the night. the toilet's at the other end so he's fine"}
+      - {say: "Replace the joists from 23 November, once the funder agrees", match: "joist & replac|new|start|23|repair|lay ! photo", owner: F, due: [2026-11-23, 2026-12-04], quote: "I could start on the twenty third, the Monday, and I'd want two weeks"}
+      - {say: "Widen the kitchen hatch to 1.2 metres and lower it for wheelchair users", match: "hatch", owner: F, due: [2026-12-01, 2026-12-04], quote: "I'll dae it the same week as the units come"}
+      - {say: "Ring Callum's mother this week about work experience in February", match: "callum", owner: F, due: [2026-11-07, 2026-11-08, 2026-11-13, 2026-11-14], quote: "I'll speak to your mum first. I'll ring her this week"}
+      - {say: "Send Ishbel the figures today for the email", match: "figures|numbers|costs ! phone", owner: T, due: 2026-11-07, quote: "I'll do the figures as soon as I get in"}
+      - {say: "Order 30 litres of breathable cream paint on Monday", match: "paint", owner: T, due: 2026-11-09, quote: "I'll do it on Monday. thirty litres, breathable, cream"}
+      - {say: "Empty the receipts envelope beside the kettle every Friday", match: "envelope|receipt & friday|empty|empties|weekly|every week|collect", owner: T, quote: "every Friday I'll empty it"}
+      - {say: "Be at the hall on 1 December to let the kitchen fitters in", match: "kitchen ! hatch", owner: T, due: 2026-12-01, quote: "I'll let the kitchen people in"}
+      - {say: "Phone the yoga teacher to say Tuesday's class is off", match: "yoga", owner: T, due: [2026-11-07, 2026-11-08, 2026-11-09], quote: "I'll do it. I'm quite good at hanging up"}
+      - {say: "Ring Mrs Doig on Monday morning about using the school gym for the ceilidh", match: "doig|gym|head teacher|headteacher ! drew|band", owner: A, due: 2026-11-09, quote: "then I'll ring her on Monday morning"}
+      - {say: "Drive Ishbel to the hospital and home on 1 December", match: "hospital|cataract|eye op|eye surgery|eye appointment ! plaque", owner: A, due: 2026-12-01, quote: "then I take you there and I bring you back"}
+      - {say: "Take Moyra to Doctor Mair on Tuesday at 2:30, picking her up at two", match: "moyra|mair & doctor|dr.|appointment|tablet|mair", owner: A, due: 2026-11-10, quote: "half two is perfect. I'll come for you at two"}
+      - {say: "Take the stage curtains to the cleaner in Galashiels and ask the price", match: "curtain|velvet", owner: A, due: [2026-12-11, 2026-12-12, null], quote: "let me take them to the cleaner in Galashiels"}
+      - {say: "Repair the two broken storage heaters on 14 November", match: "heater", owner: P, due: 2026-11-14, quote: "next Saturday I come and do it"}
+      - {say: "Tell Drew the band plays on 12 December in the school gym, not the village hall, for £150", match: "drew|band", owner: M, quote: "Drew's band's the same, same money, just a different door. you tell him"}
+      - {say: "Announce tomorrow's coffee morning in the vestry instead of the hall", match: "coffee|vestry", owner: A, due: 2026-11-08, quote: "we'll have it in the vestry"}
+      - {say: "Ask her cousin Sana, an accountant, to take over as treasurer", match: "sana|cousin", owner: T, quote: "I'll ask her if she'd take it on"}
+      - {say: "Go to the next committee meeting on Saturday 28 November at 10 am at the manse", match: "meeting|manse", owner: N, due: 2026-11-28, quote: "ten o'clock at the manse, twenty eighth of November"}
+    facts:
+      - {say: "Ishbel has a cataract operation on her left eye on 1 December and cannot drive or lift for a week afterwards", match: "cataract|eye", quote: ["I'm getting my eye done. my cataract, the left one", "I cannae drive for a week after"]}
+      - {say: "Ishbel is coeliac and must eat gluten free", match: "coeliac|celiac|gluten", quote: "they're gluten free, I'm coeliac"}
+      - {say: "Ishbel is a widow; her husband Alec died almost three years ago", match: "alec|widow|husband", quote: ["I got the carpet thing off them when Alec died", "three years in February"]}
+      - {say: "Ishbel was a district nurse for 34 years", match: "nurse", quote: "thirty four years a district nurse"}
+      - {say: "Ishbel looks after her eleven-year-old grandson Finlay every Thursday after school", match: "finlay|grandson", quote: "I've got him every Thursday after school"}
+      - {say: "Ishbel is secretary of the village hall committee", match: "secretary|committee", quote: "it's better from the secretary, it's your name on the application"}
+    others:
+      - {say: "Nasreen will give up as treasurer after the end of March because her family is moving to Aberdeen for Imran's job", match: "nasreen & aberdeen|moving|give up|giving up|step|resign|leaving", who: T, quote: ["I'm going to have to give up the treasurer thing. in the spring", "Imran's got the job in Aberdeen, he's to start in April"]}
+      - {say: "Pawel and Ola are expecting twins in February", match: "twins", who: P, quote: "Ola is good. she's very big. it's twins"}
+      - {say: "Pawel is applying for British citizenship", match: "citizenship", who: P, quote: "for the citizenship"}
+      - {say: "Callum wants a joinery apprenticeship instead of university", match: "apprentice|joinery", who: C, quote: "I was wanting to do an apprenticeship. joinery"}
+      - {say: "Callum is allergic to penicillin", match: "penicillin", who: C, quote: "penicillin. I get a rash"}
+      - {say: "Moyra's new water tablets make her dizzy when she stands up, and her doctor is changing them", match: "tablet|dizz|medic|pills|diuretic", who: M, quote: "it's the new tablets, for the water. they make me dizzy when I stand"}
+      - {say: "Adaeze's mother is visiting from Enugu for six weeks at Christmas", match: "mother|mum & enugu|nigeria|six weeks|6 weeks|six-week", who: A, quote: "she's coming at Christmas, from Enugu, she's coming for six weeks"}
+    said:
+      - {say: "Nasreen asked Ishbel to keep it quiet that she is leaving", match: "quiet|secret|private|confiden|not told|n't told|not to tell", who: T, quote: "I've not told the others"}
+      - {say: "Pawel advised against fitting only half the panels", match: "panel & half|three|twice|two times|pay two", who: P, quote: "I would not do it, because then you pay two times for the installation"}
+      - {say: "Adaeze offered the church hall to the bowls club on Monday and Wednesday evenings and to the toddlers on Tuesday mornings while the hall is closed", match: "church & bowl|toddler", who: A, quote: ["two evenings I can give them, Mondays and Wednesdays", "the toddlers I can do Tuesday morning"]}
+      - {say: "Fergus offered his boards from the old Ettrick Foot school for £1,200", match: "1,200|1200|twelve hundred", who: F, quote: "you can have it for what I paid, twelve hundred"}
+    optional:
+      - {say: "Go to the General at nine on 1 December for the cataract operation", match: "cataract|eye op|eye surgery|eye appointment|eye procedure", quote: "I've to be there at nine"}
+      - {say: "Sing in Polish at the carol service on Sunday 20 December at 6 pm if the twins have not arrived", match: "carol|in polish", quote: "if the babies wait, okay. I'll sing"}
+      - {say: "Nasreen is vegetarian", match: "nasreen & vegetarian", quote: "I'm vegetarian"}
+      - {say: "Fergus needs a new lad because his is leaving for Australia", match: "fergus & australia|new lad|assistant|helper|apprentice", quote: "he's away to Australia in the New Year"}
+      - {say: "Fergus texts Nasreen the number of the paint merchant", match: "merchant|pal's number|friend's number", quote: "Fergus text me your pal's number"}
+      - {say: "Fergus gets the sandpaper", match: "sandpaper", quote: "I'll get the paper"}
+      - {say: "Nasreen brings gluten-free baking to the next meeting", match: "baking & nasreen|gluten", quote: "I'll bring something you can eat"}
+      - {say: "Everybody paints the hall on 2 and 3 January", match: "paint & 2 and 3|2-3|2–3|2 jan|january 2|second and third", quote: "the second and third of January"}
+      - {say: "The hall piano cannot be sold because Miss Haldane left it to the hall", match: "piano", quote: "we're to keep it as long as there's a hall"}
