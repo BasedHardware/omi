@@ -541,8 +541,8 @@ Completion transfers to an active survivor only when current descriptions match 
 rows stay visible, as do rows with possible edits or without usable timestamps. Donor provenance and user/external fields stay on their own
 rows. Pending donor delivery markers retire on transfer, so survivor refresh cannot export or reschedule them; donor deletion receipts
 transfer too. Existing duplicate external objects are not deleted or reconciled. Transactions read current rows before writes, check the
-conversation sync revision and account generation, and never fall back to replace on error. Bounds are 200 task documents, 200 identity
-hashes and 400 alias slots; overflow fails closed for that conversation until explicitly resolved. Manual task creation is unaffected;
+conversation sync revision and account generation, and never fall back to replace on error. Refresh and merge allow 2,000 task documents, 2,000 identity
+hashes and 4,000 alias slots; overflow fails closed for that conversation until explicitly resolved. Manual task creation is unaffected;
 rollback sends refreshes through the rewrite below.
 
 New tasks persist atomically with the receipt, then receive vectors, then a durable one-time delivery claim. Exported, completed, deleted,
@@ -567,20 +567,22 @@ Reconciling N existing rows and A additions reads two control/conversation docum
 reads, and writes A tasks and one receipt. Pending P rows add P vector-payload reads, P+2 claim reads and up to P claim writes and P worker
 reads. Donor transfer adds one conversation read, a second query/full-read pair, one patch per donor and the survivor receipt. Retries
 multiply these counts.
-Every other task write (first capture, a second finish, `USER_REPROCESS`, `SERVER_RECOVERY`, merge, first open, or
-preservation disabled) is one transaction in `action_item_refresh.stage_rewrite`. It reads the conversation and all of its
+A manual merge carries touched tasks with `carry_touched` and filters known suggestions with `drop_known`.
+Every rewrite (first capture, a second finish, `USER_REPROCESS`, `SERVER_RECOVERY`, first open, or
+automatic preservation disabled) is one transaction in `action_item_refresh.stage_rewrite`. It reads the conversation and all of its
 task rows, and commits the new tasks, the removals, the receipt and the notes' own task list together, so a stopped worker
 leaves either the old tasks or the new ones, and of two workers the second sees what the first wrote.
 
 - **Only a task nobody touched is replaced:** extracted from the conversation, open, of the current account generation, and
-  with Firestore's `update_time` still equal to its `create_time`. Any later write counts as touched: a completion, a
-  cancellation, an edit, a soft delete, an export marker, an Apple link or a pending push. A suggestion the person
-  accepted is theirs too. Unsure means the task stays. The rollback of a manual merge uses the same rule.
+  known to be untouched by the same check a manual merge uses. A delivery claim alone does not make the task the
+  owner's. A completion, cancellation, edit, soft deletion, export or accepted suggestion does. An unknown history
+  keeps the task.
 - **No new item repeats a task that stays or that the receipt knows is gone or reworded**, by exact identity or the
   conservative near-duplicate rule. An untouched task with the same identity and due time is not written at all.
 - **Tasks linked to an outside app always stay.** That app may hold changes Omi has not read yet. New items are delivered.
 - **The receipt is joined, never replaced.** When it would pass 200 identities or 400 ids, or a conversation with tasks passes
-  200 rows, it is marked `full`: later notes, refreshes included, then leave that conversation's tasks alone.
+  200 rows, it is marked `full`. The rewrite reads at most 201 task documents, including the overflow check.
+  Later notes, refreshes included, then leave that conversation's tasks alone.
 - **The notes' `structured.action_items` follow the person:** done, reworded and redated tasks show so; deleted, cancelled and
   superseded ones are left out. A line is matched by `target_task_id`, else to one task by words, due time and completion.
 - **A deleted or discarded conversation gets no tasks**, except one being restored (`sync_relevance_user_kept`). The
