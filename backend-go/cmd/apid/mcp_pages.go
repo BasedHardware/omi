@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
@@ -61,6 +62,10 @@ func (p *mcpReads) chatText(uid string, r mcpRow) (string, error) {
 	case nil, "", "standard":
 		return text, nil
 	case "enhanced":
+		// As chatsessionstore reads it: plain text on a protected row is an earlier version's edit.
+		if !crypt.IsEnvelope(text) {
+			return text, nil
+		}
 		if p.history != nil {
 			raw, err := p.history.Open(uid, text)
 			if err == nil && utf8.Valid(raw) {
