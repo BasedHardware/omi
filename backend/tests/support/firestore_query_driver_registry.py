@@ -960,7 +960,6 @@ _add(
             'database.action_items.create_action_item',
             'database.action_items.get_action_item_ids',
             'database.action_items.get_active_action_item_by_description',
-            'database.action_items.get_scores',
             'database.action_items.get_visible_action_item_ids',
             'database.action_items.iter_all_action_items',
         ),
@@ -1080,14 +1079,6 @@ _add(
 )
 _add(DriverEntry('database.action_items.get_pending_apple_reminders_sync', base={'uid': UID}))
 _add(DriverEntry('database.action_items.has_completed_action_item', base={'uid': UID}))
-_add(
-    DriverEntry(
-        'database.action_items.get_scores',
-        base={'uid': UID},
-        domains={'date': [None, '2026-01-01']},
-        neutrals={'tz': (timezone.utc, 'presentation tz; does not change filters')},
-    )
-)
 _add(
     DriverEntry(
         'database.action_items.get_visible_action_item_ids',
@@ -3384,7 +3375,6 @@ _add(
     )
 )
 _add(DriverEntry('database.notifications.remove_bulk_tokens', base={'tokens': ['token-1', 'token-2']}))
-_add(DriverEntry('database.notifications.remove_invalid_token', base={'token': 'token-1'}))
 _add(
     DriverEntry(
         'database.notifications.save_token',
@@ -5552,13 +5542,6 @@ _add(
 
 _add(
     DriverEntry(
-        'database.pipeline_ledger.iter_window',
-        base={'start': 0, 'end': 10**12, 'uid': 'u-driver'},
-        domains={'limit': [1, 5000]},
-    )
-)
-_add(
-    DriverEntry(
         'database.pipeline_ledger.iter_global_window',
         base={'start': 0, 'end': 10**12},
         domains={'limit': [1, 5000]},
@@ -5568,13 +5551,6 @@ _add(
     DriverEntry(
         'database.pipeline_ledger.retention_start',
         base={},
-    )
-)
-_add(
-    DriverEntry(
-        'database.pipeline_ledger.census_window',
-        base={'start': 0, 'end': 10**12, 'uid': 'u-driver'},
-        domains={'limit': [1, 5000]},
     )
 )
 _add(

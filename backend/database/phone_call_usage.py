@@ -75,14 +75,3 @@ def reserve_current_month_slot(uid: str, monthly_limit: int) -> Tuple[bool, int,
     except Exception as e:
         logger.error(f'Error reserving phone call quota {e}')
         return True, 0, reset_at
-
-
-@try_catch_decorator
-def increment_current_month(uid: str) -> None:
-    """Atomically bump the current month's call counter by 1."""
-    now = datetime.now(timezone.utc)
-    key = _key(uid, _period_id(now))
-    pipe = r.pipeline()
-    pipe.incr(key, 1)
-    pipe.expire(key, _TTL_SECONDS)
-    pipe.execute()

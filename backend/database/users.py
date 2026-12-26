@@ -1770,20 +1770,6 @@ def delete_user_data(uid: str, *, preserved_plugin_app_ids: Collection[str] | No
 # **************************************
 
 
-def set_conversation_summary_rating_score(uid: str, conversation_id: str, value: int):
-    doc_id = document_id_from_seed('memory_summary' + conversation_id)
-    db.collection('analytics').document(doc_id).set(
-        {
-            'id': doc_id,
-            'memory_id': conversation_id,
-            'uid': uid,
-            'value': value,
-            'created_at': datetime.now(timezone.utc),
-            'type': 'memory_summary',
-        }
-    )
-
-
 def get_conversation_summary_rating_score(conversation_id: str):
     doc_id = document_id_from_seed('memory_summary' + conversation_id)
     doc_ref = db.collection('analytics').document(doc_id)
@@ -2580,12 +2566,6 @@ def get_backend_onboarding_admission(uid: str, *, firestore_client: Any = None) 
         return None
 
 
-def is_backend_onboarding_admitted(uid: str, *, firestore_client: Any = None) -> bool:
-    """Read the server-owned admission without trusting any listen query flag."""
-
-    return get_backend_onboarding_admission(uid, firestore_client=firestore_client) is not None
-
-
 def set_user_onboarding_state(uid: str, onboarding_data: dict, *, firestore_client: Any = None) -> None:
     """Merge only submitted fields; concurrent updates must not replay stale state."""
     if not onboarding_data:
@@ -2593,31 +2573,6 @@ def set_user_onboarding_state(uid: str, onboarding_data: dict, *, firestore_clie
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user_ref = client.collection('users').document(uid)
     user_ref.set({'onboarding': onboarding_data}, merge=[f'onboarding.{field}' for field in onboarding_data])
-
-
-def _s4_subscription_read(uid: str, variant: str, fetch) -> Subscription:
-    # Preserve the original object/observation semantics with both levers off.
-    if not lever_enabled('subscription_cache', uid) and not lever_enabled('request_read_dedupe', uid):
-        return fetch()
-
-    def payload():
-        return fetch().model_dump()
-
-    data = memo(
-        uid,
-        ('subscription', variant),
-        lambda: cached_read(
-            'subscription_cache',
-            uid,
-            variant,
-            payload,
-            seconds=ttl('FSR_SUBSCRIPTION_TTL_SECONDS', 60),
-            validate=lambda value: parse_payload_strict(Subscription, value, document_path=f'users/{uid}'),
-        ),
-    )
-    subscription = parse_payload_strict(Subscription, data, document_path=f'users/{uid}')
-    observe_subscription(uid, subscription)
-    return subscription
 
 
 def get_user_subscription(uid: str, *, firestore_client: Any | None = None, read_only: bool = False) -> Subscription:
