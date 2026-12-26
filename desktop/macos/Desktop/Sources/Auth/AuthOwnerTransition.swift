@@ -19,6 +19,25 @@ func performAuthOwnerTransition<T: Sendable>(
 }
 
 extension AuthService {
+  /// Local storage opens for an account only through an owner transition. A
+  /// launch that could not reach the network keeps the saved account without
+  /// one, so the validation that later succeeds must commit the restore first.
+  func savedOwnerStorageIsOpen(allowAutomationOverride: Bool = AppBuild.isNonProduction) -> Bool {
+    guard let owner = RuntimeOwnerIdentity.currentOwnerId(allowAutomationOverride: allowAutomationOverride)
+    else { return false }
+    return owner == RewindDatabase.currentUserId
+  }
+
+  /// Publish the saved session once its credentials have been validated.
+  func commitRestoredSession(attempt: AuthSessionAttempt) async -> Bool {
+    let userId = storedTokenUserId ?? configuredFirebaseAuth()?.currentUser?.uid
+    guard await commitRestoredSession(userId: userId, email: AuthState.shared.userEmail, attempt: attempt)
+    else { return false }
+    // A Mac that lost its session before this check existed still sends under the previous account.
+    if let userId, AnalyticsManager.shared.forgetPerson(unless: userId) { AnalyticsManager.shared.identify() }
+    return true
+  }
+
   /// Owner uid preserved after light invalidation: signed-out boolean cleared but
   /// `auth_userId` remains until the user completes re-authentication.
   func preservedReauthOwnerId(from defaults: UserDefaults = .standard) -> String? {
@@ -68,6 +87,8 @@ extension AuthService {
     let attemptFence = sessionAttemptFence
     var committed = false
     defer { if !committed { sessionStays() } }
+    endingSessionAttempt = attempt
+    defer { if endingSessionAttempt == attempt { endingSessionAttempt = nil } }
     committed = try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
       plannedNextOwner: { _, previousOwner in
         attemptFence.isCurrent(attempt) ? nil : previousOwner
@@ -101,6 +122,8 @@ extension AuthService {
     beforeClearingCredentials: @escaping @MainActor @Sendable () throws -> Void = {}
   ) async throws -> Bool {
     let attemptFence = sessionAttemptFence
+    endingSessionAttempt = attempt
+    defer { if endingSessionAttempt == attempt { endingSessionAttempt = nil } }
     let committed = try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
       plannedNextOwner: { _, previousOwner in
         attemptFence.isCurrent(attempt) ? previousOwner : previousOwner
