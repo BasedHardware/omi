@@ -170,7 +170,7 @@ async def test_an_answer_without_the_time_stops_only_the_commit_of_an_account_th
     get_all = account.strict.get_all
 
     def leaves_it_out(references, **options):
-        return get_all([ref for ref in references if ref.path != '/'.join(PLACE)], **options)
+        return get_all([ref for ref in references if ref.path != PLACE], **options)
 
     monkeypatch.setattr(account.strict, 'get_all', leaves_it_out)
     monkeypatch.setattr(stored, 'scope', stored.AccountScope(lambda: frozenset({UID} if listed else ())))
