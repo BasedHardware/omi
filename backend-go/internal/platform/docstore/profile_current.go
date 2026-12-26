@@ -2,6 +2,8 @@ package docstore
 
 import (
 	"errors"
+	"maps"
+	"strings"
 	"time"
 
 	"google.golang.org/api/iterator"
@@ -14,6 +16,11 @@ const (
 	profileStampMargin = 10 * time.Minute
 	// More automatic records than this in a row count as a deletion.
 	maxProfileMarkers = 200
+	// The person's own text, kept next to one that was made from it.
+	profileUserText = "user_text"
+	// What the Mac puts between the profile it read and new insights, and how long finding those can take.
+	explorationSeparator = "\n\n--- File Exploration Insights ---\n"
+	explorationTakes     = time.Hour
 )
 
 // automaticMarkers name the records the server writes on its own, which removed no words.
@@ -26,26 +33,96 @@ func automaticMarkers() []string {
 
 // CurrentProfile returns the owner's generated AI profile, or nil when a conversation was deleted
 // after its sources were read. It mirrors current_profile in backend/database/ai_profile_current.py:
-// the person's own edit stays, and a text from an app, whose sources have no known time, lasts until
-// the first deletion. A failed read is an error, so the profile is never served unchecked.
+// the person's own edit stays and comes back when a text made from it ends, and a text from an app,
+// whose sources have no known time, lasts until the first deletion. A failed read is an error, so the
+// profile is never served unchecked.
 func (t TenantReadTx) CurrentProfile(profile map[string]any) (map[string]any, error) {
 	text, ok := profile["profile_text"].(string)
 	if !ok || text == "" || profile["source"] == "user_edit" {
 		return profile, nil
 	}
-	var since, committed time.Time
-	if profile["source"] == "backend" {
-		if at, known := profileTime(profile["sources_read_at"]); known {
-			since, committed = at.Add(-profileStampMargin), at
-		} else if at, known := profileTime(profile["refreshed_at"]); known {
-			since = at.Add(-profileClockMargin)
-		}
-	}
-	deleted, err := t.deletedSince(since, committed)
-	if err != nil || deleted {
+	deleted, err := t.deletedSince(profileWindow(profile))
+	if err != nil {
 		return nil, err
 	}
-	return profile, nil
+	if !deleted {
+		current := maps.Clone(profile)
+		delete(current, profileUserText)
+		return current, nil
+	}
+	if own := ProfileUserText(profile); own != "" {
+		return map[string]any{"profile_text": own, "source": "user_edit", "generated_at": profile["generated_at"]}, nil
+	}
+	return nil, nil
+}
+
+// profileWindow tells from which stamp on a deletion ends this text, and since when the database must
+// have stored it.
+func profileWindow(profile map[string]any) (since, committed time.Time) {
+	source := profile["source"]
+	if source == "backend" || source == "exploration" {
+		if at, known := profileTime(profile["sources_read_at"]); known {
+			return at.Add(-profileStampMargin), at
+		}
+	}
+	if source == "backend" {
+		if at, known := profileTime(profile["refreshed_at"]); known {
+			return at.Add(-profileClockMargin), time.Time{}
+		}
+	}
+	return time.Time{}, time.Time{}
+}
+
+// ProfileUserText returns what the person wrote themselves, also while a text made from it is stored.
+func ProfileUserText(profile map[string]any) string {
+	key := profileUserText
+	if profile["source"] == "user_edit" {
+		key = "profile_text"
+	}
+	text, _ := profile[key].(string)
+	return strings.TrimSpace(text)
+}
+
+// SetProfileText puts a new text and its source into a stored profile. The person's own text stays next
+// to one an app or the server made from it. current is the profile the Mac could read when it added
+// insights, see explorationReadAt.
+func SetProfileText(profile map[string]any, text, source any, current map[string]any, now time.Time) {
+	own := ProfileUserText(profile)
+	for _, key := range []string{"source_memory_ids", "sources_read_at", profileUserText} {
+		delete(profile, key)
+	}
+	profile["profile_text"], profile["source"] = text, source
+	if own != "" && source != "user_edit" {
+		profile[profileUserText] = own
+	}
+	if source == "exploration" {
+		if at, known := explorationReadAt(text, current, now); known {
+			profile["sources_read_at"] = at.UTC().Format(time.RFC3339Nano)
+		}
+	}
+}
+
+// explorationReadAt tells since when a deletion can concern a text the Mac made from the profile it read
+// and new insights. It is unknown if the text it built on is not the one that is used now.
+func explorationReadAt(value any, current map[string]any, now time.Time) (time.Time, bool) {
+	text, _ := value.(string)
+	at := now.Add(-explorationTakes)
+	cut := strings.LastIndex(text, explorationSeparator)
+	if cut < 0 {
+		return at, true
+	}
+	base, _ := current["profile_text"].(string)
+	if strings.TrimSpace(text[:cut]) == "" || !strings.HasPrefix(strings.TrimSpace(base), strings.TrimSpace(text[:cut])) {
+		return time.Time{}, false
+	}
+	if current["source"] == "user_edit" {
+		return at, true
+	}
+	_, read := profileWindow(current)
+	if read.Before(at) {
+		at = read
+	}
+	return at, !read.IsZero()
 }
 
 // deletedSince reports whether the owner deleted a conversation at or after since, or ever when it is

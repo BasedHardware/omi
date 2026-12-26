@@ -8,9 +8,9 @@ from functools import lru_cache
 
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
-from database.ai_profile_current import deleted_since
-from database.conversation_sources import sources_now
-from database.live_sources import State
+from database.ai_profile_current import CLOCK_MARGIN, STAMP_MARGIN, deleted_since
+from database.conversation_markers import has_untrusted
+from database.conversation_sources import summary_can_stay
 from utils import encryption
 from utils.other.list_budget import ListReadBudget
 
@@ -88,8 +88,15 @@ def _fence(row, account, documents):
     }
 
 
+def assert_nothing_deleted(messaging, uid, state, timeout):
+    """What was prepared for this turn may hold a conversation that was deleted since it was read."""
+    read_at = state['prefetch_read_at'] - CLOCK_MARGIN  # The activity digest was read about then.
+    if deleted_since(uid, read_at - STAMP_MARGIN, committed=read_at, client=messaging.db, timeout=timeout):
+        raise PermissionError('Conversation deleted during context preparation')
+
+
 def without_deleted_sources(messaging, uid, state, timeout=RPC_SECONDS):
-    """Forget a summary once a conversation it draws on is deleted. The next refresh writes it again.
+    """Forget a summary once a conversation it draws on is deleted or untrusted. The next refresh writes it again.
 
     A failed read raises, so the caller goes without the summary. One that a server without
     this check wrote or extended can't be checked and is written again: such a server moves
@@ -102,14 +109,16 @@ def without_deleted_sources(messaging, uid, state, timeout=RPC_SECONDS):
         return {}
     deadline = time.monotonic() + timeout
     read_at = datetime.fromisoformat(sources['read_at'])
-    if sources['ids'] == [] or not deleted_since(uid, read_at, client=messaging.db, timeout=timeout):
+    if sources['ids'] == []:
         return state
+    budget = ListReadBudget(deadline_monotonic=deadline)
+    if not deleted_since(uid, read_at, client=messaging.db, timeout=timeout):
+        if not has_untrusted(uid, client=messaging.db, budget=budget):
+            return state
     if sources['ids'] is None:
         return {}
     # Some conversation is gone. Follow every merge to see whether it holds words of this summary.
-    budget = ListReadBudget(deadline_monotonic=deadline)
-    found = sources_now(uid, sources['ids'], client=messaging.db, budget=budget)
-    return {} if any(source.state is State.gone for source in found.values()) else state
+    return state if summary_can_stay(uid, sources['ids'], client=messaging.db, budget=budget) else {}
 
 
 def load(messaging, uid, session_id):
@@ -134,7 +143,13 @@ def load(messaging, uid, session_id):
     if remaining <= 0:
         raise TimeoutError()
     state = without_deleted_sources(messaging, uid, state, remaining)
-    return dict(state, generation=fence['generation'], revision=fence['revision'], prefetch_fence=fence)
+    return dict(
+        state,
+        generation=fence['generation'],
+        revision=fence['revision'],
+        prefetch_fence=fence,
+        prefetch_read_at=documents[0].read_time,
+    )
 
 
 def validate(messaging, uid, session_id, state, timeout):

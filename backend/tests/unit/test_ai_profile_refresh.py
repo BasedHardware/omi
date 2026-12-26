@@ -69,8 +69,12 @@ def nothing_deleted(monkeypatch):
     for module in (ai_profile_current, refresh):  # A second copy of the module imports from the first.
         monkeypatch.setattr(module, 'deleted_since', lambda uid, since: False)
         monkeypatch.setattr(module, 'usable_profile', lambda uid, profile: profile)
+        monkeypatch.setattr(module, 'current_profile', lambda uid, profile: profile)
         monkeypatch.setattr(module, 'sources_read_from', lambda uid: NOW.isoformat())
     monkeypatch.setattr(refresh, 'undeleted_records', lambda uid, rows, client: rows)
+    monkeypatch.setattr(refresh.users_db, 'require_current', lambda uid, profile, client: None)
+    users_db = refresh.users_db
+    monkeypatch.setattr(users_db, 'get_checked_ai_user_profile', lambda uid: users_db.get_ai_user_profile(uid))
 
 
 @pytest.fixture

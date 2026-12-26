@@ -184,6 +184,12 @@ func TestMCPRPCChatLeavesOutAnswersFromDeletedConversations(t *testing.T) {
 		}
 		f.write(root+"messages/"+m.id, row)
 	}
+	for _, id := range []string{"kept", "target"} {
+		f.write(root+"conversations/"+id, rpcDoc{"id": id})
+	}
+	f.write(root+"conversations/moved", rpcDoc{"pre_pairing_quarantined": true})
+	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text b", "text c", "text d"}, []string{"text a", "text e", "isError"})
+	f.write(root+"conversations/moved", rpcDoc{"id": "moved"})
 	f.write(root+"deleted_conversations/gone", rpcDoc{"deleted_at": now})
 	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text b", "text c", "text d", "text e"}, []string{"text a", "null,", "isError"})
 	// A merge only moved the words, until the conversation that holds them is deleted.

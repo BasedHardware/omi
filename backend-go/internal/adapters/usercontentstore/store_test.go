@@ -254,7 +254,8 @@ func TestProfileEndsWithALaterDeletion(t *testing.T) {
 		t.Fatalf("profile after a deletion: %v %v", got, err)
 	}
 	for _, patch := range []usercontent.Record{
-		{"data_sources_used": int64(3)}, {"profile_text": "from an app"}, {"profile_text": "from an app", "source": "exploration"},
+		{"data_sources_used": int64(3)}, {"profile_text": "from an app"},
+		{"profile_text": "another text\n\n--- File Exploration Insights ---\nfiles", "source": "exploration"},
 	} {
 		if got, err := store.PatchProfile(t.Context(), call, patch); err != nil || got == nil || got["profile_text"] != nil {
 			t.Fatalf("%v answered with text a read would not return: %v %v", patch, got, err)
@@ -263,6 +264,46 @@ func TestProfileEndsWithALaterDeletion(t *testing.T) {
 	got, err := store.PatchProfile(t.Context(), call, usercontent.Record{"profile_text": "mine", "source": "user_edit"})
 	if err != nil || got["profile_text"] != "mine" {
 		t.Fatalf("the person's own edit: %v %v", got, err)
+	}
+}
+
+func TestExplorationKeepsWhatThePersonWrote(t *testing.T) {
+	t.Parallel()
+	docs := docstoretest.Open(t)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	store := usercontentstore.New(docs.Store, nil, clock.System{}, nil)
+	write := func(path string, row map[string]any) {
+		if _, err := docs.Raw.Doc(path).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	patch := func(text, source string) usercontent.Record {
+		got, err := store.PatchProfile(t.Context(), call, usercontent.Record{"profile_text": text, "source": source})
+		if err != nil || got["user_text"] != nil {
+			t.Fatalf("patch: %v %v", got, err)
+		}
+		return got
+	}
+	const files = "\n\n--- File Exploration Insights ---\nfiles"
+	write("users/owner", map[string]any{"name": "x"})
+	write("users/owner/deleted_conversations/old", map[string]any{"deleted_at": time.Now().Add(-90 * 24 * time.Hour)})
+	if got := patch("only files", "exploration"); got["profile_text"] != "only files" {
+		t.Fatalf("insights that no deleted conversation is in: %v", got)
+	}
+	patch("mine", "user_edit")
+	if got := patch("mine"+files, "exploration"); got["profile_text"] != "mine"+files || got["source"] != "exploration" {
+		t.Fatalf("insights added to the person's text: %v", got)
+	}
+	if got := patch("mine"+files+files, "exploration"); got["profile_text"] != "mine"+files+files {
+		t.Fatalf("more insights: %v", got)
+	}
+	write("users/owner/deleted_conversations/new", map[string]any{"deleted_at": time.Now()})
+	got, err := store.Profile(t.Context(), call)
+	if err != nil || got["profile_text"] != "mine" || got["source"] != "user_edit" {
+		t.Fatalf("after a deletion only the person's own text stays: %v %v", got, err)
+	}
+	if got := patch("mine"+files, "exploration"); got["profile_text"] != "mine" {
+		t.Fatalf("insights found just before the deletion can come from it: %v", got)
 	}
 }
 

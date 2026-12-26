@@ -2,6 +2,7 @@ package chatreadstore
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -30,12 +31,16 @@ func TestAnswerSourcesNamesEveryCitedConversation(t *testing.T) {
 		"with a task card also": card(Row{"type": "itemLink", "kind": "task", "id": "t", "conversation_id": "c"}),
 	} {
 		row["sender"] = "ai"
-		if got := AnswerSources(row); !slices.Equal(got, []string{"c"}) {
-			t.Errorf("%s: %v", name, got)
+		ids, tools := AnswerSources(row)
+		if tool := strings.HasPrefix(name, "Mac tool") || name == "Mac citation guide"; tool {
+			ids, tools = tools, ids
+		}
+		if !slices.Equal(ids, []string{"c"}) || len(tools) != 0 {
+			t.Errorf("%s: %v %v", name, ids, tools)
 		}
 		row["sender"] = "human"
-		if got := AnswerSources(row); got != nil {
-			t.Errorf("%s: the person's own message has sources: %v", name, got)
+		if ids, tools := AnswerSources(row); ids != nil || tools != nil {
+			t.Errorf("%s: the person's own message has sources: %v %v", name, ids, tools)
 		}
 	}
 }

@@ -263,11 +263,14 @@ class ContextPreparation:
                 try:
                     assert self.store is not None
                     started = time.monotonic()
+                    checks = [(self.store.validate_for_turn, *self.identity, state, FENCE_SECONDS)]
+                    digest = self.tasks[1]
+                    if state.get('summary') or (digest.done() and not digest.cancelled() and digest.result()):
+                        uid = self.identity[0]
+                        checks.append((self.store.assert_nothing_deleted_for_turn, uid, state, FENCE_SECONDS))
                     await measured(
                         'fence_check',
-                        run_blocking(
-                            get_context_executor(), self.store.validate_for_turn, *self.identity, state, FENCE_SECONDS
-                        ),
+                        asyncio.gather(*(run_blocking(get_context_executor(), *check) for check in checks)),
                         timeout=FENCE_SECONDS,
                     )
                     if time.monotonic() - started > FENCE_SECONDS:

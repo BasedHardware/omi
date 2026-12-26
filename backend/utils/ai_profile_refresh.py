@@ -37,7 +37,16 @@ import database.goals as goals_db
 import database.redis_db as redis_db
 import database.users as users_db
 from database._client import get_firestore_client
-from database.ai_profile_current import SOURCE_USER_EDIT, deleted_since, sources_read_from, usable_profile
+from database.ai_profile_current import (
+    SOURCE_USER_EDIT,
+    USER_TEXT,
+    ProfileSourcesDeleted,
+    current_profile,
+    deleted_since,
+    sources_read_from,
+    usable_profile,
+)
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
@@ -243,13 +252,17 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
     """Synthesize and write; returns (stored profile, written). Raises ``RefreshError`` without writing."""
     now = datetime.now(timezone.utc)
     sources_read_at = sources_read_from(uid)
-    previous = users_db.get_ai_user_profile_fresh(uid) or {}
+    stored = users_db.get_ai_user_profile_fresh(uid) or {}
+    try:
+        previous = current_profile(uid, stored) or {}
+    except ConversationMarkersUnavailable as error:
+        raise RefreshError('ai_profile_refresh_unavailable') from error
     previous_text = str(previous.get('profile_text') or '').strip()
     sources, conversation_inputs = collect_sources(uid, now)
     if sources.total_items() == 0:
         raise RefreshError('ai_profile_insufficient_data')
     user_edited = previous.get('source') == SOURCE_USER_EDIT
-    merge_previous = user_edited or (not _strict_memory_gate_enabled() and bool(usable_profile(uid, previous)))
+    merge_previous = user_edited or not _strict_memory_gate_enabled()
     try:
         synthesis = profile_llm.synthesize_ai_user_profile(
             uid,
@@ -271,16 +284,23 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
         'source_memory_ids': sources.source_memory_ids[: synthesis.memory_count],
         'source': SOURCE_BACKEND,
     }
+    if user_edited:  # Their own words come back if a deletion retires the text made from them.
+        profile[USER_TEXT] = previous_text
     # The user may have edited or deleted the profile while the model ran; their
     # change wins (atomically) and is folded in by the next refresh.
-    if not users_db.write_ai_user_profile_if_unchanged(
-        uid, previous_text, profile, effect_source=effect_source, conversation_inputs=conversation_inputs
-    ):
+    stored_text = str(stored.get('profile_text') or '').strip()
+    try:
+        written = users_db.write_ai_user_profile_if_unchanged(
+            uid, stored_text, profile, effect_source=effect_source, conversation_inputs=conversation_inputs
+        )
+    except ProfileSourcesDeleted as error:
+        # A task or a chat answer it used can lose its conversation while the model runs.
+        raise RefreshError('ai_profile_refresh_superseded') from error
+    except ConversationMarkersUnavailable as error:
+        raise RefreshError('ai_profile_refresh_unavailable') from error
+    if not written:
         logger.info('event=ai_profile_refresh outcome=superseded uid=%s', uid)
         return usable_profile(uid, users_db.get_ai_user_profile_fresh(uid)) or {}, False
-    # A task or a chat answer it used can lose its conversation while the model runs.
-    if not usable_profile(uid, profile):
-        raise RefreshError('ai_profile_refresh_superseded')
     logger.info(
         'event=ai_profile_refresh outcome=written uid=%s items=%d chars=%d sources=%s',
         uid,
@@ -288,7 +308,7 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
         len(synthesis.profile_text),
         ','.join(synthesis.data_sources_used),
     )
-    return profile, True
+    return usable_profile(uid, profile) or {}, True
 
 
 def _release_in_progress(uid: str) -> None:
@@ -321,7 +341,7 @@ def _refresh_under_cooldown(uid: str, effect_source: ConversationEffectSource | 
     except Exception:
         return 'lock_unavailable'
     try:
-        if not is_stale(usable_profile(uid, users_db.get_ai_user_profile_fresh(uid))):
+        if not is_stale(current_profile(uid, users_db.get_ai_user_profile_fresh(uid))):
             return 'fresh'
         if not generated_compute_allowed(uid, 'memories'):
             return 'compute_denied'
@@ -354,7 +374,7 @@ def refresh_if_stale(uid: str, *, effect_source: ConversationEffectSource | None
     try:
         if not uid or not automatic_refresh_enabled():
             return 'disabled'
-        if not is_stale(users_db.get_ai_user_profile(uid)):
+        if not is_stale(users_db.get_checked_ai_user_profile(uid)):
             return 'fresh'
         if deleted_since(uid, datetime.now(timezone.utc) - QUIET_AFTER_DELETION):
             return 'recent_deletion'  # More may follow; the next trigger looks again.
@@ -385,6 +405,9 @@ def refresh_if_stale(uid: str, *, effect_source: ConversationEffectSource | None
     except RefreshError as error:
         logger.info('event=ai_profile_refresh outcome=%s uid=%s', error.code, uid)
         return error.code
+    except ConversationMarkersUnavailable:
+        logger.info('event=ai_profile_refresh outcome=deletion_state_unavailable uid=%s', uid)
+        return 'deletion_state_unavailable'  # The stored profile may be good. The next trigger looks again.
     except Exception as error:
         logger.warning('event=ai_profile_refresh outcome=error uid=%s exc=%s', uid, type(error).__name__)
         return 'error'

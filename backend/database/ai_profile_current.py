@@ -2,11 +2,14 @@
 
 import logging
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from typing import Any, Optional
 
+from cachetools import LRUCache
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_data_plane_firestore_client
+from database.conversation_effect_fence import ConversationEffectFenced
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -32,6 +35,21 @@ AUTOMATIC_FIELDS = (
 MAX_RECORDS = 200
 SOURCE_BACKEND = 'backend'
 SOURCE_USER_EDIT = 'user_edit'
+SOURCE_EXPLORATION = 'exploration'
+# The person's own text, kept next to one that was made from it.
+USER_TEXT = 'user_text'
+# What the Mac puts between the profile it read and new insights, and how long finding those can take.
+EXPLORATION_SEPARATOR = '\n\n--- File Exploration Insights ---\n'
+EXPLORATION_TAKES = timedelta(hours=1)
+# How far this server has read each owner's records, so the next check reads newer ones only.
+# After this long it reads them all again, in case one was stored with an old stamp.
+CHECKED_FOR = timedelta(hours=1)
+_checked: LRUCache = LRUCache(maxsize=20_000)
+_checked_lock = Lock()
+
+
+class ProfileSourcesDeleted(ConversationEffectFenced):
+    """A conversation was deleted after the sources of a new profile were read."""
 
 
 def _time(value: Any) -> Optional[datetime]:
@@ -83,6 +101,40 @@ def deleted_since(
             budget.charge(max(1, read))
 
 
+def _window(profile: dict) -> tuple[Optional[datetime], Optional[datetime]]:
+    """From which stamp on a deletion retires this text, and since when the database must have stored it."""
+    source = profile.get('source')
+    read = _time(profile.get('sources_read_at')) if source in (SOURCE_BACKEND, SOURCE_EXPLORATION) else None
+    if read:
+        return read - STAMP_MARGIN, read
+    written = _time(profile.get('refreshed_at')) if source == SOURCE_BACKEND else None
+    return written and written - CLOCK_MARGIN, None
+
+
+def _outdated(uid: str, profile: dict, *, client: Any, timeout: Optional[float], budget: Any) -> bool:
+    """``deleted_since`` for this text. What an earlier check here has read is not read again."""
+    client = client if client is not None else get_data_plane_firestore_client()
+    since, committed = _window(profile)
+    key, started = (id(client), uid, since, committed), datetime.now(timezone.utc)
+    with _checked_lock:
+        _, full, last, retired = _checked.get(key) or (None, None, None, False)
+    if not full or started - full > CHECKED_FOR:
+        full, last = started, None
+    elif retired:
+        return True  # A deletion is final.
+    newer = max(filter(None, (since, last and last - STAMP_MARGIN)), default=None)
+    retired = deleted_since(uid, newer, committed=committed, client=client, timeout=timeout, budget=budget)
+    with _checked_lock:
+        _checked[key] = (client, full, started, retired)  # Holding the client keeps its id its own.
+    return retired
+
+
+def user_text(profile: dict) -> Optional[str]:
+    """What the person wrote themselves, also while a text made from it is the stored one."""
+    text = profile.get('profile_text') if profile.get('source') == SOURCE_USER_EDIT else profile.get(USER_TEXT)
+    return (text.strip() or None) if isinstance(text, str) else None
+
+
 def current_profile(
     uid: str,
     profile: Optional[dict],
@@ -91,25 +143,62 @@ def current_profile(
     timeout: Optional[float] = CHECK_SECONDS,
     budget: Any = None,
 ) -> Optional[dict]:
-    """The stored profile, or ``None`` when it may hold a conversation that is deleted now. Raises if unreadable.
+    """The profile to use, or ``None`` when it may hold a conversation that is deleted now. Raises if unreadable.
 
     Every deletion commits its record first, on every server version and under a legal
     hold, so that record alone retires the profile. The deletion itself does no extra work.
-    The person's own edit is their text and stays. Only this server knows when it read a
-    profile's sources: a text from an app lasts until the first deletion.
+    The person's own edit is their text and stays, and it comes back when a text made from it
+    is retired. Only this server knows when it read a profile's sources: a text from an app
+    lasts until the first deletion.
     """
     if not profile or not profile.get('profile_text') or profile.get('source') == SOURCE_USER_EDIT:
         return profile
-    ours = profile.get('source') == SOURCE_BACKEND
-    read, written = (_time(profile.get(key)) if ours else None for key in ('sources_read_at', 'refreshed_at'))
-    since = read - STAMP_MARGIN if read else written and written - CLOCK_MARGIN
     try:
-        outdated = deleted_since(uid, since, committed=read, client=client, timeout=timeout, budget=budget)
+        outdated = _outdated(uid, profile, client=client, timeout=timeout, budget=budget)
     except ListReadBudgetExhausted:
         raise
     except Exception as error:
         raise ConversationMarkersUnavailable('Deletions unavailable') from error
-    return None if outdated else profile
+    if not outdated:
+        return {key: value for key, value in profile.items() if key != USER_TEXT}
+    own = user_text(profile)
+    return (
+        {'profile_text': own, 'source': SOURCE_USER_EDIT, 'generated_at': profile.get('generated_at')} if own else None
+    )
+
+
+def require_current(uid: str, profile: dict, *, client: Any) -> None:
+    """Refuse to store a text when a conversation was deleted since its sources were read.
+
+    Not a read of the transaction that stores it: that would make a deletion wait for it. A deletion
+    during the commit itself still retires the text for every reader.
+    """
+    since, committed = _window(profile)
+    try:
+        outdated = deleted_since(uid, since, committed=committed, client=client)
+    except Exception as error:
+        raise ConversationMarkersUnavailable('Deletions unavailable') from error
+    if outdated:
+        raise ProfileSourcesDeleted('a source of the profile was deleted')
+
+
+def exploration_read_at(uid: str, text: str, existing: dict, *, client: Any) -> Optional[str]:
+    """Since when a deletion can concern a text the Mac made from the profile it read and new insights.
+
+    ``None`` if that is not known: the text it built on is not the one that is used now.
+    """
+    base, separator, _ = text.rpartition(EXPLORATION_SEPARATOR)
+    known = [datetime.now(timezone.utc) - EXPLORATION_TAKES]
+    if separator:
+        current = usable_profile(uid, existing, client=client) or {}
+        if not base.strip() or not str(current.get('profile_text') or '').strip().startswith(base.strip()):
+            return None
+        if current.get('source') != SOURCE_USER_EDIT:
+            read = _window(current)[1]
+            if read is None:
+                return None
+            known.append(read)
+    return min(known).isoformat()
 
 
 def usable_profile(uid: str, profile: Optional[dict], **options: Any) -> Optional[dict]:

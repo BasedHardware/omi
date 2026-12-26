@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from google.api_core.exceptions import Aborted, DeadlineExceeded, GoogleAPICallError, InvalidArgument, RetryError
 from google.cloud.firestore_v1 import FieldFilter
 
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import LIST_READ_MIN_RPC_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
@@ -82,6 +83,25 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
         if timeout <= 0:
             raise ConversationMarkersUnavailable()
         return bool(list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)))
+    except Exception as exc:
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+
+
+def has_untrusted(uid: str, *, client=None, budget=None, timeout: float = 2.0) -> bool:
+    """Whether the owner has a recording that may be someone else's. None of its words may be used again."""
+    from database._client import db
+    from google.cloud.firestore_v1.base_query import Or
+
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+
+    marked = Or([FieldFilter(QUARANTINE_FIELD, '==', True), FieldFilter('home_hidden_reason', '==', QUARANTINE_REASON)])
+    client = db if client is None else client
+    rows = client.collection('users').document(uid).collection('conversations').where(filter=marked).select([])
+    try:
+        if budget is not None:
+            budget.charge()
+            timeout = min(timeout, budget.rpc_timeout())
+        return bool(list(rows.limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)))
     except Exception as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 

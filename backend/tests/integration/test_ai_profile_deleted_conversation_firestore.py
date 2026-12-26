@@ -44,6 +44,12 @@ def store(db, stored):
     user(db).set({'ai_user_profile': stored})
 
 
+@pytest.fixture(autouse=True)
+def another_server():
+    """Each test starts without what earlier checks have read."""
+    ai_profile_current._checked.clear()
+
+
 def budget():
     return ListReadBudget(deadline_monotonic=time.monotonic() + 30)
 
@@ -132,6 +138,7 @@ def test_which_profile_is_used_after_a_deletion(db, stored, deleted, used):  # n
     store(db, stored)
     assert users_db.get_ai_user_profile(UID) == stored
     delete(db, 'gone', **deleted)
+    ai_profile_current._checked.clear()  # The one with a time in the past was there before.
     assert users_db.get_ai_user_profile(UID) == (stored if used else None)
 
 
@@ -268,7 +275,135 @@ def test_saving_text_after_a_deletion_asks_for_a_new_profile(db, monkeypatch):  
 def test_a_refresh_an_older_server_began_before_the_deletion_is_not_used(db):  # noqa: F811
     began = datetime.now(timezone.utc)
     delete(db, 'gone')
-    # That server stores its result after the deletion and knows nothing about it.
-    assert users_db.write_ai_user_profile_if_unchanged(UID, '', profile(written=began), firestore_client=db)
+    store(db, profile(written=began))  # It stores its result after the deletion and knows nothing about it.
     assert users_db.get_ai_user_profile(UID) is None
     assert ai_profile_refresh.is_stale(users_db.get_ai_user_profile(UID))
+
+
+def refresh_outcome(monkeypatch, **redis):
+    for name, value in {
+        'try_acquire_ai_profile_auto_cooldown': True,
+        'try_acquire_ai_profile_refresh_lock': True,
+        'release_ai_profile_refresh_lock': None,
+    }.items():
+        monkeypatch.setattr(ai_profile_refresh.redis_db, name, lambda *args, value=value, **kwargs: value)
+    monkeypatch.setattr(ai_profile_refresh, 'generated_compute_allowed', lambda *args: True)
+    return ai_profile_refresh.refresh_if_stale(UID)
+
+
+@pytest.mark.parametrize('failing', [1, 2, 3, 4])
+def test_a_failed_check_never_replaces_a_good_profile(db, generate, monkeypatch, failing):  # noqa: F811
+    """The first check decides whether a new one is due, the later ones what it is made from and whether it is stored."""
+    good = profile(written=datetime.now(timezone.utc) - (timedelta() if failing == 1 else timedelta(days=2)))
+    store(db, good)
+    checks, check = [], ai_profile_current.deleted_since
+
+    def unsteady(*args, **kwargs):
+        checks.append(args)
+        if len(checks) == failing:
+            raise TimeoutError
+        return check(*args, **kwargs)
+
+    monkeypatch.setattr(ai_profile_current, 'deleted_since', unsteady)
+    new = ProfileSynthesis(profile_text='- Buys tape', data_sources_used=['tasks'], item_count=1)
+    monkeypatch.setattr(ai_profile_refresh.profile_llm, 'synthesize_ai_user_profile', lambda *args, **kwargs: new)
+    outcome = refresh_outcome(monkeypatch)
+    assert len(checks) >= failing and 'unavailable' in outcome, (outcome, len(checks))
+    assert user(db).get().to_dict()['ai_user_profile'] == good
+
+
+@pytest.mark.parametrize('source', ['user_edit', 'backend'])
+def test_a_refused_refresh_stores_nothing(db, generate, source):  # noqa: F811
+    before = profile(source)
+    store(db, before)
+    with pytest.raises(ai_profile_refresh.RefreshError, match='ai_profile_refresh_superseded'):
+        generate(lambda: delete(db, 'kept'))
+    assert user(db).get().to_dict()['ai_user_profile'] == before
+
+
+def test_a_deletion_during_the_write_itself_goes_through_and_ends_the_profile(db, generate, monkeypatch):  # noqa: F811
+    check, took = users_db.require_current, []
+
+    def deleted_right_after(*args, **kwargs):
+        check(*args, **kwargs)
+        started = time.monotonic()
+        delete(db, 'kept')  # Between the last check and the commit.
+        took.append(time.monotonic() - started)
+
+    monkeypatch.setattr(users_db, 'require_current', deleted_right_after)
+    generate()
+    assert len(took) == 1 and took[0] < 2, 'the deletion waited for the profile'
+    assert user(db).get().to_dict()['ai_user_profile']['profile_text'] == '- Buys tape'
+    assert users_db.get_ai_user_profile(UID) is None
+
+
+def test_the_persons_own_text_comes_back_when_the_text_made_from_it_ends(db, generate):  # noqa: F811
+    store(db, profile('user_edit'))
+    generate()
+    current = users_db.get_ai_user_profile(UID)
+    assert current['profile_text'] == '- Buys tape' and 'user_text' not in current
+    delete(db, 'gone')
+    current = users_db.get_ai_user_profile(UID)
+    assert (current['profile_text'], current['source']) == (TEXT, 'user_edit')
+    assert ai_profile_refresh.is_stale(current)
+    generate()  # It is the correction of the next one again.
+    assert generate.seen.options == {'past_profiles': [TEXT], 'latest_past_user_edited': True}
+    generate()  # One later it has done its work, as before.
+    assert 'user_text' not in user(db).get().to_dict()['ai_user_profile']
+
+
+FILES = ai_profile_current.EXPLORATION_SEPARATOR + 'files'
+
+
+def test_file_insights_keep_what_the_person_wrote(db):  # noqa: F811
+    def explore(text):
+        return users_db.update_ai_user_profile(UID, profile_text=text, source='exploration')
+
+    delete(db, 'old', at=NOW - timedelta(days=90))
+    store(db, profile('user_edit'))
+    for text in (TEXT + FILES, TEXT + FILES + FILES):
+        answer = explore(text)
+        assert answer['profile_text'] == text and 'user_text' not in answer
+        assert users_db.get_ai_user_profile(UID)['profile_text'] == text
+    delete(db, 'new')
+    assert users_db.get_ai_user_profile(UID)['profile_text'] == TEXT
+    assert explore(TEXT + FILES)['profile_text'] == TEXT  # Found just before the deletion, so they can come from it.
+    assert users_db.update_ai_user_profile(UID, profile_text='New words', source='user_edit')['source'] == 'user_edit'
+    assert 'user_text' not in user(db).get().to_dict()['ai_user_profile']
+
+
+@pytest.mark.parametrize(
+    ('before', 'text', 'used'),
+    [
+        pytest.param(None, 'files', True, id='only files'),
+        pytest.param(profile(sources_read_at=NOW.isoformat()), TEXT + FILES, True, id='added to the profile in use'),
+        pytest.param(profile(), TEXT + FILES, False, id='added to a profile without a read time'),
+        pytest.param(profile('client'), TEXT + FILES, False, id='added to an app text'),
+        pytest.param(profile(sources_read_at=NOW.isoformat()), 'Old words' + FILES, False, id='added to another text'),
+    ],
+)
+def test_file_insights_after_an_old_deletion(db, before, text, used):  # noqa: F811
+    delete(db, 'old', at=NOW - timedelta(days=90))
+    time.sleep(0.05)
+    if before:
+        if before.get('sources_read_at'):
+            before = {**before, 'sources_read_at': datetime.now(timezone.utc).isoformat()}
+        store(db, before)
+    answer = users_db.update_ai_user_profile(UID, profile_text=text, source='exploration')
+    assert (answer.get('profile_text') == text) is used
+
+
+def test_a_check_reads_each_deletion_record_once(db):  # noqa: F811
+    store(db, profile())
+    for i in range(20):
+        at = datetime.now(timezone.utc) - timedelta(minutes=30)
+        user(db).collection('deleted_conversations').document(str(i)).set({'deleted_at': at, 'empty_recording': True})
+
+    def cost():
+        allowance = budget()
+        assert conversations_v3_context.profile(UID, allowance)['profile_text'] == TEXT
+        return allowance.max_documents - allowance.remaining_documents - 1  # The account itself.
+
+    assert [cost(), cost(), cost()] == [20, 1, 1]
+    delete(db, 'later')
+    assert 'profile_text' not in conversations_v3_context.profile(UID, budget())

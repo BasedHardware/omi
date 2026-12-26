@@ -28,7 +28,7 @@ class _Ref:
 
 @pytest.fixture
 def reads(monkeypatch):
-    """The message query, and the read of each source: its row (never stored here) and its deletion marker."""
+    """The message query, and the read of each source: its row (always stored here) and its deletion marker."""
     client, query, markers = MagicMock(), MagicMock(), MagicMock()
 
     def collection(name):
@@ -41,7 +41,7 @@ def reads(monkeypatch):
         exists = {snapshot.id: snapshot.exists for snapshot in markers(refs, **options)}
         return [
             SimpleNamespace(
-                id=ref.id, reference=ref, exists=exists[ref.id] and ref.path.startswith('deleted_'), to_dict=dict
+                id=ref.id, reference=ref, exists=exists[ref.id] or not ref.path.startswith('deleted_'), to_dict=dict
             )
             for ref in refs
             if ref.id in exists

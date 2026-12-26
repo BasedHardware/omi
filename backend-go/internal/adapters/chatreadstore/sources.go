@@ -3,6 +3,7 @@ package chatreadstore
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -19,15 +20,20 @@ var (
 
 // AnswerSources lists the conversations a stored answer cites, as answer_sources does in
 // backend/database/conversation_sources.py. The person's own messages are their own words.
-func AnswerSources(row Row) []string {
+// tools holds the ids that only a tool call names: those can be something else than a conversation.
+func AnswerSources(row Row) (ids, tools []string) {
 	if row["sender"] == "human" {
-		return nil
+		return nil, nil
 	}
 	seen := map[string]bool{}
-	var ids []string
-	add := func(value any) {
+	add := func(value any, tool bool) {
 		id, ok := value.(string)
-		if ok && segment(id) && !seen[id] && len(id) <= 1500 && utf8.ValidString(id) && !reservedID.MatchString(id) {
+		if !ok || !segment(id) || len(id) > 1500 || !utf8.ValidString(id) || reservedID.MatchString(id) {
+			return
+		}
+		if tool {
+			tools = append(tools, id)
+		} else if !seen[id] {
 			seen[id], ids = true, append(ids, id)
 		}
 	}
@@ -38,11 +44,13 @@ func AnswerSources(row Row) []string {
 			cited(metadata, add)
 		}
 	}
-	return ids
+	slices.Sort(tools)
+	tools = slices.DeleteFunc(slices.Compact(tools), func(id string) bool { return seen[id] })
+	return ids, tools
 }
 
 // cited walks cards, evidence and provenance: every shape names a conversation by one of these fields.
-func cited(value any, add func(any)) {
+func cited(value any, add func(id any, tool bool)) {
 	switch node := value.(type) {
 	case []any:
 		for _, item := range node {
@@ -59,17 +67,17 @@ func cited(value any, add func(any)) {
 	}
 }
 
-func named(node Row, add func(any)) {
+func named(node Row, add func(id any, tool bool)) {
 	for _, key := range []string{"conversation_id", "conversationId", "source_conversation_id"} {
-		add(node[key])
+		add(node[key], false)
 	}
 	for _, key := range []string{"memories_id", "cited_conversation_ids"} {
 		for _, id := range optional[[]any](node[key]) {
-			add(id)
+			add(id, false)
 		}
 	}
 	for _, linked := range optional[[]any](node["memories"]) {
-		add(optional[Row](linked)["id"])
+		add(optional[Row](linked)["id"], false)
 	}
 	for _, typed := range [][3]string{
 		{"kind", "conversation", "id"},
@@ -80,12 +88,12 @@ func named(node Row, add func(any)) {
 		{"referenceKind", "conversation", "sourceID"},
 	} {
 		if node[typed[0]] == typed[1] {
-			add(node[typed[2]])
+			add(node[typed[2]], false)
 		}
 	}
 }
 
-func toolCall(node Row, add func(any)) {
+func toolCall(node Row, add func(id any, tool bool)) {
 	for _, key := range []string{"inputDetails", "output"} {
 		text, ok := node[key].(string)
 		if !ok {
@@ -94,7 +102,7 @@ func toolCall(node Row, add func(any)) {
 		for _, match := range toolSources.FindAllStringSubmatch(text, -1) {
 			for _, id := range listedIDs.FindAllString(match[1], -1) {
 				if lower := strings.ToLower(id); lower != "null" && lower != "none" {
-					add(id)
+					add(id, true)
 				}
 			}
 		}

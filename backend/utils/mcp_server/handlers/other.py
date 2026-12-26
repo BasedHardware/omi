@@ -14,7 +14,7 @@ import database.goals as goals_db
 import database.screen_activity as screen_activity_db
 import database.users as users_db
 from database._client import db
-from database.conversation_markers import ConversationMarkersUnavailable, has_markers
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_sources import reusable_messages
 from database.person_aliases import normalized_person_alias
 import database.vector_db as vector_db
@@ -201,22 +201,20 @@ def get_chat_messages_by_received(uid: str, limit: int, offset: int) -> Dict[str
 
     It takes a short or empty page for the end, so an answer left out is replaced by the next message.
     """
+    if offset > 100000:
+        return get_chat_messages(uid, {"limit": limit, "offset": offset})
     budget = ListReadBudget(
         deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS,
-        max_documents=4 * offset + LIST_READ_DEFAULT_MAX_DOCUMENTS,
+        max_documents=4 * offset + LIST_READ_DEFAULT_MAX_DOCUMENTS,  # A page passes the earlier ones again.
     )
-    wanted, start = offset + limit + 1, 0
+    wanted, place = offset + limit + 1, 0
     shown: List[tuple[int, Dict[str, Any]]] = []
     try:
-        if offset > 100000 or not has_markers(uid, client=chat_db.db, budget=budget):
-            return get_chat_messages(uid, {"limit": limit, "offset": offset})
-        while len(shown) < wanted:
-            size = wanted - len(shown)
-            rows = chat_db.get_messages(uid, limit=size, offset=start, caller_checks_sources=True, budget=budget)
+        for rows in chat_db.iter_main_chat_batches(uid, wanted, budget=budget):
             kept = {id(row) for row in reusable_messages(uid, rows, client=chat_db.db, budget=budget)}
-            shown += [(start + i, row) for i, row in enumerate(rows) if id(row) in kept]
-            start += len(rows)
-            if len(rows) < size:
+            shown += [(place + i, row) for i, row in enumerate(rows) if id(row) in kept]
+            place += len(rows)
+            if len(shown) >= wanted:
                 break
         budget.check()
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:

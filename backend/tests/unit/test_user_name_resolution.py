@@ -32,6 +32,7 @@ def sources(monkeypatch):
     document.exists = True
     document.to_dict.return_value = {}
     deleted = client.collection.return_value.document.return_value.collection.return_value
+    deleted.where.return_value = deleted  # A second check asks for newer records only.
     deleted.select.return_value.limit.return_value.stream.return_value = []
     cache = Mock()
     monkeypatch.setattr(auth, '_firebase_get_user', firebase)

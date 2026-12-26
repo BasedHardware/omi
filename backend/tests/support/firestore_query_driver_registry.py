@@ -1478,6 +1478,13 @@ _add(
 _add(DriverEntry('database.chat.iter_all_messages', base={'uid': UID}, neutrals={'batch_size': _PAGE}))
 _add(
     DriverEntry(
+        'database.chat.iter_main_chat_batches',
+        base={'uid': UID, 'first': 2},
+        neutrals={'budget': _BUDGET},
+    )
+)
+_add(
+    DriverEntry(
         'database.chat.save_message',
         base={'uid': UID, 'text': 'shape-text', 'sender': 'user'},
         domains={'app_id': [None, 'app-1'], 'session_id': [None, 'sess-1']},
@@ -1797,6 +1804,17 @@ _add(
             'timeout_limit': (2.0, 'bounds transcript RPCs only'),
             'budget': (None, 'timeout and accounting only'),
             'client': (None, 'defaults to the shared Firestore client'),
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.conversation_markers.has_untrusted',
+        base={'uid': UID},
+        neutrals={
+            'client': (None, 'defaults to the shared Firestore client'),
+            'timeout': (2.0, 'RPC deadline only'),
+            'budget': (None, 'timeout and accounting only'),
         },
     )
 )

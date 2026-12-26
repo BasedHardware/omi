@@ -13,6 +13,7 @@ from database.conversation_markers import (
     ConversationMarkersUnavailable,
     deleted_ids,
     has_markers,
+    has_untrusted,
 )
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.other.list_budget import ListReadBudget
@@ -185,18 +186,22 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
-def answer_sources(message) -> set[str]:
-    """Conversations a stored answer cites. The person's own messages are their own words."""
+def _cited(message, tools: bool) -> set[str]:
     if message.get('sender') == 'human':
         return set()
-    cited = chain(memory_conversation_ids(message), _public_sources(message), _tool_sources(message))
+    cited = chain(memory_conversation_ids(message), _public_sources(message), _tool_sources(message) if tools else ())
     return {key for key in cited if isinstance(key, str) and names_a_document(key)}
+
+
+def answer_sources(message) -> set[str]:
+    """Conversations a stored answer cites. The person's own messages are their own words."""
+    return _cited(message, tools=True)
 
 
 def sources_now(uid: str, ids: Iterable[str], *, client, budget=None) -> 'dict[str, Source]':
     """Where the words of each cited conversation are now, through every merge. Raises if that can't be read.
 
-    Empty for an owner who never deleted a conversation, which one read shows.
+    Empty for an owner without a deleted or untrusted conversation, which two reads show.
     """
     from database import live_sources
 
@@ -207,7 +212,8 @@ def sources_now(uid: str, ids: Iterable[str], *, client, budget=None) -> 'dict[s
     for _ in range(2):  # A second try within the same time.
         try:
             if not has_markers(uid, client=client, budget=budget):
-                return {}
+                if not has_untrusted(uid, client=client, budget=budget):
+                    return {}
         except ConversationMarkersUnavailable:
             continue
         found = live_sources.read(uid, ids, client=client, budget=budget)
@@ -216,16 +222,37 @@ def sources_now(uid: str, ids: Iterable[str], *, client, budget=None) -> 'dict[s
     raise ConversationMarkersUnavailable('Conversation visibility unavailable')
 
 
-def kept_records(uid: str, rows: list[T], cited: list[set[str]], *, client, budget=None) -> list[tuple[T, set[str]]]:
-    """The rows without a deleted source, each with its sources and the conversations that took those over."""
+def _refused(found: 'dict[str, Source]') -> set[str]:
     from database.live_sources import State
 
+    return {key for key, source in found.items() if source.state is State.gone or not source.reusable}
+
+
+def _missing(found: 'dict[str, Source]') -> set[str]:
+    from database.live_sources import State
+
+    return {key for key, source in found.items() if source.state is State.missing}
+
+
+def summary_can_stay(uid: str, ids: Iterable[str], *, client, budget=None) -> bool:
+    """Whether a text drawn from the ids that ``kept_messages`` returned may still be used."""
+    found = sources_now(uid, ids, client=client, budget=budget)
+    return not (_refused(found) | _missing(found))
+
+
+def kept_messages(uid: str, messages: list[dict], *, client, budget=None) -> list[tuple[dict, set[str]]]:
+    """The messages whose words may be used again, each with the conversations that hold what it cites.
+
+    A conversation that is gone without a trace was deleted or merged before either left a record,
+    so an answer that cites it is left out too. A tool call can name an id that is no conversation.
+    """
+    cited = [answer_sources(message) for message in messages]
     found = sources_now(uid, set().union(*cited), client=client, budget=budget)
-    gone = {key for key, source in found.items() if source.state is State.gone}
+    refused, missing = _refused(found), _missing(found)
     return [
-        (row, ids | {found[key].id for key in ids if key in found})
-        for row, ids in zip(rows, cited)
-        if ids.isdisjoint(gone)
+        (message, {held for key in ids - missing for held in (key, found[key].id if key in found else key)})
+        for message, ids in zip(messages, cited)
+        if ids.isdisjoint(refused) and (ids.isdisjoint(missing) or _cited(message, tools=False).isdisjoint(missing))
     ]
 
 
@@ -234,24 +261,26 @@ def undeleted_records(uid: str, rows: list[T], *, client) -> list[T]:
     cited = [
         {key for key in memory_conversation_ids(r) if isinstance(key, str) and names_a_document(key)} for r in rows
     ]
-    return [row for row, _ in kept_records(uid, rows, cited, client=client)]
+    refused = _refused(sources_now(uid, set().union(*cited), client=client))
+    return [row for row, ids in zip(rows, cited) if ids.isdisjoint(refused)]
 
 
 def reusable_messages(uid: str, messages: list[dict], *, client, budget=None) -> list[dict]:
-    """Leave out answers that cite a deleted conversation when old chat feeds new text.
+    """Leave out answers that cite a deleted or untrusted conversation when old chat feeds new text.
 
     The chat itself keeps them. If the deletion records can't be read, every answer
     that cites a conversation is left out. A caller with a budget gets the error instead:
     its reader pages through the chat and can ask for the same page again.
     """
-    cited = [answer_sources(message) for message in messages]
     try:
-        return [message for message, _ in kept_records(uid, messages, cited, client=client, budget=budget)]
-    except ConversationMarkersUnavailable:
+        return [message for message, _ in kept_messages(uid, messages, client=client, budget=budget)]
+    except ConversationMarkersUnavailable as error:
         if budget is not None:
             raise
-        logger.warning('event=chat_answer_reuse outcome=deletion_state_unavailable')
-        return [message for message, ids in zip(messages, cited) if not ids]
+        logger.warning(
+            'event=chat_answer_reuse outcome=deletion_state_unavailable exc=%s', type(error.__cause__ or error).__name__
+        )
+        return [message for message in messages if not answer_sources(message)]
 
 
 def removed_text_risk(uid: str, ids: set[str]) -> str | None:

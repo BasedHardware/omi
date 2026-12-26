@@ -322,8 +322,11 @@ def _iter_user_data_export_from_spool(
     yield "{\n"
 
     profile = cast(JsonRecord | None, get_user_profile(uid))
-    if profile and profile.get('ai_user_profile') and not current_profile(uid, profile['ai_user_profile']):
+    if profile and profile.get('ai_user_profile'):
+        current = current_profile(uid, profile['ai_user_profile'])
         profile = {key: value for key, value in profile.items() if key != 'ai_user_profile'}
+        if current:
+            profile['ai_user_profile'] = current
     if audio is not None:
         audio.account(profile or {})
     yield ('  "profile": ' + _dumps_record(profile if profile else {}, indent=2) + ",\n")

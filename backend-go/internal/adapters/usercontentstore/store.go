@@ -294,8 +294,23 @@ func (s *Store) PatchProfile(ctx context.Context, c apix.Call, patch record) (us
 	if err != nil {
 		return nil, err
 	}
-	var profile record
-	now := s.clock.Now().UTC().Format("2006-01-02T15:04:05.999999+00:00")
+	var profile, before, seen record
+	at := s.clock.Now().UTC()
+	now := at.Format("2006-01-02T15:04:05.999999+00:00")
+	if patch["source"] == "exploration" {
+		// An unreadable check only means that the new text ends with the next deletion, however old.
+		_ = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+			var row struct {
+				Profile record `firestore:"ai_user_profile"`
+			}
+			if _, readErr := tx.Get(nil, &row); readErr != nil {
+				return readErr
+			}
+			current, checkErr := tx.CurrentProfile(row.Profile)
+			before, seen = row.Profile, current
+			return checkErr
+		})
+	}
 	err = s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		var row struct {
 			Profile record `firestore:"ai_user_profile"`
@@ -308,16 +323,17 @@ func (s *Store) PatchProfile(ctx context.Context, c apix.Call, patch record) (us
 			profile = record{}
 		}
 		if value, ok := patch["profile_text"]; ok {
-			delete(profile, "source_memory_ids")
-			delete(profile, "sources_read_at")
-			profile["profile_text"] = value
 			source, explicit := patch["source"]
 			if !explicit {
 				source = "client"
 			} else {
 				profile["generated_at"] = now
 			}
-			profile["source"] = source
+			current := seen
+			if before["profile_text"] != profile["profile_text"] {
+				current = nil // Someone wrote another text since.
+			}
+			docstore.SetProfileText(profile, value, source, current, at)
 		}
 		for _, key := range []string{"generated_at", "data_sources_used"} {
 			if value, ok := patch[key]; ok {

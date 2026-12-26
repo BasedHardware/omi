@@ -678,6 +678,22 @@ def get_messages_reconcile_page(
     return messages, next_cursor, has_more
 
 
+def iter_main_chat_batches(uid: str, first: int, *, budget: ListReadBudget) -> Iterator[List[Dict[str, Any]]]:
+    """The rows ``get_messages`` pages through with ``caller_checks_sources``, newest first, each read once."""
+    messages = db.collection('users').document(uid).collection('messages')
+    query: Any = messages.where(filter=FieldFilter('plugin_id', '==', None))
+    query = query.order_by('created_at', direction=firestore.Query.DESCENDING)
+    size, page = first, query
+    while True:
+        documents = budgeted_stream_list(page.limit(size), budget)
+        rows = [typed_message_document(document) for document in documents]
+        shown = [row for row in rows if not is_automatic_chat_message(row) and row.get('reported') is not True]
+        yield [_prepare_message_for_read(row, uid) or row for row in shown]
+        if len(documents) < size:
+            return
+        size, page = 100, query.start_after(documents[-1])
+
+
 def iter_all_messages(uid: str, batch_size: int = 1000) -> Iterator[Dict[str, Any]]:
     """Yield all chat messages for a user, decrypted, in batches. Used for streaming data export."""
     user_ref = db.collection('users').document(uid)

@@ -30,6 +30,7 @@ from tests.unit.test_conversation_delete_accept import (  # noqa: F401 - fixture
 from utils import ai_profile_refresh as refresh
 from utils.mcp_server.handlers import other as mcp_other
 
+REAL = {'usable_profile': current.usable_profile, 'current_profile': current.current_profile}
 WRITTEN = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 LATER = WRITTEN + timedelta(hours=1)
 
@@ -195,8 +196,14 @@ def test_many_deletions_make_one_new_profile(wired, monkeypatch):  # noqa: F811
     monkeypatch.setattr(refresh, 'datetime', Clock)
     monkeypatch.setattr(refresh, 'deleted_since', lambda uid, since: current.deleted_since(uid, since, client=records))
     monkeypatch.setattr(refresh, 'sources_read_from', lambda uid: clock[0].isoformat())
-    monkeypatch.setattr(refresh, 'usable_profile', lambda uid, p: current.usable_profile(uid, p, client=records))
+    monkeypatch.setattr(current, 'datetime', Clock)
+    for name in ('usable_profile', 'current_profile'):
+        check = REAL[name]
+        monkeypatch.setattr(refresh, name, lambda uid, p, check=check: check(uid, p, client=records))
     monkeypatch.setattr(refresh.users_db, 'get_ai_user_profile', lambda uid: refresh.usable_profile(uid, store.profile))
+    monkeypatch.setattr(
+        refresh.users_db, 'get_checked_ai_user_profile', lambda uid: refresh.current_profile(uid, store.profile)
+    )
     monkeypatch.setattr(refresh.redis_db, 'try_acquire_ai_profile_auto_cooldown', cooldown)
     store.profile = profile(written=start - timedelta(minutes=5))
 
@@ -242,9 +249,13 @@ def mcp_chat(monkeypatch):
             for key in ids
         }
 
+    def batches(uid, first, *, budget):
+        yield [dict(row) for row in ROWS[:first]]
+        yield [dict(row) for row in ROWS[first:]]
+
     monkeypatch.setattr(mcp_other.chat_db, 'get_messages', page)
-    for module in (conversation_sources, mcp_other):
-        monkeypatch.setattr(module, 'has_markers', lambda uid, **options: True)
+    monkeypatch.setattr(mcp_other.chat_db, 'iter_main_chat_batches', batches)
+    monkeypatch.setattr(conversation_sources, 'has_markers', lambda uid, **options: True)
     monkeypatch.setattr(live_sources, 'read', read)
     return monkeypatch
 
@@ -316,8 +327,8 @@ def test_an_older_mcp_client_gets_a_retryable_error_for_a_failed_check(rest_chat
 
 
 def test_an_owner_without_deletions_pages_as_before(rest_chat, mcp_chat):
-    for module in (conversation_sources, mcp_other):
-        mcp_chat.setattr(module, 'has_markers', lambda uid, **options: False)
+    for name in ('has_markers', 'has_untrusted'):
+        mcp_chat.setattr(conversation_sources, name, lambda uid, **options: False)
     assert rest_chat(limit=2, offset=1)[0] == ['b', 'c']
 
 

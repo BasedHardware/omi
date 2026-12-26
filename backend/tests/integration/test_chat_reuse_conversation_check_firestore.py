@@ -5,6 +5,7 @@ Loopback Firestore only. Every name and number is invented.
 
 import asyncio
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -13,7 +14,7 @@ import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
-from database import _client, chat as chat_db, chat_context_reads, conversation_sources
+from database import _client, chat as chat_db, chat_context_prefetch, chat_context_reads, conversation_sources
 from database import users as users_db
 from database.chat_context import ChatContextStore
 from database.conversation_markers import ConversationMarkersUnavailable
@@ -21,8 +22,9 @@ from database.conversation_tombstones import deletion_metadata
 from database.messaging import MessagingStore
 from utils import ai_profile_refresh, app_integrations, chat as chat_utils
 from utils.llm import goals
+from utils.mcp_server.handlers import other
 from utils.messaging import history
-from utils.messaging.context import digest_text, refresh
+from utils.messaging.context import ContextPreparation, digest_text, refresh
 
 if not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith('127.0.0.1:'):
     pytest.skip('Local Firestore emulator not requested', allow_module_level=True)
@@ -48,6 +50,11 @@ def user(db):
     return db.collection('users').document(UID)
 
 
+def stored(db, *conversation_ids, **fields):
+    for key in conversation_ids:
+        user(db).collection('conversations').document(key).set({'id': key, **fields}, merge=True)
+
+
 def delete(db, conversation_id, *, at=None, created_at=None, **row):
     created_at = created_at or NOW - timedelta(hours=3)
     marker = deletion_metadata(
@@ -58,6 +65,7 @@ def delete(db, conversation_id, *, at=None, created_at=None, **row):
 
 def merge(db, source, target, how):
     """``source`` becomes part of ``target``, in each way a server records that."""
+    stored(db, target)
     row = user(db).collection('conversations').document(source)
     marker = user(db).collection('deleted_conversations').document(source)
     if how == 'by_hand':  # The row is removed and its marker names the target.
@@ -73,6 +81,8 @@ MERGES = pytest.mark.parametrize('how', ['sync', 'refined', 'by_hand'])
 
 
 def say(db, key, sender, text, *cited, session='s', minute=0, **fields):
+    every = (*cited, *fields.get('cited_conversation_ids', ()))
+    stored(db, *filter(conversation_sources.names_a_document, every))
     row = {
         'id': key,
         'chat_session_id': session,
@@ -169,6 +179,53 @@ def test_an_answer_lives_as_long_as_the_conversation_that_took_its_source_over(d
     delete(db, 'kept')
     for reader, text in reused(db, monkeypatch).items():
         assert SECRET not in text, reader
+
+
+@pytest.mark.parametrize('others_deleted', [False, True])
+@pytest.mark.parametrize('merged', [False, True])
+@pytest.mark.parametrize(
+    'mark', [{'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}]
+)
+def test_an_untrusted_recording_is_never_reused(db, monkeypatch, mark, merged, others_deleted):
+    say(db, 'a', 'ai', f'{SECRET} sells the paint.', 'early', minute=1)
+    say(db, 'b', 'ai', 'The paint shed opens at nine.', 'kept', minute=2)
+    if others_deleted:
+        delete(db, 'unrelated')
+    if merged:
+        merge(db, 'early', 'kept', 'sync')
+    for reader, text in reused(db, monkeypatch).items():
+        assert SECRET in text, reader
+    stored(db, 'early', **mark)
+    for reader, text in reused(db, monkeypatch).items():
+        assert SECRET not in text and 'opens at nine' in text, reader
+    stored(db, 'early', pre_pairing_quarantined=False, home_hidden_reason=None)  # Support opened it.
+    for reader, text in reused(db, monkeypatch).items():
+        assert SECRET in text, reader
+
+
+@pytest.mark.parametrize(('hops', 'used'), [(15, True), (16, False), ('circle', False)])
+def test_an_answer_whose_merges_cannot_be_followed_is_not_reused(db, hops, used):
+    say(db, 'a', 'ai', f'{SECRET} sells the paint.', 'c0', minute=1)
+    delete(db, 'unrelated')
+    if hops == 'circle':
+        merge(db, 'c0', 'c1', 'sync')
+        merge(db, 'c1', 'c0', 'sync')
+    else:
+        for i in range(hops):
+            merge(db, f'c{i}', f'c{i + 1}', 'sync')
+    for reader, text in reused(db).items():
+        assert (SECRET in text) is used, reader
+
+
+def test_an_answer_from_a_conversation_that_is_gone_without_a_trace_is_not_reused(db, monkeypatch):
+    """Some merges by hand removed the row and left no record of where the words went."""
+    say(db, 'a', 'ai', f'{SECRET} sells the paint.', 'first', minute=1)
+    call = {'type': 'toolCall', 'name': 'search', 'output': '{"source_id": "a-task"}'}
+    say(db, 'b', 'ai', 'The paint shed opens at nine.', minute=2, content_blocks=[call])  # That is no conversation.
+    user(db).collection('conversations').document('first').delete()
+    delete(db, 'kept')
+    for reader, text in reused(db, monkeypatch).items():
+        assert SECRET not in text and 'opens at nine' in text, reader
 
 
 OUTPUTS = {
@@ -317,6 +374,52 @@ def test_a_summary_is_written_again_when_a_source_changes(db, summaries):
     assert 'summary' not in store.load_for_turn(UID, 's')
 
 
+def test_a_summary_ends_when_a_source_becomes_untrusted(db, summaries):
+    call = {'type': 'toolCall', 'name': 'search', 'output': '{"source_id": "a-task"}'}
+    say(db, '0', 'ai', f'{SECRET} sells the paint.', 'early', minute=1, content_blocks=[call])
+    say(db, '1', 'ai', 'The shed opens at nine.', 'kept', minute=2)
+    say(db, '2', 'human', 'Thanks', minute=3)
+    delete(db, 'unrelated')
+    summaries.write('2')
+    stored(db, 'other', pre_pairing_quarantined=True)
+    assert SECRET in summaries.used()
+    stored(db, 'early', pre_pairing_quarantined=True)
+    assert summaries.used() is None
+    summaries.write('2')
+    assert SECRET not in summaries.used() and 'opens at nine' in summaries.used()
+
+
+@pytest.mark.parametrize('deleted', ['gone', None])
+def test_a_deletion_while_a_turn_is_prepared_leaves_old_words_out(db, monkeypatch, summaries, deleted):
+    monkeypatch.setattr(chat_context_prefetch, 'CLOCK_MARGIN', timedelta(seconds=0.5))
+    say(db, '0', 'ai', f'{SECRET} sells the paint.', 'gone', minute=1)
+    say(db, '1', 'human', 'Thanks', minute=2)
+    say(db, 'x', 'ai', f'{SECRET} again.', 'gone', session='another', minute=3)
+    summaries.write('1')
+    delete(db, 'before', at=datetime.now(timezone.utc) - timedelta(minutes=5))
+
+    async def turn():
+        turn = ContextPreparation(UID, 's', ['1'], store=summaries.store, timeout=10)
+        await asyncio.gather(*turn.tasks)
+        if deleted:
+            delete(db, deleted)
+        else:  # The server's own records remove no words.
+            user(db).collection('deleted_conversations').document('m').set(
+                {'deleted_at': datetime.now(timezone.utc), 'empty_recording': True}
+            )
+        try:
+            return await turn.checked_take()
+        finally:
+            await turn.close()
+
+    time.sleep(1)  # The earlier deletion is older than the margin.
+    taken = asyncio.run(turn())
+    if deleted:
+        assert taken == {'summary': '', 'digest': ''}
+    else:
+        assert SECRET in taken['summary'] and SECRET in taken['digest']
+
+
 @pytest.mark.parametrize('merged_first', [True, False])
 @MERGES
 def test_a_summary_follows_its_sources_through_merges(db, summaries, how, merged_first):
@@ -437,3 +540,34 @@ def test_an_unreadable_check_of_a_stored_summary_raises(db, summaries, monkeypat
     for read in (summaries.store.load, summaries.store.load_for_turn):
         with pytest.raises(ConversationMarkersUnavailable):
             read(UID, 's')
+
+
+@pytest.mark.parametrize('withheld', [98, 338])
+def test_an_older_mcp_client_costs_one_pass_over_the_chat(db, monkeypatch, withheld):
+    batch = db.batch()
+    for i in range(withheld + 2):
+        row = {
+            'id': str(i),
+            'text': f'text {i}',
+            'memories_id': ['gone' if i < withheld else 'kept'],
+            'sender': 'ai',
+            'plugin_id': None,
+            'type': 'text',
+            'created_at': NOW - timedelta(minutes=i),
+        }
+        batch.set(user(db).collection('messages').document(str(i)), row)
+    batch.commit()
+    stored(db, 'kept')
+    delete(db, 'gone')
+    read, stream = [], firestore.Query.stream
+
+    def counted(query, *args, **kwargs):
+        for row in stream(query, *args, **kwargs):
+            if row.reference.parent.id == 'messages':
+                read.append(row.id)
+            yield row
+
+    monkeypatch.setattr(firestore.Query, 'stream', counted)
+    answer = other.get_chat_messages_by_received(UID, 1, 0)
+    assert [row['text'] for row in answer['messages']] == [f'text {withheld}'] and answer['next_cursor']
+    assert len(read) == len(set(read)) == withheld + 2  # No row twice.

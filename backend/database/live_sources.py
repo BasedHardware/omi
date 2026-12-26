@@ -15,6 +15,7 @@ from database._client import get_firestore_client
 from database.conversation_markers import ConversationMarkersUnavailable, marker_ids
 from database.conversation_sources import names_a_document
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.fragment_visibility import SETTLING_FIELDS
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
@@ -67,6 +68,8 @@ class State(Enum):
 class Source(NamedTuple):
     state: State
     id: str  # The conversation that holds the words now.
+    # False if the recording may be someone else's, or if its merges can't be followed to an end.
+    reusable: bool = True
 
 
 def get_all(client, refs, fields, transaction, budget: ListReadBudget | None) -> dict[str, dict]:
@@ -85,8 +88,13 @@ def get_all(client, refs, fields, transaction, budget: ListReadBudget | None) ->
     return {path: snapshot.to_dict() or {} for path, snapshot in snapshots.items() if snapshot.exists}
 
 
-def _look(client, user, keys: list[str], transaction, budget) -> dict[str, Source | str]:
-    """For each conversation its state, or the id of the conversation it was merged into."""
+class Merged(NamedTuple):
+    into: str
+    reusable: bool
+
+
+def _look(client, user, keys: list[str], transaction, budget) -> dict[str, Source | Merged]:
+    """For each conversation its state, or the conversation it was merged into."""
     from database.conversations import is_visible_conversation
 
     rows, marks = user.collection('conversations'), user.collection('deleted_conversations')
@@ -97,26 +105,27 @@ def _look(client, user, keys: list[str], transaction, budget) -> dict[str, Sourc
     others = {key: marker_ids(key, (stored[key] or {}).get('id'))[1:] for key in keys}
     aliases = sorted({alias for ids in others.values() for alias in ids})
     found |= get_all(client, [marks.document(alias) for alias in aliases], ROW_FIELDS, transaction, budget)
-    result: dict[str, Source | str] = {}
+    result: dict[str, Source | Merged] = {}
     for key in keys:
         row = stored[key]
+        trusted = not is_pre_pairing_quarantined(row)
         mark = next((m for i in [key, *others[key]] if (m := found.get(marks.document(i).path)) is not None), None)
         removed = bool((row or {}).get('deleted'))
         target = (mark or {}).get('sync_merged_into') or (removed and (row or {}).get('sync_merged_into'))
         if target:
             known = isinstance(target, str) and names_a_document(target)
-            result[key] = target if known else Source(State.hidden, key)
+            result[key] = Merged(target, trusted) if known else Source(State.hidden, key, reusable=False)
         elif removed or mark is not None:
             result[key] = Source(State.gone, key)
         elif row is None:
             result[key] = Source(State.missing, key)
         else:
             shown = is_visible_conversation(row) and not (row or {}).get('is_locked')
-            result[key] = Source(State.live if shown else State.hidden, key)
+            result[key] = Source(State.live if shown else State.hidden, key, trusted)
     return result
 
 
-def _look_or_unread(client, user, keys: list[str], transaction, budget) -> dict[str, Source | str]:
+def _look_or_unread(client, user, keys: list[str], transaction, budget) -> dict[str, Source | Merged]:
     if transaction is not None:
         try:
             return _look(client, user, keys, transaction, budget)
@@ -130,9 +139,10 @@ def _look_or_unread(client, user, keys: list[str], transaction, budget) -> dict[
         return {key: Source(State.unread, key) for key in keys}
     except Exception as error:
         if len(keys) == 1:
-            return {keys[0]: Source(State.unread if isinstance(error, TEMPORARY) else State.hidden, keys[0])}
+            state = State.unread if isinstance(error, TEMPORARY) else State.hidden
+            return {keys[0]: Source(state, keys[0], reusable=False)}
     # One conversation that cannot be read must not hide what the others support.
-    result: dict[str, Source | str] = {}
+    result: dict[str, Source | Merged] = {}
     for key in keys:
         result |= _look_or_unread(client, user, [key], transaction, budget)
         if all(isinstance(s, Source) and s.state is State.unread for s in result.values()) and len(result) == 3:
@@ -144,21 +154,24 @@ def read(uid: str, ids: Iterable[str], *, client=None, transaction=None, budget=
     """The state of every cited conversation. In a transaction a failed read raises, outside it is ``unread``."""
     client = get_firestore_client() if client is None else client
     user = client.collection('users').document(uid)
-    result = {key: Source(State.hidden, key) for key in ids}
+    result = {key: Source(State.hidden, key, reusable=False) for key in ids}
     paths = {key: [key] for key in result if names_a_document(key)}
+    refused: set[str] = set()
     for _ in range(MAX_MERGES):
         if not paths:
             break
         keys = sorted({path[-1] for path in paths.values()})
-        looked: dict[str, Source | str] = {}
+        looked: dict[str, Source | Merged] = {}
         for start in range(0, len(keys), BATCH):
             looked |= _look_or_unread(client, user, keys[start : start + BATCH], transaction, budget)
         ahead = {}
         for key, path in paths.items():
             found = looked[path[-1]]
+            if not found.reusable:
+                refused.add(key)
             if isinstance(found, Source):
-                result[key] = found
-            elif found not in path:
-                ahead[key] = [*path, found]
+                result[key] = found._replace(reusable=key not in refused)
+            elif found.into not in path:
+                ahead[key] = [*path, found.into]
         paths = ahead
     return result

@@ -48,7 +48,16 @@ from database.batch_account_authority import (
     mutate_account_authority,
     write_account_authority,
 )
-from database.ai_profile_current import usable_profile
+from database.ai_profile_current import (
+    SOURCE_EXPLORATION,
+    SOURCE_USER_EDIT,
+    USER_TEXT,
+    current_profile,
+    exploration_read_at,
+    require_current,
+    usable_profile,
+    user_text,
+)
 from database.conversation_effect_fence import (
     AccountUnavailable,
     ConversationEffectFenced,
@@ -3552,6 +3561,12 @@ def get_ai_user_profile(uid: str) -> Optional[dict]:
     )
 
 
+def get_checked_ai_user_profile(uid: str) -> Optional[dict]:
+    """``get_ai_user_profile`` for a decision to replace it: an unreadable check raises, it is not an absent profile."""
+    stored = get_or_fetch(_USER_AI_PROFILE_CACHE, uid, lambda: _get_ai_user_profile_from_firestore(uid))
+    return current_profile(uid, stored, client=db)
+
+
 def get_ai_user_profile_fresh(uid: str) -> Optional[dict]:
     """Uncached stored value for read-modify-write. To use its text, pass it through ``usable_profile``."""
     return _get_ai_user_profile_from_firestore(uid)
@@ -3575,10 +3590,16 @@ def update_ai_user_profile(
     # could overwrite newer profile fields.
     existing = _get_ai_user_profile_from_firestore(uid) or {}
     if profile_text is not None:
-        for field in ('source_memory_ids', 'sources_read_at'):
+        own = user_text(existing)
+        read_at = exploration_read_at(uid, profile_text, existing, client=db) if source == SOURCE_EXPLORATION else None
+        for field in ('source_memory_ids', 'sources_read_at', USER_TEXT):
             existing.pop(field, None)
         existing['profile_text'] = profile_text
         existing['source'] = source or 'client'
+        if read_at:
+            existing['sources_read_at'] = read_at
+        if own and source != SOURCE_USER_EDIT:
+            existing[USER_TEXT] = own
     if generated_at is not None:
         existing['generated_at'] = generated_at
     elif profile_text is not None and source:
@@ -3613,6 +3634,7 @@ def _write_ai_user_profile_if_unchanged_txn(
     current = (snapshot.to_dict() or {}).get('ai_user_profile') or {}
     if str(current.get('profile_text') or '').strip() != expected_text:
         return False
+    require_current(uid, profile, client=client)
     transaction.update(user_ref, {'ai_user_profile': profile})
     return True
 
@@ -3626,7 +3648,10 @@ def write_ai_user_profile_if_unchanged(
     conversation_inputs: tuple[ProfileConversationInput, ...] = (),
     firestore_client: Any = None,
 ) -> bool:
-    """Replace the generated profile if the account, source inputs and stored text are current."""
+    """Replace the generated profile if the account, source inputs and stored text are current.
+
+    Raises ``ProfileSourcesDeleted`` when a conversation was deleted since the sources were read.
+    """
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     written = _write_ai_user_profile_if_unchanged_txn(
         client.transaction(), client, uid, expected_text, profile, effect_source, conversation_inputs
