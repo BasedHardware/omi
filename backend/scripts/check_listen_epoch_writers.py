@@ -563,6 +563,11 @@ INVENTORY: dict[str, Writer] = {
         'Settles the reserved notes attempt through the status claim. The status dict is the response.',
         'backend/database/conversations.py::claim_conversation_status',
     ),
+    'backend/routers/developer.py::_process_from_segments_inline': _writer(
+        BUMP,
+        'Admits and settles the upload through lifecycle status claims. The metadata updates prepare the claim.',
+        'backend/database/conversations.py::claim_conversation_status',
+    ),
     'backend/routers/developer.py::delete_conversation_endpoint': _writer(
         BUMP,
         'Deletes the row through delete_conversation_and_frame_evidence (developer.py:2739 -> database/conversations.py:3689). There is no in_progress fence. record_deletion (:2730) writes only the tombstone.',
