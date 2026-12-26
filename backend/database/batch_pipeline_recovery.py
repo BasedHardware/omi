@@ -161,6 +161,11 @@ def retire_deleted_conversation_head(client: Any, namespace: str, segment_id: st
     return retired
 
 
+def _recording_of(job: dict) -> str | None:
+    """The recording a unit was cut from while it was live, None for a unit of no recording."""
+    return job.get('conversation_id') if (job.get('projection_binding') or {}).get('record_origin') else None
+
+
 def retire_deleted_held_units(
     client: Any, namespace: str, uid: str, conversation_id: str, segment_ids: Iterable[str], now: float
 ) -> int:
@@ -171,6 +176,22 @@ def retire_deleted_held_units(
     recording itself is deleted, ``Store.run`` refuses any write for it, so like the retirement above this one only
     makes rows terminal and runs beside the store. The account's own erasure owns the units of a deleted account.
     """
+    return _close_held_units(client, namespace, uid, segment_ids, deleted_head_update(now), {conversation_id})
+
+
+def release_held_units_of_erased_recording(
+    client: Any, namespace: str, uid: str, conversation_id: str, segment_ids: Iterable[str], update: dict
+) -> int:
+    """Close the held units whose text was stored in a conversation of its own, their recording being erased; return
+    how many. ``update`` is what the store writes for a living recording. For this one ``Store.run`` refuses any write.
+    """
+    return _close_held_units(client, namespace, uid, segment_ids, update, {conversation_id, None})
+
+
+def _close_held_units(
+    client: Any, namespace: str, uid: str, segment_ids: Iterable[str], update: dict, recordings: set[str | None]
+) -> int:
+    """Make held units terminal and lower their owner's count. ``recordings``: whose units, None for those of none."""
     from database.conversation_effect_fence import AccountUnavailable, require_active_account
 
     jobs = client.collection(f'{namespace}_jobs')
@@ -191,12 +212,10 @@ def retire_deleted_held_units(
                 job.get('owner_id') == uid
                 and job.get('state') == 'allowance_held'
                 and not job.get('local_replay_conversation_id')
-                and (job.get('projection_binding') or {}).get('record_origin')
-                and job.get('conversation_id') == conversation_id
+                and _recording_of(job) in recordings
             ):
                 held.append((snapshot.reference, job))
         hold = hold_ref.get(transaction=transaction)
-        update = deleted_head_update(now)
         for reference, job in held:
             flow.stage_job(transaction, job, {**job, **update})
             transaction.update(reference, update)

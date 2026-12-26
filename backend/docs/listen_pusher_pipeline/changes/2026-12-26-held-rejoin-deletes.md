@@ -14,16 +14,21 @@ conversation of their own.
 - **No conversation from before the last delete is left on it.** The recording counts as deleted up to that moment, like
   its audio. A line that touches the time before it is left out. A line that begins at that moment or later is kept. A
   conversation that began later does not change this.
+- **The sound was erased since.** The purge keeps the recording's deleted intervals and writes a mark of its own,
+  `by_audio_purge`. The time of that mark is not the time of a delete, so the rules above still decide. The store refuses
+  every write for such a recording, so `batch_pipeline_recovery.release_held_units_of_erased_recording` releases the units
+  once their text is stored.
 - **Nothing is left of the request.** 404, and the units become `conversation_deleted`
-  (`batch_pipeline_recovery.retire_deleted_held_units`), also when the recording itself is already erased and only the
-  owner's mark is left. They leave the held list, so the phone does not send them again. A late copy of the request gets
-  409 `unit_not_held`.
+  (`batch_pipeline_recovery.retire_deleted_held_units`), also when the recording is gone and the owner's mark is later than
+  the beginning of every line. They leave the held list, so the phone does not send them again. A late copy of the request
+  gets 409 `unit_not_held`.
 - **Not the owner's delete.** `recording_cuts.written_by_merge` tells the mark of a merge. An interval whose conversation
   a merge took in is not cut, and units of a recording that a merge took away stay held (409). A backfill donor is never
   deleted whole, because undo can restore it.
-- **Not decided yet.** 409 `replay_not_persisted`, and the units stay held: the builder still owes the recording a pass,
-  the times of an interval or of the lines cannot be read, an erasure is owed or done and no interval says of what, or
-  the recording is gone without a mark.
+- **Not decided yet.** 409 `replay_not_persisted`, and the units stay held: no conversation from before the last delete is
+  left and the builder still owes the recording a pass, the times of an interval or of the lines cannot be read, an erasure
+  is owed or done and no interval says of what, the mark of an erased recording does not say that the purge wrote it and a
+  line begins before it, or the recording is gone and its mark is missing or earlier than a line.
 
 The new conversation begins with its first line and ends with its last. Its title and overview quote only its own lines.
 It is locked when the recording is locked. Its id comes from the owner, the recording and the units, so a repeat finds

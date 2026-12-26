@@ -3982,7 +3982,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
         now = datetime.now(timezone.utc)
         if not intent.exists:
-            tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
+            # Written by the purge, so its time is not the time of a delete by the owner.
+            tx.set(tombstones.document(rid), {**deletion_metadata(rid, row, now), 'by_audio_purge': True})
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}

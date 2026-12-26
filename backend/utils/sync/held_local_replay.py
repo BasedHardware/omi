@@ -13,7 +13,8 @@ Constraints upheld:
   Rejoins update the target and release held units in one transaction.
 - Owner deletions: a line that touches a deleted interval is dropped. With no conversation left from before the last
   delete, so is every line recorded before it. What remains becomes a conversation of its own, and the recording is not
-  written: a deleted part stays hidden and its erasure stays due. A request with nothing left retires its units for good.
+  written: a deleted part stays hidden and its erasure stays due. The same holds after that erasure. A request with
+  nothing left retires its units for good.
 - Idempotency & duplicate prevention: repeat commits with the same ``client_session_id`` or
   already-committed ``segment_ids`` return ``already_committed`` with the original conversation id,
   and live-lane rejoins deduplicate overlapping/repeated segments deterministically.
@@ -40,7 +41,7 @@ from database.conversation_effect_fence import (
 from database import conversations as conversations_db
 from database import redis_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
-from database.batch_pipeline_recovery import retire_deleted_held_units
+from database.batch_pipeline_recovery import release_held_units_of_erased_recording, retire_deleted_held_units
 from database.batch_pipeline_store import FirestoreTransaction, defer_held_rejoin, held_replay_snapshot
 from database.conversation_disclosure import project_intervals
 from database.recording_cuts import owner_deletions, written_by_merge
@@ -82,6 +83,10 @@ class HeldUnitNotFound(HeldReplayError):
 
 class _OwnerDeletedText(HeldUnitNotFound):
     """Every line of the request lies in what the owner deleted."""
+
+
+class _ErasedRecording(Exception):
+    """The store writes nothing for the units of this recording."""
 
 
 class HeldUnitConflict(HeldReplayError):
@@ -332,18 +337,41 @@ def _outside(segments: list[Any], spans: list[Any], origin: datetime | None) -> 
     return [segments[line['id']] for line in shown.row['transcript_segments']] if shown.row else []
 
 
-def _deletions(client: Any, uid: str, recording: dict[str, Any], transaction: Any = None) -> tuple[list[Any], Any]:
+def _is_purged(row: dict[str, Any]) -> bool:
+    """A recording whose sound was erased because every conversation of it was deleted. It keeps what was deleted."""
+    return bool(row.get('recording') and row.get('deleted') and row.get('v3_audio_erased'))
+
+
+def _mark(client: Any, uid: str, cid: str, transaction: Any = None) -> dict[str, Any] | None:
+    marks = client.collection('users').document(uid).collection(conversation_tombstones.COLLECTION)
+    mark = marks.document(cid).get(transaction=transaction)
+    return (mark.to_dict() or {}) if mark.exists else None
+
+
+def _deletions(
+    client: Any, uid: str, rid: str, recording: dict[str, Any], transaction: Any = None
+) -> tuple[list[Any], Any, Any]:
+    """``(intervals, until, unsure)``: see ``owner_deletions``. Who deleted what lies between the last two is not known."""
     try:
-        return owner_deletions(client, uid, recording, transaction)
+        spans, until = owner_deletions(client, uid, recording, transaction)
+        if not _is_purged(recording):
+            return spans, until, None
+        mark = _mark(client, uid, rid, transaction)
+        if until is None or mark is None or written_by_merge(mark):
+            raise ValueError('unknown_deleted_interval')
+        return spans, until, None if mark.get('by_audio_purge') else max(until, mark['deleted_at'])
     except (AttributeError, KeyError, TypeError, ValueError) as error:  # Not known what was deleted.
         raise HeldUnitConflict('replay_not_persisted') from error
 
 
 def _without_deleted(
-    recording: dict[str, Any], deletions: tuple[list[Any], Any], incoming: list[dict[str, Any]], origin: datetime | None
+    recording: dict[str, Any],
+    deletions: tuple[list[Any], Any, Any],
+    incoming: list[dict[str, Any]],
+    origin: datetime | None,
 ) -> list[dict[str, Any]]:
     """The incoming lines the owner did not delete."""
-    spans, until = deletions
+    spans, until, unsure = deletions
     if until and recording.get('v3_pending'):  # The builder may still make another conversation of it.
         raise HeldUnitConflict('replay_not_persisted')
     if until and origin and origin < until:
@@ -351,24 +379,36 @@ def _without_deleted(
     kept = _outside(incoming, spans, origin)
     if not kept:
         raise _OwnerDeletedText('target_conversation_not_found')
+    if unsure and origin and any(origin + timedelta(seconds=line['start']) < unsure for line in kept):
+        raise HeldUnitConflict('replay_not_persisted')
     return kept
 
 
-def _owner_deleted(client: Any, uid: str, cid: str) -> bool:
-    marks = client.collection('users').document(uid).collection(conversation_tombstones.COLLECTION)
-    mark = marks.document(cid).get()
-    return mark.exists and not written_by_merge(mark.to_dict() or {})
+def _owner_deleted(client: Any, uid: str, cid: str, incoming: list[dict[str, Any]], origin: datetime | None) -> bool:
+    """Whether the owner deleted this conversation after the last of these lines began."""
+    mark = _mark(client, uid, cid)
+    if mark is None or written_by_merge(mark) or mark.get('by_audio_purge'):
+        return False
+    at = mark.get('deleted_at')
+    if origin is None or not isinstance(at, datetime):
+        return True
+    return origin + timedelta(seconds=max(line['start'] for line in incoming)) < at
 
 
-def _current_target(tx: FirestoreTransaction, uid: str, cid: str) -> tuple[dict[str, Any], datetime | None]:
-    try:
-        require_active_account(tx.transaction, tx.client, uid)
-        require_conversation_not_tombstoned(tx.transaction, tx.client, uid, cid)
-    except ConversationEffectFenced as error:
-        raise HeldUnitNotFound('target_conversation_not_found') from error
+def _current_target(
+    tx: FirestoreTransaction, uid: str, cid: str, *, purged: bool = False
+) -> tuple[dict[str, Any], datetime | None]:
+    """The conversation as it is now. With ``purged`` also a recording that has only its deletions left."""
     snapshot = held_replay_snapshot(tx, uid, cid)
     row = snapshot.to_dict()
-    if not row or conversations_db.is_soft_deleted(row):
+    purged = purged and _is_purged(row or {})
+    try:
+        require_active_account(tx.transaction, tx.client, uid)
+        if not purged:
+            require_conversation_not_tombstoned(tx.transaction, tx.client, uid, cid)
+    except ConversationEffectFenced as error:
+        raise HeldUnitNotFound('target_conversation_not_found') from error
+    if not row or conversations_db.is_soft_deleted(row) and not purged:
         raise HeldUnitNotFound('target_conversation_not_found')
     _require_target(uid, cid, row)
     return row, snapshot.update_time
@@ -398,8 +438,8 @@ def _save_apart(
     def authorize(transaction: Any) -> None:
         # A delete writes its mark, not always the recording, so the recording's version cannot show it.
         tx = FirestoreTransaction(firestore_client, '', transaction)
-        recording, _ = _current_target(tx, uid, recording_id)
-        deletions = _deletions(firestore_client, uid, recording, transaction)
+        recording, _ = _current_target(tx, uid, recording_id, purged=True)
+        deletions = _deletions(firestore_client, uid, recording_id, recording, transaction)
         if (
             _without_deleted(recording, deletions, incoming, started_at) != kept
             or bool(recording.get('is_locked')) != locked
@@ -445,11 +485,11 @@ def _prepare_rejoin(
     conv = conversations_db.get_conversation(
         uid, target_conversation_id, firestore_client=firestore_client, include_transcript_decode_status=True
     )
-    if not conv or conversations_db.is_soft_deleted(conv):
+    if not conv or conversations_db.is_soft_deleted(conv) and not _is_purged(conv):
         raise HeldUnitNotFound('target_conversation_not_found')
 
     _require_target(uid, target_conversation_id, conv)
-    deletions = _deletions(firestore_client, uid, conv)
+    deletions = _deletions(firestore_client, uid, target_conversation_id, conv)
     if deletions[0]:
         if started_at is None:  # The lines cannot be compared with the deleted intervals.
             raise HeldUnitConflict('replay_not_persisted')
@@ -505,7 +545,7 @@ def _stage_rejoin(tx: FirestoreTransaction, uid: str, plan: _ReplayWrite) -> Non
     ):
         raise HeldUnitConflict('replay_not_persisted')
     # A delete writes its mark, not always the recording. The next attempt stores its lines apart.
-    if _deletions(tx.client, uid, plan.source, tx.transaction)[0]:
+    if _deletions(tx.client, uid, cid, plan.source, tx.transaction)[0]:
         raise HeldUnitConflict('replay_not_persisted')
 
     patch = dict(plan.patch)
@@ -768,11 +808,14 @@ def commit_held_local_transcript(
     invalidate_fn = invalidate_cache or _invalidate_held_summary_cache
 
     def _refuse_deleted(error: HeldUnitNotFound) -> None:
-        """Close the units if their owner deleted what they cover. A row that a merge took away is no such proof."""
+        """Close the units if their owner deleted what they cover. A row that a merge took away is no such proof, nor is
+        a mark from before a line began."""
         if not inferred_target or error.code != 'target_conversation_not_found':
             return
         gone = error.conversation_id or inferred_target
-        if not isinstance(error, _OwnerDeletedText) and not _owner_deleted(store.client, uid, gone):
+        if not isinstance(error, _OwnerDeletedText) and not _owner_deleted(
+            store.client, uid, gone, normalized_segments, effective_start
+        ):
             raise HeldUnitConflict('replay_not_persisted') from error
         at = time.time() if now is None else now
         if retire_deleted_held_units(store.client, store.namespace, uid, inferred_target, unique_ids, at):
@@ -811,6 +854,20 @@ def commit_held_local_transcript(
 
     conversation_id = write.conversation_id
     commit_now = time.time() if now is None else now
+    receipt = {
+        'state': FENCED_STATE,
+        'token': '',
+        'lease_until': 0.0,
+        'merge_pending': False,
+        'next': '',
+        'privacy_blocked_at': commit_now,
+        'privacy_blocked_reason': BatchPrivacyReason.OWNER_CANCELLED.value,
+        'owner_cancelled_at': commit_now,
+        'owner_cancelled_from': ALLOWANCE_HELD,
+        'local_replayed_at': commit_now,
+        'local_replay_conversation_id': conversation_id,
+        'local_replay_session_id': client_session_id,
+    }
 
     # Step 3: Atomically supersede the committed allowance_held units so server cannot double-process them.
     def _supersede(tx: Any) -> int:
@@ -835,25 +892,10 @@ def commit_held_local_transcript(
         hold = tx.get(ALLOWANCE_OWNERS, key) if pending else None
         if write.patch is not None:
             _stage_rejoin(tx, uid, write)
-        elif effective_target:
-            _current_target(tx, uid, effective_target)
+        elif effective_target and _is_purged(_current_target(tx, uid, effective_target, purged=True)[0]):
+            raise _ErasedRecording
         for seg_id, current in pending:
-            updated = {
-                **current,
-                'state': FENCED_STATE,
-                'token': '',
-                'lease_until': 0.0,
-                'merge_pending': False,
-                'next': '',
-                'privacy_blocked_at': commit_now,
-                'privacy_blocked_reason': BatchPrivacyReason.OWNER_CANCELLED.value,
-                'owner_cancelled_at': commit_now,
-                'owner_cancelled_from': ALLOWANCE_HELD,
-                'local_replayed_at': commit_now,
-                'local_replay_conversation_id': conversation_id,
-                'local_replay_session_id': client_session_id,
-            }
-            tx.put('jobs', seg_id, updated)
+            tx.put('jobs', seg_id, {**current, **receipt})
         if hold:
             hold['held_count'] = max(0, int(hold.get('held_count') or 0) - released)
             hold['active'] = hold['held_count'] > 0
@@ -862,6 +904,12 @@ def commit_held_local_transcript(
 
     try:
         store.run(_supersede)
+    except _ErasedRecording:  # Its lines are already stored apart.
+        closed = release_held_units_of_erased_recording(
+            store.client, store.namespace, uid, effective_target, unique_ids, receipt
+        )
+        if closed != len(unique_ids):
+            raise HeldUnitConflict('unit_not_held')
     except HeldUnitNotFound as error:
         _refuse_deleted(error)
         raise
