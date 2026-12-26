@@ -45,6 +45,8 @@ func TestProjectionDebtPrecedesCustodyAck(t *testing.T) {
 	t.Parallel()
 	f := newCustodyFixture()
 	c := f.session(newMetrics())
+	timed := &timedMarker{projectionDebt: c.debt}
+	c.debt = timed
 	c.ack = func(context.Context, pushd.Receipt) error {
 		f.j.add("ack")
 		return nil
@@ -53,6 +55,9 @@ func TestProjectionDebtPrecedesCustodyAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireOrder(t, f.j, "commit:a", "mark:a", "ack")
+	if timed.remaining < 29*time.Second || timed.remaining > 30*time.Second {
+		t.Fatalf("203 marker deadline = %v", timed.remaining)
+	}
 }
 
 func TestProjectionDebtFailureWithholdsAckAndProducerRelease(t *testing.T) {

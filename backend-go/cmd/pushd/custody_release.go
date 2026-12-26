@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"maps"
 	"math/big"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // The process-scope half of a custody session: after its socket ends, the drain registry
@@ -51,6 +54,25 @@ func (c *custodySession) drain(ctx context.Context) {
 // finish is finish_recording for a retained drain. It reports whether the conversation is
 // settled locally: released and sealed, refused terminally, or held for repair.
 func (c *custodySession) finish(ctx context.Context, cid string) bool {
+	return closeAttempt{custodySession: c}.finish(ctx, cid)
+}
+
+// A live scan yields custodyMu only during I/O. A disconnected drain owns
+// the session exclusively and runs the same transitions without a lock.
+type closeAttempt struct {
+	*custodySession
+	mu *sync.Mutex
+}
+
+func (c closeAttempt) outsideLock(call func()) {
+	if c.mu != nil {
+		c.mu.Unlock()
+		defer c.mu.Lock()
+	}
+	call()
+}
+
+func (c closeAttempt) finish(ctx context.Context, cid string) bool {
 	if c.fenced || c.uploadFailed || c.failed[cid] || c.blocked[cid] {
 		c.retire(cid)
 		return true // A held tail is not a successful drain.
@@ -63,7 +85,7 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		c.owed[cid] = true
 	}
 	if c.owed[cid] {
-		c.markDebt(ctx)
+		c.writeDebt(ctx, []string{cid}, markerAttempt)
 		if c.owed[cid] {
 			return c.retry(cid)
 		}
@@ -72,14 +94,19 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		c.retire(cid)
 		return true // The Mark was refused for a deleting owner: its executor owns the tokens.
 	}
+	if c.mu != nil && (c.latched() || len(c.retained) > 0 || (cid == c.conversation && c.buffer.Bytes() > 0) || c.failed[cid] || c.blocked[cid] || c.uploadFailed) {
+		return false
+	}
 	return c.releaseProducer(ctx, cid)
 }
 
-func (c *custodySession) releaseProducer(ctx context.Context, cid string) bool {
+func (c closeAttempt) releaseProducer(ctx context.Context, cid string) bool {
 	if token, ok := c.minted[cid]; ok {
 		c.pendingClears[tokenRef{cid, token}] = struct{}{}
 	}
+	// A returning legacy producer must register a fresh token before buffering.
 	delete(c.checked, cid)
+	c.forgetLease(cid)
 	for ref := range c.pendingClears {
 		if ref.cid != cid {
 			continue
@@ -88,7 +115,8 @@ func (c *custodySession) releaseProducer(ctx context.Context, cid string) bool {
 		if !ok {
 			return c.retryAdmission(cid)
 		}
-		err := c.tokens.Clear(call, c.uid, cid, ref.token)
+		var err error
+		c.outsideLock(func() { err = c.tokens.Clear(call, c.uid, cid, ref.token) })
 		cancel()
 		if c.stopRetained(cid, err) {
 			return true
@@ -102,18 +130,23 @@ func (c *custodySession) releaseProducer(ctx context.Context, cid string) bool {
 		delete(c.pendingClears, ref)
 		if c.minted[cid] == ref.token {
 			delete(c.minted, cid)
-			c.forgetLease(cid)
+		}
+		if c.checked[cid] || c.fenced || (c.mu != nil && c.unresolved) {
+			return false
 		}
 	}
 	return c.sealDrained(ctx, cid)
 }
 
-func (c *custodySession) sealDrained(ctx context.Context, cid string) bool {
+func (c closeAttempt) sealDrained(ctx context.Context, cid string) bool {
 	call, cancel, ok := c.admitClose(ctx)
 	if !ok {
 		return c.retryAdmission(cid)
 	}
-	outcome, projection, err := c.tokens.Seal(call, c.uid, cid)
+	var outcome sealOutcome
+	var projection pushdrecord.Projection
+	var err error
+	c.outsideLock(func() { outcome, projection, err = c.tokens.Seal(call, c.uid, cid) })
 	cancel()
 	if c.stopRetained(cid, err) {
 		return true
@@ -131,10 +164,14 @@ func (c *custodySession) sealDrained(ctx context.Context, cid string) bool {
 	}
 	if outcome == sealDone && projection.SealedAt > 0 && c.speaker != nil {
 		if projection.Ready {
-			wakeLearning(ctx, c.speaker, c.uid, cid, c.log)
+			c.outsideLock(func() { wakeLearning(ctx, c.speaker, c.uid, cid, c.log) })
 		} else if c.drains != nil {
 			c.drains.awaitAudio(ctx, c.tokens, c.speaker, c.uid, cid, projection.SealedAt)
 		}
+	}
+	// Never retire a replacement producer that arrived during Seal or its wake.
+	if c.checked[cid] {
+		return false
 	}
 	if outcome == sealProducerPending {
 		// Another producer still owes audio. A retained drain does not wait forever on it.
@@ -327,5 +364,53 @@ func (c *custodySession) abandonToken(ctx context.Context, ref tokenRef) bool {
 			return false
 		case <-time.After(jitter(ceiling)):
 		}
+	}
+}
+
+const markerAttempt = 1250 * time.Millisecond
+
+// A failed best-effort marker remains owed for the drain.
+func (c *custodySession) markDebt(ctx context.Context) {
+	closeAttempt{custodySession: c}.writeDebt(ctx, slices.Sorted(maps.Keys(c.owed)), markerAttempt)
+}
+
+func (c closeAttempt) writeDebt(ctx context.Context, cids []string, timeout time.Duration) {
+	if len(cids) == 0 || c.fenced {
+		return
+	}
+	// Take only this batch. A new commit during Mark owns a separate obligation.
+	for _, cid := range cids {
+		delete(c.owed, cid)
+	}
+	call, cancel := context.WithTimeout(ctx, timeout)
+	var err error
+	c.outsideLock(func() { err = c.debt.Mark(call, c.uid, cids) })
+	cancel()
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		// The owner is being deleted: like a fenced commit, nothing more is written and the
+		// deletion executor owns the rows. Python's mark_many has no fence and would write.
+		c.fenced = true
+		c.discard()
+		c.m.custodyDebt.WithLabelValues("fenced").Inc()
+		return
+	}
+	if err != nil {
+		for _, cid := range cids {
+			if !c.fenced && !c.blocked[cid] && !c.deleted[cid] {
+				c.owed[cid] = true
+			}
+		}
+		c.m.debtWrites.WithLabelValues("marker_write_failed").Inc()
+		c.m.custodyDebt.WithLabelValues("error").Inc()
+		c.log.Warn("pushd custody projection debt not marked", "error_type", errorType(err))
+		return
+	}
+	c.m.debtWrites.WithLabelValues("persisted").Add(float64(len(cids)))
+	c.m.custodyDebt.WithLabelValues("marked").Add(float64(len(cids)))
+	for _, cid := range cids {
+		if len(c.marked) >= maxSocketRecordings {
+			clear(c.marked)
+		}
+		c.marked[cid] = true
 	}
 }

@@ -33,6 +33,7 @@ type connection struct {
 	custody   *custodySession
 	custodyMu sync.Mutex
 	closeScan *time.Timer
+	scanDone  chan struct{}
 	mirror    *custodyMirror
 
 	mu             sync.Mutex
@@ -150,6 +151,11 @@ func (c *connection) finishCustody(ctx context.Context) string {
 		defer c.custodyMu.Unlock()
 		if c.closeScan != nil {
 			c.closeScan.Stop()
+		}
+		if done := c.scanDone; done != nil {
+			c.custodyMu.Unlock()
+			<-done
+			c.custodyMu.Lock()
 		}
 		c.custody.tail(ctx)
 		if pending == reasonProtocol && c.custody.unresolved {

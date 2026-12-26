@@ -43,7 +43,6 @@ func TestPublishPassSkipsParkedPrefixAndSweepsExpired(t *testing.T) {
 }
 
 func TestSessionStatusBoundsBlockedRead(t *testing.T) {
-	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

@@ -47,9 +47,9 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | Custody harness | On the integrated C1 buffer, C2 store, owner fence and writer: heap per private-cloud socket with a 59 s 16 kHz window open while 64 drains are retained; 12 fence reads per committed window with regional routing off on the emulator (`omi_pushd_firestore_reads_total{op="custody_<kind>"}`, the owner's ceiling), with C2's token reads metered apart (`custody_token_<kind>`); release and settled abandon on real rows. | `TestPrivateCloudCustodyMemoryHarness`, `TestIntegratedCustodyReadsPerWindowAndRelease` |
 | Custody gates | `PUSHD_CUSTODY=live` refuses to start until `RECORD_PRODUCER_PROOF_COVERAGE=pusher,pushd`, so record seal repair lists pushd pods before a pushd producer token can exist (custody C0, SCA-8598 rev 5; the key is set only after C0 SERVING, its 24 h readback and the permanent floor). It refuses `LIVE_PRIVACY_LEASE=serve` and reads the existing Python framing, compression, record-close and PCM admission settings. Regional raw-live requires both `PUSHD_REGIONAL_RAW_LIVE=on` (default off) and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true`, with a distinct `BUCKET_AUDIO_CANONICAL_REGIONAL`. | `TestRegionalRawLiveOptInLiftsOnlyItsOwnGate`, `TestLiveCustodyIsRefusedUntilProducerProofCoversPushd`, `TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort` |
 
-In serve mode, configure the scraper and process with Python’s `METRICS_SECRET` for
-`GET /metrics`. The shadow chart keeps its existing PodMonitoring contract.
-`TestPythonMetricsRoute` checks eleven FastAPI responses including status, media
+The chart scrapes `GET /metrics` without credentials in every mode. Setting
+`METRICS_SECRET` requires the scraper to send the matching bearer token.
+`TestPythonMetricsRoute` checks configured-secret FastAPI responses including status, media
 type and error JSON. The process series differ. Python’s names are in parentheses.
 `omi_pushd_active_ws_connections` (`pusher_active_ws_connections`),
 `omi_pushd_queue_drops_total` and `omi_pushd_queue_dropped_bytes_total` (same `queue`
@@ -59,7 +59,7 @@ labels), `omi_pushd_sessions_total{outcome,reason}`, `omi_pushd_frames_total{opc
 conversation ids or remote text.
 
 The server declines permessage-deflate, and listen's `websockets` client falls back to
-uncompressed frames. Both fast-close paths bound each marker attempt at 1.25 s.
+uncompressed frames. Close scans bound marker attempts at 1.25 s. A marker required for a 203 has 30 s.
 `TestPythonMarkerAttempt` compares the deadline and the committed Firestore fields.
 
 ## Replay the HTTP routes
@@ -365,57 +365,6 @@ place of the current 35 × 450m / 2 GiB (15.75 vCPU / 70 GiB), to be confirmed b
 load numbers. The Firestore reads saved depend on the settings adapter's caching and are
 not claimed here.
 
-## Paired WebSocket runs
+## Socket queries
 
-Run from backend-go with the backend virtualenv, store wrapper dependencies
-and libopus development files (`pkg-config opus`, version 1.6.1 in Dockerfile.listend).
-Use the same shared library for Python and Go. The runner builds with cgo and
-the libopus tag for the 16 kHz codec cases.
-Install the filesystem-backed GCS emulator on PATH first, for example with
-`go install github.com/fsouza/fake-gcs-server@v1.54.0`.
-
-```sh
-bash cmd/pushd/testdata/socket/run.sh
-```
-
-Pass `push`, `proxy`, `edge`, or one or more case prefixes to select a subset.
-The runner prints a private trace directory. Each file holds direct Python first,
-then Go, with one observation per connection, including reconnects. Compare
-`wire` (close code, reason, ordered replies), `audio` (hash per Parakeet input),
-`documents` (all Firestore paths and typed fields), `redis` (binary dumps without TTL)
-and `rows` (all user tables in the disposable PostgreSQL database). Neither socket
-service currently opens a Postgres store. Differences are reported, including
-generated IDs, clocks and cache effects. An incomplete run exits nonzero.
-
-Both Go peers use test-only overlays. Push uses live settings, owner, token, projection
-debt and object adapters with shadow downstream deliveries. An unsupported close
-control marks the end of a valid push sequence before the client closes normally.
-Listen runs the real Python route directly and through the Go relay with a fixed
-test identity, a loopback Parakeet peer and the separate pusher bridge disabled.
-The client reads for 1.4 seconds after sending listen packets, then disconnects.
-The runner waits for both session handlers to finish before taking a snapshot.
-Reconnect legs share the seeded stores and reconnect budget. Independent cases start
-with fresh stores and budget. In-process caches and generated timestamps can vary.
-The runner compares the final state after each leg, without recording transient writes.
-
-`TestSocketQueryPython` replays the admission results recorded by Python. To refresh
-`testdata/socket/queries.json`, run the push suite and copy `queries.json` from the
-trace directory. A filtered run records only the selected queries.
-
-## Local load measurement
-
-On 55de8dff9 with the socket patches, four cores and 16 GiB, 40 clients
-each sent one 20 ms mono Opus frame at 16 kHz every 20 ms for 20 minutes.
-A loopback Parakeet peer returned a numbered word per second. Delay runs
-from sending the corresponding final frame to first seeing that word.
-Both paths used one Python listen worker, test identities and local stores.
-
-| Path | Mean mCPU/socket | Mean RSS MiB/socket | Median / p95 / p99 ms |
-| --- | ---: | ---: | --- |
-| Native listend edge, Python listen, shadow pushd | 30.53 | 14.31 | 892 / 2184 / 2746 |
-| Python listen and pusher | 23.99 | 22.60 | 719 / 1752 / 2508 |
-
-RSS includes warm process baselines. At 80 clients the listener used
-about one core. Of 1,000 Go path attempts at eight starts per second,
-28 remained after the first 30 s sample following warmup. Shadow mode
-excludes cloud delivery and audio custody. Measure those costs before sizing.
+`TestSocketQueryPython` replays Python admission results from `testdata/socket/queries.json`.

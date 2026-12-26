@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -50,55 +48,18 @@ type Harness struct {
 // Open creates the test's database and opens a migrated store declaring kinds.
 func Open(tb testing.TB, policy queue.Config, kinds ...queue.Kind) *Harness {
 	tb.Helper()
-	url := pgtest.New(tb)
-	store := open(tb, url, policy, kinds)
-	tb.Cleanup(store.Close)
-	migrate(tb, store)
-	return &Harness{Store: store, URL: url, tb: tb}
-}
-
-func open(tb testing.TB, url string, policy queue.Config, kinds []queue.Kind) *queue.Store {
-	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
+	url := pgtest.New(tb)
 	store, err := queue.Open(ctx, url, policy, kinds, nil, clock.System{})
 	if err != nil {
 		tb.Fatalf("open queue: %v", err)
 	}
-	return store
-}
-
-func migrate(tb testing.TB, store *queue.Store) {
-	tb.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
+	tb.Cleanup(store.Close)
 	if err := store.Migrate(ctx); err != nil {
 		tb.Fatalf("migrate queue: %v", err)
 	}
-}
-
-// Clone opens a fresh queue with the default policy. Each template must
-// always be used with the same additional migrations.
-func Clone(t *testing.T, template *pgtest.Template, extra func(*pgxpool.Pool, *queue.Store) error, kinds ...queue.Kind) *Harness {
-	t.Helper()
-	url := template.Clone(t, func(url string) {
-		store := open(t, url, Policy(), kinds)
-		defer store.Close()
-		migrate(t, store)
-		if extra != nil {
-			pool, err := pgxpool.New(t.Context(), url)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer pool.Close()
-			if err = extra(pool, store); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
-	store := open(t, url, Policy(), kinds)
-	t.Cleanup(store.Close)
-	return &Harness{Store: store, URL: url, tb: t}
+	return &Harness{Store: store, URL: url, tb: tb}
 }
 
 // Start runs workers for handlers until the test ends.

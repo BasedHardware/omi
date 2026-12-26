@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdcustody"
@@ -29,7 +27,7 @@ import (
 // clear or abandon still names it (row 11).
 //
 // The receive loop drives it until the socket ends; then the drain registry owns it at
-// process scope (drain_registry.go). Exactly one goroutine drives it at a time.
+// process scope (drain_registry.go). A live close scan shares custodyMu with dispatch and releases it during I/O.
 type custodySession struct {
 	pcm       *pcmBudget
 	uid       string
@@ -345,7 +343,7 @@ func (c *custodySession) ackCommitted(ctx context.Context, cid string, receipt p
 		return nil
 	}
 	if cid != "" {
-		c.markDebt(ctx)
+		closeAttempt{custodySession: c}.writeDebt(ctx, []string{cid}, closeMetadataDeadline)
 		if c.fenced {
 			return errCustodyFenced
 		}
@@ -367,42 +365,6 @@ func (c *custodySession) discard() {
 		// The open window is dropped either way: a fenced socket stores nothing.
 		c.log.Debug("pushd custody fenced window not sealed", "error_type", errorType(err))
 	}
-}
-
-// markDebt persists outstanding projection debt before a 203, or once per flush
-// without ACKs. Failed markers remain owed for the drain. A fenced socket
-// writes nothing because the deletion executor owns its rows.
-func (c *custodySession) markDebt(ctx context.Context) {
-	if c.fenced || len(c.owed) == 0 {
-		return
-	}
-	cids := slices.Sorted(maps.Keys(c.owed))
-	call, cancel := context.WithTimeout(ctx, 1250*time.Millisecond)
-	err := c.debt.Mark(call, c.uid, cids)
-	cancel()
-	if errors.Is(err, docstore.ErrOwnerDeleting) {
-		// The owner is being deleted: like a fenced commit, nothing more is written and the
-		// deletion executor owns the rows. Python's mark_many has no fence and would write.
-		c.fenced = true
-		c.discard()
-		c.m.custodyDebt.WithLabelValues("fenced").Inc()
-		return
-	}
-	if err != nil {
-		c.m.debtWrites.WithLabelValues("marker_write_failed").Inc()
-		c.m.custodyDebt.WithLabelValues("error").Inc()
-		c.log.Warn("pushd custody projection debt not marked", "error_type", errorType(err))
-		return
-	}
-	c.m.debtWrites.WithLabelValues("persisted").Add(float64(len(cids)))
-	c.m.custodyDebt.WithLabelValues("marked").Add(float64(len(cids)))
-	for _, cid := range cids {
-		if len(c.marked) >= maxSocketRecordings {
-			clear(c.marked)
-		}
-		c.marked[cid] = true
-	}
-	clear(c.owed)
 }
 
 // begin is begin_recording: the exact candidate is kept before dispatch, so a lost response
