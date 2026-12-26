@@ -95,9 +95,10 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     """Dispatch due obligations: new deletes, lost tasks, exhausted retries, released holds."""
     if not is_conversation_batch_purge_dispatch_configured():
         return {}
+    # This scan drives the overdue alert even if another queue cannot be read.
+    audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
     due = purge_jobs.due_jobs(limit=limit) + purge_jobs.due_jobs(limit=limit, post_window=True)
     erasures = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
-    audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
     if not due and not erasures and not audio:
         return {}
     ready = conversation_batch_purge_consumer_ready()

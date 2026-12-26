@@ -108,23 +108,28 @@ func loadCases(t *testing.T, pattern string) []corpusCase {
 // keeps the interceptors (docstore batch_read_test.go).
 func meteredStore(t *testing.T, b docstoretest.Bench) (*docstore.Store, *readTally) {
 	t.Helper()
+	reads := new(readTally)
+	return openStore(t, b, func(collection, _, _ string, n int) {
+		if collection == "users/deleted_conversations" {
+			reads.markers += n
+		} else {
+			reads.rows += n
+		}
+	}), reads
+}
+
+func openStore(t *testing.T, b docstoretest.Bench, read func(collection, kind, caller string, n int)) *docstore.Store {
+	t.Helper()
 	host := os.Getenv(docstoretest.HostEnv)
 	if host == "" {
 		t.Fatal("the corpus replay runs only on the Firestore emulator")
 	}
 	t.Setenv(docstoretest.HostEnv, "")
 	project := strings.Split(b.Raw.Doc("users/owner").Path, "/")[1]
-	reads := new(readTally)
 	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
 		Enabled: func(context.Context) bool { return true },
-		Read: func(collection, _, _ string, n int) {
-			if collection == "users/deleted_conversations" {
-				reads.markers += n
-			} else {
-				reads.rows += n
-			}
-		},
-		Write: func(string, string, string) { t.Error("the corpus replay wrote to Firestore") },
+		Read:    read,
+		Write:   func(string, string, string) { t.Error("the corpus replay wrote to Firestore") },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +139,7 @@ func meteredStore(t *testing.T, b docstoretest.Bench) (*docstore.Store, *readTal
 			t.Error(err)
 		}
 	})
-	return store, reads
+	return store
 }
 
 // readTally is the reads Firestore billed: deletion markers, and everything else.

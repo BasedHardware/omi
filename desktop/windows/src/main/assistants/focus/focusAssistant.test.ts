@@ -30,7 +30,8 @@ const h = vi.hoisted(() => ({
     now: new Date('2026-07-14T15:00:00')
   })),
   getFocusSystemPrompt: vi.fn(() => 'SYSTEM'),
-  analyzeScreenshot: vi.fn()
+  analyzeScreenshot: vi.fn(),
+  epoch: 1
 }))
 
 vi.mock('../../appSettings', () => ({ getAppSettings: () => h.settings }))
@@ -40,7 +41,7 @@ vi.mock('./persist', () => ({ persistFocusSession: h.persistFocusSession }))
 vi.mock('../core/frameImage', () => ({ readFrameImageBase64: h.readFrameImageBase64 }))
 vi.mock('../core/session', () => ({
   getBackendSession: h.getBackendSession,
-  getSessionEpoch: () => 1
+  getSessionEpoch: () => h.epoch
 }))
 vi.mock('./context', () => ({ loadFocusContext: h.loadFocusContext }))
 vi.mock('./promptStore', () => ({ getFocusSystemPrompt: h.getFocusSystemPrompt }))
@@ -85,6 +86,68 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.restoreAllMocks())
+
+describe('forgetAccount', () => {
+  it('starts the next account without earlier verdicts', async () => {
+    const prompts: string[] = []
+    h.analyzeScreenshot.mockImplementation(async (_s: unknown, _sys: unknown, prompt: string) => {
+      prompts.push(prompt)
+      return verdict({ description: 'cats compilation' })
+    })
+    const a = new FocusAssistant()
+    await a.analyze(frame())
+    a.forgetAccount()
+    expect(a.needsFrameDuringDelay()).toBe(false)
+    await a.analyze(frame({ id: 2 }))
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).not.toContain('cats compilation')
+  })
+
+  it('drops a verdict that was still being formed', async () => {
+    let finish!: (v: ScreenAnalysis) => void
+    h.analyzeScreenshot.mockImplementation(() => new Promise((r) => (finish = r)))
+    const a = new FocusAssistant()
+    const run = a.analyze(frame())
+    await vi.waitFor(() => expect(h.analyzeScreenshot).toHaveBeenCalled())
+    a.forgetAccount()
+    finish(verdict())
+    await run
+    expect(h.persistFocusSession).not.toHaveBeenCalled()
+  })
+
+  it('clears an error pause', async () => {
+    h.analyzeScreenshot.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(verdict())
+    const a = new FocusAssistant()
+    await a.analyze(frame())
+    a.forgetAccount()
+    await a.analyze(frame({ id: 2 }))
+    expect(h.analyzeScreenshot).toHaveBeenCalledTimes(2)
+  })
+
+  it('sends nothing when the session changed while the context was read', async () => {
+    h.loadFocusContext.mockImplementationOnce(async () => {
+      h.epoch++
+      return { profileText: null, goals: [], tasks: [], memories: [], now: new Date() }
+    })
+    await new FocusAssistant().analyze(frame())
+    expect(h.analyzeScreenshot).not.toHaveBeenCalled()
+  })
+
+  it('does not hold the next account back after an error of the previous one', async () => {
+    let fail!: (e: Error) => void
+    h.analyzeScreenshot.mockImplementationOnce(() => new Promise((_, r) => (fail = r)))
+    const a = new FocusAssistant()
+    const run = a.analyze(frame())
+    await vi.waitFor(() => expect(h.analyzeScreenshot).toHaveBeenCalled())
+    h.epoch++
+    a.forgetAccount()
+    fail(new Error('aborted'))
+    await run
+    h.analyzeScreenshot.mockResolvedValue(verdict())
+    await a.analyze(frame({ id: 2 }))
+    expect(h.analyzeScreenshot).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('isEnabled — the master AND-gate', () => {
   it('is true only when BOTH focusEnabled and focusNotificationsEnabled are on', () => {
