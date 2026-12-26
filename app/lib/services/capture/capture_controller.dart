@@ -331,6 +331,12 @@ class CaptureController extends ChangeNotifier
   bool get liveWordsShown => localPreviewAdmitted || _liveWordsInFront;
   bool _liveWordsInFront = false;
 
+  @override
+  bool get liveWordsLeftOutByTour =>
+      _localPreview.leftOutByTour &&
+      !_localPreview.engineUnavailableForCapture &&
+      _localPreviewRefusal(pendantTapCodec, customStt: _socket?.customSttMode == true) == null;
+
   /// The codec of the pendant packets on the device audio tap.
   BleAudioCodec get pendantTapCodec => _localPreview.pendantCodec;
 
@@ -1906,6 +1912,7 @@ class CaptureController extends ChangeNotifier
   }
 
   final _socketSttRevision = Expando<int>();
+  final _openedDuringTour = Expando<bool>();
   int? _captureSttRevision;
 
   /// Called when transcription settings are changed (e.g., custom STT provider)
@@ -2226,7 +2233,10 @@ class CaptureController extends ChangeNotifier
       await socket?.stop(reason: 'stale transcription socket attempt');
       return null;
     }
-    if (socket != null) _socketSttRevision[socket] = resolvedRevision;
+    if (socket != null) {
+      _socketSttRevision[socket] = resolvedRevision;
+      _openedDuringTour[socket] = refusal == LocalPreviewClientRefusal.onboarding;
+    }
     return socket;
   }
 
@@ -2267,7 +2277,8 @@ class CaptureController extends ChangeNotifier
       _lastPublishedSocketCustomStt = socket.customSttMode;
       _lastPublishedSocketOnDeviceLiveStt = _transcribingOnPhone || _transcribingOnPhoneAtCap;
       _mobileStandardBatch?.authorize(false);
-      _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
+      _localPreview.socketPublished(
+          declared: socket.localPreview, send: _sendPendantToSocket, duringTour: _openedDuringTour[socket] == true);
       _beginWedgeSession(socket);
       _lockedPark
           .drainRefusedFrames((bytes) => _sendPendantToSocket(HeldPendantFrame(bytes, null, false, _now(), null)));
@@ -2782,7 +2793,8 @@ class CaptureController extends ChangeNotifier
     final refusal = _localPreviewRefusal(codec, customStt: _socket?.customSttMode == true);
     if (refusal == null) return;
     _localPreview.preview?.clientRefused(refusal.wireName, midSession: true);
-    _localPreview.refuseForSocket(send: _sendPendantToSocket);
+    _localPreview.refuseForSocket(
+        send: _sendPendantToSocket, duringTour: refusal == LocalPreviewClientRefusal.onboarding);
     _mobileStandardBatch?.authorize(false);
   }
 

@@ -17,6 +17,10 @@ abstract interface class LiveWordsCapture implements Listenable {
   RecordingState get recordingState;
   bool get isPaused;
 
+  /// The connection has no live words only because the device tour was running on it, and the tour is
+  /// over. The phone's recogniser then fills in until the next connection asks for the grant.
+  bool get liveWordsLeftOutByTour;
+
   /// Seal the phone file being written, so the audio up to now uploads in the normal order.
   void sealOpenPhoneFile();
 
@@ -51,7 +55,8 @@ extension LiveWordsCapturing on LiveWordsCapture {
 /// server's grant already kept it. Coming to the front also seals the phone file being written, so
 /// the stored transcript catches up sooner.
 ///
-/// Off, this does nothing: no listener effect, no connection, no recogniser start.
+/// Off, this does one thing: after the device tour the phone's recogniser runs, display only, while
+/// capture goes on over the tour's connection ([LiveWordsCapture.liveWordsLeftOutByTour]).
 class LiveWordsCoordinator {
   LiveWordsCoordinator({
     required this.capture,
@@ -133,10 +138,11 @@ class LiveWordsCoordinator {
       final on = _enabled();
       final capturing = on && _capturing;
       final active = capturing && _inFront;
-      // Off, nothing below uses the language: skip the preference read on every capture change.
-      final language = on ? _language() : 'multi';
+      final afterTour = !on && _inFront && _capturing && capture.liveWordsLeftOutByTour;
+      // Otherwise nothing below uses the language: skip the preference read on every capture change.
+      final language = on || afterTour ? _language() : 'multi';
       vendor.setState(capturing: capturing, inFront: active, language: language);
-      preview.setFrontCapture(active, language: language);
+      preview.setFrontCapture(active || afterTour, language: language);
       if (active != _wasActive) {
         _wasActive = active;
         _log('active', {
