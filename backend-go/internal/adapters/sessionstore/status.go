@@ -180,12 +180,17 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 // finishedSQL keeps one row per requested (uid, handle) and matching chunk,
 // duplicates included; as in statusSQL, each distinct handle is looked up once
 // and the owner filter and queue_tenants key apply outside the lookup.
+// Carry just the result flag and possible repeat duration through the CTE.
+// Cast the duration only after the owner join, so another owner's data cannot fail the poll.
 const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2::text[]) AS w(uid,handle)),
-		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.allowance_deadline,c.authorized_at,c.result,c.metadata FROM (SELECT DISTINCT handle FROM w) h
+		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,
+			c.result IS NOT NULL AS has_result,
+			CASE WHEN ` + setAsideCandidate + ` THEN ` + recordedSeconds + ` END AS recorded_seconds
+			FROM (SELECT DISTINCT handle FROM w) h
 			JOIN session_chunks c ON c.upload_ids @> ARRAY[h.handle])
-		SELECT w.uid, w.handle, c.state, ` + setAside + `,
+		SELECT w.uid, w.handle, c.state, COALESCE(c.recorded_seconds::float8>0,false),
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
-		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
+		c.has_result,COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false)
 		FROM w JOIN c ON c.handle=w.handle AND c.uid=w.uid
 		JOIN queue_tenants t ON t.uid=w.uid LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id`
