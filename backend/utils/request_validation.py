@@ -15,6 +15,7 @@ date validation, filename timestamp parsing, chunked-upload envelopes).
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, TypeVar, cast
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Query
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_validator
@@ -53,7 +54,36 @@ def normalize_required_webhook_url(external_integration: dict[str, Any]) -> None
     external_integration['webhook_url'] = webhook_url.strip()
 
 
+def is_web_url(url: Any) -> bool:
+    """Whether a stored link is a full http(s) address."""
+    try:
+        parts = urlsplit(url or '')
+        # Reading a port that is not a number raises ValueError.
+        return parts.scheme in ('http', 'https') and bool(parts.hostname) and parts.port != 0
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def require_web_app_links(external_integration: dict[str, Any]) -> None:
+    """People open an app's home and setup links from Omi, so another kind of link is refused.
+
+    An address without `https://` is left as it was: it opens nothing, and old apps have some.
+    """
+    steps = external_integration.get('auth_steps')
+    links = [external_integration.get('app_home_url')]
+    links += [
+        cast(dict[str, Any], step).get('url')
+        for step in (steps if isinstance(steps, list) else [])
+        if isinstance(step, dict)
+    ]
+    for link in links:
+        if isinstance(link, str) and ':' in link.split('/', 1)[0] and not is_web_url(link):
+            raise HTTPException(status_code=422, detail='App links must start with https:// or http://')
+
+
 def backfill_app_home_url_from_auth_steps(external_integration: dict[str, Any]) -> None:
+    """Runs on every create and edit, so it is also where the links are checked."""
+    require_web_app_links(external_integration)
     if external_integration.get('app_home_url'):
         return
     auth_steps = external_integration.get('auth_steps')

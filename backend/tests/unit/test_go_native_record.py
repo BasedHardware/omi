@@ -21,6 +21,7 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import go_native_record, go_session, go_session_intake
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
+from utils.transcription_allowance import TranscriptionAllowance
 
 OWNER = 'synthetic-owner'
 CID = 'synthetic-conversation'
@@ -110,6 +111,21 @@ def cohort(monkeypatch):
     monkeypatch.setattr(go_native_record, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_native_record, '_recording_allowed', lambda store, uid, *, external, byok: True)
     monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('go', 9))
+    allow(monkeypatch, 'unlimited')
+
+
+ALLOWANCES = {
+    'unlimited': TranscriptionAllowance('managed', None, 'plan_unlimited', limit_seconds=None),
+    'free minutes left': TranscriptionAllowance('managed', 600, 'plan_within_allowance', limit_seconds=18000),
+    'free minutes used up': TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted', limit_seconds=18000),
+    'unknown': TranscriptionAllowance('on_device', 0, 'allowance_unavailable', limit_seconds=0),
+}
+
+
+def allow(monkeypatch, name):
+    monkeypatch.setattr(
+        go_native_record, 'resolve_transcription_allowance', lambda uid, **kw: ALLOWANCES[name], raising=False
+    )
 
 
 def routed(outcome):
@@ -130,14 +146,16 @@ def store_with(pending=None, fence=None):
     return store
 
 
-def workerd(posts, *, admit=None, status=None):
-    def call(method, path, uid, body=None, *, byok=None, send_by=None):
+def workerd(posts, *, admit=None, status=None, grants=None):
+    def call(method, path, uid, body=None, *, byok=None, send_by=None, grant=None):
         assert uid == OWNER
         if method == 'POST' and path == go_session.ADMISSION_PATH:
             assert body is not None
             end = body.index(b',"chunks":[')
             envelope = json.loads(body[:end] + b'}')
             posts.append(envelope)
+            if grants is not None:
+                grants.append(grant)
             if admit is not None:
                 return admit(envelope)
             keys = envelope['chunk_keys']
@@ -317,6 +335,29 @@ def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypa
     assert job['state'] == 'record_pending'
     assert job[go_native_record.MARKER]['handle'] == outcome['job_id']
     assert job['available_at'] == NOW + go_native_record.POLL_SECONDS
+
+
+@pytest.mark.parametrize(
+    ('name', 'signed'), [('unlimited', True), ('free minutes left', True), ('free minutes used up', False)]
+)
+def test_a_recording_of_an_owner_with_minutes_left_is_not_held(cohort, monkeypatch, name, signed):
+    posts, grants = [], []
+    allow(monkeypatch, name)
+    monkeypatch.setattr(go_session, '_call', workerd(posts, grants=grants))
+    outcome = asyncio.run(
+        go_native_record.route(store_with(), pending_row(), conversation(), units(), reader(), now=NOW)
+    )
+    assert outcome and outcome['outcome'] == 'go'
+    # Seconds would be charged to the month twice: Python debits recordings itself.
+    assert [grant and grant[0] for grant in grants] == ['recording' if signed else None]
+
+
+def test_a_recording_stays_on_python_while_the_allowance_is_unknown(cohort, monkeypatch):
+    posts, store = [], store_with()
+    allow(monkeypatch, 'unknown')
+    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
+    assert posts == [] and FENCE not in store.rows
 
 
 def test_python_admit_is_fenced_by_the_go_receipt(cohort, monkeypatch):
@@ -761,7 +802,7 @@ def test_route_hands_the_send_deadline_to_the_admission(cohort, monkeypatch):
     seen, fences = [], []
     store = store_with()
 
-    def call(method, path, uid, body=None, *, byok=None, send_by=None):
+    def call(method, path, uid, body=None, *, byok=None, send_by=None, grant=None):
         seen.append(send_by)
         fences.append(dict(store.rows[FENCE]))
         assert body is not None
@@ -1032,7 +1073,7 @@ def test_race_b_slow_preparation_mints_the_lease_after_it_and_binds_the_cutoff_t
     seen, fences = [], []
     store = store_with()
 
-    def call(method, path, uid, body=None, *, byok=None, send_by=None):
+    def call(method, path, uid, body=None, *, byok=None, send_by=None, grant=None):
         seen.append(send_by)
         fences.append(dict(store.rows[FENCE]))
         assert body is not None and send_by is not None and clock.now < send_by
@@ -1408,7 +1449,6 @@ def record_ramp(external_record, monkeypatch):
         return rollout_cohorts.normalize_ramp_document({'schema_version': 1, 'revision': 1, 'envs': {'prod': entry}})
 
     monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
-    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', raising=False)
     monkeypatch.setattr(go_batch, 'runtime_percent', rp.runtime_percent)
     monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     monkeypatch.setattr(rp, '_cache', rp._RampCache(read))
@@ -1436,16 +1476,14 @@ def test_external_record_caller_awaits_fresh_grant_after_audio(
     assert store.rows[FENCE]['submit_state'] == 'submitted'
 
 
-@pytest.mark.parametrize('case', ['off', 'step0', 'route_off', 'timeout', 'error', 'rollback'])
+@pytest.mark.parametrize('case', ['step0', 'route_off', 'timeout', 'error', 'rollback'])
 def test_external_record_caller_remains_closed_without_grant(external_record, record_ramp, monkeypatch, case):
     from config.record_drain import PYTHON_SERVING_OFF
 
     rp, reads, control = record_ramp
     live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
     monkeypatch.setattr(live, 'create_storage_client', lambda: pytest.fail('audio I/O reached'))
-    if case == 'off':
-        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', 'false')
-    elif case == 'step0':
+    if case == 'step0':
         monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
     elif case == 'route_off':
         monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'off')

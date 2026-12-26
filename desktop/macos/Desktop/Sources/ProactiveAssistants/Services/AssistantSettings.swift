@@ -15,6 +15,8 @@ class AssistantSettings {
   }
 
   nonisolated static let audioRecordingModeDefaultsKey = "audioRecordingMode"
+  /// The last mode that was not off. Sign-out removes it with the mode itself.
+  nonisolated static let lastEnabledAudioRecordingModeDefaultsKey = "lastEnabledAudioRecordingMode"
 
   // MARK: - UserDefaults Keys
 
@@ -26,7 +28,6 @@ class AssistantSettings {
   private let transcriptionAutoDetectKey = "transcriptionAutoDetect"
   private let voiceLanguagesKey = "voiceAssistantLanguages"
   private let transcriptionVocabularyKey = "transcriptionVocabulary"
-  private let vadGateEnabledKey = "vadGateEnabled"
   private let batchTranscriptionEnabledKey = "batchTranscriptionEnabled"
   private let legacyTranscriptionEnabledKey = "transcriptionEnabled"
   private let legacySystemAudioCaptureModeKey = "systemAudioCaptureMode"
@@ -45,7 +46,6 @@ class AssistantSettings {
   private let defaultTranscriptionLanguage = "en"
   private let defaultTranscriptionAutoDetect = true
   private let defaultTranscriptionVocabulary: [String] = []
-  private let defaultVadGateEnabled = false
   private let defaultBatchTranscriptionEnabled = false
   private let defaultAudioRecordingMode: AudioRecordingMode = .onlyMeetings
   private(set) var transcriptionVocabularyRevision: UInt64 = 0
@@ -67,7 +67,6 @@ class AssistantSettings {
       transcriptionLanguageKey: defaultTranscriptionLanguage,
       transcriptionAutoDetectKey: defaultTranscriptionAutoDetect,
       transcriptionVocabularyKey: defaultTranscriptionVocabulary,
-      vadGateEnabledKey: defaultVadGateEnabled,
       batchTranscriptionEnabledKey: defaultBatchTranscriptionEnabled,
       wakeWordEnabledKey: defaultWakeWordEnabled,
       wakeWordPhraseKey: defaultWakeWordPhrase,
@@ -75,7 +74,7 @@ class AssistantSettings {
       wakeWordUsesRealtimeKey: false,
       wakeWordPrefersCloudSTTKey: false,
     ])
-    announcedAudioRecordingMode = audioRecordingMode
+    noteAudioRecordingMode(audioRecordingMode)
     audioRecordingModeDefaultsObserver = UserDefaultsKeyObserver(key: Self.audioRecordingModeDefaultsKey) {
       Task { @MainActor in AssistantSettings.shared.announcePersistedAudioRecordingModeIfNeeded() }
     }
@@ -179,10 +178,24 @@ class AssistantSettings {
       return AudioRecordingMode(rawValue: raw ?? "") ?? defaultAudioRecordingMode
     }
     set {
-      announcedAudioRecordingMode = newValue
+      noteAudioRecordingMode(newValue)
       UserDefaults.standard.set(newValue.rawValue, forKey: Self.audioRecordingModeDefaultsKey)
       NotificationCenter.default.post(name: .audioRecordingModeDidChange, object: nil)
     }
+  }
+
+  /// What an on/off control turns on: the current mode, or the one in use before it was turned
+  /// off. Someone who never chose Always On gets Only Meetings.
+  var audioRecordingModeWhenEnabled: AudioRecordingMode {
+    guard audioRecordingMode == .off else { return audioRecordingMode }
+    let raw = UserDefaults.standard.string(forKey: Self.lastEnabledAudioRecordingModeDefaultsKey)
+    return AudioRecordingMode(rawValue: raw ?? "") ?? defaultAudioRecordingMode
+  }
+
+  private func noteAudioRecordingMode(_ mode: AudioRecordingMode) {
+    announcedAudioRecordingMode = mode
+    guard mode != .off else { return }
+    UserDefaults.standard.set(mode.rawValue, forKey: Self.lastEnabledAudioRecordingModeDefaultsKey)
   }
 
   /// Announces a mode written around the setter, such as `defaults write` from an automation, so
@@ -191,7 +204,7 @@ class AssistantSettings {
   private func announcePersistedAudioRecordingModeIfNeeded() {
     let mode = audioRecordingMode
     guard mode != announcedAudioRecordingMode else { return }
-    announcedAudioRecordingMode = mode
+    noteAudioRecordingMode(mode)
     // Reads the app's own domain only; `UserDefaults` would also return the registered default.
     let persisted = CFPreferencesCopyValue(
       Self.audioRecordingModeDefaultsKey as CFString, kCFPreferencesCurrentApplication,
@@ -403,15 +416,6 @@ class AssistantSettings {
     }
   }
 
-  /// Whether local VAD gate is enabled to skip silence and reduce Deepgram usage
-  var vadGateEnabled: Bool {
-    get { UserDefaults.standard.bool(forKey: vadGateEnabledKey) }
-    set {
-      UserDefaults.standard.set(newValue, forKey: vadGateEnabledKey)
-      NotificationCenter.default.post(name: .transcriptionSettingsDidChange, object: nil)
-    }
-  }
-
   /// Returns vocabulary with "Omi" always included (for DeepGram)
   var effectiveVocabulary: [String] {
     var vocab = Set(transcriptionVocabulary)
@@ -429,7 +433,6 @@ class AssistantSettings {
     transcriptionLanguage = defaultTranscriptionLanguage
     transcriptionAutoDetect = defaultTranscriptionAutoDetect
     transcriptionVocabulary = defaultTranscriptionVocabulary
-    vadGateEnabled = defaultVadGateEnabled
     batchTranscriptionEnabled = defaultBatchTranscriptionEnabled
   }
 

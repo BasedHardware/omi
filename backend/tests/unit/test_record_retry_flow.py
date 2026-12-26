@@ -48,7 +48,8 @@ async def test_phone_retry_to_one_coordinator(mode, store, bucket, tmp_path, mon
     content = compute_sync_content_id(UID, paths)
     raw = Path(paths[0]).read_bytes()
 
-    async def archive():
+    async def archive(*, hint_cid):
+        assert hint_cid == CID
         if mode in ('malformed', 'no_archive'):
             return
         storage.archive_mobile_batch_raw_files(UID, paths)

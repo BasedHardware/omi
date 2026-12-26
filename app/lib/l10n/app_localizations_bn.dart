@@ -3235,6 +3235,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get public => 'জনসাধারণ';
 
   @override
+  String get transcriptEditLimitReached =>
+      'এই ট্রান্সক্রিপ্টের সম্পাদনার সীমা পূর্ণ হয়েছে। আপনার পরিবর্তন সংরক্ষণ করা হয়নি।';
+
+  @override
   String get failedToSaveCheckConnection => 'সংরক্ষণ করতে ব্যর্থ। আপনার সংযোগ পরীক্ষা করুন।';
 
   @override
@@ -13114,7 +13118,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'আমার কাছে Omi আছে';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13271,10 +13275,13 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omi দিয়ে আপনার ফোন কল রেকর্ড করুন';
+
+  @override
   String get paywallTrialHeadline => 'আপনার বিনামূল্যে ট্রায়াল যেভাবে কাজ করে।';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'সীমাহীন সারাংশ, চিরকালের জন্য সংরক্ষিত';
+  String get paywallTrialSlideSummariesTitle => 'সীমাহীন সারাংশ, Pro-তে সবসময় খোলা';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13302,7 +13309,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'বক্তাদের নাম, স্বয়ংক্রিয়ভাবে শনাক্তকৃত';
 
   @override
-  String get paywallTrialSlideAskTitle => 'সীমাহীন প্রশ্ন, প্রতিটি কথোপকথনে';
+  String get paywallTrialSlideAskTitle => 'মাসে 1,000 প্রশ্ন, প্রতিটি কথোপকথনে';
 
   @override
   String get paywallTrialBubbleFollowUp => 'এই মিটিং থেকে একটি ফলো-আপ ইমেল তৈরি করুন।';
@@ -13347,7 +13354,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialProofLabel => 'লোকে কী বলছে';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'মাসে Omi-কে 1,000 প্রশ্ন';
 
   @override
   String get paywallTrialBilledMonthly => 'মাসিক বিল করা হয়';
@@ -13545,6 +13552,30 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'সংযোগ করতে আপনার Omi-তে ট্যাপ করুন।';
+
+  @override
+  String get waitingRoomTitle => 'শুরু করতে আপনার একটি Omi লাগবে';
+
+  @override
+  String get waitingRoomBody => 'এটি একটি ছোট পেন্ডেন্ট যা আপনি পরেন। এটি আপনার কথোপকথনকে সারসংক্ষেপ ও কাজে পরিণত করে।';
+
+  @override
+  String get waitingRoomOrderedTitle => 'আপনার Omi আসছে';
+
+  @override
+  String get waitingRoomOrderedBody => 'এটি পৌঁছালে এখানে ফিরে এসে কানেক্ট করুন। প্রায় এক মিনিট লাগে।';
+
+  @override
+  String get waitingRoomArrived => 'আমার Omi পৌঁছে গেছে';
+
+  @override
+  String get waitingRoomStepOrdered => 'অর্ডার করা হয়েছে';
+
+  @override
+  String get waitingRoomTrackOrder => 'অর্ডার ট্র্যাক করুন';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'যে ইমেল দিয়ে অর্ডার করেছেন তা দিয়ে সাইন ইন করুন';
 
   @override
   String get onboardingNoOmiYet => 'এখনও Omi নেই?';
@@ -14165,25 +14196,16 @@ class AppLocalizationsBn extends AppLocalizations {
   String get processingPaused => 'প্রক্রিয়াকরণ থামানো হয়েছে। আপনি এই মাসের সীমায় পৌঁছেছেন।';
 
   @override
-  String get processingStored =>
-      'আপনার রেকর্ডিং ও প্রতিলিপি সংরক্ষিত আছে। আপনি প্রক্রিয়া করার সিদ্ধান্ত না নেওয়া পর্যন্ত অপেক্ষমাণ রেকর্ডিং অপেক্ষায় থাকবে।';
+  String get processingStored => 'আপনার রেকর্ডিংগুলি পরের জন্য সেভ করে রাখা হয়েছে।';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration অপেক্ষমাণ · এখন প্রক্রিয়া করলে এই মাসের প্রায় $percent% ব্যবহার হবে';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'প্রায় $hours ঘণ্টার প্রক্রিয়াকরণ · এই মাসের বরাদ্দের $percent%।';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, এই মাসের সময়ের $percent%।';
   }
 
   @override
   String get processingNewestFirst =>
       'আমরা উপলব্ধ সীমার মধ্যে নতুন রেকর্ডিংগুলো আগে প্রক্রিয়া করব। বাকিগুলো অপেক্ষায় থাকবে।';
-
-  @override
-  String get processingAction => 'অপেক্ষমাণ রেকর্ডিং প্রক্রিয়া করুন';
 
   @override
   String get processingProgress => 'আপনার অপেক্ষমাণ রেকর্ডিং প্রক্রিয়া করা হচ্ছে…';
@@ -16069,6 +16091,39 @@ class AppLocalizationsBn extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'নিরাপদে রাখা আছে · প্রক্রিয়াকরণ স্থগিত';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countটি পুরোনো নোট',
+      one: '১টি পুরোনো নোট',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '৩০ দিনের বেশি পুরোনো · মুছে ফেলা হয়নি';
+
+  @override
+  String get olderNotesTitle => '৩০ দিনের বেশি পুরোনো';
+
+  @override
+  String get olderNotesPlan => 'ফ্রি প্ল্যানে শেষ ৩০ দিনের নোট দেখা যায়। Pro পুরোনোগুলো আবার দেখায়।';
+
+  @override
+  String get freeHistoryNoticeTitle => 'পুরোনো নোটের জন্য Pro লাগবে';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date থেকে ফ্রি প্ল্যানে শেষ $days দিনের নোট দেখা যাবে। পুরোনো নোট লুকানো থাকে, মুছে ফেলা হয় না। Pro সেগুলো সব আবার দেখায়। আপনি যেকোনো সময় সেটিংসে $page থেকে সবকিছু এক্সপোর্ট করতে পারেন।';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'কিছুই মুছে ফেলা হয়নি। আপনি সেটিংসে $page থেকে সবকিছু এক্সপোর্ট করতে পারেন।';
+  }
+
+  @override
   String get homeTakingLonger => 'সাধারণের চেয়ে বেশি সময় নিচ্ছে';
 
   @override
@@ -17761,6 +17816,21 @@ class AppLocalizationsBn extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'পুনরুদ্ধার সম্পূর্ণ হয়নি';
 
   @override
+  String get summaryReadingTranscript => 'প্রতিলিপি পড়া হচ্ছে…';
+
+  @override
+  String get summaryGeneratingTitle => 'শিরোনাম তৈরি হচ্ছে…';
+
+  @override
+  String get summarySafeToLeave => 'পটভূমিতে চলছে · নিরাপদে চলে যেতে পারেন';
+
+  @override
+  String get summaryStageTranscriptReady => 'প্রতিলিপি প্রস্তুত';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'শিরোনাম ও করণীয় কাজ';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'আপনার ফ্রি প্ল্যান আপনার ফোনে প্রতিলিপি তৈরি করে। ক্লাউডে প্রতিলিপির জন্য আপগ্রেড করুন।';
 
@@ -17847,16 +17917,8 @@ class AppLocalizationsBn extends AppLocalizations {
       'চার্জারের জন্য অপেক্ষা ছাড়াই রিয়েল-টাইম ক্লাউড প্রতিলিপি এবং স্পিকার লেবেল পেতে আপগ্রেড করুন।';
 
   @override
-  String get leadAgentTitle => 'প্রধান এজেন্ট';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'আপনার পেন্ডেন্টে ট্যাপ করুন এবং কথা বলুন। $name আপনি যা বলেন তা পেয়ে যায় এবং তার নিজের চ্যাটে উত্তর দেয়।';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name এখনও ভয়েস সেটআপ করেনি। এই প্রম্পটটি কপি করে $name-কে পেস্ট করুন। তার আগে আপনি যা বলবেন, তা অপেক্ষা করবে।';
+    return '$name এখনও ভয়েস সেট আপ করেনি। এই প্রম্পটটি কপি করে $name-কে পাঠান, যাতে এটি আপনার পেন্ড্যান্ট বোতামের উত্তর দিতে পারে।';
   }
 
   @override
@@ -17890,63 +17952,432 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'আপনার পারসোনা কি প্রাইভেট ডেটা ব্যবহার করতে পারবে?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'পারসোনাকে পাবলিক করবেন?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name” পাবলিক। এর সাথে চ্যাট করা মানুষ এটি যা কিছু ব্যবহার করে, তা থেকে শিখতে পারে।';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'এই মুহূর্তে এর মধ্যে আপনার প্রাইভেট স্মৃতি এবং সাম্প্রতিক কথোপকথন থাকতে পারে।';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '“$name” পাবলিক হওয়ার পর, এর সাথে চ্যাট করা মানুষ এটি যা কিছু ব্যবহার করে, তা থেকে শিখতে পারবে। সেটি কী হবে তা বেছে নিন।';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'শুধু পাবলিক ডেটা ব্যবহার করুন';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'শুধু পাবলিক হিসেবে সেট করা স্মৃতি এবং আপনার সংযুক্ত X পোস্ট। সেটির সাথে মিল রাখতে Omi আপনার পারসোনা ও তার বিবরণ নতুন করে লেখে।';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'প্রাইভেট ডেটার অনুমতি দিন';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'এছাড়াও আপনার প্রাইভেট স্মৃতি এবং সাম্প্রতিক কথোপকথন। অন্য মানুষ তাতে কী আছে জানতে পারে।';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'আপনি বেছে নেওয়ার আগে কিছুই বদলাবে না। সেটিংসে, ডেটা ও গোপনীয়তার অধীনে আপনি এর উত্তর দিতে বা এটি বদলাতে পারবেন।';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'আপনি এটি পরে সেটিংসে, ডেটা ও গোপনীয়তার অধীনে বদলাতে পারবেন।';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'সংরক্ষিত। Omi আপনার পারসোনা নতুন করে লিখছে।';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'সংরক্ষিত। আপনার পারসোনা প্রাইভেট ডেটা ব্যবহার করতে পারবে।';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'পাবলিক পারসোনা';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'মানুষ আপনার পারসোনা থেকে কী শিখতে পারে';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'শুধু পাবলিক স্মৃতি এবং X পোস্ট ব্যবহার করে';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'প্রাইভেট স্মৃতি এবং কথোপকথন ব্যবহার করতে পারে';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'এখনও বেছে নেওয়া হয়নি। সাম্প্রতিক কথোপকথন ব্যবহার করতে পারে';
+
+  @override
+  String get freshNoOmiGetOne => 'Omi নেই? একটি নিন';
+
+  @override
+  String get freshKickerPrivacy => 'গোপনীয়তা';
+
+  @override
+  String get freshDataEncrypted => 'এনক্রিপ্টেড';
+
+  @override
+  String get freshDataEncryptedDetail => 'পাঠানো ও সংরক্ষণের সময়';
+
+  @override
+  String get freshDataOpenSource => 'ওপেন সোর্স';
+
+  @override
+  String get freshDataOpenSourceDetail => 'এটি কী করে, যে কেউ যাচাই করতে পারেন';
+
+  @override
+  String get freshDataDelete => 'যেকোনো সময় মুছুন';
+
+  @override
+  String get freshDataDeleteDetail => 'যেকোনো কথোপকথন, বা আপনার সব ডেটা';
+
+  @override
+  String get freshKickerImportant => 'গুরুত্বপূর্ণ';
+
+  @override
+  String get freshPermissionsTitle => 'বিজ্ঞপ্তি ও অবস্থান চালু করুন';
+
+  @override
+  String get freshPermissionsNoteIphone => 'আপনার iPhone প্রতিটির জন্য অনুমতি চাইবে।';
+
+  @override
+  String get freshPermissionsNotePhone => 'আপনার ফোন প্রতিটির জন্য অনুমতি চাইবে।';
+
+  @override
+  String get freshSampleNotification => 'Sam-এর সঙ্গে কথা: ৩টি ফলো-আপ';
+
+  @override
+  String get freshSamplePlace => 'Sam-এর সঙ্গে কফি';
+
+  @override
+  String get freshSamplePlaceDetail => 'শহরের কেন্দ্র · সকাল ১০:৩০';
+
+  @override
+  String get freshNotificationsOffTitle => 'বিজ্ঞপ্তি বন্ধ আছে';
+
+  @override
+  String get freshNotificationsOffBody => 'সারাংশ বা কাজ কখন তৈরি হলো, তা জানতে পারবেন না।';
+
+  @override
+  String get freshLocationOffTitle => 'অবস্থান বন্ধ আছে';
+
+  @override
+  String get freshLocationOffBody => 'কথোপকথন কোথায় হয়েছিল, তা দেখা যাবে না।';
+
+  @override
+  String get freshTurnOnInSettings => 'সেটিংসে চালু করুন';
+
+  @override
+  String get freshContinueWithout => 'এটি ছাড়াই চালিয়ে যান';
+
+  @override
+  String get freshMoreLanguages => 'আরও ভাষা';
+
+  @override
+  String get freshRedLightReady => 'লাল আলো মানে এটি সংযোগের জন্য প্রস্তুত।';
+
+  @override
+  String get freshKickerTour => 'পরিচিতি';
+
+  @override
+  String get freshTourBody => 'হাতে-কলমে ছোট্ট পরিচিতি। প্রায় ২ মিনিট।';
+
+  @override
+  String get freshKickerAsk => 'জিজ্ঞাসা করুন';
+
+  @override
+  String get freshAskTitle => 'Omi আপনার প্রশ্নের উত্তর দিতে পারে';
+
+  @override
+  String get freshOneShortPress => 'একবার অল্প চাপ';
+
+  @override
+  String get freshAskOutLoud => 'মুখে বলে যেকোনো প্রশ্ন করুন';
+
+  @override
+  String get freshPressAgain => 'শেষ হলে আবার বোতামটি চাপুন';
+
+  @override
+  String get freshVoiceOffDetail => 'উত্তর শুধু স্ক্রিনে থাকে';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'ব্যক্তিগত, শুধু আপনার কানে';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'হেডফোন না থাকলে ফোনের স্পিকারে';
+
+  @override
+  String get freshKickerPower => 'চালু ও বন্ধ';
+
+  @override
+  String get freshTurnOffTitle => 'চলুন শিখি কীভাবে Omi বন্ধ করবেন';
+
+  @override
+  String get freshTurnOffDetail => 'আলো নিভে যায় এবং Omi বন্ধ হয়ে যায়';
+
+  @override
+  String get freshTurnOnTitle => 'চলুন শিখি কীভাবে Omi চালু করবেন';
+
+  @override
+  String get freshTurnOnPress => 'বোতামটি একবার চাপুন';
+
+  @override
+  String get freshTurnOnDetail => 'Omi ভাইব্রেট করে আবার রেকর্ডিং শুরু করে';
+
+  @override
+  String get freshLightBlue => 'নীল';
+
+  @override
+  String get freshLightRed => 'লাল';
+
+  @override
+  String get freshLightNone => 'আলো নেই';
+
+  @override
+  String get freshLightReady => 'সংযোগের জন্য প্রস্তুত';
+
+  @override
+  String get freshDoubleTapTitle => 'ডাবল ট্যাপে কী হবে তা বেছে নিন';
+
+  @override
+  String get freshMuteDetail => 'গোপনীয়তা চাইলে রেকর্ডিং থামিয়ে রাখুন';
+
+  @override
+  String get freshEndDetail => 'এটি সেভ করে নতুন একটি শুরু করুন';
+
+  @override
+  String get freshStarDetail => 'গুরুত্বপূর্ণ হিসেবে চিহ্নিত করুন';
+
+  @override
+  String get freshAskSummary => 'চাপুন, বলুন, আবার চাপুন';
+
+  @override
+  String get freshVoiceAnswers => 'কণ্ঠে উত্তর';
+
+  @override
+  String get freshHoldButton => 'বোতামটি চেপে ধরে রাখুন';
+
+  @override
+  String get freshReplay => 'যেকোনো সময় সেটিংস থেকে এই পরিচিতি আবার দেখুন।';
+
+  @override
+  String get freshKickerFirstRecording => 'প্রথম রেকর্ডিং';
+
+  @override
+  String get freshWorkTitle => 'আপনি কী কাজ করেন?';
+
+  @override
+  String get freshWorkFounder => 'প্রতিষ্ঠাতা';
+
+  @override
+  String get freshWorkManager => 'ম্যানেজার';
+
+  @override
+  String get freshWorkEngineer => 'ইঞ্জিনিয়ার';
+
+  @override
+  String get freshWhyTitle => 'Omi কেন?';
+
+  @override
+  String get freshChooseAny => 'একাধিক বেছে নিতে পারেন';
+
+  @override
+  String get freshWhyMeetings => 'মিটিং';
+
+  @override
+  String get freshWhyStudying => 'পড়াশোনা';
+
+  @override
+  String get freshKickerOneQuestion => 'একটি প্রশ্ন';
+
+  @override
+  String get freshKickerAiTools => 'AI টুল';
+
+  @override
+  String get freshAiToolsTitle => 'আপনার AI-কে শোনার ক্ষমতা দিন';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return '$app সংযুক্ত করুন';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'প্রায় শেষ';
+
+  @override
+  String get freshUseOnMac => 'আপনার Mac-এ Omi ব্যবহার করুন';
+
+  @override
+  String get freshWhileYouWait => 'অপেক্ষার ফাঁকে';
+
+  @override
+  String get freshTrialReminder => 'আপনার ট্রায়াল শেষ হওয়ার আগে আমরা আপনাকে মনে করিয়ে দেব।';
+
+  @override
+  String get doubleTapAskOmi => 'Omi-কে জিজ্ঞাসা করুন (একক ট্যাপ বন্ধ)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'সারসংক্ষেপটি বদলে গেছে, তাই আপনার সম্পাদনা সংরক্ষণ হয়নি। আপনার লেখা দেখতে সারসংক্ষেপে দুবার ট্যাপ করুন।';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'আপনার পছন্দ সংরক্ষিত হয়েছে, কিন্তু $appName এখনও আপনার কাজগুলো পাচ্ছে না।';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName আপডেট শেষ হওয়ার কথা নিশ্চিত করেনি। একটু অপেক্ষা করুন, তারপর সংস্করণ যাচাই করতে আবার চেষ্টা করুন।';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi এখনও বিরতিতে আছে';
+
+  @override
+  String get phoneCallNumberInvalid => 'এই ফোন নম্বরটি সঠিক মনে হচ্ছে না। এটি দেখে নিন, বা দেশের কোড যোগ করুন।';
+
+  @override
+  String get planChangedNowMessage => 'আপনার নতুন প্ল্যান এখন সক্রিয়।';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'আপনার ফ্রি ট্রায়াল চলতে থাকবে। ট্রায়াল শেষ হলে আপনার নতুন প্ল্যান শুরু হবে।';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'পরিবর্তনের সময় নির্ধারিত! আপনার বার্ষিক প্ল্যান আপনার বিলিং পিরিয়ড শেষ হওয়া পর্যন্ত চলবে, তারপর স্বয়ংক্রিয়ভাবে মাসিকে বদলে যাবে।';
+
+  @override
+  String get transcriptLineChanged => 'আপনি সম্পাদনা করার সময় এই লাইনটি বদলে গেছে। সংশোধন করতে এটি আবার খুলুন।';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'আপনার অ্যাপ প্রস্তুত, তবে এর আইকন তৈরি হয়নি। শুধু আইকনটি আবার চেষ্টা করতে আপনার প্রম্পট আবার পাঠান।';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'ট্রান্সক্রাইব করা যায়নি';
+
+  @override
+  String get tasksLoadFailed => 'আপনার কাজগুলি লোড করা যায়নি।';
+
+  @override
+  String get couldNotLoadTask => 'এই কাজটি লোড করা যায়নি';
+
+  @override
+  String get homeLockedProcess => 'প্রক্রিয়া করতে ট্যাপ করুন';
+
+  @override
+  String get processingLimitReached => 'মাসিক সীমা পূর্ণ হয়েছে';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countটি রেকর্ডিং প্রক্রিয়া করবেন?',
+      one: '$countটি রেকর্ডিং প্রক্রিয়া করবেন?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'প্রায় $count মিনিট',
+      one: 'প্রায় $count মিনিট',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'প্রায় $hours ঘণ্টা',
+      one: 'প্রায় $hours ঘণ্টা',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'শব্দের জন্য অপেক্ষা';
+
+  @override
+  String get pendantButtonTitle => 'পেন্ড্যান্ট বোতাম';
+
+  @override
+  String get pendantButtonOmi => 'Omi (ডিফল্ট)';
+
+  @override
+  String get pendantButtonOmiDetail => 'আপনার পেন্ড্যান্ট বোতামের উত্তর দেয়';
+
+  @override
+  String get pendantButtonLiveWebhook => 'লাইভ · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'লাইভ · শুনছে';
+
+  @override
+  String get pendantButtonQueuing => 'প্রস্তুত · অফলাইনে সারিবদ্ধ';
+
+  @override
+  String get pendantButtonNeedsSetup => 'ভয়েস সেটআপ প্রয়োজন';
+
+  @override
+  String get pendantButtonSetUpAgent => 'ভয়েসের জন্য একটি এজেন্ট সেট আপ করুন…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'এই তালিকার কোনো এজেন্টে ট্যাপ করে সংযোগ করুন বা তার ভয়েস সেটআপ প্রম্পট কপি করুন।';
+
+  @override
+  String get pendantButtonSendTest => 'টেস্ট পাঠান';
+
+  @override
+  String get pendantButtonTestDelivered => 'পৌঁছে দেওয়া হয়েছে';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '$latencyMs ms-এ পৌঁছে দেওয়া হয়েছে';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'ভয়েস ইনবক্স এখনও কনফিগার করা হয়নি';
+
+  @override
+  String get pendantButtonTestNotListening => 'এজেন্ট এখন শুনছে না';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'জাগিয়ে তোলার পরিষেবা উপলব্ধ নয় — আবার চেষ্টা করুন';
+
+  @override
+  String get pendantButtonTestTimeout => 'Webhook-এর জন্য অপেক্ষার সময় শেষ';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL প্রত্যাখ্যাত হয়েছে';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook $code কোড ফেরত দিয়েছে';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'অনেক বেশি টেস্ট। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।';
+
+  @override
+  String get pendantButtonTestFailed => 'টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।';
 }

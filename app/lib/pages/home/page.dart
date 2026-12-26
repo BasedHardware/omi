@@ -164,8 +164,11 @@ class _HomePageProductState extends State<_HomePageProduct> {
   @override
   Widget build(BuildContext context) {
     final home = HomePage(navigateToRoute: _navigateToRoute);
-    // A cold-start link can still be resolving when the launch prompt becomes due.
-    return HomeDeepLink.parse(_navigateToRoute) == null ? HomeTrialSheetOnLaunch(child: home) : home;
+    return OmiPaneHost(
+      // A cold-start link can still be resolving when the launch prompt becomes due.
+      primary: HomeDeepLink.parse(_navigateToRoute) == null ? HomeTrialSheetOnLaunch(child: home) : home,
+      companion: (_) => const ChatPage(resting: true),
+    );
   }
 }
 
@@ -392,6 +395,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       if (state == AppLifecycleState.paused) setup.recordActivity(clock.now());
       if (state == AppLifecycleState.resumed) setup.beginVisit(clock.now());
     }
+    // The person can swipe the app away from here: send the delete an Undo toast still holds.
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.detached) OmiFeedback.commitUndo();
     String event = '';
     if (state == AppLifecycleState.paused) {
       event = 'App is paused';
@@ -418,6 +423,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         captureProvider.refreshInProgressConversations();
         captureProvider.onAppResumed();
         _scheduleHomeWidgetFreshness(context.read<ActionItemsProvider>());
+        context.read<DeviceProvider>().checkPausedReminder();
         _checkPendantStopQuestion(context.read<DeviceProvider>());
         // Pick up any batch recordings the native layer wrote while backgrounded/closed.
         Provider.of<LocalRecordingsProvider>(context, listen: false).refresh();
@@ -549,7 +555,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     // Toasts float above the chat bar on Home while this shell is the visible route.
     _releaseFeedbackClearance = OmiFeedback.claimBottomClearance((ctx) {
       final onHome = ctx.read<HomeProvider>().selectedIndex == HomeProvider.homeTab;
-      final clearance = onHome ? homeChatBarClearance(ctx) : homeBottomClearance(ctx);
+      final clearance = onHome && !_askOmiBeside ? homeChatBarClearance(ctx) : homeBottomClearance(ctx);
       return clearance - homeBottomInset(ctx);
     });
     super.initState();
@@ -662,6 +668,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   /// showed on this open; the other waits for a later one instead of following straight after.
   bool _homePromptShownThisOpen = false;
 
+  /// Ask Omi is open in the other pane, so Home does not draw its own bar for it.
+  bool _askOmiBeside = false;
+  bool _wasOnTop = true;
+
   bool _homeIsVisible() => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
 
   /// Home's route animation that runs while another page covers it. When it settles back to
@@ -675,7 +685,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final covered = ModalRoute.of(context)?.secondaryAnimation;
+    _askOmiBeside = OmiPanes.askOmiBeside(context);
+    final route = ModalRoute.of(context);
+    // A page that stood beside Home never covered it, so no animation says it left.
+    final onTop = route?.isCurrent ?? true;
+    if (onTop && !_wasOnTop && OmiPanes.twoPane(context)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => PromptQueue.instance.pump());
+    }
+    _wasOnTop = onTop;
+    final covered = route?.secondaryAnimation;
     if (!identical(covered, _coveredBy)) {
       _coveredBy?.removeStatusListener(_onCoverChanged);
       _coveredBy = covered?..addStatusListener(_onCoverChanged);
@@ -756,7 +774,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       isCurrentUser: () => mounted && prefs.uid == uid,
       isOnboarded: () => prefs.onboardingCompleted,
       isForeground: () => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
-      paired: () => prefs.btDevice,
       connected: () => deviceProvider.isConnected || deviceProvider.connectedDevice != null,
       readPlan: () => context.read<UsageProvider>().subscription?.subscription.plan,
     );
@@ -793,7 +810,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       canShowNow: () => mounted && context.read<DeviceProvider>().isConnected,
       show: (_) async {
         if (!mounted || SharedPreferencesUtil().deviceOnboardingCompleted) return;
-        await routeToPage(context, const InteractiveDeviceOnboardingWrapper());
+        await routeToPage(context, const InteractiveDeviceOnboardingWrapper(), fullWindow: true);
       },
     );
   }
@@ -1015,86 +1032,91 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                 context.read<HomeProvider>().setIndex(HomeProvider.homeTab);
                 _schedulePageInitialization(HomeProvider.homeTab);
               },
-              child: Scaffold(
-                backgroundColor: OmiColors.surface0,
-                resizeToAvoidBottomInset: false,
-                appBar: _buildAppBar(context),
-                body: GestureDetector(
-                  onTap: () => primaryFocus?.unfocus(),
-                  child: Stack(
-                    children: [
-                      Column(
-                        children: [
-                          // No trailing actions: Tasks keeps its own (Add, More, Projects) in its page
-                          // header, each of them once, so the switcher is the same line on both tabs.
-                          HomeTabSwitcher(
-                            onTabTap: (index, isRepeat) {
-                              if (index == HomeProvider.tasksTab) {
-                                unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
-                              }
-                              if (isRepeat) {
-                                _scrollToTop(index);
-                              } else {
-                                // Change pages immediately; an unvisited destination paints
-                                // the existing skeleton for one frame before mounting.
-                                context.read<HomeProvider>().setIndex(index);
-                                _schedulePageInitialization(index);
-                              }
-                            },
-                          ),
-                          if (onHome)
-                            Selector<ConversationProvider, (DateTime?, DateTime?)>(
-                              selector: (_, provider) => (provider.selectedStartDate, provider.selectedEndDate),
-                              builder: (context, range, _) {
-                                final start = range.$1;
-                                if (start == null) return const SizedBox.shrink();
-                                final provider = context.read<ConversationProvider>();
-                                return Padding(
-                                  padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.xs),
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: OmiDateFilterChip(
-                                      key: const ValueKey('home_date_filter'),
-                                      start: start,
-                                      end: range.$2,
-                                      onClear: () => unawaited(provider.clearDateFilter()),
-                                    ),
-                                  ),
-                                );
+              child: HomeBackdrop(
+                child: Scaffold(
+                  backgroundColor: OmiColors.isFresh ? Colors.transparent : OmiColors.surface0,
+                  resizeToAvoidBottomInset: false,
+                  appBar: _buildAppBar(context),
+                  body: GestureDetector(
+                    onTap: () => primaryFocus?.unfocus(),
+                    child: Stack(
+                      children: [
+                        Column(
+                          children: [
+                            // No trailing actions: Tasks keeps its own (Add, More, Projects) in its page
+                            // header, each of them once, so the switcher is the same line on both tabs.
+                            HomeTabSwitcher(
+                              onTabTap: (index, isRepeat) {
+                                if (index == HomeProvider.tasksTab) {
+                                  unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
+                                }
+                                if (isRepeat) {
+                                  _scrollToTop(index);
+                                } else {
+                                  // Change pages immediately; an unvisited destination paints
+                                  // the existing skeleton for one frame before mounting.
+                                  context.read<HomeProvider>().setIndex(index);
+                                  _schedulePageInitialization(index);
+                                }
                               },
                             ),
-                          // Home shows an active call in its capture row; Tasks gets the slim bar.
-                          if (!onHome) const ActiveCallTopBar(),
-                          Expanded(
-                            child: IndexedStack(index: selectedIndex, children: _buildPages(selectedIndex)),
-                          ),
-                        ],
-                      ),
-                      if (onHome)
-                        Consumer<HomeProvider>(
-                          builder: (context, home, child) {
-                            if (home.isChatFieldFocused || home.isMemoriesSearchFieldFocused) {
-                              return const SizedBox.shrink();
-                            }
-                            return child!;
-                          },
-                          child: Stack(
-                            children: [
-                              const HomeChatBarBackdrop(),
-                              Positioned(
-                                left: 16,
-                                right: 16,
-                                bottom: homeChatBarOffset(context),
-                                child: _buildChatBar(context),
+                            if (onHome)
+                              Selector<ConversationProvider, (DateTime?, DateTime?)>(
+                                selector: (_, provider) => (provider.selectedStartDate, provider.selectedEndDate),
+                                builder: (context, range, _) {
+                                  final start = range.$1;
+                                  if (start == null) return const SizedBox.shrink();
+                                  final provider = context.read<ConversationProvider>();
+                                  return Padding(
+                                    padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.xs),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: OmiDateFilterChip(
+                                        key: const ValueKey('home_date_filter'),
+                                        start: start,
+                                        end: range.$2,
+                                        onClear: () => unawaited(provider.clearDateFilter()),
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
-                            ],
-                          ),
+                            // Home shows an active call in its capture row; Tasks gets the slim bar.
+                            if (!onHome) const ActiveCallTopBar(),
+                            Expanded(
+                              child: IndexedStack(index: selectedIndex, children: _buildPages(selectedIndex)),
+                            ),
+                          ],
                         ),
-                      // Merge action bar - replaces the chat bar while conversations are selected
-                      if (onHome) const Positioned(left: 0, right: 0, bottom: 0, child: MergeActionBar()),
-                      // Task selection action bar - at the bottom of Tasks while tasks are selected.
-                      if (!onHome) const Positioned(left: 0, right: 0, bottom: 0, child: TaskSelectionActionBar()),
-                    ],
+                        if (onHome && !_askOmiBeside)
+                          Consumer<HomeProvider>(
+                            builder: (context, home, child) {
+                              if (home.isChatFieldFocused || home.isMemoriesSearchFieldFocused) {
+                                return const SizedBox.shrink();
+                              }
+                              return child!;
+                            },
+                            child: Stack(
+                              children: [
+                                const HomeChatBarBackdrop(),
+                                Positioned(
+                                  left: 16,
+                                  right: 16,
+                                  bottom: homeChatBarOffset(context),
+                                  child: OmiReadableWidth(
+                                    maxWidth: OmiReadableWidth.control,
+                                    child: _buildChatBar(context),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        // Merge action bar - replaces the chat bar while conversations are selected
+                        if (onHome) const Positioned(left: 0, right: 0, bottom: 0, child: MergeActionBar()),
+                        // Task selection action bar - at the bottom of Tasks while tasks are selected.
+                        if (!onHome) const Positioned(left: 0, right: 0, bottom: 0, child: TaskSelectionActionBar()),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1152,7 +1174,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     return AppBar(
       clipBehavior: glass ? Clip.none : null,
       automaticallyImplyLeading: false,
-      backgroundColor: Theme.of(context).colorScheme.surface,
+      backgroundColor: OmiColors.isFresh ? Colors.transparent : Theme.of(context).colorScheme.surface,
       // The trailing buttons paint 36pt circles inside 44pt touch targets, so the
       // title gives up the 4pt the last target overhangs by. The circles stay on
       // the 16pt margin the rest of the screen uses.

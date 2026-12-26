@@ -10,7 +10,7 @@ def saved(monkeypatch):
     from utils.other import endpoints as auth
 
     writes = []
-    monkeypatch.setattr(ti.users_db, "set_task_integration", lambda uid, app_key, data: writes.append(data))
+    monkeypatch.setattr(ti.users_db, "set_task_integration", lambda uid, app_key, data: writes.append(data) or True)
     app = FastAPI()
     app.include_router(ti.router)
     app.dependency_overrides[auth.get_current_user_uid] = lambda: "uid-1"

@@ -17,6 +17,7 @@ from routers.listen import conversations as conversation_module
 from routers.listen.runtime import ListenSessionRuntime
 from routers.listen.transcripts import TranscriptProcessor
 from utils.async_tasks import WebSocketTaskSupervisor
+from models.users import PlanType
 from utils.listen_session_bootstrap import ListenConnectBase
 from utils.listen_pusher_session import ListenPusherSession, ListenPusherSessionConfig, ListenPusherSessionDeps
 from utils.sync.live_cap_hold import LiveHeldAudio
@@ -591,14 +592,16 @@ async def test_bootstrap_sends_first_onboarding_question_before_any_audio(monkey
 
 
 @pytest.mark.anyio
-async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding(monkeypatch):
+@pytest.mark.parametrize('sends_redo_hint', [True, False], ids=['current app', 'app before 1.0.552'])
+async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding(monkeypatch, sends_redo_hint):
     """Re-recording an existing speech profile from Settings must always work,
     even though the account has already completed onboarding — that account
     state is exactly what the strict onboarding-provenance admission check
     (ensure_backend_onboarding_admission) exists to reject. The client's
     speech_profile_redo flag is only a hint: the runtime must confirm the redo
     from persisted state (an actual stored speech profile) before taking the
-    bypass."""
+    bypass. An app released before the flag gets the same answer once the gate
+    refuses it: it waits on a blank question otherwise."""
     import routers.listen.runtime as runtime_module
 
     sent_events = []
@@ -611,7 +614,7 @@ async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding
         uid='redo-user',
         language='en',
         onboarding_mode=True,
-        speech_profile_redo=True,
+        speech_profile_redo=sends_redo_hint,
     )
     runtime = object.__new__(ListenSessionRuntime)
     runtime.request = request
@@ -643,10 +646,9 @@ async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding
 
     # The account has already completed onboarding: the strict admission path
     # would refuse it (mirrors ensure_backend_onboarding_admission's real
-    # "completed" check). Fail the test if speech_profile_redo's bypass ever
-    # calls into it instead of skipping it outright.
+    # "completed" check). With the hint the redo must skip it outright.
     def refuse_onboarding_provenance(_uid):
-        raise AssertionError('speech_profile_redo must not go through the onboarding-provenance admission path')
+        assert not sends_redo_hint, 'speech_profile_redo must not go through the onboarding-provenance admission path'
 
     monkeypatch.setattr(runtime_module.user_db, 'ensure_backend_onboarding_admission', refuse_onboarding_provenance)
     monkeypatch.setattr(runtime_module.user_db, 'get_backend_onboarding_admission', refuse_onboarding_provenance)
@@ -1688,3 +1690,79 @@ async def test_durable_finalization_also_notifies_capture_close_without_pusher_f
     assert fallback.call_count == int(notify_failure)
     if notify_failure:
         assert fallback.call_args.kwargs['reason'] == 'unavailable'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    'usage,told',
+    [
+        ({'transcription_seconds': 10**9}, True),  # used up
+        (ConnectionError('unreadable'), False),
+        ({'transcription_seconds': -5}, False),  # not a balance anyone can trust
+        ({'transcription_seconds': 0}, False),
+    ],
+)
+async def test_connect_says_the_minutes_are_gone_only_when_the_balance_was_read(monkeypatch, usage, told):
+    """Released macOS apps stop recording on this event, whatever it says is left."""
+    import routers.listen.runtime as runtime_module
+    import utils.listen_session_bootstrap as bootstrap_module
+    import utils.subscription as subscription_module
+
+    sent_events, notified = [], []
+    plus = SimpleNamespace(plan=PlanType.plus, status='active')
+
+    async def send_json(event):
+        sent_events.append(event)
+
+    async def notify(uid):
+        notified.append(uid)
+
+    async def persistence_call(function, *args, **_kwargs):
+        return plus if function is runtime_module.user_db.get_user_valid_subscription else False
+
+    def read_usage(*_args, **_kwargs):
+        if isinstance(usage, Exception):
+            raise usage
+        return usage
+
+    runtime = object.__new__(ListenSessionRuntime)
+    runtime.request = ListenRequest(
+        websocket=SimpleNamespace(client_state=WebSocketState.CONNECTED, send_json=send_json),
+        uid='plus-user',
+        language='en',
+        source='desktop',
+    )
+    runtime.use_custom_stt = False
+    runtime.state = SimpleNamespace(
+        speaker_id_enabled=False, audio_ring_buffer=None, active=True, freemium_threshold_sent=False
+    )
+    runtime.persistence = SimpleNamespace(call=persistence_call)
+    runtime.is_multi_channel = False
+    runtime.has_speech_profile = False
+    runtime._build_components = lambda: None
+
+    monkeypatch.setattr(subscription_module, 'is_marketplace_reviewer', lambda _uid: False)
+    monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', lambda _uid: False)
+    monkeypatch.setattr(subscription_module.credits, 'enabled', lambda: False)
+    monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda _uid: False)
+    monkeypatch.setattr(subscription_module.users_db, 'get_user_valid_subscription', lambda _uid, **_kwargs: plus)
+    monkeypatch.setattr(subscription_module, 'get_monthly_usage_for_subscription', read_usage)
+    monkeypatch.setattr(bootstrap_module, 'cloud_admission_upload_scope', lambda _uid, _new: None)
+    monkeypatch.setattr(bootstrap_module.user_db, 'is_exists_user', lambda _uid: True)
+    monkeypatch.setattr(bootstrap_module, 'get_user_transcription_preferences', lambda _uid: {})
+    monkeypatch.setattr(bootstrap_module, 'FAIR_USE_ENABLED', False)
+    monkeypatch.setattr(runtime_module, 'send_credit_limit_notification', notify)
+    monkeypatch.setattr(
+        runtime_module, 'get_stt_service_for_language', lambda _language, **_kwargs: ('test-stt', 'en', 'test-model')
+    )
+    monkeypatch.setattr(runtime_module, 'FAIR_USE_ENABLED', False)
+    monkeypatch.setattr(runtime_module, 'should_load_speech_profile', lambda **_kwargs: False)
+    monkeypatch.setattr(runtime_module, 'should_enable_speaker_identification', lambda **_kwargs: False)
+
+    assert await runtime._bootstrap() is True
+
+    assert [event['type'] for event in sent_events] == (['freemium_threshold_reached'] if told else [])
+    assert notified == (['plus-user'] if told else [])
+    # Not known is still not funded: only the claim that nothing is left is withheld.
+    assert runtime.user_has_credits is (usage == {'transcription_seconds': 0})
+    assert runtime.state.freemium_threshold_sent is told

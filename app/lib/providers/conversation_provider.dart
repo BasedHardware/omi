@@ -232,6 +232,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   String? _conversationPagingKey;
   bool _conversationPagedDeeper = false;
 
+  /// Goes up when paging starts over, so that Home may ask for an offset it has already asked for.
+  int _conversationPagingRestarts = 0;
+  int get conversationPagingRestarts => _conversationPagingRestarts;
+
   /// The older-page request in flight, if any. A newest-page read under the same filters waits for
   /// it to settle instead of superseding it, so a refresh never throws a loaded page away. The wait
   /// outlasts the server's 30 s request cutoff, so it only ends early on a request that never returns.
@@ -383,13 +387,13 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  void _projectTypedList(ApiResult<List<ServerConversation>> result) {
-    _listViewState = presentApiResult(
-      result,
-      previous: conversations.isNotEmpty ? conversations : null,
-      isEmpty: (rows) => rows.isEmpty,
-      fallback: recordFallback,
-    );
+  void _projectTypedList(ApiResult<List<ServerConversation>> result, {bool keepEmptyOffline = false}) {
+    final next = presentApiResult(result,
+        previous: conversations.isNotEmpty ? conversations : null,
+        isEmpty: (rows) => rows.isEmpty,
+        fallback: recordFallback);
+    final hadEmpty = _listViewState.data != null && conversations.isEmpty;
+    if (!(keepEmptyOffline && hadEmpty && next.phase == ApiViewPhase.error)) _listViewState = next;
   }
 
   void _loadSettings() {
@@ -438,13 +442,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _cancelProcessingPlaceholderTimers();
     _syncProcessingReconcileTimer();
     _processingStateRevisionById.clear();
-    _conversationServerOffset = 0;
-    _conversationServerHasMore = false;
-    _conversationServerCursor = null;
-    _conversationServerMode = null;
-    _conversationServerLoadedIds.clear();
-    _conversationPagingKey = null;
-    _conversationPagedDeeper = false;
+    _forgetServerPosition();
     mergingConversationIds = {};
     selectedConversationIds = {};
     isSelectionModeActive = false;
@@ -879,7 +877,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
     // A recent-only read cannot replace a first page in progress.
     if (since != null && _isLoadingConversationList) return;
-    final interruptedFirstPage = _isLoadingConversationList && _conversationPagingKey == null;
+    final interruptedFirstPage = _readingFirstPage;
     if (restoreMergeWatches) _restoreMergeWatches();
     loadMoreFailed = false;
     final generation = _sessionGeneration;
@@ -907,7 +905,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
         return;
       }
-      if (result.typed != null) _projectTypedList(result.typed!);
+      if (result.typed != null) _projectTypedList(result.typed!, keepEmptyOffline: since != null);
       if (!_isSignedIn()) {
         setLoadingConversations(false);
         return;
@@ -1086,6 +1084,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final fetchRevision = ++_conversationFetchRevision;
     _conversationLoadingRevision = fetchRevision;
     final pagingKey = _homePagingKey();
+    // The place reached under other filters would skip the first rows of these.
+    if (_conversationPagingKey != pagingKey) _forgetServerPosition();
     final conversationsAtStart = <String, ServerConversation>{
       for (final conversation in conversations) conversation.id: conversation,
     };
@@ -1178,6 +1178,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         _conversationServerMode = result.page.homeMode;
         _conversationPagingKey = pagingKey;
         _conversationPagedDeeper = false;
+        _conversationPagingRestarts++;
       }
 
       // The page replaces overlaps and covered rows; older cached pages remain
@@ -1235,8 +1236,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
           return false;
         }
-      } else if (selectedFolderId == null) {
-        // Only cache when viewing all folders
+      } else if (!hasActiveHomeFilter) {
+        // The cache stands for the whole list: never save a folder, starred or one-day view as it.
         final cacheRows = List<ServerConversation>.of(conversations);
         final owner = SharedPreferencesUtil().uid;
         unawaited(_queueConversationPersistence(() async {
@@ -1684,12 +1685,11 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           selectedSpeakerId == null &&
           !showStarredOnly &&
           !showDiscardedConversations;
-      if (siriFetchIsUnfiltered && !pageResult.truncated) {
-        final coveredAfter = _conversationServerHasMore && newConversations.isNotEmpty
-            ? newConversations.map((row) => row.startedAt ?? row.createdAt).reduce((a, b) => a.isBefore(b) ? a : b)
-            : null;
+      // A page adds its own rows. Sending every loaded row again made each page cost the whole list;
+      // only the end of the list, like the daily refresh, can prove a row is gone.
+      if (siriFetchIsUnfiltered && !pageResult.truncated && !_conversationServerHasMore) {
         final serverRows = conversations.where((row) => _conversationServerLoadedIds.contains(row.id)).toList();
-        SiriIntegration.current.queueReconcileConversations(serverRows, coveredAfter: coveredAfter);
+        SiriIntegration.current.queueReconcileConversations(serverRows);
       } else {
         SiriIntegration.current.queueUpsertConversations(visiblePage);
       }
@@ -1926,6 +1926,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// A deleted conversation can still be restored, or its delete is on its way to the server.
+  bool get hasPendingDeletes => _pendingDeletes.isNotEmpty || _serverDeleteTail != null;
+
   /// Whether [conversationId] was deleted in the UI and can still be restored.
   bool isDeletePending(String conversationId) => _pendingDeletes.containsKey(conversationId);
 
@@ -1996,7 +1999,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (wasLoadedFromServer && _conversationServerLoadedIds.remove(conversationId)) {
         if (_conversationServerOffset > 0) _conversationServerOffset--;
       }
-      final invalidatedRevision = _conversationFetchRevision++;
+      final invalidatedRevision = _dropListRead();
       if (_conversationLoadingRevision == invalidatedRevision) {
         setLoadingConversations(false);
       }
@@ -2666,7 +2669,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (!current() || _mergedAwayConversationIds.contains(target.id)) return;
       final cached = await _conversationCacheLoader();
       if (!current()) return;
-      _conversationFetchRevision++;
+      final invalidatedRevision = _dropListRead();
       _searchRequestGeneration++;
       _mergedAwayConversationIds.addAll(removed);
       mergingConversationIds.removeAll({...removed, mergedConversationId});
@@ -2694,8 +2697,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       conversations.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       isFetchingConversations = false;
       _isLoadingConversationSearch = false;
-      _isLoadingConversationList = false;
-      setLoadingConversations(false);
+      setLoadingConversations(_isLoadingConversationList && _conversationLoadingRevision != invalidatedRevision);
       if (hasActiveSearch) {
         _groupSearchConvosByDateWithoutNotify();
       } else {

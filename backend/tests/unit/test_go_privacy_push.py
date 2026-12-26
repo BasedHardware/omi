@@ -1,11 +1,14 @@
 """Exercise the Python writer boundaries with no network or service credentials."""
 
+import io
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud import firestore
+from google.oauth2 import id_token
 
 from database import _client, account_deletion_grace, batch_go_privacy, batch_pipeline_privacy, users
 from database import batch_pipeline_purge, speaker_auto_enroll
@@ -42,6 +45,7 @@ def test_push_enabled_by_default_and_kill_switch_skips_io(destination, monkeypat
             'deleting': False,
             'purge_staging': True,
         },
+        read_timeout=5,
     )
     assert snapshot.call_count == 1
     monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
@@ -49,19 +53,87 @@ def test_push_enabled_by_default_and_kill_switch_skips_io(destination, monkeypat
     assert snapshot.call_count == send.call_count == 1
 
 
+@pytest.mark.parametrize(('answer_seconds', 'delivered'), [(4, True), (6, False)])
+def test_cloud_sync_switch_waits_for_a_slow_answer_but_never_longer(
+    destination, monkeypatch, caplog, answer_seconds, delivered
+):
+    client = MagicMock()
+    client.collection.return_value.document.return_value.get.return_value.to_dict.return_value = {
+        'go_revision': DatetimeWithNanoseconds.from_rfc3339('2026-12-04T13:00:00Z'),
+        'go_user_refused': True,
+    }
+    monkeypatch.setattr(users, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(users, 'account_authority_writer_enabled', lambda: True)
+    monkeypatch.setattr(_client, 'run_transactional', lambda *args, **kwargs: (False, None))
+    monkeypatch.setattr(id_token, 'fetch_id_token', lambda request, audience: 'fixture-token')
+    waits = []
+
+    def answer(self, request, *, timeout, **kwargs):
+        waits.append(timeout)
+        if answer_seconds > timeout[1]:
+            raise requests.ReadTimeout('synthetic slow workerd')
+        response = requests.Response()
+        response.status_code, response.url, response.raw = 204, request.url, io.BytesIO()
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, 'send', answer)
+
+    users.set_user_private_cloud_sync_enabled('fixture', False)
+
+    assert waits == [(1, 5)]  # one attempt: at most 1 s to connect and 5 s for the answer
+    assert ('Go batch privacy push failed (ReadTimeout)' not in caplog.text) is delivered
+
+
+OFF = {'private_cloud_sync_enabled': False}
+E2EE = {'data_protection_level': 'e2ee'}
+MIGRATING = {'migration_status': {'status': 'running'}}
+GRACE = {'wipe_status': 'pending_deletion'}
+OLDER_SERVER = 'users, written by a server without go_sync_off'
+
+
 @pytest.mark.parametrize(
-    ('family', 'patch', 'purge_staging'),
+    ('patches', 'state', 'purge_staging'),
     [
-        ('users', {'data_protection_level': 'e2ee'}, True),
-        ('users', {'private_cloud_sync_enabled': False}, True),
-        ('account_deletions', {'wipe_status': 'pending_deletion'}, False),
+        # Cloud sync off alone lets workerd finish what it accepted and keep no audio of it.
+        ([('users', OFF)], 'allowed', True),
+        ([('users', OFF), ('users', {'private_cloud_sync_enabled': True})], 'allowed', False),
+        ([('users', E2EE)], 'refused', True),
+        ([('users', E2EE), ('users', OFF)], 'refused', True),
+        ([('users', OFF), ('users', MIGRATING)], 'refused', True),
+        ([('users', OFF), ('users', None)], 'refused', True),
+        ([('account_deletions', GRACE)], 'refused', False),
+        # A deletion that can still be cancelled must not end the work a restore resumes.
+        ([('users', OFF), ('account_deletions', GRACE)], 'refused', False),
+        # Two versions of this server run side by side during a deploy. The older one leaves the reason behind.
+        ([('users', OFF), (OLDER_SERVER, E2EE)], 'refused', True),
+        ([('users', OFF), (OLDER_SERVER, MIGRATING)], 'refused', True),
+        ([('users', OFF), (OLDER_SERVER, None)], 'refused', True),
+        ([('users', OFF), (OLDER_SERVER, E2EE), ('account_deletions', GRACE)], 'refused', True),
+        ([(OLDER_SERVER, OFF)], 'refused', True),
     ],
 )
-def test_only_user_policy_refusal_requests_staged_purge(destination, monkeypatch, family, patch, purge_staging):
-    client = MagicMock()
-    projection = batch_go_privacy.authority_fields(family, {}, patch, True)
+def test_notice_tells_cloud_sync_off_from_a_refusal(destination, monkeypatch, patches, state, purge_staging):
+    projection, account = {}, {}
+    for writer, patch in patches:
+        family = 'users' if writer == OLDER_SERVER else writer
+        fields = batch_go_privacy.authority_fields(family, account if family == 'users' else {}, patch, True)
+        if writer == OLDER_SERVER:
+            del fields['go_sync_off']
+        projection.update(fields)
+        if family == 'users':
+            account = None if patch is None else {**(account or {}), **patch}
     projection['go_revision'] = DatetimeWithNanoseconds.from_rfc3339('2026-12-05T02:00:00Z')
-    client.collection.return_value.document.return_value.get.return_value.to_dict.return_value = projection
+    client = MagicMock()
+    rows = {'batch_pipeline_privacy': projection, 'users': account}
+
+    def read(name):
+        reference = MagicMock()
+        reference.document.return_value.get.return_value = SimpleNamespace(
+            exists=rows[name] is not None, to_dict=lambda: rows[name]
+        )
+        return reference
+
+    client.collection.side_effect = read
     send = MagicMock()
     monkeypatch.setattr(batch_go_privacy, '_send', send)
 
@@ -69,9 +141,35 @@ def test_only_user_policy_refusal_requests_staged_purge(destination, monkeypatch
 
     send.assert_called_once()
     body = send.call_args.args[1]
-    assert body['state'] == 'refused'
+    assert body['state'] == state
     assert body['deleting'] is False
     assert body.get('purge_staging', False) is purge_staging
+
+
+@pytest.mark.parametrize(
+    ('reasons', 'sent'),
+    [({}, None), ({'go_deletion_refused': True}, 'refused'), ({'purging': True}, 'refused')],
+)
+def test_unreadable_account_never_allows_and_never_delays_a_refusal(destination, monkeypatch, reasons, sent):
+    projection = {'go_user_refused': True, 'go_sync_off': True, **reasons}
+    projection['go_revision'] = DatetimeWithNanoseconds.from_rfc3339('2026-12-05T02:00:00Z')
+
+    def read(name):
+        reference = MagicMock()
+        get = reference.document.return_value.get
+        get.return_value = SimpleNamespace(exists=True, to_dict=lambda: projection)
+        get.side_effect = TimeoutError if name == 'users' else None
+        return reference
+
+    client = MagicMock()
+    client.collection.side_effect = read
+    send = MagicMock()
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+
+    batch_go_privacy.push_owner_privacy(client, 'fixture')
+
+    bodies = [call.args[1] for call in send.call_args_list]
+    assert [(body['state'], 'purge_staging' in body) for body in bodies] == ([(sent, False)] if sent else [])
 
 
 @pytest.mark.parametrize('change', ['level', 'migration-start', 'migration-finalize', 'cloud-sync'])
@@ -113,11 +211,25 @@ def test_close_is_true_only_when_workerd_says_nothing_waits(destination, monkeyp
         ('https://fixture.invalid/internal/batch/privacy/conversation-close', 'fixture-audience'),
         {'uid': 'fixture', 'conversation_id': 'conv'},
     )
-    send.side_effect = RuntimeError('409')
+    send.side_effect = batch_go_privacy.NoticeRejected('409')
     assert batch_go_privacy.close_conversation('fixture', 'conv') is False
+    assert batch_go_privacy.close_conversation('fixture', 'x' * 257) is True  # Go holds nothing it would refuse.
     monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
     assert batch_go_privacy.close_conversation('fixture', 'conv') is False
     assert send.call_count == 2
+
+
+def test_a_workerd_that_does_not_answer_holds_up_one_close_not_every_one(destination, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(batch_go_privacy, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(batch_go_privacy, '_close_silent_until', 0.0)
+    send = MagicMock(side_effect=TimeoutError)
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    assert [batch_go_privacy.close_conversation('fixture', f'conv-{n}') for n in range(3)] == [False] * 3
+    assert send.call_count == 1
+    now[0] += batch_go_privacy.CLOSE_SILENT_SECONDS
+    send.side_effect = None
+    assert batch_go_privacy.close_conversation('fixture', 'conv') is True
 
 
 def test_generation_pushes_after_the_transaction_returns(monkeypatch):
@@ -152,7 +264,7 @@ def test_deletion_push_failure_cannot_fail_committed_intent(destination, monkeyp
         'go_deleting': True,
     }
 
-    def broken_send(target, body):
+    def broken_send(target, body, *, read_timeout):
         commit.assert_called_once()
         assert body['deleting'] is True and body['state'] == 'refused'
         raise TimeoutError('synthetic notice failure')

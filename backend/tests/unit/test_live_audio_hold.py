@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
 from google.api_core.exceptions import PermissionDenied, ServiceUnavailable
 
 from config.refactor_modes import live_audio_hold_enabled
@@ -821,6 +822,57 @@ async def test_one_failing_object_does_not_cost_the_pack_that_was_never_tried(wo
 
 
 @pytest.mark.asyncio
+async def test_oldest_hold_starts_at_handover_and_clears_on_last_pack(world, quick, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(hold, 'time', SimpleNamespace(monotonic=lambda: now))
+    first, second_queue = LiveAudioArchive(host('first')), LiveAudioArchive(host('second'))
+    gate_up(world, 'first')
+    gate_up(world, 'second')
+    await speak(first, 0, 61)
+    await until(lambda: first.failed)
+    now += 400
+    assert hold._oldest_close_age() == 0  # Still connected.
+    first.hand_over()
+    now += 30
+    first.hand_over()  # Re-entry cannot reset the timer.
+    await speak(second_queue, 0, 2)
+    second_queue.hand_over()
+    now += 5
+    assert hold._oldest_close_age() == 35
+    timer = first._close_watch
+    gate_down(world, 'first')
+    await settled(first)
+    assert timer.cancelled() and hold._oldest_close_age() == 5
+    gate_down(world, 'second')
+    await settled(second_queue)
+    assert hold._oldest_close_age() == 0
+    assert stored(world, 'first') == list(range(61))
+    assert stored(world, 'second') == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_warning_is_once_per_closed_queue_and_does_not_release_audio(world, quick, caplog):
+    assert hold.CLOSE_WARNING_SECONDS == 180 < hold.HOLD_SECONDS
+    quick(CLOSE_WARNING_SECONDS=0.02)
+    warning = hold.HOLD_EVENTS.labels('close_wait_warning')
+    before = warning._value.get()
+    archive = LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    await speak(archive, 0, 3)
+    archive.hand_over()
+    deadline = archive._ends_at
+    await until(lambda: warning._value.get() > before)
+    archive.hand_over()
+    assert archive._ends_at == deadline and not stored(world) and not archive.host.events
+    gate_down(world, 'owner')
+    await settled(archive)
+    assert stored(world) == [0, 1, 2]
+    assert warning._value.get() == before + 1
+    assert caplog.text.count('outcome=waiting_after_close') == 1
+    assert not hold._closing
+
+
+@pytest.mark.asyncio
 async def test_no_write_starts_after_the_deadline(world, quick):
     """After the one retry at session end, the next pause is longer than the time that is left."""
     quick(HOLD_SECONDS=0.1, RETRY_FIRST_SECONDS=1.0, RETRY_MAX_SECONDS=1.0)
@@ -836,6 +888,7 @@ async def test_no_write_starts_after_the_deadline(world, quick):
     await archive.leave()
     await settled(archive)
     await asyncio.sleep(0.05)
+    assert not hold._closing
     assert len(attempts) == 2 and stored(world) == [] and archive.host.events == []
     assert account.delta() == {'received': 5, 'hold_expired_client_copy': 5}
 
@@ -991,6 +1044,36 @@ async def test_expiry_log_feeds_the_alert_that_survives_a_stopped_scrape(world, 
         await settled(archive)
     lines = [record.getMessage() for record in caplog.records if re.search(pattern, record.getMessage())]
     assert [re.search(label, line).group(1) for line in lines] == ['hold_expired_client_copy']
+    # The scrape that would have carried the seconds is gone too, so the line names the length.
+    assert [re.search(r' lost_seconds=(\S+)', line).group(1) for line in lines] == ['5.0']
+
+
+def test_shutdown_waits_for_held_audio_within_the_pods_grace():
+    """preStop, this wait and the steps after it must fit the chart, or the pod is killed mid-write."""
+    charts = Path(__file__).resolve().parents[2] / 'charts' / 'backend-listen'
+    for environment in ('dev', 'prod'):
+        values = yaml.safe_load((charts / f'{environment}_omi_backend_listen_values.yaml').read_text())
+        command = values['lifecycle']['preStop']['exec']['command']
+        before_sigterm = int(command[command.index('-m') + 1])
+        after_sigterm = values['terminationGracePeriodSeconds'] - before_sigterm
+        # At their limits: stragglers and writers 3 s, batch serving 8, cap-held audio 28, background tasks 10,
+        # spend ledger 1, metrics 2, last writers 2.
+        assert hold.DRAIN_SECONDS_AFTER_SIGTERM + 54 <= after_sigterm
+        assert hold.DRAIN_SECONDS_AFTER_SIGTERM > 60  # Longer than uvicorn's own graceful shutdown.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('since_sigterm,waits', [(10, 75), (60, 25), (80, 8), (200, 8)])
+async def test_the_wait_counts_from_sigterm_and_keeps_a_last_attempt(monkeypatch, since_sigterm, waits):
+    drain_packs = AsyncMock()
+    monkeypatch.setattr(hold, 'drain_elapsed', lambda: since_sigterm)
+    monkeypatch.setattr(hold, '_drain_packs', drain_packs)
+    monkeypatch.setattr(hold, '_holding', {})
+    await hold.drain_held_audio()
+    drain_packs.assert_not_awaited()
+    monkeypatch.setattr(hold, '_holding', {object(): None})
+    await hold.drain_held_audio()
+    drain_packs.assert_awaited_once_with(waits)
 
 
 @pytest.mark.asyncio

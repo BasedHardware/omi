@@ -16,10 +16,15 @@ from database import redis_db  # noqa: E402
 from database import user_data_deletion  # noqa: E402
 from database import users as users_db  # noqa: E402
 from database.account_deletion_plugin_holdback import (  # noqa: E402
+    PLUGIN_HOLDBACK_COLLECTION,
+    PLUGIN_HOLDBACK_MANIFEST_DOC_ID,
     PRESERVE_PLUGIN_APP_IDS_FIELD,
     PluginHoldbackMarkerMissingError,
     PluginHoldbackReadError,
+    build_global_plugin_holdback_documents,
+    log_plugin_holdback_unavailable,
     read_preserved_plugin_app_ids,
+    resolve_preserved_plugin_app_ids_for_account,
     validate_preserved_plugin_app_ids,
 )
 from services.users import account_deletion_recheck  # noqa: E402
@@ -47,11 +52,12 @@ class _Snapshot:
 
 
 class _Query:
-    def __init__(self, store, collection_name, field, value):
+    def __init__(self, store, collection_name, field, value, op='=='):
         self._store = store
         self._collection_name = collection_name
         self._field = field
         self._value = value
+        self._op = op
 
     def select(self, _fields):
         return self
@@ -62,8 +68,11 @@ class _Query:
     def stream(self):
         results = []
         for path, data in sorted(self._store.docs.items()):
-            if len(path) == 2 and path[0] == self._collection_name and data.get(self._field) == self._value:
-                results.append(_Snapshot(_DocRef(self._store, path), data))
+            if len(path) == 2 and path[0] == self._collection_name:
+                val = data.get(self._field)
+                matched = val in self._value if self._op == 'in' else val == self._value
+                if matched:
+                    results.append(_Snapshot(_DocRef(self._store, path), data))
         return results
 
 
@@ -83,8 +92,10 @@ class _CollectionRef:
             doc_id = f'auto-{self._store._auto_id}'
         return _DocRef(self._store, (*self.path, doc_id))
 
-    def where(self, *, filter):
-        return _Query(self._store, self.path[0], filter.field_path, filter.value)
+    def where(self, field=None, op=None, value=None, *, filter=None):
+        if filter is not None:
+            return _Query(self._store, self.path[0], filter.field_path, filter.value, filter.op_string)
+        return _Query(self._store, self.path[0], field, value, op or '==')
 
     def list_documents(self, page_size=None):
         prefix_len = len(self.path)
@@ -191,15 +202,27 @@ def _pkg(name: str) -> AutoMockModule:
     return mod
 
 
+def _seed_empty_global_holdback(store: _FakeFirestore) -> None:
+    manifest_doc, shard_docs = build_global_plugin_holdback_documents(frozenset())
+    store.docs[(PLUGIN_HOLDBACK_COLLECTION, PLUGIN_HOLDBACK_MANIFEST_DOC_ID)] = manifest_doc
+    for doc_id, payload in shard_docs.items():
+        store.docs[(PLUGIN_HOLDBACK_COLLECTION, doc_id)] = payload
+
+
 def _load_account_deletion_service(*, holdback_store: _FakeFirestore | None = None):
     if holdback_store is not None:
         holdback_mod = ModuleType('database.account_deletion_plugin_holdback')
         holdback_mod.PluginHoldbackReadError = PluginHoldbackReadError
         holdback_mod.PluginHoldbackMarkerMissingError = PluginHoldbackMarkerMissingError
-        holdback_mod.read_preserved_plugin_app_ids = lambda uid, *, require_marker=False: read_preserved_plugin_app_ids(
-            uid,
-            firestore_client=holdback_store,
-            require_marker=require_marker,
+        holdback_mod.log_plugin_holdback_unavailable = log_plugin_holdback_unavailable
+        holdback_mod.resolve_preserved_plugin_app_ids_for_account = (
+            lambda uid, *, require_marker=False, log_on_error=True: resolve_preserved_plugin_app_ids_for_account(
+                uid,
+                app_client=holdback_store,
+                firestore_client=holdback_store,
+                require_marker=require_marker,
+                log_on_error=log_on_error,
+            )
         )
     else:
         holdback_mod = account_deletion_plugin_holdback_stub()
@@ -243,6 +266,7 @@ def _load_account_deletion_service(*, holdback_store: _FakeFirestore | None = No
         'utils.observability.fallback': AutoMockModule('utils.observability.fallback'),
         'utils.integration_telemetry': AutoMockModule('utils.integration_telemetry'),
         'utils.other': _pkg('utils.other'),
+        'utils.other.chat_file': AutoMockModule('utils.other.chat_file'),
         'utils.other.endpoints': AutoMockModule('utils.other.endpoints'),
         'utils.other.lake_wipe': AutoMockModule('utils.other.lake_wipe'),
         'utils.other.storage': AutoMockModule('utils.other.storage'),
@@ -492,6 +516,7 @@ def test_purge_user_subtree_fails_closed_before_any_deletion_when_marker_unreada
 @pytest.mark.parametrize('passed_ids', [frozenset(), frozenset({'app-preserved'})])
 def test_purge_user_subtree_fails_closed_if_marker_vanishes_when_called_from_wipe(monkeypatch, passed_ids):
     store = _FakeFirestore()
+    _seed_empty_global_holdback(store)
     store.docs[('plugins_data', 'app-preserved')] = {'id': 'app-preserved', 'uid': UID, 'private': True}
 
     batch_purge = MagicMock()
@@ -522,11 +547,15 @@ def test_purge_user_subtree_preserves_held_app_subcollections_and_redis_while_er
     monkeypatch.setattr(redis_db, '_REMOVE_APP_REVIEW_UID_LUA', lua_remove)
 
     store = _FakeFirestore()
+    _seed_empty_global_holdback(store)
     # Deletion marker holds back two creator apps and (mistakenly) names one third-party app.
     store.docs[('account_deletions', UID)] = {
         'wipe_status': 'running',
         PRESERVE_PLUGIN_APP_IDS_FIELD: ['app-preserved', 'app-preserved-no-body-id', 'app-third-party'],
     }
+    store.docs[('marketplace_drafts', 'app-preserved')] = {'uid': UID}
+    store.docs[('marketplace_drafts', 'orphan')] = {'uid': UID}
+    store.docs[('marketplace_drafts', 'other')] = {'uid': OTHER_UID}
     # 1. Preserved private creator app + nested subcollections + owner's own review + Redis caches.
     store.docs[('plugins_data', 'app-preserved')] = {'id': 'app-preserved', 'uid': UID, 'private': True}
     store.docs[('plugins_data', 'app-preserved', 'api_keys', 'k-keep')] = {'label': 'keep'}
@@ -600,17 +629,18 @@ def test_purge_user_subtree_preserves_held_app_subcollections_and_redis_while_er
     )
     assert result == {'status': 'ok', 'message': 'Account deleted successfully'}
 
-    # Preserved apps, ALL their subcollections, and BOTH Redis caches remain completely untouched.
+    assert ('marketplace_drafts', 'app-preserved') in store.docs
+    assert ('marketplace_drafts', 'orphan') not in store.docs
+    assert ('marketplace_drafts', 'other') in store.docs
+    # Preserved apps and ALL their subcollections remain untouched in Firestore;
+    # their volatile Redis serving projection is dropped so no cached copy lingers.
     assert ('plugins_data', 'app-preserved') in store.docs
     assert ('plugins_data', 'app-preserved', 'api_keys', 'k-keep') in store.docs
     assert ('plugins_data', 'app-preserved', 'reviews', UID) in store.docs
     assert ('plugins_data', 'app-preserved', 'reviews', OTHER_UID) in store.docs
     assert ('plugins_data', 'app-preserved', 'usage_history', 'u-keep') in store.docs
     assert ('plugins_data', 'app-preserved-no-body-id') in store.docs
-    assert json.loads(fake_redis.get('apps:projection:v2:app-preserved')) == {
-        'id': 'app-preserved',
-        'private': True,
-    }
+    assert fake_redis.get('apps:projection:v2:app-preserved') is None
     assert json.loads(fake_redis.get('plugins:app-preserved:reviews')) == {
         UID: {'uid': UID, 'score': 5},
         OTHER_UID: {'uid': OTHER_UID, 'score': 4},
@@ -653,8 +683,9 @@ def test_purge_user_subtree_preserves_held_app_subcollections_and_redis_while_er
     assert recheck['residual'] is False
 
 
-def test_purge_user_subtree_rereads_holdback_after_batch_purge_and_skips_popular_invalidation(monkeypatch):
+def test_purge_user_subtree_rereads_holdback_after_batch_purge_and_invalidates_popular(monkeypatch):
     store = _FakeFirestore()
+    _seed_empty_global_holdback(store)
     store.docs[('account_deletions', UID)] = {
         'wipe_status': 'running',
         PRESERVE_PLUGIN_APP_IDS_FIELD: ['app-initial'],
@@ -692,8 +723,12 @@ def test_purge_user_subtree_rereads_holdback_after_batch_purge_and_skips_popular
     assert ('plugins_data', 'app-initial') in store.docs
     assert ('plugins_data', 'app-added-mid-subtree') in store.docs
     assert ('plugins_data', 'app-erased') not in store.docs
-    delete_app_cache.assert_called_once_with('app-erased')
-    invalidate_popular.assert_not_called()
+    assert {call.args[0] for call in delete_app_cache.call_args_list} == {
+        'app-initial',
+        'app-added-mid-subtree',
+        'app-erased',
+    }
+    invalidate_popular.assert_called_once()
 
 
 def test_mark_wipe_completed_preserves_plugin_holdback_field(monkeypatch):

@@ -75,6 +75,7 @@ func (f *recordFixture) checkSuccessor(first string, kept, moved int) string {
 func TestLateWordsLeaveAConversationThatTakesNoMore(t *testing.T) {
 	for name, fields := range map[string]map[string]any{
 		"merged":    nil,
+		"merging":   {"status": "merging", "transcript_corrections_moved_to": "recording"},
 		"shared":    {"visibility": "shared"},
 		"public":    {"visibility": "public"},
 		"starred":   {"starred": true},

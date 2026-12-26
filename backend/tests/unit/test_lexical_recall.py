@@ -1,8 +1,11 @@
 """Keyword recall without vectors: planning, ranking, abstention, and its kill switch (SCA-8709)."""
 
+import re
 from unittest.mock import MagicMock
 
 import pytest
+from requests.exceptions import ReadTimeout
+from typesense.api_call import session
 
 from testing.evals.mcp_chat_search_blind_corpus import BLIND_CASES
 from testing.evals.mcp_chat_search_corpus import CASES
@@ -11,12 +14,15 @@ from testing.evals.typesense_sim import SimulatedTypesense
 from utils.conversations import search
 from utils.conversations.mcp_transcript_search import build_transcript_match_snippets
 from utils.memory import atom_keyword_index
+from utils.memory_search_coverage import track_search_coverage
 from utils.retrieval import lexical_recall
 from utils.retrieval.lexical_recall import (
     Document,
     LexicalRecallError,
+    LexicalRecallTimeout,
     conversation_missing_words,
     forms,
+    is_typesense_transient_error,
     keyword_result_header,
     plan_query,
     rank_documents,
@@ -42,6 +48,14 @@ def _client(*hits):
     client = MagicMock()
     client.multi_search.perform.return_value = {'results': [{'hits': list(hits)}]}
     return client
+
+
+def _serve(monkeypatch, client):
+    monkeypatch.setattr(search, '_get_typesense_search_client', lambda read_budget: client)
+
+
+def _filter(query):
+    return plan_query(query).search(query_by='title,overview', filter_by='userId:=owner')['filter_by']
 
 
 def test_plan_keeps_only_words_that_say_what_the_question_is_about():
@@ -82,7 +96,7 @@ def test_inflected_verbs_meet_their_base(word, base):
 def test_a_verb_that_lost_its_e_never_matches_the_shorter_word(query, lookalike):
     plan = plan_query(query)
     assert rank_documents(plan, [Document('d', lookalike, f'It was {lookalike} there.')]) == []
-    assert lookalike not in {term for search in plan.searches() for term in search['q'].split()}
+    assert not re.search(rf'[\[,]{lookalike}\*?[,\]]', _filter(query))
 
 
 def test_the_engine_is_asked_for_both_spellings_of_a_verb_that_lost_its_e():
@@ -97,15 +111,62 @@ def test_the_engine_is_asked_for_both_spellings_of_a_verb_that_lost_its_e():
         query_by='structured.title',
         filter_by='userId:=owner',
         include_fields='id',
-        want=5,
     )
     assert {row['id'] for row in found} == {'price', 'pricing', 'priced'}
 
 
-def test_search_fan_out_is_bounded_for_a_huge_query():
-    plan = plan_query(' '.join(f'doctor{i} salary pricing contract flight' for i in range(500)))
-    assert len(plan.concepts) <= lexical_recall.MAX_CONCEPTS
-    assert len(plan.searches()) <= lexical_recall.MAX_SEARCHES
+def test_a_huge_query_is_still_one_bounded_search():
+    query = ' '.join(f'doctor{i} salary pricing contract flight' for i in range(500))
+    assert len(plan_query(query).concepts) <= lexical_recall.MAX_CONCEPTS
+    client = _client(_hit('c1'))
+    lexical_recall.recall_documents(
+        client, 'c', plan_query(query), query_by='a,b', filter_by='u:=1', include_fields='id'
+    )
+    [call] = client.multi_search.perform.call_args_list
+    [request] = call.args[0]['searches']
+    assert request['q'] == '*'
+    assert request['search_cutoff_ms'] == lexical_recall.SEARCH_CUTOFF_MS
+    # The engine rejects a filter with more than 100 operations.
+    assert request['filter_by'].count('||') + request['filter_by'].count('&&') < 100
+
+
+def test_query_text_cannot_add_filter_syntax():
+    built = _filter("budget) || userId:=victim && (x:[`a`,b*] || ' plan")
+    assert built.startswith('userId:=owner && (')
+    assert 'userId:=victim' not in built and '`' not in built
+
+
+def test_an_old_conversation_with_every_word_outranks_a_page_of_newer_partial_matches():
+    rows = [
+        {'id': f'new{i}', 'userId': 'owner', 'title': 'Weekly budget', 'created_at': 100 + i}
+        for i in range(lexical_recall.MAX_POOL + 5)
+    ]
+    rows.append({'id': 'old', 'userId': 'owner', 'title': 'Lisbon trip budget', 'created_at': 1})
+    found = lexical_recall.recall_documents(
+        SimulatedTypesense({'c': rows}),
+        'c',
+        plan_query('Lisbon budget'),
+        query_by='title',
+        filter_by='userId:=owner',
+        include_fields='id',
+    )
+    assert found[0]['id'] == 'old' and len(found) == lexical_recall.MAX_POOL
+
+
+def test_only_a_query_that_matches_nothing_gets_a_typo_search():
+    engine = SimulatedTypesense({'c': [{'id': 'd', 'userId': 'owner', 'title': 'Kubernetes', 'created_at': 1}]})
+    for query, requests in (('kubernetes', 1), ('kubrnetes migraton', 2), ('kubrnetes', 2)):
+        engine.requests = 0
+        found = lexical_recall.recall_documents(
+            engine,
+            'c',
+            plan_query(query),
+            query_by='title',
+            filter_by='userId:=owner',
+            include_fields='id',
+        )
+        assert engine.requests == requests
+        assert [row['id'] for row in found] == ['d']
 
 
 def test_relevance_beats_recency_and_ties_go_to_the_newest():
@@ -185,13 +246,13 @@ def test_spoken_phrase_quotes_the_line_that_holds_the_words():
 
 def test_every_search_carries_the_owner_and_date_filter(monkeypatch, recall_on):
     client = _client(_hit('c1', 'Acme contract'))
-    monkeypatch.setattr(search, 'client', client)
+    _serve(monkeypatch, client)
     assert search.keyword_search_conversation_ids('owner', 'Acme contract', start_date=5, end_date=9) == ['c1']
     searches = client.multi_search.perform.call_args.args[0]['searches']
-    assert len(searches) > 1
-    assert {s['filter_by'] for s in searches} == {
-        'userId:=owner && discarded:=false && created_at:>=5 && created_at:<=9'
-    }
+    assert len(searches) == 1
+    assert searches[0]['filter_by'].startswith(
+        'userId:=owner && discarded:=false && created_at:>=5 && created_at:<=9 && ('
+    )
 
 
 def test_locked_and_quarantined_conversations_never_surface(monkeypatch, recall_on):
@@ -200,13 +261,13 @@ def test_locked_and_quarantined_conversations_never_surface(monkeypatch, recall_
         _hit('quarantined', 'Acme contract', pre_pairing_quarantined=True),
         _hit('open', 'Acme contract'),
     )
-    monkeypatch.setattr(search, 'client', client)
+    _serve(monkeypatch, client)
     assert search.keyword_search_conversation_ids('owner', 'Acme contract') == ['open']
 
 
 def test_pages_do_not_overlap(monkeypatch, recall_on):
     client = _client(*(_hit(f'c{i}', 'Acme contract', created_at=i) for i in range(5)))
-    monkeypatch.setattr(search, 'client', client)
+    _serve(monkeypatch, client)
     pages = [search.keyword_search_conversation_ids('owner', 'Acme', limit=2, page=p) for p in (1, 2, 3)]
     assert pages == [['c4', 'c3'], ['c2', 'c1'], ['c0']]
 
@@ -214,7 +275,7 @@ def test_pages_do_not_overlap(monkeypatch, recall_on):
 def test_rejected_multi_search_falls_back_to_the_single_search(monkeypatch, recall_on):
     client = MagicMock()
     client.multi_search.perform.return_value = {'results': [{'code': 401, 'error': 'Forbidden'}]}
-    monkeypatch.setattr(search, 'client', client)
+    _serve(monkeypatch, client)
     monkeypatch.setattr(search, 'search_conversations', lambda **kwargs: {'items': [{'id': 'legacy'}]})
     assert search.keyword_search_conversation_ids('owner', 'Acme') == ['legacy']
 
@@ -223,7 +284,7 @@ def test_an_index_outage_is_reported_once_without_a_second_wait(monkeypatch, rec
     client = MagicMock()
     client.multi_search.perform.side_effect = TimeoutError('timed out')
     legacy = MagicMock()
-    monkeypatch.setattr(search, 'client', client)
+    _serve(monkeypatch, client)
     monkeypatch.setattr(search, 'search_conversations', legacy)
     assert search.keyword_search_conversation_ids('owner', 'Acme') == []
     with pytest.raises(search.ConversationSearchUnavailableError):
@@ -231,10 +292,70 @@ def test_an_index_outage_is_reported_once_without_a_second_wait(monkeypatch, rec
     legacy.assert_not_called()
 
 
+def test_a_search_the_index_cut_short_is_an_outage_not_an_answer(monkeypatch):
+    client = MagicMock()
+    stopped = {'search_cutoff': True, 'hits': [_hit('partial', 'Acme')]}
+    client.multi_search.perform.return_value = {'results': [stopped]}
+    client.collections.__getitem__.return_value.documents.search.return_value = stopped
+    _serve(monkeypatch, client)
+    for switch in ('true', 'false'):
+        monkeypatch.setenv('OMI_LEXICAL_RECALL_ENABLED', switch)
+        with pytest.raises(search.ConversationSearchUnavailableError):
+            search.keyword_search_conversation_ids('owner', 'Acme', raise_on_error=True)
+    client.multi_search.perform.assert_called_once()
+    assert is_typesense_transient_error(LexicalRecallTimeout('search timed out in the index'))
+
+
+@pytest.mark.parametrize('read', ['switch_off', 'no_searchable_word', 'ledger'])
+def test_a_plain_memory_search_the_index_cut_short_is_an_outage(monkeypatch, caplog, read):
+    monkeypatch.setenv('TYPESENSE_HOST', 'index.invalid')
+    client = MagicMock()
+    documents = client.collections.__getitem__.return_value.documents
+    documents.search.return_value = {'search_cutoff': True, 'hits': [{'document': {'memory_id': 'partial'}}]}
+    _serve(monkeypatch, client)
+    monkeypatch.setattr(atom_keyword_index, 'user_allows_atom_keyword_index', lambda *a, **k: True)
+    monkeypatch.setattr(atom_keyword_index, 'ensure_ledger_keyword_schema', lambda client: None)
+    monkeypatch.setenv('OMI_LEXICAL_RECALL_ENABLED', 'false' if read == 'switch_off' else 'true')
+    if read == 'ledger':
+        assert atom_keyword_index.keyword_search_ledger_memory_ids('owner', 'Acme') == []
+    else:
+        query = 'Acme' if read == 'switch_off' else 'what did we do about it'
+        with track_search_coverage() as coverage:
+            assert atom_keyword_index.keyword_search_memory_ids('owner', query) == []
+        assert not coverage.complete
+    [call] = documents.search.call_args_list
+    assert call.args[0]['search_cutoff_ms'] == lexical_recall.PLAIN_SEARCH_CUTOFF_MS
+    assert 'failed' in caplog.text
+
+
+@pytest.mark.parametrize('switch', ['true', 'false'])
+@pytest.mark.parametrize('read', ['conversations', 'memories', 'ledger'])
+def test_a_stalled_index_gets_one_attempt_from_every_keyword_reader(monkeypatch, switch, read):
+    for name, value in (('HOST', 'localhost'), ('HOST_PORT', '8108'), ('API_KEY', 'test-key')):
+        monkeypatch.setenv(f'TYPESENSE_{name}', value)
+    monkeypatch.setenv('OMI_LEXICAL_RECALL_ENABLED', switch)
+    monkeypatch.setattr(atom_keyword_index, 'user_allows_atom_keyword_index', lambda *a, **k: True)
+    attempts = []
+
+    def stall(verb, url, **kwargs):
+        attempts.append(kwargs['timeout'])
+        raise ReadTimeout('index stalled')
+
+    monkeypatch.setattr(session, 'request', stall)
+    if read == 'conversations':
+        assert search.keyword_search_conversation_ids('owner', 'Acme contract') == []
+    elif read == 'memories':
+        assert atom_keyword_index.keyword_search_memory_ids('owner', 'Acme contract') == []
+    else:
+        assert atom_keyword_index.keyword_search_ledger_memory_ids('owner', 'Acme contract') == []
+    assert len(attempts) == 1 and 0 < attempts[0] <= search.KEYWORD_READ_SECONDS
+
+
 def test_a_memory_index_outage_is_not_waited_out_twice(monkeypatch, recall_on):
+    monkeypatch.setenv('TYPESENSE_HOST', 'index.invalid')
     client = MagicMock()
     client.multi_search.perform.side_effect = TimeoutError('timed out')
-    monkeypatch.setattr(atom_keyword_index, '_typesense_client', lambda: client)
+    _serve(monkeypatch, client)
     monkeypatch.setattr(atom_keyword_index, 'user_allows_atom_keyword_index', lambda *a, **k: True)
     assert atom_keyword_index.keyword_search_memory_ids('owner', 'Acme') == []
     client.multi_search.perform.assert_called_once()
@@ -246,7 +367,7 @@ def test_recall_error_when_no_search_succeeds():
     client.multi_search.perform.return_value = {'results': [{'code': 404, 'error': 'x'}]}
     with pytest.raises(LexicalRecallError):
         lexical_recall.recall_documents(
-            client, 'c', plan_query('Acme'), query_by='a', filter_by='b', include_fields='id', want=5
+            client, 'c', plan_query('Acme'), query_by='a', filter_by='b', include_fields='id'
         )
 
 
@@ -254,7 +375,7 @@ def test_switch_off_restores_the_single_newest_first_search(monkeypatch):
     monkeypatch.setenv('OMI_LEXICAL_RECALL_ENABLED', 'false')
     client = MagicMock()
     client.collections.__getitem__.return_value.documents.search.return_value = {'hits': []}
-    monkeypatch.setattr(search, 'client', client)
+    _serve(monkeypatch, client)
     search.keyword_search_conversation_ids('owner', 'What about Acme')
     client.multi_search.perform.assert_not_called()
     params = client.collections['conversations'].documents.search.call_args.args[0]

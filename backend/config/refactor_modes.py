@@ -216,7 +216,7 @@ def go_late_notes_rebuild_enabled() -> bool:
 
 # Rebuilds of notes that were already finished once, for the whole fleet per UTC day. 0 stops them all.
 # First-time notes neither wait for it nor use it up (utils/enrichment/late_words.py).
-GO_LATE_NOTES_DAILY_LIMIT = 2200
+GO_LATE_NOTES_DAILY_LIMIT = 1600
 
 
 def live_audio_hold_enabled() -> bool:
@@ -225,6 +225,15 @@ def live_audio_hold_enabled() -> bool:
     Off restores the previous behavior: a second refusal ends the socket and teardown tries once.
     """
     return default_on('LIVE_AUDIO_HOLD_ENABLED')
+
+
+def repeat_audio_trim_enabled() -> bool:
+    """Leave out of a Go upload the samples proven identical to audio Go already holds (SCA-10803).
+
+    Off sends every new upload whole, as before: resent audio is transcribed a second time. A retry of an upload
+    already trimmed is still cut by its receipt.
+    """
+    return default_on('BATCH_REPEAT_AUDIO_TRIM_ENABLED')
 
 
 def inventory_manifest_body_cache_enabled() -> bool:

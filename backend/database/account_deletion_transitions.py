@@ -8,6 +8,7 @@ from database._client import get_firestore_client
 from google.cloud import firestore
 from google.cloud.firestore_v1 import transactional
 
+from database.account_deletion_analytics import armed_analytics_erase
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.account_deletion_recheck import (
@@ -53,11 +54,19 @@ def mark_wipe_completed(transaction, doc_ref, *, operation_id: str) -> bool:
     erase_verified = isinstance(data.get('go_queue_erase_receipt_at'), datetime) and isinstance(
         data.get('go_queue_erase_wipe_started_at'), datetime
     )
-    if data.get('late_agent_vm_cleanup') or (erase_armed and not erase_verified):
+    if (
+        data.get('late_agent_vm_cleanup')
+        or data.get('pending_chat_provider_files')
+        or (erase_armed and not erase_verified)
+    ):
         write_account_authority(
             transaction,
             doc_ref,
-            {'wipe_status': 'failed', 'wipe_failed_at': datetime.now(timezone.utc)},
+            {
+                'wipe_status': 'failed',
+                'wipe_failed_at': datetime.now(timezone.utc),
+                'wipe_attempts': firestore.Increment(1),
+            },
             merge=True,
             preimage=snapshot,
             operation_id=operation_id,
@@ -75,6 +84,7 @@ def mark_wipe_completed(transaction, doc_ref, *, operation_id: str) -> bool:
             'post_delete_t7_due_at': completed_at + POST_DELETE_RECHECK_DELAY,
             'post_delete_t7_attempts': 0,
             'post_delete_t7_check': firestore.DELETE_FIELD,
+            **armed_analytics_erase(data, completed_at),
         },
         merge=True,
         preimage=snapshot,

@@ -5,6 +5,7 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
     home_lists_short,
+    outline_tail_bleed_guard_enabled,
     quality_guards_enabled,
     stale_overview_reset_enabled,
     surgical_cohesion_enabled,
@@ -65,6 +66,8 @@ EVIDENCE_SHARE = 0.95
 SIZE_EXTENDED_FIELD = 'v3_size_extended'
 # Transient (``_v3_``): the stretch a window (and the row built from it) was planned in.
 STRETCH_FIELD = '_v3_stretch'
+# Transient: that stretch's outline entries as the outline wrote them, each anchored on its first line.
+TOPICS_FIELD = '_v3_topics'
 logger = logging.getLogger(__name__)
 
 
@@ -182,13 +185,29 @@ class _Evidence:
         return True
 
 
+def _as_heard(segment):
+    """The line with the words it was heard with. A loaded card shows its corrected lines corrected."""
+    heard = segment.get('original_text')
+    return segment if heard is None else {**segment, 'text': heard}
+
+
+def _place(segment):
+    """Id and span. Moving a card's start leaves rounding noise in the times of its stored lines."""
+    times = (segment.get('start'), segment.get('end'))
+    return (segment.get('id'), *(None if at is None else round(at, 6) for at in times))
+
+
 def present_in(old_segments, *, recordings=None):
     """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
-    keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
+    corrected = [s for s in old_segments if s.get('original_text') not in (None, s.get('text'))]
+    # The same speech recognised again can say what was heard before or what the owner corrected it to.
+    as_corrected = [*corrected, *unsplit_lines(old_segments)] if corrected else []
+    old_segments = [_as_heard(s) for s in old_segments]
+    keys = {_place(s) for s in old_segments}
     # A line the batch final pass split is still present: by its id and span, or by its pieces' joined text.
     whole_lines = unsplit_lines(old_segments)
-    keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
-    comparable = old_segments + whole_lines
+    keys.update(_place(line) for line in whole_lines)
+    comparable = old_segments + whole_lines + as_corrected
     # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed (its
     # stored id with other text and span), and the kill switch can flip between the two. A finished copy keeps
     # the variant it stored (sync_repeats.stored_segments may only shrink it); appending another shows it twice.
@@ -203,7 +222,8 @@ def present_in(old_segments, *, recordings=None):
     }
 
     def already_present(segment, *, compare_text=True, fuzzy=True):
-        if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
+        segment = _as_heard(segment)
+        if _place(segment) in keys:
             return True
         if segment.get('id') in stored_sync_ids and (sync_repeats.is_sync(segment) or segment.get('id') in sync_ids):
             return True
@@ -227,6 +247,24 @@ def present_in(old_segments, *, recordings=None):
         )
 
     return already_present
+
+
+def append_dedupe(old_segments, lines, recordings):
+    """``present_in`` for a segment and its line: what a rebuild of the retained row appends."""
+    already_present = present_in(old_segments, recordings=recordings)
+    # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
+    # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
+    paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
+    matched = receipt_copy.matched_ids(lines, recordings) if paired else set()
+
+    def on_row(segment, line):
+        return already_present(
+            segment,
+            compare_text=not (segment.get('id') and line['conversation_id'] in matched),
+            fuzzy=line['conversation_id'] not in paired,
+        )
+
+    return on_row
 
 
 def word_count(lines):
@@ -539,6 +577,9 @@ def windows(
     result = []
     sitdown = is_sitdown(silence_gap)
     size_cap = transcript_size_cap_enabled() if size_cap is None else size_cap
+    topics = {
+        stretch_key(group): section_clip.anchored(entries, group['lines']) for group, entries in zip(groups, outlines)
+    }
     pairs = (
         _cohesive_groups(groups, outlines, sitdown, ownership, size_cap=size_cap, budgets=budgets, cuts=cuts)
         if cohesion
@@ -566,6 +607,7 @@ def windows(
                 candidate = {
                     **entry,
                     STRETCH_FIELD: stretch_key(group),
+                    TOPICS_FIELD: topics.get(stretch_key(group), ()),
                     'lines': part,
                     'sections': section_clip.anchored(entry.get('sections'), group['lines']),
                     'manual_end': bool(
@@ -725,13 +767,13 @@ def ended_by_owner(row):
     return bool(row and row.get('manual_end') and isinstance(row.get(CUT_FIELD), datetime))
 
 
-def ending_cut(finished_at, cuts, silence_gap):
-    """The owner-level cut that ends a stretch whose last speech is ``finished_at``; None when none does.
+def ending_cut(lines, finished_at, cuts, silence_gap):
+    """The owner-level cut that ends the stretch of ``lines`` whose last speech is ``finished_at``; None when none does.
 
-    The same test ``outline.stretches`` applies: the first cut at or after the last speech, and only
-    while the stretch is still open at that cut (less than ``silence_gap`` after its last speech).
+    The test ``outline.stretches`` applies: the first cut after its last line starts (a line belongs to the side it
+    starts on, even if it crosses the cut), and only less than ``silence_gap`` after the stretch's last speech.
     """
-    cut = next((c for c in sorted(cuts or ()) if c >= finished_at), None)
+    cut = next((c for c in sorted(cuts or ()) if all(line['start'] < c for line in lines)), None)
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 
@@ -894,20 +936,8 @@ def build(
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
-        already_present = present_in(old_segments, recordings=recordings)
-        # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
-        # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
-        paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
-        matched = receipt_copy.matched_ids(lines, recordings) if paired else set()
-        segments = old_segments + [
-            segment
-            for segment, line in zip(segments, shown)
-            if not already_present(
-                segment,
-                compare_text=not (segment.get('id') and line['conversation_id'] in matched),
-                fuzzy=line['conversation_id'] not in paired,
-            )
-        ]
+        on_row = append_dedupe(old_segments, lines, recordings)
+        segments = old_segments + [segment for segment, line in zip(segments, shown) if not on_row(segment, line)]
         segments.sort(key=lambda s: s['start'])
         previous_pieces = [
             piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
@@ -956,6 +986,15 @@ def build(
     keep_live_title = prior.get(policy.LIVE_TITLE_STATE) == 'published' and not window['finished'] and not title
     if keep_live_title:
         title = structured.get('title')
+    # An outline-only overview came with its title: a new outline title replaces both, never the title alone.
+    renamed = bool(
+        title
+        and title == window['title'] != structured.get('title')
+        and not prior.get('v3_notes_written')
+        and not prior.get('summary_covers_through')
+        and not user_curated(prior)
+        and outline_tail_bleed_guard_enabled()
+    )
     native_tail = window.get('_native_manual_tail') if window.get('native_manual_end') else None
     native_binding = policy.native_manual_binding(recordings[native_tail['conversation_id']]) if native_tail else None
     legacy_manual_end = (window.get('manual_end') and not window.get('native_manual_end')) or (
@@ -1106,7 +1145,8 @@ def build(
             'title': title or '',
             # A manual Finish publishes its name before notes. The outline's one-line
             # topic is not the summary the user is waiting for.
-            'overview': (
+            'overview': prior.get('user_overview')
+            or (
                 ''
                 if manual_end
                 and not (
@@ -1114,7 +1154,7 @@ def build(
                     or prior.get('summary_covers_through')
                     and prior['summary_covers_through'] >= end
                 )
-                else (window['line'] if preview else structured.get('overview')) or window['line']
+                else (window['line'] if preview or renamed else structured.get('overview')) or window['line']
             ),
             'emoji': structured.get('emoji') if title_locked else window.get('emoji', '💬'),
         },
@@ -1142,10 +1182,9 @@ def build(
     # Stored sections have no line anchors. Keep the original metadata only on its own card.
     reused_outline = window.get('_deferred_outline_owner') == cid
     if not prior.get('summary_covers_through') and not reused_outline:
-        row['structured']['sections'] = [
-            {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
-            for s in section_clip.own(window.get('sections'), lines)
-        ]
+        # The user's own summary stands alone: shared pages show sections first.
+        own = [] if prior.get('user_overview') else section_clip.own(window.get('sections'), lines)
+        row['structured']['sections'] = [{'heading': str(s.get('title') or '')[:120], 'body_markdown': ''} for s in own]
         row['structured']['participants'] = [
             {'name': name, 'source': 'transcript'} for name in window.get('people') or []
         ]
@@ -1426,6 +1465,19 @@ def _absorb_unowned(owners, now=None, lines=None, recordings=None):
     return absorb_unowned(owners, now, lines, recordings, absorbing=_absorbing)
 
 
+def _fragment(window, lines):
+    """``window`` cut down to the unowned ``lines`` around published cards. It keeps the window's name only when that
+    topic starts on its lines; else it takes its own first topic's, or stays unnamed until its notes."""
+    if len(lines) == len(window['lines']) or TOPICS_FIELD not in window or not outline_tail_bleed_guard_enabled():
+        return {**window, 'lines': lines}
+    topics = section_clip.own(window[TOPICS_FIELD], lines)
+    if any(topic.get('title') == window['title'] for topic in topics):
+        return {**window, 'lines': lines}
+    named = topics[0] if topics else {}
+    blank = {'title': '', 'line': '', 'people': [], 'emoji': '💬'}
+    return {**window, 'lines': lines, **{key: named.get(key) or value for key, value in blank.items()}}
+
+
 def preserve_finished_windows(
     planned,
     existing,
@@ -1499,9 +1551,8 @@ def preserve_finished_windows(
             nonlocal gaps
             fresh.append(
                 {
-                    **window,
+                    **_fragment(window, gaps),
                     **fresh_metadata,
-                    'lines': gaps,
                     'manual_end': False,
                     'native_manual_end': False,
                     'finished': True,
@@ -1591,9 +1642,8 @@ def preserve_finished_windows(
             reaches_end = gaps[-1] is window['lines'][-1]
             fresh.append(
                 {
-                    **window,
+                    **_fragment(window, gaps),
                     **fresh_metadata,
-                    'lines': gaps,
                     'manual_end': bool(window.get('manual_end') and reaches_end),
                     'native_manual_end': bool(window.get('native_manual_end') and reaches_end),
                     'finished': window['finished'] or not reaches_end,

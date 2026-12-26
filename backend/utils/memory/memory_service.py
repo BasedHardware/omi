@@ -3,12 +3,10 @@
 from contextvars import ContextVar
 
 import hashlib
-import json
 import logging
 import os
-import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import wraps
 from typing import (
@@ -36,7 +34,7 @@ from pydantic import ValidationError
 
 import database.memories as memories_db
 from database import memory_source_index, rpc_deadline
-from database.conversation_markers import has_markers
+from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 from database.conversation_sources import memory_conversation_ids, visible_records
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
 import database.vector_db as vector_db
@@ -61,8 +59,10 @@ from database.memory_apply_store import EvidenceIdentityConflict, privacy_deleti
 from database.memory_ledger import purge_source_replacement_receipts_for_memories
 from database.legal_holds import (
     DestructiveGateTakeover,
+    assert_account_deletion_permitted,
     assert_destructive_gate_still_ours,
     assert_no_destructive_operation_transaction,
+    current_destructive_operation_token,
     DestructiveOperationInProgress,
     LegalHoldAuthorityUnavailable,
     destructive_operation_gate,
@@ -116,6 +116,7 @@ from utils.memory.canonical_memory_adapter import (
     delete_all_canonical_memories,
     delete_canonical_memory,
     delete_canonical_memories_batch,
+    invalidate_kg_for_memory_retraction,
     memory_item_to_memorydb,
     purge_canonical_memory_projections,
     defer_conversation_privacy_finalization,
@@ -156,6 +157,7 @@ from utils.memory.read_resilience import (
     resilient_memory_read,
 )
 from utils.memory.rejected_memory_feedback import clear_rejected_memory_feedback_cache
+from utils.memory_search_coverage import mark_search_incomplete
 from utils.memory.required_promotion import required_processing_payload
 from utils.memory.required_intake import capture_budget as required_intake_capture_budget
 from config.memory_rollout import MemoryRolloutMode, rollout_mode_env_value
@@ -187,7 +189,6 @@ McpSearchPayload = Dict[str, Any]
 
 MAX_LEDGER_HISTORY_PROVIDER_WINDOW = 500
 MAX_LEDGER_REVERT_CHAIN_LENGTH = 64
-_LEDGER_QUERY_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9']{1,63}")
 
 
 # REST dispatches through the same registry as MCP tools. Keep its deadline
@@ -200,6 +201,12 @@ _EXPLICIT_DELETION_ACTIVE: ContextVar[bool] = ContextVar("memory_service_explici
 def _revalidate_explicit_deletion(uid: str, *, db_client: Any) -> None:
     if _EXPLICIT_DELETION_ACTIVE.get():
         assert_destructive_gate_still_ours(uid, "explicit_memory_deletion", firestore_client=db_client)
+
+
+def _revalidate_detach(uid: str, *, db_client: Any) -> None:
+    """Refuse the next erase step once the gate is lost or a legal hold has landed."""
+    _revalidate_explicit_deletion(uid, db_client=db_client)
+    assert_account_deletion_permitted(uid, firestore_client=db_client)
 
 
 def _legal_hold_gated_deletion(method: Callable[..., Any]) -> Callable[..., Any]:
@@ -281,20 +288,6 @@ def _delete_historical_privacy_overrides(uid: str, memory_ids: List[str], *, db_
         client.document(f"{collections.memory_historical_overrides}/{memory_id}").delete()
 
 
-class DeviceScopeNotSupportedError(ValueError):
-    """device_scope filtering is only supported on the canonical memory backend."""
-
-
-@dataclass(frozen=True)
-class ExternalMemoryWriteContext:
-    """Released compatibility context for universal external memory mutations."""
-
-    memory_system: MemorySystem
-    legacy_write_allowed: bool = True
-    legacy_write_status_code: int = 200
-    legacy_write_detail: Any = None
-
-
 @dataclass(frozen=True)
 class UniversalMemoryListPage:
     """A mixed page; budget-truncated pages have no cursor because consumed
@@ -323,22 +316,6 @@ def _checkable_memory_prefix(page: List[MemoryDB], budget: Optional[ListReadBudg
     return page
 
 
-def resolve_external_memory_write_context(
-    uid: str,
-    *,
-    db_client: Any,
-    memory_system: MemorySystem,
-    consumer: str,
-    operation: str,
-) -> ExternalMemoryWriteContext:
-    del uid, db_client, memory_system, consumer, operation
-    return ExternalMemoryWriteContext(memory_system=MemorySystem.CANONICAL, legacy_write_allowed=False)
-
-
-def raise_if_legacy_write_blocked(context: ExternalMemoryWriteContext) -> None:
-    del context
-
-
 def _truncate_locked_preview_text(content: str) -> str:
     if len(content) > 70:
         return content[:70] + "..."
@@ -355,15 +332,6 @@ def truncate_locked_memory_preview(memory: MemoryDB) -> MemoryDB:
     return memory.model_copy(update={"content": truncated})
 
 
-def _legacy_memorydb(value: MemoryDB | Dict[str, Any]) -> MemoryDB:
-    """Normalize one legacy memory object so direct route serialization stays untiered."""
-    if isinstance(value, MemoryDB):
-        return value.model_copy(update={"memory_tier": None})
-    payload = memory_api_payload(value, MemoryApiExposure.LEGACY)
-    memory = MemoryDB.model_validate(payload)
-    return memory.model_copy(update={"memory_tier": None})
-
-
 def visibility_retry_http_exception(error: CanonicalVisibilityRetryError) -> HTTPException:
     return HTTPException(
         status_code=503 if isinstance(error, CanonicalVisibilityTimeout) else 409,
@@ -375,14 +343,6 @@ def visibility_retry_http_exception(error: CanonicalVisibilityRetryError) -> HTT
 def fetch_memory_dict(uid: str, memory_id: str, *, db_client: Any) -> MemoryPayload:
     """Fetch through the universal repository, retaining the released dict shape."""
     return MemoryService(db_client=db_client).fetch(uid, memory_id).model_dump(mode="python")
-
-
-def _reject_legacy_device_scope(
-    device_scope_request: Optional[DeviceScopeRequest],
-) -> None:
-    scope = device_scope_request.device_scope if device_scope_request else "all"
-    if scope and scope != "all":
-        raise DeviceScopeNotSupportedError("device_scope filtering is unavailable for this request")
 
 
 @dataclass(frozen=True)
@@ -407,16 +367,6 @@ class LedgerHistoryPage:
 
 
 @dataclass(frozen=True)
-class LedgerHistorySearchPage:
-    """Historical query results plus whether the canonical provider window ended."""
-
-    matches: Tuple[MemorySearchMatch, ...]
-    truncated: bool
-    scanned_count: int
-    next_offset: Optional[int] = None
-
-
-@dataclass(frozen=True)
 class LedgerRevertIdentity:
     """Canonical fact identity that every row in a revert chain must share."""
 
@@ -424,33 +374,6 @@ class LedgerRevertIdentity:
     slot: Optional[str]
     subject_scope: Optional[MemorySubjectScope]
     subject_entity_id: Optional[str]
-
-
-def _validate_memory_list(memories: List[MemoryPayload]) -> List[MemoryDB]:
-    valid_memories: List[MemoryDB] = []
-    for memory in memories:
-        memory = memory_api_payload(memory, MemoryApiExposure.LEGACY)
-        if memory.get("is_locked", False):
-            content = memory.get("content", "")
-            memory = dict(memory)
-            memory["content"] = _truncate_locked_preview_text(content)
-        try:
-            valid_memories.append(_legacy_memorydb(memory))
-        except ValidationError as exc:
-            missing_fields = [err["loc"][0] for err in exc.errors() if err.get("loc")]
-            logger.warning(
-                "Skipping invalid memory doc %s: missing/invalid fields %s",
-                memory.get("id", "unknown"),
-                missing_fields,
-            )
-    return valid_memories
-
-
-def _legacy_read_memories(uid: str, *, limit: int = 100, offset: int = 0) -> List[MemoryDB]:
-    # Bound list reads; do not expand first page to 5000 (prod GET 504s).
-    effective_limit = max(1, min(limit if limit else 100, 500))
-    memories = memories_db.get_memories(uid, effective_limit, offset)
-    return _validate_memory_list(memories)
 
 
 def _memory_ids_and_scores(
@@ -465,110 +388,6 @@ def _memory_ids_and_scores(
         memory_ids.append(memory_id)
         scores_by_id[memory_id] = float(match.get("score") or 0)
     return memory_ids, scores_by_id
-
-
-def _legacy_search_memories(uid: str, query: str, *, limit: int = 5) -> List[MemorySearchMatch]:
-    capped_limit = max(1, min(limit, 20))
-    matches = vector_db.find_similar_memories(uid, query, threshold=0.0, limit=capped_limit)
-    if not matches:
-        return []
-
-    memory_ids, scores_by_id = _memory_ids_and_scores(matches)
-    if not memory_ids:
-        return []
-
-    memories_data = memory_store_read(memories_db.get_memories_by_ids, uid, memory_ids)
-    memories_data = [
-        memory_api_payload(memory, MemoryApiExposure.LEGACY)
-        for memory in memories_data
-        if not memory.get("is_locked", False)
-    ]
-
-    results: List[MemorySearchMatch] = []
-    for memory_data in memories_data:
-        memory_id = memory_data.get("id")
-        if not isinstance(memory_id, str):
-            continue
-        try:
-            memory_obj = _legacy_memorydb(memory_data)
-        except ValidationError:
-            continue
-        results.append(MemorySearchMatch(memory=memory_obj, score=scores_by_id.get(memory_id, 0.0)))
-    return results
-
-
-class LegacyMemoryBackend:
-    def read(
-        self,
-        uid: str,
-        *,
-        limit: int = 100,
-        offset: int = 0,
-        device_scope_request: Optional[DeviceScopeRequest] = None,
-        include_pending_processing: bool = False,
-        include_archive: bool = False,
-        now: Optional[datetime] = None,
-    ) -> List[MemoryDB]:
-        _reject_legacy_device_scope(device_scope_request)
-        del include_pending_processing, include_archive, now
-        return _legacy_read_memories(uid, limit=limit, offset=offset)
-
-    def search(
-        self,
-        uid: str,
-        query: str,
-        *,
-        limit: int = 5,
-        device_scope_request: Optional[DeviceScopeRequest] = None,
-    ) -> List[MemorySearchMatch]:
-        _reject_legacy_device_scope(device_scope_request)
-        return _legacy_search_memories(uid, query, limit=limit)
-
-    def write(self, uid: str, data: Dict[str, Any]) -> str:
-        del uid, data
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def review(self, uid: str, memory_id: str, value: bool) -> None:
-        del uid, memory_id, value
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def update_product_fields(
-        self,
-        uid: str,
-        memory_id: str,
-        *,
-        tags: Optional[List[str]] = None,
-        category: Optional[str] = None,
-        is_baseline: Optional[bool] = None,
-        is_read: Optional[bool] = None,
-        is_dismissed: Optional[bool] = None,
-    ) -> MemoryDB:
-        del uid, memory_id, tags, category, is_baseline, is_read, is_dismissed
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def write_batch(self, uid: str, items: List[Dict[str, Any]]) -> List[str]:
-        del uid, items
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def update_content(self, uid: str, memory_id: str, content: str) -> MemoryDB:
-        del uid, memory_id, content
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def update_visibility(self, uid: str, memory_id: str, visibility: str) -> None:
-        del uid, memory_id, visibility
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def delete(self, uid: str, memory_id: str) -> None:
-        del uid, memory_id
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def delete_all(self, uid: str) -> None:
-        del uid
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def delete_default(self, uid: str) -> None:
-        del uid
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
 
 
 class CanonicalMemoryBackend:
@@ -1762,10 +1581,6 @@ class _HistoricalRawStream:
         self._peek_keyset = None
         self._peek_scan = None
         self._advance_raw_slot()
-
-    @property
-    def peek_keyset(self) -> Optional[StreamKeyset]:
-        return self._peek_keyset
 
 
 class _HistoricalCursorStream:
@@ -2979,16 +2794,43 @@ class MemoryService:
         if target > maximum:
             raise HTTPException(status_code=413, detail="Memory pagination window exceeded")
 
+        developer_budget = budget if budget is not None and budget.route == 'developer-memories' else None
         visible: List[MemoryDB] = []
         scanned = 0
         end = target
         while True:
             take = end - scanned
-            rows = self._read_merged_window(
-                uid, limit=take, offset=scanned, skip_content=max(0, offset - len(visible)), budget=budget, **options
-            )
-            prefix = _checkable_memory_prefix(rows, budget)
-            visible.extend(visible_records(uid, prefix, client=self.db_client, budget=budget))
+            prefix = []
+            try:
+                rows = self._read_merged_window(
+                    uid,
+                    limit=take,
+                    offset=scanned,
+                    skip_content=max(0, offset - len(visible)),
+                    budget=budget,
+                    **options,
+                )
+                # The merge can finish after its last budget check. With no RPC
+                # headroom the checkable prefix ends at the first linked row.
+                if developer_budget is not None and developer_budget.remaining_seconds <= LIST_READ_MIN_RPC_SECONDS:
+                    developer_budget.mark_exhausted('deadline')
+                prefix = _checkable_memory_prefix(rows, budget)
+                visible.extend(visible_records(uid, prefix, client=self.db_client, budget=budget))
+            except ConversationMarkersUnavailable:
+                if developer_budget is None:
+                    raise
+                # The verifier already owns retries. Never replay the scan or
+                # advance past the first row with unknown visibility.
+                developer_budget.mark_partial()
+                for memory in prefix:
+                    if any(memory_conversation_ids(memory)):
+                        break
+                    visible.append(memory)
+                if len(visible) <= offset:
+                    raise
+                break
+            if developer_budget is not None and len(prefix) < len(rows) and len(visible) <= offset:
+                raise ConversationMarkersUnavailable()
             if len(visible) >= target or len(rows) < take or (budget is not None and budget.truncated):
                 break
             if end == maximum:
@@ -3641,30 +3483,6 @@ class MemoryService:
         page = visible_records(uid, prefix, client=self.db_client, budget=request_budget)
         return UniversalMemoryListPage(memories=page, next_cursor=next_cursor, truncated=truncated)
 
-    def read_pinned(
-        self,
-        uid: str,
-        memory_system: MemorySystem,
-        limit: int = 100,
-        offset: int = 0,
-        *,
-        device_scope_request: Optional[DeviceScopeRequest] = None,
-        include_pending_processing: bool = False,
-        include_archive: bool = False,
-        now: Optional[datetime] = None,
-    ) -> List[MemoryDB]:
-        # The pin is a released compatibility argument, never a product selector.
-        del memory_system
-        return self.read(
-            uid,
-            limit=limit,
-            offset=offset,
-            device_scope_request=device_scope_request,
-            include_pending_processing=include_pending_processing,
-            include_archive=include_archive,
-            now=now,
-        )
-
     def fetch(
         self,
         uid: str,
@@ -3806,19 +3624,26 @@ class MemoryService:
         )
         matcher = _memory_word_matcher(query) if history_eligible and not vector_history else None
         budget = budget or mcp_keyword_budget.get()
-        if matcher is None or (budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS):
+        if matcher is None:
+            return results
+        if budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS:
+            mark_search_incomplete()
             return results
         budget = budget or ListReadBudget.for_request(None, route='historical-search')
         outcome, window = HistoricalKeywordSearchOutcome.ERROR, 'unknown'
         source_allowance = (
             budget.remaining_documents if budget.strict_documents else memories_db.HISTORICAL_SEARCH_WINDOW
         )
+        read_before = budget.docs_scanned
         try:
             rows = memory_store_read(
                 memories_db.recent_search_memories, uid, budget=budget, firestore_client=self.db_client
             )
             if len(rows) < source_allowance or source_allowance >= memories_db.HISTORICAL_SEARCH_WINDOW:
                 window = str(len(rows) == memories_db.HISTORICAL_SEARCH_WINDOW).lower()
+            # Count documents, not rows: hidden ones fill the window without being returned.
+            if budget.docs_scanned - read_before >= min(source_allowance, memories_db.HISTORICAL_SEARCH_WINDOW):
+                mark_search_incomplete()
             candidates = []
             phrase = query.strip().lower()
             for raw in rows:
@@ -3853,6 +3678,7 @@ class MemoryService:
             return results[:canonical_count] + returned
         except Exception:
             # Keep the canonical page. A failed scan cannot authorize historical hits.
+            mark_search_incomplete()
             record_fallback(
                 component='firestore_read',
                 from_mode='historical_keyword_search',
@@ -3948,91 +3774,6 @@ class MemoryService:
             truncated=truncated,
             scanned_count=scanned_count,
             next_start_after=next_start_after,
-        )
-
-    def read_ledger_history(
-        self,
-        uid: str,
-        *,
-        limit: int = 100,
-        offset: int = 0,
-        budget: Optional[ListReadBudget] = None,
-    ) -> List[MemoryDB]:
-        """Compatibility list wrapper over :meth:`read_ledger_history_page`."""
-
-        return list(self.read_ledger_history_page(uid, limit=limit, offset=offset, budget=budget).memories)
-
-    def search_ledger_history_page(
-        self,
-        uid: str,
-        query: str,
-        *,
-        limit: int = 20,
-        offset: int = 0,
-        include_rejected: bool = False,
-        budget: Optional[ListReadBudget] = None,
-    ) -> LedgerHistorySearchPage:
-        """Search one bounded canonical history provider window.
-
-        This is intentionally a deterministic local ranking over the
-        authoritative canonical window. It does not consult legacy vectors or
-        claim exhaustive historical retrieval; callers must surface
-        ``truncated`` when the provider window or request budget is incomplete.
-        Offset pagination is deterministic for one live provider snapshot, but
-        concurrent history changes may shift later offsets and must be disclosed
-        by interactive callers.
-        """
-
-        normalized_query = " ".join((query or "").split()).casefold()
-        terms = tuple(dict.fromkeys(_LEDGER_QUERY_TOKEN_RE.findall(normalized_query)))
-        if not terms:
-            raise ValueError("historical ledger query must contain a searchable token")
-        bounded_limit = max(1, min(int(limit or 20), 20))
-        bounded_offset = max(0, int(offset or 0))
-        if bounded_offset + bounded_limit > MAX_LEDGER_HISTORY_PROVIDER_WINDOW:
-            raise HTTPException(status_code=413, detail="Ledger history search pagination window exceeded")
-        page = self.read_ledger_history_page(
-            uid,
-            limit=MAX_LEDGER_HISTORY_PROVIDER_WINDOW,
-            offset=0,
-            budget=budget,
-        )
-        matches: List[MemorySearchMatch] = []
-        for memory in page.memories:
-            if memory.kind != MemoryKind.fact:
-                continue
-            if memory.user_review is False and not include_rejected:
-                continue
-            try:
-                arguments_text = json.dumps(memory.arguments, sort_keys=True, default=str)[:4000]
-            except (TypeError, ValueError):
-                arguments_text = ""
-            searchable = " ".join(
-                value
-                for value in (memory.content, memory.body, memory.slot, memory.subject_entity_id, arguments_text)
-                if isinstance(value, str) and value.strip()
-            ).casefold()
-            tokens = set(_LEDGER_QUERY_TOKEN_RE.findall(searchable))
-            matched = sum(term in tokens for term in terms)
-            if not matched:
-                continue
-            matches.append(MemorySearchMatch(memory=memory, score=matched / len(terms)))
-
-        def sort_key(match: MemorySearchMatch) -> Tuple[float, float, str]:
-            value = match.memory.updated_at or match.memory.created_at
-            if value.tzinfo is None:
-                value = value.replace(tzinfo=timezone.utc)
-            return (-match.score, -value.timestamp(), match.memory.id)
-
-        matches.sort(key=sort_key)
-        page_end = bounded_offset + bounded_limit
-        selected = matches[bounded_offset:page_end]
-        next_offset = page_end if page_end < len(matches) else None
-        return LedgerHistorySearchPage(
-            matches=tuple(selected),
-            truncated=page.truncated or next_offset is not None,
-            scanned_count=page.scanned_count,
-            next_offset=next_offset,
         )
 
     def search_mcp(
@@ -4419,6 +4160,8 @@ class MemoryService:
                 "promotion": {
                     "historical_materialization": True,
                     "lifecycle": "grandfathered_long_term",
+                    # Extraction and an edit look alike in the new row without this.
+                    "person_edited": record.memory.edited or record.memory.manually_added,
                 },
                 "manually_added": bool(payload.get("manually_added")),
                 "user_asserted": bool(payload.get("manually_added")),
@@ -4876,6 +4619,44 @@ class MemoryService:
         )
         self._invalidate_prompt_cache(uid)
 
+    def _keep_person_history(
+        self, uid: str, conversation_id: str, records: List[HistoricalMemoryRecord]
+    ) -> List[HistoricalMemoryRecord]:
+        """Detach old-storage rows the person wrote or edited from a conversation being deleted."""
+        current: List[HistoricalMemoryRecord] = []
+        for record in records:
+            memory = record.memory
+            if (
+                not (memory.edited or memory.manually_added)
+                or memory.user_review is False
+                or not memory_source_index.names(record, conversation_id)
+                # Once the new storage knows the id, this row is only a leftover copy.
+                or self._canonical_status(uid, memory.id) is not None
+            ):
+                current.append(record)
+                continue
+            gated = _EXPLICIT_DELETION_ACTIVE.get()
+            gate_token = current_destructive_operation_token(uid, kind="explicit_memory_deletion") if gated else None
+            _revalidate_detach(uid, db_client=self.db_client)
+            purge_stale_review_conflicts_for_memories(
+                uid,
+                [memory.id],
+                revalidate_gate=gated,
+                reason="person_memory_kept",
+                db_client=self.db_client,
+                include_legacy_commits=True,
+            )
+            _revalidate_detach(uid, db_client=self.db_client)
+            invalidate_kg_for_memory_retraction(uid, [memory.id], db_client=self.db_client)
+            memories_db.detach_conversation(
+                uid, memory.id, conversation_id, gate_token=gate_token, firestore_client=self.db_client
+            )
+            evidence = [entry for entry in memory.evidence if entry.source_id != conversation_id]
+            current.append(
+                replace(record, memory=memory.model_copy(update={"conversation_id": None, "evidence": evidence}))
+            )
+        return current
+
     @_legal_hold_gated_deletion
     def retract_conversation_memories(
         self,
@@ -4914,12 +4695,20 @@ class MemoryService:
         historical_ids = memory_source_index.retraction_historical_ids(
             uid,
             conversation_id,
-            scan=lambda: self.history.all_live(uid),
+            scan=lambda: self._keep_person_history(uid, conversation_id, self.history.all_live(uid)),
             fresh_pages=memories_db.historical_scan_memo_suspended,
             firestore_client=self.db_client,
         )
+        # The old copy of a new-storage row that stays is erased, but must not suppress that row.
+        old_copies = {
+            memory_id
+            for memory_id in historical_ids
+            if read_canonical_memory_item(uid, memory_id, db_client=self.db_client) is not None
+        }
         retracted_ids = list(dict.fromkeys(list(result.get("retracted_memory_ids") or []) if result else []))
-        all_ids = list(dict.fromkeys(retracted_ids + historical_ids))
+        all_ids = list(
+            dict.fromkeys(retracted_ids + [memory_id for memory_id in historical_ids if memory_id not in old_copies])
+        )
         if coalesce:
             all_ids = list(dict.fromkeys(all_ids + deferred_ids))
         if all_ids:

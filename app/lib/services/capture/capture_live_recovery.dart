@@ -353,7 +353,7 @@ extension _CaptureLiveRecovery on CaptureController {
     final phase = _capture.stagedReadModel.phase;
     if (phase != CapturePhase.pendantPaused && phase != CapturePhase.pendantBatchPaused) return;
     updateRecordingState(RecordingState.pause);
-    unawaited(BatteryWidgetService().updateMuteState(true));
+    unawaited(_showMuteOnWidget());
     _publishCaptureChange();
   }
 
@@ -374,6 +374,8 @@ extension _CaptureLiveRecovery on CaptureController {
     // Only a person's mute: system policy writes (suspension, disconnect) leave the start step alone.
     _noteStartStep(isPaused ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio, activeRecordingId);
     final phone = source != CaptureMuteSource.pendantState && _capture.stagedReadModel.liveOwnerName == 'phone';
+    if (!isPaused && !phone && source != CaptureMuteSource.pendantState) _pendantResumedByHand = true;
+    if (!isPaused && !phone) PausedPendantReminder.instance.pauseEnded(onHome: source == CaptureMuteSource.homeRow);
     PlatformManager.instance.analytics.recordingMuteToggled(
       muted: isPaused,
       recordingType: phone ? 'phone' : 'device',

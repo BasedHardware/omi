@@ -183,8 +183,10 @@ export type ConversationSyncPatch = {
   cloudId?: string | null
   /** Set (or clear with null) the last sync error. Omit to leave as-is. */
   syncError?: string | null
-  /** Bump sync_attempts by one (set when a POST attempt starts). */
-  incrementAttempts?: boolean
+  /** Count one more attempt, or start the count again at one. Omit to leave as-is. */
+  attempts?: 'add' | 'restart'
+  /** Change nothing unless the row is still in this state. */
+  onlyFrom?: ConversationSyncState
 }
 
 // Capture modes a recording session can start in. 'mic' = audio only;
@@ -730,7 +732,7 @@ export type OmiBridgeApi = {
    *  means uploads are paused; each ticket needs one endUpload. */
   beginUpload: () => Promise<number | null>
   mayUpload: (ticket: number | null) => Promise<boolean>
-  endUpload: () => Promise<void>
+  endUpload: (id: string) => Promise<void>
   /** Resolves once no upload can start and those already sent have finished (capped). */
   pauseUploads: () => Promise<void>
   resumeUploads: () => Promise<void>
@@ -772,8 +774,10 @@ export type OmiBridgeApi = {
   recordVoiceTurnFailure: (idempotencyKey: string, error: string) => Promise<void>
   /** Sign-out teardown: delete every user-scoped local table (conversations,
    *  captions, local KG, rewind frames, app usage, insights, indexed files) so a
-   *  different account on this machine starts clean. */
-  wipeUserData: () => Promise<void>
+   *  different account on this machine starts clean. `uid` is the account that is
+   *  leaving: 'sign-out' also erases its Rewind files, 'switch' keeps its Rewind
+   *  history for when it returns. */
+  wipeUserData: (uid: string | null, change: 'sign-out' | 'switch') => Promise<void>
   // The mic record chord (default Ctrl+Space, rebindable via setRecordHotkey)
   // fires on channel 'recorder:hotkey' from main; the callback receives the
   // capture mode to toggle ('mic'). Returns an unsubscribe function.
@@ -1049,8 +1053,11 @@ export type OmiBridgeApi = {
   ) => Promise<{ captured: boolean; reason?: string }>
   onRewindCaptureNow: (cb: () => void) => () => void
   onRewindSettings: (cb: (s: RewindSettings) => void) => () => void
+  /** Tell main which account is signed in (null: none). Screen capture is paused
+   *  until this is set, and again on sign-out. */
+  rewindSetAccount: (uid: string | null) => Promise<void>
   /** Runtime capture directive (pause + effective cadence) the main process derives
-   *  from OS power/lock state; the capture host prefers it over the base interval. */
+   *  from OS power/lock state and sign-in; the capture host prefers it over the base interval. */
   rewindGetCaptureDirective: () => Promise<RewindCaptureDirective>
   onRewindCaptureDirective: (cb: (d: RewindCaptureDirective) => void) => () => void
   /** Capture the primary screen once and OCR it, returning the recognized text
@@ -2096,7 +2103,7 @@ export type RewindCaptureDiagnostics = {
 }
 
 /** Runtime capture directive pushed main→renderer, derived from OS power/lock state.
- *  `paused` tears down the capture stream (sleep/lock); `intervalMs` is the effective
+ *  `paused` tears down the capture stream (sleep/lock/signed out); `intervalMs` is the effective
  *  cadence (base × battery multiplier). Separate from the persisted RewindSettings. */
 export type RewindCaptureDirective = {
   paused: boolean
@@ -2520,7 +2527,7 @@ export type TaskRerank = { backendId: string; newPosition: number }
 
 /** main → renderer signal that a task mutation the user saw did NOT stick. Carries
  *  the op and a ready-to-display message (`onTasksOpFailed`). */
-export type TaskOpFailure = { op: 'delete'; message: string }
+export type TaskOpFailure = { op: 'delete' | 'update'; message: string }
 
 /** Fields the renderer supplies to create a task (`tasks:create`). Only
  *  description/completed/dueAt/conversationId reach the backend; priority/category/

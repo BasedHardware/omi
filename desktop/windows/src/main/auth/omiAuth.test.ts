@@ -41,7 +41,19 @@ describe('buildAuthorizeUrl', () => {
     expect(u.searchParams.get('state')).toBe('flow|nonce')
     expect(u.searchParams.get('code_challenge')).toBe('CHAL')
     expect(u.searchParams.get('code_challenge_method')).toBe('S256')
-    expect([...u.searchParams.keys()]).toHaveLength(5)
+    expect(u.searchParams.get('select_account')).toBe('true')
+    expect([...u.searchParams.keys()]).toHaveLength(6)
+  })
+
+  it('asks only Google for the account chooser', () => {
+    const url = buildAuthorizeUrl({
+      apiBase: 'https://api.omi.me',
+      provider: 'apple',
+      redirectUri: 'http://127.0.0.1:51000/callback',
+      state: 'flow|nonce',
+      codeChallenge: 'CHAL'
+    })
+    expect(new URL(url).searchParams.has('select_account')).toBe(false)
   })
 
   it('tolerates a trailing slash on the api base', () => {

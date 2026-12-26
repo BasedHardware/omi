@@ -107,7 +107,7 @@ def owner_key(uid: str) -> str:
     return hashlib.sha256(uid.encode()).hexdigest()
 
 
-def _file_hashes(names: Iterable[str]) -> list[str]:
+def file_hashes(names: Iterable[str]) -> list[str]:
     return [hashlib.sha256(name.encode()).hexdigest()[:16] for name in names]
 
 
@@ -123,12 +123,12 @@ def record_refusal(uid: str, names: Iterable[str], cause: str, now: float) -> No
         owner,
         FORGET_SECONDS,
         MAX_FILES_PER_OWNER,
-        *_file_hashes(names),
+        *file_hashes(names),
     )
 
 
 def record_acceptance(uid: str, names: Iterable[str]) -> None:
-    _redis().hdel(_REFUSED + owner_key(uid), *_file_hashes(names))
+    _redis().hdel(_REFUSED + owner_key(uid), *file_hashes(names))
 
 
 def _text(value: Any) -> str:

@@ -357,7 +357,7 @@ enum GeneratedToolCapabilities {
       title: "Complete Task",
       latency: .fastLocal,
       surfaces: Set([.desktopChat]),
-      summary: "Toggle a task's completion status by backendId.",
+      summary: "Mark an open task as completed by backendId. It cannot reopen a completed task.",
       bullets: [
       "Use after finding the task with execute_sql or search_tasks."
     ]

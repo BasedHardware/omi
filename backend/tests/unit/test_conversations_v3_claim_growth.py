@@ -284,6 +284,8 @@ async def test_blocked_live_pass_still_drains_committed_notes(monkeypatch):
     drained, parked = [], []
 
     async def blocking(pool, fn, *args, **kwargs):
+        if fn is service._quarantine_park:
+            return {}
         if fn is store.backoff_state:
             return None, None
         if fn is leases.acquire:
@@ -292,7 +294,7 @@ async def test_blocked_live_pass_still_drains_committed_notes(monkeypatch):
             raise service.Conflict('document_too_large')
         if fn is store.record_blocked:
             parked.append(args[2])
-            return True
+            return datetime.now(timezone.utc)
         return None
 
     async def drain(uid):
@@ -310,6 +312,8 @@ async def test_blocked_pass_skips_drain_for_deletion_and_open(monkeypatch, reaso
     drained = []
 
     async def blocking(pool, fn, *args, **kwargs):
+        if fn is service._quarantine_park:
+            return {}
         if fn is store.backoff_state:
             return None, None
         if fn is leases.acquire:
@@ -333,6 +337,8 @@ async def test_deletion_conflict_only_schedules_backoff_for_pending_wipe(monkeyp
     parked, wakes, released = [], [], []
 
     async def blocking(pool, fn, *args, **kwargs):
+        if fn is service._quarantine_park:
+            return {}
         if fn is store.backoff_state:
             return None, None
         if fn is leases.acquire:
@@ -342,7 +348,7 @@ async def test_deletion_conflict_only_schedules_backoff_for_pending_wipe(monkeyp
             return status
         if fn is store.record_blocked:
             parked.append(args[2])
-            return True
+            return datetime.now(timezone.utc)
         if fn is service.enqueue:
             wakes.append(kwargs['source'])
         if fn is leases.release:
@@ -429,6 +435,8 @@ async def test_blocked_log_names_cause_and_owner_hash_without_ids(monkeypatch, c
     secret_uid = 'AbCdEfGhIjKlMnOpQrStUvWxYz12'
 
     async def blocking(pool, fn, *args, **kwargs):
+        if fn is service._quarantine_park:
+            return {}
         if fn is store.backoff_state:
             return None, None
         if fn is leases.acquire:

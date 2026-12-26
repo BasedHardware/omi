@@ -78,12 +78,15 @@ class LiveAudioArchive:
         self.capture_session_id = uuid.uuid4().hex
         self.durable = audio_outbox_enabled()
         self._writers: dict[str, tuple[str, ExecutorFutureTracker]] = {}
+        # One opaque token per writer, advanced only by a new durable receipt.
+        self._unmarked: dict[str, object] = {}
         self._retiring_writers: set[str] = set()
         # Keep refused packs and retry them, instead of ending the session (SCA-10543).
         self.hold = self.durable and live_audio_hold_enabled()
         self.audio = hold.SessionAudio()
         self._settler: asyncio.Task[None] | None = None
         self._retry_now = asyncio.Event()
+        self._close_watch: asyncio.TimerHandle | None = None
         self._ends_at: float | None = None  # Set once the receiver has left.
         self._refusal: Exception | None = None  # A second fault on one pack, for a caller that needs proof.
         self._moving: Exception | None = None  # The same fault. It closes the socket even if storage recovers.
@@ -154,13 +157,29 @@ class LiveAudioArchive:
         if writer is None:
             return
         token, tracker = writer
+        unmarked = self._unmarked.pop(cid, None) is not None
         uid = self.host.request.uid
 
         async def finish():
             # _expire cancels the coroutine, but a storage thread can still be writing.
             try:
                 await tracker.wait()
-                await run_blocking(db_executor, listen_audio_writers.settle, uid, cid, token)
+                restored = await run_blocking(
+                    db_executor,
+                    listen_audio_writers.settle,
+                    uid,
+                    cid,
+                    token,
+                    retry_projection=unmarked and projection_debt_enabled(),
+                )
+                if restored:
+                    record_fallback(
+                        component='audio_custody',
+                        from_mode='listen_projection',
+                        to_mode='writer_settlement',
+                        reason='owner_write_failed',
+                        outcome='recovered',
+                    )
             except Exception as error:
                 logger.warning('event=listen_audio_writer outcome=settlement_uncertain type=%s', type(error).__name__)
 
@@ -512,6 +531,9 @@ class LiveAudioArchive:
 
     def _forget_pending(self, key: int) -> None:
         pending = self.uncommitted.pop(key, None)
+        if not self.uncommitted and self._close_watch is not None:
+            hold.finish_close(self._close_watch)
+            self._close_watch = None
         if pending:
             self._finish_if_retired(pending[0].conversation_id)
 
@@ -621,11 +643,13 @@ class LiveAudioArchive:
         reason = reason or ('hold_expired_client_copy' if kept else 'hold_expired')
         # A pack with a receipt is stored; only a later metadata step kept failing.
         lost = keys - self._committed
+        samples = sum(frame['samples'] for key in lost for frame in self.frames.get(key, ()))
         logger.error(
-            'event=live_audio_hold outcome=expired reason=%s lost_packs=%d unlinked_packs=%d uid=%s',
+            'event=live_audio_hold outcome=expired reason=%s lost_packs=%d unlinked_packs=%d lost_seconds=%.1f uid=%s',
             reason,
             len(lost),
             len(keys) - len(lost),
+            samples / self.host.request.sample_rate,
             self.host.request.uid,
         )
         hold.HOLD_EVENTS.labels('merged' if reason == 'merged_away' else 'expired').inc(len(lost))
@@ -662,6 +686,8 @@ class LiveAudioArchive:
             if full:
                 hold.HOLD_EVENTS.labels('limit').inc()
             self._ends_at = time.monotonic() + (hold.SETTLE_WAIT_SECONDS if full else hold.HOLD_SECONDS)
+            if self.uncommitted:
+                self._close_watch = hold.watch_close()
         if not self.uncommitted:
             self._report()
             return
@@ -716,7 +742,7 @@ class LiveAudioArchive:
 
     def _report_unreceipted(self) -> None:
         for window in self._windows.values():
-            if not window.stored:
+            if window.missing:
                 window.record_unreceipted()
                 return
         if not self.hold and any(pack.data for pack in self.packs.values()):
@@ -948,17 +974,30 @@ class LiveAudioArchive:
                     observation=self._windows[id(pack)],
                 )
                 self._windows[id(pack)].stored = True
+            linked = pack.conversation_id
+            cid = (
+                linked
+                if linked and not getattr(self.host, 'is_multi_channel', False) and projection_debt_enabled()
+                else None
+            )
             if id(pack) not in self._committed:
                 samples = sum(frame['samples'] for frame in frames)
                 self._committed.add(id(pack))
                 self.audio.committed += samples
                 SAMPLES.labels(stage='committed').inc(samples)
-            if pack.conversation_id and not getattr(self.host, 'is_multi_channel', False) and projection_debt_enabled():
+                if cid and writer and receipt.conversation_id == cid and receipt.samples == samples > 0:
+                    self._unmarked[cid] = object()
+            if cid:
                 # A successful relay send is not proof that pusher consumed it.
                 # Persist socket-independent, coalesced recovery work before
                 # releasing this pack or publishing any phone custody receipt.
                 # Failure keeps the exact pack/identity in uncommitted for retry.
-                await run_blocking(db_executor, record_projection_rebuild.mark_due, request.uid, pack.conversation_id)
+                # A successful mark covers every receipt known when this call started.
+                # A later receipt may arrive while it is in flight.
+                observed = self._unmarked.get(cid)
+                await run_blocking(db_executor, record_projection_rebuild.mark_due, request.uid, cid)
+                if observed is not None and self._unmarked.get(cid) is observed:
+                    del self._unmarked[cid]
             if getattr(self.host, 'server_batch_only', False) is True and pack.conversation_id:
                 # Zero-sample originals are retained above, but their arrival
                 # clocks cannot expand or shrink the decoded-audio obligation.

@@ -261,7 +261,9 @@ async def test_real_keepalive_and_finalize_write_zero_pcm(monkeypatch):
     monkeypatch.setattr(soniox, 'SONIOX_KEEPALIVE_SECONDS', 0.001)
     wire = Wire()
     monkeypatch.setattr(soniox.websockets, 'connect', AsyncMock(return_value=wire))
-    raw = await soniox._open_soniox({'sample_rate': 8000}, 'wss://offline.invalid', lambda _: None, 0)
+    raw = await soniox._open_soniox(
+        {'api_key': 'test-key', 'sample_rate': 8000}, 'wss://offline.invalid', lambda _: None, 0
+    )
     assert json.loads(await wire.writes.get()) == {'sample_rate': 8000}
     try:
         assert json.loads(await asyncio.wait_for(wire.writes.get(), 0.1)) == {'type': 'keepalive'}

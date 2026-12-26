@@ -9,7 +9,7 @@ import {
   browserLocalPersistence,
   type User
 } from 'firebase/auth'
-import { teardownUserData } from './authTeardown'
+import { accountReady, teardownUserData, whenAccountReady } from './authTeardown'
 import { encryptedAuthPersistence, scrubLegacyPlaintextAuth } from './encryptedAuthPersistence'
 import { isByokActive } from '../../../shared/byok'
 import type { SignInProvider } from '../../../shared/types'
@@ -50,11 +50,12 @@ export const auth = (() => {
 onAuthStateChanged(auth, (user) => {
   void scrubLegacyPlaintextAuth()
   if (!user || typeof window === 'undefined') return
-  void user
-    .getIdToken()
+  // The stored keys are this account's only once local data is set up for it.
+  void whenAccountReady(user.uid)
+    .then(() => user.getIdToken())
     .then(async (token) => {
       const keys = await window.omi?.byokGetAll?.()
-      if (keys && isByokActive(keys)) {
+      if (keys && isByokActive(keys) && accountReady(user.uid)) {
         await window.omi?.byokEnroll?.(token)
       }
     })
@@ -96,8 +97,10 @@ export async function signOutUser(): Promise<void> {
   // the session is still valid: teardownUserData wipes the local keys, and this
   // DELETE drops the matching backend enrollment so this account isn't left
   // "enrolled" with no keys (which would 403 its own next requests). Best-effort.
+  // The session may end while we wait, so note first whose data has to go.
+  const uid = auth.currentUser?.uid ?? null
   const token = await auth.currentUser?.getIdToken().catch(() => undefined)
-  await teardownUserData()
+  await teardownUserData(uid, 'sign-out')
   if (token) {
     try {
       await window.omi.byokDeactivate(token)
@@ -105,7 +108,12 @@ export async function signOutUser(): Promise<void> {
       /* best-effort; the backend heartbeat TTL also lapses the activation */
     }
   }
-  await signOut(auth)
+  try {
+    await signOut(auth)
+  } finally {
+    // The wipe paused capture. Resume it if the account is still signed in.
+    await window.omi.rewindSetAccount(auth.currentUser?.uid ?? null).catch(() => {})
+  }
 }
 
 export { onAuthStateChanged }

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 import json
 import re
 
@@ -282,6 +282,26 @@ class TestDocumentShape:
         json.dumps(document)
         assert document["structured"]["events"][0]["created_at"] == int(event_at.timestamp())
 
+    @pytest.mark.parametrize(
+        "structured", [None, {}, {"title": "Call"}, {"title": "Call", "category": None}, {"category": " "}]
+    )
+    def test_a_missing_category_is_sent_as_other(self, structured):
+        """The collection requires `structured.category`; without one Typesense refuses the document."""
+        row = {"id": "c7", "created_at": 1788609600, "structured": structured}
+
+        document = build_conversation_index_document(UID, row)
+
+        assert document is not None
+        assert document["structured"] == {**(structured or {}), "category": "other"}
+        assert row["structured"] == structured
+
+    def test_a_stored_category_is_kept(self):
+        row = {"id": "c8", "created_at": 1788609600, "structured": {"category": "work"}}
+
+        document = build_conversation_index_document(UID, row)
+
+        assert document is not None and document["structured"]["category"] == "work"
+
     def test_missing_created_at_is_unindexable(self):
         assert build_conversation_index_document(UID, {"id": "c6"}) is None
         assert build_conversation_index_document(UID, {"id": "", "created_at": 1788609600}) is None
@@ -369,6 +389,18 @@ class TestSync:
 
         assert docs_store == {}
         typesense_client.collections.__getitem__.return_value.documents.upsert.assert_not_called()
+
+    def test_a_conversation_that_became_a_recording_leaves_the_index(self, index_env, mock_typesense):
+        """Why recordings keep their delete call: the v3 backfill marks an indexed conversation as one."""
+        _, docs_store = mock_typesense
+        indexed = _conversation_data()
+        assert sync_conversation_index_after_write(UID, CONVERSATION_ID, firestore_client=_firestore_with_doc(indexed))
+        assert set(docs_store) == {CONVERSATION_ID}
+
+        converted = _firestore_with_doc({**indexed, "recording": True})
+        assert sync_conversation_index_after_write(UID, CONVERSATION_ID, firestore_client=converted) is True
+
+        assert docs_store == {}
 
     def test_missing_firestore_doc_converges_to_delete(self, index_env, mock_typesense):
         _, docs_store = mock_typesense
@@ -623,7 +655,16 @@ class TestConversationWriteWiring:
         db.collection.return_value.document.return_value.collection.return_value.document.return_value = (
             conversation_ref
         )
+        # The conversation was not deleted: persisting reads an absent deletion marker.
+        absent = MagicMock()
+        absent.document.return_value.get.return_value = _Snapshot(None)
+        db.collection.return_value.document.return_value.collection.side_effect = lambda name: (
+            absent if name == "deleted_conversations" else DEFAULT
+        )
         db.transaction.return_value = _Transaction()
+        users, open_account = db.collection.return_value, MagicMock()
+        open_account.document.return_value.get.return_value = _Snapshot(None)
+        db.collection.side_effect = lambda name: open_account if name == "account_deletions" else users
         monkeypatch.setattr(conversations_db, "db", db)
         monkeypatch.setattr(conversations_db.firestore, "transactional", lambda fn: fn)
         return sync, delete, conversation_ref

@@ -132,7 +132,16 @@ REMOVED_NIGHTLY_JOBS = {
         "ios-compile-check-merge-group",
     },
     "repo-checks.yml": {"metadata-preflight"},
-    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
+    "backend-hermetic-e2e.yml": {
+        "replay-harness-phase0a-gauntlet",
+        # SCA-9202: backend-unit-tests.yml runs hermetic-e2e for merge groups.
+        "hermetic-e2e-merge-group",
+        "listen-pusher-stack-gauntlet-merge-group",
+        "sync-cloud-tasks-stack-gauntlet-merge-group",
+        "cancel-failed-hermetic-e2e-merge-group",
+        "cancel-failed-listen-pusher-stack-gauntlet-merge-group",
+        "cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group",
+    },
     # Ran on main pushes only, where its one output was always false.
     "backend-go-checks.yml": {"port-tasks"},
 }
@@ -140,11 +149,19 @@ ADDED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"main-push-manifest"},
     # SCA-9202: the proof job became a scope job, three shards and a slim gate.
     "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate"},
+    # SCA-9202: pull requests and manual runs, and merge groups; neither starts in a nightly call.
+    "backend-unit-tests.yml": {"backend-unit-shard-pr", "hermetic-e2e"},
 }
 
 # 2026-12-10 CI queue: two shell-only gates moved to the one-CPU ubuntu-slim
 # label, whose jobs started in 0.9 min (p50) while ubuntu-latest jobs queued 21.
 SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
+
+# SCA-9202: slim on pull requests only; every other event keeps its runner.
+PR_SLIM_RUNNER = (
+    "${{ github.event_name == 'pull_request' && vars.OMI_CI_SLIM_DISABLED != 'true' "
+    "&& 'ubuntu-slim' || 'ubuntu-latest' }}"
+)
 
 # SCA-9202: a merge group's plan runs on ubuntu-latest so a one-shard group can
 # finish its guardrails and shard in the same job. 90 minutes is the sum of the
@@ -175,7 +192,7 @@ INTENTIONAL_BUDGET_CHANGES = {
     # 10-minute recovery step, so the job ceiling must admit both plus the
     # contract checks instead of cancelling a recovering job at 15 minutes.
     ("openapi-contract.yml", "openapi-contract", "timeout-minutes"): "30",
-    ("mobile-app-checks.yml", "changes", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "changes", "runs-on"): PR_SLIM_RUNNER,
     # SCA-9085 (FC-blobless-checkout-truncated-hydration): each detect/scope job
     # now carries a 10-minute checkout ceiling and a 10-minute hydration
     # recovery that runs only when that checkout fails. The job ceiling must
@@ -215,7 +232,7 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "30",
     # Lane 8 adds a port-map job to the reusable workflow. It is skipped on
     # the pinned nightly, and its PR and main-push budget is fixed here.
-    ("backend-go-checks.yml", "port-task-tests", "runs-on"): "ubuntu-latest",
+    ("backend-go-checks.yml", "port-task-tests", "runs-on"): PR_SLIM_RUNNER,
     # SCA-9085: the scope job's 15-minute ceiling no longer covers its 10-minute
     # checkout, the 10-minute hydration recovery that follows it, and the scope
     # work; 30 keeps a recovering checkout inside the line.
@@ -314,14 +331,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "30",
-    # These merge-group-only lanes self-scope so the queue path skips the
-    # separate detector runner. They are excluded from the pinned nightly graph.
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "25",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     # The Android merge-group copies never start (the workflow has no
     # merge_group trigger); test_android_maven_mirror.py still reads them.
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
@@ -390,7 +399,7 @@ class WorkflowTests(unittest.TestCase):
     def test_selected_mobile_suites_require_a_successful_classifier(self):
         worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
         for name, body in worker.items():
-            if "    needs: changes\n" in body:
+            if re.search(r"(?m)^    needs: (changes|\[changes, [\w-]+\])$", body):
                 self.assertIn("    if: >-\n      !cancelled() && needs.changes.result == 'success'\n      && (", body, name)
 
     def test_pr_schema_writers_stay_outside_the_offline_nightly_graph(self):

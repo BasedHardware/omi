@@ -5,7 +5,7 @@ Exit code contract (stable for agent use):
     0  success
     1  usage error (bad flags, missing args, validation)
     2  auth error (no creds, expired token, insufficient scope)
-    3  server error (5xx, connection failure)
+    3  server error (5xx, connection failure, or a read the server could not finish)
     4  rate limited (429)
     5  not found (404)
 

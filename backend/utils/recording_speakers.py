@@ -5,8 +5,10 @@ queries. Completeness requires creation-time index provenance;
 later index repairs cannot certify a legacy lineage. No migration is needed.
 """
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
+from typing import Any
 
 from config.recording_speakers import (
     MAX_MEMBERS,
@@ -18,6 +20,7 @@ from config.recording_speakers import (
 )
 
 from database import conversations as conversations_db
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids, marker_ids as ids_of
 from database.recording_speakers import scope_conversation_ids, legacy_recording_conversation_ids
 from models.transcript_segment import TranscriptSegment
 from models.recording_speakers import RecordingSpeakerRequest
@@ -27,6 +30,7 @@ from utils.manual_speaker_assignments import assignment_segments, manual_assignm
 from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.observability.fallback import record_fallback
 from utils.conversations.fragment_visibility import is_relevance_discarded
+from utils.conversations.v3 import sync_repeats
 
 
 def _current_conversation(uid, conversation_id):
@@ -37,7 +41,7 @@ def _current_conversation(uid, conversation_id):
         if not row:
             break
         if not row.get('deleted'):
-            if is_relevance_discarded(row):
+            if is_relevance_discarded(row) or deleted_ids(uid, ids_of(conversation_id, row.get('id'))):
                 raise LookupError('Conversation not found')
             return dict(row, id=conversation_id)
         conversation_id = row.get('sync_merged_into')
@@ -51,7 +55,12 @@ def _line_label(is_user, person_id):
     return 'user' if is_user else (person_id or None)
 
 
-def members(uid, conversation_id, *, extra_scopes=()):
+def members(uid, conversation_id, *, extra_scopes=(), to_edit=False) -> tuple[list[dict[str, Any]], str]:
+    """The conversations of a recording that still exist, and whether that is all of them.
+
+    If the others cannot be checked, a reader gets the open one alone. ``to_edit`` raises
+    ``ConversationMarkersUnavailable`` instead: a rename must not skip them and look complete.
+    """
     anchor = _current_conversation(uid, conversation_id)
     conversation_id = anchor['id']
     if anchor.get('v3_derived') is True:
@@ -66,11 +75,12 @@ def members(uid, conversation_id, *, extra_scopes=()):
     if anchor.get('is_locked'):
         raise PermissionError('Conversation is locked')
     try:
-        rows, coverage = _lineage(uid, anchor, extra_scopes)
+        rows, coverage = _lineage(uid, anchor, extra_scopes, to_edit)
     except RecordingLimitExceeded:
         if extra_scopes:
             raise
         # A recording over budget must not block naming lines in the open conversation.
+        anchor = _current_conversation(uid, conversation_id)
         check_budget(1, len(anchor.get('transcript_segments') or []))
         rows, coverage = [anchor], 'partial'
     if coverage == 'partial':
@@ -78,7 +88,7 @@ def members(uid, conversation_id, *, extra_scopes=()):
     return [dict(row, transcript_segments=assignment_segments(row)) for row in rows], coverage
 
 
-def _lineage(uid, anchor, extra_scopes):
+def _lineage(uid, anchor, extra_scopes, to_edit) -> tuple[list[dict[str, Any]], str]:
     conversation_id = anchor['id']
     scopes = ({s.get('speaker_id_scope') for s in anchor.get('transcript_segments') or []} | set(extra_scopes)) - {
         None,
@@ -95,19 +105,31 @@ def _lineage(uid, anchor, extra_scopes):
         # Indexed membership is necessary but insufficient: old renames may
         # have indexed only c0/c2 while leaving an invisible c1 behind.
         coverage = 'complete' if set(ids) <= indexed else 'partial'
-        rows = [
-            dict(row, id=cid)
-            for cid in ids
-            if (row := read_product_conversation(conversations_db.get_conversation, uid, cid))
-        ]
+        rows: list[dict[str, Any]] = []
+        marker_ids: dict[str, list[str]] = {}
+        for cid in ids:
+            if row := read_product_conversation(conversations_db.get_conversation, uid, cid):
+                marker_ids[cid] = ids_of(cid, row.get('id'))
+                rows.append(dict(row, id=cid))
     else:
-        ids, rows = [conversation_id], [anchor]
+        ids, rows, marker_ids = [conversation_id], [anchor], {}
     check_budget(len(ids), sum(len(row.get('transcript_segments') or []) for row in rows))
     rows = [
         row
         for row in rows
         if row and not row.get('deleted') and not row.get('is_locked') and not is_relevance_discarded(row)
     ]
+    if scopes:
+        try:
+            # Again for the open conversation: it can be deleted while the others are read.
+            gone = deleted_ids(uid, [key for row in rows for key in marker_ids[row['id']]])
+            rows = [row for row in rows if gone.isdisjoint(marker_ids[row['id']])]
+        except ConversationMarkersUnavailable:
+            if to_edit:
+                raise
+            rows = [row for row in rows if row['id'] == conversation_id]
+        if all(row['id'] != conversation_id for row in rows):
+            raise LookupError('Conversation not found')
     if len(rows) != len(ids) or any(row.get(SCOPE_INDEX_AT_CREATION_FIELD) is not True for row in rows):
         coverage = 'partial'
     return rows, coverage
@@ -121,8 +143,10 @@ def _recorded_start(row):
 
 
 def transcript(uid, conversation_id):
-    rows, coverage = members(uid, conversation_id)
-    if any(row.get('is_locked') for row in rows):
+    members_, coverage = members(uid, conversation_id)
+    history = history_gate.HistoryGate(uid)
+    rows = [row for row in members_ if not history.hides(row)]
+    if (members_ and not rows) or any(row.get('is_locked') for row in rows):
         raise PermissionError('Conversation is locked')
     rows.sort(key=lambda row: (_recorded_start(row) or 0, row['id']))
     starts = [value for row in rows if (value := _recorded_start(row)) is not None]
@@ -145,14 +169,14 @@ def transcript(uid, conversation_id):
                     for s in row.get('transcript_segments') or []
                 ],
             }
-            for row in rows
+            for row in map(sync_repeats.as_served, rows)
         ],
     }
 
 
 def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks):
     check_budget(len({s.conversation_id for s in body.selections}), sum(len(s.segment_ids) for s in body.selections))
-    rows, coverage = members(uid, conversation_id)
+    rows, coverage = members(uid, conversation_id, to_edit=True)
     by_id = {row['id']: row for row in rows}
     selections = [
         (
@@ -187,7 +211,7 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
         or []
     }
     if selected_scopes - anchor_scopes:
-        rows, coverage = members(uid, conversation_id, extra_scopes=selected_scopes)
+        rows, coverage = members(uid, conversation_id, extra_scopes=selected_scopes, to_edit=True)
         by_id = {row['id']: row for row in rows}
     targets = {}
     voice_cache, segment_voice_cache, expanded = {}, {}, set()
@@ -322,7 +346,9 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
             applied.append({'conversation_id': raw['id'], 'applied_count': len(resolved)})
         except (ValueError, LookupError, PermissionError):
             applied.append({'conversation_id': cid, 'applied_count': 0, 'error': 'stale_speaker'})
-        except Exception:
+        except Exception as error:
+            if isinstance(error, ConversationMarkersUnavailable) and all(row.get('error') for row in applied):
+                raise  # Nothing is written yet, so the whole request can be sent again.
             # Earlier members may already be committed. Report every outcome so
             # clients never roll those labels back after a later member fails.
             record_fallback(component='other', from_mode='other', to_mode='none', reason='other', outcome='degraded')

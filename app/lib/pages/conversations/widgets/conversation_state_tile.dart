@@ -5,6 +5,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/ambient_motion.dart';
@@ -67,6 +68,10 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
     // The emoji of a row whose title and emoji are already fixed; [_shown] still follows the real state.
     final tileState = ConversationStateTile.showsEmojiEarly(conversation, state) ? ConversationTileState.done : state;
     final (Widget child, String? label) = switch (tileState) {
+      ConversationTileState.live when widget.paused && LiveConversationPauseButton.pendingIn(context) => (
+          const QuietSpinner(size: OmiSpinnerSize.small),
+          l10n.waitingForDevice
+        ),
       ConversationTileState.live when widget.paused => (
           Icon(Icons.pause_rounded, size: 20, color: OmiColors.textSecondary),
           l10n.paused
@@ -89,6 +94,8 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
           Text(
             conversation.structured.getEmoji(),
             key: const Key('conversation_tile_emoji'),
+            // The tile is a fixed size, and an emoji that grew with the text was cut by its edges.
+            textScaler: TextScaler.noScaling,
             style: OmiType.title3.copyWith(
               fontSize: ExperimentalDesign.of(context) ? 24 : null,
               fontWeight: FontWeight.w500,

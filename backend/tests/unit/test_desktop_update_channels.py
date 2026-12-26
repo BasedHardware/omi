@@ -18,7 +18,6 @@ from database.desktop_update_channels import (
     admit_qualified_beta_manifest,
     capture_beta_admission,
     get_channel_release,
-    get_release_manifest,
     normalize_release_manifest,
     normalize_serving_backends,
     promote_channel,
@@ -102,7 +101,6 @@ class TestReleaseManifestPersistence:
         assert isinstance(stored["created_at"], str)
 
         assert register_release_manifest(manifest, firestore_client=client) == registered
-        assert get_release_manifest(manifest["release_id"], firestore_client=client) == registered
 
         pointer = promote_channel(
             "macos",
@@ -351,18 +349,6 @@ class TestBetaAdmissionControl:
         assert result is not None
         assert result["pointer"]["generation"] == 4
         assert result["manifest"]["release_id"] == _manifest()["release_id"]
-
-    def test_reads_retained_manifest_without_a_channel_or_release_metadata(self):
-        snapshot = MagicMock(exists=True)
-        snapshot.to_dict.return_value = _manifest()
-        ref = MagicMock()
-        ref.get.return_value = snapshot
-        client = MagicMock()
-        client.collection.return_value.document.return_value = ref
-
-        assert get_release_manifest(_manifest()["release_id"], firestore_client=client) == normalize_release_manifest(
-            _manifest()
-        )
 
 
 class TestChannelPromotionRules:
