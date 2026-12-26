@@ -85,7 +85,7 @@
     }
   ],
   "budget": {
-    "reads": 340,
+    "reads": 391,
     "writes": 87,
     "deletes": 2,
     "noop_writes": 8,
@@ -93,6 +93,6 @@
       "stt": 0,
       "llm": 13
     },
-    "note": "Measured 2026-11-29 at the head that added it (309 reads, 79 writes, 2 deletes, 7 no-op, 0 STT, 12 LLM; caps about +10%). Absorption off splits F into its own card: 323 reads, 85 writes, 13 LLM."
+    "note": "Two replays on 2026-12-26 measured 355 reads including deletion checks and memory and task lookups that now fit within the deadline after #30268. Reads retain about 10% headroom. All 7 no-ops were v3 lease renewals at the same frozen clock instant. The original comparison with absorption off split F into its own card (323 reads, 85 writes, 13 LLM calls)."
   }
 }

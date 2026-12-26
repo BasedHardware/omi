@@ -58,7 +58,7 @@
     }
   ],
   "budget": {
-    "reads": 175,
+    "reads": 197,
     "writes": 61,
     "deletes": 1,
     "noop_writes": 4,
@@ -66,7 +66,7 @@
       "stt": 1,
       "llm": 6
     },
-    "note": "Measured 2026-11-26 on the lab host, --stt replay --speakers replay (159 reads, 55 writes, 1 delete(s), 4 no-op, 1 STT cassette play, 5 LLM; caps about +10%). Gallery enrollment runs before the first event and is not counted. noop_writes=4 is the current count, the same two sites as speaker_owner_and_person_finish: 2 database/conversations_v3_leases.py renew (lab-clock repeat), 2 database/dream_store.py:126 mark_dirty."
+    "note": "Two replays on 2026-12-26 measured 179 reads including deletion checks and memory and task lookups that now fit within the deadline after #30268. Reads retain about 10% headroom. Gallery enrollment precedes counting. Two no-ops were frozen-clock lease renewals and one was dream_store.mark_dirty."
   },
   "env": {
     "BATCH_FINAL_PASS_ENABLED": "true",

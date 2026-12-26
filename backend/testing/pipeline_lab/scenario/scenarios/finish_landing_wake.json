@@ -39,7 +39,7 @@
     {"no_hidden_with": "A"}
   ],
   "budget": {
-    "reads": 318, "writes": 86, "deletes": 1, "noop_writes": 9, "vendor_calls": {"stt": 1, "llm": 8},
-    "note": "Measured 288 reads, 78 writes, 1 delete, 9 no-op writes, 1 STT and 7 LLM calls with the flag on. Every no-op was a builder lease renewal while the scenario clock was frozen."
+    "reads": 360, "writes": 86, "deletes": 1, "noop_writes": 9, "vendor_calls": {"stt": 1, "llm": 8},
+    "note": "Two replays on 2026-12-26 measured 327 reads including deletion checks and memory and task lookups that now fit within the deadline after #30268. Reads retain about 10% headroom. All 9 no-ops were v3 lease renewals at the same frozen clock instant."
   }
 }

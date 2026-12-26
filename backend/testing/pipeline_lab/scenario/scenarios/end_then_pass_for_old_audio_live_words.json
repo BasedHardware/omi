@@ -172,11 +172,11 @@
     "reads": 484,
     "writes": 134,
     "deletes": 3,
-    "noop_writes": 11,
+    "noop_writes": 15,
     "vendor_calls": {
       "stt": 0,
       "llm": 17
     },
-    "note": "Measured 2026-12-02 at the head that added it, two repeats alike (440 reads, 122 writes, 3 deletes, 11 no-op, 0 STT, 15 LLM; caps about +10%). All 11 no-op writes are renewals of the v3 lease at the same frozen lab-clock instant. Before the fix the same story cost a second conversation written from the live words (its summary pass included)."
+    "note": "On 2026-12-26, keeping the pending capture visible until its hold expires (#30017) raised sweeps from 1 to 7 and no-op writes from 11 to 15. All 15 are v3 lease renewals at the same frozen clock instant. The no-op cap is exact. Reads varied across repeats, so their cap stays unchanged."
   }
 }
