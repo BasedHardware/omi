@@ -251,6 +251,17 @@ def test_a_file_with_another_end_keeps_it(upload):
     ]
 
 
+@pytest.mark.parametrize('field, value', [(NO_SPEECH_CLOSE, None), ('job_id', 'another')])
+def test_the_fence_lets_a_piece_of_a_finished_upload_through_only_when_this_program_finished_it(upload, field, value):
+    client, store, close = upload
+    assert _close(upload) == 'closed'
+    read = lambda: store.run(lambda tx: close.fence.checked(tx, 'quiet', allow_no_speech_close=True))
+    assert read()[0]['segment_id'] == 'quiet'
+    _ledger(client)[field] = value
+    with pytest.raises(ProjectionBlocked):
+        read()
+
+
 def test_what_was_erased_in_between_stays_erased(upload):
     client = upload[0]
     assert _close(upload) == 'closed'
@@ -388,6 +399,7 @@ def test_a_piece_erased_before_keeps_its_own_end(upload):
     }
     before = deepcopy(gone)
     assert _close(upload) == 'closed'
+    assert _ledger(client)['result']['erased_segments'] == 1
     assert _row(client, 'results', 'talk-1') == before and (KEYS['jobs'], 'talk-1') not in client.rows
     assert _reopen(upload) == 'reopened'
     assert _row(client, 'results', 'talk-1') == before

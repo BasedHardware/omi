@@ -124,7 +124,7 @@ def _receipts(entry: dict) -> list:
 
 
 def _deleted(entry: dict) -> bool:
-    """Somebody deleted a talk of this sibling. The ordinary end tells the phone so; this one would not."""
+    """Somebody deleted a talk of this sibling. The ordinary end counts it in its result; this one would not."""
     return any(part.get('disposition') == 'output_deleted' or part.get('privacy_reason') for part in _receipts(entry))
 
 
@@ -135,13 +135,15 @@ def _facts(job: dict, entry: dict) -> str:
     return hashlib.sha256(json.dumps([kept, shown], sort_keys=True, default=str).encode()).hexdigest()
 
 
-def completed_result(partial: dict, closed: int, silent: int, total: int) -> dict:
+def completed_result(partial: dict, closed: int, silent: int, erased: int, total: int) -> dict:
     """What the phone is told: the conversations it was already told about, and nothing left to wait for."""
     empty = partial.get('no_recoverable_speech_segments', 0) + closed
     result = {key: value for key, value in partial.items() if key != 'held_segments'}
     result.update(outcome='success', failed_segments=0, no_recoverable_speech_segments=empty)
     if silent and empty + silent == total:
         result['silent_segments'] = silent
+    if erased:  # Else the archive's own record of this upload would call it whole.
+        result['erased_segments'] = erased
     if result['total_segments'] > 1:
         result['archive_evidence_version'] = 1
     return result
@@ -218,10 +220,11 @@ class NoSpeechClose:
                 or intake.get('coalesce_group')
             ):
                 return 'upload_changed'
-            pieces, siblings, silent = [], {}, 0
+            pieces, siblings, silent, erased = [], {}, 0, 0
             for sid in ids:
                 job, entry = tx.get('jobs', sid), tx.get('results', sid)
                 if entry.get('projection_state') == 'erased' and entry.get('owner_key') == owner_key(uid):
+                    erased += 1
                     continue  # Nothing of it is left to keep or to show.
                 if job.get('owner_id') != uid:
                     return 'upload_changed'
@@ -248,7 +251,7 @@ class NoSpeechClose:
                     silent += outcome == 'silence'
             if len(pieces) != partial['held_segments']:
                 return 'upload_changed'
-            result = completed_result(partial, len(pieces), silent, len(ids))
+            result = completed_result(partial, len(pieces), silent, erased, len(ids))
             if not is_valid_completed_sync_content_result(result):
                 return 'upload_changed'
             sound = self._sound(transaction, ids)
