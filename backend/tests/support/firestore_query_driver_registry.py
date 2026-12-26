@@ -541,7 +541,7 @@ _add(
 _add(
     DriverEntry(
         'database.go_conversation_purge.reconcile',
-        neutrals={'limit': _LIMIT},
+        neutrals={'limit': _LIMIT, 'budget_seconds': (20, 'stops the pass between rows; the query is the same')},
         patchers=(
             _stub('database.go_conversation_purge.workerd_url', 'https://fixture.invalid'),
             lambda client: unittest.mock.patch('database._client.get_firestore_client', return_value=client),
@@ -1428,7 +1428,7 @@ _add(
             'app_id': [None, 'app-1'],
             'chat_session_id': [None, 'sess-1'],
         },
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
+        neutrals={'limit': _LIMIT, 'offset': _OFFSET, 'budget': _BUDGET},
     )
 )
 
@@ -1475,6 +1475,13 @@ _add(
         base={'uid': UID, 'key_id': 'key-1'},
         domains={'status': ['pending', 'delivered', 'all'], 'created_after': [None, T0]},
         neutrals={'limit': _LIMIT},
+    )
+)
+_add(
+    DriverEntry(
+        'database.voice_inbox.reassign_recent_pending',
+        base={'uid': UID, 'old_key_id': 'key-1', 'new_key_id': 'key-2', 'new_agent_name': 'Hermes'},
+        neutrals={'window': (timedelta(hours=1), 'shifts the created_at bound only; not shape-affecting')},
     )
 )
 _add(DriverEntry('database.chat.update_message_rating', base={'uid': UID, 'message_id': 'msg-1', 'rating': 1}))
@@ -2012,6 +2019,7 @@ _add(
             'cursor': _CURSOR,
             'page_envelope': _PAGE_ENVELOPE,
             'cursor_page': _CURSOR_PAGE,
+            'complete': (False, 'decode policy for unreadable rows only'),
         },
     )
 )
@@ -5712,6 +5720,14 @@ for _entry in (
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
         base={'uid': UID, 'cid': 'conv-1'},
+    ),
+    DriverEntry(
+        'utils.second_audio_comparison._routes',
+        base={
+            'job': SimpleNamespace(account=UID, recording='conv-1', rpc=dict),
+            'bucket': 'regional',
+            'prefix': f'raw-live/{UID}/conv-1/',
+        },
     ),
 ):
     _add(_entry)

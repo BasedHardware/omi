@@ -321,7 +321,8 @@ class _ResentSave(go_session_audio.Save):
         if self.policy()[0]:
             # One look covers a whole piece, and a piece can be many parts. ``run`` erases what may not stay.
             raise BatchPrivacyBlocked('target_changed')
-        result = super().store(start, pcm, created)
+        # Never beside other sound: a second connection's own sound may go there, but this would play twice.
+        result = piece_audio.store(self.uid, self.target, start, pcm, self.level, created, most_beside=0)
         self._taken.append((start, end))
         return result
 

@@ -59,12 +59,22 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
         final isActive = provider.isSelectionMode;
         final taskCount = provider.selectedCount;
         final canExport = taskCount > 0 && !_busy;
+        final width = MediaQuery.sizeOf(context).width;
+        // A narrow pane has no room for Export's glyph beside Cancel.
+        final narrow = width < 360;
 
         if (isActive) {
           _animationController.forward();
         } else {
           _animationController.reverse();
         }
+
+        final exportButton = OmiButton(
+          icon: narrow ? null : Icons.ios_share_rounded,
+          size: OmiButtonSize.compact,
+          label: canExport ? '${context.l10n.exportButton} · $taskCount' : context.l10n.exportButton,
+          onPressed: canExport ? () => _handleExport(context, provider) : null,
+        );
 
         // Off-screen the bar's shadow would still show along the bottom edge, so it is not painted there.
         return AnimatedBuilder(
@@ -88,17 +98,20 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
                     padding: const EdgeInsets.fromLTRB(12, 16, 20, 16),
                     child: Row(
                       children: [
-                        OmiButton.tertiary(
-                          label: context.l10n.cancel,
-                          onPressed: _writing
-                              ? null
-                              : () {
-                                  if (_writing) return;
-                                  OmiHaptics.light();
-                                  // A late lookup must not export a new selection, even of the same tasks.
-                                  _destinationRead = null;
-                                  provider.endSelection();
-                                },
+                        Flexible(
+                          child: OmiButton.tertiary(
+                            label: context.l10n.cancel,
+                            size: narrow ? OmiButtonSize.compact : OmiButtonSize.regular,
+                            onPressed: _writing
+                                ? null
+                                : () {
+                                    if (_writing) return;
+                                    OmiHaptics.light();
+                                    // A late lookup must not export a new selection, even of the same tasks.
+                                    _destinationRead = null;
+                                    provider.endSelection();
+                                  },
+                          ),
                         ),
                         const Spacer(),
                         OmiIconButton(
@@ -114,12 +127,11 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
                           onPressed: canExport ? () => _handleDelete(context, provider, taskCount) : null,
                         ),
                         const SizedBox(width: 8),
-                        OmiButton(
-                          icon: Icons.ios_share_rounded,
-                          size: OmiButtonSize.compact,
-                          label: canExport ? '${context.l10n.exportButton} · $taskCount' : context.l10n.exportButton,
-                          onPressed: canExport ? () => _handleExport(context, provider) : null,
-                        ),
+                        // A long translation ellipsizes on narrow screens instead of pushing Cancel out.
+                        if (width < 460)
+                          ConstrainedBox(constraints: BoxConstraints(maxWidth: width * 0.45), child: exportButton)
+                        else
+                          exportButton,
                       ],
                     ),
                   ),
