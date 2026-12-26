@@ -1,4 +1,5 @@
 import { omiApi } from './apiClient'
+import { captureOwner } from './ownerGuard'
 import { fetchAllMemories } from './memoriesBulk'
 import type { Memory } from '../hooks/useMemories'
 
@@ -27,10 +28,13 @@ export function appMemoryIdsToDelete(memories: Memory[]): string[] {
 // fetchAllMemories pager (memoriesBulk.ts) so every fetch-all path shares one
 // cap/dedupe implementation instead of drifting independently.
 export async function purgeAppMemories(): Promise<number> {
+  const sameOwner = captureOwner()
   const all = await fetchAllMemories()
   const ids = appMemoryIdsToDelete(all)
   let deleted = 0
   for (const id of ids) {
+    // Thrown, so the once-per-install flag is not set for a pass that did not finish.
+    if (!sameOwner()) throw new Error('Request owner changed')
     try {
       await omiApi.delete(`/v3/memories/${id}`)
       deleted++

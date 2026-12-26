@@ -453,6 +453,7 @@ export async function startClaudeOAuthFlow(
             redirectUri,
             tokenUrl
           )
+          if (cancelled) throw new Error('Claude sign-in cancelled')
           writeClaudeCredentials(
             {
               accessToken: tokens.accessToken,

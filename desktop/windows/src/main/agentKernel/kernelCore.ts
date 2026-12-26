@@ -168,6 +168,7 @@ export class KernelCore {
   protected readonly artifactStorage?: OmiArtifactStorage
   protected readonly recoverRunInput?: AgentRuntimeKernelOptions['recoverRunInput']
   protected readonly controlMcpServers?: AgentRuntimeKernelOptions['controlMcpServers']
+  private readonly isCurrentOwner: (ownerId: string) => boolean
   protected readonly subscribers = new Set<KernelEventSubscriber>()
   protected readonly activeExecutions = new Map<string, ActiveExecution>()
   protected readonly bindingResolutionLocks = new Map<string, Promise<void>>()
@@ -181,6 +182,14 @@ export class KernelCore {
     this.artifactStorage = options.artifactStorage
     this.recoverRunInput = options.recoverRunInput
     this.controlMcpServers = options.controlMcpServers
+    this.isCurrentOwner = options.isCurrentOwner ?? (() => true)
+  }
+
+  /** Throws when the account that owns the session is not the one signed in now. */
+  assertCurrentOwner(sessionId: string): void {
+    if (!this.isCurrentOwner(this.readSession(sessionId).ownerId)) {
+      throw new Error('The account that started this is no longer signed in')
+    }
   }
 
   /**
@@ -328,6 +337,7 @@ export class KernelCore {
               bindingQueueKey,
               `${attempt.attemptId}:binding`,
               async (worker) => {
+                this.assertCurrentOwner(accepted.session.sessionId)
                 const resolved = await this.resolveBindingForAttempt({
                   input: attemptInput,
                   session: accepted.session,
@@ -473,6 +483,7 @@ export class KernelCore {
           if (this.runStatus(accepted.run.runId) === 'cancelling') {
             throw new Error('cancelled_before_adapter_dispatch')
           }
+          this.assertCurrentOwner(accepted.session.sessionId)
           this.activeExecutions.set(accepted.run.runId, {
             adapter: worker.adapter,
             abortController,

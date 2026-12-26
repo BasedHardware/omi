@@ -12,6 +12,7 @@ import {
   SCREEN_RESPONSE_SCHEMA
 } from './screenSynthesisPrompt'
 import { SCREEN_TAG } from './screenTag'
+import { captureOwner } from './ownerGuard'
 import { maybeBuildLocalGraph } from './kgSynthesis'
 import type { ScreenFrameLite } from '../../../shared/types'
 
@@ -40,13 +41,15 @@ function filterFrames(frames: ScreenFrameLite[]): ScreenFrameLite[] {
 // NOT advanced, so the next run retries the same frames. Returns memories written.
 export async function runScreenSynthesisOnce(): Promise<number> {
   if (running) return 0
+  const sameOwner = captureOwner()
+  if (!sameOwner()) return 0
   running = true
   try {
     const state = await window.omi.screenSynthGetState()
     if (!state.enabled) return 0
 
     const frames = await window.omi.screenSynthFramesSince()
-    if (frames.length === 0) return 0
+    if (frames.length === 0 || !sameOwner()) return 0
     const maxTs = frames[frames.length - 1].ts
 
     const allowed = filterFrames(frames)
@@ -71,6 +74,7 @@ export async function runScreenSynthesisOnce(): Promise<number> {
       workload: 'extraction',
       responseSchema: SCREEN_RESPONSE_SCHEMA as unknown as Record<string, unknown>
     })
+    if (!sameOwner()) return 0
     const candidates = parseScreenResponse(raw)
     const writable = selectWritableCandidates(candidates, {
       threshold: CONFIDENCE_THRESHOLD,
@@ -80,6 +84,7 @@ export async function runScreenSynthesisOnce(): Promise<number> {
 
     let written = 0
     for (const c of writable) {
+      if (!sameOwner()) return written
       try {
         await omiApi.post('/v3/memories', { content: c.text, tags: [SCREEN_TAG] })
         written++
@@ -89,6 +94,7 @@ export async function runScreenSynthesisOnce(): Promise<number> {
       }
     }
 
+    if (!sameOwner()) return written
     // Advance only after a successful batch (writes attempted).
     await window.omi.screenSynthAdvanceWatermark(maxTs)
     await window.omi.screenSynthRecordRun({ lastRunAt: Date.now(), lastCount: written })

@@ -28,6 +28,7 @@ import {
   teardownUserData,
   whenAccountReady
 } from './authTeardown'
+import { isByokActiveCached, refreshByokKeys } from './byokKeys'
 import { cache as memoriesCache } from './memoriesCache'
 import { cache as goalsCache } from './goalsCache'
 
@@ -68,6 +69,16 @@ beforeEach(() => {
 afterEach(() => localStorage.clear())
 
 describe('teardownUserData', () => {
+  it('drops provider keys from memory before it waits for anything', async () => {
+    const keys = { openai: 'k', anthropic: 'k', gemini: 'k', deepgram: 'k' }
+    ;(window.omi as unknown as { byokGetAll: unknown }).byokGetAll = async () => keys
+    await refreshByokKeys()
+    expect(isByokActiveCached()).toBe(true)
+    const done = teardownUserData()
+    expect(isByokActiveCached()).toBe(false)
+    await done
+  })
+
   it('wipes SQLite, clears caches, removes user localStorage, and clears identity prefs', async () => {
     await teardownUserData()
 

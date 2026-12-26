@@ -44,6 +44,7 @@ let rows: Map<string, LocalConversation>
 const listLocalConversations = vi.fn(async () => [...rows.values()])
 
 beforeEach(() => {
+  localStorage.setItem('omi.lastSignedInUid', 'a')
   vi.useFakeTimers()
   __resetRetryThrottle()
   h.enabled = true

@@ -43,6 +43,16 @@ describe('useHubWarmLifecycle — the pttHubEnabled opt-out contract', () => {
     expect(hub.teardown).toHaveBeenCalledTimes(1)
   })
 
+  it('tears down when the app shell goes away while still signed in', () => {
+    const hub = makeHub()
+    const { unmount } = renderHook(() =>
+      useHubWarmLifecycle(hub, { ready: true, signedIn: true, hubEnabled: true })
+    )
+    unmount()
+    expect(hub.teardown).toHaveBeenCalledTimes(1)
+    expect(hub.warm).toHaveBeenCalledTimes(1)
+  })
+
   it('does not warm before ready (no mint before Firebase restores the session)', () => {
     const hub = makeHub()
     renderHook(() => useHubWarmLifecycle(hub, { ready: false, signedIn: true, hubEnabled: true }))

@@ -153,6 +153,25 @@ describe('HubController — refreshSeedContext reconnect policy', () => {
     expect(h.sessions[1].instructions).toContain('hello')
   })
 
+  it('rebuilds a session that is still connecting', async () => {
+    const h = harness(async () => ({
+      context: '[live:typed] User: hello',
+      idempotencyKeys: ['typed-1']
+    }))
+    void h.controller.ensureWarm().catch(() => {})
+    await tick()
+
+    h.controller.refreshSeedContext()
+    await tick() // fetch resolves → teardown + ensureWarm
+    await tick() // new session minted
+    h.latest().connect()
+    await tick()
+
+    expect(h.sessions).toHaveLength(2)
+    expect(h.sessions[1].instructions).toContain('hello')
+    expect(h.controller.isWarm()).toBe(true)
+  })
+
   it('does NOT reconnect when every key is already known (no thrash)', async () => {
     const snap: SeedSnapshot = { context: '[live:voice] User: x', idempotencyKeys: ['voice-1'] }
     const h = harness(async () => snap)

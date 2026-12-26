@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
+  sameOwner: true,
   generate: vi.fn(),
   omiApiPost: vi.fn(),
   maybeBuildLocalGraph: vi.fn()
 }))
 
 vi.mock('./geminiClient', () => ({ generate: h.generate }))
+vi.mock('./ownerGuard', () => ({ captureOwner: () => () => h.sameOwner }))
 vi.mock('./apiClient', () => ({ omiApi: { post: h.omiApiPost } }))
 vi.mock('./kgSynthesis', () => ({ maybeBuildLocalGraph: h.maybeBuildLocalGraph }))
 
@@ -37,6 +39,7 @@ function stubBridge(over: Record<string, unknown> = {}): void {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  h.sameOwner = true
   h.generate.mockResolvedValue('[]')
   stubBridge()
 })
@@ -64,5 +67,31 @@ describe('runScreenSynthesisOnce — attribution', () => {
     })
     await runScreenSynthesisOnce()
     expect(h.generate).not.toHaveBeenCalled()
+  })
+})
+
+describe('runScreenSynthesisOnce — account change', () => {
+  const facts = JSON.stringify({
+    candidates: [
+      { text: 'Works on the billing service', confidence: 0.9 },
+      { text: 'Prefers dark mode in every editor', confidence: 0.9 }
+    ]
+  })
+
+  it('writes both facts while the account stays the same', async () => {
+    h.generate.mockResolvedValue(facts)
+    expect(await runScreenSynthesisOnce()).toBe(2)
+  })
+
+  it('writes nothing and keeps the watermark when the account changed during synthesis', async () => {
+    const advance = vi.fn(async () => {})
+    stubBridge({ screenSynthAdvanceWatermark: advance })
+    h.generate.mockImplementation(async () => {
+      h.sameOwner = false
+      return facts
+    })
+    expect(await runScreenSynthesisOnce()).toBe(0)
+    expect(h.omiApiPost).not.toHaveBeenCalled()
+    expect(advance).not.toHaveBeenCalled()
   })
 })

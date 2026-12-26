@@ -510,6 +510,29 @@ describe('HubController — ensureWarm teardown race (M1: cancelable warm)', () 
     await expect(p).rejects.toThrow('hub warm aborted by teardown')
   })
 
+  it('a warm after a teardown is a new one, and the dropped one leaves it alone', async () => {
+    const mints: Array<(t: string) => void> = []
+    const mintToken = vi.fn((_p: VoiceProvider) => new Promise<string>((res) => mints.push(res)))
+    const h = harness({ mintToken })
+    const dropped = h.controller.ensureWarm()
+    dropped.catch(() => {})
+    await tick()
+
+    h.controller.teardownSession()
+    const next = h.controller.ensureWarm()
+    mints[0]('ek_old')
+    await expect(dropped).rejects.toThrow('hub warm aborted by teardown')
+    void h.controller.ensureWarm() // joins the one in flight
+    mints[1]('ek_new')
+    await tick()
+    h.getSession().connect()
+    await next
+
+    expect(mintToken).toHaveBeenCalledTimes(2)
+    expect(h.createSession).toHaveBeenCalledTimes(1)
+    expect(h.controller.isWarm()).toBe(true)
+  })
+
   it('overlapping warms WITHOUT a teardown still coalesce to a single warm (no regression)', async () => {
     const h = harness()
     const a = h.controller.ensureWarm()
@@ -847,6 +870,46 @@ describe('HubController — circuit recovery (cooldown re-warm)', () => {
     q.catch(() => {})
     await tick()
     expect(h.mintToken).toHaveBeenCalledTimes(mintsAtTrip + 2)
+  })
+
+  it('the late close event of a dropped session does not reconnect', async () => {
+    const h = harness()
+    await warmed(h)
+    const dropped = h.getSession()
+
+    h.controller.teardownSession()
+    dropped.fail('websocket closed (1006)', true, 1006)
+
+    expect(h.pendingReconnect()).toBe(false)
+    expect(h.events.onError).not.toHaveBeenCalled()
+  })
+
+  it('the late close event of a dropped session leaves its replacement alone', async () => {
+    const h = harness()
+    await warmed(h)
+    const dropped = h.getSession()
+
+    h.controller.teardownSession()
+    await warmed(h)
+    h.controller.beginTurn(t1)
+    dropped.fail('websocket closed (1006)', true, 1006)
+
+    expect(h.controller.isWarm()).toBe(true)
+    expect(h.events.onError).not.toHaveBeenCalled()
+  })
+
+  it('the late close event after a provider switch leaves the new session alone', async () => {
+    const opts: { provider: VoiceProvider } = { provider: 'openai' }
+    const h = harness(opts)
+    await warmed(h)
+    const replaced = h.getSession()
+
+    opts.provider = 'gemini'
+    await warmed(h)
+    replaced.fail('websocket closed (1006)', true, 1006)
+
+    expect(h.controller.isWarm()).toBe(true)
+    expect(h.pendingReconnect()).toBe(false)
   })
 
   it('an explicit teardownSession clears the open circuit so a later warm is unblocked', async () => {

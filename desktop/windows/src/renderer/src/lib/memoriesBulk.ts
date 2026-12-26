@@ -1,5 +1,6 @@
 import { omiApi } from './apiClient'
 import type { Memory } from '../hooks/useMemories'
+import { captureOwner, mountedOwner } from './ownerGuard'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -76,11 +77,15 @@ export async function fetchAllMemoriesPaged(
   let offset = 0
   let cursor: string | undefined
   let pageCount = 0
+  const sameOwner = mountedOwner()
+  sameOwner()
   while (pageCount < MAX_MEMORY_PAGES) {
     const params: Record<string, string | number> = { limit: MEMORIES_PAGE_LIMIT }
     if (cursor) params.cursor = cursor
     else params.offset = offset
     const r = await omiApi.get(path, { params })
+    // Pages of two accounts must not end up in one list.
+    if (!sameOwner()) throw new Error('Request owner changed')
     onResponse?.(r)
     const nextCursor = nextMemoryCursor(r)
     const lastTruncated = listTruncatedFromResponse(r)
@@ -142,8 +147,14 @@ export async function postMemoriesBatched(contents: string[]): Promise<BatchImpo
   let ok = 0
   let failed = 0
   let firstError: string | undefined
+  const sameOwner = captureOwner()
   for (let i = 0; i < contents.length; i += MEMORIES_IMPORT_BATCH_SIZE) {
     const chunk = contents.slice(i, i + MEMORIES_IMPORT_BATCH_SIZE)
+    if (!sameOwner()) {
+      firstError ??= 'Request owner changed'
+      failed += contents.length - i
+      break
+    }
     try {
       const r = await omiApi.post('/v3/memories/batch', {
         memories: chunk.map((content) => ({ content }))

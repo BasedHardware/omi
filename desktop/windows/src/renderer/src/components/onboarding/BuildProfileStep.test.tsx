@@ -108,4 +108,13 @@ describe('BuildProfileStep', () => {
     expect(indexFilesScan).not.toHaveBeenCalled()
     expect(screen.getByText('900 files indexed')).toBeTruthy()
   })
+
+  it('runs its own scan when the one it waited for left nothing', async () => {
+    indexFilesStatus
+      .mockResolvedValueOnce(status({ running: true }))
+      .mockResolvedValue(status({ filesIndexed: 0, running: false }))
+    renderStep()
+    await tick(1500)
+    expect(indexFilesScan).toHaveBeenCalledTimes(1)
+  })
 })

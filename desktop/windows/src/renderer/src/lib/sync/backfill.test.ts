@@ -6,7 +6,17 @@ import { describe, expect, it, vi } from 'vitest'
 // omiListenClient.test.ts / ptt/transport.test.ts.
 vi.mock('../firebase', () => ({ auth: { currentUser: null } }))
 
-import { BACKFILL_HOURLY_CAP, backfillCandidates, planBackfill, transcriptToSegments } from './backfill'
+const h = vi.hoisted(() => ({ same: true, sync: vi.fn() }))
+vi.mock('../ownerGuard', () => ({ captureOwner: () => () => h.same }))
+vi.mock('./conversationSync', () => ({ syncLocalConversation: h.sync }))
+
+import {
+  BACKFILL_HOURLY_CAP,
+  backfillCandidates,
+  planBackfill,
+  runBackfill,
+  transcriptToSegments
+} from './backfill'
 import type { LocalConversation } from '../../../../shared/types'
 
 function local(over: Partial<LocalConversation>): LocalConversation {
@@ -32,6 +42,24 @@ describe('backfillCandidates', () => {
       local({ id: 'empty', transcript: '   ' })
     ]
     expect(backfillCandidates(rows).map((c) => c.id)).toEqual(['legacy', 'explicit'])
+  })
+})
+
+describe('runBackfill', () => {
+  it('stops when the account changes', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+    vi.stubGlobal('window', { omi: { insertLocalConversation: vi.fn() } })
+    vi.useFakeTimers()
+    h.sync.mockImplementationOnce(async () => {
+      h.same = false
+      return { status: 'done' }
+    })
+    const run = runBackfill([local({ id: 'one' }), local({ id: 'two' })])
+    await vi.runAllTimersAsync()
+    expect((await run).synced).toBe(1)
+    expect(h.sync).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 })
 
@@ -73,7 +101,12 @@ describe('transcriptToSegments', () => {
       100
     )
     expect(segs).toHaveLength(3)
-    expect(segs[0]).toMatchObject({ text: 'hello there', is_user: true, speaker_id: 0, speaker: 'You' })
+    expect(segs[0]).toMatchObject({
+      text: 'hello there',
+      is_user: true,
+      speaker_id: 0,
+      speaker: 'You'
+    })
     expect(segs[1]).toMatchObject({ text: 'hi', is_user: false, speaker: 'Speaker 1' })
     expect(segs[2]).toMatchObject({ text: 'welcome to the meeting', is_user: false })
     expect(segs[1].speaker_id).not.toBe(segs[2].speaker_id) // labeled vs system-lane bucket

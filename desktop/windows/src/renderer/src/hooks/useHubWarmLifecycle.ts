@@ -6,7 +6,9 @@ import { useEffect } from 'react'
  *  case it tears the socket down. Warming is what makes `hub.isAvailable()` true, so
  *  WITHOUT this the driver's `selectPttRoute` always sees an unavailable hub and
  *  every press falls straight to the cascade (the hub is dead). Signing out or
- *  flipping the pref off drops a live socket with no restart. Kept as a standalone
+ *  flipping the pref off drops a live socket with no restart. So does unmounting: the app
+ *  shell goes away with its account, often before this hook sees `signedIn` change, and
+ *  a hub left behind would keep reconnecting. Kept as a standalone
  *  hook so the contract is unit-testable against a fake hub.
  *
  *  The mint the warm path runs is `__sessionPreserving`, so a dead-session 401 while
@@ -20,4 +22,5 @@ export function useHubWarmLifecycle(
     if (ready && signedIn && hubEnabled) hub.warm()
     else hub.teardown()
   }, [ready, signedIn, hubEnabled, hub])
+  useEffect(() => () => hub.teardown(), [hub])
 }

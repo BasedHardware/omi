@@ -357,6 +357,29 @@ describe('startClaudeOAuthFlow (full loopback round-trip against a mock token en
     expect(onDisk.claudeAiOauth.scopes).toEqual(['user:profile', 'user:inference'])
   })
 
+  it('writes nothing when it is cancelled during the exchange', async () => {
+    const env = tempConfigEnv()
+    let cancel = (): void => {}
+    tokenServer = createServer((_req, res) => {
+      cancel()
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ access_token: 'AT', refresh_token: 'RT', expires_in: 3600 }))
+    })
+    await new Promise<void>((r) => tokenServer!.listen(0, '127.0.0.1', r))
+    const { port } = tokenServer.address() as { port: number }
+    const flow = await startClaudeOAuthFlow(() => {}, env, `http://127.0.0.1:${port}/token`)
+    cancel = flow.cancel
+    const cancelled = expect(flow.complete).rejects.toThrow('cancelled')
+    const url = new URL(flow.authUrl).searchParams
+    const callback = new URL(url.get('redirect_uri')!)
+    await fetch(
+      `http://127.0.0.1:${callback.port}/callback?code=c&state=${encodeURIComponent(url.get('state')!)}`,
+      { redirect: 'manual' }
+    ).catch(() => undefined)
+    await cancelled
+    expect(claudeAuthStatus(env).connected).toBe(false)
+  })
+
   it('rejects a callback with a mismatched state and fails the flow', async () => {
     const env = tempConfigEnv()
     const flow = await startClaudeOAuthFlow(() => {}, env, 'http://127.0.0.1:1/never')

@@ -13,7 +13,7 @@
 // briefly for a session and retries a transport failure up to 3× / 5s (Mac's
 // generateNow cadence); create stamps the day so the auto timer won't also fire.
 import { getAppSettings, setAppSettings } from '../../appSettings'
-import { getBackendSession } from '../core/session'
+import { getBackendSession, getSessionEpoch } from '../core/session'
 import { activeGoalCount, fetchGoalContext, fetchGoals } from './context'
 import {
   buildCandidateWith,
@@ -82,6 +82,7 @@ export async function runGoalGenerationIfDue(): Promise<void> {
   if (settings.goalGenerationLastDate === localDateString()) return // already today
 
   isGenerating = true
+  const epoch = getSessionEpoch()
   try {
     // Unclog first: without this, 3 aged auto-goals wedge the <3 gate permanently.
     await removeStaleGoals().catch((e) =>
@@ -109,6 +110,7 @@ export async function runGoalGenerationIfDue(): Promise<void> {
       getContext: async () => context
     })
     if (candResult.status !== 'candidate') return
+    if (epoch !== getSessionEpoch()) return // suggested for an account that left
     const result = await createCandidateWith(
       realCreateDeps({ manual: false }),
       candResult.candidate

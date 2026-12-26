@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { candidateAgents, cancelTask, runCodingAgentTask } from './taskRunner'
+import { setRewindAccount } from '../rewind/rewindAccount'
 import { AcpError } from './acp'
 import { ADAPTER_PROFILES, adapterConfiguredCommand, adapterIsActivated } from './adapterRegistry'
 import type {
@@ -145,6 +146,18 @@ describe('runCodingAgentTask', () => {
     })
     expect(events.filter((e) => e.type === 'text_delta')).toHaveLength(2)
     expect(events.map((event) => event.type)).not.toContain('hosted_request_started')
+  })
+
+  it('starts no other agent once the account that asked has left', async () => {
+    activate('acp', 'openclaw')
+    setRewindAccount('a')
+    script({ openclaw: { failOpen: true }, acp: { stream: ['fallback answer'] } })
+    const run = runCodingAgentTask(
+      { taskId: 't0', prompt: 'fix it', agentId: 'openclaw' },
+      () => {}
+    )
+    setRewindAccount(null)
+    expect(await run).toMatchObject({ ok: false, text: '' })
   })
 
   it('falls back to the next connected agent when the first fails before producing output', async () => {

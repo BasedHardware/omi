@@ -12,6 +12,7 @@
  */
 import { queueForSync } from './outbox'
 import { syncLocalConversation } from './conversationSync'
+import { captureOwner } from '../ownerGuard'
 import { POST_HISTORY_KEY } from './backfillStorageKey'
 import type { LocalConversation, SyncSegment } from '../../../../shared/types'
 
@@ -156,8 +157,10 @@ export async function runBackfill(
     failed: 0,
     capped: plan.postNow.length < candidates.length
   }
+  const sameOwner = captureOwner()
   for (let i = 0; i < plan.postNow.length; i++) {
     if (i > 0) await new Promise((r) => setTimeout(r, BACKFILL_PACE_MS))
+    if (!sameOwner()) break
     const c = byId.get(plan.postNow[i])!
     const segments = transcriptToSegments(c.transcript, Math.max(1, (c.endedAt - c.startedAt) / 1000))
     if (segments.length === 0) {

@@ -377,7 +377,7 @@ function App(): React.JSX.Element {
             ) : !onboarded ? (
               <Navigate to="/onboarding" replace />
             ) : (
-              <AppShell />
+              <AppShell key={user.uid} />
             )
           }
         />

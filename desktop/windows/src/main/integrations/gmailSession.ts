@@ -92,6 +92,10 @@ function httpGet(url: string): Promise<GmailHttpResponse> {
   })
 }
 
+/** The open sign-in window, if any, and what it will answer. There is never a second one. */
+let loginWindow: BrowserWindow | null = null
+let loginResult: Promise<GmailSessionStatus> | null = null
+
 const readerDeps: GmailReaderDeps = { httpGet, getAuthCookieNames }
 
 /**
@@ -103,8 +107,12 @@ const readerDeps: GmailReaderDeps = { httpGet, getAuthCookieNames }
  * it is passed to Google as `login_hint` so the window lands on "Continue as <account>".
  */
 export function gmailSessionConnect(email?: string): Promise<GmailSessionStatus> {
+  if (loginResult && loginWindow && !loginWindow.isDestroyed()) {
+    loginWindow.focus()
+    return loginResult
+  }
   const ses = getGmailSession()
-  return new Promise((resolve) => {
+  loginResult = new Promise((resolve) => {
     let settled = false
     // Parent it to the main window (not modal — the sign-in shouldn't block the app),
     // and mirror billing/checkoutWindow.ts: fully isolated remote content, shown only
@@ -124,6 +132,7 @@ export function gmailSessionConnect(email?: string): Promise<GmailSessionStatus>
         sandbox: true
       }
     })
+    loginWindow = win
     win.webContents.setUserAgent(CHROME_UA)
     // Right-click → Paste, so the user can paste their email/password into Google's
     // form. Chromium-role menu only; exposes nothing of the app to the remote page.
@@ -159,7 +168,10 @@ export function gmailSessionConnect(email?: string): Promise<GmailSessionStatus>
     win.webContents.on('did-navigate', () => void check())
     win.webContents.on('did-navigate-in-page', () => void check())
     win.webContents.on('did-frame-navigate', () => void check())
-    win.on('closed', () => settle({ connected: false, message: 'Sign-in window was closed.' }))
+    win.on('closed', () => {
+      if (loginWindow === win) loginWindow = null
+      settle({ connected: false, message: 'Sign-in window was closed.' })
+    })
 
     const poll = setInterval(() => void check(), 1500)
     cleanups.push(() => clearInterval(poll))
@@ -172,6 +184,7 @@ export function gmailSessionConnect(email?: string): Promise<GmailSessionStatus>
     win.once('ready-to-show', () => win.show())
     void win.loadURL(buildGmailLoginUrl(email), { userAgent: CHROME_UA })
   })
+  return loginResult
 }
 
 /** Lightweight status: signed in iff the partition holds Google auth cookies. */
@@ -200,11 +213,14 @@ export async function gmailSessionVerify(): Promise<GmailSessionStatus> {
 /** Disconnect: clear the partition (cookies + cached data), signing the session out. */
 export async function gmailSessionDisconnect(): Promise<GmailSessionStatus> {
   try {
+    if (loginWindow && !loginWindow.isDestroyed()) loginWindow.destroy()
     const ses = getGmailSession()
-    await ses.clearStorageData({
-      storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers']
-    })
+    const clear = (): Promise<void> =>
+      ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers'] })
+    await clear()
     await ses.clearCache()
+    // An answer of the closed window that was already on its way can write a cookie late.
+    await clear()
   } catch {
     /* best-effort — a partial clear still drops the auth cookies */
   }

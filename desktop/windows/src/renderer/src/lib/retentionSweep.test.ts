@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
+  sameOwner: true,
   get: vi.fn(),
   isCompletedUpload: vi.fn(),
   del: vi.fn(),
@@ -17,6 +18,7 @@ const h = vi.hoisted(() => ({
   invalidateConversationsCache: vi.fn()
 }))
 
+vi.mock('./ownerGuard', () => ({ captureOwner: () => () => h.sameOwner }))
 vi.mock('./apiClient', () => ({ omiApi: { get: h.get, delete: h.del } }))
 vi.mock('./memoriesBulk', () => ({
   fetchAllMemories: h.fetchAllMemories,
@@ -39,6 +41,7 @@ const backendCalls = (): number => h.get.mock.calls.length + h.fetchAllMemories.
 
 beforeEach(() => {
   vi.clearAllMocks()
+  h.sameOwner = true
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   listLocalConversations.mockResolvedValue([])
@@ -127,7 +130,11 @@ describe('automatic cleanup boundaries', () => {
       expect(h.del).not.toHaveBeenCalled()
       expect(deleteLocalConversation).not.toHaveBeenCalled()
       expect(pruneSyncedRecording).toHaveBeenCalledExactlyOnceWith('short', 'cloud', 2, 'hello')
-      expect(h.deleteMemoriesPaced).toHaveBeenCalledExactlyOnceWith(['junk'], expect.any(Function))
+      expect(h.deleteMemoriesPaced).toHaveBeenCalledExactlyOnceWith(
+        ['junk'],
+        expect.any(Function),
+        expect.any(Function)
+      )
     }
   )
 
@@ -183,6 +190,19 @@ describe('automatic cleanup boundaries', () => {
     expect(deleteLocalConversation).not.toHaveBeenCalled()
     expect(pruneSyncedRecording).not.toHaveBeenCalled()
     expect(h.deleteMemoriesPaced).not.toHaveBeenCalled()
+  })
+})
+
+describe('account change', () => {
+  it('deletes nothing more once the account changed', async () => {
+    h.getPreferences.mockReturnValue({ retentionMode: 'live' })
+    h.fetchAllMemories.mockImplementation(async () => {
+      h.sameOwner = false
+      return [{ id: 'junk', content: '', tags: [] }]
+    })
+    await runRetentionSweep('scheduled')
+    expect(h.deleteMemoriesPaced).not.toHaveBeenCalled()
+    expect(pruneSyncedRecording).not.toHaveBeenCalled()
   })
 })
 

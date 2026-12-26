@@ -19,6 +19,7 @@ import {
   type ProductionAdapterId,
   type RuntimeAdapter
 } from './interface'
+import { getRewindAccount } from '../rewind/rewindAccount'
 import { failureFromError, messageFrom } from './failures'
 import { isRecoverableAcpAuthError } from './acp'
 import { claudeAuthStatus } from './claudeOAuth'
@@ -143,11 +144,14 @@ export async function runCodingAgentTask(
   activeTasks.set(args.taskId, task)
   const cwd = resolveCwd(args.cwd)
   let lastError = 'The agent failed to start.'
+  const owner = getRewindAccount()
 
   try {
     for (let i = 0; i < candidates.length; i++) {
       const adapterId = candidates[i]
       if (abort.signal.aborted) break
+      // No other agent takes over once the account that asked has left.
+      if (i > 0 && owner && getRewindAccount() !== owner) break
       const profile = ADAPTER_PROFILES[adapterId]
       const adapter = profile.createAdapter({
         log: (message) => log(`[${adapterId}] ${message}`),

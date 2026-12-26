@@ -692,6 +692,8 @@ export class PiMonoAdapter {
       }
     }
     this.sessions.clear()
+    // Its exit handler is gone, so nobody else would settle these and free the worker.
+    for (const [, req] of this.pendingRequests) req.reject(new Error('pi-mono stopped'))
     this.pendingRequests.clear()
     this.activePromptGeneration = 0
     rmSync(this.contextFilePath, { force: true })

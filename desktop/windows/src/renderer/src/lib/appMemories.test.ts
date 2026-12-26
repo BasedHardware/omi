@@ -5,6 +5,11 @@ import type { Memory } from '../hooks/useMemories'
 const omiApiGet = vi.fn()
 const omiApiDelete = vi.fn()
 
+const owner = vi.hoisted(() => ({ same: true }))
+vi.mock('./ownerGuard', () => ({
+  captureOwner: () => () => owner.same,
+  mountedOwner: () => () => true
+}))
 vi.mock('./apiClient', () => ({
   omiApi: {
     get: (...args: unknown[]) => omiApiGet(...args),
@@ -44,6 +49,14 @@ describe('purgeAppMemories', () => {
   beforeEach(() => {
     omiApiGet.mockReset()
     omiApiDelete.mockReset().mockResolvedValue({})
+  })
+
+  it('stops, unfinished, when the account changes', async () => {
+    omiApiGet.mockResolvedValue({ data: [mem('1', [APP_MEMORY_TAG]), mem('2', [APP_MEMORY_TAG])] })
+    omiApiDelete.mockImplementationOnce(async () => void (owner.same = false))
+    await expect(purgeAppMemories()).rejects.toThrow('Request owner changed')
+    expect(omiApiDelete).toHaveBeenCalledTimes(1)
+    owner.same = true
   })
 
   it('finds and deletes an app-index memory beyond the old 5000-offset cap', async () => {

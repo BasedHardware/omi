@@ -345,6 +345,13 @@ export class AgentToolRelayBridge {
     const name = typeof frame.name === 'string' ? frame.name : ''
     const input = plainObject(frame.input)
 
+    try {
+      this.kernel.assertCurrentOwner(authority.sessionId)
+    } catch (error) {
+      write(socket, { type: 'tool_result', callId, result: `Error: ${(error as Error).message}` })
+      return
+    }
+
     if (isAgentControlToolName(name)) {
       // Synchronous/in-process: leaf guard, trusted-control gate, owner guard, Zod
       // validation and dispatch all live inside handleAgentControlToolCall. No
@@ -529,6 +536,7 @@ export async function executeHostTool(
 ): Promise<string> {
   const authority: BindingAuthority = { sessionId: ctx.sessionId, adapterId: ctx.adapterId }
   try {
+    ctx.kernel.assertCurrentOwner(ctx.sessionId)
     if (isAgentControlToolName(name)) {
       // Leaf guard, trusted-control gate, owner guard, and Zod validation all live
       // inside handleAgentControlToolCall — there is deliberately no second copy.

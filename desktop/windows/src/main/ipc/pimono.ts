@@ -17,7 +17,9 @@ import { verifyFirebaseIdToken } from '../auth/firebaseIdToken'
 
 /** Registers the `pimono:*` IPC handlers backing the session store. */
 export function registerPiMonoHandlers(): void {
+  let latest = 0
   ipcMain.handle('pimono:setSession', async (_e, session: unknown): Promise<void> => {
+    const relay = ++latest
     configurePiMonoSession(session)
     // Wire the control-plane owner to the signed-in user, HOST-DERIVED and
     // SIGNATURE-VERIFIED. The relayed payload carries no uid; we take it from the
@@ -36,6 +38,8 @@ export function registerPiMonoHandlers(): void {
     // On sign-out (session === null) it resets to default.
     const current = getPiMonoSession()
     const uid = current ? await verifyFirebaseIdToken(current.token) : null
+    // Verification can finish after a newer relay (a sign-out or another account).
+    if (relay !== latest) return
     setControlPlaneOwner(uid)
     // Register the managed-cloud pi-mono adapter into the kernel now that a
     // session may be present. Idempotent, and a no-op when signed out (returns

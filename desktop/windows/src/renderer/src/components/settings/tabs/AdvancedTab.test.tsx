@@ -10,6 +10,10 @@ import { SettingsSearchProvider } from '../SettingsSearchProvider'
 const omiApiGet = vi.fn()
 const omiApiPost = vi.fn()
 
+vi.mock('../../../lib/ownerGuard', () => ({
+  captureOwner: () => () => true,
+  mountedOwner: () => () => true
+}))
 vi.mock('../../../lib/apiClient', () => ({
   omiApi: {
     get: (...args: unknown[]) => omiApiGet(...args),
