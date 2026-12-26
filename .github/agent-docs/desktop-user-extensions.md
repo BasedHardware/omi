@@ -4,15 +4,16 @@ User-managed agent extensions for the macOS app. Everything is on disk under
 `~/.omi`, hand-editable, and never touches the backend.
 
 **Accounts.** `~/.omi` itself belongs to the account named in
-`~/.omi/.account`: the first one that used it on this Mac. Every other account
-has a folder of its own with the same layout, `~/.omi/accounts/<uid>`. An
-account that was already using `~/.omi` in another Omi app starts there with a
-copy of `mcp.json`, without the OAuth sign-ins, and of `skills`. Only the
-installed apps write `.account`; a development build goes by it and otherwise
-uses `~/.omi` for its first account. `LocalSkillsStore.rootURL` is the one of
-the signed-in account. `catalogs.json` stays shared. Below, `~/.omi` stands for
-the folder of the signed-in account. Deleting an account removes its own
-folder, or `mcp.json` when it is the one in `.account`; skills stay there.
+`~/.omi/.account`: the one that was using this Mac when an installed app first
+set up these folders. Every other account has a folder of its own with the same
+layout, `~/.omi/accounts/<uid>`. An account that was already using `~/.omi` in
+another Omi app starts there with a copy of `mcp.json`, without the OAuth
+sign-ins, and of `skills`. Only the installed apps write `.account`; a
+development build goes by it and otherwise uses `~/.omi` for its first account.
+`LocalSkillsStore.rootURL` is the one of the signed-in account. `catalogs.json`
+stays shared. Below, `~/.omi` stands for the folder of the signed-in account.
+Deleting an account removes its own folder, or `mcp.json` when it is the one in
+`.account`; skills stay there.
 
 **Scope.** User skills and user MCP tools are available wherever chat turns run
 through the kernel agent runtime — typed chat (main, floating, and notch),
