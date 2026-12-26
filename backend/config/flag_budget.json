@@ -792,7 +792,7 @@
       "review_by": "2026-12-14"
     },
     "CAP_HOLD_GUARDED_SYNC_READY": {
-      "owner": "sync lane",
+      "owner": "Release",
       "review_by": "2027-01-02",
       "reason": "Keep guarded listener cleanup off until guarded recovery serves all traffic (#30430)"
     },
