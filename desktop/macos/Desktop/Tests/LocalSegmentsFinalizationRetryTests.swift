@@ -560,6 +560,16 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     }
   }
 
+  func testAnEmptyRecordingIsStillClearedWhenTheServerIsUnavailable() async throws {
+    LocalUploadRetryURLStub.setServerCopy(id: "empty", statusCode: 503)
+    LocalUploadRetryURLStub.setServerCopy(id: "finalize", statusCode: 503)
+    clock.setElapsed(2 * 60 * 60)
+    let sessionId = try await makeExhaustedCloudSession(clientConversationId: "empty", failures: 4, hasText: false)
+    await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    let session = try await TranscriptionStorage.shared.getSession(id: sessionId)
+    XCTAssertNil(session)
+  }
+
   func testABacklogDrainsUnderTheHourlyAllowanceWithoutStarvingUntriedRecordings() async throws {
     let service = ConversationFinalizationService.shared
     let allowance = FinalizationRetryPolicy.maxRecoveryUploadsPerHour
@@ -665,15 +675,17 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
   }
 
   private func makeExhaustedCloudSession(
-    clientConversationId: String, failures: Int, source: String = "desktop"
+    clientConversationId: String, failures: Int, source: String = "desktop", hasText: Bool = true
   ) async throws -> Int64 {
     let sessionId = try await TranscriptionStorage.shared.startSession(
       source: source,
       clientConversationId: clientConversationId,
       finalizationStrategy: .cloudReconcile
     )
-    try await TranscriptionStorage.shared.appendSegment(
-      sessionId: sessionId, speaker: 0, text: "saved text for \(clientConversationId)", startTime: 0, endTime: 1)
+    if hasText {
+      try await TranscriptionStorage.shared.appendSegment(
+        sessionId: sessionId, speaker: 0, text: "saved text for \(clientConversationId)", startTime: 0, endTime: 1)
+    }
     try await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .userStop)
     try await failSession(sessionId, times: failures)
     return sessionId

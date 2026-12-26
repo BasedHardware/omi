@@ -900,7 +900,11 @@ actor ConversationFinalizationService {
         // fallback, so they only wait for the next one.
         if let session, session.retryCount < maxRetries {
           do {
-            if try await completeFromServerCopy(session: session) { return }
+            if try await TranscriptionStorage.shared.getSegmentCount(sessionId: sessionId) > 0,
+              try await completeFromServerCopy(session: session)
+            {
+              return
+            }
             let outcome = try await resolveExhaustedCloudReconciliation(session: session, sessionId: sessionId)
             if outcome.handled {
               log(
