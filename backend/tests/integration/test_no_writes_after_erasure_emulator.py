@@ -142,3 +142,11 @@ def test_a_write_after_the_wipe_is_refused_and_one_after_a_cancel_lands(account,
     _mark(marker, 'cancelled')
     write(user.id)
     assert _left(user)
+
+
+def test_an_app_answer_that_is_delivered_again_is_stored_once(account):
+    _, user, _ = account
+    user.set({'data_protection_level': 'standard'})
+    for delivery_key in ('d1', 'd1', 'd2'):
+        chat.add_app_message('hello', 'app-1', user.id, delivery_key=delivery_key)
+    assert len(list(user.collection('messages').stream())) == 2
