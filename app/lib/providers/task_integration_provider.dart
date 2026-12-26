@@ -353,6 +353,18 @@ class TaskIntegrationProvider extends ChangeNotifier {
 
   bool isAppConnected(TaskIntegrationApp app) => statusOf(app) == ConnectionStatus.connected;
 
+  /// Whether the server says where [app]'s tasks go. An older server never does, so a fresh
+  /// sign-in still asks for the place there.
+  bool namesDestination(TaskIntegrationApp app) {
+    final details = _connectionDetails[app.key];
+    if (details is! Map) return false;
+    return switch (app) {
+      TaskIntegrationApp.asana => details['workspace_gid'] != null,
+      TaskIntegrationApp.clickup => details['list_id'] != null,
+      _ => true,
+    };
+  }
+
   Future<void> updateAppleRemindersPermission({bool? granted}) async {
     final generation = _sessionGeneration;
     if (_supportsAppleReminders) {

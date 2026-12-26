@@ -148,6 +148,22 @@ void main() {
         ConnectionStatus.reconnect);
   });
 
+  test('a fresh sign-in asks for a place unless the server names one', () async {
+    Future<bool> named(TaskIntegrationApp app, Map<String, dynamic> stored) async {
+      apps = {app.key: stored};
+      final provider = account();
+      await provider.refresh();
+      return provider.namesDestination(app);
+    }
+
+    // An older server says only that the app is connected.
+    expect(await named(TaskIntegrationApp.asana, {'connected': true}), isFalse);
+    expect(await named(TaskIntegrationApp.clickup, {'connected': true}), isFalse);
+    expect(await named(TaskIntegrationApp.clickup, _noClickUpList), isFalse);
+    expect(await named(TaskIntegrationApp.asana, {'connected': true, 'workspace_gid': 'w1'}), isTrue);
+    expect(await named(TaskIntegrationApp.clickup, {'connected': true, 'list_id': 'l1'}), isTrue);
+  });
+
   test('tasks are not exported to an app with nowhere to put them', () async {
     apps = {'clickup': _noClickUpList};
     defaultApp = 'clickup';

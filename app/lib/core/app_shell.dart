@@ -358,10 +358,10 @@ class _AppShellState extends State<AppShell> {
       final provider = context.read<TaskIntegrationProvider>();
       await provider.refresh();
       if (!mounted) return;
-      if (provider.isAppConnected(TaskIntegrationApp.asana)) {
-        AppSnackbar.showSnackbar(context.l10n.successfullyConnectedAsana);
-      } else if (requiresSetup) {
+      if (requiresSetup && !provider.namesDestination(TaskIntegrationApp.asana)) {
         routeToPage(context, const AsanaSettingsPage());
+      } else if (provider.isAppConnected(TaskIntegrationApp.asana)) {
+        AppSnackbar.showSnackbar(context.l10n.successfullyConnectedAsana);
       }
     } else {
       PlatformManager.instance.analytics.taskIntegrationAuthFailed(appName: 'asana');
@@ -405,10 +405,10 @@ class _AppShellState extends State<AppShell> {
       final provider = context.read<TaskIntegrationProvider>();
       await provider.refresh();
       if (!mounted) return;
-      if (provider.isAppConnected(TaskIntegrationApp.clickup)) {
-        AppSnackbar.showSnackbar(context.l10n.successfullyConnectedClickUp);
-      } else if (requiresSetup) {
+      if (requiresSetup && !provider.namesDestination(TaskIntegrationApp.clickup)) {
         routeToPage(context, const ClickUpSettingsPage());
+      } else if (provider.isAppConnected(TaskIntegrationApp.clickup)) {
+        AppSnackbar.showSnackbar(context.l10n.successfullyConnectedClickUp);
       }
     } else {
       PlatformManager.instance.analytics.taskIntegrationAuthFailed(appName: 'clickup');
