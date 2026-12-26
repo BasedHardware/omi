@@ -524,6 +524,18 @@ async def test_relay_responses_are_bounded_per_month_even_if_chat_never_debits(m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('stops_at, served', [(1201, True), (1199, False)])
+async def test_a_lifted_pro_account_talks_past_the_month_until_the_daily_stop(monkeypatch, stops_at, served) -> None:
+    """A lifted account has no `limit` to show; `stops_at` is what the month's responses are held to."""
+    store = _Store()
+    _seed_relay_responses(store, 1200)
+    lifted = {**_allowed(PlanType.unlimited_v2, used=1200), 'limit': None, 'stops_at': stops_at}
+    socket, _ = await _run_relay(monkeypatch, frames=[_done(30)], snapshots=[lifted], store=store)
+    assert (socket.forwarded == 1) is served
+    assert ({'code': 1008, 'reason': 'quota_exceeded'} in socket.closes) is not served
+
+
+@pytest.mark.asyncio
 async def test_a_user_cannot_hold_more_than_the_socket_cap_open_at_once(monkeypatch) -> None:
     """Admission reads a persisted count, so concurrently pre-opened sockets can race at a response
     start; the per-user open-socket cap makes that race finite (two per serving replica)."""

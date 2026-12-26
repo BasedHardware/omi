@@ -99,7 +99,7 @@ def _relay_responses_allowed(snapshot: dict) -> int | None:
     """How many relay responses this month the plan allows, or ``None`` for overage plans."""
     if plan_uses_overage(snapshot["plan"]):
         return None
-    limit = snapshot.get("limit")
+    limit = snapshot.get("stops_at") or snapshot.get("limit")
     if snapshot.get("unit") != "questions" or not isinstance(limit, (int, float)):
         # A plan with no question allowance to measure against: the grace only.
         return RESPONSES_GRACE_PAST_CAP
