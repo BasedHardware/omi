@@ -17699,6 +17699,21 @@ class AppLocalizationsHe extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'השחזור לא הושלם';
 
   @override
+  String get summaryReadingTranscript => 'קורא את התמלול…';
+
+  @override
+  String get summaryGeneratingTitle => 'יוצר כותרת…';
+
+  @override
+  String get summarySafeToLeave => 'פועל ברקע · אפשר לצאת בבטחה';
+
+  @override
+  String get summaryStageTranscriptReady => 'התמלול מוכן';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'כותרת ומשימות';
+
+  @override
   String get freePlanPhoneOnlyDesc => 'התוכנית החינמית שלך מתמללת בטלפון שלך. שדרג לתמלול בענן.';
 
   @override

@@ -1,6 +1,21 @@
 """Reviewed payload sites, including values/keys and duplicate sites. Never refresh in a test."""
 
 FIELD_SITES = {
+    # Archive delivery receipts use state for follow-up scheduling.
+    'utils/batch_pipeline/archive_followup.py': [
+        (
+            'settle.commit',
+            'state',
+            "'unresolved'",
+            ('due', 'edges', 'generation', 'offset', 'paths', 'state', 'unresolved_since'),
+        ),
+        (
+            'settle.commit',
+            'state',
+            "cause; literal aliases=[('cause', ('covered', 'missed'))]",
+            ('deleted', 'due', 'generation', 'owner', 'path', 'since', 'state', 'uncertain'),
+        ),
+    ],
     'scripts/repair_live_archive.py': [
         (
             'Recording.repair',
