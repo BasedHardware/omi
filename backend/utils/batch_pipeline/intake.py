@@ -940,6 +940,7 @@ async def accept_upload(
     client_platform: str | None,
     byok_enabled: bool = False,
     allowance_claim: object = None,
+    v3_required: bool = False,
     intake_context: dict | None = None,
     routing_pin: EnginePin | None = None,
     record_router=None,
@@ -1192,6 +1193,7 @@ async def accept_upload(
                 byok=byok_enabled,
                 client_platform=client_platform,
                 allowance_claim=allowance_claim,
+                v3_required=v3_required,
             )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark
