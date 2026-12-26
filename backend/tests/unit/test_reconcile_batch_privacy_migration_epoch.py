@@ -10,6 +10,7 @@ import pytest
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition
 
+from scripts import batch_privacy_stock_review as stock_review
 from scripts import reconcile_batch_privacy_migration_epoch as repair
 
 NOW = repair.EPOCH + timedelta(hours=5)
@@ -747,6 +748,7 @@ def test_custody_apply_transfer_and_terminal_close_happy_path_and_idempotent_rer
         assert live['dead_letter_error'] == expected_error
         assert live['custody_disposition_id'] == disp_id
         assert live['custody_approval_digest'] == approval_sha
+        assert stock_review.classify(row_id, live, ldata) == 'verified_transfer_pending_review'
         assert 'due_at' not in live and 'execute_at' not in live
 
     # Idempotent rerun with the same manifest and approval makes 0 writes.

@@ -17,15 +17,62 @@ from scripts.batch_privacy_custody_manifest import (
     MAX_ROWS,
     PROJECT,
     TARGET,
+    compute_evidence_digest,
     custody_disposition_id,
+    parse_utc_time,
     verify_ledger_record,
 )
+
+
+def evidence_matches(ledger):
+    try:
+        refs = ledger['source_proof_refs']
+        spec = dict(ledger, expected_update_time=ledger['row_version'])
+        if compute_evidence_digest(spec, refs) != ledger['evidence_digest']:
+            return False
+        if refs['proof_basis'] != ledger['proof_basis']:
+            return False
+        # Transfer may document unavailable history. Only terminal dispositions
+        # must positively establish scope at commit or the original receipt.
+        if ledger['dead_letter_error'] != 'terminal_closed':
+            return True
+        versions = refs['proof_versions']
+        if not isinstance(versions, list) or not versions:
+            return False
+        for version in versions:
+            parse_utc_time(version)
+        if ledger['proof_basis'] == 'commit_scope_allows':
+            return (
+                refs['source_intent_exists'] is True
+                and parse_utc_time(refs['source_commit_time']) < EPOCH
+                and versions == [refs['source_commit_time']]
+            )
+        if ledger['proof_basis'] not in {
+            'receipt_deleted_after_cleanup',
+            'receipt_cleanup_proven',
+            'source_receipt_lane',
+            'source_job_lane',
+        }:
+            return False
+        expected = [refs['source_receipt_create_time'], refs['source_receipt_update_time']]
+        if refs['target_receipt_exists'] is True:
+            expected.insert(0, refs['target_receipt_update_time'])
+        elif refs['target_receipt_exists'] is not False or ledger['proof_basis'] != 'receipt_deleted_after_cleanup':
+            return False
+        return refs['source_receipt_exists'] is True and versions[: len(expected)] == expected
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
 
 
 def classify(intent_id, intent, ledger):
     error = intent.get('dead_letter_error')
     if error not in ('custody_transferred', 'terminal_closed'):
         return 'unresolved'
+    disposition_at = intent.get('custody_disposition_at')
+    if 'due_at' in intent or 'execute_at' in intent:
+        return 'unverified_hold'
+    if not isinstance(disposition_at, datetime) or disposition_at.utcoffset() is None:
+        return 'unverified_hold'
     ok, _ = verify_ledger_record(
         ledger,
         intent_id=intent_id,
@@ -34,10 +81,10 @@ def classify(intent_id, intent, ledger):
         expected_disposition_id=intent.get('custody_disposition_id'),
         expected_approval_digest=intent.get('custody_approval_digest'),
     )
-    if not ok:
+    if not ok or not evidence_matches(ledger):
         return 'unverified_hold'
     if error == 'terminal_closed':
-        return 'verified_terminal' if not ledger['obligations'] else 'unverified_hold'
+        return 'verified_terminal' if not ledger['obligations'] else 'verified_terminal_with_obligations'
     return 'verified_transfer_pending_review'
 
 
@@ -46,6 +93,7 @@ def review(client):
         filter=firestore.FieldFilter('dead_lettered_at', '>=', datetime.min.replace(tzinfo=timezone.utc))
     )
     fields = ['dead_letter_error', 'custody_disposition_id', 'custody_approval_digest']
+    fields.extend(['due_at', 'execute_at', 'custody_disposition_at'])
     rows = list(query.select(fields).limit(MAX_ROWS + 1).stream(timeout=30, retry=None))
     if len(rows) > MAX_ROWS:
         raise ValueError('stock exceeds review budget')
