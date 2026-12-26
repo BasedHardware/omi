@@ -76,14 +76,14 @@ func (r *DeletionReader) countTime(ctx context.Context, uid string, groups []Del
 	groups = slices.Clone(groups)
 	go func() {
 		defer r.counting.Store(false)
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), countLimit)
+		read, cancel := context.WithTimeout(context.WithoutCancel(ctx), countLimit)
 		defer cancel()
 		path, err := r.timePath(uid)
 		if err != nil {
 			return
 		}
 		docs := map[string]*pb.Document{}
-		if err = r.read(ctx, []string{path}, docs); err != nil {
+		if err = r.read(read, []string{path}, docs); err != nil {
 			r.judged(DeletedTimeCount, DeletedTimeUnreadable)
 			return
 		}
@@ -129,9 +129,9 @@ func (r *DeletionReader) outsideDeletedTime(doc *pb.Document, chunks []DeletionB
 		return ErrSpanOverlap
 	case DeletedTimeUnreadable:
 		return ErrSpanUnknown
-	default:
-		return nil
+	case DeletedTimeKeep:
 	}
+	return nil
 }
 
 // judge answers for all chunks together: one that must wait keeps the others. Empty means no deleted time.
