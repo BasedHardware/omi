@@ -395,8 +395,15 @@ def test_delayed_task_writer_respects_a_corrected_link(monkeypatch, corrected, l
     writer = MagicMock()
     monkeypatch.setattr(processor, '_save_action_items', writer)
     monkeypatch.setattr(processor, 'extract_memories', MagicMock())
-    processor.apply_settled_enrichment(UID, card, include_vector=False, people=[])
+    finished = []
+
+    def step(name, run):
+        run()
+        finished.append(name)
+
+    processor.apply_settled_enrichment(UID, card, include_vector=False, people=[], step=step)
     assert writer.call_count == expected_calls
+    assert finished == ['memories', 'tasks']
 
 
 @pytest.mark.parametrize('stream', [True, False])

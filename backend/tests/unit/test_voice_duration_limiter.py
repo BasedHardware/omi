@@ -187,6 +187,26 @@ class TestWAVDurationReader:
         assert duration is not None
         assert duration == 3000  # 48000 * (1/16000) = 3s = 3000ms
 
+    def test_streamed_webm_without_a_stated_length_is_measured(self, tmp_path):
+        """Browsers stream WebM, so the file never states its length."""
+        import av
+
+        from utils.voice_duration_limiter import read_wav_duration_ms
+
+        path = str(tmp_path / 'voice.webm')
+        with av.open(path, 'w', format='webm', options={'live': '1'}) as container:
+            stream = container.add_stream('libopus', rate=48000, layout='mono')
+            for index in range(150):
+                frame = av.AudioFrame(format='s16', layout='mono', samples=960)
+                frame.planes[0].update(bytes(frame.planes[0].buffer_size))
+                frame.sample_rate, frame.pts = 48000, index * 960
+                container.mux(stream.encode(frame))
+            container.mux(stream.encode(None))
+        with av.open(path) as container:
+            assert container.duration is None and container.streams.audio[0].duration is None
+
+        assert 2900 <= read_wav_duration_ms(path) <= 3100
+
     def test_both_durations_none_returns_none(self):
         """When both container.duration and stream.duration are None, returns None."""
         from utils.voice_duration_limiter import read_wav_duration_ms

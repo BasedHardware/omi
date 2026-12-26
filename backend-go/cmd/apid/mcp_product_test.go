@@ -28,6 +28,7 @@ type rpcFixture struct {
 	uid, key, oauth string
 	h               http.Handler
 	write           func(string, rpcDoc)
+	writeMany       func(count int, row func(i int) (string, rpcDoc))
 	calls           atomic.Int32
 }
 
@@ -54,6 +55,25 @@ func newRPC(t *testing.T) *rpcFixture {
 		t.Helper()
 		if _, e := bench.Raw.Doc(path).Set(t.Context(), d); e != nil {
 			t.Fatal(e)
+		}
+	}
+	f.writeMany = func(count int, row func(i int) (string, rpcDoc)) {
+		t.Helper()
+		writer := bench.Raw.BulkWriter(t.Context())
+		written := make([]func() error, count)
+		for i := range count {
+			path, d := row(i)
+			job, e := writer.Set(bench.Raw.Doc(path), d)
+			if e != nil {
+				t.Fatal(e)
+			}
+			written[i] = func() error { _, e := job.Results(); return e }
+		}
+		writer.End()
+		for _, wait := range written {
+			if e := wait(); e != nil {
+				t.Fatal(e)
+			}
 		}
 	}
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
