@@ -39,6 +39,11 @@ def events(monkeypatch):
     return rows
 
 
+def scorer(monkeypatch, run):
+    monkeypatch.setattr(vad_gate, '_get_ort_session', lambda: None)
+    monkeypatch.setattr(vad_gate.VADStreamingGate, '_run_vad', run)
+
+
 def attach(host):
     host.request.sample_rate = 16000
     host.recording_stt = evidence.RecordingSTT(host)
@@ -206,8 +211,7 @@ async def test_run_single_channel_gate_and_commit(monkeypatch, runtime_session, 
     monkeypatch.setattr(receiver_module, 'managed_chain_enabled', lambda host: False)
     monkeypatch.setattr(receiver_module, 'should_initialize_vad_gate', lambda **kw: True)
     monkeypatch.setattr(receiver_module, 'vad_gate_mode', lambda **kw: 'shadow')
-    monkeypatch.setattr(vad_gate, '_get_ort_session', lambda: None)
-    monkeypatch.setattr(vad_gate.VADStreamingGate, '_run_vad', lambda self, pcm: True)
+    scorer(monkeypatch, lambda self, pcm: True)
     runtime.state.current_conversation_id = 'recording'
 
     async def flush(processor):
@@ -296,8 +300,7 @@ def test_lost_gate_cannot_prove_silence(events, speech, outcome):
 
 @pytest.mark.parametrize('managed', [True, False])
 def test_failing_gate_reports_the_loss(monkeypatch, managed):
-    monkeypatch.setattr(vad_gate, '_get_ort_session', lambda: None)
-    monkeypatch.setattr(vad_gate.VADStreamingGate, '_run_vad', Mock(side_effect=RuntimeError()))
+    scorer(monkeypatch, Mock(side_effect=RuntimeError()))
     gate = vad_gate.VADStreamingGate(sample_rate=16000, channels=1, mode='shadow')
     if managed:
         leg = _leg(gate)
@@ -349,8 +352,7 @@ def test_broken_buffer_probe_still_emits_and_resets(events):
 
 
 def test_managed_leg_scores_live_audio_only(monkeypatch):
-    monkeypatch.setattr(vad_gate, '_get_ort_session', lambda: None)
-    monkeypatch.setattr(vad_gate.VADStreamingGate, '_run_vad', lambda self, pcm: True)
+    scorer(monkeypatch, lambda self, pcm: True)
     leg = _leg(vad_gate.VADStreamingGate(sample_rate=16000, channels=1, mode='shadow'))
     tracker = attach(leg.session.receiver.host)
     assert leg.send(bytes(960))
