@@ -764,23 +764,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  /// Filter conversations by folder
-  Future<void> filterByFolder(String? folderId) async {
-    if (selectedFolderId == folderId) return;
-    selectedFolderId = folderId;
-
-    // Clear search when applying folder filter
-    previousQuery = "";
-    currentSearchPage = 0;
-    totalSearchPages = 0;
-    searchedConversations = [];
-
-    groupedConversations = {};
-    notifyListeners();
-
-    await fetchConversations();
-  }
-
   void setLoadingConversations(bool value) {
     _isLoadingConversationList = value;
     isLoadingConversations = _isLoadingConversationList || _isLoadingConversationSearch;
