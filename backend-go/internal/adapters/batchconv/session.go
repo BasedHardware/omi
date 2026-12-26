@@ -149,6 +149,7 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 		return refErr
 	}
 	*target = session.Conversation{ID: row.ID, Protection: level}
+	cloudSync, configured := policy["private_cloud_sync_enabled"]
 	fields := map[string]any{
 		"structured":     rules.SessionPlaceholderStructured(partTime(row.CaptureStart)),
 		"summary_due_at": nil, "summary_first_pending_at": nil,
@@ -160,9 +161,9 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 		"transcript_segments": []any{}, "is_locked": row.Metadata.Locked || truthy(original["is_locked"]),
 		"client_device_id": row.Metadata.ClientDeviceID, "language": row.Metadata.Language,
 		"client_platform": nil, "geolocation": nil,
-		// ownerPolicy above refuses an owner whose cloud sync is off. Without this field Python reads the
-		// recording as off and never listens for whose voice it holds.
-		"private_cloud_sync_enabled": true,
+		// The account's own setting: off also when it cannot be read, on when it was never set. Without this
+		// field Python reads the recording as off and never listens for whose voice it holds.
+		"private_cloud_sync_enabled": !configured || cloudSync == true,
 	}
 	if row.Metadata.ClientPlatform != "" {
 		fields["client_platform"] = row.Metadata.ClientPlatform
