@@ -49,7 +49,7 @@ func TestRecordedTaps(t *testing.T) {
 		switch tap.Oracle {
 		case oracleValid:
 			src := storeFor(t, stores, tap.Case)
-			got, err := Resolve(src, of[string](t, in["uid"]), readmodel.DetailQuery{ID: of[string](t, in["conversation_id"]), StatusPoll: true}, tapNow, noBlobAbsent)
+			got, err := Resolve(src, of[string](t, in["uid"]), readmodel.DetailQuery{ID: of[string](t, in["conversation_id"]), StatusPoll: true}, tapNow, noBlobAbsent, allAllowed)
 			checkResolve(t, tap, got, err)
 		case oracleRedirected:
 			src := storeFor(t, stores, tap.Case)

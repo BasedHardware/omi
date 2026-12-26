@@ -30,6 +30,7 @@ from config.record_wal_duplicate import (
     has_retained_custody,
 )
 from database import batch_go_privacy, batch_pipeline_purge, conversation_batch_purge_jobs as purge_jobs, legal_holds
+from database import conversation_tombstones as tombstones
 from database import conversations_v3 as store, record_wal_merge, session_audio_purge_jobs
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from utils import cloud_tasks
@@ -39,6 +40,7 @@ from utils.conversations import (
     lifecycle,
 )  # noqa: F401 -- the commit path's import graph is paid at collection, not in a test's CPU budget
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
+from tests.unit.fixtures.card_cut import cut_card
 
 AT = datetime.now(timezone.utc)
 R = ('users', 'synthetic', 'conversations', 'r')
@@ -263,10 +265,10 @@ def test_delete_claims_zero_one_two(strict, claims, left):
             for i, cid in enumerate(['c', 'neighbour'][:claims])
         ],
     }
-    store.release_claims('synthetic', row, firestore_client=strict)
+    cut_card('synthetic', row, firestore_client=strict)
     assert len(strict.rows[R]['claims']) == left
     assert strict.rows[R]['v3_audio_purge_pending'] is (left == 0)
-    store.release_claims('synthetic', row, firestore_client=strict)
+    cut_card('synthetic', row, firestore_client=strict)
     assert len(strict.rows[R]['deleted_spans']) == 1
 
 
@@ -307,7 +309,7 @@ def test_delete_subtracts_surviving_claim_from_merged_window(strict):
             {'conversation_id': 'neighbour', 'start': AT + timedelta(minutes=1), 'end': AT + timedelta(minutes=2)},
         ],
     }
-    store.release_claims('synthetic', row, firestore_client=strict)
+    cut_card('synthetic', row, firestore_client=strict)
     assert [(s['start'], s['end']) for s in strict.rows[R]['deleted_spans']] == [
         (AT, AT + timedelta(minutes=1)),
         (AT + timedelta(minutes=2), AT + timedelta(minutes=3)),
@@ -347,7 +349,7 @@ def test_delete_takes_the_sound_the_conversation_plays_beyond_its_words(strict, 
         'status': 'completed',
         'claims': [{'conversation_id': 'c', 'start': minute(1) - timedelta(seconds=40), 'end': minute(1)}],
     }
-    store.release_claims('synthetic', row, firestore_client=strict)
+    cut_card('synthetic', row, firestore_client=strict)
     gone = sorted(
         tuple((s[edge] - AT).total_seconds() for edge in ('start', 'end')) for s in strict.rows[R]['deleted_spans']
     )
@@ -382,7 +384,7 @@ def test_malformed_sound_never_blocks_a_deletion(strict, files, edge):
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
     claim = {'conversation_id': 'c', 'start': second(20), 'end': second(24)}
     strict.rows[R] = {'recording': True, 'status': 'completed', 'audio_files': files, 'claims': [claim]}
-    store.release_claims('synthetic', row, firestore_client=strict)
+    cut_card('synthetic', row, firestore_client=strict)
     assert strict.rows[R]['claims'] == []
     assert strict.rows[R]['deleted_spans'] == [{**claim}]
 
@@ -421,7 +423,7 @@ def test_a_mark_on_shared_sound_always_names_a_time_that_lasts(strict, elsewhere
         'claims': [{'conversation_id': 'c', 'start': second(elsewhere[0]), 'end': second(elsewhere[1])}],
     }
     strict.rows[('users', 'synthetic', 'conversations', 'n')] = {'started_at': second(40), 'finished_at': second(50)}
-    store.release_claims('synthetic', row, firestore_client=strict)
+    cut_card('synthetic', row, firestore_client=strict)
     spans = [(span['start'], span['end']) for span in strict.rows[R]['deleted_spans']]
     assert (second(4), second(6)) in spans and all(start < end for start, end in spans)
     assert (max(end for _, end in spans) == second(30)) is (file == 'file'), 'the sound it plays goes too'
@@ -447,14 +449,22 @@ def test_a_deletion_that_collides_with_a_builder_is_tried_again(strict, monkeypa
     strict.rows[R] = {'recording': True, 'status': 'completed', 'audio_files': audio, 'claims': claims}
     read, tries = strict.get_all, []
 
-    def collides(*args, **kwargs):
-        tries.append(kwargs['transaction'])
-        if len(tries) == 1:
-            raise Aborted('a builder writes the neighbour')
-        return read(*args, **kwargs)
+    def collides(references, *, transaction=None, **kwargs):
+        assert (transaction is None) is ([r.path for r in references] == [R]), 'only the neighbours, never live speech'
+        if transaction is not None:
+            tries.append(transaction)
+            if len(tries) == 1:
+                raise Aborted('a builder writes the neighbour')
+        return read(references, transaction=transaction, **kwargs)
+
+    def delete(transaction, write_recordings):
+        for reference, patch, _version in tombstones._plan_recordings(
+            strict, 'synthetic', 'c', row, cut_in=transaction
+        ):
+            transaction.update(reference, patch)
 
     monkeypatch.setattr(strict, 'get_all', collides)
-    store.release_claims('synthetic', row, firestore_client=strict)
+    assert tombstones._commit_delete(strict, delete, path='delete') is None
     assert len(tries) == 2 and tries[0] is not tries[1]
     assert strict.rows[R]['claims'] == claims[1:] and strict.rows[R]['deleted_spans']
 
@@ -557,7 +567,7 @@ def test_delete_during_capture_rearms_purge_at_settlement(strict, monkeypatch):
         'v3_pending': True,
         'claims': [{'conversation_id': 'c', 'start': AT, 'end': AT}],
     }
-    store.release_claims('synthetic', row, firestore_client=strict)
+    cut_card('synthetic', row, firestore_client=strict)
     assert strict.rows[R]['v3_audio_purge_pending'] is False
     strict.rows[R]['status'] = 'completed'
     source = {**strict.rows[R], '_v3_revision': 1}

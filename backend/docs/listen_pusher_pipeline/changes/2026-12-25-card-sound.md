@@ -29,7 +29,7 @@ later. A conversation took its sound only from the recordings that own its words
 
 Only sound changes: claims, words, notes, summaries, minutes and transcription are untouched.
 
-**Deletion.** `store.release_claims` used to mark only the time a conversation claims on a recording as deleted. It now
+**Deletion.** A delete used to mark only the time a conversation claims on a recording. `database/recording_cuts.py` now
 also marks what the conversation plays there, so lent sound goes with the conversation. For a piece whose file was
 replaced since, or that names no time, that is the time the conversation claims on any of its recordings. Time another
 conversation claims stays, as before. A conversation shows no title and no line across a deletion on a recording it
@@ -41,8 +41,23 @@ On a recording that another living conversation claims, a mark needs a start bef
 of that conversation. A claim on a single instant is marked a millisecond around it, cut where another claim starts or
 ends. When claims touch the instant from both sides nothing is left, so the bare instant is marked and hides them:
 without it the next line across that instant would show the deleted word. The builder drops a line of one instant also
-at the edge of a mark (`outline._deleted`). A claim without a start or an end marks only time outside the living ones.
-The deletion now reads those neighbours in its transaction, so it retries when a builder writes one at the same moment.
+at the edge of a mark (`outline._deleted`). A claim without a start or an end marks only time outside the living ones,
+and on a recording nobody else claims, the whole time of the deleted conversation.
+
+How this fits [one commit per delete](2026-12-24-card-delete-one-commit.md):
+
+- **A neighbour that changes during the delete.** The cut reads the times of the neighbours in the delete's transaction,
+  and still reads recordings without a lock. A neighbour cannot grow into a mark before the mark commits. A builder that
+  planned such growth then finds the recording changed and plans again. A new claim on the recording makes the delete
+  start over, as before. Only a write to the neighbour itself can wait for a delete, and live speech never writes one.
+- **What it reads.** Also `started_at` and `audio_files` of the recording, and `started_at`, `finished_at` and `deleted`
+  of a neighbour, never a transcript. Neighbours are read only where the deleted conversation plays or may have played.
+- **A delete that waits** (`send_blocked_spans`) keeps the same interval from vendors, played sound included. The cut
+  works the interval out again: a moment that a living conversation took meanwhile is not cut, and its block is lifted in
+  the same commit. Until then vendors do not get that moment. A block hides nothing, so it reads neighbours without a
+  lock.
+- **Unchanged:** a full recording, a repeated delete, a merge that moves claims, and the audio purge, which depends on
+  claims only.
 
 **Not covered.** Sound under a recording the conversation does not name; sound that was never saved; the clock of a
 copy that runs seconds off the live one, which moves the lent sound by as much; a deletion on a recording that began

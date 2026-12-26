@@ -8,7 +8,9 @@ from google.api_core.exceptions import FailedPrecondition, RetryError
 import pytest
 
 from database import conversations_v3 as store
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from database import recording_cuts
+from tests.unit.fixtures.card_cut import cut_card
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from tests.unit.test_conversations_v3_backfill import committed_rows
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401
 from utils.conversations import media_disclosure
@@ -68,6 +70,12 @@ def stored(card):
     """The card as finished in the store, and the claims its recordings then hold."""
     claims = {rid: [{'conversation_id': card['id'], **c} for c in spans] for rid, spans in card['_v3_claims'].items()}
     return {k: v for k, v in card.items() if k != '_v3_claims'} | {'status': 'completed', 'v3_unlocked': False}, claims
+
+
+@pytest.fixture(autouse=True)
+def versions(monkeypatch):
+    """A cut names the version of each recording it read."""
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', AT, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -492,7 +500,7 @@ async def test_deleting_a_card_with_lent_sound_leaves_its_living_neighbour_whole
     client.rows[path('conversations', 'gone')] = borrower
     client.rows[path('deleted_conversations', 'gone')] = {'conversation_id': 'gone'}
     monkeypatch.setattr(store.firestore, 'transactional', lambda body: body)
-    store.release_claims('u', borrower, firestore_client=client)
+    cut_card('u', borrower, firestore_client=client)
 
     after = {rid: client.rows[path('conversations', rid)] for rid in recordings}
     assert after['live']['deleted_spans'], 'the lent sound outside the neighbour went'
@@ -500,7 +508,9 @@ async def test_deleting_a_card_with_lent_sound_leaves_its_living_neighbour_whole
     assert view is cards['kept']
 
 
-@pytest.mark.parametrize('claim, marked', [((10, 10), [(9.999, 10.001)]), ((None, 10), []), ((10, None), [])])
+@pytest.mark.parametrize(
+    'claim, marked', [((10, 10), [(9.999, 10.001)]), ((None, 10), []), ((10, None), []), ((12, 10), [])]
+)
 async def test_a_claim_that_names_no_lasting_time_hides_no_neighbour(monkeypatch, claim, marked):
     """One instant word on a recording that a living conversation shares: only a mark that lasts leaves that one whole."""
     when = lambda second: None if second is None else at(second)
@@ -520,7 +530,7 @@ async def test_a_claim_that_names_no_lasting_time_hides_no_neighbour(monkeypatch
     client.rows.update({path('conversations', cid): row for cid, row in cards.items()})
     client.rows[path('deleted_conversations', 'gone')] = {'conversation_id': 'gone'}
     monkeypatch.setattr(store.firestore, 'transactional', lambda body: body)
-    store.release_claims('u', cards['gone'], firestore_client=client)
+    cut_card('u', cards['gone'], firestore_client=client)
 
     after = client.rows[path('conversations', 'phone')]
     assert [c['conversation_id'] for c in after['claims']] == ['kept']
@@ -552,7 +562,7 @@ def deletable(monkeypatch, claim, pieces=()):
     monkeypatch.setattr(store.firestore, 'transactional', lambda body: body)
 
     def delete():
-        store.release_claims('u', cards['gone'], firestore_client=client)
+        cut_card('u', cards['gone'], firestore_client=client)
         after = client.rows[path('conversations', 'phone')]
         reader = Store({'phone': after, 'mac': mac})
         assert (
@@ -607,12 +617,16 @@ async def test_a_deleted_instant_at_the_edge_of_its_mark_does_not_come_back(proj
 
 
 def released(monkeypatch, held, *, plays=(), neighbours=None):
-    """The marks on ``phone`` after ``gone`` (0 to 60) went. ``held`` is who claims what there."""
+    """The marks on ``phone`` after ``gone`` (0 to 60) went. ``held`` is who claims what there.
+
+    A delete that waits keeps exactly that from vendors.
+    """
     path = lambda *steps: ('users', 'u', *steps)
     client = StrictFirestore()
     pieces = [{'recording_id': 'phone', 'audio_file_id': 'file', 'start': a, 'end': b} for a, b in plays]
     gone = card('gone', ['phone'], {'phone': []}, pieces, started_at=AT, finished_at=at(60), v3_derived=True)
-    claims = [{'conversation_id': cid, 'start': at(a), 'end': at(b)} for cid, a, b in held]
+    when = lambda second: None if second is None else at(second)
+    claims = [{'conversation_id': cid, 'start': when(a), 'end': when(b)} for cid, a, b in held]
     client.rows[path('conversations', 'phone')] = phone([saved((0, 99))], recording=True, v3_pending=False) | {
         'claims': claims
     }
@@ -620,8 +634,11 @@ def released(monkeypatch, held, *, plays=(), neighbours=None):
     client.rows.update({path('conversations', cid): row for cid, row in (neighbours or {}).items()})
     client.rows[path('deleted_conversations', 'gone')] = {'conversation_id': 'gone'}
     monkeypatch.setattr(store.firestore, 'transactional', lambda body: body)
-    store.release_claims('u', gone, firestore_client=client)
+    blocks = recording_cuts.plan_send_block(client, 'u', 'gone', gone)
+    blocked = [span for _, patch, _ in blocks for span in patch[recording_cuts.SEND_BLOCKED].values]
+    cut_card('u', gone, firestore_client=client)
     after = client.rows[path('conversations', 'phone')]['deleted_spans']
+    assert blocked == after
     return [((s['start'] - AT).total_seconds(), (s['end'] - AT).total_seconds()) for s in after]
 
 
@@ -647,6 +664,19 @@ async def test_sound_it_is_known_to_play_goes_where_it_claims_nothing(monkeypatc
     neighbours = {'kept': {'id': 'kept', **times}}
     marks = released(monkeypatch, [('kept', 50, 54)], plays=[(0, 60)], neighbours=neighbours)
     assert marks == [(0, 50), (54, 60)]
+
+
+@pytest.mark.parametrize('claim', [(None, 20), (20, None), (None, None)])
+async def test_a_claim_without_a_time_is_all_the_time_of_a_card_that_is_alone(monkeypatch, claim):
+    """A mark that names no start or no end would hide every later conversation of the recording."""
+    assert released(monkeypatch, [('gone', *claim)]) == [(0, 60)]
+
+
+@pytest.mark.parametrize('claim', [(None, 40), (30, None), (None, None)])
+async def test_nothing_is_marked_beside_a_living_claim_without_a_time(monkeypatch, claim):
+    """Nobody can say which words are the living one's."""
+    neighbours = {'kept': {'id': 'kept', 'started_at': at(30), 'finished_at': at(40)}}
+    assert released(monkeypatch, [('gone', 20, 24), ('kept', *claim)], plays=[(0, 60)], neighbours=neighbours) == []
 
 
 async def test_pieces_inside_each_other_are_one_time(monkeypatch):

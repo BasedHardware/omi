@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Naabot na ng transcript na ito ang limitasyon sa pag-edit. Hindi na-save ang iyong pagbabago.",
     "failedToSaveCheckConnection": "Nabigong mag-save. Pakisuri ang iyong koneksyon.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11417,8 +11418,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/taon} other{/buwan}}",
     "billingTrialPrice": "{days} araw na libre, pagkatapos ay {price}{interval, select, year{/taon} other{/buwan}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "I-record ang iyong mga tawag sa telepono gamit ang Omi",
     "paywallTrialHeadline": "Ganito gumagana ang iyong libreng trial.",
-    "paywallTrialSlideSummariesTitle": "Walang limitasyong buod, mananatili magpakailanman",
+    "paywallTrialSlideSummariesTitle": "Walang limitasyong buod, laging bukas sa Pro",
     "paywallTrialSlideSummariesBody": "Bawat pag-uusap ay nagiging malinis na buod na may mga susunod na hakbang, para walang makaligtaan.",
     "paywallTrialSlideTranscriptionTitle": "Pinakamahusay na transkripsyon",
     "paywallTrialChipDetails": "Nakakakuha ng mas maraming detalye",

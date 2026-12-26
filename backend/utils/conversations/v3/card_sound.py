@@ -12,7 +12,7 @@ Words, claims and boundaries stay as planned. The kill switch stops lending and 
   device that it already names. A moment that belongs to another conversation, to words nobody placed yet or to a
   deleted conversation on ANY recording of the device is never lent, also when the pass did not load that recording
   (``nearby``). When that can't be read, a conversation is lent only what it already played before this pass.
-  ``store.release_claims`` deletes what a conversation plays with the conversation, lent sound included.
+  ``database.recording_cuts`` deletes what a conversation plays with the conversation, lent sound included.
 - **Return.** Lent sound is not owned. Once a moment of it belongs to something else, the conversation stops playing it
   there, and ``planner`` lets the new owner play it.
 - **Once.** Two recordings of one device that cover the same moment play once: the phone's copy first, as the live
