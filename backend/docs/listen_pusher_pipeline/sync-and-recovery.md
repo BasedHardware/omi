@@ -375,7 +375,8 @@ timestamp compatibility path only.
 route on a mismatch. `shadow` has the same routing behavior for validation-only rollout; `enforce` promotes the canonical durable binding
 and rejects durable-store failures. Mapping conflicts, stale-event discards, and legacy fallback paths use shared fallback telemetry for the
 cutover gate. The resource contains only IDs, phase, sequence, schema version, and timestamps; it never stores transcript content,
-credentials, or raw WebSocket payloads.
+credentials, or raw WebSocket payloads. The commit that removes an empty conversation also writes `empty_row_removed_at` here. Nothing else
+writes it, so `discarded` without it does not say why the row is missing.
 
 The same recording ID is always a retry of its original generation: after a terminal result the backend returns that canonical binding and
 its terminal envelope instead of rebinding it. A silence or status rollover on a live WebSocket receives a fresh server-generated recording

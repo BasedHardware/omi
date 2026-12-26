@@ -400,6 +400,8 @@ def test_missing_active_binding_is_tombstoned_before_rollover(recording_store, m
     assert reconnect['requires_rollover'] is True
     assert original is not None
     assert original['lifecycle_phase'] == 'discarded'
+    session = recording_store.documents[('users', 'uid', 'recording_sessions', 'recording-old')]
+    assert recording_sessions.EMPTY_ROW_REMOVED_AT not in session
 
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
@@ -419,6 +421,14 @@ def test_empty_cleanup_atomically_tombstones_its_session(recording_store, level)
     assert conversation_path not in recording_store.documents
     assert binding is not None
     assert binding['lifecycle_phase'] == 'discarded'
+    session = recording_store.documents[('users', 'uid', 'recording_sessions', 'recording')]
+    removed_at = session[recording_sessions.EMPTY_ROW_REMOVED_AT]
+    assert removed_at == session['updated_at']
+
+    # The phone reconnects to the missing row. That neither sets nor moves the time.
+    lifecycle_service.open_live_recording_session('uid', 'recording', 'conversation', firestore_client=recording_store)
+    session = recording_store.documents[('users', 'uid', 'recording_sessions', 'recording')]
+    assert session[recording_sessions.EMPTY_ROW_REMOVED_AT] == removed_at
 
 
 @pytest.mark.parametrize('restamp', [False, True])
