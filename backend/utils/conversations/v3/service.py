@@ -36,7 +36,7 @@ from utils.conversations.v3 import recovery_sweep, unopened
 from utils.conversations import end_checkpoint, media_disclosure, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
 from utils.conversations.historical_batch import stamp_batch
-from utils.conversations.summary_delivery import present
+from utils.conversations.summary_delivery import owner_note, present
 from config.conversations_v3 import (
     multipart_backfill_bound,
     multipart_transcript_reclamation_enabled,
@@ -2875,8 +2875,9 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     backfill_prior = {} if row.get('backfilled') else None
     began = writers.begin_processing(uid, row, token, backfill_prior=backfill_prior)
     if began is not True:
-        # TERMINAL settled the row as failed. False is "not now" (not due yet, or its source is being
-        # repaired): the row still owes its summary, which a task of the summary stage must not swallow.
+        # A kept overview settles the summary. Wake the existing memory task that waited for it.
+        if began is writers.TERMINAL and row.get('v3_memory_pending') and owner_note(row):
+            return True
         return None if began is writers.TERMINAL else NOT_BEGUN
     texts = [s.get('text') or '' for s in row.get('transcript_segments') or []]
     words = sum(map(text_word_count, texts))
@@ -2962,6 +2963,13 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                     ),
                 )
                 decline = fence.persistence_declined()
+        except fence.ProcessingPersistenceFenced as error:
+            if str(error) not in ('summary_empty', 'summary_owner_edit'):
+                raise
+            writers.fail_processing(
+                uid, row['id'], token, row.get('sync_content_revision'), content_hash=writers.processing_hash(row)
+            )
+            return
         except (
             pass_budget.PassBudgetSpent,
             ConversationMarkersUnavailable,

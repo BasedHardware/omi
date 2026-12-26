@@ -267,16 +267,15 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 raise Conflict('summary_source_changed')
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
             return False
-        if snapshot.update_time != revision:
+        if snapshot.update_time != revision or summary_delivery.owner_note(current):
             raise Conflict('summary_source_changed')
+        if not present(structured):
+            raise Conflict('summary_empty')
         end_repair = conversations.end_record_repair(uid, current)
         if end_repair is None:
             raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
-        if current.get('user_overview'):
-            # The user's own summary stands alone: shared pages show sections first.
-            patch['structured'].update(overview=current['user_overview'], sections=[])
         if current.get('title_locked'):
             # A stale or compound locked title may take the first settling notes title (retitle.polishes).
             patch['structured']['title'] = quality_levers.synthesized_title(
@@ -1113,6 +1112,20 @@ def refund_processing_attempt(uid, row, token, *, firestore_client=None):
     run_preloaded_transaction_with_contention_retry(client, refund)
 
 
+def _kept_note_fields(current):
+    # Only settle an outstanding worker. A completed card keeps its coverage and timestamps.
+    if not current.get('v3_process_pending') and current.get('tile_state') != 'writing':
+        return {}
+    return {
+        'status': 'completed',
+        'tile_state': 'done',
+        'v3_process_pending': False,
+        'summary_retryable': False,
+        'v3_process_failed': False,
+        'v3_process_failure_reason': None,
+    }
+
+
 def begin_processing(uid, row, token, *, force=False, backfill_prior=None, firestore_client=None):
     """Claim one processing pass: True when it began, TERMINAL when the row is exhausted or marked deleted.
 
@@ -1161,6 +1174,10 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             return False
         if conversations.end_record_repair(uid, current) is None:
             return False
+        if summary_delivery.owner_note(current):
+            if kept := _kept_note_fields(current):
+                tx.update(ref, kept)
+            return 'terminal'
         attempts = (
             current.get('v3_process_attempts', 0)
             if not force and current.get('v3_process_fingerprint') == fingerprint
@@ -1241,6 +1258,10 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
         if row.get('sync_content_revision') != revision:
             if not content_hash or processing_hash(store.decode_row(uid, snapshot)) != content_hash:
                 raise Conflict('processing_source_changed')
+        if summary_delivery.owner_note(row) or present(row.get('structured')):
+            if kept := _kept_note_fields(row):
+                tx.update(ref, kept)
+            return False
         patch = failure_patch(retryable=retryable)
         tx.update(ref, terminal_settled.stamp(row, patch, now=datetime.now(timezone.utc), enabled=settle_enabled))
         armed_row.update({'id': cid, 'backfilled': row.get('backfilled'), **patch})

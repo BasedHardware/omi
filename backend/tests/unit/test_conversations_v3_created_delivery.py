@@ -1,6 +1,7 @@
 """Conversation-created delivery for v3-derived rows: armed once, delivered once, never for hidden work."""
 
 from contextlib import nullcontext
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ import yaml
 from database import conversations_v3 as store, conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
-from utils.conversations.v3 import created, outline, planner, processing, service
+from utils.conversations.v3 import Conflict, created, outline, planner, processing, service
 from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.other.request_deadline import RequestDeadlineExceeded
@@ -588,10 +589,15 @@ def test_on_open_notes_arm_a_completed_visible_row(strict, monkeypatch):
     )
     strict.rows[C] = derived(tile_state='failed', v3_process_failed=True, structured={})
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
-    assert writers.store_summary('synthetic', 'c', token, 1, {'title': 'Plan'}, AT, firestore_client=strict) is True
+    before = deepcopy(strict.rows[C])
+    with pytest.raises(Conflict, match='summary_empty'):
+        writers.store_summary('synthetic', 'c', token, 1, {'title': 'Plan'}, AT, firestore_client=strict)
+    assert strict.rows[C] == before
+    notes = {'title': 'Plan', 'overview': 'Actual notes', 'sections': [{'body_markdown': 'Plan'}]}
+    assert writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict) is True
     assert strict.rows[C]['v3_created_pending'] is True and strict.rows[C]['v3_notes_written'] is True
     strict.rows[C].update(v3_created_pending=False, v3_created_delivered_at=AT)
-    assert writers.store_summary('synthetic', 'c', token, 1, {'title': 'Plan'}, AT, firestore_client=strict) is False
+    assert writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict) is False
 
 
 def test_notes_written_on_open_keep_the_users_own_summary(strict, monkeypatch):
@@ -601,11 +607,15 @@ def test_notes_written_on_open_keep_the_users_own_summary(strict, monkeypatch):
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
     shown = []
     for own in ('My words.', None):
-        strict.rows[C] = derived(structured={}, user_overview=own)
+        strict.rows[C] = derived(structured={'overview': own} if own else {}, user_overview=own)
         notes = {'title': 'Plan', 'overview': 'Generated', 'sections': [{'heading': 'New', 'body_markdown': 'Text'}]}
-        writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict)
+        before = deepcopy(strict.rows[C])
+        with pytest.raises(Conflict, match='summary_source_changed') if own else nullcontext():
+            writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict)
+        if own:
+            assert strict.rows[C] == before
         saved = strict.rows[C]['structured']
-        shown.append((saved['overview'], len(saved['sections'])))
+        shown.append((saved['overview'], len(saved.get('sections', []))))
     assert shown == [('My words.', 0), ('Generated', 1)]
 
 
@@ -735,7 +745,13 @@ def test_first_on_open_notes_observe_both_clocks_once_after_commit(strict, monke
     monkeypatch.setattr(writers.metrics, 'observe_end_to_done', lambda _, path: observe(path))
     for _ in range(2):
         writers.store_summary(
-            'synthetic', 'c', token, 1, {'title': 'Plan', 'overview': 'Details'}, AT, firestore_client=strict
+            'synthetic',
+            'c',
+            token,
+            1,
+            {'title': 'Plan', 'overview': 'Details', 'sections': [{'body_markdown': 'Plan'}]},
+            AT,
+            firestore_client=strict,
         )
     assert events == ['stored', 'on_open']
 

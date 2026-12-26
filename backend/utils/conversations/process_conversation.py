@@ -11,7 +11,13 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 from utils import funded_processing
 from utils.generated_compute import idle_dispatch_scope
 from utils.sync import processing_hold
-from utils.conversations.summary_delivery import ACCEPT_CONTEXT, PROCESS_CONTEXT, late_rebuild, late_reminder_passed
+from utils.conversations.summary_delivery import (
+    ACCEPT_CONTEXT,
+    PROCESS_CONTEXT,
+    late_rebuild,
+    late_reminder_passed,
+    present as notes_present,
+)
 from utils.llm import structure_flex
 from utils.processing_backlog import defer_estimate
 import os
@@ -53,7 +59,7 @@ from database.conversation_effect_fence import (
     require_active_account,
 )
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
-from database.conversations_v3_fence import PersistenceDecline, record_persistence_outcome
+from database.conversations_v3_fence import PersistenceDecline, ProcessingPersistenceFenced, record_persistence_outcome
 from database.firestore_read_metrics import FirestoreReadSite
 from database.auth import get_user_name
 from utils.conversations.transcript_for_llm import (
@@ -825,6 +831,8 @@ def _get_structured_steps(
                 structured = llm_input_dedupe.notes(
                     uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
                 )
+        if not live_recap and v3_policy.flag(main_conv, 'v3_derived') and not notes_present(structured):
+            raise ProcessingPersistenceFenced('summary_empty')
         validate_structured_source_segment_ids(structured, transcript_segment_ids)
         return structured, False
     except (
@@ -834,6 +842,7 @@ def _get_structured_steps(
         SyncConversationPersistenceFenced,
         RequestDeadlineExceeded,
         V3Conflict,
+        ProcessingPersistenceFenced,
         v3_service.models.BackfillNotesDeletionBlocked,
         v3_service.models.BackfillNotesAdmissionTimeout,
         SummaryCapReached,

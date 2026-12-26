@@ -90,6 +90,7 @@ def run_claimed_retry(
     """
     from routers.conversations import execute_reprocess, read_card
     from database import conversations as conversations_db
+    from database.conversations_v3_fence import ProcessingPersistenceFenced
     from utils.conversations.factory import deserialize_conversation
 
     try:
@@ -131,8 +132,11 @@ def run_claimed_retry(
             if deadline is not None:
                 reset_request_deadline(deadline)
         state = 'failed' if not result.structured.overview else 'succeeded'
-    except Exception:
+    except Exception as error:
         store.finish(uid, operation, 'failed', item_id)
+        if isinstance(error, ProcessingPersistenceFenced) and str(error) in ('summary_empty', 'summary_owner_edit'):
+            operation['state'] = 'failed'
+            return
         raise
     store.finish(uid, operation, state, item_id)
     operation['state'] = state

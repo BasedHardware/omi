@@ -2359,6 +2359,8 @@ def persist_processing_result_with_lifecycle(
                 return declined('smart_merge_refused', transient=True)
         if not permits(transaction, db, uid, conversation_data['id'], existing, repairs=repairs):
             return 'fenced'
+        if v3_processing and summary_delivery.owner_note(existing):
+            raise conversations_v3_fence.ProcessingPersistenceFenced('summary_owner_edit')
         # A processor that read before another sync append cannot replace that
         # transcript or publish a summary derived from an obsolete revision.
         if existing.get('sync_content_revision') is not None and (

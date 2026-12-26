@@ -22,7 +22,7 @@ from database import conversations_v3 as store
 from models.conversation import Conversation
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.admission import excluded_by_r20261026_02
-from utils.conversations import quality_levers
+from utils.conversations import quality_levers, summary_delivery
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
 from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
@@ -34,6 +34,10 @@ from utils.subscription import should_skip_omi_paid_postprocessing
 def fresh(row):
     covers, end = row.get('summary_covers_through'), row.get('finished_at')
     return bool(covers and end and end - covers < timedelta(minutes=5))
+
+
+def _reuse_notes(row):
+    return fresh(row) or summary_delivery.owner_note(row)
 
 
 def summary_eligible(row):
@@ -133,7 +137,9 @@ async def prepare(
 
     check_cohort()
     is_fresh = (
-        bool(await run_blocking(db_executor, writers.read_live_summary, uid, row, exact=True)) if live else fresh(row)
+        bool(await run_blocking(db_executor, writers.read_live_summary, uid, row, exact=True))
+        if live
+        else _reuse_notes(row)
     )
     check_cohort()
     if is_fresh or not summary_eligible(row):
@@ -187,7 +193,7 @@ async def stream(
     if await cohort_revoked():
         yield _LIVE_UNAVAILABLE
         return
-    is_fresh = bool(cached) if live else fresh(row)
+    is_fresh = bool(cached) if live else _reuse_notes(row)
     if live and token is None and not is_fresh and summary_eligible(row):
         yield _LIVE_UNAVAILABLE
         return
@@ -291,7 +297,7 @@ async def stream(
         if row.get('recording') or row.get('is_locked'):
             yield 'error: {"detail":"Conversation not available"}\n\n'
             return
-        if not live and (fresh(row) or not summary_eligible(row)):
+        if not live and (_reuse_notes(row) or not summary_eligible(row)):
             await run_blocking(db_executor, leases.release, uid, 'summary-' + cid, token)
             token = None
             yield done(row)
@@ -369,7 +375,12 @@ async def stream(
         yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
     except Exception:
         _record(observation, 'stream_failed')
-        if not live and row.get('v3_derived') and not policy.needs_open_reconcile(row):
+        if (
+            not live
+            and row.get('v3_derived')
+            and not policy.needs_open_reconcile(row)
+            and not summary_delivery.present(row.get('structured'))
+        ):
             try:
                 await run_blocking(
                     db_executor,

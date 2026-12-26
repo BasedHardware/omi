@@ -617,6 +617,24 @@ def test_not_retryable_and_completed_claim_replay(database, http_client, monkeyp
     paid.assert_not_called()
 
 
+@pytest.mark.parametrize('reason', ['summary_empty', 'summary_owner_edit'])
+def test_refused_notes_return_a_failed_activity_receipt(database, http_client, monkeypatch, reason):
+    from database.conversations_v3_fence import ProcessingPersistenceFenced
+    from routers import conversations
+    from utils.conversations import factory
+
+    item_id = create_item(database)
+    monkeypatch.setattr(routes, 'read_product_conversation', lambda *a: dict(ROW))
+    monkeypatch.setattr(factory, 'deserialize_conversation', lambda raw: SimpleNamespace(id='c1', language='en'))
+    monkeypatch.setattr(conversations, 'read_card', lambda *a: SimpleNamespace(view=ROW, holds_deleted=False))
+    run = Mock(side_effect=ProcessingPersistenceFenced(reason))
+    monkeypatch.setattr(conversations, 'execute_reprocess', run)
+    response = http_client.post(f'/v1/attention-items/{item_id}/retry')
+    run.assert_called_once()
+    assert response.status_code == 200 and response.json()['state'] == 'failed'
+    assert database.rows[CONV_PATH]['structured'] == ROW['structured']
+
+
 def test_retry_after_failure_new_key_and_original_key_replay(database, http_client, monkeypatch):
     item_id = create_item(database)
     calls = []
