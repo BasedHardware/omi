@@ -30,27 +30,6 @@ FIELD_SITES = {
             ('finalization_status', 'status', 'summary_retryable', 'v3_quiet_repair'),
         ),
     ],
-    # These are ephemeral transport outcomes. No socket reply writes a conversation lifecycle.
-    'utils/batch_pipeline/pendant_journal_routes.py': [
-        ('routes.answer', 'status', "'conflict'", ('status', 'version')),
-        ('routes.answer', 'status', "'held'", ('status', 'version')),
-        ('routes.answer', 'status', "'invalid'", ('status', 'version')),
-        ('routes.answer', 'status', "'retry'", ('status', 'version')),
-        ('routes.answer', 'status', "'retry'", ('status', 'version')),
-        ('routes.upload', 'status', "'retry'", ('status', 'version')),
-        ('routes.upload', 'status', "'too_large'", ('status', 'version')),
-    ],
-    # Epoch registration opens the owner generation; admission completes a journal dispatch obligation.
-    'utils/batch_pipeline/pendant_journal_service.py': [
-        ('capability.lookup', 'state', "'open'", ('generation', 'registrations', 'state')),
-    ],
-    'utils/batch_pipeline/pendant_journal_worker.py': [
-        ('process.complete', 'state', "'admitted'", ('batch_job', 'state')),
-    ],
-    # Each returned state describes a source range in the response payload.
-    'utils/batch_pipeline/pendant_journal_transport.py': [
-        ('handle', 'state', 's', ('state',)),
-    ],
     # Plugin Transport v2 scope TTL map; unrelated to conversation or job status.
     'utils/plugin_transport_wire.py': [
         ('<module>', 'status', '600', ('audio', 'delivery', 'setup', 'status')),

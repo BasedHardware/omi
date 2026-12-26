@@ -61,11 +61,46 @@ def register(uid, content, path, hint, *, firestore_client=None):
     except AlreadyExists:
         # Replays cannot discard a terminal result or reset the oldest age.
         try:
-            ref.update({k: v for k, v in fields.items() if k != 'state'}, timeout=5, retry=_REGISTER_RETRY)
+            patch = {k: v for k, v in fields.items() if k != 'state'}
+            patch['due'] = firestore.Minimum(fields['due'])
+            ref.update(patch, timeout=5, retry=_REGISTER_RETRY)
         except NotFound:
             # Delivery retired it between create and update. A concurrent
             # re-creation can safely make this upload retry before GCS.
             ref.create(initial, timeout=5, retry=_REGISTER_RETRY)
+
+
+WAIT_REASONS = (
+    'answered_success',
+    'deferred_open_record',
+    'audio_coverage_unproven',
+    'record_jobs_missing',
+    'record_capture_conflict',
+    'other',
+)
+
+
+def note_wait(uid, content, reason, archived_at, *, firestore_client=None):
+    # Repairs, clock rejections, legacy fences, Go refusals and exceptions can leave the prior reason or "other".
+    # A successful annotation can invalidate a worker snapshot, delaying delivery by one sweep.
+    try:
+        if not enabled():
+            return
+        client = firestore_client if firestore_client is not None else get_firestore_client()
+        ref = pending(client, uid, content)
+        snap = ref.get(field_paths=['state', 'wait_reason', 'registered'], timeout=0.4, retry=None)
+        row = snap.to_dict() or {}
+        if row.get('state') != 'waiting' or row.get('registered', 0) > archived_at:
+            return
+        if row.get('wait_reason', 'other') != reason:
+            ref.update(
+                {'wait_reason': reason},
+                option=client.write_option(last_update_time=snap.update_time),
+                timeout=0.4,
+                retry=None,
+            )
+    except Exception:
+        pass
 
 
 def destinations(result):
@@ -220,6 +255,8 @@ def transition(row, state):
     if row['state'] == state:
         return {}
     change = {'state': state, row['state'] + '_since': firestore.DELETE_FIELD, state + '_since': row['since']}
+    if state == 'ready' and 'ready_at' not in row:
+        change['ready_at'] = time.time()
     if row.get('expiry'):
         change[row['state'] + '_expiry'] = firestore.DELETE_FIELD
         change[state + '_expiry'] = row['expiry']

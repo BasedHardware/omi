@@ -26,6 +26,21 @@ func lineOffsets(line any) (offsets, bool) {
 // seconds is timedelta.total_seconds.
 func seconds(from, to time.Time) float64 { return float64(to.Sub(from).Microseconds()) / 1e6 }
 
+// reaches mirrors _reaching. A line may extend past either edge of the card.
+// This check also applies to legacy cards that would otherwise keep their entire text.
+func reaches(row readmodel.Row, card, removed window) bool {
+	if card.overlaps(removed) {
+		return true
+	}
+	left, right := seconds(card.start, removed.start), seconds(card.start, removed.end)
+	for _, line := range as[[]any](row["transcript_segments"]) {
+		if at, ok := lineOffsets(line); ok && min(at.start, at.end) < right && max(at.start, at.end) > left {
+			return true
+		}
+	}
+	return false
+}
+
 // vouched is transcript_fits_card and _claimed: every line has a real place inside the card and
 // inside one owned window, allowing for float rounding of its offsets. STT can time a word at a
 // single instant inside the card.
@@ -98,7 +113,7 @@ func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
 		return nil, ErrHidden
 	}
 	card := pick(row, "id", "recording", "started_at", "created_at", "finished_at", "status", "visibility", "source",
-		"discarded", "tile_state", "home_step", "v3_derived")
+		"discarded", "tile_state", "home_step", "v3_derived", "starred", "folder_id")
 	card["transcript_segments"] = kept
 	card["structured"] = map[string]any{"title": "", "overview": ""}
 	return card, nil

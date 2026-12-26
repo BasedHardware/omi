@@ -12,6 +12,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/services/account_cutover/account_cutover_gate.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
+import 'package:omi/startup/launch_shell.dart';
+import 'package:omi/startup_auth.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class AccountCutoverBlockingGate extends StatefulWidget {
@@ -62,7 +64,24 @@ class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate>
   }
 
   @override
+  void initState() {
+    super.initState();
+    AccountCutoverRuntime.instance.addListener(_uncoverConfirmedFence);
+  }
+
+  /// A page opened over the product would cover the server's own fence. One this client made up for a
+  /// lost answer clears by itself, so what the reader has open stays.
+  void _uncoverConfirmedFence() {
+    final reason = AccountCutoverRuntime.instance.blockingReason;
+    if (reason == AccountCutoverBlockingReason.confirmedMigration ||
+        reason == AccountCutoverBlockingReason.forceUpgrade) {
+      Navigator.maybeOf(context)?.popUntil((route) => route.isFirst);
+    }
+  }
+
+  @override
   void dispose() {
+    AccountCutoverRuntime.instance.removeListener(_uncoverConfirmedFence);
     _fenceRefreshTimer?.cancel();
     super.dispose();
   }
@@ -78,6 +97,14 @@ class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate>
         _syncFenceRefreshTimer(fenceVisible);
         if (!fenceVisible) {
           return widget.productBuilder?.call(context) ?? widget.child!;
+        }
+
+        if (runtime.blockingReason == AccountCutoverBlockingReason.checkingStatus) {
+          // Asks anew even while an earlier question is still out: the newest answer decides. It replaces
+          // that question, so it needs the same limit.
+          return LaunchWaiting(
+            onRetry: () => unawaited(AccountCutoverRuntime.instance.refresh(waitAtMost: startupAuthTimeout)),
+          );
         }
 
         return AccountCutoverBlockingView(

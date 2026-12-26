@@ -10,6 +10,8 @@ from utils.mcp_server.handlers import conversations as handlers
 from utils.mcp_server.handlers.conversations import ToolExecutionError
 from utils.sync import bridge_pending
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 
 @pytest.mark.parametrize('release', ['pending', 'expired', 'kept'])
 def test_mcp_surfaces_respect_pending_hold(monkeypatch, release):

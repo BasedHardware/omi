@@ -631,6 +631,10 @@ INVENTORY: dict[str, Writer] = {
             'backend/utils/batch_pipeline/record_retry_partial.py::commit',
         ),
     ),
+    'backend/utils/conversations/media_disclosure.py::visible_cards': _writer(
+        NOT_LIVE,
+        "A reader. It performs no Firestore write: 'is_locked' is set on the view that it returns, and the updates are of local sets.",
+    ),
     'backend/utils/conversations/paid_lock_recovery.py::PaidLockRecovery.heal': _writer(
         NOT_LIVE,
         "Writes only {'is_locked': False} (paid_lock_recovery.py:67), and only for rows already locked. It never sets a closed flag or status.",

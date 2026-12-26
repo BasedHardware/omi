@@ -45,7 +45,6 @@ from config.cloud_live_stt import resolve_cloud_live_stt_mode, suppresses_provid
 from config.translation import resolve_ondemand_config
 from routers.listen.contracts import ConversationCaptureOrigin
 from routers.listen.batch_preview import capture_batch_preview
-from utils.batch_pipeline import pendant_journal_shadow
 from utils.other.audio_opus import opus_decode_capacity
 from routers.listen.local_preview import (
     admit_local_preview,
@@ -296,6 +295,11 @@ def _get_lc3() -> Any:
 def _strip_capture_word_ranges(segments: List[Dict[str, Any]]) -> None:
     for segment in segments:
         segment.pop(CAPTURE_WORD_RANGES_KEY, None)
+
+
+def _owner_refused(request: Any) -> bool:
+    refused = getattr(request, 'owner_access_refused', None)
+    return refused is not None and refused.is_set() is True
 
 
 class ListenReceiver(ReplayFilterMixin):
@@ -2049,6 +2053,8 @@ class ListenReceiver(ReplayFilterMixin):
     async def _process_photo(self, image_b64: str, temporary_id: str) -> None:
         photo_id = str(uuid.uuid4())
         await self.host.asend_event(PhotoProcessingEvent(temp_id=temporary_id, photo_id=photo_id))
+        if _owner_refused(self.host.request):
+            return
         try:
             description = await describe_image(self.host.request.uid, image_b64)
             discarded = not description or not description.strip()
@@ -2063,6 +2069,8 @@ class ListenReceiver(ReplayFilterMixin):
         )
 
     async def _handle_image_chunk(self, payload: Dict[str, Any]) -> None:
+        if _owner_refused(self.host.request):
+            return
         chunk = ImageChunkEnvelope.model_validate(payload)
         self._cleanup_expired_image_chunks()
         if chunk.id not in self.image_chunks:
@@ -2442,7 +2450,7 @@ class ListenReceiver(ReplayFilterMixin):
         # without a consumer nothing ever drains these per-channel buffers. Appending regardless (the
         # old behavior) left them growing for the whole session (~64 KB/s for stereo) until the
         # worker ran out of memory, taking every co-located live session down with it.
-        if self.host.audio_bytes_send is not None:
+        if self.host.audio_bytes_send is not None and not _owner_refused(request):
             self.channel_mix_buffers[channel_index].extend(pcm)
             decision = decide_multi_channel_mix(
                 self.channel_mix_buffers, audio_bytes_enabled=self.host.audio_bytes_send is not None
@@ -2820,6 +2828,8 @@ class ListenReceiver(ReplayFilterMixin):
                             if self.host.state.current_conversation_id == previous:
                                 raise RuntimeError('End checkpoint successor unavailable')
                             self._end_checkpoint_owner = None
+                        if _owner_refused(request):
+                            break  # The close is on its way to the phone; sound that still arrives goes nowhere.
                         operation = ReceiveOperation.RESERVE
                         session = getattr(self.host, 'pusher_audio_session', None)
                         reservation = (
@@ -2841,8 +2851,6 @@ class ListenReceiver(ReplayFilterMixin):
                                     or source_claim.get('type') != 'capture_evidence_frame'
                                 ):
                                     raise EdgeProtocolError('bad_claim')
-                            if getattr(request, 'source', None) in ('omi', None):
-                                pendant_journal_shadow.socket(data, source_claim)
                             if len(data) <= 2:
                                 if data:
                                     operation = ReceiveOperation.ARCHIVE
@@ -3005,6 +3013,8 @@ class ListenReceiver(ReplayFilterMixin):
                                         raise asyncio.CancelledError
                                     operation = ReceiveOperation.STT
                                     await self._flush_stt_buffer(buffer)
+                                if _owner_refused(request):
+                                    break  # Refused while this frame waited: it is not passed on either.
                                 operation = ReceiveOperation.PUSHER
                                 if self.host.audio_bytes_send is not None:
                                     if self.capture_timeline_v2 or self.capture_timeline_spans:
@@ -3050,6 +3060,8 @@ class ListenReceiver(ReplayFilterMixin):
                                 buffer.extend(decoded)
                                 operation = ReceiveOperation.STT
                                 await self._flush_stt_buffer(buffer)
+                            if _owner_refused(request):
+                                break
                             operation = ReceiveOperation.PUSHER
                             if self.host.audio_bytes_send is not None:
                                 self.host.audio_bytes_send(

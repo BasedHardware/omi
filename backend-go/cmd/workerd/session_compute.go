@@ -41,7 +41,7 @@ func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batc
 	if err != nil {
 		return nil, err
 	}
-	leases, unreadable, err := s.deliver(ctx, packed)
+	leases, unreadable, err := deliverSessionLeases(packed)
 	if err != nil {
 		// The caller gets an error, so no worker will ever report on any of these.
 		return nil, errors.Join(err, s.undeliver(ctx, packed, unreadable))
@@ -49,7 +49,7 @@ func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batc
 	return leases, nil
 }
 
-// undeliverDelay lets other owners' work go first while one owner's journal cannot be read.
+// undeliverDelay lets other owners' work go first when a chunk is invalid.
 const undeliverDelay = 5 * time.Second
 
 // undeliver gives a failed pull's reservations back with their attempts. Only the unreadable
@@ -71,26 +71,18 @@ func (s sessionGPU) undeliver(ctx context.Context, packed []sessionstore.Lease, 
 	return failed
 }
 
-// deliver checks each reservation and builds its lease. unreadable names the chunk whose own
+// deliverSessionLeases checks each reservation and builds its lease. unreadable names the chunk whose own
 // stored fields stopped the pull.
-func (s sessionGPU) deliver(ctx context.Context, packed []sessionstore.Lease) (leases []batchLeaseWire, unreadable session.IdempotencyKey, err error) {
+func deliverSessionLeases(packed []sessionstore.Lease) (leases []batchLeaseWire, unreadable session.IdempotencyKey, err error) {
 	leases = make([]batchLeaseWire, 0, len(packed))
-	var retry []sessionstore.Lease
-	var journalErr error
 	for _, held := range packed {
 		chunk := held.Chunk
 		var meta session.Metadata
 		if err := json.Unmarshal(chunk.Metadata, &meta); err != nil {
 			return nil, chunk.Key, err
 		}
-		checkErr := s.checkJournalLease(ctx, held, meta)
-		if errors.Is(checkErr, session.ErrDeleted) {
-			continue
-		}
-		if checkErr != nil {
-			retry = append(retry, held)
-			journalErr = checkErr
-			continue
+		if meta.JournalGeneration != nil {
+			return nil, chunk.Key, session.ErrInvalid
 		}
 		if meta.EngineEpoch < 1 {
 			meta.EngineEpoch = 1
@@ -103,14 +95,6 @@ func (s sessionGPU) deliver(ctx context.Context, packed []sessionstore.Lease) (l
 		lease := batch.ExternalLease{Key: key, JobKey: job.Key, Token: held.Token, Attempt: held.Attempt, LeasedUntil: held.Until}
 		leases = append(leases, wireBatchLease(batch.ComputeLease{Lease: lease, Unit: sessionUnit(chunk, key, meta),
 			Operation: queue.OperationID(job.Key, "session-transcribe")}))
-	}
-	if len(retry) > 0 {
-		if len(leases) == 0 {
-			return nil, "", journalErr // Pull gives the whole claim back.
-		}
-		if err := s.undeliver(ctx, retry, ""); err != nil && s.logger != nil {
-			s.logger.Warn("could not return all deferred journal recordings")
-		}
 	}
 	return leases, "", nil
 }
@@ -279,11 +263,8 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 	if len(chunk.Metadata) > 0 && json.Unmarshal(chunk.Metadata, &meta) != nil {
 		return false, session.ErrInvalid
 	}
-	if err = s.store.JournalOpen(ctx, a, meta.JournalGeneration); err != nil {
-		if errors.Is(err, session.ErrDeleted) {
-			return false, nil
-		}
-		return false, err
+	if meta.JournalGeneration != nil {
+		return false, session.ErrInvalid
 	}
 	duration := chunk.CaptureEnd - chunk.CaptureStart
 	if speech != nil && !(*speech >= 0 && *speech <= duration+0.1) {
@@ -324,16 +305,10 @@ func (s sessionGPU) deadLetter(ctx context.Context, a queue.Admitting, key sessi
 
 // releaseStaged decides what happens to a settled chunk's source audio. It is the
 // only server copy, so it stays until the staging lifecycle or a privacy purge
-// removes it. A revoked journal still loses it at once.
+// removes it.
 func (s sessionGPU) releaseStaged(ctx context.Context, a queue.Admitting, c session.Chunk) error {
 	if s.store.KeepStagedAudio {
-		var meta session.Metadata
-		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
-			return session.ErrInvalid
-		}
-		if err := s.store.JournalOpen(ctx, a, meta.JournalGeneration); !errors.Is(err, session.ErrDeleted) {
-			return err
-		}
+		return nil
 	}
 	return s.objects.Delete(ctx, a, c.Key, c.Object)
 }
@@ -371,11 +346,8 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if len(chunk.Metadata) > 0 && json.Unmarshal(chunk.Metadata, &meta) != nil {
 		return session.ErrInvalid
 	}
-	if err = s.store.JournalOpen(ctx, a, meta.JournalGeneration); err != nil {
-		if errors.Is(err, session.ErrDeleted) {
-			return s.fail(ctx, a, key, token, true, nil, receipt)
-		}
-		return err
+	if meta.JournalGeneration != nil {
+		return session.ErrInvalid
 	}
 	unit := sessionUnit(chunk, report.Lease.Key, session.Metadata{})
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(chunk.Object.URI)))
@@ -466,20 +438,4 @@ func (s sessionGPU) attemptCap() int {
 		return s.maxAttempts
 	}
 	return sessionstore.DefaultMaxAttempts
-}
-
-func (s sessionGPU) checkJournalLease(ctx context.Context, held sessionstore.Lease, meta session.Metadata) error {
-	if meta.JournalGeneration == nil {
-		return nil
-	}
-	return s.queue.Tenant(ctx, held.Chunk.UID, func(sc *queue.Scope) error {
-		a := sc.Admitting()
-		err := s.store.JournalOpen(ctx, a, meta.JournalGeneration)
-		if errors.Is(err, session.ErrDeleted) {
-			if _, failErr := s.store.FailGPU(ctx, a, held.Chunk.Key, held.Reservation(), s.attemptCap(), true); failErr != nil {
-				return failErr
-			}
-		}
-		return err
-	})
 }

@@ -23,6 +23,8 @@ from utils.mcp_server.transport import _tools_for_scopes
 from utils.mcp_server import transport
 from utils.mcp_server.auth import MCPAuthContext
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 OWNER = 'synthetic-owner'
 CID = 'synthetic-conversation'
 

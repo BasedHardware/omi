@@ -26,6 +26,7 @@ from database.space_store import FirestoreSpaceStore
 from database.action_item_fence import fenced_action_item_commit
 from database._client import get_firestore_client, run_transactional
 from database.conversation_effect_fence import conversation_tombstoned
+from database.conversation_revisions import ensure_timezone_aware, firestore_revision_datetime
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
@@ -328,12 +329,17 @@ def _nobody_touched(snapshot: Any, row: dict) -> bool | None:
     if row.get('source') not in (None, 'legacy', 'conversation') or row.get('candidate_id') or row.get('exported'):
         return False
     updated_at = row.get('updated_at')
-    written_once = snapshot.create_time == snapshot.update_time
-    if isinstance(updated_at, datetime) and not written_once and updated_at > snapshot.create_time:
-        return False
-    if row.get('source') != 'conversation' or not isinstance(updated_at, datetime):
+    created = firestore_revision_datetime(snapshot.create_time)
+    modified = firestore_revision_datetime(snapshot.update_time)
+    if created is None or modified is None or not isinstance(updated_at, datetime):
         return None
-    if snapshot.create_time - updated_at > WRITE_DELAY:
+    updated_at = ensure_timezone_aware(updated_at)
+    written_once = created == modified
+    if not written_once and updated_at > created:
+        return False
+    if row.get('source') != 'conversation':
+        return None
+    if created - updated_at > WRITE_DELAY:
         return None  # Copied from another database, which kept the last state and lost the times.
     return written_once or not row.get('completed')
 

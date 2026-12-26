@@ -19,11 +19,17 @@ class LocaleProvider extends ChangeNotifier {
 
   bool get isInitialized => _initialized;
 
+  /// The language the reader chose, before this provider exists. Null: none saved yet.
+  static Locale? savedIn(SharedPreferences prefs) {
+    final code = prefs.getString(_localeKey);
+    return code == null ? null : Locale(code);
+  }
+
   Future<void> _loadSavedLocale() async {
     final prefs = await SharedPreferences.getInstance();
-    final localeCode = prefs.getString(_localeKey);
-    if (localeCode != null) {
-      _locale = Locale(localeCode);
+    final saved = savedIn(prefs);
+    if (saved != null) {
+      _locale = saved;
     } else {
       final deviceLocale = WidgetsBinding.instance.platformDispatcher.locale;
       // Check if the device locale is supported
