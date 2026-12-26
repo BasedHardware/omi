@@ -115,6 +115,8 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
   /// through the migration default and therefore remain backward compatible.
   var conversationRole: TranscriptionConversationRole
   var finalizationStrategy: TranscriptionFinalizationStrategy?
+  var localUploadGuard: LocalUploadGuard?
+
   var finalizationReason: TranscriptionFinalizationReason?
   var finalizationStartedAt: Date?
   var finalizationCompletedAt: Date?
@@ -277,10 +279,15 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
     return source == ConversationSource.desktop.rawValue ? .localSegments : .cloudReconcile
   }
 
+  var protectsLocalWords: Bool {
+    localUploadGuard != nil
+      || (!backendSynced && (status == .uploading || effectiveFinalizationStrategy == .localSegments))
+  }
+
   /// Check if this session can be retried. Local-segment uploads hold the only copy of the
   /// transcript and are idempotent server-side, so they never exhaust.
   var canRetry: Bool {
-    effectiveFinalizationStrategy == .localSegments || retryCount < 5
+    localUploadGuard != .held && (effectiveFinalizationStrategy == .localSegments || retryCount < 5)
   }
 
   /// The last attempt was rejected by the backend rather than failing in transit.
@@ -314,6 +321,87 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
     guard canRetry else { return false }
     let timeSinceUpdate = now.timeIntervalSince(updatedAt)
     return timeSinceUpdate >= retryBackoffSeconds
+  }
+}
+
+/// Persisted with the session. A list refresh or a restart cannot clear a pending comparison.
+enum LocalUploadGuard: String, Codable {
+  case awaitingWords
+  case held
+  case recovered
+}
+
+struct LocalUploadReceipt {
+  let generation: Int
+  let conversationID: String
+  let sent: TranscriptionSessionWithSegments
+  let protection: LocalUploadGuard?
+
+  init(
+    generation: Int, sent: TranscriptionSessionWithSegments,
+    clientSessionID: String?,
+    response: APIClient.CreateConversationFromSegmentsResponse,
+    detail: ServerConversation?, cloudFallback: Bool
+  ) {
+    self.generation = generation
+    self.conversationID = response.id
+    self.sent = sent
+    let alternate = !sent.session.canAcceptCompletion(backendId: response.id)
+    let recovery = response.recoveredFromSessionID != nil
+    let verified =
+      detail.map {
+        $0.id == response.id && !response.discarded && Self.covers(sent.segments, with: $0, exact: recovery)
+      } ?? false
+    if response.status == "deleted" || response.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      protection = .held
+    } else if recovery {
+      // Only the upload endpoint can link a separate transcript-only copy to this request.
+      // Equal words on an unrelated conversation are insufficient.
+      protection =
+        verified && response.status == "completed" && detail?.status == .completed
+          && response.recoveredFromSessionID == clientSessionID
+        ? .recovered : .held
+    } else if alternate && !(cloudFallback && verified) {
+      protection = .held
+    } else {
+      protection = verified ? nil : .awaitingWords
+    }
+  }
+
+  static func matchesDeletion(_ session: TranscriptionSessionRecord, conversationID: String, uid: String) -> Bool {
+    guard !conversationID.isEmpty, let id = session.id else { return false }
+    if session.backendId == conversationID { return true }
+    // Even a cloud fallback can be bound to the listen ID. The upload endpoint returns
+    // the canonical from-segments ID for the submitted session when acknowledging deletion.
+    let key = ConversationFinalizationService.localClientConversationId(session: session, sessionId: id)
+    return ConversationDeletionIdentity.fromSegmentsID(uid: uid, clientSessionID: key) == conversationID
+  }
+
+  static func covers(
+    _ local: [TranscriptionSegmentRecord], with detail: ServerConversation, exact: Bool = false
+  ) -> Bool {
+    guard !detail.isFromCache, !detail.deleted, !detail.discarded, detail.transcriptPresenceState == .includedNonEmpty
+    else {
+      return false
+    }
+    // Compaction can change segment boundaries. Preserve word order, case and punctuation.
+    let words = local.flatMap { $0.text.split(whereSeparator: \.isWhitespace) }
+    let remote = detail.transcriptSegments.flatMap { $0.text.split(whereSeparator: \.isWhitespace) }
+    return !words.isEmpty && (exact ? words == remote : remote.starts(with: words))
+  }
+
+  func checkCurrent(_ record: TranscriptionSessionRecord, in database: Database) throws {
+    let original = sent.session
+    guard let id = original.id, record.id == id, !record.deleted, !record.backendSynced,
+      record.status == .uploading, record.finalizationStartedAt == original.finalizationStartedAt,
+      record.clientConversationId == original.clientConversationId, record.backendId == original.backendId
+    else { throw CancellationError() }
+    let current = try String.fetchAll(
+      database, sql: "SELECT text FROM transcription_segments WHERE sessionId = ? ORDER BY segmentOrder",
+      arguments: [id])
+    guard current == sent.segments.map(\.text) else {
+      throw TranscriptionStorageError.invalidState("Local words changed during upload")
+    }
   }
 }
 

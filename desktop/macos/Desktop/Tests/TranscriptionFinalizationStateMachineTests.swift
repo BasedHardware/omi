@@ -107,6 +107,7 @@ private final class FinalizationRecoveryURLStub: URLProtocol {
           """
           {
             "id": "local-fallback-conversation",
+            "transcript_segments": [{"text":"saved transcript for recovery","is_user":false,"speaker":"SPEAKER_00","start":0,"end":1}],
             "created_at": "2026-07-07T10:00:00Z",
             "started_at": "2026-07-07T10:00:00Z",
             "finished_at": "2026-07-07T10:01:00Z",
@@ -1179,7 +1180,7 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     XCTAssertNil(session)
   }
 
-  func testFromSegmentsSuccessWithCompletionConflictMarksRetryableFailure() async throws {
+  func testFromSegmentsSuccessWithUnverifiedAlternateIDStopsWithoutReadingIt() async throws {
     FinalizationRecoveryURLStub.reset()
     setenv("OMI_PYTHON_API_URL", "https://finalization-recovery.test/", 1)
     let config = URLSessionConfiguration.ephemeral
@@ -1217,7 +1218,9 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     let storedSession = try await TranscriptionStorage.shared.getSession(id: sessionId)
     let session = try XCTUnwrap(storedSession)
     XCTAssertEqual(session.status, .failed)
-    XCTAssertEqual(session.retryCount, 1)
+    XCTAssertEqual(session.retryCount, 0)
+    XCTAssertEqual(session.localUploadGuard, .held)
+    XCTAssertFalse(session.canRetry)
     XCTAssertEqual(session.backendId, "existing-backend-id")
     XCTAssertFalse(session.backendSynced)
     let segmentCount = try await TranscriptionStorage.shared.getSegmentCount(sessionId: sessionId)

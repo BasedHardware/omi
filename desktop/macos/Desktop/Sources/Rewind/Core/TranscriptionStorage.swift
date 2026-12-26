@@ -297,7 +297,8 @@ actor TranscriptionStorage {
         return false
       }
 
-      guard record.status != .completed && !record.backendSynced else {
+      guard record.status != .completed && !record.backendSynced && !record.deleted && record.localUploadGuard != .held
+      else {
         log("TranscriptionStorage: Skipping markSessionUploading for completed backend-synced session \(id)")
         return false
       }
@@ -321,21 +322,44 @@ actor TranscriptionStorage {
     id: Int64,
     backendId: String,
     conversationStatus: LocalConversationStatus = .completed,
-    allowBackendIdOverride: Bool = false
+    allowBackendIdOverride: Bool = false,
+    upload: LocalUploadReceipt? = nil
   ) async throws -> Bool {
     let db = try await ensureInitialized()
+    if let upload {
+      let snapshot = await RewindDatabase.shared.getDatabaseQueueWithGeneration()
+      guard snapshot.generation == upload.generation, snapshot.pool === db,
+        backendId == upload.conversationID
+      else { throw CancellationError() }
+    }
 
     let result = try await db.write { database -> (accepted: Bool, telemetry: ConversationCreatedTelemetry?) in
       guard var record = try TranscriptionSessionRecord.fetchOne(database, key: id) else {
         throw TranscriptionStorageError.sessionNotFound
       }
+      guard !record.deleted, record.localUploadGuard != .held else { return (false, nil) }
 
       if record.status == .completed, record.backendSynced, record.backendId == backendId {
         log("TranscriptionStorage: Skipping duplicate completion for session \(id)")
         return (false, nil)
       }
 
-      guard allowBackendIdOverride || record.canAcceptCompletion(backendId: backendId) else {
+      if let upload {
+        try upload.checkCurrent(record, in: database)
+        record.localUploadGuard = upload.protection ?? .awaitingWords
+        if upload.protection == .held {
+          // A successful but unrelated receipt is not a transport failure. Keep both identities
+          // untouched and leave this recording available locally without another automatic POST.
+          record.status = .failed
+          record.lastError = "unverified_upload_receipt"
+          record.updatedAt = Date()
+          try record.update(database)
+          return (false, nil)
+        }
+      }
+      guard
+        allowBackendIdOverride || upload?.protection == .recovered || record.canAcceptCompletion(backendId: backendId)
+      else {
         log(
           "TranscriptionStorage: Skipping conflicting completion for session \(id) (existing: \(record.backendId ?? "nil"), incoming: \(backendId))"
         )
@@ -434,7 +458,7 @@ actor TranscriptionStorage {
   }
 
   /// Delete a session and its segments
-  func deleteSession(id: Int64, expectedGeneration: Int? = nil) async throws {
+  func deleteSession(id: Int64, expectedGeneration: Int? = nil, expectedIdentity: String? = nil) async throws {
     let db = try await ensureInitialized()
 
     if let expectedGeneration {
@@ -442,8 +466,15 @@ actor TranscriptionStorage {
       guard snapshot.generation == expectedGeneration, snapshot.pool === db else { throw CancellationError() }
     }
     // Pin the pool across the write; an owner switch must never retarget this row ID.
+    let owner = RecordingOwnerScope.binding
     let backendId = try await db.write { database in
-      let backendId = try TranscriptionSessionRecord.fetchOne(database, key: id)?.backendId
+      let session = try TranscriptionSessionRecord.fetchOne(database, key: id)
+      if let expectedIdentity {
+        guard let session, session.status == .uploading, !session.backendSynced,
+          LocalUploadReceipt.matchesDeletion(session, conversationID: expectedIdentity, uid: owner)
+        else { throw CancellationError() }
+      }
+      let backendId = session?.backendId
       try database.execute(
         sql: "DELETE FROM transcription_sessions WHERE id = ?",
         arguments: [id]
@@ -1082,6 +1113,10 @@ actor TranscriptionStorage {
           .fetchOne(database)
         {
           if existingSession.deleted, let id = existingSession.id { return (id, false) }
+          // A list refresh is not an upload receipt. Never let it retire a pending outbox row.
+          if existingSession.protectsLocalWords, !existingSession.backendSynced, let id = existingSession.id {
+            return (id, false)
+          }
           // Firestore update_time is the only server freshness authority.
           // Local cache-write time and recording timestamps are unrelated clocks.
           let incomingIsOlder: Bool

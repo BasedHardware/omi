@@ -37,13 +37,24 @@ extension TranscriptionStorage {
 
     try await db.write { database in
       try withConversationCacheScope(cacheScope, generation: cacheGeneration) {
-        guard let session = try TranscriptionSessionRecord.fetchOne(database, key: sessionId), !session.deleted else {
+        guard var session = try TranscriptionSessionRecord.fetchOne(database, key: sessionId), !session.deleted else {
           return
         }
         let existingSegments =
           try TranscriptionSegmentRecord
           .filter(Column("sessionId") == sessionId)
+          .order(Column("segmentOrder").asc)
           .fetchAll(database)
+        if session.protectsLocalWords {
+          guard session.backendSynced, session.backendId == conversation.id,
+            LocalUploadReceipt.covers(existingSegments, with: conversation)
+          else { return }
+          // Release protection only in the transaction that installs a complete server copy.
+          if session.localUploadGuard == .awaitingWords {
+            session.localUploadGuard = nil
+            try session.update(database)
+          }
+        }
         var existingBySegmentId: [String: TranscriptionSegmentRecord] = [:]
         var existingByOrder: [Int: TranscriptionSegmentRecord] = [:]
         for segment in existingSegments {
