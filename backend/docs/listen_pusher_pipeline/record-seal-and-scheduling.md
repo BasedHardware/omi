@@ -5,29 +5,27 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 ## Tiered batch upload coalescing contract
 
 `BATCH_PIPELINE_COALESCING_FREE_WINDOW_SECONDS` (free fresh) and
-`BATCH_PIPELINE_COALESCING_BACKLOG_WINDOW_SECONDS` (free non-fresh) each default
-to **60**; valid extended values are bounded at **900** seconds. Paid, trial and
-unknown entitlement retain 60 seconds and legacy packing. R7-parked backlog
-stays parked. Setting both windows to 60 rolls back new extended holds.
+`BATCH_PIPELINE_COALESCING_BACKLOG_WINDOW_SECONDS` (free non-fresh) default to 60 s,
+cap at 900 s and roll back at 60 s. Paid, trial and unknown retain legacy 60 s
+packing. R7 backlog stays parked.
 
-Accepted hold rows freeze `profile`, `window_seconds` and the first-member
-`release_by`; joining never slides the deadline. `extended_v2` bounds membership
-at 16, source audio at 600 seconds and capture span at 600 seconds, with existing
-byte/file/owner/global quotas unchanged. Missing, expired or incomplete fleet
-capability evidence uses legacy packing; the rollout owner must attest every
-reader/completion release before enabling extended creation. Keep compatible readers until accepted groups finish. Quota saturation keeps
-ordinary admission.
+Accepted rows freeze `profile`, `window_seconds` and the first member's `release_by`.
+Joins cannot delay it. `extended_v2` caps groups at 16 members, 600 s of audio
+and 600 s span. Byte, file, owner and global quotas still apply. Saturation keeps
+ordinary admission. Legacy packing applies without complete, current fleet evidence.
+Attest all readers and completion releases before enabling extension. Retain
+readers until groups finish.
 
-Server-authored `upload_arrived_at` and `upload_entitlement` survive original intakes and merged completion. Entitlement labels are only
-paid/trial/free/unknown.
+Server `upload_arrived_at` and `upload_entitlement` (paid/trial/free/unknown)
+survive intake and merged completion.
 
-- `omi_batch_pipeline_created_units_total` counts first non-shadow unit admission.
-- `omi_batch_pipeline_upload_to_transcript_seconds` measures each accepted original through first durable transcript publication.
+- `omi_batch_pipeline_created_units_total` counts first non-shadow admissions.
+- `omi_batch_pipeline_upload_to_transcript_seconds` times accepted originals to first durable transcript.
   `timing_origin=""` is request arrival. `timing_origin="wal_seal"` covers iOS uploads with a valid `X-Omi-Upload-Wal-Seal-Age-Ms` and
   explicit hold state, and adds device time from the oldest WAL's seal to send. `app_platform` is `ios` or `unknown`; `hold_state` is
   `none|bg300|fg_preview300|fg60|unknown`.
-- `omi_batch_pipeline_inter_upload_gap_seconds` records request-arrival gaps between accepted originals sharing the exact
-  owner/session/coalescing key, only after commit. Labels are `entitlement=paid|trial|free|unknown`, `freshness=fresh|backlog` and
+- `omi_batch_pipeline_inter_upload_gap_seconds` measures post-commit arrival gaps for accepted originals
+  with the same owner/session/coalescing key. Labels are `entitlement=paid|trial|free|unknown`, `freshness=fresh|backlog` and
   `boundary=within_group|between_groups`. Replays, bypasses, missing/reordered clocks, retired/missing heads and final pauses without a next
   upload are unmeasured.
 

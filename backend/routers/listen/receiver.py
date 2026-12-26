@@ -52,6 +52,7 @@ from routers.listen.local_preview import (
     batch_only_live_path,
     note_deferred_stream_closed,
     record_cloud_live_saved_seconds,
+    preview_status_fields,
     rescind_local_preview,
     restore_non_preview_path,
 )
@@ -2514,11 +2515,7 @@ class ListenReceiver(ReplayFilterMixin):
                 await self.host.asend_event(
                     MessageServiceStatusEvent(
                         status='mobile_batch_admission',
-                        mobile_standard_batch=local_preview,
-                        local_preview=True if local_preview else None,
-                        live_words_fallback=(
-                            True if local_preview and getattr(self.host, 'live_words_fallback', False) else None
-                        ),
+                        **preview_status_fields(self.host, local_preview),
                         end_silence_seconds=capture_end_silence_seconds(),
                     )
                 )

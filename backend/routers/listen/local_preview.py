@@ -130,6 +130,14 @@ def admit_local_preview(host) -> bool:
     return host.local_preview_batch
 
 
+def preview_status_fields(host, admitted: bool) -> dict[str, bool | None]:
+    return {
+        'mobile_standard_batch': admitted,
+        'local_preview': True if admitted else None,
+        'live_words_fallback': True if admitted and getattr(host, 'live_words_fallback', False) else None,
+    }
+
+
 def renew_local_preview(host) -> bool:
     """Lease renewal: the kill switch revokes mid-session; nothing else re-admits."""
 
