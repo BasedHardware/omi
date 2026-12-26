@@ -34,6 +34,8 @@ const (
 type Bench struct {
 	Store *docstore.Store
 	Raw   *firestore.Client
+
+	config docstore.Config
 }
 
 // Open returns a bench on a project id no other test uses. Without the emulator the test
@@ -80,17 +82,20 @@ func open(tb testing.TB, proxied string, accounting ...docstore.Accounting) Benc
 		// interceptors and the proxy; an explicit endpoint keeps them.
 		tb.Setenv(HostEnv, "")
 	}
-	store, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: cmp.Or(proxied, host)}, accounting...)
+	config := docstore.Config{Project: project, Emulator: host}
+	storeConfig := config
+	storeConfig.Emulator = cmp.Or(proxied, host)
+	store, err := docstore.Open(ctx, storeConfig, accounting...)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	raw := Raw(tb, docstore.Config{Project: project, Emulator: host})
+	raw := Raw(tb, config)
 	tb.Cleanup(func() {
 		if err := store.Close(); err != nil {
 			tb.Error(err)
 		}
 	})
-	return Bench{Store: store, Raw: raw}
+	return Bench{Store: store, Raw: raw, config: config}
 }
 
 // Raw opens an unfenced client for the emulator database that cfg names.

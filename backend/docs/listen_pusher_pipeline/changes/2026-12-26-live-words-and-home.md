@@ -87,3 +87,9 @@ No flag. Rollback is a revert.
   24 hour bound. Before, the receipt closed at once and the staged copy was erased a day later.
 
 No flags, indexes or backfills.
+
+## Calendar matches at the start of a recording
+
+Enrichment checks the meeting active at recording start against the finished conversation, using the same rules
+as other calendar matches. If the match fails, overlap linking takes over. Listen stamps count as
+`source="stamp"` and desktop Redis mappings as `source="mapped"`.
