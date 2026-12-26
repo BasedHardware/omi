@@ -105,6 +105,47 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     XCTAssertEqual(shown.map(\.id), [])
   }
 
+  /// The server's clock can be ahead of this Mac's, so the copy looks newer than the delete.
+  func testADeletedMemoryStaysDeletedWhenThisMacsClockIsBehind() async throws {
+    let ahead = Date().addingTimeInterval(3600)
+    let all = [memory("one", conversation: nil, updatedAt: ahead), memory("two", conversation: nil, updatedAt: ahead)]
+    try await MemoryStorage.shared.syncServerMemories(all)
+    try await MemoryStorage.shared.deleteMemory(surfacedId: "one")
+    try await MemoryStorage.shared.settlePendingDelete(backendId: "one")
+    try await MemoryStorage.shared.deleteAllMemories(scope: .allIncludingArchive)
+
+    try await MemoryStorage.shared.syncServerMemories(all)
+    let afterOldCopies = try await MemoryStorage.shared.getLocalMemories()
+    XCTAssertEqual(afterOldCopies.map(\.id), [])
+
+    // Learned again later, the same words get the same id.
+    try await MemoryStorage.shared.syncServerMemories([
+      memory("two", conversation: nil, updatedAt: ahead.addingTimeInterval(60))
+    ])
+    let afterNewCopy = try await MemoryStorage.shared.getLocalMemories()
+    XCTAssertEqual(afterNewCopy.map(\.id), ["two"])
+  }
+
+  func testAHiddenMemoryIsNotIndexedAndNotTakenForOneOfThisMac() async throws {
+    let only = memory("only", conversation: "deleted")
+    try await MemoryStorage.shared.syncServerMemories([only])
+    try await deleteConversation("deleted")
+    try await MemoryStorage.shared.hideMemories(ofDeletedConversation: "deleted")
+    let sameWords = memory("same words", conversation: "deleted")
+    let own = try await MemoryStorage.shared.insertLocalMemory(
+      MemoryRecord(content: sameWords.content, category: MemoryCategory.system.rawValue))
+
+    let queue = await RewindDatabase.shared.getDatabaseQueue()
+    let result = try await XCTUnwrap(queue).write { database in
+      try MemoryStorage.reconcileServerMemories([only, sameWords], in: database)
+    }
+    XCTAssertEqual(result.index.map(\.1), [])
+    XCTAssertEqual(result.adopted, 0)
+    let kept = try await MemoryStorage.shared.getMemory(id: XCTUnwrap(own.id))
+    XCTAssertEqual(kept?.deleted, false)
+    XCTAssertNil(kept?.backendId)
+  }
+
   func testAConversationThisMacNeverStoredStaysDeleted() async throws {
     let only = memory("only", conversation: "deleted")
     try await MemoryStorage.shared.syncServerMemories([only])

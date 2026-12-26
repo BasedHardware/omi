@@ -537,6 +537,9 @@ actor MemoryStorage {
         try existingRecord.update(database)
         changed.append(memory.id)
         Self.appendIndexable(existingRecord, into: &index)
+      } else if isHidden {
+        // Nothing to hide here, and a memory of this Mac's own with the same words is not this one.
+        continue
       } else if var orphan =
         try MemoryRecord
         .filter(Column("backendSynced") == false)
@@ -551,7 +554,7 @@ actor MemoryStorage {
         changed.append(memory.id)
         adopted += 1
         Self.appendIndexable(orphan, into: &index)
-      } else if !isHidden {
+      } else {
         do {
           let insertedRecord = try MemoryRecord.from(memory).inserted(database)
           inserted += 1
@@ -573,7 +576,7 @@ actor MemoryStorage {
   }
 
   private static func appendIndexable(_ record: MemoryRecord, into index: inout [(Int64, String)]) {
-    guard let id = record.id, id > 0, !record.content.isEmpty else { return }
+    guard let id = record.id, id > 0, !record.deleted, !record.content.isEmpty else { return }
     index.append((id, record.content))
   }
 
@@ -761,7 +764,8 @@ actor MemoryStorage {
       let db = try await ensureInitialized()
       try await db.write { database in
         try database.execute(
-          sql: "UPDATE memories SET deleted = 1, deletePending = 1, updatedAt = ? WHERE backendId = ?",
+          sql:
+            "UPDATE memories SET deleted = 1, deletePending = 1, updatedAt = \(Self.deletionTime) WHERE backendId = ?",
           arguments: [Date(), backendId]
         )
       }
@@ -770,6 +774,10 @@ actor MemoryStorage {
       HomeKnowledgeCountInvalidation.post()
     }
   }
+  /// The time of a delete, given now. It is later than the copy it deletes even when this
+  /// Mac's clock is behind, so only a newer copy from the server can bring the memory back.
+  private static let deletionTime = "MAX(?, strftime('%Y-%m-%d %H:%M:%f', updatedAt, '+1 second'))"
+
   /// Server ids of memories the user deleted here that the server has not confirmed.
   func getPendingDeleteBackendIds() async throws -> [String] {
     let db = try await ensureInitialized()
@@ -887,7 +895,10 @@ actor MemoryStorage {
         arguments: StatementArguments(Array(arguments.dropFirst()))
       )
       try database.execute(
-        sql: "UPDATE memories SET deleted = 1, updatedAt = ? WHERE \(conditions.joined(separator: " AND "))",
+        sql: """
+          UPDATE memories SET deleted = 1, updatedAt = \(Self.deletionTime)
+          WHERE \(conditions.joined(separator: " AND "))
+          """,
         arguments: StatementArguments(arguments)
       )
       return ids
