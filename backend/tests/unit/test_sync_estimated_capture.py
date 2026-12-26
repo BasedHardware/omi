@@ -12,7 +12,7 @@ from database.batch_engine_pin import EnginePin
 from tests.unit.test_batch_pipeline_audio import pcm
 from tests.unit.test_sync_capture_time_skew import _default_skew, client  # noqa: F401
 from tests.unit.test_sync_future_recovery_admission import RECEIVED, admission, anchors, upload  # noqa: F401
-from utils.batch_pipeline import go_session, go_session_intake, intake, projection, projection_parts
+from utils.batch_pipeline import go_session, go_session_intake, intake_support, projection, projection_parts
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.pcm_overlap import slice_units
@@ -65,7 +65,7 @@ def test_old_receipt_survives_retry(admission, monkeypatch, tmp_path, stamp, mar
     name = f'audio_omi_pcm16_16000{mark}_{stamp}.bin'
     payload = Path(pcm(tmp_path, RECENT, 16000)).read_bytes()
     with monkeypatch.context() as old:
-        old.setattr(intake, 'estimated_capture', lambda unit: False)
+        old.setattr(intake_support, 'estimated_capture', lambda unit: False)
         first = upload(client, name, payload)
     assert first.status_code == 202
     [(item, _)] = staged

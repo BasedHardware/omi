@@ -46,6 +46,19 @@ def estimated_capture(unit) -> bool:
     )
 
 
+def unit_clock_fields(unit, receipt_group):
+    stored = getattr(unit, 'stored_capture_at', None)
+    recovery = getattr(unit, 'recovery_id', None)
+    estimated = estimated_capture(unit)
+    return {
+        'capture_at': unit.capture_at if stored is None else stored,
+        'capture_clock_reset': stored is not None,
+        'capture_time_trust': 'untrusted' if estimated or recovery else None,
+        'estimated_capture': estimated,
+        'receipt_clock_group': receipt_group if recovery else None,
+    }
+
+
 def upload_capture_trust(context):
     return (
         'untrusted' if (context or {}).get('capture_clock_policy') in {FUTURE_CLOCK_POLICY, ESTIMATED_POLICY} else None
