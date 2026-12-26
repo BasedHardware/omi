@@ -9,12 +9,14 @@ import (
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 type deletedTimeSpan struct {
-	Start *float64
-	End   float64
-	SetAt float64 `json:"set_at"`
+	Start *float64 `json:"start"`
+	End   float64  `json:"end"`
+	SetAt float64  `json:"set_at"`
 }
 
 func stamp(seconds float64) *pb.Value {
@@ -44,11 +46,13 @@ func TestDeletedTimeCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases []struct {
-		Name, Verdict string
-		Spans         []deletedTimeSpan
-		Start         *float64
-		Seconds, Now  float64
-		Trusted       bool
+		Name    string            `json:"name"`
+		Verdict string            `json:"verdict"`
+		Spans   []deletedTimeSpan `json:"spans"`
+		Start   *float64          `json:"start"`
+		Seconds float64           `json:"seconds"`
+		Now     float64           `json:"now"`
+		Trusted bool              `json:"trusted"`
 	}
 	if err = json.Unmarshal(raw, &cases); err != nil || len(cases) < 20 {
 		t.Fatalf("%d cases, %v", len(cases), err)
@@ -75,7 +79,8 @@ func TestDeletedTimeCases(t *testing.T) {
 }
 
 func TestOutsideDeletedTime(t *testing.T) {
-	now := float64(time.Now().Unix())
+	at := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	now := float64(at.Unix())
 	everything := deletedTimeDoc(1, deletedTimeSpan{End: now - 60, SetAt: now - 60})
 	old := DeletionBinding{Start: now - 7200, End: now - 7140}
 	fresh := DeletionBinding{Start: now - 30, End: now - 10}
@@ -99,7 +104,7 @@ func TestOutsideDeletedTime(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var judged DeletedTimeVerdict
-			reader := &DeletionReader{Time: test.mode, Judged: func(mode DeletedTimeMode, verdict DeletedTimeVerdict) {
+			reader := &DeletionReader{Time: test.mode, Clock: clock.Fixed{T: at}, Judged: func(mode DeletedTimeMode, verdict DeletedTimeVerdict) {
 				if mode != test.mode {
 					t.Errorf("mode %s", mode)
 				}

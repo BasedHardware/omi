@@ -283,7 +283,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		privacyPool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.Join(err, docs.Close())
 	}
-	deletions.Time, deletions.Judged = cfg.session.deletedTime, judged
+	deletions.Time, deletions.Clock, deletions.Judged = cfg.session.deletedTime, clock.System{}, judged
 	store.ReadDeletion = deletions.Deleted
 	closeRuntime := func() {
 		if closeErr := deletions.Close(); closeErr != nil {

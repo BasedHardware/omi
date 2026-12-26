@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from google.cloud import firestore
+from google.cloud.firestore_v1 import transactional
 
 from config.deleted_time import COLLECTION, DOCUMENT, DeletedSpan, DeletedTimeUnreadable, parse_spans
 from database._client import get_firestore_client, run_transactional
@@ -125,8 +125,8 @@ def _change(
     ref = reference(client, uid)
     user = client.collection('users').document(uid)
 
-    @firestore.transactional
-    def body(transaction):
+    @transactional
+    def body(transaction: Any) -> dict[str, Any]:
         account = user.get(transaction=transaction)
         document = ref.get(transaction=transaction).to_dict()
         if not account.exists:
@@ -136,12 +136,12 @@ def _change(
         if account_deletion_marker_blocks_access(marker_exists=deletion.exists, raw_status=status):
             raise DeletedTimeRefused('the deletion of this account has already started')
         parse_spans(document)
-        before = document or {'version': 1, 'revision': 0, 'spans': []}
+        before: dict[str, Any] = document or {'version': 1, 'revision': 0, 'spans': []}
         # The second look names the state it looked at. Anything else means somebody changed it since.
         if revision is not None and before.get('revision') != revision:
             raise DeletedTimeRefused('the spans changed since you looked: show them again')
         rows = change(list(before['spans']))
-        after = {**before, 'spans': rows}
+        after: dict[str, Any] = {**before, 'spans': rows}
         changed = rows != before['spans']
         if changed:
             after.update(revision=int(before.get('revision') or 0) + 1, updated_at=now)

@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -97,7 +98,7 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || chains.reads != 0 || reader.TimeSet(t.Context(), owner) {
 		t.Fatalf("off: %v %v, %d reads", gone, err, chains.reads)
 	}
-	reader.Time = docstore.DeletedTimeCount
+	reader.Time, reader.Clock = docstore.DeletedTimeCount, clock.System{}
 	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || chains.reads != 1 {
 		t.Fatalf("count: %v %v, %d reads", gone, err, chains.reads)
 	}

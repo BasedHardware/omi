@@ -9,14 +9,18 @@ import (
 
 	firestoreapi "cloud.google.com/go/firestore/apiv1"
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 // DeletionReader uses a field mask so no conversation content crosses this boundary.
 type DeletionReader struct {
 	client   *firestoreapi.Client
 	database string
-	// Time is off unless the binary turns it on. Judged reports each verdict and may be nil.
+	// Time is off unless the binary turns it on. A send check then also needs Clock.
+	// Judged reports each verdict and may be nil.
 	Time   DeletedTimeMode
+	Clock  clock.Clock
 	Judged func(DeletedTimeMode, DeletedTimeVerdict)
 }
 

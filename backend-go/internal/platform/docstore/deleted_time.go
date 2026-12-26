@@ -98,7 +98,7 @@ func (r *DeletionReader) outsideDeletedTime(doc *pb.Document, chunks []DeletionB
 	for _, chunk := range chunks {
 		if err != nil {
 			verdict = DeletedTimeUnreadable
-		} else if judgeDeletedTime(spans, chunk, time.Now()) == DeletedTimeHold {
+		} else if judgeDeletedTime(spans, chunk, r.Clock.Now()) == DeletedTimeHold {
 			verdict = DeletedTimeHold
 		}
 	}
