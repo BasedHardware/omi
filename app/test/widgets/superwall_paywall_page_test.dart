@@ -379,6 +379,22 @@ void main() {
         expect(releasedClose, findsOneWidget);
       });
 
+      testWidgets('its open sheet still signs out after the hold ends', (tester) async {
+        final hold = ValueNotifier<bool>(true);
+        var signOuts = 0;
+        await _pump(tester, _Checkout(), hold: hold, onSignOut: () async => signOuts++);
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        hold.value = false;
+        await tester.pumpAndSettle();
+        expect(account, findsNothing);
+        await tester.tap(find.byKey(const Key('held_account_sign_out')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sign Out'));
+        await tester.pumpAndSettle();
+        expect(signOuts, 1);
+      });
+
       testWidgets('opens signing out and deletion; only a confirmed sign-out signs out', (tester) async {
         var signOuts = 0;
         final done = Completer<void>();

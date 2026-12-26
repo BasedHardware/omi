@@ -24,6 +24,7 @@ import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
 import 'package:omi/pages/onboarding/signup_offers.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
@@ -230,7 +231,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   Future<void> _signOutWhileHeld() async {
     _signingOut = true;
     try {
-      await _useDifferentAccount();
+      _closeEnrollment();
+      await signOutToAuthScreen();
     } catch (_) {
       _signingOut = false;
       rethrow;

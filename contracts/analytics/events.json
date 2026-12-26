@@ -5440,7 +5440,10 @@
             "buy_yearly",
             "buy_monthly",
             "restore",
-            "close"
+            "close",
+            "account_opened",
+            "account_sign_out",
+            "account_delete"
           ]
         },
         "outcome": {

@@ -475,7 +475,10 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
               Positioned(
                 top: MediaQuery.paddingOf(context).top + 8,
                 right: 12,
-                child: HeldAccountButton(onSignOut: _signOut),
+                child: HeldAccountButton(
+                  onSignOut: _signOut,
+                  onAction: (action) => _emitAction(action, SuperwallPaywallActionOutcome.none),
+                ),
               ),
             if (!_presented || _busy) const AbsorbPointer(child: Center(child: OmiSpinner())),
           ],

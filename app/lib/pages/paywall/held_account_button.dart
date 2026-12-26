@@ -4,33 +4,36 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_search_index.dart' show SettingsDestination;
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// "Account", in the corner of a paywall that holds its reader (`PaywallHold`). Settings is behind
 /// Home, which they cannot reach yet, so signing out and deleting the account are here.
 class HeldAccountButton extends StatelessWidget {
-  const HeldAccountButton({super.key, required this.onSignOut});
+  const HeldAccountButton({super.key, required this.onSignOut, required this.onAction});
 
   /// The reader confirmed signing out.
   final VoidCallback onSignOut;
+
+  /// Counts "Account" opened, sign-out confirmed and Delete Account opened, each on its own.
+  final ValueChanged<SuperwallPaywallActionAction> onAction;
 
   // The paywalls are always light, and this matches the Restore label across from it.
   static const _color = Color(0xFF9A9AA0); // omi-ux-allow: color-literal -- fixed light design canvas
 
   Future<void> _signOut(BuildContext context) async {
-    final confirmed = await showOmiConfirm(
-      context,
-      title: context.l10n.signOutQuestion,
-      message: context.l10n.useDifferentAccountMessage,
-      confirmLabel: context.l10n.signOut,
-      destructive: true,
-    );
-    if (confirmed && context.mounted) onSignOut();
+    if (!await confirmSignOut(context)) return;
+    onAction(SuperwallPaywallActionAction.accountSignOut);
+    onSignOut();
   }
 
   void _open(BuildContext context) {
     final l10n = context.l10n;
+    // The hold can end while the sheet is open, and this button goes with it.
+    final page = Navigator.of(context).context;
+    onAction(SuperwallPaywallActionAction.accountOpened);
     unawaited(showOmiSheet<void>(
       context: context,
       title: l10n.account,
@@ -42,7 +45,7 @@ class HeldAccountButton extends StatelessWidget {
           showChevron: false,
           onTap: () {
             Navigator.of(sheet).pop();
-            unawaited(_signOut(context));
+            unawaited(_signOut(page));
           },
         ),
         OmiSettingsRow(
@@ -53,7 +56,8 @@ class HeldAccountButton extends StatelessWidget {
           showChevron: false,
           onTap: () {
             Navigator.of(sheet).pop();
-            unawaited(openSettingsDestination(context, SettingsDestination.deleteAccount));
+            onAction(SuperwallPaywallActionAction.accountDelete);
+            unawaited(openSettingsDestination(page, SettingsDestination.deleteAccount));
           },
         ),
       ]),

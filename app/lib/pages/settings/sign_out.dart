@@ -65,18 +65,24 @@ Future<void> clearPreferencesForSignOut() async {
   await SharedPreferencesUtil().clear(keep: kPreferencesKeptOnSignOut);
 }
 
-/// Asks "Sign Out?" (destructive, confirmed every time) and, on confirm, signs out and returns to
-/// the auth screen. The message says what happens: sign in again; the paired device and app
-/// preferences stay on the phone.
+/// Asks "Sign Out?" (destructive, confirmed every time). The message says what happens: sign in
+/// again; the paired device and app preferences stay on the phone.
+Future<bool> confirmSignOut(BuildContext context) => showOmiConfirm(
+      context,
+      title: context.l10n.signOutQuestion,
+      message: context.l10n.signOutConfirmation,
+      confirmLabel: context.l10n.signOut,
+      destructive: true,
+    );
+
+/// Asks ([confirmSignOut]) and, on confirm, signs out ([signOutToAuthScreen]).
 Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}) async {
-  final confirmed = await showOmiConfirm(
-    context,
-    title: context.l10n.signOutQuestion,
-    message: context.l10n.signOutConfirmation,
-    confirmLabel: context.l10n.signOut,
-    destructive: true,
-  );
-  if (!confirmed) return;
+  if (!await confirmSignOut(context)) return;
+  await signOutToAuthScreen(onSignedOut: onSignedOut);
+}
+
+/// Signs out and returns to the auth screen.
+Future<void> signOutToAuthScreen({VoidCallback? onSignedOut}) async {
   // The caller's context (often the Settings sheet) may be gone after this; route through the
   // root navigator so we always land back on the auth screen.
   final rootCtx = globalNavigatorKey.currentContext;

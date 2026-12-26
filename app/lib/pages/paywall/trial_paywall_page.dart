@@ -1223,7 +1223,16 @@ class _Header extends StatelessWidget {
                 alignment: Alignment.centerRight,
                 child: onClose == null
                     ? switch (onSignOut) {
-                        final signOut? => HeldAccountButton(onSignOut: signOut),
+                        final signOut? => HeldAccountButton(
+                            onSignOut: signOut,
+                            // The app's own page has no Superwall experiment to name.
+                            onAction: (action) => const TypedEvents().emit(SuperwallPaywallAction(
+                              action: action,
+                              outcome: SuperwallPaywallActionOutcome.none,
+                              experimentId: 0,
+                              variantId: 0,
+                            )),
+                          ),
                         null => const SizedBox(width: 44, height: 44),
                       }
                     : Material(

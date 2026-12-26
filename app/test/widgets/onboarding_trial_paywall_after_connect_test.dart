@@ -1420,6 +1420,28 @@ void main() {
       expect(world.count('Paywall Opened'), 1);
     });
 
+    testWidgets('Account opened, sign-out and deletion are counted apart', (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart));
+      List<Object?> actions() => [
+            for (final e in world.flags.events)
+              if (e.$1 == 'Superwall Paywall Action') e.$2['action'],
+          ];
+      await tester.tap(find.byKey(const Key('held_account')));
+      await _settle(tester);
+      expect(actions(), ['account_opened']);
+      await tester.tap(find.byKey(const Key('held_account_sign_out')));
+      await _settle(tester);
+      expect(find.text(lookupAppLocalizations(const Locale('en')).signOutConfirmation), findsOneWidget);
+      expect(actions(), ['account_opened']); // asked, not answered
+      await tester.tap(find.text('Cancel'));
+      await _settle(tester);
+      await tester.tap(find.byKey(const Key('held_account')));
+      await _settle(tester);
+      await tester.tap(find.byKey(const Key('held_account_delete')));
+      await _settle(tester);
+      expect(actions(), ['account_opened', 'account_opened', 'account_delete']);
+    });
+
     testWidgets('leaving the account from the end paywall does not finish onboarding', (tester) async {
       final world = await _launch(tester, step: _lastStep, stored: planned(_hardEnd));
       await leaveLastStep(tester);
