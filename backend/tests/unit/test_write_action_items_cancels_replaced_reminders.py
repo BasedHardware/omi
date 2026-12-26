@@ -177,6 +177,7 @@ class TestDeletionMarker:
                 (*user, 'action_items', 'old-open'): {
                     'conversation_id': 'conv-1',
                     'source': 'conversation',
+                    'updated_at': datetime.now(timezone.utc),
                     'description': 'Send the draft',
                     'due_at': DUE,
                     'completed': False,
