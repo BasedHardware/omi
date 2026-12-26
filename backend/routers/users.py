@@ -2528,12 +2528,12 @@ def get_shared_daily_summary(summary_id: str):
     try:
         if account_deletion_blocks_user_work(uid):
             raise HTTPException(status_code=404, detail='Daily summary not found')
+        summary = daily_summaries_db.get_daily_summary(uid, summary_id, public=True)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Daily summary unavailable') from exc
 
-    summary = daily_summaries_db.get_daily_summary(uid, summary_id)
     if not summary or summary.get('visibility') != 'shared':
         raise HTTPException(status_code=404, detail='Daily summary not found')
 
