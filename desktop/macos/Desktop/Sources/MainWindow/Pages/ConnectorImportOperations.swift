@@ -215,7 +215,7 @@ enum ConnectorImportOperations {
       // Phase 1: wait until the account is linked (callback completed).
       var linked: XConnectionStatus?
       for _ in 0..<60 {
-        try? await Task.sleep(for: .seconds(2))
+        try await Task.sleep(for: .seconds(2))
         if let status = try? await APIClient.shared.xConnectionStatus(), status.connected {
           linked = status
           break
@@ -244,7 +244,7 @@ enum ConnectorImportOperations {
         )
         // Done once the backend clears the syncing flag, even if the account has no importable posts.
         if importCompleted { break }
-        try? await Task.sleep(for: .seconds(2))
+        try await Task.sleep(for: .seconds(2))
       }
 
       let message = xImportCompletionMessage(
