@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api_fallback.dart';
@@ -12,8 +13,10 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/home/home_prompt_gate.dart' show kPromptBlockingCallStates;
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
+import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
@@ -22,6 +25,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/ui/prompts/prompt_queue.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
@@ -44,11 +48,12 @@ enum PaywallMoment {
 }
 
 /// A feature a free reader reached for, where Omi Pro is shown before (or, for the ones with a [beat],
-/// just after) the feature does exactly what it does today. Nothing here is locked by it.
+/// just after) the feature does exactly what it does today. Nothing here is locked by it. A caller asks
+/// only once it knows the feature can do its work: an offer in front of a failure is never shown.
 enum ProMoment {
   speakerNaming('speaker_naming', beat: _settle),
 
-  /// The plan has no call left (free accounts have none at all): offered on every tap, not once.
+  /// The plan has no call left (free accounts have none at all).
   phoneCalls('phone_calls'),
   summaryTemplate('summary_template'),
   regenerateSummary('regenerate_summary'),
@@ -95,7 +100,7 @@ abstract final class ValueMomentPaywall {
   }) {
     if (_spent(moment) || PaywallPacing.shownRecently() || !ownsOmi(conversation)) return false;
     if (_yieldsToHomeOffer(moment)) return false;
-    if (moment == PaywallMoment.ahaFirstSummary && !_summarized(conversation)) return false;
+    if (moment == PaywallMoment.ahaFirstSummary && !summarized(conversation)) return false;
     if (usage != null && !mayOffer(usage, moment)) return false;
     // At the cloud cap the free plan's own sheet (upgrade first, this phone second) is the offer.
     if (moment == PaywallMoment.freeCap && usage != null && FreemiumSwitchHandler.freeCapEligible(usage)) return false;
@@ -135,7 +140,8 @@ abstract final class ValueMomentPaywall {
   static bool _yieldsToHomeOffer(PaywallMoment moment) =>
       moment != PaywallMoment.freeCap && PaywallPacing.homeOfferSeen;
 
-  static bool _summarized(ServerConversation conversation) =>
+  /// [conversation] is finished and open to this reader.
+  static bool summarized(ServerConversation conversation) =>
       conversation.status == ConversationStatus.completed &&
       !conversation.isLocked &&
       !conversation.discarded &&
@@ -147,9 +153,16 @@ abstract final class ValueMomentPaywall {
   /// No Pro moment within this of any other paywall, so there is at most one a day.
   static const proMomentGap = Duration(hours: 24);
 
-  /// At most this many Pro moments in [proMomentSpan]. The phone-call limit is outside both.
+  /// At most this many Pro moments in [proMomentSpan].
   static const proMomentCap = 4;
   static const proMomentSpan = Duration(days: 30);
+
+  /// Phone calls get no offer while their screens are hidden, whatever route still reaches them.
+  @visibleForTesting
+  static bool phoneCallsVisible = PhoneCallsFeature.visible;
+
+  /// How long an offer that follows a save waits for it.
+  static const _saveWait = Duration(seconds: 3);
 
   static ProMoment? _proMomentInHand;
 
@@ -157,28 +170,35 @@ abstract final class ValueMomentPaywall {
   /// and their action should go on: at once for everyone else, and after any error or slow answer.
   /// False only for a second tap while the first one's paywall is still on its way.
   /// With [liveScreen] (the live transcript) even background wear holds the offer back.
+  /// Both arms are counted where the offer is allowed ([_countReached]); control then goes on.
   static Future<bool> proMoment(BuildContext context, ProMoment moment, {bool liveScreen = false}) async {
     if (_proMomentInHand == moment) return false;
-    if (_proMomentInHand != null || !mayShowPro(context, moment, liveScreen: liveScreen)) return true;
+    final arm = _arm;
+    if (_proMomentInHand != null || arm == null || !_allowed(context, moment, liveScreen: liveScreen)) return true;
     _proMomentInHand = moment;
     try {
       final navigator = Navigator.of(context);
       if (moment.beat > Duration.zero) await Future<void>.delayed(Duration.zero);
       final screen = _topRoute(navigator);
       if (moment.beat > Duration.zero) await Future<void>.delayed(moment.beat);
-      bool stillAllowed() =>
+      bool stillAllowed({bool holding = false, bool covered = false}) =>
           context.mounted &&
           navigator.mounted &&
-          identical(_topRoute(navigator), screen) &&
-          mayShowPro(context, moment, liveScreen: liveScreen);
+          (covered || identical(_topRoute(navigator), screen)) &&
+          _arm == arm &&
+          _allowed(context, moment, liveScreen: liveScreen, holding: holding || covered);
       if (!context.mounted || !stillAllowed()) return true;
       final capture = context.read<CaptureProvider?>();
+      final hasOmi = pairedOmi();
+      bool omiRecording() => capture?.recordingState == RecordingState.deviceRecord;
+      _countReached(moment, arm, hasOmi: hasOmi, omiRecording: omiRecording());
+      if (arm != 'test') return true;
       await PaywallRouter.openProMoment(
         context,
         source: moment.source,
         stillAllowed: stillAllowed,
-        hasOmi: pairedOmi(),
-        omiRecording: () => capture?.recordingState == RecordingState.deviceRecord,
+        hasOmi: hasOmi,
+        omiRecording: omiRecording,
         onShown: () => _proMomentShown(moment),
       );
     } catch (error) {
@@ -191,12 +211,48 @@ abstract final class ValueMomentPaywall {
     return true;
   }
 
-  /// Whether [moment] would open a paywall for this account right now. Every unknown answer is no.
-  static bool mayShowPro(BuildContext context, ProMoment moment, {bool liveScreen = false}) {
-    final prefs = SharedPreferencesUtil();
-    if (ServerExperiments.instance.arm(enabledFlag, fallback: 'control', known: const {'control', 'test'}) != 'test') {
-      return false;
+  /// [proMoment] for something already done: once [saved] says it was kept, and only if that is soon
+  /// and the reader is still on the page.
+  static Future<void> proMomentAfterSave(
+    BuildContext context,
+    ProMoment moment,
+    Future<bool> saved, {
+    bool liveScreen = false,
+  }) async {
+    if (!await saved.timeout(_saveWait, onTimeout: () => false)) return;
+    if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return;
+    await proMoment(context, moment, liveScreen: liveScreen);
+  }
+
+  /// The phone will not ask for [permission] again, so what needs it cannot start. Unknown is yes: no offer.
+  static Future<bool> refused(Permission permission) async {
+    try {
+      final status = await permission.status.timeout(const Duration(seconds: 1));
+      return status.isPermanentlyDenied || status.isRestricted;
+    } catch (error) {
+      // omi-ux-allow: silent-catch -- only the offer is left out; the feature itself reports what is wrong
+      Logger.warning('Pro moment: no answer about $permission: $error');
+      return true;
     }
+  }
+
+  /// Whether [proMoment] would do anything for this account right now, in either arm.
+  static bool mayReachPro(BuildContext context, ProMoment moment, {bool liveScreen = false}) =>
+      _arm != null && _allowed(context, moment, liveScreen: liveScreen);
+
+  /// The account's arm, or null outside the experiment and for an arm this build does not know.
+  static String? get _arm {
+    final arm = ServerExperiments.instance.arm(enabledFlag, fallback: '', known: const {'control', 'test'});
+    return arm.isEmpty ? null : arm;
+  }
+
+  /// Whether this account may be offered [moment] right now, the same in both arms. Every unknown
+  /// answer is no. [holding]: this moment's own paywall is the one on its way to the screen.
+  static bool _allowed(BuildContext context, ProMoment moment, {required bool liveScreen, bool holding = false}) {
+    final prefs = SharedPreferencesUtil();
+    if (moment == ProMoment.phoneCalls && !phoneCallsVisible) return false;
+    // Offline the feature behind the offer cannot finish, and neither can a purchase.
+    if (context.read<ConnectivityProvider?>()?.isConnected != true) return false;
     if (prefs.uid.isEmpty || !prefs.onboardingCompleted) return false;
     final usage = context.read<UsageProvider?>();
     final subscription = usage?.subscription;
@@ -211,8 +267,8 @@ abstract final class ValueMomentPaywall {
     if (_recording(context, liveScreen: liveScreen) || _deleting(context)) return false;
     // A store review asked for while they read is never stacked with a paywall.
     if (moment.beat > Duration.zero && AppReviewService().requestedThisSession) return false;
-    if (moment == ProMoment.phoneCalls) return !PaywallPacing.shownRecently(within: Duration.zero);
-    if (PaywallPacing.shownRecently(within: proMomentGap)) return false;
+    if (PaywallPacing.offerDeclined || PaywallPacing.shownRecently(within: proMomentGap, holding: holding))
+      return false;
     final since = DateTime.now().subtract(proMomentSpan).millisecondsSinceEpoch;
     final shown = _proMomentsShown();
     return !shown.any((entry) => entry.source == moment.source) &&
@@ -287,8 +343,21 @@ abstract final class ValueMomentPaywall {
           if (entry.split(':') case [final source, final at]) (source: source, at: int.tryParse(at) ?? 0),
       ];
 
+  /// The experiment's denominator: this account reached [moment], once per moment, in either arm and
+  /// whether or not a paywall then opens. Only an account's first one compares the arms: after it,
+  /// the paywall it opened holds back later moments in `test` alone.
+  static void _countReached(ProMoment moment, String arm, {required bool hasOmi, required bool omiRecording}) {
+    final key = 'proMomentsReached:${SharedPreferencesUtil().uid}';
+    final reached = SharedPreferencesUtil().getStringList(key);
+    if (reached.contains(moment.source)) return;
+    if (!AnalyticsManager()
+        .proMomentReached(enabledFlag, arm, source: moment.source, hasOmi: hasOmi, omiRecording: omiRecording)) {
+      return;
+    }
+    unawaited(SharedPreferencesUtil().saveStringList(key, [...reached, moment.source]));
+  }
+
   static void _proMomentShown(ProMoment moment) {
-    if (moment == ProMoment.phoneCalls) return;
     final shown = SharedPreferencesUtil().getStringList(_proMomentsShownKey);
     unawaited(SharedPreferencesUtil()
         .saveStringList(_proMomentsShownKey, [...shown, '${moment.source}:${DateTime.now().millisecondsSinceEpoch}']));

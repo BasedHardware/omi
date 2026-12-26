@@ -76,7 +76,10 @@ class OnboardingStepScaffold extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 40),
-          Expanded(child: content),
+          // Fills the room there is; on a short window it scrolls instead of overflowing.
+          Expanded(
+            child: CustomScrollView(slivers: [SliverFillRemaining(hasScrollBody: false, child: content)]),
+          ),
           if (bottomAction != null) ...[bottomAction!, const SizedBox(height: 24)],
         ],
       ),

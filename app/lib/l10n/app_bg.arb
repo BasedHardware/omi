@@ -5441,5 +5441,6 @@
     "freshKickerAlmostThere": "Почти готово",
     "freshUseOnMac": "Използвайте Omi на своя Mac",
     "freshWhileYouWait": "Докато чакате",
-    "freshTrialReminder": "Ще ви напомним, преди пробният ви период да изтече."
+    "freshTrialReminder": "Ще ви напомним, преди пробният ви период да изтече.",
+    "doubleTapAskOmi": "Попитай Omi (единичното докосване е изключено)"
 }

@@ -15,6 +15,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import record_pause_custody as custody
+from database import record_repair_hold as repair_hold
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
@@ -260,6 +261,8 @@ def apply_backfill(store, plan, approved_digest):
             if reason:
                 observation.update(job=entry['job'], row=row)
                 return reason
+            if repair_hold.is_held(uid, cid):
+                return 'repair_hold'
             tx.check_privacy(uid, (cid,), expected_generation=entry['job']['privacy_generation'])
             job = registration(tx, uid, cid, row, plan['server_flags'])
             # Telemetry can change between planning and apply. It grants no seal authority.
