@@ -109,6 +109,7 @@ _SOURCE_FIELDS = [
 _Window = tuple[datetime, datetime]
 # A row, and its deletion marker: the id a merge wrote there, or True.
 _Source = tuple[dict[str, Any] | None, str | bool]
+_SourceCheck = Callable[[str, dict[str, Any]], bool]
 # Sources by id, deletion markers by path and pairing anchors by device, read once for a page of cards.
 _Page = tuple[dict[str, _Source], dict[str, bool], dict[Any, datetime | None]]
 
@@ -406,16 +407,23 @@ def _stamp(view: dict[str, Any], row: dict[str, Any], reads: list[datetime | Non
         view['updated_at'] = max([own, *(at for at in reads if at)])
 
 
-def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _Source]:
+def _load(
+    client: Any, user: Any, ids: list[str], *, source_check: _SourceCheck | None = None, **limits: Any
+) -> dict[str, _Source]:
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
-    snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits)
+    fields = [*_SOURCE_FIELDS, 'uid'] if source_check is not None else _SOURCE_FIELDS
+    snapshots = client.get_all(refs, field_paths=fields, **limits)
     rows: dict[str, dict[str, Any] | None] = {
         doc.reference.path: {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
         for doc in snapshots
     }
     found = [(ref.id, rows[ref.path], rows[marker.path]) for ref, marker in pairs]
+    if source_check is not None:
+        for rid, row, _ in found:
+            if row is not None and not source_check(rid, row):
+                raise ValueError
     return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
 
@@ -468,6 +476,7 @@ def _resolve_source(
     user: Any,
     sources: dict[str, _Source],
     anchors: dict[Any, datetime | None] | None = None,
+    source_check: _SourceCheck | None = None,
 ) -> tuple[dict[str, Any] | None, bool, bool]:
     """Follow only same-owner merge donors with reciprocal live lineage.
 
@@ -478,7 +487,7 @@ def _resolve_source(
         if rid in seen:
             raise ValueError
         if rid not in sources:
-            sources.update(_load(client, user, [rid]))
+            sources.update(_load(client, user, [rid], source_check=source_check))
         source, marker = sources[rid]
         if source is None and not marker and not seen:
             return None, False, False
@@ -543,10 +552,19 @@ def project_card(
     firestore_client: Any = None,
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
+    source_check: _SourceCheck | None = None,
 ) -> dict[str, Any] | None:
     """What may be shown of a card. None also when that cannot be read now (``read_card`` tells the two apart)."""
     try:
-        card = read_card(uid, cid, row, firestore_client=firestore_client, owner=owner, resolved_merges=resolved_merges)
+        card = read_card(
+            uid,
+            cid,
+            row,
+            firestore_client=firestore_client,
+            owner=owner,
+            resolved_merges=resolved_merges,
+            source_check=source_check,
+        )
     except CardUnreadable:
         return None
     return card.view
@@ -562,6 +580,7 @@ def read_card(
     resolved_merges: dict[str, str] | None = None,
     page: _Page | None = None,
     listed: bool = False,
+    source_check: _SourceCheck | None = None,
 ) -> CardRead:
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
@@ -580,7 +599,7 @@ def read_card(
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
-        sources = page[0] if page else _load(client, user, ids)
+        sources = page[0] if page else _load(client, user, ids, source_check=source_check)
         anchors = page[2] if page else None
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
@@ -593,7 +612,7 @@ def read_card(
         reads: list[datetime | None] = []
         withheld = uncertain = missing = withdrawn = False
         for rid in dict.fromkeys(ids):
-            source, blocked, gone = _resolve_source(uid, rid, client, user, sources, anchors)
+            source, blocked, gone = _resolve_source(uid, rid, client, user, sources, anchors, source_check)
             if source is None:
                 uncertain = missing = True
                 continue

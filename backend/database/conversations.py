@@ -3839,9 +3839,9 @@ def export_owner_mismatch(uid: str, row: Mapping[str, Any]) -> bool:
     )
 
 
-def _read_export_conversation(doc, uid, deadline, *, permitted):
+def _read_export_conversation(doc, uid, deadline, *, permitted, marked: bool | None):
     raw = doc.to_dict()
-    if not permitted(raw):
+    if not permitted(raw, marked=bool(marked)):
         return None
     if not transcript_multipart.is_multipart((raw or {}).get('transcript_segments')):
         return prepare_conversation_for_read(raw, uid)
@@ -3859,8 +3859,20 @@ def _read_export_conversation(doc, uid, deadline, *, permitted):
         transcript_pointer.clear_memo()
         deadline = transcript_multipart.ReadDeadline.start()
         with transcript_multipart.use_read_deadline(deadline):
-            latest = doc.reference.get(timeout=deadline.remaining(), retry=None).to_dict()
-            if not permitted(latest):
+            if marked is None:
+                latest = doc.reference.get(timeout=deadline.remaining(), retry=None).to_dict()
+            else:
+                # Refresh both authorities in the same round trip. A partial response
+                # cannot authorize a retry, and BatchGet does not promise request order.
+                marker = db.document(f'users/{uid}/deleted_conversations/{doc.id}')
+                pair = db.get_all([doc.reference, marker], timeout=deadline.remaining(), retry=None)
+                found = {snap.reference.path: snap for snap in pair}
+                if marker.path not in found or doc.reference.path not in found:
+                    raise conversation_markers.MarkerReadUnavailable('Incomplete export refresh')
+                marked = found[marker.path].exists
+                latest = found[doc.reference.path].to_dict()
+            deadline.remaining()
+            if not permitted(latest, marked=bool(marked)):
                 return None
             prepared = prepare_conversation_for_read(latest, uid)
             deadline.remaining()
@@ -3910,7 +3922,11 @@ def iter_all_conversations(
             check_portability_read()
             # Validate the exact snapshot before hydration, including a multipart refresh.
             conv = _read_export_conversation(
-                doc, uid, deadline, permitted=partial(permitted, cid=doc.id, marked=doc.id in deleted)
+                doc,
+                uid,
+                deadline,
+                permitted=partial(permitted, cid=doc.id),
+                marked=doc.id in deleted if on_read is not None else None,
             )
             if conv is None:
                 continue

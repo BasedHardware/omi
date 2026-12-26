@@ -11,8 +11,8 @@ from database import conversation_tombstones, conversations
 from database.recording_cuts import _cut_patch
 from services.users import data_export
 from services.users.export_audio import ExportAudio
-from tests.unit.test_data_export_cursor_pagination import _Doc, _Firestore
-from tests.unit.test_pre_pairing_quarantine_export import _doc, export_env
+from tests.unit.test_data_export_cursor_pagination import _Firestore
+from tests.unit.test_pre_pairing_quarantine_export import _doc, _FakeExportDb, export_env
 
 
 @pytest.mark.parametrize('stream', [False, True])
@@ -89,6 +89,18 @@ def read(request):
 
 
 @pytest.mark.parametrize('owner', [UID, 'other'])
+def test_card_and_source_share_the_account_policy(export_env, read, owner):
+    card = _doc('card', started_at=NOW, quarantined=False)
+    card['v3_recording_ids'] = ['source']
+    source = _doc('source', started_at=NOW, quarantined=False, recording=True)
+    source.update(uid=owner, claims=[dict(conversation_id='card', start=NOW, end=card['finished_at'])])
+    export_env(NOW, {'source': source}, [card])
+    result = read()
+    assert [row['id'] for row in result['conversations']] == (['card'] if owner == UID else [])
+    assert result.get('export_complete', True) is (owner == UID)
+
+
+@pytest.mark.parametrize('owner', [UID, 'other'])
 @pytest.mark.parametrize(
     'patch',
     [
@@ -146,7 +158,8 @@ def test_removed_claim_cannot_return_in_other_sections(account, read, monkeypatc
     assert 'excluded-' not in json.dumps(result)
 
 
-def test_batch_marker_and_refreshed_owner(account, read, monkeypatch):
+@pytest.mark.parametrize('state', ['changed', 'removed', 'missing', 'kept'])
+def test_batch_marker_and_refreshed_owner(account, read, monkeypatch, state):
     batches = []
 
     def deleted(uid, ids):
@@ -155,20 +168,43 @@ def test_batch_marker_and_refreshed_owner(account, read, monkeypatch):
 
     monkeypatch.setattr(conversations, 'export_deleted_ids', deleted)
     doc = account[1]
-    latest = _Doc(doc.id)
-    latest.fields = dict(doc.fields, uid='other', recording=True, v3_audio_purge_pending=True)
+    latest = dict(doc.fields)
+    if state == 'changed':
+        latest.update(uid='other', recording=True, v3_audio_purge_pending=True)
     doc.fields['transcript_segments'] = {'format': conversations.transcript_multipart.FORMAT}
-    doc.reference = SimpleNamespace(get=Mock(return_value=latest))
+    user = _FakeExportDb(NOW, {doc.id: latest}).collection('users').document(UID)
+    doc.reference = user.collection('conversations').document(doc.id)
+    marker = user.collection('deleted_conversations').document(doc.id)
+
+    def refresh(refs, *, timeout, retry):
+        assert retry is None and timeout > 0
+        assert refs == [doc.reference, marker]
+        if state == 'missing':
+            return [doc.reference.get()]
+        return [SimpleNamespace(reference=marker, exists=state == 'removed'), doc.reference.get()]
+
+    batch = Mock(side_effect=refresh)
+    monkeypatch.setattr(conversations.db, 'get_all', batch, raising=False)
+    monkeypatch.setattr(conversations.db, 'document', lambda key: marker if key == marker.path else conversations.db)
 
     def prepare(row, uid):
         assert row['id'] == 'doc-1' and row['uid'] == uid
+        if not isinstance(row['transcript_segments'], dict):
+            assert state == 'kept'
+            return row
         raise conversations.transcript_pointer.MultipartPointerReadExpired('fixture')
 
     monkeypatch.setattr(conversations, 'prepare_conversation_for_read', prepare)
-    result = read()
-    assert result['conversations'] == [] and result['export_complete'] is False
-    assert result['recording_redactions'] == {'applied': True}
-    doc.reference.get.assert_called_once()
+    if state == 'missing':
+        with pytest.raises(conversations.conversation_markers.MarkerReadUnavailable):
+            read()
+    else:
+        result = read()
+        assert [row['id'] for row in result['conversations']] == (['doc-1'] if state == 'kept' else [])
+        if state == 'changed':
+            assert result['export_complete'] is False
+            assert result['recording_redactions'] == {'applied': True}
+    batch.assert_called_once()
     assert batches == [['doc-0', 'doc-1']]
 
 

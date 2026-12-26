@@ -30,6 +30,10 @@ _VOICE_SAMPLES = (
 )
 
 
+def has_voice_samples(rows: Iterable[Row]) -> bool:
+    return any(row.get(key) for row in rows for key in (*_VOICE_SAMPLES, 'speaker_embedding'))
+
+
 def _names(value: Any) -> set[str]:
     """The ids one stored scalar can name, such as ``conversations/<id>#<line>`` or ``conversation:<id>:item``."""
     return set(re.split(r'[/#:]', value)) if isinstance(value, str) and _ID.fullmatch(value) else set()

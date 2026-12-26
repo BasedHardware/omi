@@ -474,13 +474,27 @@ def test_under_a_hold_the_sample_is_hidden_and_kept_until_the_delete_after_it(wo
     assert bucket.gone == ['a.wav'] and bucket.files == {'b.wav'}
 
 
-def test_the_account_export_leaves_out_what_a_hold_keeps(world, export_env, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize('late', [False, True])
+@pytest.mark.parametrize('stream', [False, True])
+def test_the_account_export_leaves_out_what_a_hold_keeps(world, export_env, monkeypatch, late, stream):  # noqa: F811
     path = add_person(world, 'held', (SOURCE, 'a.wav'))
-    delete_voice_samples_taught_from(UID, [SOURCE], retain=True)
     export_env(datetime(2026, 12, 16, tzinfo=timezone.utc), {}, [])
+
+    def update(_uid):
+        delete_voice_samples_taught_from(UID, [SOURCE], retain=True)
+        return []
+
+    if late:
+        monkeypatch.setattr(data_export, '_list_user_collections', update)
+    else:
+        update(UID)
     monkeypatch.setattr(data_export, 'get_people', lambda uid, **kwargs: [deepcopy(world.store.rows[path])])
-    text = ''.join(data_export.iter_user_data_export(UID))
-    assert [person['name'] for person in json.loads(text)['people']] == ['Synthetic held']
+    read = data_export.iter_user_data_export_streaming if stream else data_export.iter_user_data_export
+    text = ''.join(read(UID))
+    result = json.loads(text)
+    assert [person['name'] for person in result['people']] == ['Synthetic held']
+    assert result['export_complete'] is False
+    assert result['export_notice'] == 'Some data was not included in this copy.'
     assert 'a.wav' not in text and SOURCE not in text
 
 

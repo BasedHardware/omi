@@ -18,7 +18,7 @@ from database.recording_cuts import SEND_BLOCKED
 from utils.retrieval.frame_request_storage import download_frame_request_pixels
 from database.users import get_people, get_user_profile
 from models.pre_pairing_quarantine import is_withheld
-from services.users.data_export_sources import ExportSources
+from services.users.data_export_sources import ExportSources, has_voice_samples
 from services.users.export_audio import ExportAudio
 from services.users import data_export_iterators as _export_iterators
 from services.users import data_export_registry as registry
@@ -300,6 +300,12 @@ def _export_manifest(found: set[str]) -> JsonRecord:
     }
 
 
+def _export_people(uid: str) -> tuple[list[JsonRecord], bool]:
+    rows = cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
+    people = [{key: value for key, value in row.items() if key != HELD_KEY} for row in rows]
+    return people, any(row.get(HELD_KEY) for row in rows)
+
+
 def _iter_user_data_export_from_spool(
     uid: str, memories_spool: IO[str] | None, audio: ExportAudio | None = None, *, recheck: bool = False
 ) -> Iterator[str]:
@@ -324,12 +330,32 @@ def _iter_user_data_export_from_spool(
             restricted = True
         if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
             redirects: dict[str, str] = {}
+
+            def source_check(rid, source):
+                if not conversations_db.export_owner_mismatch(uid, source):
+                    return True
+                # A source may be on a later page. Decide from the same masked
+                # snapshot as the card view, including every merge hop.
+                for key in (rid, conv_id):
+                    sources.exclude(key)
+                    quarantined_conv_ids.add(key)
+                    if audio is not None:
+                        audio.block(key, 'unrecognized')
+                return False
+
             # Even a locally redacted card must still respect its sources.
             candidate = visible.row
             if candidate is not conv:
                 candidate = dict(candidate, v3_recording_ids=conv['v3_recording_ids'])
             projected = (
-                project_card(uid, conv_id, candidate, firestore_client=conversations_db.db, resolved_merges=redirects)
+                project_card(
+                    uid,
+                    conv_id,
+                    candidate,
+                    firestore_client=conversations_db.db,
+                    resolved_merges=redirects,
+                    source_check=source_check,
+                )
                 if isinstance(conv_id, str) and conv_id
                 else None
             )
@@ -470,7 +496,7 @@ def _iter_user_data_export_from_spool(
 
     if recheck:
         if audio is not None:
-            audio.complete = not incomplete
+            audio.complete = not incomplete and not _export_people(uid)[1]
         return
 
     whole = frozenset(whole_conv_ids)
@@ -519,13 +545,13 @@ def _iter_user_data_export_from_spool(
         {key: _section_rows(uid, path, whole, sources) for key, path in registry.section('jit_data').items()},
     )
 
-    # Soft-dismissed people stay in the user's portable archive even though
-    # normal product and MCP reads hide them.
-    people = [
-        {key: value for key, value in person.items() if key != HELD_KEY}
-        for person in cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
-    ]
-    yield '  "people": ' + _dumps_record(list(sources.people(people)), indent=2) + ",\n"
+    # A stream cannot retract bytes. Delay profiles with samples until the
+    # final read, after potentially slow image and nested-record sections.
+    people, omitted = _export_people(uid)
+    defer_people = has_voice_samples(people)
+    if not defer_people:
+        yield '  "people": ' + _dumps_record(list(sources.people(people)), indent=2) + ",\n"
+    del people
 
     # Plugins-service connections (Notion CRM, Zapier, Multion) live outside users/{uid}.
     plugin_state = export_plugin_user_state(uid)
@@ -666,6 +692,12 @@ def _iter_user_data_export_from_spool(
     yield from _yield_nested_records(uid, found, whole_conv_ids)
     yield ',\n  "export_manifest": ' + _dumps(_export_manifest(found), indent=2)
 
+    people, now_omitted = _export_people(uid)
+    if defer_people:
+        yield ',\n  "people": ' + _dumps_record(list(sources.people(people)), indent=2)
+    if omitted or now_omitted:
+        incomplete = True
+        yield ',\n  "export_notice": "Some data was not included in this copy."'
     yield "\n"
 
     if restricted:
