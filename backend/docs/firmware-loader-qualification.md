@@ -45,12 +45,3 @@ release metadata, and deploy the backend and app integration through normal
 approval. Old clients omit evidence and cannot receive that guarded candidate.
 A .25 app-only evidence addition cannot bootstrap unknown .21 devices into a
 qualified cohort. Do not add hashes based only on successful daily driving.
-
-## Local verification
-
-`backend/tests/unit/test_firmware_bootloader.py` exercises real metadata parsing
-and mocked GitHub reads for all three HTTP routes, malformed/missing/nonmatching
-hashes, list policy, blocked and audience precedence, rollout retention, and
-legacy fallback. Existing firmware rollout, pagination, specific-version, and
-legacy-DFU tests provide regression coverage. These are mocked-server checks,
-not live production or hardware qualification.

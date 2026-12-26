@@ -63,7 +63,7 @@ Future<Map?> getLatestFirmwareVersion({
 /// (contracts/client-compat). Other 404s (unknown device, no releases) are failed checks.
 const _noNewerFirmwareDetail = 'No suitable firmware update found for your device version.';
 
-/// Model numbers the backend resolves to the CV1 pendant (backend/routers/firmware.py).
+/// Model numbers the backend resolves to the CV1 pendant.
 bool isCv1FirmwareModel(String deviceModelNumber) => const {'Omi CV 1', 'nrf5340'}.contains(deviceModelNumber);
 
 /// Reads a `/v2/firmware/latest` response: the release, [DeviceUtils.firmwareNoNewer] (only with
