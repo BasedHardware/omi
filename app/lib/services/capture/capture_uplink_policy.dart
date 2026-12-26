@@ -257,6 +257,7 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   Future<void> _abandonTranscriptionSocket({required String reason, bool userStop = false}) async {
+    liveWordsRoute.begin();
     final previousSocket = _socket;
     _releaseEndBarrier();
     _socket = null;

@@ -488,10 +488,11 @@ void main() {
       expect(world.controller.localPreviewAdmitted, false);
     });
 
-    test('the next connection is granted: the same recogniser goes on', () async {
+    test('after a drop the recogniser restarts once and the next grant keeps it running', () async {
       await bootHome();
       await connectInTour();
       await endTour();
+      expect(engine.startedLanguages, hasLength(1));
       final first = world.socket!;
       first.emitClose(1006);
       await world.settle();
@@ -499,12 +500,16 @@ void main() {
       expect(world.socket, isNot(same(first)));
       expect(world.localPreviewRequests.last, true);
       expectWords(true);
+      // Losing the socket invalidates the old route until the new one resolves.
+      expect(engine.stops, 1);
+      expect(engine.startedLanguages, hasLength(2));
+      expect(engine.mostRunning, 1);
       world.socket!.emitServerMessage(_admitted);
       await world.settle();
       expect(world.controller.localPreviewAdmitted, true);
       expect(live.frontAdmitted, false);
       expectWords(true);
-      expect(engine.startedLanguages, hasLength(1));
+      expect(engine.startedLanguages, hasLength(2));
     });
 
     test('the next connection is refused: the words end', () async {
