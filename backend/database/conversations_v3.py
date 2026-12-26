@@ -9,7 +9,7 @@ import logging
 import os
 import time
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from itertools import islice
@@ -1354,9 +1354,21 @@ def _preload_batch_pointers(uid, batch_prepared):
         raise
 
 
-def _past_origin_bound(uid, existing, *, key='builder'):
-    """The closure used the locked-claimant allowance: a listed owner past DERIVED_LIMIT or DERIVED_BYTES."""
-    if _locked_allowance(uid, key=key) == (0, 0):
+# Lease tokens of the latest passes that loaded with the allowance. A pass loads and saves in one process.
+_allowed_passes: deque[str] = deque(maxlen=256)
+
+
+def _saves_within_allowance(uid, key, token):
+    """The allowance's bounds hold for this save: the owner has it, or this very pass loaded with it. A pass can
+    outlive its owner's membership (removed, or unreadable), and its closure may already be past the origin bound."""
+    if key == 'builder' and token and token in tuple(_allowed_passes):
+        return True
+    return _locked_allowance(uid, key=key) != (0, 0)
+
+
+def _past_origin_bound(uid, existing, *, key='builder', token=None):
+    """The closure used the locked-claimant allowance: past DERIVED_LIMIT or DERIVED_BYTES in a pass that may be."""
+    if not _saves_within_allowance(uid, key, token):
         return False
     if len(existing) > DERIVED_LIMIT:
         return True
@@ -1588,6 +1600,8 @@ def load(
     allowed = _locked_allowance(uid, key='builder')
     if allowed != (0, 0) and not _charge_locked_attempt(client, uid, lease_token):
         allowed = (0, 0)
+    if allowed != (0, 0) and lease_token:
+        _allowed_passes.append(lease_token)
     coll = user_conversations(client, uid)
     silence_seconds, lock_seconds = boundary_seconds(cohesion=stretch_cohesion_enabled())
     silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
@@ -3223,7 +3237,7 @@ def commit_projection(
             neighbours=neighbours,
         )
 
-    heavy = _past_origin_bound(uid, existing, key=key)
+    heavy = _past_origin_bound(uid, existing, key=key, token=token)
     executions = [0]
     if heavy:
         # Each batch rereads the whole closure: a locked-closure commit may not buy an unbounded one. Decide the cap,
@@ -3244,7 +3258,7 @@ def commit_projection(
         prepared = [prepare(row) for row in rows]
     # Charge pointer preloads to the listed owner even inside the origin bound.
     guarded = heavy or (
-        _locked_allowance(uid, key=key) != (0, 0)
+        _saves_within_allowance(uid, key, token)
         and any(isinstance(row.get('transcript_segments'), dict) for row in prepared)
     )
     batches = partition(prepared)

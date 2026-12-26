@@ -724,10 +724,16 @@ version 4 / `'40'`: pin `version: '3'` and `CONVERSATIONS_V3_LOCKED_DAILY_PASSES
 the loaders only through Secret Manager. Rollback: pin version 1 and roll the four loaders.
 
 The runtime cohort `v3-locked-closure` admits an owner to the same allowance without a new secret version or a roll. It is
-empty by default. Add owners one at a time, and check each before the next: the pending count falls, `v3_locked_passes`
-stays under the daily cap, and no card appears twice. Everything below applies to members as it does to listed owners. A
-change applies within a minute. An unreadable membership counts as no. Undo: set the owner's membership to false; a save
-already running finishes as an ordinary one.
+empty by default. The owner limits and the cost approval below (SCA-2173) count its members too.
+1. Add one owner: `scripts/rollout_cohort.py --add --cohort v3-locked-closure`. It applies within a minute.
+2. The owner's next hourly retry uses it, or clear the park as below. A recording already on the set-aside list waits
+   out its hold, up to 24 hours.
+3. Before the next owner, check that the pending count falls, `v3_locked_passes` stays under the daily cap and no
+   conversation appears twice.
+
+An unreadable membership counts as no. Undo with `--remove`. A pass that loaded with the allowance keeps its batch cap in
+its save even when the owner is removed meanwhile. What an interrupted save has stored stays, and the rest stays owed until
+the owner is added again.
 
 **Before the first owner (done 2026-12-10, #27910; kept for a rebuild).** This step needs an operator with Secret Manager and
 IAM rights in `based-hardware`; Release's `ro-prod` identity cannot verify or create secrets or grants.
@@ -843,11 +849,12 @@ time. A closure that needs more batches for those reasons still parks at the com
 Each attempt is charged to the pass's own builder lease token: a stale pass, whose token no longer holds the
 lease, charges nothing and loads with the origin bound.
 
-Kill switches: an empty list, or `CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE`, `_DERIVED_BYTES`, `_MAX_BATCHES` or
+Kill switches: an empty list and an empty cohort, or `CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE`, `_DERIVED_BYTES`, `_MAX_BATCHES` or
 `_DAILY_PASSES` (each `CONVERSATIONS_V3_LOCKED_*`) set to `0`, restores the origin bound for every owner; a
 negative or unparseable value keeps the default.
 
-An owner that still parks needs the fragment repair (SCA-2918). To undo, add a secret version without the tag (or `none`) and roll the four loaders.
+An owner that still parks needs the fragment repair (SCA-2918). To undo, add a secret version without the tag (or `none`) and roll the four loaders;
+for a cohort member, use `--remove`.
 `CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL=off` stops the lease renewal before each later projection batch.
 A renewal that fails mid-commit leaves the batches already written: a committed prefix, as any multi-batch
 commit can today. Pending stays owed, and the next pass completes the closure.

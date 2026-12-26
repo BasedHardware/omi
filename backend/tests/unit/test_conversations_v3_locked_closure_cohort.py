@@ -4,9 +4,10 @@ a deploy. Everything the allowance does is tested in test_conversations_v3_deriv
 import pytest
 
 from config import rollout_cohorts as policy
-from database import conversations_v3 as store
+from database import conversations_v3 as store, conversations_v3_leases as leases
+from tests.unit.test_conversations_v3_claim_growth import UID, strict  # noqa: F401
 from tests.unit.test_conversations_v3_derived_budget import plain_rows  # noqa: F401
-from tests.unit.test_conversations_v3_derived_budget import allowance, fragmented
+from tests.unit.test_conversations_v3_derived_budget import R3, allowance, fragmented, heavy_commit, written
 from tests.unit.test_conversations_v3_review import MemoryQuery
 from utils import rollout_cohorts as runtime
 from utils.conversations.v3 import Conflict
@@ -30,8 +31,8 @@ def members(monkeypatch):
     return rows
 
 
-def load(uid='u'):
-    return store.load(uid, firestore_client=MemoryQuery(fragmented(30)))
+def load(uid='u', token=None):
+    return store.load(uid, firestore_client=MemoryQuery(fragmented(30)), lease_token=token)
 
 
 def test_the_cohort_is_empty_by_default_and_has_no_env_list(members):
@@ -72,7 +73,9 @@ def test_taking_an_owner_off_restores_the_origin_bound_once_the_minute_is_over(m
         load()
 
 
-@pytest.mark.parametrize('switch', ['LOCKED_DERIVED_ALLOWANCE', 'LOCKED_DERIVED_BYTES', 'LOCKED_MAX_BATCHES'])
+@pytest.mark.parametrize(
+    'switch', ['LOCKED_DERIVED_ALLOWANCE', 'LOCKED_DERIVED_BYTES', 'LOCKED_MAX_BATCHES', 'LOCKED_DAILY_PASSES']
+)
 def test_the_kill_switches_stop_members_too(members, monkeypatch, switch):
     allowance(monkeypatch, 20, owners='none')
     members['u'] = ['v3-locked-closure']
@@ -86,3 +89,59 @@ def test_only_a_builder_pass_of_a_member_uses_the_allowance(members, monkeypatch
     members['u'] = ['v3-locked-closure']
     assert store._locked_allowance('u') != (0, 0)
     assert store._locked_allowance('u', key=store.BACKFILL_LEASE) == (0, 0)
+
+
+# ---- the owner leaves the cohort, or it cannot be read, between the load and the save of one pass --------------
+
+
+@pytest.fixture
+def passes(monkeypatch):
+    fresh = store.deque(maxlen=store._allowed_passes.maxlen)
+    monkeypatch.setattr(store, '_allowed_passes', fresh)
+    return fresh
+
+
+def test_a_pass_that_loads_with_the_allowance_is_remembered_and_no_other_is(members, passes, monkeypatch):
+    allowance(monkeypatch, 20, owners='none')
+    with pytest.raises(Conflict):
+        load(token='stranger')
+    members['u'] = ['v3-locked-closure']
+    runtime._cache.entries.clear()
+    load(token='member')
+    allowance(monkeypatch, 20, owners='none', counted=False)  # the day is spent: today's bound
+    with pytest.raises(Conflict):
+        load(token='spent')
+    assert list(passes) == ['member']
+
+
+@pytest.fixture
+def left_after_load(members, passes, monkeypatch):
+    """The pass loaded with the allowance; by its save the membership is ``members[UID]``."""
+    acquire = leases.acquire
+    monkeypatch.setattr(leases, 'acquire', lambda *a, **kw: passes.append(acquire(*a, **kw)) or passes[-1])
+    return members
+
+
+@pytest.mark.parametrize('row', [(), RuntimeError('outage')], ids=['removed', 'unreadable'])
+@pytest.mark.parametrize('past_bound', ['rows', 'bytes'])
+def test_its_save_still_stops_at_the_batch_cap_and_writes_nothing(
+    strict, left_after_load, monkeypatch, row, past_bound  # noqa: F811
+):
+    left_after_load[UID] = row
+    with pytest.raises(store.LockedBatchCap, match='v3_derived_budget'):
+        heavy_commit(strict, monkeypatch, listed=False, past_bound=past_bound, cap=2)
+    assert written(strict) == []
+
+
+@pytest.mark.parametrize('row', [(), RuntimeError('outage')], ids=['removed', 'unreadable'])
+def test_its_save_within_the_cap_is_written_whole(strict, left_after_load, monkeypatch, row):  # noqa: F811
+    left_after_load[UID] = row
+    preloaded = []
+    monkeypatch.setattr(store, '_preload_batch_pointers', lambda uid, batch: preloaded.append(len(batch)))
+    assert heavy_commit(strict, monkeypatch, listed=False, past_bound='rows', cap=3) == R3
+    assert len(written(strict)) == 8 and preloaded == [3, 3, 2]
+
+
+def test_a_save_of_a_pass_without_the_allowance_is_not_capped(strict, members, passes, monkeypatch):  # noqa: F811
+    assert heavy_commit(strict, monkeypatch, listed=False, past_bound='rows', cap=1) == R3
+    assert len(written(strict)) == 8

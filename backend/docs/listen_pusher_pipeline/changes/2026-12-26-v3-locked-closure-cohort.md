@@ -6,7 +6,8 @@ clears this, but each new owner needed a new secret version, a PR and a roll of 
 
 The runtime cohort `v3-locked-closure` now grants the same allowance. It defaults to empty, so nothing changes until an
 owner is added. The secret list keeps working. The daily cap, the batch cap and the kill switches apply to both. An
-unreadable membership is a no: the owner parks as before.
+unreadable membership is a no: the owner parks as before. A pass that loaded with the allowance keeps its batch cap in its
+save, even when the owner leaves the cohort in between.
 
 The [builder runbook](../../runbooks/conversations-v3.md) has the steps.
 [Synthetic checks](../../../tests/unit/test_conversations_v3_locked_closure_cohort.py) use the real loader and membership cache.
