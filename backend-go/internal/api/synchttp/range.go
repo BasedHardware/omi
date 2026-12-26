@@ -51,7 +51,7 @@ func download(req PlaybackRequest, r Playback) output {
 	}
 	size := len(r.Audio)
 	o := reply(200, nil)
-	o.Header = headers{"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=3600",
+	o.Header = headers{"Accept-Ranges": "bytes", "Cache-Control": "private, no-store",
 		"Content-Disposition": fmt.Sprintf("attachment; filename=conversation_%s_audio_%s.%s", req.Conversation, req.FileID, ext)}
 	data := r.Audio
 	if req.Range != "" {

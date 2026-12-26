@@ -634,6 +634,7 @@ FIELD_SITES = {
             'status',
             "status; literal aliases=[('status', ('processing',))]",
             (
+                'created_at',
                 'detail_id',
                 'emoji',
                 'finished_at',
@@ -3564,7 +3565,7 @@ FIELD_SITES = {
     ],
     'utils/batch_pipeline/merge.py': [
         (
-            'OrderedMerge.commit_next.commit',
+            'OrderedMerge.commit_next.append',
             'projection_state',
             "'pending'",
             (
@@ -3582,7 +3583,7 @@ FIELD_SITES = {
                 'result',
             ),
         ),
-        ('OrderedMerge.commit_next.commit', 'state', "'committed'", ('merge_pending', 'state')),
+        ('OrderedMerge.commit_next.append', 'state', "'committed'", ('merge_pending', 'state')),
         # Transactional fresh gate: the skipped-row note copies the unready first row's state
         # for the commit record; it is read, never written to a job.
         (
@@ -4599,32 +4600,6 @@ FIELD_SITES = {
             'status',
             "'active'",
             ('processing_state', 'processing_statuses', 'required', 'status', 'tier'),
-        ),
-    ],
-    'utils/memory/decision_path_telemetry.py': [
-        (
-            'emit_memory_promotion_decision',
-            'status',
-            'status',
-            (
-                'aboutness',
-                'basis_for_memory',
-                'confidence',
-                'memory_id',
-                'reason_code',
-                'reconciliation',
-                'relationship_to_user',
-                'route',
-                'stage',
-                'status',
-                'uid',
-            ),
-        ),
-        (
-            'emit_memory_promotion_failure',
-            'status',
-            'status',
-            ('memory_id', 'reason_code', 'route', 'stage', 'status', 'uid'),
         ),
     ],
     'utils/memory/legacy_backfill.py': [

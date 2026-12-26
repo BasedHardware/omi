@@ -196,6 +196,13 @@ final class CaptureAttemptOutcomeTelemetryTests: XCTestCase {
       ["platform", "word_count"])
   }
 
+  func testRecordingStoppedCarriesTheUploadQueueState() {
+    let properties = PostHogManager.transcriptionStoppedProperties(
+      wordCount: 7, uploadQueue: ["upload_queue": "signed_out", "uploads_waiting": "10_99"])
+    XCTAssertEqual(properties["upload_queue"] as? String, "signed_out")
+    XCTAssertEqual(properties["uploads_waiting"] as? String, "10_99")
+  }
+
   func testRotationOfCapturingAttemptIsCompleted() {
     let disposition = CaptureAttemptOutcomeState.terminalReason(
       finalizationReason: .maxDurationRotation,

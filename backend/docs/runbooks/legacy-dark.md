@@ -35,18 +35,8 @@ mode is not `on`; the lead owns these partial steps.
 
 Rollout order is mandatory: first serve this implementation on every admission,
 sequencer, recovery and final-pass revision. Older code interprets the mode
-globally and cannot safely join a partial retirement. Next prepare every env set
-that drains or darkens legacy with the pure generator:
-
-```bash
-.venv/bin/python -m scripts.rollout.legacy_env --input <ramp-env.json> \
-  --output <prepared-ramp-env.json> --set <set-name>=draining
-```
-
-The generator sets `BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED=false` on every
-Cloud Run service in each named draining/dark set. Apply that set fleet-wide
-before the runtime mode CAS. Admission also ignores the exclusion whenever the
-owner's mode is draining/dark, protecting mixed env-update revisions. Outside
+globally and cannot safely join a partial retirement. Admission ignores the
+language exclusion whenever the owner's mode is draining/dark. Outside
 retirement, language exclusion and legacy fallback still work as before.
 
 The lead then writes mode and percent in one CAS with `ramp_set.py
@@ -142,63 +132,9 @@ Never 503 (invariant 2). `omi_legacy_dark_ack_total{reason}` counts every fenced
 - `omi_legacy_sync_mode_read_total{source}`: reads that fell back to `on` (`absent`, `error`, `malformed`). Non-zero during `draining`/`dark` means some processes are serving legacy.
 - `omi_legacy_sync_admissions_total{reason}`, `omi_legacy_dark_ack_total{reason}` as above.
 
-## Evidence-based soak (6h floor) and the auto-proceed criteria
-
-The soak is evidence-based with a 6h floor (David, 2026-10-20), replacing the 12h clock. Lane 5's `soak_check.py` runs every 30 minutes from the `dark` write with `--history-dir <run-dir>/soak-reads` (one directory per `dark` write). Each read is kept, and the last line, `SOAK_WINDOW_<STATUS> <reason>`, judges the whole window. Lost-recording accounting starts at `draining`, not `dark`.
-
-```bash
-cd backend && .venv/bin/python scripts/parity/soak_check.py --env prod \
-  --draining-since <T_draining> --dark-since <T_dark> --collect \
-  --fleet-output fleet.txt --evidence soak_evidence.json \
-  --history-dir <run-dir>/soak-reads --output soak_report.json
-```
-
-`fleet.txt` is `fleet_gate.sh <T_dark> 20 30 100` (T0 is `dark`, so its `completed` count is the window's), and `soak_evidence.json` carries the `lost_recordings` census taken at the same read (`scripts.legacy_dark.lost_recordings --since <T_draining>`, no `--until`).
-
-The window passes (`SOAK_WINDOW_PASS`, exit 0) only when **all** of these hold:
-
-1. **Elapsed:** the last read is at least 6h after `dark` (`MIN_SOAK_SECONDS`).
-2. **Every read green for the whole window:** every read since `dark` is `SOAK_PASS` (all ten checks, including check 5, zero lost recordings), with no gap over 45 minutes between `dark`, consecutive reads and now.
-3. **Final census:** the last read's check 5 census is fresh (its `until` is within the census's 1h grace plus 15 minutes of that read), so the zero-lost result covers the window's end, not an earlier read.
-4. **The window saw traffic** (`WINDOW_FLOORS`, prod): at least **2,000 batch completions** (the last read's fleet-gate `completed`, counted from `dark`) and at least **1,000 uploads accepted** (the census's `accepted_content_ids` at the last read minus at the first read after `dark`). Staging floors are 20 and 20.
-
-Any FAIL read fails the window (`SOAK_WINDOW_FAIL`, exit 1; `data_loss` when it was check 2 or 5). Anything else short, such as a PENDING read, a gap, a stale census, a floor not reached or an unreadable history, is `SOAK_WINDOW_PENDING` (exit 3), never a pass. A quiet night therefore extends the soak past 6h until the floors are met.
-
-**Deletion is pre-authorized (David, 2026-10-19 08:15Z).** If the window passes and **every** read below is green for the whole window, the deletion PRs (including the named C10 `.github/actions/sync-backfill-lifecycle` edit) merge and deploy with no separate `go`.
-
-**Any red or unavailable read means hold and escalate** to the lead, and the lead to David. A hold does not restart the soak by itself: the lead decides between reverting `legacy_sync` to `on` and re-running the window in a fresh history dir. Prometheus queries run against prod Managed Prometheus (`ro-prod`); `<T_dark>` is the `dark` write time from the `_ramp` history.
-
-| # | Gate | Concrete check (every 30-minute read) | Green when |
-|---|---|---|---|
-| 1 | **Zero legacy traffic** | `sum(increase(omi_legacy_sync_admissions_total[30m]))` | `0` |
-| 1b | | `drain_census --env prod` (it gates on pending, sequencer owners, redrive and the four queue depths; cap holds are informational) | verdict `ZERO` |
-| 1c | | `sum(omi_legacy_sync_mode{mode="dark"}) == count(omi_legacy_sync_mode{mode="dark"})` and `sum(increase(omi_legacy_sync_mode_read_total{source=~"error\|malformed"}[30m]))` | every process serves `dark`; `0` fallbacks |
-| 1d | | `sum(increase(omi_legacy_dark_ack_total{reason=~"legacy_active_in_dark\|admission_refused"}[30m]))` | `0` |
-| 2 | **Outcome SLOs held** | `fleet_gate.sh <T_dark> 20 30 100` (the workspace gate at 100%) | exit 0 (`GATE_PASS`) |
-| 2b | | first-summary dispatch: outbox `first_pending_at` → dispatch, the gate's `first_summary_*` tokens | 0 dispatches over 121s |
-| 2c | | task targets: `sum(increase(omi_task_unexpected_total[30m]))` plus Cloud Run 5xx/429/503 on `/v2/enrichment/run`, `/v2/batch-pipeline/*` and `/v2/audio-merge-jobs/run` | `0` |
-| 2d | | upload 2xx rate per `app_build` on `/v2/sync-local-files` (Cloud Run request logs, `ro-prod` aggregates) against the 24h before `draining` | every build with ≥ 50 uploads within 1 pp |
-| 2e | | `max(omi:reason_unknown_ratio:rate30m)` | < 0.02 |
-| 3 | **No stuck cohort over 1h** | fleet gate `stuck_job_over_30m` and `obligation_over_15m` | `0` (stricter than 1h) |
-| 3b | | oldest unfinished batch unit and oldest `provider_stt` unit (gate aggregate JSON, `oldest_*_age`) | < 3600s |
-| 3c | | per-cohort upload 2xx rate (2d) failing for 2 consecutive reads | never (a cohort red for ≥ 1h is red) |
-| 4 | **Parity clean** | `soak_check.py` check 5: every `content_id` accepted since `draining` has a projection receipt or a terminal disposition; no `content_id` has both a legacy job and a batch unit | `0` lost, `0` doubled |
-| 4b | | BYOK and non-Parakeet uploads: `provider_stt` completions versus admissions (or a census of zero traffic) | all completed or in flight under 1h |
-| 4c | | cap-hold redrives served by batch (or S12: cap enforcement still at its pre-dark cohort with `stt_cap_holds` = 0 new) | true |
-| 4d | | the last `parity_gate.py --surface prod-shadow` (rows 3–6) from the 100% hold | PASS |
-| 5 | **Cost on track** | `backend-sync-backfill` and `backend-sync` legacy-worker billable instance time (`run.googleapis.com/container/billable_instance_time`), last 6h against the 6h before `draining` | ≤ 10% of the pre-draining 6h |
-| 5b | | batch GPU nodes (`kubectl` node count on the batch pool, copied KUBECONFIG and explicit context) | ≤ 4 (the 10-19 approval) |
-| 5c | | vendor STT spend from vendor usage (Soniox, Deepgram, Modulate), lane 13's receipt, the window since `dark` against the same length before `draining` | ≤ 1.10× |
-
-**Preconditions for auto-proceed** (all are checked before the first merge; any failure is a hold):
-
-- C4 is merged and serving: `enrichment-maintenance` runs `/v2/enrichment/sweep`, so C10 can delete the old sweep route.
-- C3 is complete: no new `sr-` row binds `/v2/sync-jobs/run`.
-- The deletion PRs are green against current main, and the C1 ratchet rows for C10 and C11 are at zero (the C11 neutral cap-hold module excepted).
-
 ## After the soak: deletion
 
-1. The last read prints `SOAK_WINDOW_PASS`, every gate-table read is green and the preconditions hold. Record the window JSON (`window` in `soak_report.json`) and the gate table with each read's values in the run dir STATE.md.
+1. Done: the soak that gated the deletion is over; its tools were removed.
 2. **Lead action on `prod-operator`:** capture the live queue configs. This needs `cloudtasks.queues.get`, which `ro-prod` lacks. Commit the spec to the run dir before anything is deleted:
 
    ```bash
@@ -206,7 +142,7 @@ Any FAIL read fails the window (`SOAK_WINDOW_FAIL`, exit 1; `data_loss` when it 
    cd backend && .venv/bin/python -m scripts.legacy_dark.legacy_queues capture --env prod --spec <run-dir>/legacy-queues.prod.json
    ```
 
-3. Merge the deletion PRs in order C6, C9, C10, C11. Run the train, approve the index run, and verify the release identity (`OMI_BACKEND_RELEASE_SHA` and the absence of the deleted routes).
+3. Done: the deletion PRs merged.
 4. Delete the queues, the `sync-backfill-uid-sequencer` job and the `backend-sync-backfill` service (lead, scripted).
 5. Lane 13 books the saving from billing once billed instance-hours fall.
 

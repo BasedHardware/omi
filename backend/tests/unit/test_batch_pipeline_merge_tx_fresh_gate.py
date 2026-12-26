@@ -16,7 +16,7 @@ from tests.unit.test_batch_pipeline_merge_fresh_first import (
     merge_for,
     project_through,
 )
-from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction, with_read_only
 from utils.batch_pipeline.merge import HEAD_WAIT_UNAVAILABLE_RETRY_SECONDS
 from testing.pipeline_sim.store import CustomerData, SimStore
 
@@ -327,6 +327,7 @@ def test_queued_gpu_fresh_bypass_stops_when_projection_advances_between_attempts
             'new': (90_000, FRESH),
         }
     )
+    with_read_only(store)
     complete(queue, leases, 'previous')
     merge = merge_for(store, depth=1, wait=60)
     assert merge.commit_next('heavy', NOW)['segment_id'] == 'previous'

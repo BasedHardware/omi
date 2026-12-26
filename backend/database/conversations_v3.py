@@ -37,6 +37,7 @@ from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
     MultipartTranscriptUnreadable,
     TranscriptBlobAbsent,
+    TranscriptSegmentsDecodeError,
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
 )
@@ -1659,7 +1660,7 @@ def load(
     if unlocked_page is not None:
         unlocked_page.remaining, unlocked_page.cursor = frozenset(), None
         unlocked_page.independent, unlocked_page.neighbours = frozenset(), {}
-        unlocked_page.fenced = frozenset()
+        unlocked_page.fenced, unlocked_page.closed_window = frozenset(), None
         seeded = tuple(doc.id for doc in pending if doc.id in recordings or doc.id in unreadable)
         unlocked_page.seeds, unlocked_page.pending_ids = (len(seeded), 0), seeded
         unlocked_page.quarantined = quarantined
@@ -1670,7 +1671,28 @@ def load(
     if opened:
         existing[opened['id']] = opened
     elif state.get('open_id') and not conversation_id:
-        opened = _decode_builder_candidate(uid, coll.document(state['open_id']).get(), defer_multipart=defer_multipart)
+        # Only a commit moves the pointer, so a parked owner's can outlive its window. A window closed since is no
+        # root of a parked owner's pass: its closure would count against every seed, and no head is ever named
+        # beside a root. A recording it still owes brings it in through its own claims and time. An owner who is not
+        # parked loads it once more, which settles its Home fields.
+        snapshot = coll.document(state['open_id']).get()
+        window = snapshot.to_dict() or {}
+        closed = locked_claimant(window) and window['status'] != 'processing'  # its admission can be rolled back
+        if closed and state.get('v3_blocked_count'):
+            if unlocked_page is not None:
+                unlocked_page.closed_window = snapshot.id
+        else:
+            try:
+                opened = _decode_builder_candidate(uid, snapshot, defer_multipart=defer_multipart)
+            except (
+                MultipartTranscriptUnreadable,
+                TranscriptBlobAbsent,
+                TranscriptSegmentsDecodeError,
+                TranscriptShredded,
+            ) as error:
+                if not closed:
+                    raise
+                raise Conflict('recording_decode_unavailable') from error  # parks once; then it is left out
         if opened:
             existing[opened['id']] = opened
             if unlocked_page is not None:
@@ -2488,6 +2510,7 @@ def commit_projection(
     open_ids = [r['id'] for r in rows if r['status'] == 'in_progress' and not r.get('deleted')]
     if len(open_ids) > 1:
         raise Conflict('multiple_open_conversations')
+    dropped = {*existing, *([unlocked_page.closed_window] if unlocked_page is not None else ())}
     planned_unlocked = {r['id'] for r in rows if r.get('v3_unlocked') and not r.get('deleted')}
     deferred_wakes = preview_wakes(rows, recordings, now=datetime.now(timezone.utc)) if key == 'builder' else {}
     # One merge per pass, with all donor redirects in the survivor's batch.
@@ -3021,7 +3044,7 @@ def commit_projection(
             **holding,
             'outline_cache': encrypted_cache,
             'open_id': (
-                open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in existing else None)
+                open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in dropped else None)
             ),
         }
         if final and bounded_pending_limit is not None:

@@ -858,6 +858,13 @@ def test_a_held_upload_is_asked_about_every_one_to_two_hours_while_the_release_d
     assert store.gate_reads == 1
 
 
+def test_a_release_for_named_accounts_keeps_every_phone_on_the_closed_interval(release_gate):
+    store = release_gate(state='open')
+    store.rows['backlog_release', 'gate'].update(schema_version=2, mode='allowlist_only', owner_keys=['a' * 64])
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert 4 * 3600 * 1000 <= status['poll_after_ms'] < 6 * 3600 * 1000
+
+
 def test_the_long_interval_spreads_phones_and_one_phones_uploads():
     def minutes(owner, state='closed'):
         ids = [f'bp_{hashlib.sha256(f"{owner}/{index}".encode()).hexdigest()}' for index in range(200)]
@@ -1670,6 +1677,20 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
     replay = await intake.accept_upload(**kwargs)
     assert replay.status_code == 202 and json.loads(replay.body)['job_id'] == durable['job_id']
     assert len(sends) == 1 and not any(table == 'jobs' for table, _ in store.rows)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('accepted_at', [1791000000.5, None])
+async def test_python_keeps_when_a_held_file_was_accepted(vad_intake, accepted_at):
+    from utils.batch_pipeline import go_backfill
+
+    store, *_ = vad_intake
+    held = go_backfill.Backfill('a' * 64, '2026-10', 'trial', accepted_at=accepted_at)
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit, backfill=held)
+    assert response.status_code == 202
+    for name in ('intakes', 'jobs'):
+        [row] = [value for (table, _), value in store.rows.items() if table == name]
+        assert row.get('held_accepted_at') == accepted_at and ('held_accepted_at' in row) is bool(accepted_at)
 
 
 @pytest.mark.parametrize('flag', [None, 'off', 'true', 'ON'])

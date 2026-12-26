@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, cast
 
 from fastapi import HTTPException
-from google.api_core.exceptions import AlreadyExists
 from google.cloud.firestore_v1 import FieldFilter, LastUpdateOption, Query
 
 from config.memory_confidence import CONFIDENCE_BANDS
@@ -24,7 +23,6 @@ from database.memory_non_active_routes import (
     persist_non_active_route_outcome,
 )
 from database.read_boundary import parse_snapshot_or_none, parse_snapshot_strict
-from models.memory_review import build_memory_review_conflict
 from models.product_memory import MemoryItem, MemoryItemStatus
 from ._client import db, get_firestore_client
 
@@ -65,56 +63,6 @@ def can_use_for_action(status: str, action_kind: str) -> bool:
     if action_kind == 'irreversible':
         return 'actions' in permitted_uses(status)
     return bool(permitted_uses(status))
-
-
-def impact_score(new_fact: Dict[str, Any], conflict_fact: Dict[str, Any]) -> float:
-    qualifiers_raw: object = new_fact.get('qualifiers')
-    qualifiers: Dict[str, Any] = cast(Dict[str, Any], qualifiers_raw) if isinstance(qualifiers_raw, dict) else {}
-    importance = qualifiers.get('importance', new_fact.get('importance', 0.5))
-    new_veracity: float = cast(float, new_fact.get('veracity') or 0.0)
-    conflict_veracity: float = cast(float, conflict_fact.get('veracity') or 0.0)
-    return float(importance) * abs(conflict_veracity - new_veracity)
-
-
-def should_escalate_conflict(new_fact: Dict[str, Any], conflict_fact: Dict[str, Any]) -> bool:
-    new_veracity: float = cast(float, new_fact.get('veracity') or 0.0)
-    conflict_veracity: float = cast(float, conflict_fact.get('veracity') or 0.0)
-    ambiguous = new_veracity < CONFIDENCE_BANDS['medium'] and conflict_veracity >= CONFIDENCE_BANDS['high']
-    return ambiguous and impact_score(new_fact, conflict_fact) >= 0.1
-
-
-def create_review_conflict(
-    uid: str,
-    *,
-    fact: Dict[str, Any],
-    conflict_with: List[str],
-    source_commit_id: Optional[str] = None,
-    source_short_term_id: Optional[str] = None,
-    impact: Optional[float] = None,
-    ttl_hours: int = 72,
-    db_client: Any = None,
-) -> Dict[str, Any]:
-    item = build_memory_review_conflict(
-        fact=fact,
-        conflict_with=conflict_with,
-        source_commit_id=source_commit_id,
-        source_short_term_id=source_short_term_id,
-        impact=impact,
-        ttl_hours=ttl_hours,
-    )
-    client = db_client if db_client is not None else db
-    reference = (
-        client.collection(users_collection)
-        .document(uid)
-        .collection(review_queue_collection)
-        .document(item["review_id"])
-    )
-    try:
-        reference.create(item)
-    except AlreadyExists:
-        # Deterministic producer replay must not reopen a resolved review.
-        return cast(Dict[str, Any], reference.get().to_dict())
-    return item
 
 
 def expire_review_conflicts(

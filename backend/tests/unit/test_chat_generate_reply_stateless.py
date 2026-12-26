@@ -35,7 +35,6 @@ def _make_chat_client(stream_impl):
     chat_utils.acquire_chat_session = MagicMock()
     chat_utils.emit_stream_error_fallback = MagicMock()
     chat_utils.initial_message_util = MagicMock()
-    chat_utils.process_voice_message_segment = MagicMock()
     chat_utils.resolve_voice_message_language = MagicMock(return_value='en')
     chat_utils.transcribe_voice_message_segment = MagicMock()
     chat_utils.transcribe_pcm_bytes = MagicMock()
@@ -48,7 +47,6 @@ def _make_chat_client(stream_impl):
 
     graph = harness.install_module('utils.retrieval.graph', ModuleType('utils.retrieval.graph'))
     graph.execute_chat_stream = stream_impl
-    graph.execute_graph_chat = MagicMock()
 
     sys.modules.pop('routers.chat', None)
     sys.modules.pop('routers.chat_generation', None)
