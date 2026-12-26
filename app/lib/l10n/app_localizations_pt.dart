@@ -14252,11 +14252,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration em espera · Processar agora usa cerca de $percent% deste mês';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
@@ -14264,9 +14259,6 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get processingNewestFirst =>
       'Vamos processar primeiro as gravações mais recentes, até ao limite disponível. As restantes continuarão em espera.';
-
-  @override
-  String get processingAction => 'Processar gravações pendentes';
 
   @override
   String get processingProgress => 'A processar as suas gravações pendentes…';

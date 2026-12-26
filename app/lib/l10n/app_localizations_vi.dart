@@ -14224,11 +14224,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration đang chờ · Xử lý ngay dùng khoảng $percent% hạn mức tháng này';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
@@ -14236,9 +14231,6 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get processingNewestFirst =>
       'Chúng tôi sẽ xử lý các bản ghi mới nhất trước, trong hạn mức còn lại. Phần còn lại sẽ tiếp tục chờ.';
-
-  @override
-  String get processingAction => 'Xử lý bản ghi đang chờ';
 
   @override
   String get processingProgress => 'Đang xử lý các bản ghi đang chờ của bạn…';

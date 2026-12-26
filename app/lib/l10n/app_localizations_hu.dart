@@ -14283,11 +14283,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration várakozik · A feldolgozás most az e havi keret kb. $percent%-át használja';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
@@ -14295,9 +14290,6 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get processingNewestFirst =>
       'Először a legújabb felvételeket dolgozzuk fel a rendelkezésre álló keretig. A többi tovább várakozik.';
-
-  @override
-  String get processingAction => 'Várakozó felvételek feldolgozása';
 
   @override
   String get processingProgress => 'A várakozó felvételeid feldolgozása…';

@@ -14224,11 +14224,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration ootel · Kohe töötlemine kasutab umbes $percent% selle kuu mahust';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
@@ -14236,9 +14231,6 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get processingNewestFirst =>
       'Töötleme esmalt uusimad salvestised saadaoleva mahu piires. Ülejäänud jäävad ootele.';
-
-  @override
-  String get processingAction => 'Töötle ootel salvestisi';
 
   @override
   String get processingProgress => 'Sinu ootel salvestiste töötlemine…';

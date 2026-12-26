@@ -14249,20 +14249,12 @@ class AppLocalizationsLt extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration laukia · Apdoroti dabar naudoja apie $percent% šio mėnesio limito';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
 
   @override
   String get processingNewestFirst => 'Pirmiausia apdorosime naujausius įrašus pagal likusį limitą. Kiti liks laukti.';
-
-  @override
-  String get processingAction => 'Apdoroti laukiančius įrašus';
 
   @override
   String get processingProgress => 'Apdorojami laukiantys įrašai…';

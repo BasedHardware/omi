@@ -490,6 +490,7 @@ class ProcessingBacklog {
     this.exceedsRemaining = false,
   });
 
+  int get waitingCount => heldAudioCount + deferredConversations;
   int get waitingSeconds => heldAudioSeconds + deferredSeconds;
 
   bool get isCapped => state == 'capped';

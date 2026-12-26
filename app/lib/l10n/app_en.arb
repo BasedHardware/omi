@@ -17365,17 +17365,6 @@
     "heldAudioRecovering": "Transcribing your waiting recordings",
     "processingPaused": "Processing paused. You've reached this month's limit.",
     "processingStored": "Your recordings are saved for later.",
-    "processingWaiting": "{duration} waiting · Process now uses about {percent}% of this month",
-    "@processingWaiting": {
-        "placeholders": {
-            "duration": {
-                "type": "String"
-            },
-            "percent": {
-                "type": "String"
-            }
-        }
-    },
     "processingEstimate": "{duration}, {percent}% of this month's time.",
     "@processingEstimate": {
         "placeholders": {
@@ -17389,7 +17378,6 @@
         "description": "Message of the dialog that asks whether to process the waiting recordings. {duration} is 'About 20 minutes', 'About 1.5 hours' or 'Less than a minute'; {percent} is the share of the plan's transcription time for this month that it uses."
     },
     "processingNewestFirst": "We'll process the newest recordings first, up to what fits. The rest will stay waiting.",
-    "processingAction": "Process waiting recordings",
     "processingProgress": "Processing your waiting recordings…",
     "waitingForTranscriptionAllowance": "Waiting for transcription allowance",
     "@waitingForTranscriptionAllowance": {
