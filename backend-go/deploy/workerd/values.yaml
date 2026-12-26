@@ -62,8 +62,8 @@ intake:
   audioLeaveOutSecret: ""
   # GO_BATCH_REPEAT_CHECK_ENABLED: check metered iPhone files against live recordings before counting their speech. "" or "on" is on; "off" counts new files at settlement.
   repeatCheck: ""
-  # GO_BATCH_CHUNK_RECOVERY (SCA-10393): one-time resend of pieces that older workers failed after one try. "count" only logs totals. A number is the most pieces
-  # that may ever be sent, over all restarts; raise it for the next batch. Delete it with the code after the rescue.
+  # GO_BATCH_CHUNK_RECOVERY (SCA-10393): "count" counts older failures after one try. A number limits
+  # their resends across restarts. Both enable one final try after two errors (10 hours per rolling day).
   chunkRecovery: "off"
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.

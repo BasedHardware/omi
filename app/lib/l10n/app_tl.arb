@@ -12957,5 +12957,6 @@
     "pendantButtonTestUrlRejected": "Tinanggihan ang Webhook URL",
     "pendantButtonTestStatus": "Nagbalik ang Webhook ng {code}",
     "pendantButtonTestRateLimited": "Masyadong maraming test. Maghintay ng isang minuto at subukan ulit.",
-    "pendantButtonTestFailed": "Hindi naipadala ang test. Subukan ulit."
+    "pendantButtonTestFailed": "Hindi naipadala ang test. Subukan ulit.",
+    "updatePaymentMethod": "I-update ang payment method"
 }

@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-import yaml
 
 from config import rollout_cohorts
 from database import _client as db_client
@@ -25,6 +24,8 @@ from utils.batch_pipeline import live
 from utils.conversations.v3 import fast_finish, metrics as v3_metrics, triggers
 from utils.observability.stt_cap_dispatch import DispatchPath
 from utils.stt import pre_recorded
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 UID = 'owner-uid-0000000000000000000'
 START = datetime(2026, 11, 24, 3, 0, tzinfo=timezone.utc)
@@ -933,7 +934,7 @@ def test_a_started_pass_counts_no_skip(monkeypatch):
 def test_cloud_run_sync_scrapes_fast_finish_skips():
     # FC-metric-dropped-by-scrape-allowlist: a dropped counter reads as a healthy zero.
     profile = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
-    rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    rules = load_cloud_run_gmp(profile)['spec']['endpoints'][0]['metricRelabeling']
     (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
     for counter in (fast_finish.SKIPPED, fast_finish.OUTCOMES):
         samples = [s for family in counter.collect() for s in family.samples if s.name.endswith('_total')]

@@ -130,7 +130,8 @@ def rewrite(
                 ledger[identity] = [match]
                 handled.add(identity)
                 continue
-            if rows[match].get('due_at') == item.get('due_at'):
+            spoken = rows[match].get('spoken_date_at') and not item.get('due_at')
+            if spoken or rows[match].get('due_at') == item.get('due_at'):
                 stay[match] = {}
                 if keys[match] != identity:
                     stay[match] = {field: item.get(field) for field in ('description', 'provenance')}
@@ -146,7 +147,9 @@ def rewrite(
     return ledger, creates, stay, removed
 
 
-def follow_person(lines: list, ledger: dict[str, list[str]], rows: dict[str, dict]) -> list:
+def follow_person(
+    lines: list, ledger: dict[str, list[str]], rows: dict[str, dict], untouched: set[str] | None = None
+) -> list:
     """The task list inside new notes, with each line as the person left its task.
 
     A line that names its task shows that one. Any other takes one task known by its words, each task once,
@@ -193,7 +196,10 @@ def follow_person(lines: list, ledger: dict[str, list[str]], rows: dict[str, dic
             patch['description'] = row['description']
         if bool(row.get('completed')) != bool(line.get('completed')):
             patch.update(completed=bool(row.get('completed')), completed_at=row.get('completed_at'))
-        if row.get('due_at') != line.get('due_at'):
+        # A date added after the notes were saved belongs to the task. Keep the notes checkpoint reusable
+        # until a later edit changes the task's stamp.
+        spoken = row.get('spoken_date_at') and untouched and chosen[n] in untouched
+        if not spoken and row.get('due_at') != line.get('due_at'):
             patch.update(due_at=row.get('due_at'), due=row.get('due'))
         changed = changed or bool(patch)
         followed.append({**line, **patch, 'target_task_id': chosen[n]})

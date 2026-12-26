@@ -8,6 +8,8 @@ from config.queue_flow import EVENTS, HOLDS, QUEUES
 from scripts.queue_flow_rules import flow_alerts, recording_rules
 from utils.observability import queue_flow as flow
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 
 @pytest.fixture(autouse=True)
 def _empty_export_buffers(monkeypatch):
@@ -69,7 +71,6 @@ def test_every_queue_has_four_rules_and_all_labels_are_bounded():
 
 
 def test_hold_ruling_and_runtime_date_gauge_agree_with_alert_export():
-    import yaml
 
     backend = Path(__file__).resolve().parents[2]
     rules = json.loads((backend / 'charts/monitoring/alerts/batch-census.json').read_text())
@@ -82,7 +83,7 @@ def test_hold_ruling_and_runtime_date_gauge_agree_with_alert_export():
         assert (hold.name in samples) == bool(hold.review_by)
         assert (f'omi-hold-{hold.name}' in hold_rules) == bool(hold.review_by)
     assert next(h for h in HOLDS if h.name == 'free_cap').review_by is None
-    sidecar = yaml.safe_load((backend / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+    sidecar = load_cloud_run_gmp(backend / 'deploy/cloud_run_gmp_sync.yaml')
     assert any(
         r.get('action') == 'keep' and re.fullmatch(r['regex'], flow.REVIEW_BY._name)
         for r in sidecar['spec']['endpoints'][0]['metricRelabeling']

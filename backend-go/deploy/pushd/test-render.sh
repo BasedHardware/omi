@@ -38,7 +38,16 @@ grep -qF 'command: ["/pushd", "drain"]' <<<"$shadow"
 grep -qF 'httpGet: {path: /ready, port: http}' <<<"$shadow"
 grep -qF 'httpGet: {path: /health, port: http}' <<<"$shadow"
 grep -qF '{port: http, path: /metrics, interval: 15s}' <<<"$shadow"
-grep -qE 'terminationGracePeriodSeconds: 60$' <<<"$shadow"
+check_grace() {
+  local grace shutdown drain
+  grace=$(awk '/terminationGracePeriodSeconds:/ {print $2}' <<<"$1")
+  shutdown=$(sed -n 's/.*PUSHD_SHUTDOWN_GRACE, value: "\([0-9]*\)s".*/\1/p' <<<"$1")
+  drain=$(sed -n 's/.*PUSHD_DRAIN_TIMEOUT, value: "\([0-9]*\)s".*/\1/p' <<<"$1")
+  test -n "$shutdown" && test -n "$drain" || exit 1
+  (( grace >= 20 + 180 + 25 + 5 + shutdown + drain + 30 + 15 + 10 && grace >= 360 ))
+}
+check_grace "$shadow"
+grep -qE 'terminationGracePeriodSeconds: 360$' <<<"$shadow"
 if grep -qE '^kind: (Service|Ingress)$|secretKeyRef|iam[.]gke[.]io|FIRESTORE_|REDIS_|PUSHD_DEV_WEBHOOKS|PUSHD_APP_INTEGRATIONS_URL|PUSHD_APP_INTEGRATIONS_AUDIENCE' <<<"$shadow"; then
   echo "a shadow render must expose no Service and carry no credential or store setting" >&2
   exit 1
@@ -105,8 +114,8 @@ grep -qF '{name: PUSHD_CUSTODY, value: "live"}' <<<"$custody"
 grep -Fxq 'kind: PodMonitor' <<<"$custody"
 grep -Fq 'release: prod-omi-kube-prometheus-stack' <<<"$custody"
 grep -Fq 'regex: omi_live_audio_unreceipted_sessions_total' <<<"$custody"
-grep -qE 'terminationGracePeriodSeconds: 90$' <<<"$custody"
-grep -qE 'terminationGracePeriodSeconds: 65$' <<<"$(render "${serve[@]}" --set shutdownGraceSeconds=0 --set drainTimeoutSeconds=15)"
+check_grace "$custody"
+check_grace "$(render "${serve[@]}" --set shutdownGraceSeconds=0 --set drainTimeoutSeconds=15)"
 grep -qFx '      serviceAccountName: prod-omi-pushd' <<<"$custody"
 grep -qFx "    iam.gke.io/gcp-service-account: \"$runtime\"" <<<"$custody"
 test "$(grep -cF 'iam.gke.io/gcp-service-account:' <<<"$custody")" = 1
@@ -174,8 +183,8 @@ grep -A2 -Fx '            - name: PUSHD_POD_MEMORY_LIMIT_BYTES' <<<"$shadow" \
 grep -A1 -Fx '            limits:' <<<"$shadow" | grep -Fxq '              memory: 512Mi'
 
 # Termination grace follows the drain settings.
-grep -qE 'terminationGracePeriodSeconds: 35$' <<<"$(render --set enabled=true --set-string "image.digest=$digest" \
-  --set shutdownGraceSeconds=0 --set drainTimeoutSeconds=15)"
+check_grace "$(render --set enabled=true --set-string "image.digest=$digest" \
+  --set shutdownGraceSeconds=100 --set drainTimeoutSeconds=120)"
 
 fails "live settings need redisSecret" --set enabled=true --set-string "image.digest=$digest" --set settings=live
 fails "mode must be shadow, mirror or serve" --set enabled=true --set-string "image.digest=$digest" --set mode=other
@@ -241,6 +250,8 @@ fails "1Gi fits 32 sessions" "${approved[@]}" --set resources.limits.memory=1Gi
 
 proof=(-f "$chart/values-prod-mirror.yaml" --set-string "image.digest=$digest")
 rendered="$(render "${proof[@]}")"
+check_grace "$rendered"
+check_grace "$(render "${proof[@]}" --set drainTimeoutSeconds=180)"
 if grep -Eq 'PUSHD_REGIONAL_RAW_LIVE|BUCKET_AUDIO_|AUDIO_CANONICAL_REGIONAL' <<<"$shadow$rendered"; then
   echo "shadow and mirror must have no regional custody configuration" >&2
   exit 1
