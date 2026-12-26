@@ -20,6 +20,9 @@ a busy-gate 409 leaves no partial deletion. See
 for the transactional settlement contract.
 See [quality, privacy and release contract](../runbooks/speaker-auto-enroll.md).
 
+When an owner deletes a conversation, the samples learned from it go too. See
+[voice samples and a deleted conversation](changes/2026-12-24-voice-samples-follow-delete.md).
+
 ## Recurring voice privacy scrub
 
 A privacy opt-out atomically commits consent, revokes indexed profiles and records pending cleanup.

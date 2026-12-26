@@ -56,6 +56,7 @@ from utils.conversations.projection_payload import omit_null_processing_state
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
+from utils.speech_profile_deletion import delete_voice_samples_taught_from
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled, is_conversation_batch_purge_dispatch_configured
 from utils.other.storage import (
     compute_audio_files_fingerprint,
@@ -113,6 +114,7 @@ def _photo_created_at_sort_key(photo: Dict) -> datetime:
 # in _merge_transcript_segments) can assume a uniform tz-aware datetime
 # rather than re-checking the source type at each use site.
 _TIMESTAMP_FIELDS = ("started_at", "finished_at", "created_at")
+_MAX_JOINED_IDS = 500  # keeps a much-merged row small
 
 
 def _normalize_conversation_timestamps(conversations: List[Dict]) -> List[Dict]:
@@ -229,6 +231,15 @@ def _earlier_sources(conversations: List[Dict]) -> List[str]:
     merges = [(conv.get('external_data') or {}).get('merge_metadata') or {} for conv in conversations]
     keys = ('source_conversation_ids', 'earlier_source_ids')
     return sorted({cid for merge in merges for key in keys for cid in merge.get(key) or []})
+
+
+def _joined_sources(conversations: List[Dict]) -> List[str]:
+    """What automatic merges had joined into the sources. A voice sample can name such a conversation too."""
+    ids: Dict[str, None] = {}
+    for conv in conversations:
+        merge = (conv.get('external_data') or {}).get('merge_metadata') or {}
+        ids.update(dict.fromkeys([*(conv.get('sync_merged_from') or []), *(merge.get('joined_source_ids') or [])]))
+    return list(ids)[:_MAX_JOINED_IDS]
 
 
 def perform_merge_async(
@@ -407,6 +418,7 @@ def perform_merge_async(
             "merged_at": datetime.now(timezone.utc).isoformat(),
             "source_conversation_ids": conversation_ids,
             "earlier_source_ids": _earlier_sources(sorted_convs),
+            "joined_source_ids": _joined_sources(sorted_convs),
             "source_details": [
                 {
                     "id": c["id"],
@@ -1219,6 +1231,29 @@ def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str],
         conversations_db.delete_conversation(uid, conversation_id)
 
 
+def _merged_by_hand(row: Dict) -> Dict[str, List[str]]:
+    """What a merge made this row from. A voice sample names the conversation it was cut from."""
+    merge = ((row.get('external_data') or {}).get('merge_metadata')) or {}
+    return {
+        'merge_sources': merge.get('source_conversation_ids') or [],
+        'merge_ancestors': [*(merge.get('earlier_source_ids') or []), *(merge.get('joined_source_ids') or [])],
+    }
+
+
+def hide_held_voice_samples(uid: str, conversation_id: str) -> None:
+    """A delete accepted under a legal hold hides the voices taught from the conversation and erases nothing."""
+    if not conversation_tombstones.erases_voice_samples(uid, conversation_id):
+        return
+    row = (
+        conversations_db.get_conversation_raw_snapshot(
+            uid, conversation_id, field_paths=['sync_merged_from', 'external_data']
+        )
+        or {}
+    )
+    joined_ids = row.get('sync_merged_from') or []
+    delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], retain=True, **_merged_by_hand(row))
+
+
 def delete_conversation_with_sync_sources(
     uid: str,
     conversation_id: str,
@@ -1244,6 +1279,8 @@ def delete_conversation_with_sync_sources(
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
     _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])
+    # A merge keeps the words, so it keeps the voices taught from them. If the marker does not say, neither do theirs.
+    voice_samples_too = None if merged_into else conversation_tombstones.erases_voice_samples(uid, conversation_id)
     for source_id in row.get('sync_merged_from', []):
         if source_id != conversation_id:
             # Erasure must invalidate the donor's custody fence before any
@@ -1251,7 +1288,10 @@ def delete_conversation_with_sync_sources(
             # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
             if not (merged_into and _go_bound(uid, source_id)):
                 conversation_tombstones.record_deletion(
-                    uid, source_id, **({'kept_by_merge': True} if merged_into else {})
+                    uid,
+                    source_id,
+                    voice_samples_too=voice_samples_too,
+                    **({'kept_by_merge': True} if merged_into else {}),
                 )
             _delete_conversation_and_related_data(
                 uid,
@@ -1259,6 +1299,9 @@ def delete_conversation_with_sync_sources(
                 purge_sync_sources=False,
                 merged_into=merged_into,
             )
+    if voice_samples_too:
+        joined_ids = row.get('sync_merged_from') or []
+        delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], **_merged_by_hand(row))
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
