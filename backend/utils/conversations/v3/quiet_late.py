@@ -62,7 +62,7 @@ def decides(row, prior, first_finish, waiting):
     """
     if waiting and not (prior or {}).get('v3_notes_written'):
         return False
-    return first_finish and not waiting or first_owed(row, prior)
+    return first_finish or first_owed(row, prior)
 
 
 def mark(row, prior, recordings, now):
