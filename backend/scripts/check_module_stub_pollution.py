@@ -80,6 +80,10 @@ PROCESS_ISOLATED_TESTS = {
     "backend/tests/unit/test_go_privacy_push.py",
     # The idle counter assertion requires a registry untouched by other tests' real breaker trips.
     "backend/tests/unit/test_stt_circuit_trip_causes.py",
+    # Collecting either imports sync_cloud_tasks_stack.run, which replaces google.auth.default
+    # for the whole process and makes unrelated offline tests retry Firestore RPCs.
+    "backend/tests/unit/test_sync_cloud_tasks_stack_batch.py",
+    "backend/tests/unit/test_sync_stack_postgres_hook.py",
     "backend/tests/unit/test_sync_enrichment_custody.py",
     "backend/tests/unit/test_sync_transcription_prefs.py",
     "backend/tests/unit/test_voice_terminal_notification.py",
