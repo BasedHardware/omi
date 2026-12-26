@@ -495,3 +495,12 @@ def test_a_task_repeats_deleted_words_only_if_it_names_some_that_no_source_has(n
         # The owner had this task from another conversation, and added it to the merged one too.
         assert said({'provenance': [{'id': 'unrelated', 'transcript_segment_ids': ['u1']}, here]}) is says
         assert said({'source': 'manual'}) is False
+
+
+def test_an_owner_delete_retries_a_source_when_its_tasks_fail():
+    with (
+        patch('utils.conversations.merge_conversations.MemoryService'),
+        patch('utils.conversations.merge_conversations._delete_conversation_tasks', side_effect=RuntimeError('tasks')),
+        pytest.raises(RuntimeError, match='tasks'),
+    ):
+        _delete_conversation_and_related_data('owner', 'source', purge_sync_sources=False)

@@ -68,29 +68,24 @@ NAMES = ('sync_merged_from', UNRESOLVED_SOURCES)
 
 def named_by(row: Mapping[str, Any]) -> list[Any]:
     """The sources a conversation's row names: its own and what earlier merges passed on to it."""
-    return [cid for field in NAMES for cid in row.get(field) or []]
-
-
-class _HeldMerge(tombstones.SourcesUndecided):
-    """A person can resume this merge. Its sources are still claimed."""
+    return [cid for field in NAMES for cid in tombstones.source_list(row.get(field))]
 
 
 def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
     """Whether a merge of this source can still move it. A finished merge and one that gave up cannot."""
     from database.conversation_merge_jobs import COLLECTION, KIND
 
-    jobs = client.collection(COLLECTION).where(
-        filter=firestore.FieldFilter('conversation_ids', 'array_contains', source)
+    jobs = (
+        client.collection(COLLECTION)
+        .where(filter=firestore.FieldFilter('conversation_ids', 'array_contains', source))
+        .where(filter=firestore.FieldFilter('uid', '==', uid))
+        .where(filter=firestore.FieldFilter('kind', '==', KIND))
     )
-    page = list(jobs.limit(_LISTING_PAGE).stream(transaction=tx))
-    rows = [snapshot.to_dict() or {} for snapshot in page]
-    matching = [row for row in rows if row.get('uid') == uid and row.get('kind') == KIND]
-    if any(row.get('phase') == 'held' for row in matching):
-        raise _HeldMerge('a merge awaits a decision')
-    if any(row.get('status') in ('queued', 'leased') for row in matching):
-        return True
-    if len(page) == _LISTING_PAGE:
-        raise tombstones.SourcesUndecided('too many merges name the source')
+    if list(jobs.where(filter=firestore.FieldFilter('phase', '==', 'held')).limit(1).stream(transaction=tx)):
+        raise tombstones.HeldMerge('a merge awaits a decision')
+    for status in ('queued', 'leased'):
+        if list(jobs.where(filter=firestore.FieldFilter('status', '==', status)).limit(1).stream(transaction=tx)):
+            return True
     return False
 
 
@@ -132,9 +127,11 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
     pointers break off stays, because ``review_overlay_merge.transfer`` passed it on to the merged conversation.
     Pass what ``named_by`` returns.
     """
+    if isinstance(source_ids, (str, bytes, Mapping)):
+        raise tombstones.ConversationDeleteTargetChanged(conversation_id)
     listed = [
         cid
-        for cid in dict.fromkeys(source_ids)
+        for cid in dict.fromkeys(tombstones.source_list(list(source_ids)))
         if isinstance(cid, str) and cid and '/' not in cid and cid != conversation_id
     ]
     if not listed:
@@ -205,10 +202,12 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
                 broken = 'hop_limit'
             if broken is None:
                 raise
-            if isinstance(error, _HeldMerge):
+            if isinstance(error, tombstones.HeldMerge):
                 broken = 'held_merge'
             SOURCES.labels('waiting', broken).inc()
             logger.info('event=conversation_merge_source outcome=waiting reason=%s', broken)
+            if isinstance(error, tombstones.HeldMerge):
+                raise
             raise tombstones.SourcesUndecided(conversation_id) from error
         if answer is not None:
             SOURCES.labels(*answer).inc()

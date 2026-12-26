@@ -23,8 +23,7 @@ Merges done before this change keep the lists they have.
 The source goes with the conversation that lists it, unless a conversation that lives on lists it too. One transaction
 reads the lists, writes the source's deletion mark and owes its later erasures, an hour and a day after that decision.
 While a merge of the source is queued or running, or a list cannot be read, nothing is decided and the delete is
-repeated: the app's cascade delete is accepted, and other routes answer 503. A merge that finished or gave up is not
-waited for. A legal hold keeps the source. A later erasure passes over the source once a living conversation lists it.
+repeated: the app's cascade delete is accepted, and other routes answer 503. A held merge can resume and keeps its sources claimed. Cleanup waits until it completes or rolls back. A legal hold keeps the source. A later erasure passes over the source once a living conversation lists it.
 `omi_sync_merged_sources_total{outcome,reason}` counts the answers.
 
 A card's row is never skipped. A manual merge can store audio under a v3 card, and a save can follow a redirect

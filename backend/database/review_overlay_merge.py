@@ -63,7 +63,10 @@ def transfer(
             if merge_ref is not None:
                 tx.update(merge_ref, {'phase': 'source_cleanup', 'updated_at': datetime.now(timezone.utc)})
 
+        from database.conversation_tombstones import source_list
+
         raw_target = target.get(transaction=tx).to_dict()
+        source_list((raw_target or {}).get(UNRESOLVED_SOURCES))
         if not raw_target or raw_target.get('deleted') or raw_target.get('is_locked'):
             raise store.ReviewConflict('Merged correction destination unavailable')
         segments = decode_transcript_segments_verified(

@@ -91,20 +91,22 @@ def test_apply_hides_only_deleted_rows_and_keeps_their_content(client, capsys):
     assert run(capsys)[1].get('to_hide', 0) == 0
 
 
-def test_a_row_newer_than_its_tombstone_is_hidden_but_owes_no_erasure(client, capsys):
+def test_a_row_newer_than_its_tombstone_is_left_alone(client, capsys):
     deleted_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
     for cid, offset in (('earlier', -1), ('later', 1)):
         row = {'title': 'invented', 'created_at': deleted_at + timedelta(minutes=offset)}
         client.document(f'users/d/conversations/{cid}').set(row)
         client.document(f'users/d/deleted_conversations/{cid}').set({'deleted_at': deleted_at})
+    dry = run(capsys)[1]
+    assert (dry['to_hide'], dry['newer']) == (6, 1)
     counts = run(capsys, '--apply')[1]
-    assert (counts['hidden'], counts['hidden_newer']) == (6, 1)
+    assert (counts['hidden'], counts['newer']) == (6, 1)
     owed = {
         cid: client.document(f'users/d/deleted_conversations/{cid}').get().to_dict() for cid in ('earlier', 'later')
     }
     assert owed['earlier']['erase_owed'] is True and 'erase_owed' not in owed['later']
     later = client.document('users/d/conversations/later').get().to_dict()
-    assert later['deleted'] is True and later['title'] == 'invented'
+    assert 'deleted' not in later and later['title'] == 'invented'
 
 
 def test_a_stopped_run_resumes_from_its_checkpoint(client, capsys, tmp_path):

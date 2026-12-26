@@ -94,16 +94,16 @@ def split_sources(
         # A live row can lack them all, and must not read as a missing one.
         return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
-    known, unresolved = [], list(row.get(UNRESOLVED_SOURCES) or [])
-    listed = [cid for cid in row.get('sync_merged_from') or [] if isinstance(cid, str) and cid and '/' not in cid]
+    from database.conversation_tombstones import MergeDepthExceeded, source_list
+
+    known, unresolved = [], source_list(row.get(UNRESOLVED_SOURCES))
+    listed = source_list(row.get('sync_merged_from'))
     for cid in dict.fromkeys(listed):
         source, mark = read(cid), None
-        unresolved += source.get(UNRESOLVED_SOURCES) or []
+        unresolved += source_list(source.get(UNRESOLVED_SOURCES))
         if not source:
             mark = user.collection(TOMBSTONES).document(cid).get(transaction=transaction)
             source = moved_by_its_mark(mark)
-        from database.conversation_tombstones import MergeDepthExceeded
-
         try:
             end = follow_merge(cid, source, read, stop=conversation_id)[0]
         except MergeDepthExceeded:

@@ -4,7 +4,7 @@
 A delete commits both together, so the script brings every row to that state. It erases nothing and never
 prints an ID. In the same commit it puts ``erase_owed: true`` on the tombstone, which
 ``complete_half_deleted_conversations.py`` counts as ``conversation_erase_owed``. A recording that
-started after its tombstone is not what the delete covered: its row is hidden, counted ``hidden_newer`` and never
+started after its tombstone is not what the delete covered: its row is left alone, counted ``newer`` and never
 marked for erasure.
 
 Run it once every service that deletes conversations commits both together. Then repeat the dry run:
@@ -39,6 +39,11 @@ from database.conversation_tombstones import COLLECTION, hide_row
 PAGE = 300
 
 
+def _newer(row, mark):
+    created, deleted = row.get('created_at'), (mark.to_dict() or {}).get('deleted_at')
+    return isinstance(created, datetime) and isinstance(deleted, datetime) and created > deleted
+
+
 def _hide(client, tombstone_ref, conversation_ref):
     """Re-read both documents and hide the row in one transaction; the scan's reads are only a hint."""
 
@@ -51,10 +56,9 @@ def _hide(client, tombstone_ref, conversation_ref):
         row = snapshot.to_dict() or {}
         if not snapshot.exists or row.get('deleted'):
             return 'changed'
+        if _newer(row, tombstone):
+            return 'newer'
         hide_row(transaction, conversation_ref, row)
-        created, deleted = row.get('created_at'), (tombstone.to_dict() or {}).get('deleted_at')
-        if isinstance(created, datetime) and isinstance(deleted, datetime) and created > deleted:
-            return 'hidden_newer'
         transaction.update(tombstone_ref, {'erase_owed': True})
         return 'hidden'
 
@@ -68,7 +72,7 @@ def _hide(client, tombstone_ref, conversation_ref):
 
 def scan(client, *, apply, after=None, limit=0, interval=0.0):
     """Yield ``(cursor, counts)`` after each page. ``cursor`` is None once every tombstone has been read."""
-    query = client.collection_group(COLLECTION).select([]).order_by('__name__')
+    query = client.collection_group(COLLECTION).select(['deleted_at']).order_by('__name__')
     read = 0
     while True:
         take = min(PAGE, limit - read) if limit else PAGE
@@ -82,17 +86,23 @@ def scan(client, *, apply, after=None, limit=0, interval=0.0):
         for tombstone in page:
             owner = tombstone.reference.parent.parent
             if owner is not None:
-                rows[owner.collection('conversations').document(tombstone.id).path] = tombstone.reference
-        found = client.get_all([client.document(path) for path in rows], field_paths=['deleted']) if rows else []
+                rows[owner.collection('conversations').document(tombstone.id).path] = tombstone
+        found = (
+            client.get_all([client.document(path) for path in rows], field_paths=['deleted', 'created_at'])
+            if rows
+            else []
+        )
         for snapshot in found:
             if not snapshot.exists:
                 counts['gone'] += 1
             elif (snapshot.to_dict() or {}).get('deleted'):
                 counts['already_hidden'] += 1
+            elif _newer(snapshot.to_dict() or {}, rows[snapshot.reference.path]):
+                counts['newer'] += 1
             elif not apply:
                 counts['to_hide'] += 1
             else:
-                counts[_hide(client, rows[snapshot.reference.path], snapshot.reference)] += 1
+                counts[_hide(client, rows[snapshot.reference.path].reference, snapshot.reference)] += 1
                 time.sleep(interval)
         after = page[-1].reference.path if page else after
         done = len(page) < take

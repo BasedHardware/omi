@@ -47,6 +47,10 @@ class SourcesUndecided(RuntimeError):
     """It is not known yet whether a merged source goes with its conversation. Nothing was decided for it; repeat."""
 
 
+class HeldMerge(SourcesUndecided):
+    """A person can resume the merge while its sources stay claimed."""
+
+
 class MergeDepthExceeded(SourcesUndecided):
     """The rest of the redirect chain is unknown."""
 
@@ -58,6 +62,16 @@ class RecordingCutOwed(RuntimeError):
 _DEFERRED_BATCH_PURGES: ContextVar[Optional[Tuple[str, List[str]]]] = ContextVar(
     'deferred_conversation_batch_purges', default=None
 )
+
+
+def source_list(value: Any) -> list[str]:
+    from database.conversation_sources import names_a_document
+
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(key, str) and names_a_document(key) for key in value):
+        raise ConversationDeleteTargetChanged('invalid source list')
+    return list(value)
 
 
 def is_deleted(uid: str, conversation_id: str) -> bool:
@@ -255,10 +269,12 @@ def accept_deletion(
         row = (row_snapshot.to_dict() or {}) if row_snapshot.exists else {}
         # Merge donors are read now, while the row exists: their canonical audio is erased with it.
         # A retry after the row is gone keeps the donors an earlier acceptance recorded.
-        sources = list((owed.to_dict() or {}).get('audio_source_ids') or []) if owed is not None and owed.exists else []
-        for source in [*(row.get('sync_merged_from') or []), *(row.get(UNRESOLVED_SOURCES) or [])]:
-            if source and source != conversation_id and str(source) not in sources:
-                sources.append(str(source))
+        sources = (
+            source_list((owed.to_dict() or {}).get('audio_source_ids')) if owed is not None and owed.exists else []
+        )
+        for source in source_list(row.get('sync_merged_from')) + source_list(row.get(UNRESOLVED_SOURCES)):
+            if source and source != conversation_id and source not in sources:
+                sources.append(source)
         # A hold can still land after this commit, so the cut waits for the erasure's own gate.
         seen = []
         blocked = (
@@ -329,11 +345,13 @@ def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]
         if not tombstone_ref.get(transaction=transaction).exists:
             return
         owed = obligation_ref.get(transaction=transaction).to_dict() or {}
-        prior_sources = [str(source) for source in owed.get('audio_source_ids') or []]
-        sources = list(dict.fromkeys(prior_sources + source_ids))
+        prior_sources = source_list(owed.get('audio_source_ids'))
+        sources = list(dict.fromkeys(prior_sources + source_list(source_ids)))
         transaction.update(tombstone_ref, {'legal_hold_deferred': True, 'erasure_armed': True})
         fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
         fields['audio_purge_revision'] = None
+        if 'accepted_at' in owed:
+            del fields['accepted_at']
         if not owed:
             stage_queue_rows(transaction, 'conversation_erasure', 'in')
         transaction.set(obligation_ref, fields, merge=True)
@@ -356,8 +374,10 @@ def owe_audio_purge(uid: str, conversation_id: str, *, source_ids: List[str], du
 
     def body(transaction):
         owed = obligation_ref.get(transaction=transaction).to_dict() or {}
-        prior_sources = [str(source) for source in owed.get('audio_source_ids') or []]
-        fields = accept_fields(uid, conversation_id, audio_source_ids=list(dict.fromkeys(prior_sources + source_ids)))
+        prior_sources = source_list(owed.get('audio_source_ids'))
+        fields = accept_fields(
+            uid, conversation_id, audio_source_ids=list(dict.fromkeys(prior_sources + source_list(source_ids)))
+        )
         can_settle = not owed or owed.get('audio_purge_revision') is not None
         if can_settle:
             fields['audio_purge_revision'] = revision
@@ -365,6 +385,8 @@ def owe_audio_purge(uid: str, conversation_id: str, *, source_ids: List[str], du
             fields['due_at'] += timedelta(seconds=due_in_seconds)
         else:
             del fields['due_at']  # an earlier arm keeps its schedule
+        if 'accepted_at' in owed:
+            del fields['accepted_at']
         if not owed:
             stage_queue_rows(transaction, 'conversation_erasure', 'in')
         transaction.set(obligation_ref, fields, merge=True)
@@ -391,7 +413,7 @@ def settle_audio_purge(uid: str, conversation_id: str, *, revision: str, source_
             lease_until is not None and lease_until > datetime.now(timezone.utc)
         ):
             return False
-        if not {str(source) for source in owed.get('audio_source_ids') or []} <= set(source_ids):
+        if not set(source_list(owed.get('audio_source_ids'))) <= set(source_ids):
             return False
         stage_queue_rows(
             transaction,
@@ -538,7 +560,6 @@ def record_deletion(
     """
     from google.cloud import firestore
 
-    from database.conversation_sources import names_a_document
     from database.go_conversation_purge import UNRESOLVED_SOURCES, arm
     from database.legal_holds import LegalHoldActive
     from database.session_audio_purge_jobs import covered_by_delete, schedule, split_sources
@@ -567,11 +588,8 @@ def record_deletion(
         row = row_snapshot.to_dict() or {}
         if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
             raise ConversationDeleteTargetChanged(conversation_id)
-        donors = row.get('sync_merged_from')
-        if donors is not None and (
-            not isinstance(donors, list) or not all(isinstance(key, str) and names_a_document(key) for key in donors)
-        ):
-            raise ConversationDeleteTargetChanged(conversation_id)
+        donors = source_list(row.get('sync_merged_from'))
+        source_list(row.get(UNRESOLVED_SOURCES))
         erased_sources = frozenset({conversation_id, *(donors or [])})
         tombstone = tombstone_ref.get(transaction=transaction)
         # A merged source is on the list of the conversation it merged into.

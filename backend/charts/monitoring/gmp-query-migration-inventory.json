@@ -184,7 +184,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(increase(omi_sync_conversation_erasure_passes_total{result=~\"overdue|error\"}[30m])) or vector(0)",
+      "expression": "sum by (reason) (increase(omi_sync_conversation_erasure_passes_total{result=~\"overdue|error\"}[30m])) or vector(0)",
       "file": "alerts/backend-sync.json",
       "issues": [],
       "metrics": [

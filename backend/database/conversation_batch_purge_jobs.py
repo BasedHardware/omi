@@ -474,7 +474,7 @@ def finish_run(
 
     ``release_batch`` completes the job alone: its batch was not covered, so those jobs fall due again.
     """
-    if outcome not in {'completed', 'held', 'failed', 'checkpointed', 'busy', 'artifact_pending'}:
+    if outcome not in {'completed', 'held', 'held_merge', 'failed', 'checkpointed', 'busy', 'artifact_pending'}:
         if collection != COLLECTION or outcome != TRANSACTION_TOO_BIG:
             raise ValueError('invalid purge outcome')
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -1006,12 +1006,14 @@ def run_erasure_job(
     when it cannot. The cascade is idempotent, so a duplicate or superseded run
     only repeats finished steps behind the same gate. Raises on a retryable failure.
     """
+    from database.conversation_tombstones import HeldMerge, source_list
+
     client = firestore_client if firestore_client is not None else get_firestore_client()
     claim, row, token = begin_run(job, generation, firestore_client=client, collection=ERASURE_COLLECTION)
     if claim != 'run' or row is None or token is None:
         return claim
     uid, conversation_id = str(row['uid']), str(row['conversation_id'])
-    audio_source_ids = row.get('audio_source_ids') or []
+    audio_source_ids = []
 
     def finish(outcome: str, *, erased_audio_source_ids: list[str] | None = None) -> bool:
         return finish_run(
@@ -1025,6 +1027,7 @@ def run_erasure_job(
         )
 
     try:
+        audio_source_ids = source_list(row.get('audio_source_ids'))
         tombstone = client.collection('users').document(uid).collection(TOMBSTONES).document(conversation_id)
         if not tombstone.get().exists:
             # Account deletion supersedes: the wipe removed the subtree, tombstone included.
@@ -1055,6 +1058,9 @@ def run_erasure_job(
         # Stays hidden (tombstone + deleted row) and retained; rechecked hourly.
         finish('held')
         return 'held'
+    except HeldMerge:
+        finish('held_merge')
+        raise
     except BaseException:
         _finish_failed(finish)
         raise

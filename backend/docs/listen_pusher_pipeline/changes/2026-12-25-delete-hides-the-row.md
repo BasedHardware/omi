@@ -14,8 +14,8 @@ erasure keeps the content.
 
 `scripts/hide_deleted_conversations.py` sets the flag on rows that have a tombstone and no flag. It counts only by
 default, hides with `--apply`, resumes from `--checkpoint`, prints no IDs and erases nothing. It also sets
-`erase_owed: true` on the tombstone in the same commit. A recording that started after its tombstone is hidden and counted
-`hidden_newer`, without `erase_owed`. `scripts/complete_half_deleted_conversations.py` only counts, and reports the
+`erase_owed: true` on the tombstone in the same commit. A recording that started after its tombstone is left alone and counted
+`newer`, without `erase_owed`. `scripts/complete_half_deleted_conversations.py` only counts, and reports the
 marked rows as `conversation_erase_owed`.
 
 Run it once every service that deletes conversations serves this change, then repeat the dry run until `to_hide` and

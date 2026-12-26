@@ -53,7 +53,10 @@ def _pass(client, now):
     """The one result that a dispatcher's scan of a queue counts."""
 
     def read():
-        return {r: REGISTRY.get_sample_value(METRIC, {'result': r}) for r in ('clear', 'overdue', 'held', 'error')}
+        return {
+            r: REGISTRY.get_sample_value(METRIC, {'result': r, 'reason': 'other'})
+            for r in ('clear', 'overdue', 'held', 'error')
+        }
 
     before = read()
     observe_erasures_overdue(_Queue(client, FULL), now)
@@ -112,13 +115,13 @@ def test_a_failure_is_counted_and_a_failed_check_never_stops_the_dispatch(fails)
                 raise ConnectionError('no answer')
             return []
 
-    before = REGISTRY.get_sample_value(METRIC, {'result': 'error'})
+    before = REGISTRY.get_sample_value(METRIC, {'result': 'error', 'reason': 'other'})
     if fails == 'scan':
         with pytest.raises(ConnectionError):
             purge_jobs.due_jobs(firestore_client=Broken(), collection=FULL)
     else:
         assert purge_jobs.due_jobs(firestore_client=Broken(), collection=FULL) == []
-    assert REGISTRY.get_sample_value(METRIC, {'result': 'error'}) == before + 1
+    assert REGISTRY.get_sample_value(METRIC, {'result': 'error', 'reason': 'other'}) == before + 1
 
 
 def test_a_repeated_accept_keeps_the_age(plane):  # noqa: F811
@@ -174,3 +177,33 @@ def test_the_cloud_run_scrape_keeps_the_metric(service, metric):
     named = [rule for rule in rules if rule.get('sourceLabels') == ['__name__']]
     matches = {rule['action'] for rule in named if re.fullmatch(rule['regex'], metric)}
     assert 'keep' in matches and 'drop' not in matches
+
+
+@pytest.mark.parametrize('field', ['sync_merged_from', 'unresolved_source_ids'])
+def test_accept_refuses_malformed_source_lists(plane, field):  # noqa: F811
+    plane.docs[f'users/{UID}/conversations/c1'][field] = 'abc'
+    with pytest.raises(conversation_tombstones.ConversationDeleteTargetChanged):
+        conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=plane)
+    assert not _owed(plane)
+
+
+@pytest.mark.parametrize('defer', [True, False])
+def test_rearming_keeps_the_first_acceptance(plane, defer):  # noqa: F811
+    conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=plane)
+    first = _owed(plane)['accepted_at'] = _owed(plane)['accepted_at'] - timedelta(days=1)
+    if defer:
+        conversation_tombstones.defer_audio_erasure(UID, 'c1', source_ids=[])
+    else:
+        conversation_tombstones.owe_audio_purge(UID, 'c1', source_ids=[], due_in_seconds=60)
+    assert _owed(plane)['accepted_at'] == first
+
+
+def test_overdue_scan_names_a_held_merge(plane):  # noqa: F811
+    since = _owe(plane, last_outcome='held_merge')
+    labels = {'result': 'overdue', 'reason': 'held_merge'}
+    before = REGISTRY.get_sample_value(METRIC, labels)
+    observe_erasures_overdue(_Queue(plane, FULL), since + ERASURE_OVERDUE)
+    assert REGISTRY.get_sample_value(METRIC, labels) == before + 1
+    rule = _rule('alerts/backend-sync.json')
+    assert 'sum by (reason)' in rule['data'][0]['model']['expr']
+    assert 'waiting for a held merge' in rule['annotations']['summary'].lower()

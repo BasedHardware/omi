@@ -84,12 +84,19 @@ class Rows:
 
     def __init__(self, db, path, wanted, page=None):
         self.db, self.path, self.wanted, self.page = db, path, wanted, page
+        self.filters = []
+
+    def where(self, *, filter):
+        other = Rows(self.db, self.path, self.wanted)
+        other.filters = [*self.filters, filter]
+        return other
 
     def select(self, _fields):
         return self
 
     def limit(self, count):
-        return Rows(self.db, self.path, self.wanted, count)
+        self.page = count
+        return self
 
     def stream(self, transaction=None):
         assert transaction is None or not transaction.wrote, 'Firestore refuses a read after a write'
@@ -98,6 +105,8 @@ class Rows:
             raise ServiceUnavailable('store')
 
         def names(row):
+            if any(row.get(f.field_path) != f.value for f in self.filters):
+                return False
             for key in self.wanted.field_path.split('.'):
                 row = (row or {}).get(key)
             return self.wanted.value in (row or [])
@@ -557,7 +566,7 @@ def test_a_source_with_only_a_mark_stays_on_the_later_list(world):
     request_delete(db, 's')
     db.files.add('chunks/u/lost/late')
     later_pass(db, later_erasures.PASSES[0])
-    assert db.held('lost') == 0 and written_down(db, 's') is None
+    assert db.held('lost') == 0 and written_down(db, 's') == ['lost']
 
 
 @pytest.mark.parametrize('unreadable', [row_of('lost'), mark_of('lost')])
@@ -779,3 +788,23 @@ def test_a_long_chain_waits_without_claiming_a_source(world):
     with pytest.raises(conversation_tombstones.SourcesUndecided):
         merged_sources.claim('u', 's', ['d0'])
     assert mark_of('d0') not in db.rows and counted('waiting', 'hop_limit') == before + 1
+
+
+@pytest.mark.parametrize('bad', ['abc', {'key': True}, [['x']], ['a/b']])
+def test_a_bad_inherited_list_is_refused_before_writes(world, bad):
+    db = world(s={'sync_merged_from': ['d']}, d=into('s', unresolved_source_ids=bad))
+    with pytest.raises(conversation_tombstones.ConversationDeleteTargetChanged):
+        request_delete(db, 's')
+    assert mark_of('s') not in db.rows
+
+
+def test_terminal_and_unrelated_jobs_do_not_decide_a_source(world):
+    db = world(s={'sync_merged_from': ['d']})
+    for index in range(24):
+        db.rows[(JOBS, str(index))] = {
+            'uid': 'u' if index % 2 else 'v',
+            'kind': conversation_merge_jobs.KIND,
+            'status': 'completed' if index % 2 else 'leased',
+            'conversation_ids': ['d'],
+        }
+    assert merged_sources.claim('u', 's', ['d']) == ['d']

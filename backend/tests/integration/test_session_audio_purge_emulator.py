@@ -746,19 +746,32 @@ def test_a_delete_waits_for_a_held_merge_without_showing_the_conversation_again(
     accepted = owed.get().to_dict()['accepted_at']
     assert row.get().to_dict()['deleted'] and waiting.get() > before
     mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/lost')
-    overdue = ERASURE_PASSES.labels('overdue')._value
+    overdue = ERASURE_PASSES.labels('overdue', 'held_merge')._value
     previous = overdue.get()
     monkeypatch.setattr(conversation_batch_purge_jobs, '_now', lambda: accepted + timedelta(days=3))
     for phase in ('held', 'recovering'):
         if phase == 'recovering':
-            merge_job.update({'status': 'leased', 'phase': phase})
+            merge_job.update(
+                {
+                    'status': 'leased',
+                    'phase': phase,
+                    'card_deleted_by_owner': False,
+                    'reconcile_after_at': conversation_batch_purge_jobs._now(),
+                    'lease_epoch': 1,
+                    'merge_target_id': CID,
+                }
+            )
         with pytest.raises(conversation_tombstones.SourcesUndecided):
             _drain_erasures(monkeypatch, route)
         pending = owed.get().to_dict()
-        assert pending['accepted_at'] == accepted and pending['last_outcome'] == 'failed'
+        assert pending['accepted_at'] == accepted
+        assert pending['last_outcome'] == ('held_merge' if phase == 'held' else 'failed')
         assert pending['due_at'] > conversation_batch_purge_jobs._now()
         assert not mark.get().exists and row.get().to_dict()['deleted']
     assert overdue.get() > previous
-    merge_job.update({'status': 'completed' if end == 'completed' else 'dead_letter', 'phase': end})
+    if end == 'rolled_back':
+        assert conversation_merge_jobs.finish_recovery(merge_job.id, 1, firestore_client=plane.client)
+    else:
+        merge_job.update({'status': 'completed', 'phase': end})
     assert _drain_erasures(monkeypatch, route) == ['erased']
     assert not row.get().exists and not owed.get().exists and mark.get().exists
