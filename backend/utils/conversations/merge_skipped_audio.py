@@ -41,9 +41,8 @@ AUDIO_SECONDS = Counter(
 
 
 def count_audio(outcome: MergeAudioOutcome, objects: int, seconds: float) -> None:
-    label = reason_label(ReasonFamily.WORK_OUTCOME, outcome, MergeAudioOutcome)
-    AUDIO_OBJECTS.labels(outcome=label).inc(objects)
-    AUDIO_SECONDS.labels(outcome=label).inc(max(0.0, seconds))
+    for counter, amount in ((AUDIO_OBJECTS, objects), (AUDIO_SECONDS, max(0.0, seconds))):
+        counter.labels(outcome=reason_label(ReasonFamily.WORK_OUTCOME, outcome, MergeAudioOutcome)).inc(amount)
 
 
 def stored_seconds(item: dict[str, Any]) -> float:
