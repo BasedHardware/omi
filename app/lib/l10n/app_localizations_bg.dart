@@ -3240,6 +3240,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get public => 'Публичен';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Достигнат е лимитът за редакции на този транскрипт. Промяната ви не беше запазена.';
+
+  @override
   String get failedToSaveCheckConnection => 'Неуспешно запазване. Проверете връзката си.';
 
   @override
@@ -13319,10 +13323,13 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Записвайте телефонните си разговори с Omi';
+
+  @override
   String get paywallTrialHeadline => 'Ето как работи вашият безплатен пробен период.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Неограничени резюмета, запазени завинаги';
+  String get paywallTrialSlideSummariesTitle => 'Неограничени резюмета, винаги отворени с Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18282,6 +18289,9 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Ще ви напомним, преди пробният ви период да изтече.';
+
+  @override
+  String get doubleTapAskOmi => 'Попитай Omi (единичното докосване е изключено)';
 
   @override
   String get pendantButtonTitle => 'Бутон на медальона';

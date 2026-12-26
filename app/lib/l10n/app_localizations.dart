@@ -6267,6 +6267,12 @@ abstract class AppLocalizations {
   /// **'Public'**
   String get public;
 
+  /// Error shown when an edit of a transcript is refused because the transcript already has the maximum number of edits. Saving again does not help.
+  ///
+  /// In en, this message translates to:
+  /// **'This transcript has reached its edit limit. Your change was not saved.'**
+  String get transcriptEditLimitReached;
+
   /// Error message when saving memory fails
   ///
   /// In en, this message translates to:
@@ -23727,6 +23733,12 @@ abstract class AppLocalizations {
   /// **'Omi Pro'**
   String get paywallTrialBrand;
 
+  /// Headline of the trial paywall opened from the phone-call screens. Free accounts have no calls, so it never says 'keep recording'.
+  ///
+  /// In en, this message translates to:
+  /// **'Record your phone calls with Omi'**
+  String get paywallPhoneCallsHeadline;
+
   /// Paywall headline
   ///
   /// In en, this message translates to:
@@ -23736,7 +23748,7 @@ abstract class AppLocalizations {
   /// Paywall carousel caption
   ///
   /// In en, this message translates to:
-  /// **'Unlimited summaries, kept forever'**
+  /// **'Unlimited summaries, always open on Pro'**
   String get paywallTrialSlideSummariesTitle;
 
   /// Paywall carousel card body
@@ -31814,6 +31826,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'We\'ll remind you before your trial ends.'**
   String get freshTrialReminder;
+
+  /// Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask Omi (single tap off)'**
+  String get doubleTapAskOmi;
 
   /// Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case.
   ///

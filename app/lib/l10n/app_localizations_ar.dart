@@ -3209,6 +3209,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get public => 'عام';
 
   @override
+  String get transcriptEditLimitReached => 'وصل هذا النسخ إلى الحد الأقصى للتعديلات. لم يتم حفظ تغييرك.';
+
+  @override
   String get failedToSaveCheckConnection => 'فشل الحفظ. يرجى التحقق من الاتصال.';
 
   @override
@@ -13198,10 +13201,13 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'سجّل مكالماتك الهاتفية مع Omi';
+
+  @override
   String get paywallTrialHeadline => 'إليك كيفية عمل تجربتك المجانية.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'ملخصات Unlimited، محفوظة للأبد';
+  String get paywallTrialSlideSummariesTitle => 'ملخصات Unlimited، متاحة دائمًا على Pro';
 
   @override
   String get paywallTrialSlideSummariesBody => 'تتحول كل محادثة إلى ملخص واضح مع الخطوات التالية، حتى لا يفوتك شيء.';
@@ -18107,6 +18113,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'سنذكّرك قبل انتهاء فترتك التجريبية.';
+
+  @override
+  String get doubleTapAskOmi => 'اسأل Omi (النقرة الواحدة معطلة)';
 
   @override
   String get pendantButtonTitle => 'زر القلادة';

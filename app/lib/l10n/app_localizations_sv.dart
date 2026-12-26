@@ -3237,6 +3237,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get public => 'Offentlig';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Den här transkriptionen har nått gränsen för redigeringar. Din ändring sparades inte.';
+
+  @override
   String get failedToSaveCheckConnection => 'Kunde inte spara. Kontrollera din anslutning.';
 
   @override
@@ -13282,10 +13286,13 @@ class AppLocalizationsSv extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Spela in dina telefonsamtal med Omi';
+
+  @override
   String get paywallTrialHeadline => 'Så fungerar din gratis provperiod.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Obegränsade sammanfattningar, sparade för alltid';
+  String get paywallTrialSlideSummariesTitle => 'Obegränsade sammanfattningar, alltid öppna med Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18238,6 +18245,9 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Vi påminner dig innan provperioden tar slut.';
+
+  @override
+  String get doubleTapAskOmi => 'Fråga Omi (enkeltryck inaktiverat)';
 
   @override
   String get pendantButtonTitle => 'Pendant-knappen';

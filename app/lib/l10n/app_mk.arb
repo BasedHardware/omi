@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Овој препис го достигна ограничувањето за измени. Вашата промена не е зачувана.",
     "failedToSaveCheckConnection": "Неуспешно зачување. Молиме провери твоја врска.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11417,8 +11418,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/година} other{/месец}}",
     "billingTrialPrice": "{days} дена бесплатно, потоа {price}{interval, select, year{/година} other{/месец}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Снимајте ги вашите телефонски повици со Omi",
     "paywallTrialHeadline": "Еве како функционира вашиот бесплатен пробен период.",
-    "paywallTrialSlideSummariesTitle": "Неограничени резимеа, зачувани засекогаш",
+    "paywallTrialSlideSummariesTitle": "Неограничени резимеа, секогаш отворени со Pro",
     "paywallTrialSlideSummariesBody": "Секој разговор станува чисто резиме со следни чекори, за ништо да не се пропушти.",
     "paywallTrialSlideTranscriptionTitle": "Најдобра транскрипција во класата",
     "paywallTrialChipDetails": "Фаќа повеќе детали",
@@ -12912,6 +12914,7 @@
     "freshUseOnMac": "Користете Omi на вашиот Mac",
     "freshWhileYouWait": "Додека чекате",
     "freshTrialReminder": "Ќе ве потсетиме пред да заврши пробниот период.",
+    "doubleTapAskOmi": "Прашај Omi (еден допир исклучен)",
     "pendantButtonTitle": "Копче на приврзокот",
     "pendantButtonOmi": "Omi (стандардно)",
     "pendantButtonOmiDetail": "Одговара на копчето од вашиот приврзок",

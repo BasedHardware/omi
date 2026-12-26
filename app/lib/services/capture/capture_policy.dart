@@ -11,6 +11,9 @@ class CapturePolicy {
 
   const CapturePolicy({required this.revision, required this.muted}) : assert(revision >= 0);
 
+  /// While a phone recording runs, the choice it returns to when it ends: 'muted' or 'open'.
+  static String beforePhoneRecordingKey(String owner) => 'captureMicrophonePriorPolicy:$owner';
+
   final int revision;
   final bool muted;
 

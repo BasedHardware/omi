@@ -3230,6 +3230,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get public => 'Vieša';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Pasiektas šios transkripcijos redagavimų limitas. Jūsų pakeitimas neišsaugotas.';
+
+  @override
   String get failedToSaveCheckConnection => 'Nepavyko išsaugoti. Patikrinkite savo ryšį.';
 
   @override
@@ -13296,10 +13300,13 @@ class AppLocalizationsLt extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Įrašykite savo telefono skambučius su Omi';
+
+  @override
   String get paywallTrialHeadline => 'Štai kaip veikia jūsų nemokama bandomoji versija.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Neribotos santraukos, saugomos amžinai';
+  String get paywallTrialSlideSummariesTitle => 'Neribotos santraukos, visada atviros su Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18249,6 +18256,9 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Priminsime prieš baigiantis bandomajam laikotarpiui.';
+
+  @override
+  String get doubleTapAskOmi => 'Klausti Omi (vienas bakstelėjimas išjungtas)';
 
   @override
   String get pendantButtonTitle => 'Pakabuko mygtukas';

@@ -9,6 +9,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import textwrap
 import zipfile
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
@@ -502,6 +503,94 @@ class TestGithubAndroidDistribution(unittest.TestCase):
         self.assertIn(f"run-name: {mod.ANDROID_RUN_TITLE_PREFIX}" + "${{ inputs.source_sha }}", workflow)
         for name in (mod.ANDROID_BUILD_JOB, mod.ANDROID_RECEIPT_STEP, mod.ANDROID_HELD_STEP):
             self.assertIn(f"name: {name}\n", workflow)
+
+    def _step(self, name):
+        workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
+        return workflow.split(f"- name: {name}\n", 1)[1].split("\n      - name:", 1)[0]
+
+    def _run_step(self, name, cwd, **env):
+        script = textwrap.dedent(self._step(name).split("run: |\n", 1)[1])
+        return subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+            cwd=cwd, env={"PATH": f"{cwd}/bin:{os.environ['PATH']}", **env}, capture_output=True, text=True,
+        )
+
+    def test_build_only_skips_the_upload_and_its_receipt(self):
+        for name in ("Publish to Google Play internal", mod.ANDROID_RECEIPT_STEP):
+            self.assertIn("        if: ${{ !inputs.build_only }}\n", self._step(name))
+
+    def test_a_paused_android_runs_only_without_an_upload(self):
+        step = self._step("Verify and check out the source pin")
+        self.assertIn("          BUILD_PAUSED: ${{ vars.ANDROID_INTERNAL_BUILD_PAUSED }}\n", step)
+        self.assertIn("          BUILD_ONLY: ${{ inputs.build_only }}\n", step)
+        with tempfile.TemporaryDirectory() as cwd:
+            for paused, build_only, refused in (
+                ("true", "false", True), ("true", "", True), ("true", "true", False), ("false", "false", False), ("", "false", False),
+            ):
+                with self.subTest(paused=paused, build_only=build_only):
+                    result = self._run_step(
+                        "Verify and check out the source pin", cwd, DIRECT_BUILD_ENABLED="true", BUILD_PAUSED=paused,
+                        BUILD_ONLY=build_only, OMI_RELEASE_SOURCE_SHA="stops here",
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual("ANDROID_INTERNAL_BUILD_PAUSED" in result.stdout, refused)
+
+    def test_only_a_bundle_with_the_play_upload_certificate_reaches_the_upload(self):
+        name = "Verify the upload certificate"
+        workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
+        self.assertLess(workflow.index("- name: Build and sign the production AAB"), workflow.index(f"- name: {name}"))
+        self.assertLess(workflow.index(f"- name: {name}"), workflow.index("- name: Publish to Google Play internal"))
+        self.assertNotIn("        if:", self._step(name))
+        self.assertNotIn("continue-on-error", self._step(name))
+        # Google Play named this certificate when it refused build 1931 on 2026-12-23.
+        expected = "B7:A8:0E:1E:3F:15:7A:05:28:92:26:A2:44:5B:2D:AE:6D:E6:E9:5A"
+        self.assertIn(f"          PLAY_UPLOAD_CERT_SHA1: '{expected}'\n", self._step(name))
+        good, bad = f"\t SHA1: {expected}\n", f"\t SHA1: {'8D' + expected[2:]}\n"
+        for output, code, bundles, passes in (
+            (good, 0, 1, True), (bad, 0, 1, False), (good + bad, 0, 1, False), ("Not a signed jar file\n", 0, 1, False),
+            (good, 1, 1, False), (good, 0, 0, False), (good, 0, 2, False),
+        ):
+            with self.subTest(output=output, code=code, bundles=bundles), tempfile.TemporaryDirectory() as cwd:
+                root = pathlib.Path(cwd)
+                (root / "bin").mkdir()
+                (root / "bin/keytool").write_text(f"#!/bin/sh\nprintf '%s' '{output}'\nexit {code}\n", encoding="utf-8")
+                (root / "bin/keytool").chmod(0o755)
+                out = root / "build/app/outputs/bundle/prodRelease"
+                out.mkdir(parents=True)
+                for index in range(bundles):
+                    (out / f"{index}.aab").touch()
+                result = self._run_step(
+                    name, cwd, PLAY_UPLOAD_CERT_SHA1=expected, OMI_RELEASE_SOURCE_SHA=ANDROID_SHA, BUILD_NAME="1.0.0",
+                    BUILD_NUMBER="1", GITHUB_STEP_SUMMARY=f"{cwd}/summary",
+                )
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
+
+    def test_version_lookup_takes_a_bundle_list_above_the_linux_variable_limit(self):
+        outputs = {
+            "get-latest-testflight-build-number": '{"version": "1.0.621", "buildNumber": "1958"}',
+            "get-latest-app-store-build-number": '{"version": "1.0.620", "buildNumber": "1900"}',
+            "get-latest-build-number": "1927",
+            "bundles": json.dumps([{"versionCode": code, "sha256": "a" * 64} for code in range(1, 2000)]),
+            "tracks": '{"track": "production", "releases": []}',
+        }
+        self.assertGreater(len(outputs["bundles"]), 128 * 1024)
+        with tempfile.TemporaryDirectory() as cwd:
+            root = pathlib.Path(cwd)
+            (root / "bin").mkdir()
+            for name, output in outputs.items():
+                (root / name).write_text(output, encoding="utf-8")
+            for name in ("app-store-connect", "google-play"):
+                (root / "bin" / name).write_text(f'#!/bin/sh\ncat "{cwd}/$1"\n', encoding="utf-8")
+                (root / "bin" / name).chmod(0o755)
+            (root / "scripts").symlink_to(REPO_ROOT / "app/scripts")
+            (root / "pubspec.yaml").write_text("version: 1.0.600+1\n", encoding="utf-8")
+            result = self._run_step(
+                "Resolve the version from TestFlight, App Store and Play", cwd, APP_STORE_CONNECT_ISSUER_ID="x",
+                APP_STORE_CONNECT_KEY_IDENTIFIER="x", APP_STORE_CONNECT_PRIVATE_KEY="x",
+                GCLOUD_SERVICE_ACCOUNT_CREDENTIALS="x", APP_ID="1", PACKAGE_NAME="p", GITHUB_ENV=f"{cwd}/env",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / "env").read_text(encoding="utf-8").splitlines()[1], "BUILD_NUMBER=2000")
 
     def test_dispatch_pins_source_as_input(self):
         with patch.object(mod, "_github_request", return_value={"workflow_run_id": 123}) as request:

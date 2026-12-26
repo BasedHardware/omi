@@ -3232,6 +3232,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get public => 'Avalik';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Selle transkriptsiooni muudatuste piirarv on täis. Sinu muudatust ei salvestatud.';
+
+  @override
   String get failedToSaveCheckConnection => 'Salvestamine ebaõnnestus. Kontrolli ühendust.';
 
   @override
@@ -13268,10 +13272,13 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Salvesta oma telefonikõned Omiga';
+
+  @override
   String get paywallTrialHeadline => 'Nii töötab sinu tasuta prooviperiood.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Piiramatult kokkuvõtteid, hoitud igavesti';
+  String get paywallTrialSlideSummariesTitle => 'Piiramatult kokkuvõtteid, Pro-ga alati avatud';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18219,6 +18226,9 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Tuletame sulle meelde enne prooviperioodi lõppu.';
+
+  @override
+  String get doubleTapAskOmi => 'Küsi Omilt (üksikkoputus väljas)';
 
   @override
   String get pendantButtonTitle => 'Ripatsi nupp';

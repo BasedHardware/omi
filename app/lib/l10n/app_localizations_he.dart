@@ -3213,6 +3213,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get public => 'ציבורי';
 
   @override
+  String get transcriptEditLimitReached => 'התמלול הזה הגיע למגבלת העריכות. השינוי שלך לא נשמר.';
+
+  @override
   String get failedToSaveCheckConnection => 'השמירה נכשלה. אנא בדוק את החיבור שלך.';
 
   @override
@@ -13179,10 +13182,13 @@ class AppLocalizationsHe extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'הקליטו את שיחות הטלפון שלכם עם Omi';
+
+  @override
   String get paywallTrialHeadline => 'כך עובד הניסיון החינמי שלך.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'סיכומים ללא הגבלה, נשמרים לנצח';
+  String get paywallTrialSlideSummariesTitle => 'סיכומים ללא הגבלה, תמיד פתוחים ב-Pro';
 
   @override
   String get paywallTrialSlideSummariesBody => 'כל שיחה הופכת לסיכום ברור עם צעדים הבאים, כך ששום דבר לא יתפספס.';
@@ -18075,6 +18081,9 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'נזכיר לך לפני שתקופת הניסיון תסתיים.';
+
+  @override
+  String get doubleTapAskOmi => 'שאל את Omi (הקשה בודדת כבויה)';
 
   @override
   String get pendantButtonTitle => 'כפתור התליון';

@@ -3237,6 +3237,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get public => 'Verejná';
 
   @override
+  String get transcriptEditLimitReached => 'Tento prepis dosiahol limit úprav. Vaša zmena nebola uložená.';
+
+  @override
   String get failedToSaveCheckConnection => 'Uloženie zlyhalo. Skontrolujte pripojenie.';
 
   @override
@@ -13270,10 +13273,13 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Nahrávajte svoje telefonické hovory s Omi';
+
+  @override
   String get paywallTrialHeadline => 'Takto funguje vaša bezplatná skúšobná verzia.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Neobmedzené súhrny, uchované navždy';
+  String get paywallTrialSlideSummariesTitle => 'Neobmedzené súhrny, vždy prístupné s Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18215,6 +18221,9 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Pripomenieme vám to skôr, než sa skúšobné obdobie skončí.';
+
+  @override
+  String get doubleTapAskOmi => 'Spýtať sa Omi (jedno ťuknutie vypnuté)';
 
   @override
   String get pendantButtonTitle => 'Tlačidlo pendantu';

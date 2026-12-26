@@ -3240,6 +3240,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get public => 'عوامی';
 
   @override
+  String get transcriptEditLimitReached => 'اس ٹرانسکرپٹ میں ترمیم کی حد پوری ہو گئی ہے۔ آپ کی تبدیلی محفوظ نہیں ہوئی۔';
+
+  @override
   String get failedToSaveCheckConnection => 'محفوظ کرنے میں ناکام۔ براہ کرم اپنے کنکشن کی جانچ کریں۔';
 
   @override
@@ -13288,10 +13291,13 @@ class AppLocalizationsUr extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omi کے ساتھ اپنی فون کالز ریکارڈ کریں';
+
+  @override
   String get paywallTrialHeadline => 'آپ کا مفت ٹرائل کیسے کام کرتا ہے یہ یہاں ہے۔';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited خلاصے، ہمیشہ کے لیے محفوظ';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited خلاصے، Pro پر ہمیشہ کھلے';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18234,6 +18240,9 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'آپ کا ٹرائل ختم ہونے سے پہلے ہم آپ کو یاد دلائیں گے۔';
+
+  @override
+  String get doubleTapAskOmi => 'Omi سے پوچھیں (سنگل ٹیپ آف)';
 
   @override
   String get pendantButtonTitle => 'پینڈنٹ کا بٹن';

@@ -3249,6 +3249,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get public => 'Públic';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Aquesta transcripció ha arribat al límit d\'edicions. El canvi no s\'ha desat.';
+
+  @override
   String get failedToSaveCheckConnection => 'Error en desar. Comprova la connexió.';
 
   @override
@@ -13341,10 +13345,13 @@ class AppLocalizationsCa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Enregistreu les vostres trucades amb Omi';
+
+  @override
   String get paywallTrialHeadline => 'Així funciona la teva prova gratuïta.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Resums Unlimited, guardats per sempre';
+  String get paywallTrialSlideSummariesTitle => 'Resums Unlimited, sempre oberts amb Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18323,6 +18330,9 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'T\'ho recordarem abans que acabi la prova.';
+
+  @override
+  String get doubleTapAskOmi => 'Pregunta a Omi (toc únic desactivat)';
 
   @override
   String get pendantButtonTitle => 'Botó del penjoll';

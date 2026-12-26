@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "এই ট্রান্সক্রিপ্টের সম্পাদনার সীমা পূর্ণ হয়েছে। আপনার পরিবর্তন সংরক্ষণ করা হয়নি।",
     "failedToSaveCheckConnection": "সংরক্ষণ করতে ব্যর্থ। আপনার সংযোগ পরীক্ষা করুন।",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11417,8 +11418,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/বছর} other{/মাস}}",
     "billingTrialPrice": "{days} দিন বিনামূল্যে, তারপর {price}{interval, select, year{/বছর} other{/মাস}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Omi দিয়ে আপনার ফোন কল রেকর্ড করুন",
     "paywallTrialHeadline": "আপনার বিনামূল্যে ট্রায়াল যেভাবে কাজ করে।",
-    "paywallTrialSlideSummariesTitle": "সীমাহীন সারাংশ, চিরকালের জন্য সংরক্ষিত",
+    "paywallTrialSlideSummariesTitle": "সীমাহীন সারাংশ, Pro-তে সবসময় খোলা",
     "paywallTrialSlideSummariesBody": "প্রতিটি কথোপকথন পরবর্তী পদক্ষেপ সহ একটি পরিচ্ছন্ন সারাংশে পরিণত হয়, যাতে কিছুই বাদ না পড়ে।",
     "paywallTrialSlideTranscriptionTitle": "সেরা মানের ট্রান্সক্রিপশন",
     "paywallTrialChipDetails": "আরও বিস্তারিত তথ্য ধরে",
@@ -12912,6 +12914,7 @@
     "freshUseOnMac": "আপনার Mac-এ Omi ব্যবহার করুন",
     "freshWhileYouWait": "অপেক্ষার ফাঁকে",
     "freshTrialReminder": "আপনার ট্রায়াল শেষ হওয়ার আগে আমরা আপনাকে মনে করিয়ে দেব।",
+    "doubleTapAskOmi": "Omi-কে জিজ্ঞাসা করুন (একক ট্যাপ বন্ধ)",
     "pendantButtonTitle": "পেন্ড্যান্ট বোতাম",
     "pendantButtonOmi": "Omi (ডিফল্ট)",
     "pendantButtonOmiDetail": "আপনার পেন্ড্যান্ট বোতামের উত্তর দেয়",

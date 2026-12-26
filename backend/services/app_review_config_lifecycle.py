@@ -1,10 +1,10 @@
-"""Bounded lifecycle for versions temporarily hidden during store review.
+"""Lifecycle for submitted store versions. It never adds to ``hidden_versions``.
 
-The app-review reader deliberately remains unaware of the metadata written here:
-only ``hidden_versions`` is part of its serving contract. Metadata records who
-owns each temporary hide and when it expires. A submission adopts a matching
-pre-existing hide, and live or expired leases remove that exact version while
-unmatched legacy hides remain untouched.
+Store reviewers must see the same subscription screens as customers, so a
+submission is only recorded with a deadline. The app-review reader deliberately
+remains unaware of that metadata: only ``hidden_versions`` is part of its serving
+contract. Live or expired records remove a matching hide that is already listed,
+while unmatched legacy hides remain untouched.
 """
 
 from __future__ import annotations
@@ -125,13 +125,6 @@ def _same_visible_version(candidate: object, version: str) -> bool:
     return compare_versions(candidate, version) == 0
 
 
-def _append_hidden(hidden: list[Any], version: str) -> bool:
-    if any(_same_visible_version(item, version) for item in hidden):
-        return False
-    hidden.append(version)
-    return True
-
-
 def _remove_review_hidden(hidden: list[Any], entry: dict[str, Any]) -> bool:
     version = entry.get('version')
     if not isinstance(version, str):
@@ -139,6 +132,40 @@ def _remove_review_hidden(hidden: list[Any], entry: dict[str, Any]) -> bool:
     before = len(hidden)
     hidden[:] = [item for item in hidden if not _same_visible_version(item, version)]
     return len(hidden) != before
+
+
+def _new_record(platform: str, version: str, version_code: str | None, now: datetime, source: str) -> dict[str, Any]:
+    row = {
+        'platform': platform,
+        'version': version,
+        'submitted_at': _iso(now),
+        'expires_at': _iso(now + DEFAULT_TTL),
+        'state': 'active',
+        'source': source,
+    }
+    return row if version_code is None else {**row, 'version_code': version_code}
+
+
+def _track_pending(
+    entries: list[dict[str, Any]],
+    platform: str,
+    version: str,
+    version_code: str | None,
+    now: datetime,
+) -> None:
+    """Record a version in review when its receipt is missing, so a hide someone lists has an end. Never adds a hide."""
+    for entry in entries:
+        if entry.get('platform') != platform or entry.get('state') not in ('active', 'expired'):
+            continue
+        if platform == 'ios' and entry.get('version') == version:
+            return
+        if (
+            platform == 'android'
+            and entry.get('version_code') == version_code
+            and _same_visible_version(entry.get('version'), version)
+        ):
+            return
+    entries.append(_new_record(platform, version, version_code, now, 'reconciliation'))
 
 
 def record_submission_config(
@@ -149,8 +176,7 @@ def record_submission_config(
     version_code: str | None,
     now: datetime,
 ) -> dict[str, Any]:
-    """Add/refresh one temporary hide while preserving all unrelated fields."""
-    hidden = _hidden(config)
+    """Record or refresh one submission while preserving all other fields."""
     entries = _entries(config)
     previous = next(
         (
@@ -167,40 +193,25 @@ def record_submission_config(
         previous_deadline = _parse_time(previous.get('expires_at'))
         if previous_deadline is None or previous_deadline <= now:
             # A fresh, authenticated receipt can race the expiry sweep. Do not
-            # adopt an already-dead lease: the next sweep would tombstone it
-            # again and the expired tombstone would suppress reconciliation.
+            # adopt an already-dead lease: the next sweep would tombstone it.
             previous = None
-    # A recorded submission adopts an already-hidden version. This lets the
-    # lease expiry and store-terminal paths release legacy/manual hides too.
-    _append_hidden(hidden, version)
     entries = [
         entry for entry in entries if not (entry.get('platform') == platform and entry.get('version') == version)
     ]
     row: dict[str, Any] = (
-        dict(previous)
-        if previous is not None
-        else {
-            'platform': platform,
-            'version': version,
-            'submitted_at': _iso(now),
-            'expires_at': _iso(now + DEFAULT_TTL),
-            'state': 'active',
-            'source': 'submission',
-        }
+        dict(previous) if previous is not None else _new_record(platform, version, version_code, now, 'submission')
     )
     # Replayed receipts for an active lease must not extend its deadline.
-    row["owns_hidden_version"] = True
     if version_code is not None:
         row['version_code'] = version_code
     entries.append(row)
     result = dict(config)
-    result['hidden_versions'] = hidden
     result['review_submission_entries'] = entries
     return result
 
 
 def expire_config_entries(config: dict[str, Any], *, now: datetime) -> tuple[dict[str, Any], int]:
-    """Expire active TTLs; keep tombstones to prevent L4 re-hiding a long review."""
+    """Expire active TTLs and remove their hides; keep the expired records."""
     hidden = _hidden(config)
     entries = _entries(config)
     expired = 0
@@ -223,59 +234,31 @@ def expire_config_entries(config: dict[str, Any], *, now: datetime) -> tuple[dic
 
 def reconcile_ios_config(
     config: dict[str, Any], *, version_states: dict[str, str], now: datetime
-) -> tuple[dict[str, Any], int, int]:
-    """Apply ASC state and repair missing review hides. Returns config, repairs, clears."""
-    result = dict(config)
+) -> tuple[dict[str, Any], int]:
+    """Clear hides of versions that left review and record pending ones. Returns config, clears."""
     hidden = _hidden(config)
     entries = _entries(config)
-    repairs = 0
     clears = 0
 
     for version, state in version_states.items():
-        matching = [entry for entry in entries if entry.get('platform') == 'ios' and entry.get('version') == version]
-        if state in APPLE_CLEAR_STATES:
-            before_hidden = any(_same_visible_version(item, version) for item in hidden)
-            hidden[:] = [item for item in hidden if not _same_visible_version(item, version)]
-            kept = []
-            for entry in entries:
-                if entry.get('platform') == 'ios' and entry.get('version') == version:
-                    continue
-                kept.append(entry)
-            entries = kept
-            if before_hidden:
-                clears += 1
+        if state in APPLE_REVIEW_STATES:
+            _track_pending(entries, 'ios', version, None, now)
+        if state not in APPLE_CLEAR_STATES:
             continue
+        before_hidden = len(hidden)
+        hidden = [item for item in hidden if not _same_visible_version(item, version)]
+        entries = [
+            entry for entry in entries if not (entry.get('platform') == 'ios' and entry.get('version') == version)
+        ]
+        if len(hidden) != before_hidden:
+            clears += 1
 
-        if state not in APPLE_REVIEW_STATES:
-            continue
-        active = next((entry for entry in matching if entry.get('state') == 'active'), None)
-        tombstone = any(entry.get('state') == 'expired' for entry in matching)
-        if active is not None:
-            active["owns_hidden_version"] = True
-            if _append_hidden(hidden, version):
-                repairs += 1
-            continue
-        if tombstone:
-            continue
-
-        _append_hidden(hidden, version)
-        entries.append(
-            {
-                'platform': 'ios',
-                'version': version,
-                'submitted_at': _iso(now),
-                'expires_at': _iso(now + DEFAULT_TTL),
-                'state': 'active',
-                'owns_hidden_version': True,
-                'source': 'reconciliation',
-            }
-        )
-        repairs += 1
-
-    if hidden != _hidden(config) or entries != _entries(config):
-        result['hidden_versions'] = hidden
-        result['review_submission_entries'] = entries
-    return result, repairs, clears
+    if hidden == _hidden(config) and entries == _entries(config):
+        return config, clears
+    result = dict(config)
+    result['hidden_versions'] = hidden
+    result['review_submission_entries'] = entries
+    return result, clears
 
 
 def reconcile_android_config(
@@ -284,45 +267,14 @@ def reconcile_android_config(
     production_codes: set[str],
     pending_versions_by_code: dict[str, str] | None = None,
     now: datetime | None = None,
-) -> tuple[dict[str, Any], int, int]:
-    """Create first-sight hides and clear entries once production is completed."""
+) -> tuple[dict[str, Any], int]:
+    """Clear hides once production is completed and record pending ones. Returns config, clears."""
     hidden = _hidden(config)
     entries = _entries(config)
-    repaired = 0
     clears = 0
-
-    # A missing receipt must not leave a held/draft/in-progress production
-    # release visible. Create a bounded lease once, while preserving expired
-    # tombstones so a sweep cannot silently re-arm a version after its lease.
     pending_versions_by_code = pending_versions_by_code or {}
     for code, version in pending_versions_by_code.items():
-        same_code = [
-            entry
-            for entry in entries
-            if entry.get('platform') == 'android'
-            and entry.get('version_code') == code
-            and isinstance(entry.get('version'), str)
-            and _same_visible_version(entry['version'], version)
-        ]
-        if any(entry.get('state') == 'active' for entry in same_code):
-            continue
-        if any(entry.get('state') == 'expired' for entry in same_code):
-            continue
-        _append_hidden(hidden, version)
-        current = now or _now_utc()
-        entries.append(
-            {
-                'platform': 'android',
-                'version': version,
-                'version_code': code,
-                'submitted_at': _iso(current),
-                'expires_at': _iso(current + DEFAULT_TTL),
-                'state': 'active',
-                'owns_hidden_version': True,
-                'source': 'reconciliation',
-            }
-        )
-        repaired += 1
+        _track_pending(entries, 'android', version, code, now or _now_utc())
 
     kept: list[dict[str, Any]] = []
     for entry in entries:
@@ -346,22 +298,14 @@ def reconcile_android_config(
             if was_hidden and isinstance(version, str) and not other_pending:
                 clears += 1
             continue
-        # L1 records are authoritative for a submitted version even if an
-        # operator removed its visible hide field before the next sweep.
-        if entry.get('platform') == 'android' and entry.get('state') == 'active':
-            version = entry.get('version')
-            if isinstance(version, str):
-                entry["owns_hidden_version"] = True
-                if _append_hidden(hidden, version):
-                    repaired += 1
         kept.append(entry)
 
     if hidden != _hidden(config) or kept != _entries(config):
         result = dict(config)
         result['hidden_versions'] = hidden
         result['review_submission_entries'] = kept
-        return result, repaired, clears
-    return config, 0, 0
+        return result, clears
+    return config, 0
 
 
 def report_lifecycle_alert(platform: str, reason: str, message: str) -> None:
@@ -596,7 +540,7 @@ def submit_review_version(platform: str, version: str, version_code: str | None)
 def run_app_review_config_sweep(*, now: datetime | None = None) -> dict[str, int]:
     """Run TTL first, then reconcile each platform independently and fail open."""
     current = now or _now_utc()
-    summary = {'expired': 0, 'repaired': 0, 'cleared': 0, 'store_errors': 0}
+    summary = {'expired': 0, 'cleared': 0, 'store_errors': 0}
 
     for platform in PLATFORMS:
         before = _firestore_config(platform)
@@ -609,7 +553,7 @@ def run_app_review_config_sweep(*, now: datetime | None = None) -> dict[str, int
             if platform == 'ios':
                 states = _apple_versions()
                 before = _firestore_config(platform)
-                _, repairs, clears = reconcile_ios_config(before, version_states=states, now=current)
+                _, clears = reconcile_ios_config(before, version_states=states, now=current)
                 _update_config(
                     platform,
                     lambda config: reconcile_ios_config(config, version_states=states, now=current)[0],
@@ -617,7 +561,7 @@ def run_app_review_config_sweep(*, now: datetime | None = None) -> dict[str, int
             else:
                 codes, pending_versions = _play_production_state()
                 before = _firestore_config(platform)
-                updated, repairs, clears = reconcile_android_config(
+                updated, clears = reconcile_android_config(
                     before,
                     production_codes=codes,
                     pending_versions_by_code=pending_versions,
@@ -633,10 +577,7 @@ def run_app_review_config_sweep(*, now: datetime | None = None) -> dict[str, int
                             now=current,
                         )[0],
                     )
-            summary['repaired'] += repairs
             summary['cleared'] += clears
-            if repairs:
-                report_lifecycle_alert(platform, 'reconciliation_repair', f"count={repairs}")
             if clears:
                 report_lifecycle_alert(platform, 'live_hide_cleared', f"count={clears}")
         except StoreCredentialsUnavailable:

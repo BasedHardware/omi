@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Ovaj je transkript dosegnuo ograničenje izmjena. Vaša promjena nije spremljena.",
     "failedToSaveCheckConnection": "Greška pri spremanju. Molimo provjerite vašu vezu.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11417,8 +11418,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/godina} other{/mjesec}}",
     "billingTrialPrice": "{days} dana besplatno, zatim {price}{interval, select, year{/godina} other{/mjesec}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Snimajte svoje telefonske razgovore uz Omi",
     "paywallTrialHeadline": "Evo kako radi vaša besplatna proba.",
-    "paywallTrialSlideSummariesTitle": "Neograničeni sažeci, zauvijek pohranjeni",
+    "paywallTrialSlideSummariesTitle": "Neograničeni sažeci, uvijek otvoreni uz Pro",
     "paywallTrialSlideSummariesBody": "Svaki razgovor postaje jasan sažetak sa sljedećim koracima, tako da ništa ne promakne.",
     "paywallTrialSlideTranscriptionTitle": "Vrhunska transkripcija",
     "paywallTrialChipDetails": "Bilježi više detalja",
@@ -12912,6 +12914,7 @@
     "freshUseOnMac": "Koristite Omi na Macu",
     "freshWhileYouWait": "Dok čekate",
     "freshTrialReminder": "Podsjetit ćemo vas prije isteka probnog razdoblja.",
+    "doubleTapAskOmi": "Pitaj Omi (jedan dodir isključen)",
     "pendantButtonTitle": "Gumb privjeska",
     "pendantButtonOmi": "Omi (zadano)",
     "pendantButtonOmiDetail": "Odgovara na gumb tvog privjeska",
