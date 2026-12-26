@@ -655,7 +655,9 @@ def test_a_live_card_is_blocked_only_up_to_what_it_held(cards):
     _assert_blocked(cards)
 
 
-@pytest.mark.parametrize('kind', ['card', 'plain', 'merged', 'full', 'held', 'held_without_erasure'])
+@pytest.mark.parametrize(
+    'kind', ['card', 'plain', 'gone', 'seen', 'cascade', 'merged', 'full', 'held', 'held_without_erasure']
+)
 @pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
 def test_the_index_retry_is_in_the_commit_of_the_mark(monkeypatch, cards, path, kind):
     """A crash after the delete must not leave the title in the search index without a row that clears it."""
@@ -663,6 +665,10 @@ def test_the_index_retry_is_in_the_commit_of_the_mark(monkeypatch, cards, path, 
     if kind == 'plain':
         cid = 'plain'
         _rows(cards).document(cid).set({'id': cid, 'status': 'completed'})
+    elif kind == 'gone':
+        cid = 'never-stored'
+    elif kind == 'seen':
+        options = {'expected_exists': True}
     elif kind == 'merged':
         _rows(cards).document(cid).update({'deleted': True, 'sync_merged_into': 'kept'})
     elif kind == 'full':
@@ -673,6 +679,9 @@ def test_the_index_retry_is_in_the_commit_of_the_mark(monkeypatch, cards, path, 
             options = {'legal_hold_deferred': True, 'arm_erasure': kind == 'held'}
     if kind == 'full' and path is tombstones.record_deletion:
         with pytest.raises(tombstones.RecordingCutOwed):
+            path(cards.uid, cid)
+    elif kind == 'cascade':
+        with tombstones.defer_batch_purges(cards.uid):
             path(cards.uid, cid)
     else:
         path(cards.uid, cid, **options)

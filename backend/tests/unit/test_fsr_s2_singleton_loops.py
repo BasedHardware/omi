@@ -759,9 +759,11 @@ def test_ineligible_queue_host_can_still_win_all_five_recovery_leases(fleet, mon
         assert fleet.replica(loop).run(lambda: 'ran', 300) == 'ran'
 
 
+@pytest.mark.parametrize('dispatch', [True, False])
 @pytest.mark.parametrize('failing', [None, 'audio', 'go', 'index'])
-def test_the_erasure_loop_runs_the_search_index_retry_also_after_a_failed_step(monkeypatch, failing):
+def test_the_erasure_loop_runs_the_search_index_retry_also_after_a_failed_step(monkeypatch, failing, dispatch):
     namespace, ran = _main_loop_functions(), []
+    namespace['is_conversation_batch_purge_dispatch_configured'] = lambda: dispatch
 
     def step(name, result=None):
         def run():
@@ -778,4 +780,4 @@ def test_the_erasure_loop_runs_the_search_index_retry_also_after_a_failed_step(m
     namespace['search_index_retry'] = SimpleNamespace(reconcile=step('index'))
     monkeypatch.setattr('database.go_conversation_purge.reconcile', step('go'))
     assert namespace['_reconcile_batch_erasure']() == {'claimed': 1}
-    assert ran == ['audio', 'batch', 'late', 'go', 'index']
+    assert ran == ['audio', 'batch', *(['late'] if dispatch else []), 'go', 'index']

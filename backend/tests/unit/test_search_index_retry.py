@@ -454,7 +454,7 @@ def test_an_unreadable_hold_removes_nothing(world, monkeypatch):
 
 
 def test_an_old_entry_nobody_touches_is_left_alone(world):
-    """The entries left from before this change wait for their own decision."""
+    """The loop looks only at conversations that a commit named."""
     world.talk('old')
     world.mark('old')
     world.talk('living')
