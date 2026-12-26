@@ -599,6 +599,7 @@ async def test_repeating_a_deletion_changes_nothing(world, fallbacks):
     row = world.delete('gone')
     world.notes()
     before = deepcopy((world.cards, world.recordings, world.wakes))
+    unreadable(world, 'gone')  # nothing is left to check, so this is no error
     world.delete('gone', row=row)
     assert (world.cards, world.recordings, world.wakes) == before and not fallbacks
 
@@ -630,6 +631,18 @@ async def test_a_merged_neighbour(world, first):
     assert not world.leaks() and OWN in world.shown()[1]
     await world.build()
     assert not world.leaks() and OWN in world.shown()[1]
+
+
+async def test_removing_the_source_of_a_merge_leaves_the_merged_conversation_alone(world):
+    """The merged conversation owns the words now, and may be named after the title of its source."""
+    three(world)
+    world.cards['last']['structured']['title'] = 'Volcano'
+    source = {**deepcopy(world.cards['last']), 'v3_claims_transferred_to': 'kept'}
+    world.merge('last', 'kept')
+    world.cards['kept']['structured']['title'] = 'Volcano story'
+    before = deepcopy(world.cards['kept'])
+    world.delete('last', row=source)
+    assert world.cards['kept'] == before and not world.wakes
 
 
 async def test_deleting_a_merged_conversation_cleans_the_neighbours_of_both_parts(world):
@@ -681,7 +694,7 @@ async def test_a_hold_on_a_deletion_without_the_account_gate_changes_no_neighbou
 
 async def test_a_deletion_whose_cut_is_still_owed_changes_no_neighbour(world):
     """A full recording cannot take the cut: the mark commits alone, and the runner comes back for the rest."""
-    beside_each_other(world, 'before', shared=True, title=f'The {SECRET}')
+    beside_each_other(world, 'before', title=f'The {SECRET}')
     client = world.firestore()
     kept = deepcopy(client.rows[path('conversations', 'kept')])
     full = InvalidArgument('Document exceeds the maximum allowed size of 1,048,576 bytes')
