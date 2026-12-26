@@ -678,11 +678,17 @@ def _merge_edge(
     return merged
 
 
+# Capture the original endpoints alongside their map IDs, before old aliases
+# can collapse two distinct entities onto the same display node.
+AssertionSources = Dict[str, Tuple[MemoryGraphAssertion, Dict[str, List[Dict[str, Any]]], Dict[str, str]]]
+
+
 def merge_knowledge_graph_records(
     legacy_graph: Dict[str, Any],
     assertions: Iterable[MemoryGraphAssertion],
     *,
     authoritative_memory_ids: Optional[Iterable[str]] = None,
+    assertion_sources: Optional[AssertionSources] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Merge legacy shared graph projections with authoritative per-memory assertions."""
     ordered_assertions = sorted(
@@ -758,6 +764,9 @@ def merge_knowledge_graph_records(
             for term in _node_terms(nodes_by_id[resolved_id]):
                 node_ids_by_term.setdefault(term, set()).add(resolved_id)
 
+        if assertion_sources is not None:
+            assertion_sources[assertion.memory_id] = (assertion, records, node_id_map)
+
         for raw_edge in records['edges']:
             source_id = node_id_map.get(cast(str, raw_edge['source_id']), cast(str, raw_edge['source_id']))
             target_id = node_id_map.get(cast(str, raw_edge['target_id']), cast(str, raw_edge['target_id']))
@@ -794,7 +803,9 @@ def merge_knowledge_graph_records(
     return {'nodes': nodes, 'edges': edges}
 
 
-def get_knowledge_graph(uid: str, *, db_client: Any = None) -> Dict[str, Any]:
+def get_knowledge_graph(
+    uid: str, *, db_client: Any = None, assertion_sources: Optional[AssertionSources] = None
+) -> Dict[str, Any]:
     """Return a bounded graph snapshot for GET /v1/knowledge-graph.
 
     Full-collection streams of nodes+edges previously unbounded-read large accounts
@@ -825,6 +836,7 @@ def get_knowledge_graph(uid: str, *, db_client: Any = None) -> Dict[str, Any]:
         },
         assertions,
         authoritative_memory_ids=authoritative_citation_ids,
+        assertion_sources=assertion_sources,
     )
     merged_nodes = merged['nodes']
     merged_edges = merged['edges']

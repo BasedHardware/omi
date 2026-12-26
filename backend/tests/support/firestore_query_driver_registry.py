@@ -2792,6 +2792,8 @@ for _fn in (
     if _fn in ('get_knowledge_edges', 'get_knowledge_nodes'):
         _entry.neutrals['limit'] = (100, 'graph bound; fixed, not filter-affecting')
         _entry.neutrals['budget'] = _BUDGET
+    if _fn == 'get_knowledge_graph':
+        _entry.neutrals['assertion_sources'] = (None, 'output only, populated during the in-memory merge')
     if _fn == 'get_knowledge_nodes':
         _entry.neutrals['node_cache'] = (None, 'output cache only')
     _add(_entry)
