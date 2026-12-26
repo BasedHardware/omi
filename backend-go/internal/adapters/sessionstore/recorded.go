@@ -394,7 +394,7 @@ func noteIncomplete(uncertain map[capture][]span, row docstore.ScanRow) {
 	noSeal := lane == nil || offline
 	if !merged && noSeal && f["record_sealed_at"] == nil && f["record_audio_closed"] == nil &&
 		!session.Truthy(f["record_upload_sessions"]) && !session.Truthy(f["record_upload_failed"]) && !session.Truthy(f["record_audio_partial"]) &&
-		status != "in_progress" && (own || f["recording"] != true) {
+		status != "in_progress" && (own || (lane == nil && f["recording"] != true)) {
 		return
 	}
 	by := capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"])}
@@ -428,7 +428,8 @@ func lastPossibleAudioEnd(f map[string]any, end float64) float64 {
 }
 
 // audio_file_projection.py measures duration from the first chunk, already
-// including gaps. Only inconsistent metadata needs the conservative bound.
+// including gaps. Encoded bytes can underestimate the final chunk, so
+// allow at least one whole pusher window after its timestamp.
 func legacyAudioEnd(file map[string]any) float64 {
 	first, last := math.Inf(1), 0.0
 	if at, ok := epoch(file["started_at"]); ok {
@@ -444,7 +445,7 @@ func legacyAudioEnd(file map[string]any) float64 {
 	}
 	duration, _ := epoch(file["duration"])
 	if first+duration <= last {
-		return last + max(duration, 0)
+		return last + max(duration, 60)
 	}
-	return first + duration
+	return max(first+duration, last+60)
 }

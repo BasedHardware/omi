@@ -196,6 +196,40 @@ func TestDueScanIgnoresSavedUploadsAndEndedFailures(t *testing.T) {
 	}
 }
 
+func TestDueScanDefersUnprovenOfflineAudio(t *testing.T) {
+	for _, lane := range []string{"", "batch_sync_v1", "legacy_final_pass_v1"} {
+		t.Run("opus/"+lane, func(t *testing.T) {
+			// Two minute-long chunks. The encoded size suggested only 5.6s
+			// for the last one and the last words stopped before the file.
+			card := savedUploadCard(1000, 1070)
+			delete(card, "sync_batch_session_id")
+			card["recording"] = true
+			card["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{1000, 1060}, "duration": 65.6}}
+			if lane != "" {
+				card["record_lane_owner"] = lane
+			}
+			f := newCoverFixture(t)
+			f.conversation("previous", card)
+			f.Plans.Clock = clock.System{}
+			dueAt(t, f, 1080)
+			f.exec(age24)
+			f.wantDeferred()
+		})
+		if lane != "" {
+			t.Run("claimed/"+lane, func(t *testing.T) {
+				f := newCoverFixture(t)
+				card := savedUploadCard(1000, 1070)
+				card["record_lane_owner"] = lane
+				f.conversation("previous", card)
+				f.Plans.Clock = clock.System{}
+				dueAt(t, f, 1020)
+				f.exec(age24)
+				f.wantDeferred()
+			})
+		}
+	}
+}
+
 func TestDueScanDefersOpenOrOverlappingFailures(t *testing.T) {
 	earlier := endedWithGap(with(recording(100, span{100, 200}), "finished_at", moment(200)), true)
 	for name, card := range map[string]map[string]any{
