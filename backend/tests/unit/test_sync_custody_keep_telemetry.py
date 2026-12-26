@@ -13,6 +13,7 @@ import yaml
 from config.sync_finalize import (
     ADMISSIONS,
     COHORTS,
+    CUSTODY_KEEP_EXCLUDED_OWNERS_ENV,
     CUSTODY_KEEPS_SOURCE_OWNERS_ENV,
     custody_keep_admission,
     custody_keep_cohort,
@@ -22,6 +23,11 @@ from utils.sync import custody_keep_metrics as keep_metrics
 
 ENV = CUSTODY_KEEPS_SOURCE_OWNERS_ENV
 TAG_U = hashlib.sha256(b'u').hexdigest()[:12]  # owner 'u' sits in hash bucket 46
+
+
+@pytest.fixture(autouse=True)
+def nobody_excluded(monkeypatch):
+    monkeypatch.setenv(CUSTODY_KEEP_EXCLUDED_OWNERS_ENV, 'count:0')
 
 
 def _signal(cohort, signal):
@@ -53,6 +59,61 @@ def test_admission_names_the_entry_that_admits(monkeypatch, value, expected):
     assert custody_keep_admission('u') == expected
     assert sync_bridge_custody_keeps_source('u') is (expected is not None)
     assert custody_keep_cohort('u') == (expected or 'other')
+
+
+OTHER_TAG = hashlib.sha256(b'someone-else').hexdigest()[:12]
+
+
+@pytest.mark.parametrize('setting', [TAG_U, 'pct:100', '*', f'*,pct:100,{TAG_U}'])
+@pytest.mark.parametrize('excluded', [f'count:1,{TAG_U}', f' COUNT:2 , {OTHER_TAG}, {TAG_U.upper()}\n'])
+def test_an_excluded_owner_is_never_admitted(monkeypatch, setting, excluded):
+    monkeypatch.setenv(ENV, setting)
+    assert sync_bridge_custody_keeps_source('u')
+    monkeypatch.setenv(CUSTODY_KEEP_EXCLUDED_OWNERS_ENV, excluded)
+    assert custody_keep_admission('u') is None
+    assert custody_keep_cohort('u') == 'other'
+    assert not sync_bridge_custody_keeps_source('u')
+
+
+def test_the_exclusion_list_touches_nobody_else(monkeypatch):
+    monkeypatch.setenv(ENV, 'pct:50')
+    owners = [f'owner-{i}' for i in range(400)]
+    before = {owner for owner in owners if sync_bridge_custody_keeps_source(owner)}
+    listed = sorted(before)[:50] + sorted(set(owners) - before)[:50]
+    tags = [hashlib.sha256(owner.encode()).hexdigest()[:12] for owner in listed]
+    monkeypatch.setenv(CUSTODY_KEEP_EXCLUDED_OWNERS_ENV, ','.join([f'count:{len(tags)}', *tags]))
+    assert {owner for owner in owners if sync_bridge_custody_keeps_source(owner)} == before - set(listed)
+
+
+@pytest.mark.parametrize(
+    'excluded',
+    [
+        None,  # not bound
+        '',
+        '   ',
+        OTHER_TAG,  # no count
+        'count:0,',
+        f'count:2,{OTHER_TAG}',  # cut off after the first tag
+        f'count:2,{OTHER_TAG},{TAG_U[:7]}',  # cut inside a tag
+        f'count:1,{OTHER_TAG},{TAG_U}',
+        f'count:2,{OTHER_TAG},',
+        f'count:2,{OTHER_TAG},{OTHER_TAG}',  # one tag twice hides a missing one
+        f'count:1,{OTHER_TAG},{OTHER_TAG}',
+        'count:1,someone-else',  # a raw id is not a tag
+        'count:-1',
+        'count:x',
+        f'{OTHER_TAG},count:1',
+        '*',
+    ],
+)
+@pytest.mark.parametrize('setting', [TAG_U, 'pct:100', '*'])
+def test_without_a_complete_exclusion_list_nobody_is_admitted(monkeypatch, setting, excluded):
+    monkeypatch.setenv(ENV, setting)
+    if excluded is None:
+        monkeypatch.delenv(CUSTODY_KEEP_EXCLUDED_OWNERS_ENV)
+    else:
+        monkeypatch.setenv(CUSTODY_KEEP_EXCLUDED_OWNERS_ENV, excluded)
+    assert custody_keep_admission('u') is None
 
 
 @pytest.mark.parametrize('value', ['*', f'{TAG_U}', 'pct:100', ''])

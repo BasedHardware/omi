@@ -1072,6 +1072,7 @@ def test_only_a_first_send_counts_toward_its_keep_source_cohort(world: World, mo
         )._value.get()
 
     monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', 'pct:100')
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEP_EXCLUDED_OWNERS', 'count:0')
     before = sent('percent'), sent('other')
     assert world.run()[push.SENT] == 1
     assert (sent('percent'), sent('other')) == (before[0] + 1, before[1])

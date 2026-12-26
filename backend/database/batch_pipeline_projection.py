@@ -78,6 +78,7 @@ from utils.sync import capture_end, processing_hold
 from database import batch_pipeline_native_finish as native_finish
 from database import native_finish_transcript
 from database.batch_pipeline_projection_usage import (
+    ALLOWANCE_WAIVED,
     charge_chain,
     commit_usage,
     extend_chain,
@@ -263,7 +264,16 @@ class ProjectionStore:
     def session(self, segment_id: str, binding: ProjectionBinding, now: float, **part):
         return ProjectionSession(self, segment_id, binding, now, **part)
 
-    def ready(self, segment_id: str, binding: ProjectionBinding, now: float, *, part_index=None, policy=None) -> dict:
+    def ready(
+        self,
+        segment_id: str,
+        binding: ProjectionBinding,
+        now: float,
+        *,
+        part_index=None,
+        policy=None,
+        waive_allowance: bool = False,
+    ) -> dict:
         """Acknowledge a replayable post-persist mark; never append again."""
 
         policy = policy or self.policy(segment_id)
@@ -277,6 +287,8 @@ class ProjectionStore:
                 raise ProjectionBlocked('projection must persist before enrichment acknowledgment')
             receipt['state'] = 'ready'
             sibling_held = session.write_receipt(transaction, receipt)
+            if waive_allowance:
+                transaction.update(session.ledger_ref, {ALLOWANCE_WAIVED: True})
             return receipt, sibling_held
 
         receipt, sibling_held = self.run(commit, policy=policy)
@@ -483,6 +495,7 @@ class ProjectionStore:
         *,
         part_index=None,
         policy=None,
+        waive_allowance: bool = False,
     ):
 
         if not reprocess.owns_runtime():
@@ -546,7 +559,10 @@ class ProjectionStore:
                     )
                 finished = len(remaining) <= 1
                 receipt.update(state='ready' if finished else 'persisted', record_notes_deferred=True)
-                return result, finished, session.write_receipt(transaction, receipt)
+                sibling_held = session.write_receipt(transaction, receipt)
+                if waive_allowance:
+                    transaction.update(session.ledger_ref, {ALLOWANCE_WAIVED: True})
+                return result, finished, sibling_held
             # A merge-promoted row keeps its admission class for dispatch and fair-use.
             backfill = session.job.get('admitted_priority', session.job.get('priority')) != 0
             # Commit enrichment and its exactly-once receipt together behind the account deletion fence.
@@ -573,6 +589,8 @@ class ProjectionStore:
                 receipt['size_rollover_enriched'] = completed
             receipt.update(state='ready' if finished else 'persisted', conversation_id=canonical)
             sibling_held = session.write_receipt(transaction, receipt)
+            if waive_allowance:
+                transaction.update(session.ledger_ref, {ALLOWANCE_WAIVED: True})
             return result, finished, sibling_held
 
         while True:
@@ -886,15 +904,20 @@ class ProjectionStore:
             late_seconds = {'intake': sum(late_seconds.values())} if late_seconds else {}
         for period, value in bill_late(late_seconds, (previous_nonidle or {}).get('intake', 0.0)).items():
             nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
-        deltas = billing_parts(
-            stamp,
-            intake.get('usage_period'),
-            idle_seconds,
-            nonidle_seconds,
-            previous_idle,
-            previous_nonidle,
-            seconds,
-            charged,
+        waived = bool(ledger.get(ALLOWANCE_WAIVED))
+        deltas = (
+            {}
+            if waived
+            else billing_parts(
+                stamp,
+                intake.get('usage_period'),
+                idle_seconds,
+                nonidle_seconds,
+                previous_idle,
+                previous_nonidle,
+                seconds,
+                charged,
+            )
         )
         by_hour = {}
         billing_delta = 0
@@ -931,7 +954,7 @@ class ProjectionStore:
             'previous_idle': previous_idle,
             'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
             **({'nonidle_periods': nonidle_seconds, 'on_time_segments': on_time} if held else {}),
-            'fair_use_seconds': seconds - idle_execution_seconds,
+            'fair_use_seconds': 0.0 if waived else seconds - idle_execution_seconds,
             'completed': ledger.get('status') == 'completed',
             'charged': charged,
             'steps': steps,

@@ -995,6 +995,15 @@ without an explicit target. Re-raising kept the projection follow-up and its enr
 retrying forever (#28140). The marker is not cleared, so a later bridge still retries the
 merge. Unlisted owners keep the raise.
 
+`SYNC_BRIDGE_CUSTODY_KEEP_EXCLUDED_OWNERS` always wins over that setting: `count:<N>` followed by exactly N different
+owner tags. While it is missing, blank, truncated or malformed, nobody is admitted. An admitted keep also reads the
+legal hold live: an active hold keeps the raise, and a failed read is raised as an outage, so every caller retries it
+and a notes job does not count it as one of its three refusals. Only a caller that can record the keep may use it, so
+the older `finish_sync_segment` route always keeps the raise. The batch follow-up sets `allowance_waived` on the
+upload's content ledger in the transaction that marks the receipt ready. It is never cleared: `commit_usage` reads it
+in its own transaction and settles the upload's remaining speech with no hourly, monthly or fair-use charge. What an
+earlier partial already charged stays.
+
 Committed donor absorption and published-row counters are documented in [Sync bridge absorption](../sync-bridge-absorption.md).
 
 A finalizer losing its processing-result CAS checks the current job lease and conversation together. If the bound, undiscarded processing

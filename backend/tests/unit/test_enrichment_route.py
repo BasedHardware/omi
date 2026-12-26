@@ -38,6 +38,7 @@ from utils.enrichment import custody
 from utils.enrichment import outbox as reprocess
 from utils.metrics_smart_merge import CONVERSATION_SMART_MERGE_REFRESH_TOTAL
 from utils.observability import batch_rollout
+from utils.sync import bridge as sync_bridge
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from utils.workers.consumer import run_push
 
@@ -882,6 +883,24 @@ def test_v3_custody_conflict_defers_then_parks_without_a_5xx(rows, client, monke
     reprocess.mark('u', 'c', 'en', now=now + 1)
     row = state_rows[KEY]
     assert not row['dormant'] and 'held_reason' not in row and 'v3_custody_defers' not in row
+
+
+def test_an_unreadable_legal_hold_spends_none_of_the_custody_refusals(rows, client, monkeypatch):
+    state_rows, _tasks = rows
+    state_rows[KEY]['v3_custody_defers'] = reprocess.V3_CUSTODY_MAX_DEFERS  # One more refusal would end it.
+    monkeypatch.setattr(sync_bridge, 'custody_keep_admission', lambda _uid: 'all')
+    monkeypatch.setattr(sync_bridge, 'read_legal_hold', Mock(side_effect=LegalHoldAuthorityUnavailable('fixture')))
+    monkeypatch.setattr(
+        consumer_module.EnrichmentConsumer,
+        '_callback',
+        lambda self: lambda uid, *_: sync_bridge._custody_keep_admission(uid),
+    )
+    token = state_rows[KEY]['task_token']
+    response = client.post('/v2/enrichment/run', json={'kind': 'enrichment', 'key': KEY, 'task_token': token})
+    assert response.status_code == 409
+    row = state_rows[KEY]
+    assert not row.get('dormant') and 'held_reason' not in row and row['lease_until'] == 0
+    assert row['v3_custody_defers'] == reprocess.V3_CUSTODY_MAX_DEFERS
 
 
 def test_v3_custody_terminal_attempt_keeps_a_concurrent_new_version(rows):

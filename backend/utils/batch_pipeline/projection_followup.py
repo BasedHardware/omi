@@ -1245,6 +1245,11 @@ class ProjectionFollowups:
         if receipt['state'] in {'ready', 'quarantined'}:
             return
         policy_options = {'policy': policy} if policy is not None else {}
+        waiver: dict[str, bool] = {}
+
+        def waive_allowance() -> None:
+            waiver['waive_allowance'] = True
+
         policy = policy or await run_blocking(db_executor, self.projector.store.policy, item.segment_id)
         if receipt.get('conversation_id'):
             from utils.sync.bridge import finish_sync_bridges
@@ -1263,6 +1268,7 @@ class ProjectionFollowups:
                         binding.owner_id,
                         canonical,
                         require_python_owner=True,
+                        on_custody_keep=waive_allowance,
                         **({'silent': True} if receipt.get('silent_redrive') else {}),
                     )
                 if receipt.get('audio_required') and not binding.native_record:
@@ -1310,6 +1316,7 @@ class ProjectionFollowups:
                             canonical,
                             audio_source_id=canonical,
                             require_python_owner=True,
+                            on_custody_keep=waive_allowance,
                             **({'silent': True} if receipt.get('silent_redrive') else {}),
                         )
                 canonicals.append(canonical)
@@ -1328,6 +1335,7 @@ class ProjectionFollowups:
                     receipt['language'],
                     part_index=index,
                     **policy_options,
+                    **waiver,
                 )
                 return
         await run_blocking(
@@ -1338,4 +1346,5 @@ class ProjectionFollowups:
             self.projector.clock(),
             part_index=index,
             **policy_options,
+            **waiver,
         )
