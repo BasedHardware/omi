@@ -395,6 +395,8 @@ func (s sessionGPU) commitGPU(ctx context.Context, a queue.Admitting, chunk sess
 		return err
 	}
 	if !receipt.Changed {
+		// The staged response is ours even when the settlement lost the race.
+		s.reportCleanup(s.objects.DeleteResult(ctx, a, key, ref))
 		return nil
 	}
 	receipt.Disposition = rules.ComputeReady
