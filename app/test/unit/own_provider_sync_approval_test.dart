@@ -2,6 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -27,7 +28,8 @@ import 'package:omi/utils/wal_file_manager.dart';
 import '../support/custody_test_helpers.dart';
 
 const _own = CustomSttConfig(provider: SttProvider.deepgramLive, apiKey: 'k');
-int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+// The app's clock: in a widget test it stands still, so the real time would run ahead of it.
+int _now() => clock.now().millisecondsSinceEpoch ~/ 1000;
 
 class _Syncs {
   _Syncs(this.phone);
