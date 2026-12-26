@@ -225,7 +225,7 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
         const TypedEvents().emit(SubscriptionCancelHelpTapped(
             reason: SubscriptionCancelHelpTappedReason.values
                 .firstWhere((r) => r.wireName == _reason, orElse: () => SubscriptionCancelHelpTappedReason.unknown)));
-        unawaited(routeToPage(context, widget.devicePage?.call() ?? const DeviceSettings()));
+        unawaited(routeOverSuperwall(context, widget.devicePage?.call() ?? const DeviceSettings()));
         return const {};
       case SuperwallCancelPage.offerCallback:
         return _loadOffers();

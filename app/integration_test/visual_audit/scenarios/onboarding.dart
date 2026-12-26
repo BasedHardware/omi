@@ -110,7 +110,12 @@ final onboardingScenarios = <AuditScenario>[
         'OnboardingProvider with Nearby devices allowed, no discovered devices and pairing instructions enabled; BLE scan and speaker-profile check are no-ops',
     run: (a) async {
       await a.pump(
-        FindDevicesPage(goNext: () {}, isFromOnboarding: true),
+        // In the app it is an item of the connect page's list.
+        Center(
+          child: SingleChildScrollView(
+            child: FindDevicesPage(goNext: () {}, isFromOnboarding: true),
+          ),
+        ),
         scaffold: true,
         providers: [
           ChangeNotifierProvider<OnboardingProvider>.value(value: _NoDevicesOnboardingProvider()),

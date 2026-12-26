@@ -52,13 +52,16 @@ class TodoistService {
   }
 
   /// Disconnect from Todoist (remove from Firebase)
-  Future<void> disconnect() async {
+  /// False when the account is still connected.
+  Future<bool> disconnect() async {
     try {
-      await deleteTaskIntegration('todoist');
+      if (!await deleteTaskIntegration('todoist')) return false;
       _isAuthenticated = false;
       Logger.debug('✓ Disconnected from Todoist');
+      return true;
     } catch (e) {
       Logger.debug('Error disconnecting from Todoist: $e');
+      return false;
     }
   }
 }
