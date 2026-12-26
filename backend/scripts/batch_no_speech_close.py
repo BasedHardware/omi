@@ -124,6 +124,8 @@ def main(argv=None):
         parser.error('--pieces is for plan, and plan needs it')
     if args.step in ('plan', 'apply') and not args.exclude:
         parser.error('--exclude is required: name the accounts that must stay as they are')
+    if args.limit is not None and args.limit < 1:
+        parser.error('--limit is a number of uploads, at least 1')
     logging.disable(logging.CRITICAL)
     os.environ['OMI_ENV_STAGE'] = args.stage
     project = os.environ['GOOGLE_CLOUD_PROJECT']

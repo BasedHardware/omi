@@ -242,6 +242,17 @@ def test_a_piece_whose_upload_was_finished_without_words_is_not_stuck(monkeypatc
     assert _held('quarantine_parked') == {'0a': NOW - 5 * DAY}
 
 
+def test_many_finished_pieces_do_not_hide_the_one_that_waits(monkeypatch):
+    fair_use = {'outcome': 'held', 'reason': 'fair_use_restricted'}
+    piece, few = ('quarantine_parked', '0a', NOW - 9 * DAY, None, None, {'at': NOW}), store.MAX_LIMIT_HELD_JOBS - 1
+    _jobs(monkeypatch, [piece] * (store.MAX_LIMIT_HELD_JOBS + 5) + [('quarantine_parked', '0a', NOW - 5 * DAY, None)])
+    assert _held('quarantine_parked') == {'0a': NOW - 5 * DAY}
+    held = [('quarantine_parked', '0a', NOW - 9 * DAY, fair_use)] * few
+    other = [('quarantine_parked', '0b', *piece[2:]), ('quarantine_parked', '0b', NOW - 9 * DAY, fair_use)]
+    _jobs(monkeypatch, held + other + [('quarantine_parked', '0b', NOW - 4 * DAY, None)])
+    assert _held('quarantine_parked') == {'0b': NOW - 4 * DAY}
+
+
 @pytest.mark.asyncio
 async def test_each_person_counts_once_per_symptom_and_the_union_is_distinct(redis, monkeypatch):
     both, held, fresh, plan = store.owner_key('both'), '0a', 'fb', '7c'

@@ -60,9 +60,18 @@ def measured_speech(job: dict) -> float | None:
 
 def refusal(job: dict, now: float) -> str | None:
     """Why this piece may not be closed, or None."""
+    try:
+        return _refusal(job, now)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return 'malformed'
+
+
+def _refusal(job: dict, now: float) -> str | None:
     binding, recovery = job.get('projection_binding') or {}, job.get('recovery') or {}
     if (job.get('state'), job.get('recovery_state')) != ('quarantine_parked', 'parked'):
         return 'not_parked'
+    if not job.get('owner_id') or not binding.get('content_id'):
+        return 'malformed'
     if binding.get('native_record') or binding.get('record_origin'):
         return 'server_recording'
     if (
@@ -90,12 +99,12 @@ def _settled(job: dict, entry: dict, uid: str) -> bool:
     """This sibling is already on its card, or has nothing to show."""
     if entry.get('owner_key') != owner_key(uid):
         return False
-    if entry.get('projection_state') == 'erased':
-        return True
+    # The parts are read too: a held one must not go with the files under a summary that says "ready".
+    receipts = [entry.get('projection') or {}, *(entry.get('projection_parts') or {}).values()]
     return (
         job.get('state') == 'committed'
         and entry.get('projection_state') in {'ready', 'completed', 'quarantine_held'}
-        and (entry.get('projection') or {}).get('state') == 'ready'
+        and all((part or {}).get('state') == 'ready' for part in receipts)
         and not assignment_held_without_recovery(job, entry)
     )
 
@@ -169,8 +178,12 @@ class NoSpeechClose:
             pieces, siblings, silent = [], {}, 0
             for sid in ids:
                 job, entry = tx.get('jobs', sid), tx.get('results', sid)
-                if job.get('owner_id') != uid and entry.get('projection_state') != 'erased':
+                if entry.get('projection_state') == 'erased' and entry.get('owner_key') == owner_key(uid):
+                    continue  # Nothing of it is left to keep or to show.
+                if job.get('owner_id') != uid:
                     return 'upload_changed'
+                if job.get('expires_at') or entry.get('expires_at'):
+                    return 'has_an_end'  # ``reopen`` could not put it back.
                 if not entry:
                     if why := refusal(job, now):
                         return why
@@ -179,7 +192,7 @@ class NoSpeechClose:
                     pieces.append(sid)
                 elif not _settled(job, entry, uid):
                     return 'sibling_waits'
-                elif entry['projection_state'] != 'erased':
+                else:
                     siblings[sid] = entry['projection_state']
                     silent += (entry.get('result') or {}).get('outcome') == 'silence'
             if len(pieces) != partial['held_segments']:

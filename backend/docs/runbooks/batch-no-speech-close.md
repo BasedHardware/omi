@@ -39,5 +39,12 @@ python scripts/batch_no_speech_close.py undo  --stage prod --plan PLAN --checksu
 (`durable_status`) first: without it the phone hears "failed". Start with one upload, read it back, then the rest. A
 second `apply` skips what is done.
 
-**Undo** puts every row back as it was, for 29 days. After that the sound may be gone and `undo` answers `too_late`. What
-was erased meanwhile stays erased.
+**Undo** puts every row back as it was, for 29 days, only the clocks of the finished projection start anew. After that the
+sound may be gone and `undo` answers `too_late`. What was erased meanwhile stays erased.
+
+**Deploy and rollback.** A server without this change tells the phone that a closed upload has "failed". The app then marks
+the recording as not uploaded and sends it again. No sound is lost, but the upload comes back. So run `apply` only when
+every server has the change, and `undo` before a rollback of it.
+
+**Go.** The route `requeue-quarantined` of `backend-go` does not know a closed piece. It is not mounted today. Whoever
+mounts it adds the check first.

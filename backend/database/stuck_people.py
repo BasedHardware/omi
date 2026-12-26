@@ -214,9 +214,7 @@ def oldest_owner_job(client: Any, state: str, owner_id: str) -> dict[str, Any] |
     return docs[0].to_dict() if docs else None
 
 
-def _not_stuck(state: str, job: dict[str, Any]) -> bool:
-    if job.get(NO_SPEECH_CLOSE):
-        return True  # Its upload was finished without words.
+def _limit_held(state: str, job: dict[str, Any]) -> bool:
     decision = job.get('compute_decision') or {}
     if decision:
         return decision.get('outcome') == 'held' and decision.get('reason') in _LIMIT_HOLDS
@@ -235,8 +233,14 @@ def held_people(client: Any, state: str, owners: tuple[str, str], budget: ReadBu
         if job is None:
             return people
         owner = job['owner_key']
-        if _not_stuck(state, job):
-            skipped = skipped + 1 if seen is not None and seen['owner_key'] == owner else 1
+        if seen is None or seen['owner_key'] != owner:
+            skipped = 0
+        if job.get(NO_SPEECH_CLOSE):
+            # Its upload was finished without words. Read past all of them: a piece that waits can come after.
+            seen = job
+            continue
+        if _limit_held(state, job):
+            skipped += 1
             # Uncaptured rows have no capture time to page from, so their owner is passed over.
             if skipped < MAX_LIMIT_HELD_JOBS and state not in _UNCAPTURED_STATES:
                 seen = job

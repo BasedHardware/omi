@@ -236,6 +236,26 @@ def test_what_was_erased_in_between_stays_erased(upload):
     assert _row(client, 'artifacts', 'a-talk')['cleanup_after'] and _row(client, 'artifacts', 'a-talk')['uri']
 
 
+def test_a_piece_erased_before_keeps_its_own_end(upload):
+    client = upload[0]
+    del client.rows[(KEYS['jobs'], 'talk-1')]
+    client.rows[(KEYS['results'], 'talk-1')] = gone = {
+        'projection_state': 'erased',
+        'owner_key': owner_key(UID),
+        'expires_at': NOW + 45 * DAY,
+    }
+    before = deepcopy(gone)
+    assert _close(upload) == 'closed'
+    assert _row(client, 'results', 'talk-1') == before and (KEYS['jobs'], 'talk-1') not in client.rows
+    assert _reopen(upload) == 'reopened'
+    assert _row(client, 'results', 'talk-1') == before
+
+
+def test_a_talk_whose_parts_are_all_on_a_card_does_not_stop_it(upload):
+    _row(upload[0], 'results', 'talk-1')['projection_parts'] = {'0': {'state': 'ready'}, '1': {'state': 'ready'}}
+    assert _close(upload) == 'closed'
+
+
 def test_asking_writes_nothing_and_a_legal_hold_is_an_answer(upload):
     client, _, close = upload
     before = deepcopy(client.rows)
@@ -314,6 +334,17 @@ def _binding(**fields):
         (_binding(native_record=True), 'server_recording'),
         (_set('results', 'talk-1', projection_state='pending'), 'sibling_waits'),
         (_set('results', 'talk-1', projection={'state': 'quarantined'}), 'sibling_waits'),
+        (_set('results', 'talk-1', projection_parts={'0': {'state': 'quarantined'}}), 'sibling_waits'),
+        (_set('results', 'talk-1', projection_parts={'0': {'state': 'ready'}, '1': None}), 'sibling_waits'),
+        (_set('results', 'talk-1', owner_key='someone-else'), 'sibling_waits'),
+        (_set('results', 'talk-1', expires_at=NOW), 'has_an_end'),
+        (_set('jobs', 'talk-1', expires_at=NOW), 'has_an_end'),
+        (_set('jobs', 'quiet', expires_at=NOW), 'has_an_end'),
+        (_set('jobs', 'talk-1', owner_id='someone-else'), 'upload_changed'),
+        (_set('jobs', 'quiet', lease_until=None), 'malformed'),
+        (_set('jobs', 'quiet', projection_binding='broken'), 'malformed'),
+        (_set('results', 'talk-1', projection_state='erased', owner_key='someone-else'), 'sibling_waits'),
+        (_binding(content_id=None), 'malformed'),
         (_set('jobs', 'talk-1', state='result_ready'), 'sibling_waits'),
         (_set('intakes', JOB, owner_cancelled_at=NOW), 'upload_changed'),
         (_set('intakes', JOB, coalesce_group='group'), 'upload_changed'),
