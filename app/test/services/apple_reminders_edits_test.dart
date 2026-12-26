@@ -47,12 +47,13 @@ class _Phone implements AppleRemindersService {
   Future<List<String>> getExistingReminders({String? listName}) async => [if (found && inDefaultList) reminder.title];
 
   @override
-  Future<bool> updateReminderById(String id, {String? title, bool? completed, DateTime? dueDate}) async {
+  Future<bool> updateReminderById(String id,
+      {String? title, bool? completed, DateTime? dueDate, bool clearDueDate = false}) async {
     writes++;
     if (!acceptsWrites) return false;
     reminder = (
       title: title ?? reminder.title,
-      due: dueDate ?? reminder.due,
+      due: clearDueDate ? null : dueDate ?? reminder.due,
       done: completed ?? reminder.done,
     );
     return true;

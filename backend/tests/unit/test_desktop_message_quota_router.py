@@ -59,7 +59,6 @@ def _make_client():
     chat_db.update_chat_session = MagicMock()
     chat_db.delete_chat_session = MagicMock()
     chat_db.update_message_rating = MagicMock()
-    chat_db.get_message_count = MagicMock(return_value=0)
 
     llm_usage_db = _install_module('database.llm_usage')
     llm_usage_db.record_chat_quota_question = MagicMock(return_value=True)
@@ -87,6 +86,9 @@ def _make_client():
     auth = _install_module('utils.other.endpoints', ModuleType('utils.other.endpoints'))
     auth.get_current_user_uid = lambda: 'test-uid'
     auth.with_rate_limit = lambda func, _policy: func
+
+    chat_file = _install_module('utils.other.chat_file', ModuleType('utils.other.chat_file'))
+    chat_file.delete_session_files = MagicMock()
 
     sys.modules.pop('routers.chat_sessions', None)
     spec = importlib.util.spec_from_file_location('routers.chat_sessions', BACKEND_DIR / 'routers' / 'chat_sessions.py')

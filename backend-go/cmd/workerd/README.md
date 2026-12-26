@@ -56,6 +56,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
 | `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for pull. |
 | `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull` leases up to 64 owed sessions at a time to the saver, and sends a task only for those it hands back. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
+| `GO_BATCH_REPEAT_CHECK_ENABLED` | `on` | `on` or `off`. A metered iPhone file waits to be counted until its owner's live recordings can show it is a repeat; `off` counts new files at settlement. Files already waiting still resolve |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
@@ -343,6 +344,14 @@ possible merged sources and more than 64 retained markers keep the text hidden.
 The check stops after 25 days because tombstones are kept for 30. The session keeps its
 old attempt when it reopens, so after a rollback an older worker leaves it waiting
 and a newer one can still publish it.
+
+An upload can name a live conversation that no longer exists. The server removes one
+that stayed empty and leaves no tombstone. After an hour without new audio the upload
+gets its own conversation, unless a tombstone or purge notice names the missing one or
+the recording is older than 25 days, when a tombstone may have expired. A manual merge
+removes its sources without tombstones, so the upload also waits if the owner deleted a
+merged conversation since the recording began, or if a deletion record can't rule that
+out. A match saved by device keeps waiting.
 
 `omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
 text has waited over an hour: `create` has no conversation yet, `update` has one

@@ -21,14 +21,13 @@ from utils.sync import capture_receipt_telemetry
 CONTENT, FIRST = live.record_identity(UID, CID)
 SEGMENTS = [FIRST, 'second']
 RECEIPT_PATH = (f'{NS}_intakes', 'bp_' + CONTENT)
-NOW = datetime.now(timezone.utc)
-OLD, RECENT = NOW.timestamp() - 7200, NOW.timestamp() - 60
-EXPIRED = (NOW - RECEIPT_RETENTION - timedelta(minutes=1)).timestamp()
 
 
 @pytest.fixture
 def late(world, monkeypatch):  # noqa: F811
     """A completed two-unit recording. The coverage check is a double that proves nothing."""
+    now = datetime.now(timezone.utc)  # Per test: a clock read at import goes stale on a slow shard.
+    expired = (now - RECEIPT_RETENTION - timedelta(minutes=1)).timestamp()
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
     monkeypatch.setattr(world.store, 'run_read_only', world.store.run)
@@ -45,7 +44,7 @@ def late(world, monkeypatch):  # noqa: F811
         'conversation_id': CID,
         'content_id': CONTENT,
         'segment_ids': SEGMENTS,
-        'accepted_at': EXPIRED,
+        'accepted_at': expired,
     }
     for segment in SEGMENTS:
         rows[(f'{NS}_jobs', segment)] = {
@@ -63,7 +62,17 @@ def late(world, monkeypatch):  # noqa: F811
         reason = getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2]
         return response.status_code, json.loads(response.body), reason
 
-    return SimpleNamespace(answer=answer, rows=rows, covered=covered, client=world.client, store=world.store)
+    return SimpleNamespace(
+        answer=answer,
+        rows=rows,
+        covered=covered,
+        client=world.client,
+        store=world.store,
+        now=now,
+        old=now.timestamp() - 7200,
+        recent=now.timestamp() - 60,
+        expired=expired,
+    )
 
 
 def drop(late, *segments):
@@ -71,9 +80,10 @@ def drop(late, *segments):
         del late.rows[(f'{NS}_jobs', segment)]
 
 
-@pytest.mark.parametrize('end,status', [(RECENT, 503), (OLD, 409)], ids=['recent', 'old'])
+@pytest.mark.parametrize('end,status', [('recent', 503), ('old', 409)])
 @pytest.mark.parametrize('gone', [SEGMENTS, SEGMENTS[:1], SEGMENTS[1:]])
 async def test_expired_units_answer_like_an_expired_receipt(late, gone, end, status):
+    end = getattr(late, end)
     drop(late, *gone)
     kept = await late.answer(end)
     drop(late, *(segment for segment in SEGMENTS if segment not in gone))
@@ -89,24 +99,24 @@ async def test_an_invalid_unit_still_fails_the_coverage_check(late, patch, gone)
     late.rows[(f'{NS}_jobs', FIRST)].update(patch)
     drop(late, *gone)
     late.covered.side_effect = ValueError('unreadable unit')
-    status, _, reason = await late.answer(OLD)
+    status, _, reason = await late.answer(late.old)
     assert (status, reason[0]) == (503, 'coverage_check_failed')
 
 
 @pytest.mark.parametrize('gone', [SEGMENTS, SEGMENTS[1:]])
-@pytest.mark.parametrize(
-    'receipt', [{'accepted_at': EXPIRED + 120}, {'owner_cancelled_at': 1.0}], ids=['new', 'cancelled']
-)
+@pytest.mark.parametrize('receipt', ['new', 'cancelled'])
 async def test_a_unit_that_cannot_have_expired_is_not_reported_as_expired(late, receipt, gone):
-    late.rows[RECEIPT_PATH].update(receipt)
+    # The new receipt is 59 minutes short of expiry, so a slow test cannot cross the boundary.
+    patch = {'accepted_at': late.expired + 3600} if receipt == 'new' else {'owner_cancelled_at': 1.0}
+    late.rows[RECEIPT_PATH].update(patch)
     drop(late, *gone)
     late.covered.side_effect = ValueError('unreadable unit')
-    status, _, reason = await late.answer(OLD)
+    status, _, reason = await late.answer(late.old)
     assert (status, reason[0]) == (503, 'coverage_check_failed')
 
 
 async def test_present_units_are_still_compared(late):
-    await late.answer(RECENT)
+    await late.answer(late.recent)
     assert [job['segment_id'] for job in late.covered.call_args.args[1]] == SEGMENTS
 
 
@@ -124,7 +134,7 @@ async def test_a_new_receipt_is_written_with_all_its_units(late, monkeypatch):
         'record_content_id': CONTENT,
         'privacy_generation': 0,
     }
-    late.rows[ROW_PATH] = {**late.rows[ROW_PATH], 'finished_at': NOW - timedelta(minutes=1)}
+    late.rows[ROW_PATH] = {**late.rows[ROW_PATH], 'finished_at': late.now - timedelta(minutes=1)}
     binding = ProjectionBinding(
         UID,
         'bp_' + CONTENT,
@@ -135,12 +145,12 @@ async def test_a_new_receipt_is_written_with_all_its_units(late, monkeypatch):
         target_conversation_id=CID,
     )
     items = [
-        replace(item(s, owner=UID, capture=NOW.timestamp() - 90), privacy_generation=0, conversation_id=CID)
+        replace(item(s, owner=UID, capture=late.now.timestamp() - 90), privacy_generation=0, conversation_id=CID)
         for s in SEGMENTS
     ]
-    batch_pipeline_intake.admit(late.store, items, binding, NOW.timestamp(), namespace=NS, intake=receipt)
+    batch_pipeline_intake.admit(late.store, items, binding, late.now.timestamp(), namespace=NS, intake=receipt)
     commits = [{path for path, _ in tx.sets} for tx in late.client.transactions]
     units = {(f'{NS}_jobs', segment) for segment in SEGMENTS}
     assert [units <= paths for paths in commits if RECEIPT_PATH in paths] == [True]
-    await late.answer(RECENT)
+    await late.answer(late.recent)
     assert [job['state'] for job in late.covered.call_args.args[1]] == ['ready', 'ready']

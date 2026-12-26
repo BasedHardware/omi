@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' show max;
 
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -43,6 +44,7 @@ import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
 part 'transcription_preference.dart';
+part 'preferences_people.dart';
 
 typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String, Object> arguments);
 
@@ -395,6 +397,17 @@ class SharedPreferencesUtil {
   bool get deviceMuted => capturePolicy.muted;
   bool get batchMuted => capturePolicy.muted;
 
+  /// When this phone first knew of the pause now in force; null when there is none. The pendant keeps
+  /// no time for its own pause, so one it reports counts from that report: never too early.
+  DateTime? get pausedSince {
+    final open = LegacyPauseWindowStore.loadWindows(_preferences).where((window) => window.end == null).lastOrNull;
+    if (open == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch(max(open.start, _preferences?.getInt(_pauseLeftBehindKey) ?? 0) * 1000);
+  }
+
+  /// When [clear] last left a pause in force: the next account counts that pause from then.
+  static const _pauseLeftBehindKey = 'pauseLeftBehindAt';
+
   /// Persists a new capture authorization in revision order.
   ///
   /// Writes are serialized because native readers may observe the preference
@@ -651,6 +664,21 @@ class SharedPreferencesUtil {
     final saved = savedDeviceOwnership;
     final omi = saved?.omi;
     return saved == null || omi == null || saved.paired != true ? null : (owner: saved.uid, device: omi);
+  }
+
+  /// [btDevice] as the signed-in account sees it: empty when nobody is signed in or only another account is known to
+  /// have connected it. A pairing nobody's name is on (an older install) still counts as this account's. Anything
+  /// that speaks to a person about their Omi reads this or [accountSavedDevices], never the phone's own values.
+  BtDevice get accountSavedDevice {
+    final ownership = savedDeviceOwnership;
+    return ownership == null || ownership.paired == false ? BtDevice.empty() : btDevice;
+  }
+
+  /// [btDevices], by the same rule.
+  List<BtDevice> get accountSavedDevices {
+    final owner = uid;
+    if (owner.isEmpty) return const [];
+    return btDevices.where((device) => _everPaired(device.id, owner) != false).toList();
   }
 
   /// The saved device's id as the signed-in account sees it. `paired`: whether that account ever connected it here;
@@ -1176,10 +1204,6 @@ class SharedPreferencesUtil {
 
   bool get daySummaryToggled => getBool('daySummaryToggled');
 
-  bool get showSubmitAppConfirmation => getBool('showSubmitAppConfirmation', defaultValue: true);
-
-  set showSubmitAppConfirmation(bool value) => saveBool('showSubmitAppConfirmation', value);
-
   bool get showInstallAppConfirmation => getBool('showInstallAppConfirmation', defaultValue: true);
 
   set showInstallAppConfirmation(bool value) => saveBool('showInstallAppConfirmation', value);
@@ -1587,10 +1611,8 @@ class SharedPreferencesUtil {
           expectedOwnerUid == null && getBool('migratedMemories') && getStringList('cachedMemories').isNotEmpty;
       final key = legacy ? 'cachedMemories' : 'cachedConversations';
       final encoded = List<String>.of(getStringList(key));
-      var decoded = await offUiIsolate(() => decodeConversationCacheSnapshot(encoded),
-          size: encoded.fold<int>(0, (size, value) => size + value.length),
-          threshold: cachedConversationsBackgroundDecodeThreshold,
-          debugName: 'conversation_cache_decode');
+      var decoded =
+          await decodeConversationCacheOffUi(encoded, threshold: cachedConversationsBackgroundDecodeThreshold);
       if (!current()) return [];
       if (generation != _cachedConversationsGeneration) {
         if (legacy) return []; // Never retry an old migration over a newer cache writer.
@@ -1609,10 +1631,8 @@ class SharedPreferencesUtil {
         // The old getter reads the just-written modern wire form. Preserve
         // that normalization instead of returning pre-round-trip legacy rows.
         final normalized = List<String>.of(getStringList('cachedConversations'));
-        decoded = await offUiIsolate(() => decodeConversationCacheSnapshot(normalized),
-            size: normalized.fold<int>(0, (size, value) => size + value.length),
-            threshold: cachedConversationsBackgroundDecodeThreshold,
-            debugName: 'conversation_cache_decode');
+        decoded =
+            await decodeConversationCacheOffUi(normalized, threshold: cachedConversationsBackgroundDecodeThreshold);
         if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
         await saveBool('migratedMemories', true);
@@ -1630,6 +1650,16 @@ class SharedPreferencesUtil {
   @visibleForTesting
   static int cachedConversationsBackgroundEncodeThreshold = 20;
 
+  // Static, so the worker carries only its input: see [offUiIsolate].
+  static Future<Map<String, List<String>>> _evictFromCacheOffUi(Map<String, List<String>> snapshots, String id) =>
+      offUiIsolate(
+          () => {
+                for (final entry in snapshots.entries) entry.key: entry.value.where((row) => !_hasId(row, id)).toList(),
+              },
+          size: snapshots.values.expand((rows) => rows).fold<int>(0, (total, row) => total + row.length),
+          threshold: cachedConversationsBackgroundDecodeThreshold,
+          debugName: 'conversation_cache_evict');
+
   /// Same as the [cachedConversations] setter, but encodes a large list off the
   /// UI isolate. Rows are stored as Home draws them, without transcripts.
   Future<void> cacheConversations(List<ServerConversation> value) async {
@@ -1638,10 +1668,8 @@ class SharedPreferencesUtil {
     final ownerUid = uid;
     bool current() => session == _conversationCacheReadSession && uid == ownerUid;
     final snapshot = List<ServerConversation>.of(_excludeConfirmedConversationDeletes(value));
-    final encoded = await offUiIsolate(() => encodeConversationCacheSnapshot(snapshot),
-        size: snapshot.length,
-        threshold: cachedConversationsBackgroundEncodeThreshold,
-        debugName: 'conversation_cache_encode');
+    final encoded =
+        await encodeConversationCacheOffUi(snapshot, threshold: cachedConversationsBackgroundEncodeThreshold);
     if (generation != _cachedConversationsGeneration || !current()) return;
     // Remove the old account's stamp before replacing the shared rows. If the app stops after
     // this point, the rows are unowned and cannot be painted by either account.
@@ -1673,15 +1701,7 @@ class SharedPreferencesUtil {
           'cachedConversations': getStringList('cachedConversations'),
           if (getBool('migratedMemories')) 'cachedMemories': getStringList('cachedMemories'),
         };
-        final size = snapshots.values.expand((rows) => rows).fold<int>(0, (total, row) => total + row.length);
-        final retained = await offUiIsolate(
-          () => {
-            for (final entry in snapshots.entries) entry.key: entry.value.where((row) => !_hasId(row, id)).toList(),
-          },
-          size: size,
-          threshold: cachedConversationsBackgroundDecodeThreshold,
-          debugName: 'conversation_cache_evict',
-        );
+        final retained = await _evictFromCacheOffUi(snapshots, id);
         if (!current()) return false;
         if (generation != _cachedConversationsGeneration) continue;
         // SharedPreferences can reflect an earlier rejected write in memory.
@@ -1793,10 +1813,6 @@ class SharedPreferencesUtil {
   }
 
   List<Person> get cachedPeople => _decodeCachedList('cachedPeople', (json) => Person.fromJson(json));
-
-  Person? getPersonById(String id) {
-    return cachedPeople.firstWhereOrNull((element) => element.id == id);
-  }
 
   set cachedPeople(List<Person> value) {
     final List<String> people = value.map((e) => jsonEncode(e.toJson())).toList();
@@ -2130,6 +2146,9 @@ class SharedPreferencesUtil {
 
   static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
 
+  /// Server cancels still owed for recordings already deleted here. Each row names its owner.
+  static const walServerCancelTombstonesKey = 'walServerCancelTombstones';
+
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
   Future<bool> clear({Set<String> keep = const {}}) async {
@@ -2149,6 +2168,7 @@ class SharedPreferencesUtil {
     // The reconnect display cap also belongs to this installation across accounts, and so does the
     // analytics choice: "off" stays off, also for the next account, until someone turns it on.
     final kept = {
+      walServerCancelTombstonesKey,
       ...keep,
       ownerStampPendingKey,
       deviceIdHashKey,
@@ -2161,10 +2181,13 @@ class SharedPreferencesUtil {
       AnalyticsChoice.key,
     };
     for (final key in prefs.getKeys().difference(kept).difference(await recordingChoicesToKeep())) {
-      if (isRecordingWaitsKey(key)) continue;
+      if (isRecordingWaitsKey(key) || key == 'supportChatLogin') continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;
+    }
+    if (pausedSince != null) {
+      await prefs.setInt(_pauseLeftBehindKey, LegacyPauseWindowStore.nowSeconds());
     }
     await retainRecordingParks(prefs);
     return true;

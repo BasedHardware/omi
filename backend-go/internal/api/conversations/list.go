@@ -88,6 +88,7 @@ const (
 	homeModeHeader       = "X-Omi-Home-Page-Mode"
 	listTranscriptHeader = "X-Omi-Home-List-Transcript"
 	platformHeader       = "X-App-Platform"
+	versionHeader        = "X-App-Version"
 )
 
 // Reasons the list decode leaves a request on Python.
@@ -395,6 +396,10 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 			func(ctx context.Context, call apix.Call, f Filter) (ListPage, error) {
 				f.Now = clk.Now()
 				page, err := reader.ListPage(ctx, call, f)
+				if err == nil && page.Truncated && string(page.Body) == "[]" && !readsTruncation(f.Platform) {
+					return ListPage{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation list temporarily unavailable",
+						Header: map[string]string{"Retry-After": "10"}}
+				}
 				return page, responseError(err)
 			}, listOutput)},
 		{Method: "GET", Pattern: "/v1/conversations/count", Policy: counts, Handle: apix.Typed(decodeFilter(false),
@@ -410,6 +415,13 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 					"start_date": wireTime(q.Start), "end_date": wireTime(q.End), "tz": q.Zone.String()}, responseError(err)
 			}, jsonOutput)},
 	}
+}
+
+// readsTruncation is routers/conversations.py's _reads_truncation: only the phone tells an
+// interrupted page from an empty account. Others get a failure instead of an empty list.
+func readsTruncation(platform string) bool {
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	return platform == "ios" || platform == "android"
 }
 
 func jsonOutput[T any](body T) apix.Output { return apix.Output{Body: body} }

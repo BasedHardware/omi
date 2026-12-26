@@ -208,7 +208,7 @@ class FullPhoneNotice {
         body: body,
         notificationId: notificationId,
         payload: payload,
-        beforePost: valid,
+        canPost: valid,
       );
 
   static Future<void> _clearNotification(int id) => NotificationService.instance.clearNotification(id);

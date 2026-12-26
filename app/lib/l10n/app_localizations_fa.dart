@@ -13325,7 +13325,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'نام سخنرانان، به صورت خودکار شناسایی می‌شوند';
 
   @override
-  String get paywallTrialSlideAskTitle => 'سوالات Unlimited، در هر مکالمه';
+  String get paywallTrialSlideAskTitle => '1,000 پرسش در ماه، درباره همه مکالمه‌ها';
 
   @override
   String get paywallTrialBubbleFollowUp => 'یک ایمیل پیگیری از این جلسه تهیه کنید.';
@@ -13370,7 +13370,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialProofLabel => 'مردم چه می‌گویند';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1,000 پرسش از Omi در ماه';
 
   @override
   String get paywallTrialBilledMonthly => 'صورت‌حساب ماهانه';
@@ -14215,25 +14215,16 @@ class AppLocalizationsFa extends AppLocalizations {
   String get processingPaused => 'پردازش متوقف شد. به سقف این ماه رسیده‌اید.';
 
   @override
-  String get processingStored =>
-      'ضبط‌ها و متن‌های شما ذخیره شده‌اند. ضبط‌های منتظر تا زمانی که پردازش را انتخاب کنید در انتظار می‌مانند.';
+  String get processingStored => 'ضبط‌های شما برای بعد ذخیره می‌مانند.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration در انتظار · پردازش اکنون حدود $percent% از سهم این ماه را مصرف می‌کند';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'حدود $hours ساعت پردازش · $percent% از سهم این ماه.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration، $percent% از زمان این ماه.';
   }
 
   @override
   String get processingNewestFirst =>
       'جدیدترین ضبط‌ها را ابتدا تا حد سهم باقی‌مانده پردازش می‌کنیم. بقیه در انتظار می‌مانند.';
-
-  @override
-  String get processingAction => 'پردازش ضبط‌های منتظر';
 
   @override
   String get processingProgress => 'در حال پردازش ضبط‌های منتظر شما…';
@@ -17851,6 +17842,21 @@ class AppLocalizationsFa extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'بازیابی کامل نشد';
 
   @override
+  String get summaryReadingTranscript => 'درحال خواندن رونویسی…';
+
+  @override
+  String get summaryGeneratingTitle => 'درحال تولید عنوان…';
+
+  @override
+  String get summarySafeToLeave => 'در پس‌زمینه اجرا می‌شود · می‌توانید با خیال راحت خارج شوید';
+
+  @override
+  String get summaryStageTranscriptReady => 'رونویسی آماده است';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'عنوان و وظایف';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'در طرح رایگان، متن‌نگاری روی گوشی شما انجام می‌شود. برای متن‌نگاری در فضای ابر، ارتقا دهید.';
 
@@ -17937,16 +17943,8 @@ class AppLocalizationsFa extends AppLocalizations {
       'برای متن‌های مکالمه ابری بلادرنگ و برچسب‌های گوینده، بدون انتظار برای شارژر، ارتقا دهید.';
 
   @override
-  String get leadAgentTitle => 'ایجنت اصلی';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'آویز خود را لمس کنید و صحبت کنید. $name آنچه می‌گویید را دریافت می‌کند و در چت خودش پاسخ می‌دهد.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name هنوز صدا را راه‌اندازی نکرده است. این پرامپت را کپی کنید و برای $name پیست کنید. هرچه پیش از آن بگویید، در انتظار می‌ماند.';
+    return '$name هنوز صدا را راه‌اندازی نکرده است. این پرامپت را کپی کنید و به $name بچسبانید تا بتواند به دکمه آویز شما پاسخ دهد.';
   }
 
   @override
@@ -17980,65 +17978,65 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'اجازه می‌دهید پرسونای شما از داده‌های خصوصی استفاده کند؟';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'پرسونای خود را عمومی کنید؟';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '«$name» عمومی است. هر کسی که با آن گفتگو می‌کند می‌تواند از هر چیزی که استفاده می‌کند بیاموزد.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'در حال حاضر این می‌تواند شامل خاطرات خصوصی و گفتگوهای اخیر شما باشد.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'پس از آنکه «$name» عمومی شود، هر کسی که با آن گفتگو می‌کند می‌تواند از هر چیزی که استفاده می‌کند بیاموزد. انتخاب کنید که چه چیزی باشد.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'استفاده فقط از داده‌های عمومی';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'فقط خاطراتی که عمومی تنظیم شده‌اند و پست‌های X متصل شما. Omi پرسونای شما و توضیح آن را مطابق با آن بازنویسی می‌کند.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'اجازه استفاده از داده‌های خصوصی';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'همچنین خاطرات خصوصی و گفتگوهای اخیر شما. افراد دیگر ممکن است متوجه محتوای آن‌ها شوند.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'تا وقتی انتخاب نکنید چیزی تغییر نمی‌کند. می‌توانید در تنظیمات، زیر داده‌ها و حریم خصوصی، پاسخ دهید یا آن را تغییر دهید.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'می‌توانید بعداً آن را در تنظیمات، زیر داده‌ها و حریم خصوصی تغییر دهید.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'ذخیره شد. Omi در حال بازنویسی پرسونای شماست.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'ذخیره شد. پرسونای شما می‌تواند از داده‌های خصوصی استفاده کند.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'پرسونای عمومی';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'افراد چه چیزی می‌توانند از پرسونای شما بیاموزند';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'فقط از خاطرات عمومی و پست‌های X استفاده می‌کند';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'می‌تواند از خاطرات خصوصی و گفتگوها استفاده کند';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'هنوز انتخاب نشده است. می‌تواند از گفتگوهای اخیر استفاده کند';
 
   @override
   String get freshNoOmiGetOne => 'Omi ندارید؟ یکی تهیه کنید';
@@ -18248,4 +18246,164 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'از Omi بپرسید (ضربه تکی غیرفعال)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'خلاصه تغییر کرده است، بنابراین ویرایش شما ذخیره نشد. برای دیدن متن خود روی خلاصه دو بار ضربه بزنید.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'انتخاب شما ذخیره شد، اما $appName هنوز کارهای شما را دریافت نمی‌کند.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName پایان به‌روزرسانی را تأیید نکرد. کمی صبر کنید، سپس برای بررسی نسخهٔ آن دوباره امتحان کنید.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi هنوز متوقف است';
+
+  @override
+  String get phoneCallNumberInvalid => 'این شماره تلفن درست به نظر نمی‌رسد. آن را بررسی کنید یا کد کشور را اضافه کنید.';
+
+  @override
+  String get planChangedNowMessage => 'طرح جدید شما اکنون فعال است.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'دوره آزمایشی رایگان شما ادامه دارد. طرح جدید شما پس از پایان آن شروع می‌شود.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'تغییر زمان‌بندی شد! طرح سالانه شما تا پایان دوره صورت‌حساب شما ادامه دارد و سپس به‌طور خودکار به ماهانه تغییر می‌کند.';
+
+  @override
+  String get transcriptLineChanged => 'این خط هنگام ویرایش شما تغییر کرد. برای اصلاح آن، دوباره بازش کنید.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'برنامه‌تان آماده است، اما ساخت آیکون آن ناموفق بود. پرامپتتان را دوباره بفرستید تا فقط ساخت آیکون دوباره امتحان شود.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'رونویسی نشد';
+
+  @override
+  String get tasksLoadFailed => 'بارگذاری وظایف شما ناموفق بود.';
+
+  @override
+  String get couldNotLoadTask => 'بارگذاری این وظیفه ناموفق بود';
+
+  @override
+  String get homeLockedProcess => 'برای پردازش ضربه بزنید';
+
+  @override
+  String get processingLimitReached => 'سقف ماهانه پر شده است';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'پردازش $count ضبط؟',
+      one: 'پردازش $count ضبط؟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'حدود $count دقیقه',
+      one: 'حدود $count دقیقه',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'حدود $hours ساعت',
+      one: 'حدود $hours ساعت',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'در انتظار صدا';
+
+  @override
+  String get pendantButtonTitle => 'دکمه آویز';
+
+  @override
+  String get pendantButtonOmi => 'Omi (پیش‌فرض)';
+
+  @override
+  String get pendantButtonOmiDetail => 'به دکمه آویز شما پاسخ می‌دهد';
+
+  @override
+  String get pendantButtonLiveWebhook => 'زنده · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'زنده · در حال گوش دادن';
+
+  @override
+  String get pendantButtonQueuing => 'آماده · در صف آفلاین';
+
+  @override
+  String get pendantButtonNeedsSetup => 'نیاز به راه‌اندازی صدا دارد';
+
+  @override
+  String get pendantButtonSetUpAgent => 'راه‌اندازی یک ایجنت برای صدا…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'برای اتصال آن یا کپی پرامپت راه‌اندازی صدایش، روی یکی از ایجنت‌ها در این فهرست ضربه بزنید.';
+
+  @override
+  String get pendantButtonSendTest => 'ارسال تست';
+
+  @override
+  String get pendantButtonTestDelivered => 'تحویل داده شد';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'در $latencyMs میلی‌ثانیه تحویل شد';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'صندوق ورودی صدا هنوز پیکربندی نشده است';
+
+  @override
+  String get pendantButtonTestNotListening => 'ایجنت در حال حاضر گوش نمی‌دهد';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'سرویس بیدار کردن در دسترس نیست — دوباره تلاش کنید';
+
+  @override
+  String get pendantButtonTestTimeout => 'مهلت انتظار برای Webhook تمام شد';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL رد شد';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook کد $code را برگرداند';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'تست‌های زیادی ارسال شده است. یک دقیقه صبر کنید و دوباره تلاش کنید.';
+
+  @override
+  String get pendantButtonTestFailed => 'ارسال تست انجام نشد. دوباره تلاش کنید.';
 }

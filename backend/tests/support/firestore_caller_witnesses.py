@@ -16,7 +16,7 @@ import enum
 import importlib
 import inspect
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import product
 from types import SimpleNamespace
 from typing import Any, Callable, Iterable
@@ -327,7 +327,12 @@ def _run_developer_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture)
 
 def _run_integration_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub(monkeypatch, integration_router, 'verify_api_key', lambda app_id, key: True)
-    _stub(monkeypatch, integration_router.apps_db, 'get_app_by_id_db', lambda app_id: {'id': app_id})
+    _stub(
+        monkeypatch,
+        integration_router.apps_utils,
+        'get_available_app_by_id',
+        lambda app_id, uid, **kwargs: {'id': app_id},
+    )
     _stub(monkeypatch, integration_router.redis_db, 'get_enabled_apps', lambda uid: {'app-1'})
     _stub(monkeypatch, integration_router.apps_utils, 'app_can_read_conversations', lambda app: True)
     for statuses in ([], ['completed'], ['processing', 'completed']):
@@ -428,17 +433,21 @@ def _run_persona_sources(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture
 
 
 def _run_prior_meetings(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    _stub(monkeypatch, meeting_context_pack.calendar_db, 'list_meetings', lambda *a, **k: [])
+    meeting = {
+        'participants': [{'name': 'Alice'}],
+        'start_time': FROZEN_NOW - timedelta(days=7),
+        'end_time': FROZEN_NOW - timedelta(days=7, hours=-1),
+    }
+    _stub(monkeypatch, meeting_context_pack.calendar_db, 'list_meetings', lambda *a, **k: [meeting])
+
+    def full_page(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        capture.function(*args, **kwargs)
+        return [{'id': f'c-{index}'} for index in range(meeting_context_pack.PRIOR_CONVERSATION_PAGE)]
+
+    _stub(monkeypatch, meeting_context_pack.conversations_db, 'get_conversations_without_photos', full_page)
     roster = SimpleNamespace(entries=[SimpleNamespace(kind='human', display_name='Alice', email=None, person_id=None)])
-    trial(
-        capture,
-        meeting_context_pack._gather_prior_meetings,
-        'u1',
-        SimpleNamespace(),
-        roster,
-        FROZEN_NOW,
-        None,
-    )
+    meeting_context_pack._gather_prior_meetings('u1', SimpleNamespace(), roster, FROZEN_NOW, None)
+    assert len(capture.calls) == 2  # the newest page, then the matched meeting's own time
 
 
 def _run_ai_profile_conversations(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
@@ -761,8 +770,9 @@ WITNESSES: dict[str, CallerWitness] = {
             'database.conversations.get_conversations_without_photos',
             'database.conversations.get_conversations_without_photos',
             ('prior-meeting-context',),
-            1,
+            2,
             _run_prior_meetings,
+            abort=False,
         ),
         CallerWitness(
             'utils/imports/limitless.py:find_legacy_limitless_conversation_id:database.conversations.get_conversations',

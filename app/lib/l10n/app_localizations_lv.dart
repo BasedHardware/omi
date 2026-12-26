@@ -13359,7 +13359,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Runātāju vārdi, noteikti automātiski';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited jautājumi, katrā sarunā';
+  String get paywallTrialSlideAskTitle => '1000 jautājumu mēnesī par visām sarunām';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Uzrakstiet pēcpārrunu e-pastu no šīs sanāksmes.';
@@ -13405,7 +13405,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialProofLabel => 'Ko saka cilvēki';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1000 jautājumu Omi mēnesī';
 
   @override
   String get paywallTrialBilledMonthly => 'Rēķins katru mēnesi';
@@ -14252,25 +14252,16 @@ class AppLocalizationsLv extends AppLocalizations {
   String get processingPaused => 'Apstrāde apturēta. Sasniegts šī mēneša limits.';
 
   @override
-  String get processingStored =>
-      'Jūsu ieraksti un atšifrējumi ir saglabāti. Gaidošie ieraksti gaidīs, līdz izvēlēsieties tos apstrādāt.';
+  String get processingStored => 'Jūsu ieraksti saglabāti vēlākai apstrādei.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration gaida · Apstrāde tagad izmantos aptuveni $percent% no mēneša limita';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Aptuveni $hours stundas apstrādes · $percent% no šī mēneša limita.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% no šī mēneša laika.';
   }
 
   @override
   String get processingNewestFirst =>
       'Vispirms apstrādāsim jaunākos ierakstus līdz pieejamajam limitam. Pārējie turpinās gaidīt.';
-
-  @override
-  String get processingAction => 'Apstrādāt gaidošos ierakstus';
 
   @override
   String get processingProgress => 'Notiek gaidošo ierakstu apstrāde…';
@@ -17896,6 +17887,21 @@ class AppLocalizationsLv extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Atjaunošana netika pabeigta';
 
   @override
+  String get summaryReadingTranscript => 'Lasa transkripciju…';
+
+  @override
+  String get summaryGeneratingTitle => 'Ģenerē nosaukumu…';
+
+  @override
+  String get summarySafeToLeave => 'Darbojas fonā · varat droši pamest lapu';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkripcija gatava';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Nosaukums un uzdevumi';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Jūsu bezmaksas plāns transkribē jūsu tālrunī. Jauniniet, lai transkribētu mākonī.';
 
@@ -17982,16 +17988,8 @@ class AppLocalizationsLv extends AppLocalizations {
       'Jauniniet, lai iegūtu reāllaika mākoņa transkripcijas un runātāju etiķetes, negaidot tālruņa uzlādi.';
 
   @override
-  String get leadAgentTitle => 'Vadošais aģents';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Pieskarieties savam kulonam un runājiet. $name saņem to, ko jūs sakat, un atbild savā čatā.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return 'Balss vēl nav iestatīta $name pusē. Nokopējiet šo uzvedni un ielīmējiet to $name čatā. Viss, ko sakat pirms tam, gaidīs savu rindu.';
+    return '$name vēl nav iestatīta balss. Nokopējiet šo uzvedni un ielīmējiet to $name, lai tas var atbildēt uz jūsu piekariņa pogu.';
   }
 
   @override
@@ -18025,65 +18023,65 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Vai ļaut jūsu personai izmantot privātos datus?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Vai publicēt savu personu?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '„$name“ ir publiska. Cilvēki, kas ar to čato, var mācīties no visa, ko tā izmanto.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Pašlaik tas var ietvert jūsu privātās atmiņas un nesenās sarunas.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Kad „$name“ būs publiska, cilvēki, kas ar to čato, varēs mācīties no visa, ko tā izmanto. Izvēlieties, ko tā izmantos.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Izmantot tikai publiskos datus';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Tikai atmiņas, kas atzīmētas kā publiskas, un jūsu savienotie X ieraksti. Omi attiecīgi pārraksta jūsu personu un tās aprakstu.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Atļaut privātos datus';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Tāpat jūsu privātās atmiņas un nesenās sarunas. Citi cilvēki var uzzināt, kas tajās ir.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Līdz brīdim, kamēr izvēlaties, nekas nemainās. Atbildēt vai to mainīt varat Iestatījumos, sadaļā Dati un privātums.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'To vēlāk varat mainīt Iestatījumos, sadaļā Dati un privātums.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Saglabāts. Omi pārraksta jūsu personu.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Saglabāts. Jūsu persona var izmantot privātos datus.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Publiskā persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Ko cilvēki var uzzināt no jūsu personas';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Izmanto tikai publiskās atmiņas un X ierakstus';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Var izmantot privātās atmiņas un sarunas';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Vēl nav izvēlēts. Var izmantot nesenās sarunas';
 
   @override
   String get freshNoOmiGetOne => 'Nav Omi? Iegādājieties';
@@ -18293,4 +18291,165 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Jautāt Omi (viens pieskāriens izslēgts)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Kopsavilkums ir mainījies, tāpēc jūsu labojums netika saglabāts. Divreiz pieskarieties kopsavilkumam, lai redzētu savu tekstu.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Jūsu izvēle ir saglabāta, bet $appName vēl nesaņem jūsu uzdevumus.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName neapstiprināja, ka atjaunināšana ir pabeigta. Brīdi uzgaidiet un mēģiniet vēlreiz, lai pārbaudītu versiju.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi joprojām ir pauzēts';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Šis tālruņa numurs izskatās nepareizs. Pārbaudiet to vai pievienojiet valsts kodu.';
+
+  @override
+  String get planChangedNowMessage => 'Jūsu jaunais plāns ir aktīvs.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Jūsu bezmaksas izmēģinājums turpinās. Jaunais plāns sāksies, kad tas beigsies.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Izmaiņa ieplānota! Jūsu gada plāns turpinās līdz norēķinu perioda beigām, pēc tam automātiski pāries uz mēneša plānu.';
+
+  @override
+  String get transcriptLineChanged => 'Šī rinda mainījās, kamēr jūs to rediģējāt. Atveriet to vēlreiz, lai izlabotu.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Jūsu lietotne ir gatava, bet tās ikona neizdevās. Nosūtiet savu uzvedni vēlreiz, lai atkārtotu tikai ikonas izveidi.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Neizdevās transkribēt';
+
+  @override
+  String get tasksLoadFailed => 'Neizdevās ielādēt jūsu uzdevumus.';
+
+  @override
+  String get couldNotLoadTask => 'Neizdevās ielādēt šo uzdevumu';
+
+  @override
+  String get homeLockedProcess => 'Pieskarieties, lai apstrādātu';
+
+  @override
+  String get processingLimitReached => 'Sasniegts mēneša limits';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apstrādāt $count ierakstus?',
+      one: 'Apstrādāt $count ierakstu?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apmēram $count minūtes',
+      one: 'Apmēram $count minūti',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apmēram $hours stundas',
+      one: 'Apmēram $hours stundu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Gaida skaņu';
+
+  @override
+  String get pendantButtonTitle => 'Piekariņa poga';
+
+  @override
+  String get pendantButtonOmi => 'Omi (noklusējums)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Atbild uz jūsu piekariņa pogu';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Tiešsaistē · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Tiešsaistē · Klausās';
+
+  @override
+  String get pendantButtonQueuing => 'Gatavs · Rinda bezsaistē';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Nepieciešama balss iestatīšana';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Iestatīt aģentu balss izmantošanai…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Pieskarieties aģentam šajā sarakstā, lai to savienotu vai nokopētu tā balss iestatīšanas uzvedni.';
+
+  @override
+  String get pendantButtonSendTest => 'Sūtīt testu';
+
+  @override
+  String get pendantButtonTestDelivered => 'Nogādāts';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Nogādāts $latencyMs ms laikā';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Balss iesūtne vēl nav konfigurēta';
+
+  @override
+  String get pendantButtonTestNotListening => 'Aģents pašlaik neklausa';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Wake pakalpojums nav pieejams — mēģiniet vēlreiz';
+
+  @override
+  String get pendantButtonTestTimeout => 'Taimauts, gaidot webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL noraidīts';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook atgrieza $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Pārāk daudz testu. Uzgaidiet minūti un mēģiniet vēlreiz.';
+
+  @override
+  String get pendantButtonTestFailed => 'Neizdevās nosūtīt testu. Mēģiniet vēlreiz.';
 }

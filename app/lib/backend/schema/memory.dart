@@ -89,6 +89,9 @@ class Memory {
   MemoryVisibility visibility;
   bool isLocked;
   bool isBaseline;
+
+  /// The server returns this row to its signed-in owner and to no other reader.
+  bool ownerOnly;
   final MemoryLayer? layer;
   final bool layerIsExplicit;
 
@@ -143,6 +146,7 @@ class Memory {
     required this.visibility,
     this.isLocked = false,
     this.isBaseline = false,
+    this.ownerOnly = false,
     this.layer,
     this.layerIsExplicit = false,
     this.siriTierValid = true,
@@ -242,6 +246,7 @@ class Memory {
           : MemoryVisibility.public,
       isLocked: generated.isLocked,
       isBaseline: json['is_baseline'] as bool? ?? false,
+      ownerOnly: json['owner_only'] == true,
       layer: resolvedLayer,
       layerIsExplicit: layerIsExplicit,
       siriTierValid: siriTierValid,
@@ -290,6 +295,7 @@ class Memory {
       'visibility': visibility.name,
       'is_locked': isLocked,
       'is_baseline': isBaseline,
+      if (ownerOnly) 'owner_only': true,
       if (ledgerSchemaVersion != null) 'ledger_schema_version': ledgerSchemaVersion,
       if (ledgerStatus != null) 'ledger_status': ledgerStatus,
       if (ledgerKind != null) 'kind': ledgerKind!.apiValue,

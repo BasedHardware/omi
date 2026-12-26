@@ -87,7 +87,7 @@ It measures reaching Continue on the voice step, not a saved voice profile.
 |---|---|---|---|---|
 | `Recording Requested` | Flutter mobile capture (phone mic and pendant) | Once when a capture session is prepared, before audio is confirmed: [`RecordingLifecycleTelemetry.prepare`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart). Automatic session rolls also emit it: [`CaptureController` `mintRecordingId`](../../../app/lib/services/capture/capture_controller.dart) completes the previous session with `reason=session_roll` and prepares the next one. | Client-minted `recording_id` and closed `recording_source`. Bounded `request_origin=explicit_user|automatic_roll|unknown`. `explicit_user` is a proven user attempt. `automatic_roll` is the session-roll prepare and is not a user attempt. `unknown` is used when caller intent is not proven. Do not infer a user attempt from the event alone. | Not alerted. Capture-session preparation. User-attempt funnels filter `request_origin=explicit_user` only. |
 | `Recording Started` | Flutter mobile capture (phone mic and pendant; live and Transcribe Later) | Exactly once after the native/BLE capture path confirms it started producing audio: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart), owned by [`CaptureController`](../../../app/lib/services/capture/capture_controller.dart) | Client-minted `recording_id` UUID and closed `recording_source=phone_mic_live|phone_mic_batch|phone_mic_batch_auto|pendant_live|pendant_batch`. Live sessions send the same UUID to `/v4/listen` as `client_conversation_id`, making it the resulting conversation and backend recording-session ID. | Not alerted; denominator for the mobile recording pipeline. |
-| `Desktop Recording Stopped` | macOS desktop capture | Once when desktop transcription stops: [`PostHogManager.transcriptionStopped`](../../../desktop/macos/Desktop/Sources/PostHogManager.swift) | Closed `platform=macos` and non-negative `word_count`. A positive word count is a successful transcribed-speech output proxy; `Desktop Recording Started` alone is only an attempt. | Not alerted; successful capture-output numerator for the Omi TV usage panel. |
+| `Desktop Recording Stopped` | macOS desktop capture | Once when desktop transcription stops: [`PostHogManager.transcriptionStopped`](../../../desktop/macos/Desktop/Sources/PostHogManager.swift) | Closed `platform=macos` and non-negative `word_count`. A positive word count is a successful transcribed-speech output proxy; `Desktop Recording Started` alone is only an attempt. Newer builds add closed `upload_queue=running|signed_out|account_gate_closed|offline|database_failing|timer_stopped|pass_stuck` (why this Mac's recordings are or are not on their way to the account) and `uploads_waiting=unknown|0|1_9|10_99|100_plus` as of the last upload pass. | Not alerted; successful capture-output numerator for the Omi TV usage panel. |
 | `Recording Completed` | Flutter mobile capture | Exactly once when a started phone-mic or pendant capture stops, including controller disposal: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart) | Start-event fields plus non-negative `duration_seconds` and closed `reason=user_stopped|user_discarded|device_disconnected|mode_changed|pipeline_closed|unknown` (`user_discarded`: Undo on Home's recording bar). | Not alerted; terminal completion joined by `recording_id`. |
 | `Recording Start Failed` | Flutter mobile capture | Exactly once when an ID was prepared but capture could not start; no `Recording Started` event is emitted for that attempt. A pendant muted before audio and an Undo before start are not failures and emit no terminal event: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart) | `recording_id`, `recording_source`, and closed `failure_class=permission_denied|capture_unavailable|pipeline_unavailable|pipeline_closed|unknown`. No raw errors. | Not alerted; start-failure numerator joined by `recording_id`. |
 | `Recording Upload Started` | Flutter mobile offline-audio queue (iOS/Android) | Once after account-cutover and rate-limit admission, immediately before every `/v2/sync-local-files` request: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Opaque `upload_attempt_id`; `recording_id` when the WAL is already bound to a conversation; `file_count`, `total_bytes`, boolean `claims_live_capture`, boolean `held_for_user` (a Transcribe Later recording the person sent, as opposed to automatic sync), and closed `upload_source=offline_audio_queue`. No filenames or paths. | Not alerted; denominator for upload completion/failure rate and latency. |
@@ -169,6 +169,12 @@ default, warehouse syncs, the budget and price tiers, and one entry per event
 with its measured `est_events_per_day`, `identified`, `purpose` and `reader`.
 It is the source of truth; this page does not repeat its rates.
 
+The repository is public. An event that counts users, sign-ins, onboarding or
+subscriptions, and every event kept at 100%, carries one of the two group
+averages in `measured.private_counts` instead of its own count. The groups add
+up to the measured total, so the cost estimate holds. Read real counts in
+PostHog and keep them out of the file, its notes and the pull request.
+
 To change sampling:
 
 1. Edit `contracts/analytics/posthog.json` in a pull request. Never PATCH a Hog
@@ -228,11 +234,7 @@ containing `onboard`, `paywall`, `subscri`, `purchase`, `checkout`, `trial`,
   Every value is a bounded count; no event carries identifiers or names. Use the
   [discovery query](../../../contracts/analytics/consumers/ios-accessory-picker-discovery.sql).
 
-SCA-6563 keeps `Connect Accessory Picker` in full. A read-only HogQL
-aggregate on PostHog project 302298, run at 04:26 UTC on Dec 8, 2026,
-counted 99 retained events in the complete UTC days Dec 1 through Dec 7.
-Weighting by `100 / omi_sample_pct` gave 4,950 events, rounded up to
-708 per day for the contract.
+SCA-6563 keeps `Connect Accessory Picker` in full.
 
 The [HogQL outcomes query](../../../contracts/analytics/consumers/ios-accessory-setup-outcomes.sql)
 groups the four events by app namespace, build, and their outcome fields.

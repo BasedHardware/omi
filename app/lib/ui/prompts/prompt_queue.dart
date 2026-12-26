@@ -72,10 +72,17 @@ class PromptQueue {
 
   /// Queues [show] under [id]. Returns false (and does nothing) if [id] is already queued or
   /// showing. [canShowNow] lets one prompt wait for its own condition (e.g. "a device is
-  /// connected"); it is re-checked on every [pump].
-  bool enqueue(String id, int priority, {required PromptPresenter show, bool Function()? canShowNow}) {
+  /// connected"); it is re-checked on every [pump]. [phoneWide] is for a prompt about the phone
+  /// itself, which still holds when another account signs in ([leaveAccount]).
+  bool enqueue(
+    String id,
+    int priority, {
+    required PromptPresenter show,
+    bool Function()? canShowNow,
+    bool phoneWide = false,
+  }) {
     if (_showing?.id == id || _pending.any((p) => p.id == id)) return false;
-    _pending.add(_QueuedPrompt(id, priority, _sequence++, show, canShowNow));
+    _pending.add(_QueuedPrompt(id, priority, _sequence++, show, canShowNow, phoneWide));
     _schedulePump();
     return true;
   }
@@ -132,6 +139,13 @@ class PromptQueue {
     return sorted;
   }
 
+  /// The signed-in account changed. Its prompts go with it, also the one on screen: the navigator
+  /// that showed it is replaced, so its presenter never returns. Only the phone's own prompts wait on.
+  void leaveAccount() {
+    _pending.removeWhere((p) => !p.phoneWide);
+    _showing = null;
+  }
+
   /// Clears every queued prompt and the global hold. Tests only.
   @visibleForTesting
   void reset() {
@@ -142,11 +156,12 @@ class PromptQueue {
 }
 
 class _QueuedPrompt {
-  _QueuedPrompt(this.id, this.priority, this.sequence, this.show, this.canShowNow);
+  _QueuedPrompt(this.id, this.priority, this.sequence, this.show, this.canShowNow, this.phoneWide);
 
   final String id;
   final int priority;
   final int sequence;
   final PromptPresenter show;
   final bool Function()? canShowNow;
+  final bool phoneWide;
 }

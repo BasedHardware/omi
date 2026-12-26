@@ -26,13 +26,14 @@ abstract class NotificationInterface {
   void saveNotificationToken();
   Future<bool> hasNotificationPermissions();
 
-  /// True only when the local plugin accepts the post. Revalidate after permission checks.
+  /// Completes when the phone has taken the notification; false means it was not presented.
+  /// [canPost] is asked last, after the permission check.
   Future<bool> createNotification({
     String title = '',
     String body = '',
     int notificationId = 1,
-    Future<bool> Function()? beforePost,
     Map<String, String?>? payload,
+    FutureOr<bool> Function()? canPost,
   });
 
   Future<void> clearNotification(int id);

@@ -165,3 +165,18 @@ def test_unreceipted_page_alerts_on_any_increase_and_on_missing_data():
         assert settings['receiver'] == 'Omi - Services Alerting (Telegram)'
         assert not settings.get('mute_time_intervals')
     assert rules[0] == rules[1]
+
+
+def test_pending_after_close_warns_the_agent_without_paging():
+    monitoring = Path(__file__).resolve().parents[2] / 'charts/monitoring'
+    for filename in ('alerts/pusher.json', 'alert-rules.json'):
+        (rule,) = [
+            r for r in json.loads((monitoring / filename).read_text()) if r['uid'] == 'omi-listen-audio-after-close'
+        ]
+        assert rule['data'][0]['model']['expr'] == (
+            'max(omi_listen_audio_hold_after_close_oldest_seconds{job="backend-listen-metrics"}) >= bool 180 or vector(0)'
+        )
+        assert rule['data'][2]['model']['conditions'][0]['evaluator'] == {'params': [0], 'type': 'gt'}
+        assert not rule['isPaused'] and rule['for'] == '0s'
+        assert rule['labels']['tier'] == 'agent' and rule['labels']['owner'] == 'two-lane-lead'
+        assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']

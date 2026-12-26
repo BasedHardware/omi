@@ -24,6 +24,8 @@ SCALAR_FIELDS = (
     'multion_user_id',
 )
 SET_FIELD = 'zapier_subscribes'
+# What the plugins service remembers about deliveries, in Redis only.
+DELIVERY_RECORDS = ('notion_crm_refused', 'notion_crm_skipped', 'notion_crm_deliveries', 'zapier_delivered')
 MIRROR_REV_PREFIX = 'plugin_credential_rev'
 # Values that authorize a third party on the user's behalf: exported as present, never in clear.
 _SECRET_FIELDS = frozenset({'notion_crm_api_key', SET_FIELD})
@@ -38,7 +40,11 @@ def purge_plugin_user_state(uid: str, data_plane: Any) -> None:
     """Erase both copies. Errors propagate so the account wipe retries."""
     # Redis first: in dual mode the plugins service adopts Redis-only values
     # into a missing Firestore doc, which would resurrect it.
-    redis_db.r.delete(*legacy_redis_keys(uid))
+    # Each disable atomically settles a counted install and removes its retry key
+    # from enabled_plugins. Never bulk-delete that index ahead of settlement.
+    for app_id in redis_db.get_enabled_apps(uid):
+        redis_db.disable_app(uid, app_id)
+    redis_db.r.delete(*legacy_redis_keys(uid), *(f'{record}:{uid}' for record in DELIVERY_RECORDS))
     data_plane.collection(COLLECTION).document(uid).delete()
 
 

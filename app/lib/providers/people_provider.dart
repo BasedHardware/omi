@@ -10,26 +10,32 @@ import 'package:omi/utils/logger.dart';
 class PeopleProvider extends BaseProvider {
   PeopleProvider({
     Future<bool> Function(String, String)? renamePerson,
+    Future<Person?> Function(String)? addPerson,
     Future<PeopleListResponse?> Function()? loadPeople,
-    Future<bool> Function(String, int)? deleteSample,
+    Future<bool> Function(String, int, String)? deleteSample,
     Future<bool> Function(String)? deletePersonById,
     Future<bool> Function(String, bool)? setPinned,
     void Function(ApiFallbackEvent)? fallback,
     Stream<PlayerState>? samplePlayerStates,
+    Future<void> Function(String)? loadSample,
   })  : _samplePlayerStates = samplePlayerStates,
+        _loadSample = loadSample,
         _deletePersonById = deletePersonById ?? deletePerson,
         _setPinned = setPinned ?? setPersonPinned,
         _renamePerson = renamePerson ?? updatePersonName,
+        _addPerson = addPerson ?? createPerson,
         _loadPeople = loadPeople ?? (() => getAllPeople(includeStats: true)),
         _fallback = fallback ?? recordFallback,
         _deleteSample = deleteSample ?? deletePersonSpeechSample;
   final Future<PeopleListResponse?> Function() _loadPeople;
   final void Function(ApiFallbackEvent) _fallback;
   final Future<bool> Function(String, String) _renamePerson;
-  final Future<bool> Function(String, int) _deleteSample;
+  final Future<Person?> Function(String) _addPerson;
+  final Future<bool> Function(String, int, String) _deleteSample;
   final Future<bool> Function(String) _deletePersonById;
   final Future<bool> Function(String, bool) _setPinned;
   final Stream<PlayerState>? _samplePlayerStates;
+  final Future<void> Function(String)? _loadSample;
   List<Person> people = SharedPreferencesUtil().cachedPeople;
   bool statsTruncated = SharedPreferencesUtil().cachedPeopleStatsTruncated;
   Map<String, List<String>> samplesUrl = {};
@@ -61,6 +67,7 @@ class PeopleProvider extends BaseProvider {
 
   void clearUserData() {
     _sessionGeneration++;
+    _samplePositionsUnknown = false;
     _pinOperations.clear();
     loading = false;
     loadFailed = false;
@@ -125,6 +132,7 @@ class PeopleProvider extends BaseProvider {
     });
   }
 
+  /// Throws when the sample cannot be loaded.
   Future<void> playPause(int personIdx, int sampleIdx, String fileUrl) async {
     if (currentPlayingPersonIndex == personIdx && currentPlayingIndex == sampleIdx) {
       if (isPlaying) {
@@ -137,8 +145,17 @@ class PeopleProvider extends BaseProvider {
       notifyListeners();
     } else {
       _audioPlayer.stop();
+      // The sample that was playing has stopped, whether or not the next one loads.
+      currentPlayingPersonIndex = null;
+      currentPlayingIndex = null;
+      isPlaying = false;
+      notifyListeners();
       final generation = _sessionGeneration;
-      await _audioPlayer.setUrl(fileUrl);
+      try {
+        await (_loadSample ?? _audioPlayer.setUrl)(fileUrl);
+      } on PlayerInterruptedException {
+        return; // Another sample was tapped while this one loaded.
+      }
       if (generation != _sessionGeneration) return;
       currentPlayingPersonIndex = personIdx;
       currentPlayingIndex = sampleIdx;
@@ -154,7 +171,7 @@ class PeopleProvider extends BaseProvider {
     notifyListeners();
 
     final generation = _sessionGeneration;
-    Person? newPerson = await createPerson(name);
+    Person? newPerson = await _addPerson(name);
     if (generation != _sessionGeneration) return null;
     if (newPerson == null) {
       loading = false;
@@ -192,14 +209,15 @@ class PeopleProvider extends BaseProvider {
     notifyListeners();
   }
 
-  Future<void> updatePersonProvider(Person person, String name) async {
-    if (loading) return;
+  /// False when the server did not take the new name; the old one stays.
+  Future<bool> updatePersonProvider(Person person, String name) async {
+    if (loading) return false;
     loading = true;
     notifyListeners();
 
     final generation = _sessionGeneration;
     final updated = await _renamePerson(person.id, name);
-    if (generation != _sessionGeneration) return;
+    if (generation != _sessionGeneration) return false;
     final index = people.indexWhere((p) => p.id == person.id);
     if (updated && index != -1) {
       people[index] = person.copyWith(name: name, updatedAt: DateTime.now());
@@ -209,15 +227,45 @@ class PeopleProvider extends BaseProvider {
 
     loading = false;
     notifyListeners();
+    return updated;
   }
 
-  Future<void> deletePersonSample(int personIdx, int sampleIdx) async {
-    String personId = people[personIdx].id;
+  Future<void> _sampleDeletes = Future.value();
 
+  /// A delete was sent and its answer is unknown, so the positions in [people] may be wrong.
+  bool _samplePositionsUnknown = false;
+
+  /// Deletes the sample stored at [sampleUrl]. The server addresses samples by position, and every
+  /// delete moves the ones after it, so deletes run one at a time and look the position up last.
+  Future<void> deletePersonSample(String personId, String sampleUrl) {
     final generation = _sessionGeneration;
-    bool success = await _deleteSample(personId, sampleIdx);
+    Future<void> run() => _deletePersonSampleNow(personId, sampleUrl, generation);
+    // A delete that threw must not stop the ones queued behind it.
+    return _sampleDeletes = _sampleDeletes.then((_) => run(), onError: (_) => run());
+  }
+
+  /// A signed URL is reissued on refresh; its path names the sample.
+  static String _samplePath(String url) => url.split('?').first;
+
+  Future<void> _deletePersonSampleNow(String personId, String sampleUrl, int generation) async {
+    if (generation != _sessionGeneration) return;
+    if (_samplePositionsUnknown && !await _reloadSamplePositions(generation)) return;
+    int personIndex() => people.indexWhere((person) => person.id == personId);
+    int sampleIndex(int personIdx) => personIdx < 0
+        ? -1
+        : (people[personIdx].speechSamples ?? const <String>[])
+            .indexWhere((url) => _samplePath(url) == _samplePath(sampleUrl));
+
+    final sentIdx = sampleIndex(personIndex());
+    if (sentIdx < 0) return;
+    _samplePositionsUnknown = true;
+    bool success = await _deleteSample(personId, sentIdx, Uri.parse(sampleUrl).pathSegments.last);
     if (generation != _sessionGeneration) return;
     if (success) {
+      _samplePositionsUnknown = false;
+      final personIdx = personIndex();
+      final sampleIdx = sampleIndex(personIdx);
+      if (sampleIdx < 0) return;
       people[personIdx].speechSamples!.removeAt(sampleIdx);
       if (people[personIdx].speechSamples!.isEmpty) {
         people[personIdx] = Person.fromJson({
@@ -229,8 +277,17 @@ class PeopleProvider extends BaseProvider {
       await setPeople();
       notifyListeners();
     } else {
-      Logger.debug('Failed to delete speech sample at index: $sampleIdx');
+      Logger.debug('Failed to delete speech sample at index: $sentIdx');
+      await _reloadSamplePositions(generation);
     }
+  }
+
+  /// Until this succeeds no other sample is deleted: its position could name the wrong one.
+  Future<bool> _reloadSamplePositions(int generation) async {
+    await setPeople();
+    if (generation != _sessionGeneration || loadFailed) return false;
+    _samplePositionsUnknown = false;
+    return true;
   }
 
   Future<void> deletePersonProvider(Person person) async {

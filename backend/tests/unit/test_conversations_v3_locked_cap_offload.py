@@ -178,7 +178,7 @@ def lake_commit(lake_world, monkeypatch):  # noqa: F811
     real_snapshots = store._projection_snapshots
 
     def snapshots(client_, coll, tx, ids, *, batch_reads):
-        if ids and ids[0] in ('r', 'l0'):
+        if coll._path[-1] == 'conversations' and ids and ids[0] in ('r', 'l0'):
             closure_reads.append(len(ids))  # the revision fence: every loaded recording and row, once per run
         return real_snapshots(client_, coll, tx, ids, batch_reads=batch_reads)
 

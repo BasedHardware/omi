@@ -27,7 +27,7 @@ const (
 	coverDueTimeout        = 25 * time.Second
 )
 
-// allowanceClaim reads "<seconds|funded>:<period>.<signature>", signed over the
+// allowanceClaim reads "<seconds|funded|recording>:<period>.<signature>", signed over the
 // request and the owner proof's subject, so it cannot be moved to another owner,
 // route or proof window. Anything else is no claim.
 func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.AllowanceClaim {
@@ -38,7 +38,9 @@ func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.Al
 		return nil
 	}
 	out := &session.AllowanceClaim{Period: period}
-	if amount == "funded" {
+	// "recording" lets one recording through and says nothing about the owner's uploads. An older
+	// workerd doesn't know the word and reads the plan, where "funded" would release all held audio.
+	if amount == "funded" || amount == "recording" {
 		out.Funded = true
 	} else if n, err := strconv.ParseInt(amount, 10, 64); err != nil || n < 0 {
 		return nil

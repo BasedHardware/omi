@@ -492,7 +492,7 @@ const swiftToolSurfacePatches: Record<string, OmiToolSurfacePatch> = {
     surfaces: ["desktop_chat"],
     capabilityDoc: doc(
       "Complete Task",
-      "Toggle a task's completion status by backendId.",
+      "Mark an open task as completed by backendId. It cannot reopen a completed task.",
       ["Use after finding the task with execute_sql or search_tasks."],
     ),
   },
@@ -1200,8 +1200,8 @@ const swiftToolManifestDrafts: OmiToolManifestEntryDraft[] = [
   {
     name: "complete_task",
     label: "Complete Task",
-    description: "Toggle a task's completion status. Syncs to backend.",
-    promptSnippet: "complete_task - Mark a task as complete/incomplete",
+    description: "Mark an open task as completed. It cannot reopen a completed task. Syncs to backend.",
+    promptSnippet: "complete_task - Mark a task as completed",
     latency: "fast local",
     inputSchema: schema({ task_id: { type: "string", description: "backendId from action_items" } }, ["task_id"]),
     annotations: localWrite,

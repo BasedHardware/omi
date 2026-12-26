@@ -17,6 +17,7 @@ import 'package:omi/backend/http/api/notifications.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/experiments/paused_pendant_reminder.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart';
 import 'package:omi/services/notifications/klaviyo_push_service.dart';
 import 'package:omi/services/notifications.dart' show NotificationUtil;
@@ -124,6 +125,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       AuthService.instance.sessionGenerationEvents.listen((_) {
         _registrationReady = false;
         _registration.invalidateSession();
+        PausedPendantReminder.instance.sessionChanged();
         unawaited(KlaviyoPushService.instance.resetProfile());
       });
     }
@@ -187,15 +189,22 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     NotificationSchedule? schedule,
     NotificationLayout layout = NotificationLayout.Default,
   }) async {
-    final allowed = await hasNotificationPermissions();
-    if (!allowed) {
-      return;
-    }
-    await _post(id, title, body, payload, layout);
+    await _post(id: id, title: title, body: body, payload: payload, layout: layout);
   }
 
-  Future<bool> _post(
-      int id, String title, String body, Map<String, String?>? payload, NotificationLayout layout) async {
+  Future<bool> _post({
+    required int id,
+    required String title,
+    required String body,
+    Map<String, String?>? payload,
+    NotificationLayout layout = NotificationLayout.Default,
+    FutureOr<bool> Function()? canPost,
+  }) async {
+    if (!await hasNotificationPermissions()) return false;
+    if (canPost != null) {
+      final valid = canPost();
+      if (valid is bool ? !valid : !await valid) return false;
+    }
     try {
       return await _awesomeNotifications.createNotification(
         content: NotificationContent(
@@ -327,13 +336,10 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     String title = '',
     String body = '',
     int notificationId = 1,
-    Future<bool> Function()? beforePost,
     Map<String, String?>? payload,
-  }) async {
-    if (!await hasNotificationPermissions()) return false;
-    if (beforePost != null && !await beforePost()) return false;
-    return _post(notificationId, title, body, payload, NotificationLayout.Default);
-  }
+    FutureOr<bool> Function()? canPost,
+  }) =>
+      _post(id: notificationId, title: title, body: body, payload: payload, canPost: canPost);
 
   @override
   Future<void> clearNotification(int id) async {

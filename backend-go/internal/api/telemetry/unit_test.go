@@ -300,6 +300,45 @@ func TestAdminUpdateAnswersMissingBeforeEmpty(t *testing.T) {
 	}
 }
 
+// TestAdminListReadsAnnouncementTypeAndFilters checks the admin list route reads the query
+// key the backend declares (announcement_type, not type) and returns only the matching
+// announcements.
+func TestAdminListReadsAnnouncementTypeAndFilters(t *testing.T) {
+	t.Parallel()
+	changelog := liveAnnouncement("a-changelog")
+	changelog.Type = rules.AnnouncementChangelog
+	feature := liveAnnouncement("a-feature")
+	feature.Type = rules.AnnouncementFeature
+	inactive := liveAnnouncement("a-inactive")
+	inactive.Type = rules.AnnouncementChangelog
+	inactive.Active = false
+	ports := &recorder{active: []rules.Announcement{changelog, feature, inactive}}
+	got := serve(t, newUnit(t, ports), request{
+		method: "GET", path: "/v1/announcements/all",
+		query: map[string][]string{"announcement_type": {"changelog"}, "active_only": {"true"}},
+	})
+	items := as[[]map[string]any](got.body)
+	var ids []string
+	for _, item := range items {
+		ids = append(ids, as[string](item["id"]))
+	}
+	if got.status != 200 || ports.listKind != rules.AnnouncementChangelog || !ports.listActive ||
+		!slices.Equal(ids, []string{"a-changelog"}) {
+		t.Fatalf("status %d, kind %q, active_only %v, ids %v; want only the active changelog",
+			got.status, ports.listKind, ports.listActive, ids)
+	}
+	// A type sent under the wrong key is ignored, so nothing is filtered out: a regression
+	// guard on the boundary the admin route has to spell correctly.
+	wrongKey := &recorder{active: []rules.Announcement{changelog, feature}}
+	got = serve(t, newUnit(t, wrongKey), request{
+		method: "GET", path: "/v1/announcements/all",
+		query: map[string][]string{"type": {"changelog"}},
+	})
+	if got.status != 200 || wrongKey.listKind != "" || len(as[[]map[string]any](got.body)) != 2 {
+		t.Fatalf("type key: status %d, kind %q, body %s; want the unfiltered list", got.status, wrongKey.listKind, plainJSON(t, got.body))
+	}
+}
+
 // TestFeedbackAndCSATOutcomesMapToPythonResponses checks the write routes' answers: 201 on
 // creation with one product event, 201 without an event on an identical repeat, the named
 // refusals, and for CSAT a 409 that carries the standing rating in the receipt's shape.

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:opus_dart/opus_dart.dart';
 import 'package:opus_flutter/opus_flutter.dart' as opus_flutter;
 
+import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/utils/audio/pcm_wav_header.dart';
 import 'package:omi/utils/audio/wav_combiner.dart';
 import 'package:omi/utils/logger.dart';
@@ -55,11 +56,14 @@ class WalWavWorkItem {
 /// A saved file's name from its recording's start time, in local time, so a folder of saved audio
 /// sorts by when it was recorded: `omi-2026-12-13_14-05-32.wav`. A second file that starts in the
 /// same second gets `-2`, then `-3`, and so on. [taken] holds the names already given in this save.
+/// A recording without a trustworthy start time is `omi-recording.wav`, never a file from 1970.
 String datedWavName(int startSeconds, Set<String> taken) {
-  final t = DateTime.fromMillisecondsSinceEpoch(startSeconds * 1000);
+  final t = recordingDisplayDate(startSeconds);
   String two(int v) => v.toString().padLeft(2, '0');
-  final base = 'omi-${t.year.toString().padLeft(4, '0')}-${two(t.month)}-${two(t.day)}'
-      '_${two(t.hour)}-${two(t.minute)}-${two(t.second)}';
+  final base = t == null
+      ? 'omi-recording'
+      : 'omi-${t.year.toString().padLeft(4, '0')}-${two(t.month)}-${two(t.day)}'
+          '_${two(t.hour)}-${two(t.minute)}-${two(t.second)}';
   var name = '$base.wav';
   for (var n = 2; !taken.add(name); n++) {
     name = '$base-$n.wav';

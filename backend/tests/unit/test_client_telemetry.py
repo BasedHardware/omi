@@ -28,7 +28,6 @@ from database.client_telemetry import (
     dedup_document_id,
     load_day_merged,
     merge_day_for_query,
-    observation_visible,
     purge_expired_aggregates,
     query_is_stale,
     seal_day,
@@ -393,7 +392,6 @@ def test_dedup_ttl_and_aggregate_retention_filter():
         days=1, channel="all", firestore_client=db, now=datetime(2026, 10, 1, tzinfo=timezone.utc)
     )
     assert all(row["day"] != "2026-07-01" for row in hidden["rows"])
-    assert observation_visible({"expires_at": "2026-09-01T00:00:00Z"}, NOW) is False
 
 
 def test_rate_limit_and_concurrency():

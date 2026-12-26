@@ -84,6 +84,13 @@ def _uid(receiver: Any) -> str | None:
     return uid if isinstance(uid, str) and uid else None
 
 
+def _owner_blocked(host: Any) -> bool:
+    """The account's deletion is being enforced, or its state cannot be read. No stream opens and no new sound or line is
+    taken for one. Sound already queued for the provider and a line already being sent are not called back."""
+    blocked = getattr(host.request, 'owner_persistence_blocked', None)
+    return blocked is not None and blocked.is_set()
+
+
 def admitted(receiver: Any) -> bool:
     """Read per call: the experiment, the batch custody and the preview grant can all change mid-session."""
     host = receiver.host
@@ -101,6 +108,7 @@ def admitted(receiver: Any) -> bool:
         and not getattr(host, 'use_custom_stt', False)
         and not getattr(host, 'is_multi_channel', False)
         and host.request.uid
+        and not _owner_blocked(host)
     )
 
 
@@ -275,7 +283,12 @@ class WatchedStream:
     async def drain(self) -> None:
         async with self._drain_lock:
             while self.retired:
-                await abort_replay_socket(self.retired.pop(), timeout=2)
+                socket = self.retired.pop()
+                try:
+                    await abort_replay_socket(socket, timeout=2)
+                except asyncio.CancelledError:
+                    self.retired.append(socket)  # Not closed yet. The session is ending: shutdown() closes it.
+                    raise
 
     async def shutdown(self) -> None:
         self.close()
@@ -320,7 +333,7 @@ class WatchedStream:
     async def _send_lines(self) -> None:
         """One sender at a time, so a line's later text can never overtake its earlier text."""
         websocket = self.receiver.host.request.websocket
-        while self.dirty and self.receiver.host.state.active:
+        while self.dirty and self.receiver.host.state.active and not _owner_blocked(self.receiver.host):
             changed, self.dirty = list(self.dirty.values()), {}
             payload = []
             for line in changed:
@@ -363,6 +376,13 @@ class WatchedStream:
         if getattr(socket, 'idle_close_enabled', False) is True:
             try:
                 completed = await socket.complete_send()
+            except asyncio.CancelledError:
+                # close() on another task cancels the reopen awaited here. That is a failed display send; only
+                # a cancellation of the receive loop itself may end the recording.
+                task = asyncio.current_task()
+                if task is None or task.cancelling():
+                    raise
+                completed = False
             except Exception:
                 completed = False
             if not completed or live_stt_socket_is_dead(socket):
