@@ -30,7 +30,7 @@ class _Count:
 class _Doc:
     def __init__(self, data, fields=None):
         self.id = data['id']
-        self._data = data if fields is None else {key: data[key] for key in fields if key in data}
+        self._data = dict(data) if fields is None else {key: data[key] for key in fields if key in data}
 
     def to_dict(self):
         return dict(self._data)
@@ -1230,3 +1230,22 @@ def test_staggered_full_retry_walks_wrap_without_false_blindness(monkeypatch):
     assert not any(blind() for _ in range(8))
     monkeypatch.setattr(_Query, 'start_after', lambda query, doc: query)
     assert blind()
+
+
+def test_second_late_projection_survives_first_publication_and_clears():
+    jobs = [{'id': str(i), 'state': 'committed', 'enqueued_at': NOW - 60} for i in range(201)]
+    jobs[100]['enqueued_at'] = EPOCH
+    jobs[101]['enqueued_at'] = EPOCH + 1
+    results = [{'id': str(i), 'projection_state': 'pending', 'committed_at': NOW - 300 + i} for i in range(201)]
+    client = _Client(jobs, results)
+    cursors = {}
+
+    def oldest(tick):
+        sample = timeliness_sample(client, 'ns', EPOCH, NOW + tick * 60, SLA, walk_cursors=cursors)
+        return sample['new_oldest']['projection']
+
+    assert [oldest(t) for t in range(3)] == [NOW - 60, NOW - 60, EPOCH]
+    client.tables['ns_results'][100]['projection_state'] = 'published'
+    assert [oldest(t) for t in range(3, 9)] == [EPOCH + 1] * 6
+    client.tables['ns_results'][101]['projection_state'] = 'published'
+    assert oldest(9) == NOW - 60

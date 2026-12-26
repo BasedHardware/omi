@@ -1663,22 +1663,24 @@ def timeliness_sample(
         seen = {row.id for row in head}
         rows = head + [row for row in tail if row.id not in seen]
 
-        # Re-read the previous minimum through the same filtered query. Both
-        # bounds use the snapshot (including document name), so a resolved row
-        # cannot contribute a cached age. At most one extra row per stream.
+        # Recheck two late candidates outside the always-read head. If the
+        # oldest clears, a second breach must survive the alert pending window.
+        # Snapshot bounds include the document name and retain all filters.
         pin = (*key, 'oldest')
-        oldest = walk_cursors.get(pin)
-        if oldest is not None and all(row.id != oldest.id for row in rows):
-            rows.extend(ordered.start_at(oldest).end_at(oldest).limit(1).stream())
-        return rows, stalled, pin
+        current = {row.id for row in rows}
+        for candidate in walk_cursors.get(pin, ()):
+            if candidate.id not in current:
+                rows.extend(ordered.start_at(candidate).end_at(candidate).limit(1).stream())
+        return rows, stalled, (pin, seen)
 
     def minimum(admitted, pin):
         if not admitted:
             return None
-        stamp, row = min(admitted, key=lambda pair: pair[0])
         if pin is not None:
-            next_cursors[pin] = row
-        return stamp
+            key, head_ids = pin
+            outside = [(stamp, row) for stamp, row in admitted if row.id not in head_ids]
+            next_cursors[key] = tuple(row for _, row in sorted(outside, key=lambda pair: pair[0])[:2])
+        return min(stamp for stamp, _ in admitted)
 
     def walk(query, field, priority=None):
         rows, blind, pin = pages(query, field, TIMELINESS_HOLD_SCAN_LIMIT, priority)
