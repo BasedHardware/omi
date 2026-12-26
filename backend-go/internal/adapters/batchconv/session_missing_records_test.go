@@ -1,6 +1,7 @@
 package batchconv
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
@@ -18,10 +19,13 @@ func TestMissingTargetChecksTheOtherRecords(t *testing.T) {
 		name            string
 		marker          map[string]any
 		notice, publish bool
+		start           time.Duration // before now, 30 hours when zero
 	}{
 		{name: "merged then deleted", marker: map[string]any{"deleted_at": now, "created_at": now.Add(-40 * time.Hour), "started_at": now.Add(-40 * time.Hour), "has_merged_sources": true}},
 		{name: "unrelated deletion", marker: map[string]any{"deleted_at": now, "created_at": now.Add(-40 * time.Hour), "started_at": now.Add(-40 * time.Hour)}, publish: true},
 		{name: "undelivered notice", notice: true},
+		{name: "merged and deleted within a fast phone clock", marker: map[string]any{"deleted_at": now.Add(-30*time.Hour - 12*time.Minute), "created_at": now.Add(-40 * time.Hour), "started_at": now.Add(-40 * time.Hour), "has_merged_sources": true}},
+		{name: "starts long after it arrived", start: time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, ctx := docstoretest.Open(t), t.Context()
@@ -42,7 +46,7 @@ func TestMissingTargetChecksTheOtherRecords(t *testing.T) {
 			}
 			writer := testSessionWriter(t, db, map[string]int{})
 			writer.Clock = clock.Fixed{T: now}
-			start := float64(now.Add(-30 * time.Hour).Unix())
+			start := float64(now.Add(-cmp.Or(tc.start, 30*time.Hour)).Unix())
 			row := session.Session{UID: testSessionOwner, ID: "upload", Kind: session.ExternalUpload, CaptureStart: start, CaptureEnd: start + 10,
 				Revision: 1, LastChunkAt: now.Add(-2 * time.Hour), Metadata: session.Metadata{ConversationID: "live", ClientDeviceID: "pendant"}}
 			_, err := writer.Initialize(ctx, queuetest.Admitting(t, testSessionOwner), row)

@@ -156,6 +156,9 @@ func (s SessionWriter) checkMissingTarget(tx *docstore.Tx, row session.Session, 
 	return s.checkLostMatch(tx, "initialize", row, partTime(row.CaptureStart), true)
 }
 
+// phoneClockLead is how far ahead of the server's clock admission lets a capture time be.
+const phoneClockLead = 10 * time.Minute
+
 const (
 	// Stay inside the 30 days tombstones are kept.
 	lostMatchAge = 25 * 24 * time.Hour
@@ -185,6 +188,9 @@ func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.
 		Fields:     []string{"deleted_at", "created_at", "started_at", "has_merged_sources"},
 	}
 	since = since.Add(-5 * time.Minute) // allow for clock skew
+	if named {
+		since = since.Add(-phoneClockLead) // the phone named this time, not the server
+	}
 	end := partTime(row.CaptureEnd)
 	for remaining := lostMatchLimit; ; {
 		// One extra row on the final page distinguishes exactly full from overflow.

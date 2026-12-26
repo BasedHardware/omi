@@ -248,12 +248,13 @@ var errTargetMissing = fmt.Errorf("named conversation is missing: %w", session.E
 // neverDeletedTarget reports that a missing conversation is recent enough for its owner's
 // deletion to have left a tombstone, which is kept for 30 days. The server removes a live
 // conversation that stayed empty and leaves none. checkMissingTarget reads the records of
-// other deletions. The hour lets a slow live row still appear.
+// other deletions. The hour lets a slow live row still appear. A start later than the audio's
+// arrival comes from a wrong phone clock, which would hide the recording's age.
 func (s SessionWriter) neverDeletedTarget(row session.Session) bool {
 	kind, _ := row.Kind.Normalize()
-	now := s.Clock.Now()
+	now, start := s.Clock.Now(), partTime(row.CaptureStart)
 	return kind == session.ExternalUpload && !row.LastChunkAt.IsZero() && now.Sub(row.LastChunkAt) >= time.Hour &&
-		now.Sub(partTime(row.CaptureStart)) <= lostMatchAge
+		!start.After(row.LastChunkAt.Add(phoneClockLead)) && now.Sub(start) <= lostMatchAge
 }
 
 func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id string) (string, map[string]any, error) {
