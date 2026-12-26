@@ -999,6 +999,7 @@ void main() {
           seconds: 60,
           storage: storage,
           status: status,
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
           syncedAt: syncedAt,
         );
 
@@ -2380,7 +2381,7 @@ void main() {
         filePath: nameA,
         status: WalStatus.synced,
         syncedAt: now - 31 * Duration.secondsPerDay,
-      );
+      )..audioEvidence = WalAudioEvidence.serverAudio;
       final fresh = stamped(100, filePath: nameB, status: WalStatus.synced, syncedAt: now);
       expect(expired.id, fresh.id);
       local.testWals = [expired, fresh];

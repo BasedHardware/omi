@@ -88,6 +88,7 @@ Wal _row(
       conversationId: conversationId,
       filePath: file ?? 'audio_omi1_opus_16000_1_fs160_${owner}_$n.bin',
       capturedOnDeviceOnly: false,
+      audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
       syncedAt: status == WalStatus.synced ? _t0 + n * 60 + 120 : 0,
     );
 
