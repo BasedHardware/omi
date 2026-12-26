@@ -5,21 +5,24 @@ webhook can carry a snapshot older than the one already applied. The webhook com
 with what Stripe reports now: status (#27851) and, for a still-live subscription, the plan price,
 period end and scheduled cancellation (#27886). Paid snapshots—including canceled snapshots that
 project paid-through grace—are ignored when Stripe definitively reports the subscription does not
-exist (``resource_missing``), when the snapshot lacks a valid subscription id, when Stripe's live
-subscription belongs to another id or customer, or when a canceled snapshot does not qualify for
-matching paid-through grace against Stripe's live subscription.
+exist (``resource_missing``), when the snapshot lacks a valid subscription id, or when Stripe's live
+subscription belongs to another id, customer or uid. When Stripe's live canceled subscription
+disagrees with a canceled snapshot's price or grace window, the live canceled subscription is
+returned so the webhook projects Stripe's authoritative state instead of ignoring the cancellation.
+If Stripe cannot be read to verify a canceled paid-through snapshot, ``CanceledVerificationUnavailable``
+is raised so the webhook returns 503 and retries without modifying stored state.
 BILLING_STALE_SUBSCRIPTION_EVENT_GUARD=false restores last-delivery-wins.
 """
 
 import logging
 import time
-from typing import Any
+from typing import Any, NoReturn
 
 import stripe
 from prometheus_client import Counter
 
 from config.refactor_modes import default_on
-from utils import cancel_grace_reads
+from utils import cancel_grace, cancel_grace_reads
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -50,6 +53,10 @@ def _safe_id(value: object) -> str:
     return ''.join(ch for ch in str(value) if ch >= ' ' and ch not in ('\x7f', '\x85', '\u2028', '\u2029'))[:128]
 
 
+class CanceledVerificationUnavailable(RuntimeError):
+    """Raised when Stripe cannot be read to verify a canceled paid-through snapshot."""
+
+
 def _fail_open(reason: str, message: str, *args) -> None:
     """The guard did not run: the event is applied as before (last delivery wins)."""
     logger.warning(message, *args)
@@ -61,6 +68,12 @@ def _fail_open(reason: str, message: str, *args) -> None:
         outcome='degraded',
         log=logger,
     )
+
+
+def _retry_canceled(reason: str, message: str, *args) -> NoReturn:
+    """Cannot verify a canceled grace snapshot against Stripe: raise so the webhook returns 503."""
+    logger.warning(message, *args)
+    raise CanceledVerificationUnavailable(reason)
 
 
 def _ignore_snapshot(reason: str, subscription_id: object) -> dict:
@@ -116,20 +129,27 @@ def _canceled_grace_inputs(stripe_sub: dict) -> tuple:
     )
 
 
-def _verify_canceled_grace_against_live(stripe_sub: dict, live: dict, subscription_id: str) -> dict | None:
+def _verify_canceled_grace_against_live(
+    stripe_sub: dict, live: dict, subscription_id: str, now: int | None = None
+) -> dict | None:
     """Confirm a canceled paid-through-grace snapshot against Stripe's live canceled subscription."""
     try:
         live_graced = cancel_grace_reads.with_discounts(live)
     except Exception as e:
-        return _fail_open(
+        _retry_canceled(
             'unavailable',
-            'Late subscription event cancel grace check skipped for %s: %s',
+            'Late subscription event cancel grace check unavailable for %s: %s',
             _safe_id(subscription_id),
             type(e).__name__,
         )
 
     if _paid_shape(stripe_sub)[0] != _paid_shape(live_graced)[0]:
-        return _ignore_snapshot('canceled_mismatch', subscription_id)
+        _IGNORE_COUNTERS['canceled_mismatch'].inc()
+        logger.warning(
+            'Projecting live canceled state for %s: event price differs from live Stripe subscription',
+            _safe_id(subscription_id),
+        )
+        return live_graced
 
     # Mirror payment.py's with_discounts expansion when the event carried bare discount ids.
     event_ids_only = not stripe_sub.get('discount') and any(
@@ -146,25 +166,30 @@ def _verify_canceled_grace_against_live(stripe_sub: dict, live: dict, subscripti
         return None
 
     # Any field differs (or the event carried an inline latest_invoice dict): compute both grace ends
-    # directly through cancel_grace_reads and refuse unless Stripe's live canceled subscription grants
-    # at least as much grace as the event.
+    # directly through cancel_grace_reads; if live disagrees or grants less/no grace, return the live
+    # canceled subscription so the webhook projects Stripe's authoritative state.
     try:
-        now = int(time.time())
-        live_kept = cancel_grace_reads.grace_end(live_graced, now)
-        event_kept = cancel_grace_reads.grace_end(event_graced, now)
+        current_time = now if now is not None else int(time.time())
+        live_kept = cancel_grace_reads.grace_end(live_graced, current_time)
+        event_kept = cancel_grace_reads.grace_end(event_graced, current_time)
     except Exception as e:
-        return _fail_open(
+        _retry_canceled(
             'unavailable',
-            'Late subscription event cancel grace check skipped for %s: %s',
+            'Late subscription event cancel grace check unavailable for %s: %s',
             _safe_id(subscription_id),
             type(e).__name__,
         )
     if live_kept is None or event_kept is None or event_kept > live_kept:
-        return _ignore_snapshot('canceled_mismatch', subscription_id)
+        _IGNORE_COUNTERS['canceled_mismatch'].inc()
+        logger.warning(
+            'Projecting live canceled state for %s: event grace differs from live Stripe subscription',
+            _safe_id(subscription_id),
+        )
+        return live_graced
     return None
 
 
-def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
+def resolve_stale_paid_snapshot(stripe_sub: dict, now: int | None = None) -> dict | None:
     """The live Stripe subscription (Stripe IO; call off the event loop) when the
     event's paid snapshot is stale or refused: Stripe no longer reports it
     active/trialing (#27851), Stripe definitively reports the subscription does
@@ -200,6 +225,13 @@ def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
     except stripe.InvalidRequestError as e:
         if getattr(e, 'code', None) == 'resource_missing' and getattr(e, 'http_status', None) == 404:
             return _ignore_snapshot('resource_missing', subscription_id)
+        if event_status == 'canceled':
+            _retry_canceled(
+                'unavailable',
+                'Late subscription event check unavailable for %s: %s',
+                _safe_id(subscription_id),
+                type(e).__name__,
+            )
         return _fail_open(
             'unavailable',
             'Late subscription event check skipped for %s: %s',
@@ -207,6 +239,13 @@ def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
             type(e).__name__,
         )
     except Exception as e:
+        if event_status == 'canceled':
+            _retry_canceled(
+                'unavailable',
+                'Late subscription event check unavailable for %s: %s',
+                _safe_id(subscription_id),
+                type(e).__name__,
+            )
         return _fail_open(
             'unavailable',
             'Late subscription event check skipped for %s: %s',
@@ -214,6 +253,12 @@ def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
             type(e).__name__,
         )
     if not isinstance(live, dict):
+        if event_status == 'canceled':
+            _retry_canceled(
+                'malformed_doc',
+                'Late subscription event check unavailable for %s: live object malformed',
+                _safe_id(subscription_id),
+            )
         return _fail_open(
             'malformed_doc',
             'Late subscription event check skipped for %s: live object malformed',
@@ -231,6 +276,12 @@ def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
         return _ignore_snapshot('owner_mismatch', subscription_id)
     live_status = live.get('status')
     if not isinstance(live_status, str):
+        if event_status == 'canceled':
+            _retry_canceled(
+                'malformed_doc',
+                'Late subscription event check unavailable for %s: live status malformed',
+                _safe_id(subscription_id),
+            )
         return _fail_open(
             'malformed_doc',
             'Late subscription event check skipped for %s: live status malformed',
@@ -241,7 +292,40 @@ def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
             return live
         if live_status != 'canceled':
             return live
-        return _verify_canceled_grace_against_live(stripe_sub, live, subscription_id)
+        return _verify_canceled_grace_against_live(stripe_sub, live, subscription_id, now=now)
     if live_status not in LIVE_PAID_STATUSES:
         return live
     return live if _paid_shape(stripe_sub) != _paid_shape(live) else None
+
+
+def reconcile_webhook_snapshot(stripe_sub: dict, now: int) -> tuple[str, dict | None, int | None]:
+    """Classify a paid webhook snapshot against Stripe's live subscription (Stripe IO; call off the event loop).
+
+    Returns ``(action, live_sub, live_kept)`` where ``action`` is:
+    - ``'keep'``: apply the delivered snapshot as-is.
+    - ``'ignore'``: refuse/ignore the snapshot without modifying stored state.
+    - ``'project_live'``: replace the snapshot with ``live_sub`` (active/trialing).
+    - ``'project_canceled'``: replace the canceled snapshot with ``live_sub`` and ``live_kept``.
+    """
+    live_sub = resolve_stale_paid_snapshot(stripe_sub, now=now)
+    if live_sub is None:
+        return ('keep', None, None)
+    live_status = live_sub.get('status')
+    if live_status in LIVE_PAID_STATUSES:
+        return ('project_live', live_sub, None)
+    if stripe_sub.get('status') == 'canceled' and live_status == 'canceled' and 'refusal_reason' not in live_sub:
+        end = cancel_grace.latest_end(live_sub)
+        if end is not None and end > now:
+            try:
+                live_kept = cancel_grace_reads.grace_end(live_sub, now)
+            except Exception as e:
+                _retry_canceled(
+                    'unavailable',
+                    'Late subscription event cancel grace check unavailable for %s: %s',
+                    _safe_id(live_sub.get('id')),
+                    type(e).__name__,
+                )
+        else:
+            live_kept = None
+        return ('project_canceled', live_sub, live_kept)
+    return ('ignore', live_sub, None)

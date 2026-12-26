@@ -119,7 +119,10 @@ def lane(monkeypatch):
     monkeypatch.setattr(
         payment.stripe.Subscription,
         'retrieve',
-        lambda *args: stripe.Subscription.construct_from(state.stripe_obj, 'fixture'),
+        lambda *args, **kwargs: stripe.Subscription.construct_from(
+            state.stripe_obj if state.stripe_obj is not None else (state.event or {}).get('data', {}).get('object'),
+            'fixture',
+        ),
     )
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', effect('stripe_metadata'))
     monkeypatch.setattr(

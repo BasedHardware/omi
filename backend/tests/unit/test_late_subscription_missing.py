@@ -17,6 +17,7 @@ os.environ.setdefault('PINECONE_API_KEY', 'test-pinecone-key-not-real')
 import asyncio
 import time
 
+from fastapi import HTTPException
 import pytest
 import stripe
 
@@ -576,11 +577,177 @@ def test_altered_canceled_snapshot_against_live_canceled_sub_is_refused(monkeypa
     event = {'type': 'customer.subscription.deleted', 'data': {'object': incoming}}
     result = asyncio.run(payment._handle_stripe_event(event))
 
-    assert result == {'status': 'success', 'message': 'Late subscription event ignored.'}
+    assert result == {'status': 'success'}
+    assert _counter_value('canceled_mismatch') == before + 1
+    assert len(state['writes']) == 1
+    written = state['writes'][0][1]
+    # Live canceled state is projected: never grants the inflated event grace.
+    # For live subs with no grace, projects Basic; for live subs with real shorter grace
+    # (short_grace_inflated, discount_start_moved_running_term), caps end at Stripe's live grace.
+    if written['plan'] == PlanType.basic.value:
+        assert written['status'] == SubscriptionStatus.active.value
+        assert state['unlocked'] == []
+        assert state['fair_use_cleared'] == []
+    else:
+        live_kept = payment.cancel_grace_reads.grace_end(live, NOW)
+        event_kept = payment.cancel_grace_reads.grace_end(incoming, NOW)
+        assert live_kept is not None and event_kept is not None
+        assert written['plan'] == PlanType.unlimited_v2.value
+        assert written['current_period_end'] == live_kept
+        assert written['current_period_end'] < event_kept
+
+
+def test_canceled_annual_plan_with_live_mismatch_ends_paid_access(monkeypatch):
+    """A canceled annual plan whose live Stripe state no longer qualifies for grace downgrades to Basic."""
+    before = _counter_value('canceled_mismatch')
+    annual_end = NOW + 365 * DAY
+    invoices = {
+        'in_refunded_annual': {
+            'id': 'in_refunded_annual',
+            'status': 'paid',
+            'total': 19999,
+            'amount_paid': 19999,
+            'charge': {'amount_refunded': 19999},
+        }
+    }
+    incoming = _paid_sub_obj(
+        sub_id='sub_annual_1',
+        status='canceled',
+        period_end=annual_end,
+        ended_at=NOW - 10,
+        canceled_at=NOW - 10,
+        latest_invoice={
+            'id': 'in_refunded_annual',
+            'status': 'paid',
+            'total': 19999,
+            'amount_paid': 19999,
+            'charge': None,
+        },
+    )
+    live = _paid_sub_obj(
+        sub_id='sub_annual_1',
+        status='canceled',
+        period_end=annual_end,
+        ended_at=NOW - 10,
+        canceled_at=NOW - 10,
+        latest_invoice='in_refunded_annual',
+    )
+    existing = Subscription(
+        plan=PlanType.unlimited_v2,
+        status=SubscriptionStatus.active,
+        stripe_subscription_id='sub_annual_1',
+        current_period_end=annual_end,
+    )
+    state = _install_webhook_harness(
+        monkeypatch,
+        lambda sid, **kw: _LiveSubObj(live),
+        invoice_fn=lambda inv_id, **kw: invoices[inv_id],
+        existing_sub=existing,
+    )
+
+    event = {'type': 'customer.subscription.deleted', 'data': {'object': incoming}}
+    result = asyncio.run(payment._handle_stripe_event(event))
+
+    assert result == {'status': 'success'}
+    assert _counter_value('canceled_mismatch') == before + 1
+    assert len(state['writes']) == 1
+    assert state['writes'][0][1]['plan'] == PlanType.basic.value
+    assert state['writes'][0][1]['status'] == SubscriptionStatus.active.value
+    assert state['unlocked'] == []
+    assert state['fair_use_cleared'] == []
+
+
+@pytest.mark.parametrize('binding_guard', [False, True], ids=['binding_guard_off', 'binding_guard_on'])
+def test_late_canceled_event_of_old_sub_does_not_end_new_active_sub(monkeypatch, binding_guard):
+    """Projecting live canceled state for an old subscription never downgrades a newer active subscription."""
+    before = _counter_value('canceled_mismatch')
+    annual_end = NOW + 365 * DAY
+    invoices = {
+        'in_old_zero': {'id': 'in_old_zero', 'status': 'paid', 'total': 0, 'amount_paid': 0, 'charge': None},
+    }
+    incoming = _paid_sub_obj(
+        sub_id='sub_old_1',
+        status='canceled',
+        period_end=annual_end,
+        ended_at=NOW - 10,
+        canceled_at=NOW - 10,
+        trial_end=annual_end,
+        latest_invoice='in_old_zero',
+    )
+    live = _paid_sub_obj(
+        sub_id='sub_old_1',
+        status='canceled',
+        period_end=annual_end,
+        ended_at=NOW - 10,
+        canceled_at=NOW - 10,
+        trial_end=NOW - 60,
+        latest_invoice='in_old_zero',
+    )
+    existing_new = Subscription(
+        plan=PlanType.unlimited_v2,
+        status=SubscriptionStatus.active,
+        stripe_subscription_id='sub_new_2',
+        current_period_end=annual_end,
+    )
+    state = _install_webhook_harness(
+        monkeypatch,
+        lambda sid, **kw: _LiveSubObj(live),
+        binding_guard=binding_guard,
+        invoice_fn=lambda inv_id, **kw: invoices[inv_id],
+        existing_sub=existing_new,
+    )
+
+    event = {'type': 'customer.subscription.deleted', 'data': {'object': incoming}}
+    result = asyncio.run(payment._handle_stripe_event(event))
+
+    assert result == {'status': 'success'}
+    assert _counter_value('canceled_mismatch') == before + 1
     assert state['writes'] == []
     assert state['unlocked'] == []
     assert state['fair_use_cleared'] == []
-    assert _counter_value('canceled_mismatch') == before + 1
+
+
+@pytest.mark.parametrize(
+    'error',
+    [
+        stripe.APIConnectionError('connection reset'),
+        stripe.RateLimitError('rate limited', http_status=429),
+        stripe.APIError('stripe 500', http_status=500),
+        stripe.InvalidRequestError('invalid request', param='id', code='invalid_request', http_status=400),
+        TimeoutError('socket timeout'),
+    ],
+)
+def test_canceled_event_with_unreadable_stripe_returns_503_without_change(monkeypatch, error):
+    """When Stripe is unreadable for a canceled paid-through snapshot, return 503 and leave Firestore unchanged."""
+
+    def _boom(sub_id, **kw):
+        raise error
+
+    existing = Subscription(
+        plan=PlanType.unlimited_v2,
+        status=SubscriptionStatus.active,
+        stripe_subscription_id='sub_annual_unreadable',
+        current_period_end=YEAR_END,
+    )
+    state = _install_webhook_harness(monkeypatch, _boom, existing_sub=existing)
+    incoming = _paid_sub_obj(
+        sub_id='sub_annual_unreadable',
+        status='canceled',
+        period_end=YEAR_END,
+        ended_at=NOW - 10,
+        canceled_at=NOW - 10,
+        latest_invoice={'id': 'in_inline', 'status': 'paid', 'total': 19999, 'amount_paid': 19999, 'charge': None},
+    )
+
+    event = {'type': 'customer.subscription.deleted', 'data': {'object': incoming}}
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(payment._handle_stripe_event(event))
+
+    assert exc_info.value.status_code == 503
+    assert state['writes'] == []
+    assert state['customers'] == []
+    assert state['unlocked'] == []
+    assert state['fair_use_cleared'] == []
 
 
 def test_real_canceled_sub_with_credit_latest_invoice_keeps_grace(monkeypatch):
