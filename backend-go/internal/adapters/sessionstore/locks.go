@@ -19,17 +19,18 @@ func lockSessionsOf(ctx context.Context, tx pgx.Tx, uid string, keys []session.I
 	return err
 }
 
-// lockSettlingSQL takes the session of a chunk whose words are about to advance it.
+// lockSettlingSQL takes the session of a chunk whose result is about to advance it: words, or the silence of a recording.
 // A deleted session is not advanced, and its cleanup removes chunks first.
 const lockSettlingSQL = `SELECT FROM sessions s JOIN session_chunks c USING(uid,session_id)
 	WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND s.deleted_at IS NULL
+	  AND (c.kind='native_record' OR $4)
 	FOR NO KEY UPDATE OF s`
 
 func lockSettling(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result) error {
-	if result.Payload == nil || result.Failed {
+	if result.Failed {
 		return nil
 	}
-	_, err := tx.Exec(ctx, lockSettlingSQL, uid, key, token)
+	_, err := tx.Exec(ctx, lockSettlingSQL, uid, key, token, result.Payload != nil)
 	return err
 }
 

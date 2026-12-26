@@ -194,6 +194,30 @@ func TestWritersOfOneSessionTakeTheirLocksInOneOrder(t *testing.T) {
 	}
 }
 
+// Silence advances a recording's session too, so it takes the session before the chunk as words do.
+func TestTheSilenceOfARecordingAndAnUploadTakeTheirLocksInOneOrder(t *testing.T) {
+	withLockBench(t, func(b lockBench) {
+		held := b.granted(session.ExternalUpload)
+		if _, err := b.pool.Exec(t.Context(), "UPDATE session_chunks SET kind='native_record'"); err != nil {
+			t.Fatal(err)
+		}
+		uploaded, settled := b.race(held.Chunk.SessionID, func(ctx context.Context) error {
+			return b.upload(ctx, session.ExternalUpload, 102)
+		}, func(ctx context.Context) error {
+			_, err := b.Settle(ctx, b.a, held.Chunk.Key, held.Reservation(), session.Result{Paid: true})
+			return err
+		})
+		if uploaded != nil || settled != nil {
+			t.Fatalf("upload: %v; silence: %v", uploaded, settled)
+		}
+		var advanced bool
+		if err := b.pool.QueryRow(t.Context(), `SELECT state='complete' AND result_revision>0 FROM session_chunks WHERE chunk_key=$1`,
+			held.Chunk.Key).Scan(&advanced); err != nil || !advanced {
+			t.Fatalf("advanced = %t, %v", advanced, err)
+		}
+	})
+}
+
 func TestSavedAudioAndARepeatedUploadTakeTheirLocksInOneOrder(t *testing.T) {
 	withLockBench(t, func(b lockBench) {
 		held := b.granted(session.ExternalUpload)
