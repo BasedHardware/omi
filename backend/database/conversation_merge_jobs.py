@@ -22,7 +22,7 @@ from database._client import get_firestore_client
 from config import listen_merge_drain
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import plan_retention, RetainedMergeDeferred
-from database import listen_audio_writers as writers, raw_live_routes
+from database import legal_holds, listen_audio_writers as writers, raw_live_routes
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from utils.conversations import terminal_settled
 
@@ -399,14 +399,15 @@ def begin_recovery(job_id: str, *, owner_epoch: int | None = None, firestore_cli
     return commit(client.transaction())
 
 
-def claimed_elsewhere(client: Any, uid: str, target: str) -> bool:
+def claimed_elsewhere(client: Any, uid: str, target: str, *, transaction=None) -> bool:
     """Whether a listen connection named this ID, or its owner deleted it. A failed read raises."""
     deleted = client.collection('users').document(uid).collection('deleted_conversations').document(target)
-    return listen_session(client, uid, target) or deleted.get().exists
+    return listen_session(client, uid, target, transaction=transaction) or deleted.get(transaction=transaction).exists
 
 
-def listen_session(client: Any, uid: str, target: str) -> bool:
-    return client.collection('users').document(uid).collection('recording_sessions').document(target).get().exists
+def listen_session(client: Any, uid: str, target: str, *, transaction=None) -> bool:
+    session = client.collection('users').document(uid).collection('recording_sessions').document(target)
+    return session.get(transaction=transaction).exists
 
 
 @dataclass(frozen=True)
@@ -415,8 +416,41 @@ class TargetClaim:
 
     job_id: str
 
+    def mark(self, client: Any, job: dict) -> bool:
+        """Reserve the ID through retraction without recording a delete by the owner."""
+        uid, cid = job['uid'], job['merge_target_id']
+        target = _source(client, uid, cid)
+
+        @firestore.transactional
+        def commit(tx: Any) -> bool:
+            current = client.collection(COLLECTION).document(self.job_id).get(transaction=tx).to_dict() or {}
+            if (
+                current.get('phase') != 'recovering'
+                or current.get('lease_epoch') != job['lease_epoch']
+                or current['lease_expires_at'] <= _now()
+            ):
+                return False
+            row = target.get(transaction=tx).to_dict() or {}
+            if row.get(TARGET_JOB) != self.job_id or not python_owns_finalization(row):
+                return False
+            if row.get('status') not in {'processing', 'completed'}:
+                return False
+            if row.get('sync_content_revision') or row.get('sync_batch_session_id'):
+                return False
+            if row.get('merge_rollback') and row.get('deleted'):
+                # Listen can bind a session after seeing the mark, but must roll over to a fresh row.
+                marker = client.collection('users').document(uid).collection('deleted_conversations').document(cid)
+                return not marker.get(transaction=tx).exists
+            if row.get('deleted') or claimed_elsewhere(client, uid, cid, transaction=tx):
+                return False
+            legal_holds.assert_legal_hold_inactive_transaction(tx, client, uid=uid)
+            tx.update(target, {'deleted': True, 'merge_rollback': True})
+            return True
+
+        return commit(client.transaction())
+
     def check(self, client, tx, uid, cid, row):
-        if row.get(TARGET_JOB) != self.job_id:
+        if row.get(TARGET_JOB) != self.job_id or not (row.get('merge_rollback') and row.get('deleted')):
             raise RuntimeError('merged row is not proven to belong to this job')
 
 

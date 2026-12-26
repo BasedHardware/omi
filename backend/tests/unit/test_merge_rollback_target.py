@@ -6,7 +6,13 @@ from unittest.mock import MagicMock
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
 
-from database import action_item_refresh, action_items, conversation_merge_jobs as jobs, conversation_tombstones
+from database import (
+    action_item_refresh,
+    action_items,
+    conversation_merge_jobs as jobs,
+    conversation_tombstones,
+    legal_holds,
+)
 from database.conversation_merge_policy import TARGET_JOB
 from tests.unit.test_audio_durable_outbox import remote  # noqa: F401 (fixture)
 from tests.unit.test_merge_carries_raw_audio import checksums, really_delete  # noqa: F401 (checksums is a fixture)
@@ -28,12 +34,26 @@ def saved(stopped, monkeypatch):  # noqa: F811
 
 
 def test_recovery_removes_the_row_its_own_job_made(saved):
-    saved.removed.side_effect = lambda *args, **kwargs: bool(saved.rows.rows.pop(saved.path))
+    def remove(*args, **kwargs):
+        assert legal_holds.destructive_gate_active(UID, kind='explicit_memory_deletion')
+        marked = saved.rows.rows.pop(saved.path)
+        assert marked['deleted'] is True and marked['merge_rollback'] is True
+        return True
+
+    saved.removed.side_effect = remove
     stored = saved.stored()
     assert saved.recover() == 'rolled_back'
     assert saved.removed.call_args.kwargs['claim'] == jobs.TargetClaim(saved.job['job_id'])
     # The sound stays for the cleanup, which checks again and deletes exact versions.
     assert saved.stored() == stored and saved.rows.rows[(jobs.COLLECTION, saved.job['job_id'])][jobs.LEFTOVERS] is True
+
+
+def test_a_hold_leaves_the_card_visible(saved):
+    legal_holds.place_legal_hold(UID, issuer='admin', firestore_client=saved.rows)
+    before = dict(saved.rows.rows[saved.path])
+    with pytest.raises(legal_holds.LegalHoldActive):
+        saved.recover()
+    assert not saved.removed.called and saved.rows.rows[saved.path] == before
 
 
 def test_a_row_replaced_after_the_first_check_keeps_its_new_sound(stopped, monkeypatch):  # noqa: F811
@@ -96,8 +116,10 @@ def test_recovery_waits_when_it_cannot_check(saved, monkeypatch):
 
 def test_a_row_that_was_replaced_is_refused_in_the_delete_itself(saved):
     claim = jobs.TargetClaim(saved.job['job_id'])
+    job = jobs.begin_recovery(saved.job['job_id'], owner_epoch=1, firestore_client=saved.rows)
+    assert claim.mark(saved.rows, job)
     claim.check(None, None, UID, saved.target, saved.rows.rows[saved.path])
-    for replaced in ({}, {'status': 'in_progress'}, {TARGET_JOB: 'merge-other'}):
+    for replaced in ({}, {'status': 'in_progress'}, {TARGET_JOB: 'merge-other'}, {TARGET_JOB: claim.job_id}):
         with pytest.raises(RuntimeError):
             claim.check(None, None, UID, saved.target, replaced)
 

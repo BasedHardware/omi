@@ -7,7 +7,7 @@ from typing import Any
 
 from prometheus_client import Counter
 
-from database import conversation_merge_jobs as store, conversation_merge_policy, raw_live_routes
+from database import conversation_merge_jobs as store, conversation_merge_policy, legal_holds, raw_live_routes
 from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
@@ -166,13 +166,13 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
     )
     snapshot = target.get()
     row = snapshot.to_dict() or {}
-    ours = row.get(conversation_merge_policy.TARGET_JOB) == job_id
     deleted = _deleted_card(client, job, row if snapshot.exists else None)
     if deleted is None:
         return _hold(job, firestore_client)
     if not deleted and snapshot.exists and python_owns_finalization(row):
         # A listen connection can record under any ID its client names, also this one.
-        if not ours or store.claimed_elsewhere(client, job['uid'], job['merge_target_id']):
+        claim = store.TargetClaim(job_id)
+        if not claim.mark(client, job):
             # The originals come back. The row and its sound stay for a person to look at.
             closed = store.finish_recovery(
                 job_id, job['lease_epoch'], failure_code='merge_target_unproven', firestore_client=firestore_client
@@ -180,9 +180,12 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
             if closed:
                 _needs_a_person('target_kept')
             return 'target_kept' if closed else 'fenced'
-        claim = store.TargetClaim(job_id)
-        if not cleanup_failed_merge_target(job['uid'], job['merge_target_id'], job['conversation_ids'], claim=claim):
-            return 'cleanup_pending'
+        # Keep the memory retraction's gate through the last delete. An owner's erasure or another
+        # recovery must not remove the marked row and free its ID while these calls are still running.
+        with legal_holds.destructive_operation_gate(job['uid'], firestore_client=client):
+            claim.check(client, None, job['uid'], target.id, target.get().to_dict() or {})
+            if not cleanup_failed_merge_target(job['uid'], target.id, job['conversation_ids'], claim=claim):
+                return 'cleanup_pending'
     if deleted:
         if not store.owner_deleted_card(job_id, job['lease_epoch'], firestore_client=firestore_client):
             return 'fenced'

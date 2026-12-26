@@ -26,8 +26,8 @@ Now the rolled-back job stays owed (`leftovers_owed`, no `expires_at`), and the 
 4. It deletes only the listed versions, and never one stored before the job was admitted.
 
 The server assigns a new UUID to each merge. Shipped clients generate their own recording IDs for listen.
-A custom client that deliberately reuses the returned merge ID during copying or rollback could mix sound or
-lose related data within that account. Reopen the admission and rollback review if any Omi client starts sending
+A custom client that deliberately reuses the returned merge ID during copying could mix sound within that
+account. Reopen the admission review if any Omi client starts sending
 a server-returned merge ID to listen.
 
 A merge copies framed audio to private storage and reserves no route for it, so those copies are removed like the others.
@@ -42,8 +42,14 @@ approved window. It counts the others and never owes them.
 
 **A merged row belongs to its job.** Listen accepts an ID the client names, and the merge endpoint returns the merged ID
 before its row exists. So the row now carries `merge_target_job_id`, and a merge never writes over a row without its own
-job's ID. A rollback removes only such a row, and only if no listen session names it. Otherwise it gives the originals
-back, leaves the row and its sound alone, and closes the job as `merge_target_unproven`.
+job's ID. Before retracting anything, rollback checks the recovery lease, row ownership, sync binding and revision, listen
+session and deletion marker in one transaction. If another writer got there first, rollback gives the originals back,
+leaves the row and its sound alone, and closes the job as `merge_target_unproven`.
+
+The transaction marks only the row this rollback will remove with `deleted` and `merge_rollback`. It writes no owner
+deletion marker. Listen rolls over and sync cannot attach to that row. A retry recognizes both flags and the same
+job ID, even if listen has since created a session while rolling over. The memory deletion gate stays held through
+the row delete so a concurrent erasure cannot free the ID during cleanup.
 
 **The owner's delete of the merged card takes the originals too, as in #30689, but only with proof.** The deletion
 marker, in Python and Go, now copies `merge_target_job_id` from the row it hides, so it still names the job once the row

@@ -210,6 +210,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "All sources must have status=='completed' (conversation_merge_jobs.py:58) before setting status='merging'",
     ),
+    'backend/database/conversation_merge_jobs.py::TargetClaim.mark': _writer(
+        NOT_LIVE,
+        'The transaction marks only a processing or completed target owned by this merge, with no listen session.',
+    ),
     'backend/database/conversation_merge_jobs.py::finish_recovery': _writer(
         NOT_LIVE,
         "Writes only sources with status=='merging' and a matching merge_job_id (conversation_merge_jobs.py:281)",
