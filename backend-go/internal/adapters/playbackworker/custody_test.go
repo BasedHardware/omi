@@ -24,11 +24,19 @@ type archiveObject struct {
 
 func archive(t *testing.T, rows ...archiveObject) Chunks {
 	t.Helper()
+	return archiveObserved(t, nil, rows...)
+}
+
+func archiveObserved(t *testing.T, observe func(bucket, key, generation string), rows ...archiveObject) Chunks {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, path, _ := strings.Cut(r.URL.Path, "/b/")
 		bucket, key, _ := strings.Cut(path, "/o")
 		key = strings.TrimPrefix(key, "/")
 		q := r.URL.Query()
+		if observe != nil {
+			observe(bucket, key, q.Get("ifGenerationMatch"))
+		}
 		if r.Method != http.MethodGet {
 			t.Error("unexpected write")
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -85,9 +93,14 @@ func archive(t *testing.T, rows ...archiveObject) Chunks {
 
 func packFixture(t *testing.T, bucketName string, framed bool) (archiveObject, archiveObject, receipt) {
 	t.Helper()
+	return packFixtureAt(t, bucketName, "part", framed)
+}
+
+func packFixtureAt(t *testing.T, bucketName, part string, framed bool) (archiveObject, archiveObject, receipt) {
+	t.Helper()
 	data := append(bytes.Repeat([]byte{1, 0}, 160), bytes.Repeat([]byte{2, 0}, 160)...)
-	const media = "raw-live/u/r/part/a.bin"
-	const manifest = "audio-outbox/u/r/part/m.bin"
+	media := "raw-live/u/r/" + part + "/a.bin"
+	manifest := "audio-outbox/u/r/" + part + "/m.bin"
 	meta := map[string]string{"codec": "pcm16", "format": "pcm16le", "channels": "1", "sample_rate": "16000", "capture_start": "10", "capture_end": "11.01", "gap_count": "1", "sha256": checksum(data)}
 	if framed {
 		meta["frame_schema"] = frameSchema

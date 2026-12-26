@@ -1,5 +1,7 @@
 """Exercise real Firestore stream decoding while the media reader advances a synthetic clock."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +20,7 @@ def inventory(monkeypatch):
     monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', 'regional')
     monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED', 'true')
     client = firestore.Client(project='synthetic-routes', credentials=AnonymousCredentials())
-    state = SimpleNamespace(elapsed=0, delay=6, calls=0, reads=[], error=None, count=3)
+    state = SimpleNamespace(elapsed=0, delay=6, calls=0, reads=[], error=None, count=3, fail_after=1, received=0)
     prefix = f'{client._database_string}/documents/users/owner/raw_live_routes/'
 
     def run_query(request, metadata, timeout, retry):
@@ -28,11 +30,12 @@ def inventory(monkeypatch):
         for i in range(state.count):
             if state.elapsed >= timeout:
                 raise DeadlineExceeded('stream expired during media reads')
+            state.received += 1
             receipt = dict(path=f'raw-live/owner/capture/{i}', generation=i + 1, bucket='regional', sha256='digest')
             yield RunQueryResponse(
                 document=Document(name=prefix + str(i), fields=_helpers.encode_dict({'receipt': receipt}))
             )
-            if state.error:
+            if state.error and state.received == state.fail_after:
                 raise state.error
 
     def blob(path, generation):
@@ -73,3 +76,23 @@ def test_overflow_sentinel_is_not_used_as_media(inventory):
     with pytest.raises(TimeoutError, match='regional raw-live index budget exhausted'):
         list(inventory.rows)
     assert len(inventory.reads) == 3
+
+
+_SCENARIOS = json.loads((Path(__file__).resolve().parents[1] / 'fixtures/regional_receipt_inventory.json').read_text())
+
+
+@pytest.mark.parametrize('scenario', _SCENARIOS, ids=lambda scenario: scenario['name'])
+def test_pl1248_regional_receipt_inventory(inventory, scenario):
+    inventory.count = scenario['published_receipts']
+    if scenario['refuse_after']:
+        inventory.fail_after = scenario['refuse_after']
+        inventory.error = PermissionDenied('regional receipt scan refused')
+        with pytest.raises(PermissionDenied) as raised:
+            list(inventory.rows)
+        assert raised.value is inventory.error
+        assert inventory.received == scenario['refuse_after']
+    else:
+        assert len(list(inventory.rows)) == scenario['published_receipts']
+        assert inventory.elapsed > 10
+    assert inventory.calls == 1
+    assert len(inventory.reads) == scenario['media_objects']
