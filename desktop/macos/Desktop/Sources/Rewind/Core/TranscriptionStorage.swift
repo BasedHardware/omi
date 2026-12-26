@@ -879,8 +879,9 @@ actor TranscriptionStorage {
   }
 
   /// Get failed cloud-reconciliation sessions that exhausted normal retries but still have saved
-  /// local transcript segments. These can be recovered by uploading those segments directly, and
-  /// like local-segment sessions they stay in this list until they are saved.
+  /// words. These can be recovered by uploading that text directly, and like local-segment sessions
+  /// they stay in this list until they are saved. The one that waited longest comes first, so a few
+  /// that keep failing cannot hold back the rest.
   func getExhaustedCloudSessionsWithLocalSegments(maxRetries: Int = 5) async throws -> [TranscriptionSessionRecord] {
     let db = try await ensureInitialized()
 
@@ -908,10 +909,11 @@ actor TranscriptionStorage {
                 SELECT 1
                 FROM transcription_segments
                 WHERE transcription_segments.sessionId = transcription_sessions.id
+                AND TRIM(transcription_segments.text, ' ' || char(9, 10, 13)) != ''
             )
             """
         )
-        .order(Column("createdAt").asc)
+        .order(Column("updatedAt").asc)
         .fetchAll(database)
     }
   }

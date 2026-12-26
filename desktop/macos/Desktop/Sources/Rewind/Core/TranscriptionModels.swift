@@ -311,9 +311,13 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
 
   /// Check if enough time has passed since last update for retry
   func isReadyForRetry(now: Date = Date()) -> Bool {
-    guard canRetry else { return false }
+    canRetry && isBackoffOver(now: now)
+  }
+
+  /// A last attempt in the future means the clock was ahead then, so it cannot be waited for.
+  func isBackoffOver(now: Date) -> Bool {
     let timeSinceUpdate = now.timeIntervalSince(updatedAt)
-    return timeSinceUpdate >= retryBackoffSeconds
+    return timeSinceUpdate < 0 || timeSinceUpdate >= retryBackoffSeconds
   }
 }
 
