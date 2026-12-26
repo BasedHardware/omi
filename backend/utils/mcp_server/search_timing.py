@@ -11,7 +11,6 @@ from typing import Callable
 
 from google.api_core.exceptions import DeadlineExceeded
 from redis.exceptions import TimeoutError as RedisTimeoutError
-from requests.exceptions import Timeout
 
 from utils.other.list_budget import ListReadBudgetExhausted
 from utils.retrieval.lexical_recall import LexicalRecallTimeout
@@ -29,7 +28,10 @@ _active: ContextVar[_SearchTiming | None] = ContextVar('mcp_search_timing', defa
 def _search_error(exc: BaseException) -> str:
     # Keyword lookup wraps SDK timeouts and the plain Typesense cutoff before returning a generic 503.
     for _ in range(8):
-        if isinstance(exc, (TimeoutError, Timeout, RedisTimeoutError, DeadlineExceeded, LexicalRecallTimeout)):
+        if isinstance(exc, (TimeoutError, RedisTimeoutError, DeadlineExceeded, LexicalRecallTimeout)):
+            return 'timeout'
+        # Typesense can surface requests subclasses without a direct dependency here.
+        if any(cls.__module__ == 'requests.exceptions' and cls.__name__ == 'Timeout' for cls in type(exc).__mro__):
             return 'timeout'
         if isinstance(exc, ListReadBudgetExhausted) and exc.reason == 'deadline':
             return 'timeout'
