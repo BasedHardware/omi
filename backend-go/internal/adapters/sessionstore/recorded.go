@@ -89,8 +89,6 @@ type coveredChunk struct {
 	// phone, which cannot show a repeat, for one that is no phone upload and for one an operator cleared.
 	dated bool
 	due   bool // A truncated lookup must not make a pending charge final.
-	// givenBack is a repeat that an operator wants after all.
-	givenBack bool
 	// older is an expired chunk that only a call that asks for older audio opens.
 	older bool
 }
@@ -98,7 +96,7 @@ type coveredChunk struct {
 func (c coveredChunk) seconds() float64 { return c.at.end - c.at.start }
 
 func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
-	return c, row.Scan(&c.key, &c.expired, &c.at.start, &c.at.end, &c.generation, &c.by.source, &c.by.device, &c.dated, &c.givenBack, &c.older)
+	return c, row.Scan(&c.key, &c.expired, &c.at.start, &c.at.end, &c.generation, &c.by.source, &c.by.device, &c.dated, &c.older)
 }
 
 // recordedSeconds looks up how many seconds of each chunk a release may return are

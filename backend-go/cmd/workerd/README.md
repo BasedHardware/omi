@@ -381,16 +381,15 @@ allowance; without it, workerd reads the plan and releases nothing for an unpaid
 An owner who has switched cloud sync off since still gets this audio transcribed, as any audio accepted before.
 Requests with `"older": true` currently return 422 (`older audio releases are disabled`), including
 signed requests and dry runs. The refusal releases no audio and leaves the key available for an ordinary
-payment. Payments and scheduled reviews omit this field.
+payment. Duplicate spellings of this field also return 422. Payments and scheduled reviews omit it.
 
 An expired chunk needs the exact stored copy named by its row. Copies past the bucket age limit and
 chunks of sealed epochs with no unsettled work stay closed. An event hold, another temporary hold, or
 a legal or `mux-keep` mark also keeps the copy closed. A missing copy counts as `gone`. A storage error
 returns 503 so the caller can retry.
 
-An expired chunk stays closed when a deleted recording's time meets it, or when the owner's other audio from the same
-source and device covers more than a tenth of it or more than two seconds: it was cut differently and sent again, counted as
-`sent_again` in the log.
+An expired chunk stays closed when a deleted recording's time meets it. Overlap with
+another upload alone does not prove the words were recorded. Release both files whole.
 The look-ups run before the release takes a lock, 512 at a time up to the first that finds a copy, recent copies first,
 and at most 2,048 a call. When it could not consider them all, it
 marks the rows whose copy is gone (`metadata.copy_gone`, the generation), and the next call starts behind them.
@@ -411,8 +410,6 @@ different rooms. An Android ID is a hash of the firmware label and phones of one
 compared, nor is a chunk whose capture time is a guess or whose phone is unknown. One call makes 40 queries and reads 800 conversations, and can use a partial read for the first ordinary chunk. Unchecked older chunks count as `over_limit`. The
 log has the count, the repeated seconds and `left_seconds`, the audio in those chunks that no recording has. To give
 one back on request, set its `already_recorded` to `0`: the next release takes it without comparing.
-A chunk that was sent again is compared too, but only by a call with nothing else to do (`over_limit` asks for it), because
-the ones that stay closed would use up every call's reads. One that is already recorded is set aside; the rest are `sent_again`.
 The owner's Process button and a paid release without the signed decision (`releaseHeldSQL`) compare the same way, for audio
 still held only, in at most 2 s. A repeat uses none of the owner's minutes. A chunk that was not compared stays held; a failed
 lookup is counted in `omi_go_batch_release_settled_failures_total`. The button compares newest first, as it releases. It
@@ -430,7 +427,7 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 | Covered: expired audio reopens once; racing calls charge once; a finite allowance releases oldest first within its limit; every fence holds | `TestCoveredReleaseReopensExpiredAudioOnce`, `TestConcurrentCoveredReleasesChargeOnce`, `TestFiniteCoverReleasesOldestFirstWithinTheLimit`, `TestAudioStaysClosedBehindEveryFence` |
 | Expired audio needs its exact stored copy, read again under the lock; a storage error commits nothing and the same key succeeds later | `TestPaidReleaseReopensOnlyAudioTheBucketStillHas`; `TestExpiredAudioWithoutItsCopyStaysClosed`, `TestStorageFailureLeavesTheReleaseToRetry`, `TestExpiredAudioIsCheckedAgainUnderTheLock` and `TestExpiredCopyLookupsAreBoundedPerCall` in sessionstore |
 | Audio whose words a live recording already has is set aside, not released or charged; a gap, more than 10 s of new audio, more new than repeated audio, another phone or source, an Android or unknown phone, a recording whose words are not all proven and a guessed time are not repeats | `TestReleaseSetsAsideOnlyAudioAConversationHolds`, `TestAudioOfAnUnknownTimeOrPhoneIsNotCompared`, `TestAFileWithMoreNewThanRepeatedAudioIsReleased` in sessionstore |
-| Expired audio of an epoch Go continued, or under a hold, is compared before it is reopened: a repeat is set aside once and can be given back, one with more than 10 s of new audio is released; one that was sent again is set aside too | `TestReopenedAudioThatIsAlreadyRecordedIsSetAside`, `TestReopenedAudioWithMoreThanTenNewSecondsIsReleased`, `TestAudioSentAgainAndAlreadyRecordedIsSetAside`, `TestARepeatWithoutItsCopyIsNotSetAside` in sessionstore |
+| Expired audio of an epoch Go continued, or under a hold, is compared before it is reopened: a repeat is set aside once and can be given back, one with more than 10 s of new audio is released; overlapping uploads alone are released whole | `TestReopenedAudioThatIsAlreadyRecordedIsSetAside`, `TestReopenedAudioWithMoreThanTenNewSecondsIsReleased`, `TestPaymentKeepsNewSpeechAcrossOverlappingUploads`, `TestAudioSentAgainAndAlreadyRecordedIsSetAside`, `TestARepeatWithoutItsCopyIsNotSetAside` in sessionstore |
 | Requests for older audio return 422. The same key still works for an ordinary paid release. | `TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity` |
 | The store requires a complete comparison for older audio, including the first chunk | `TestOlderAudioWaitsForACompleteComparison` in sessionstore |
 | Store rules for older audio (disabled at the route) check receipts, recording state and capture time | `TestOlderAudioWaitsForACallThatAsks`, `TestOlderAudioThatAnUnsealedConversationStoresStaysClosed`, `TestUnfinishedWorkDoesNotOpenAnOldCopyWithoutReceipts`, `TestOlderAudioStaysClosedAfterADeletionOfUnknownTime`, `TestOlderAudioOfADeletedIPhoneRecordingStaysClosed`, `TestADeletedRecordingOfGoClosesItsOwnTimeOnly` in sessionstore, `TestOlderAudioOfADeletedRecordingThatGoJoinedStaysClosed`, `TestPaidReleaseReopensOnlyAudioTheBucketStillHas` |

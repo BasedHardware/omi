@@ -72,14 +72,11 @@ func TestAudioSentAgainAndAlreadyRecordedIsSetAside(t *testing.T) {
 	f.expire("owner")
 	f.sentAgain()
 	admitRecording(t, f.Store, "owner", 5000, 40)
-	if got := f.release("other audio first", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40, OverLimit: 1}) {
-		t.Fatalf("first = %+v", got)
-	}
-	if got := f.release("then the repeat", fullCover, false); got != (PaidRelease{State: "none", Recorded: 1, RecordedSeconds: 40}) {
-		t.Fatalf("second = %+v", got)
+	if got := f.release("both", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40, Recorded: 1, RecordedSeconds: 40}) {
+		t.Fatalf("release = %+v", got)
 	}
 	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"already_recorded":0}' WHERE metadata ? 'already_recorded'`)
-	if got := f.release("given back", fullCover, false); got.Reopened != 1 || got.SentAgain != 0 {
+	if got := f.release("given back", fullCover, false); got.Reopened != 1 {
 		t.Fatalf("given back = %+v", got)
 	}
 }

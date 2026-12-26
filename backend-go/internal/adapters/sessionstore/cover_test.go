@@ -415,25 +415,6 @@ func goReceipt(epoch int, committed bool) string {
 		VALUES ('owner',repeat('a',64),%d,'handle',%t,ARRAY['key'])`, epoch, committed)
 }
 
-func TestSpanCovered(t *testing.T) {
-	done := []span{{0, 10}, {20, 30}, {50, 60}}
-	for _, c := range []struct {
-		c            span
-		picked, want float64
-	}{
-		{span{10, 20}, 0, 0},
-		{span{5, 25}, 0, 10},
-		{span{0, 60}, 0, 30},
-		{span{12, 40}, 22, 18},
-		{span{12, 18}, 100, 6},
-		{span{40, 45}, 30, 0},
-	} {
-		if got := c.c.covered(done, c.picked); got != c.want {
-			t.Errorf("%v after %v covered = %v, want %v", c.c, c.picked, got, c.want)
-		}
-	}
-}
-
 func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 	for name, c := range map[string]struct {
 		fence string

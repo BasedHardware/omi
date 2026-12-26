@@ -68,6 +68,20 @@ func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "periods": periods, "fresh": fresh, "metered": metered})
 }
 
+// encoding/json matches fields without regard to case and normally lets the
+// last value win. Never let a second spelling override the older switch.
+type olderSwitch struct {
+	seen, enabled bool
+}
+
+func (o *olderSwitch) UnmarshalJSON(data []byte) error {
+	if o.seen {
+		return errors.New("duplicate older field")
+	}
+	o.seen = true
+	return json.Unmarshal(data, &o.enabled)
+}
+
 // paidRelease returns the proved owner's held audio to work once Python has saved
 // what covers it. The signed allowance decision says how much; without one workerd
 // reads the plan itself. The key makes a retry return the first call's state
@@ -76,9 +90,9 @@ func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
 	uid := proof.uid
 	var request struct {
-		Key    string `json:"key"`
-		DryRun bool   `json:"dry_run"`
-		Older  bool   `json:"older"`
+		Key    string      `json:"key"`
+		DryRun bool        `json:"dry_run"`
+		Older  olderSwitch `json:"older"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
@@ -87,7 +101,7 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
-	if request.Older {
+	if request.Older.enabled {
 		writeBatchCompute(w, http.StatusUnprocessableEntity, map[string]any{
 			"version": batchComputeVersion, "error": "older audio releases are disabled",
 		})
@@ -109,9 +123,9 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 		}
 		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
 			"chunks", release.Chunks, "seconds", release.Seconds, "reopened", release.Reopened, "over_limit", release.OverLimit,
-			"gone", release.Gone, "sent_again", release.SentAgain, "not_considered", release.NotConsidered,
+			"gone", release.Gone, "not_considered", release.NotConsidered,
 			"unsealed", release.Unsealed, "unproven", release.Unproven, "after_deletion", release.AfterDeletion,
-			"storage_off", release.StorageOff, "older", request.Older,
+			"storage_off", release.StorageOff, "older", request.Older.enabled,
 			"already_recorded", release.Recorded, "already_recorded_seconds", release.RecordedSeconds,
 			"left_seconds", release.LeftSeconds, "dry_run", request.DryRun)
 		answer := map[string]any{
