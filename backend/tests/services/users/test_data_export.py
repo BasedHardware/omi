@@ -710,53 +710,18 @@ def test_iter_user_data_export_does_not_emit_partial_memories_on_iteration_failu
     with pytest.raises(RuntimeError, match="memory page unavailable"):
         data_export.iter_user_data_export("uid1")
 
-    data_export.get_user_profile.assert_not_called()
+    data_export.chat_db.iter_all_messages.assert_not_called()
 
 
-def test_iter_user_data_export_closes_completed_memory_spool(monkeypatch):
+def test_iter_user_data_export_closes_completed_spool(monkeypatch):
     spool = StringIO("")
-    monkeypatch.setattr(data_export, "_spool_export_memories_json", MagicMock(return_value=spool))
-    monkeypatch.setattr(
-        data_export,
-        "_iter_user_data_export_from_spool",
-        MagicMock(return_value=iter(["export-body"])),
-    )
+    monkeypatch.setattr(data_export.tempfile, "SpooledTemporaryFile", MagicMock(return_value=spool))
+    monkeypatch.setattr(data_export, "_iter_user_data_export", MagicMock(return_value=iter(["export-body"])))
 
     stream = data_export.iter_user_data_export("uid1")
 
-    assert spool.closed
     assert "".join(stream) == "export-body"
-
-
-def test_memory_spool_holds_one_memory_per_line(monkeypatch):
-    rows = [{"id": "lines", "content": "first\nsecond\u2028third"}, {"id": "large", "content": "x" * (140 * 1024)}]
-    memories = [MagicMock(model_dump=MagicMock(return_value=row)) for row in rows]
-    monkeypatch.setattr(
-        data_export,
-        "MemoryService",
-        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter(memories)))),
-    )
-
-    with data_export._spool_export_memories_json("uid1") as spool:
-        assert [json.loads(line) for line in spool] == rows
-
-
-def test_memory_spool_encodes_bytes_from_python_values(monkeypatch):
-    memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-bytes", "arguments": {"raw": b"\xff"}}))
-    monkeypatch.setattr(
-        data_export,
-        "MemoryService",
-        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([memory])))),
-    )
-
-    spool = data_export._spool_export_memories_json("uid1")
-    try:
-        payload = json.loads(spool.read())
-    finally:
-        spool.close()
-
-    memory.model_dump.assert_called_once_with(mode="python")
-    assert payload == {"id": "mem-bytes", "arguments": {"raw": {"$bytes_base64": "/w=="}}}
+    assert spool.closed
 
 
 def test_frame_export_pulls_incrementally_instead_of_materializing_collection(monkeypatch):
@@ -787,7 +752,7 @@ def test_frame_export_pulls_incrementally_instead_of_materializing_collection(mo
         return generate()
 
     monkeypatch.setattr(data_export, "_iter_user_subcollection", rows)
-    stream = data_export._iter_user_data_export_from_spool("uid1", StringIO(""))
+    stream = data_export._iter_user_data_export("uid1", None, streaming=False)
 
     for chunk in stream:
         if '"frame_requests"' in chunk:
@@ -821,6 +786,7 @@ def test_conversation_photo_manifest_spills_to_disk_instead_of_accumulating(monk
         ),
     )
     monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export, "MemoryService", MagicMock())
     real_spooled_file = data_export.tempfile.SpooledTemporaryFile
     created = []
 
@@ -832,7 +798,7 @@ def test_conversation_photo_manifest_spills_to_disk_instead_of_accumulating(monk
 
     monkeypatch.setattr(data_export.tempfile, "SpooledTemporaryFile", tiny_spool)
 
-    payload = json.loads("".join(data_export._iter_user_data_export_from_spool("uid1", StringIO(""))))
+    payload = json.loads("".join(data_export._iter_user_data_export("uid1", None, streaming=False)))
 
     assert (
         payload["conversation_photo_manifest"][0]["bytes_base64"]
