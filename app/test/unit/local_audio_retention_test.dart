@@ -50,6 +50,7 @@ Wal _wal(
     status: status,
     storage: storage,
     holdForUser: hold,
+    audioEvidence: status == WalStatus.synced && !onDevice ? WalAudioEvidence.serverAudio : null,
     filePath: 'retention_${end}_$offset.bin',
     syncedAt: syncedAt >= 0 ? syncedAt : _now - ((confirmedDaysAgo ?? daysAgo) * _day).round(),
   );
@@ -78,7 +79,7 @@ void main() {
     }
     expect(eligible(_wal(80, confirmedDaysAgo: 7)), isTrue);
     expect(eligible(_wal(80, confirmedDaysAgo: 60)..markSpeechDetectedNoText()), isTrue);
-    expect(eligible(_wal(80, confirmedDaysAgo: 60)..audioEvidence = WalAudioEvidence.transcriptOnly), isTrue);
+    expect(eligible(_wal(80, confirmedDaysAgo: 60)..audioEvidence = WalAudioEvidence.transcriptOnly), isFalse);
   });
 
   group('selection', () {
