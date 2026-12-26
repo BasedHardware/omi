@@ -82,7 +82,7 @@ func (s Store) Claim(ctx context.Context, c apix.Call, w work) (pipelinehttp.Cla
 		if !python(m) {
 			return claim{Stop: "dropped", Reason: "finalization_owned_elsewhere"}, nil
 		}
-		ok, e := s.Redis.SetNX(ctx, lockKey(w), w.Lock, 30*time.Minute)
+		ok, e := s.Redis.Claim(ctx, lockKey(w), w.Lock, 30*time.Minute)
 		if e != nil {
 			return claim{}, e
 		}
@@ -140,6 +140,7 @@ func (s Store) acquire(ctx context.Context, c apix.Call, w work, ref docstore.Re
 func recoveryClaim(cl *claim, m row, now float64) row {
 	w := cl.Work
 	patch := row{"recovery_lock": w.Lock, "recovery_until": now + 900}
+	ours := m["recovery_lock"] == w.Lock // The claim's commit landed and its reply was lost.
 	switch action(w) {
 	case "shadow-project":
 		cl.Work.BlobURI = ""
@@ -149,7 +150,7 @@ func recoveryClaim(cl *claim, m row, now float64) row {
 		}
 		return row{"projection_attempted_at": now}
 	case "shadow-recover":
-		if m["shadow"] != true || m["state"] != "recovery_ready" {
+		if m["shadow"] != true || m["state"] != "recovery_ready" && !ours {
 			cl.Stop = "held"
 			return nil
 		}
@@ -157,7 +158,7 @@ func recoveryClaim(cl *claim, m row, now float64) row {
 		patch["state"] = "recovering"
 		patch["recovery_started_at"] = now
 	default:
-		if m["state"] != "quarantined" || number(m["recovery_until"]) > now || m["recovery_receipt"] == w.Operation {
+		if m["state"] != "quarantined" || number(m["recovery_until"]) > now && !ours || m["recovery_receipt"] == w.Operation {
 			cl.Stop = "held"
 			return nil
 		}
@@ -219,12 +220,18 @@ func (s Store) finalClaim(cl *claim, m row, now time.Time) row {
 		}
 		return nil
 	}
-	if m["status"] == "leased" && number(m["lease_expires_at"]) > seconds(now) {
+	// A commit whose reply was lost runs this again: the lease it finds is its own.
+	ours := m["status"] == "leased" && m["lease_claim_id"] == w.Lock
+	if m["status"] == "leased" && !ours && number(m["lease_expires_at"]) > seconds(now) {
 		cl.Stop = "leased"
 		return nil
 	}
 	claims := int64(number(m["worker_claim_count"]))
 	failures := max(claims, int64(number(m["attempt_count"])))
+	if ours {
+		claims--
+		failures = int64(number(m["attempt_count"]))
+	}
 	if failures >= s.limit() {
 		if m["fanout_status"] == "completed" {
 			cl.Stop = "done"
@@ -233,9 +240,12 @@ func (s Store) finalClaim(cl *claim, m row, now time.Time) row {
 		cl.Stop = "dead_letter"
 		return row{"status": "dead_letter"}
 	}
-	w.Epoch = int64(number(m["lease_epoch"])) + 1
+	w.Epoch = int64(number(m["lease_epoch"]))
+	if !ours {
+		w.Epoch++
+	}
 	w.OwnerEpoch = int64(number(m["finalization_owner_epoch"]))
 	w.RetryCount = max(w.RetryCount, failures)
 	w.FinalAttempt = w.RetryCount >= s.limit()-1
-	return row{"status": "leased", "leased_at": now, "lease_expires_at": now.Add(25 * time.Minute), "lease_epoch": w.Epoch, "worker_claim_count": claims + 1, "attempt_count": failures}
+	return row{"status": "leased", "leased_at": now, "lease_expires_at": now.Add(25 * time.Minute), "lease_epoch": w.Epoch, "lease_claim_id": w.Lock, "worker_claim_count": claims + 1, "attempt_count": failures}
 }

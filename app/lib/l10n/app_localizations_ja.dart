@@ -9648,7 +9648,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get sendRawAudioToOmi => '未処理の音声を Omi に送信';
 
   @override
-  String get sendRawAudioToOmiDescription => 'オフにすると、未処理の音声は Omi に送信されません。文字起こしとクラウド機能に必要なデータは、引き続き Omi に送信される場合があります。';
+  String get sendRawAudioToOmiDescription =>
+      'オフにすると、ご利用のプロバイダーの文字起こしと一緒に音声のコピーをリアルタイムで送信しなくなります。音声での質問やその他の機能では、引き続き音声が Omi に送信されることがあります。';
 
   @override
   String get findDevice => '探す';

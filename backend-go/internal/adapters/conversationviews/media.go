@@ -154,7 +154,8 @@ func (s *Store) Shared(ctx context.Context, call apix.Call, id string) (Detail, 
 		return readErr
 	})
 	switch {
-	case errors.Is(err, docstore.ErrOwnerDeleting):
+	case errors.Is(err, docstore.ErrOwnerDeleting), errors.Is(err, ErrMissing):
+		// Someone else's link never tells a note that is gone from one that was never shared.
 		return Detail{}, conversations.ErrPrivate
 	case errors.Is(err, crypt.ErrUnreadable):
 		return Detail{}, ErrUnsupported

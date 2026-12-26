@@ -54,7 +54,7 @@ from database.legal_holds import (
 from database import short_term_memories as short_term_db
 from ._client import get_firestore_client
 from models.memories import confidence_fields_for_evidence, merge_evidence_sets
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 from utils import encryption
 from utils.metrics import MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL
 from utils.other.list_budget import (
@@ -1715,13 +1715,13 @@ def get_memories_to_migrate(uid: str, target_level: str, *, firestore_client: An
     """
     database = _get_db(firestore_client)
     memories_ref = database.collection(users_collection).document(uid).collection(memories_collection)
-    all_memories = memories_ref.select(['data_protection_level']).stream()
+    all_memories = memories_ref.select(['data_protection_level', *PAIRING_READ_FIELDS]).stream()
 
     to_migrate: List[Dict[str, Any]] = []
     for doc in all_memories:
         doc_data = _typed_doc(doc)
         current_level = doc_data.get('data_protection_level', 'standard')
-        if target_level != current_level:
+        if target_level != current_level and not is_pre_pairing_quarantined(doc_data):
             to_migrate.append({'id': doc.id, 'type': 'memory'})
 
     return to_migrate
@@ -1750,7 +1750,7 @@ def migrate_memories_level_batch(
         memory_data = _typed_doc(doc_snapshot)
         current_level = memory_data.get('data_protection_level', 'standard')
 
-        if current_level == target_level:
+        if current_level == target_level or is_pre_pairing_quarantined(memory_data):
             continue
 
         # Decrypt the data first (if needed) to get a clean slate.

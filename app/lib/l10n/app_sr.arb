@@ -10477,7 +10477,7 @@
     "chatScopeAbout": "О: {title}",
     "askAboutThisConversation": "Питај о овоме",
     "sendRawAudioToOmi": "Шаљи необрађени звук у Omi",
-    "sendRawAudioToOmiDescription": "Искључите да бисте спречили слање необрађеног звука у Omi. Транскрипти и подаци потребни за функције у облаку и даље се могу слати у Omi.",
+    "sendRawAudioToOmiDescription": "Ако ово искључите, копија звука уживо више се неће слати уз транскрипт вашег добављача услуге. Гласовна питања и друге функције и даље могу да шаљу звук сервису Omi.",
     "findDevice": "Пронађи",
     "diagnosticsShareFailed": "Dijagnostiku nije bilo moguće podeliti. Pokušaj ponovo.",
     "appDisabledTitle": "Ova aplikacija je onemogućena i ne može da se instalira.",
