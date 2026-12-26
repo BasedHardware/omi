@@ -6,7 +6,7 @@ import random
 import time
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from threading import Lock
 from typing import TypeGuard, cast
@@ -22,6 +22,7 @@ from config.plan_catalog import PAID_PLAN_TYPES
 from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
 from database._client import get_data_plane_firestore_client
 from models.users import Subscription
+from utils.batch_pipeline import free_ready
 from utils.marketplace_reviewers import is_marketplace_reviewer
 from utils.observability.fallback import record_fallback
 
@@ -35,6 +36,7 @@ POLICY_FIELDS = ('schema_version', 'mode', 'owner_keys')
 HEARTBEAT_AGE = Gauge('omi_batch_pipeline_backlog_heartbeat_age_seconds', 'Age at last gate observation')
 TOKENS_GRANTED = Counter('omi_batch_pipeline_backlog_tokens_granted_total', 'Observed durable token grants')
 ALLOWLIST_HITS = Counter('omi_batch_pipeline_backlog_allowlist_hits_total', 'Observed commits for allowlisted owners')
+FREE_COMMITTED = Counter('omi_batch_pipeline_free_ready_committed_total', 'Observed commits for free owners')
 TOKENS_USED = Gauge('omi_batch_pipeline_backlog_window_tokens_used', 'Durable usage at last heartbeat')
 WINDOW = Gauge('omi_batch_pipeline_backlog_token_window', 'Epoch hour of observed durable usage')
 # Refills debit the same gate that old binaries charge per release. Between
@@ -98,6 +100,7 @@ class Gate:
     schema_version: int = 1
     mode: str = 'all'
     owner_keys: tuple[str, ...] = ()
+    free: bool = False  # This piece passes as a free owner's (``free_ready``), not as a paid one's.
 
     @classmethod
     def parse(cls, row: dict) -> 'Gate | None':
@@ -165,8 +168,13 @@ class Gate:
         return self.tokens_used if self.window == self.hour() else 0
 
 
-def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tuple[Gate | None, str | None]:
-    """Return the open gate, or a bounded refusal. Never refresh the operator heartbeat."""
+def read(
+    tx, job: dict, now: Callable[[], float], source: str, *, store, owner: dict | None = None
+) -> tuple[Gate | None, str | None]:
+    """Return the open gate, or a bounded refusal. Never refresh the operator heartbeat.
+
+    ``owner`` is the caller's owner row: a free owner's grant (``free_ready``) is left on it.
+    """
     if provider_backlog_release_closed():
         return None, 'closed'
     try:
@@ -218,7 +226,8 @@ def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tupl
     if not _transcript_only(job, observed_at):
         return None, 'recent'  # A release does no model work, so this waits until the age rule covers it.
     if not paid_owner(job.get('owner_id', '')):
-        return None, 'unpaid'
+        reason = 'unpaid' if owner is None else free_ready.refusal(tx, owner, job, observed_at)
+        return (None, reason) if reason else (replace(gate, free=True), None)
     return gate, None
 
 

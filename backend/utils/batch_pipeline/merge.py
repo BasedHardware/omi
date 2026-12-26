@@ -1077,7 +1077,7 @@ class OrderedMerge:
                 # and retries all count toward heartbeat age and reach, using the injected clock.
                 read_clock = lambda: now + (time.monotonic() - started)
                 open_gate, reason = backlog_release.read(
-                    tx, candidate, read_clock, self.commit_source, store=self.store
+                    tx, candidate, read_clock, self.commit_source, store=self.store, owner=owner
                 )
                 if reason:
                     backlog['refusal'] = reason
@@ -1597,6 +1597,8 @@ class OrderedMerge:
             backlog_release.TOKENS_GRANTED.inc()
             if key in backlog['gate'].owner_keys:
                 backlog_release.ALLOWLIST_HITS.inc()
+            if backlog['gate'].free:
+                backlog_release.FREE_COMMITTED.inc()
         if entry:
             record_correctness('committed', source=self.commit_source)
             if self.metrics:

@@ -1,0 +1,205 @@
+"""Ready text of a free owner: released only as a whole recording that still fits that month's minutes.
+
+The backlog release publishes finished text of paid owners only. In the ``free-ready-text`` cohort a free owner's
+passes too, but never past the plan's monthly minutes and never as a recording cut short:
+
+- The unit is a recording: pending pieces up to the pause that ends a conversation on Home, closed over whole
+  uploads, because an upload is charged as one. Every piece must be finished.
+- A piece is charged to the month ``prepare_accounting`` picks, for old audio the month it was recorded in. Its
+  whole length counts here, the charge itself is the speech in it, so the charge is never larger.
+- One recording at a time: the owner row keeps the grant, and the next one is judged only when every upload of the
+  last is charged. Two uploads cannot both take the same minutes.
+
+Everything runs in merge's commit transaction, which also writes the grant. Any doubt refuses.
+"""
+
+import logging
+import math
+from datetime import datetime, timezone
+from threading import Lock
+
+from cachetools import TTLCache
+
+from config.conversations_v3 import boundary_seconds
+from config.plan_catalog import allocation_limit
+from config.rollout_cohorts import FREE_READY_TEXT_COHORT, in_rollout_cohort
+from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
+from database._client import get_data_plane_firestore_client
+from database.batch_pipeline_legacy_period import capture_period, legacy_period, stamped_period
+from database.batch_pipeline_projection_usage import usage_stamp
+from database.funded_usage_session import read_month
+from database.sync_ledger import sync_content_ledger_ref
+from models.users import Subscription
+
+logger = logging.getLogger(__name__)
+FIELD = 'free_ready'  # On the owner row: the recording being released.
+FREE_PLAN = 'basic'
+MAX_ROWS = 300
+PAGE_ROWS = 100
+REFUSED_SECONDS = 600  # A refused recording is not read again before this.
+_refused: TTLCache = TTLCache(maxsize=10_000, ttl=REFUSED_SECONDS)
+_refused_lock = Lock()
+
+
+def refusal(tx, owner: dict, job: dict, now: float) -> str | None:
+    """Why this free owner's piece stays held, or None. A new grant is left on ``owner`` for the caller to write."""
+    owner_id, segment = job.get('owner_id', ''), job['segment_id']
+    if not in_rollout_cohort(owner_id, FREE_READY_TEXT_COHORT):
+        return 'unpaid'
+    grant = owner.get(FIELD)
+    if grant and _covers(grant, job):
+        return None
+    with _refused_lock:
+        known = _refused.get((owner_id, segment))
+    if known:
+        return known
+    client = get_data_plane_firestore_client()
+    if grant and not _charged(client, owner_id, grant):
+        return 'free_uncharged'  # Not remembered: this ends within minutes.
+    reason, granted = _judge(tx, client, job, now)
+    if granted is None:
+        with _refused_lock:
+            _refused[(owner_id, segment)] = reason
+        return reason
+    owner[FIELD] = granted
+    return None
+
+
+def _judge(tx, client, job: dict, now: float) -> tuple[str, dict | None]:
+    owner_id = job['owner_id']
+    if not _free(client, owner_id, now):
+        return 'unpaid', None
+    rows, siblings = _recording(tx, job)
+    if not rows:
+        return 'free_unfinished', None
+    needed: dict[str, float] = {}
+    uploads = {row['projection_binding']['content_id'] for row in rows}
+    for row in (*rows, *siblings):
+        intake = tx.get('intakes', row['projection_binding']['job_id'])
+        for month in _months(row, intake, now):
+            needed[month] = needed.get(month, 0.0) + row['duration_seconds']
+    limit = allocation_limit(FREE_PLAN, 'transcription')
+    if limit is None or any(_used(client, owner_id, month) + seconds > limit for month, seconds in needed.items()):
+        return 'free_minutes', None
+    return '', {'at': now, 'from': _position(rows[0]), 'through': _position(rows[-1]), 'uploads': sorted(uploads)}
+
+
+def _position(row: dict) -> list:
+    return [row['capture_at'], row['segment_id']]
+
+
+def _covers(grant: dict, job: dict) -> bool:
+    content = (job.get('projection_binding') or {}).get('content_id')
+    return grant['from'] <= _position(job) <= grant['through'] and content in grant['uploads']
+
+
+def _free(client, owner_id: str, now: float) -> bool:
+    """A stored free plan without a trial, cloud storage not turned off, no other recogniser chosen. Unknown is no."""
+    try:
+        user = client.collection('users').document(owner_id)
+        own = 'transcription_preferences.uses_custom_stt'
+        fields = user.get(field_paths=['subscription', PROMO_FIELD, 'private_cloud_sync_enabled', own]).to_dict()
+        if not fields or fields.get('private_cloud_sync_enabled') is False:
+            return False
+        if (fields.get('transcription_preferences') or {}).get('uses_custom_stt'):
+            return False
+        stored = dict(fields.get('subscription') or {'plan': FREE_PLAN})
+        if stored.get('plan') == 'free':
+            stored['plan'] = FREE_PLAN
+        subscription = Subscription.model_validate(stored)
+        if stored.get('status') == 'trialing' or (subscription.trial_end or 0) > now:
+            return False
+        clock = datetime.fromtimestamp(now, timezone.utc)
+        effective = effective_promo_subscription_payload(subscription.model_dump(), fields.get(PROMO_FIELD), now=clock)
+        return effective['plan'] == FREE_PLAN
+    except Exception as error:
+        logger.warning('event=free_ready outcome=plan_unavailable exception_type=%s', type(error).__name__)
+        return False
+
+
+def _recording(tx, job: dict) -> tuple[list[dict], list[dict]]:
+    """The pending pieces of the recording, and pieces of its uploads that are published but not charged yet.
+
+    No pieces when one is unfinished or there are more than ``MAX_ROWS``. The candidate is the owner's earliest
+    pending piece: merge asks the release for nothing behind an unfinished one.
+    """
+    rows, siblings = [], []
+    wanted: set[str] = set()  # Pieces of the same uploads that were not met yet.
+    end, cursor, gap = 0.0, None, boundary_seconds(cohesion=True)[0]
+    while len(rows) < MAX_ROWS:
+        page = tx.pending_page(job['owner_key'], PAGE_ROWS, after=cursor)
+        for row in page:
+            if rows and row['capture_at'] - end > gap and not _waiting(tx, wanted, siblings):
+                return rows, siblings
+            if not _usable(row) or (not rows and row['segment_id'] != job['segment_id']):
+                return [], []
+            rows.append(row)
+            wanted |= set(row['projection_binding']['segment_ids'])
+            wanted -= {piece['segment_id'] for piece in (*rows, *siblings)}
+            end = max(end, row['capture_at'] + row['duration_seconds'])
+        if len(page) < PAGE_ROWS:
+            return (rows, siblings) if not _waiting(tx, wanted, siblings) else ([], [])
+        cursor = (rows[-1]['capture_at'], rows[-1]['segment_id'])
+    return [], []
+
+
+def _usable(row: dict) -> bool:
+    length = row.get('duration_seconds')
+    return (
+        row.get('state') == 'result_ready'
+        and not row.get('shadow')
+        and bool(row.get('projection_binding'))
+        and type(length) in (int, float)
+        and math.isfinite(length)
+        and length >= 0
+    )
+
+
+def _waiting(tx, wanted: set[str], siblings: list[dict]) -> bool:
+    """Whether a sibling still waits. One with a published result joins ``siblings``; a dead one costs nothing."""
+    waiting = False
+    for segment in sorted(wanted):
+        row = tx.get('jobs', segment)
+        if row.get('merge_pending'):
+            waiting = True
+            continue
+        wanted.discard(segment)
+        if row and (tx.get('results', segment) or {}).get('projection_state', 'erased') != 'erased':
+            siblings.append(row)
+    return waiting
+
+
+def _months(job: dict, intake: dict, now: float) -> set[str]:
+    """Every month ``prepare_accounting`` may charge this piece to, now or if projection runs later."""
+    chosen = (
+        (job.get('idle_backlog') or {}).get('period')
+        or stamped_period(job)
+        or legacy_period(job)
+        or intake.get('usage_period')
+    )
+    current = datetime.fromtimestamp(now, timezone.utc)
+    if chosen:
+        return {usage_stamp(current, chosen).strftime('%Y-%m')}
+    late = capture_period(job, enqueued_before=now - 72 * 3600)
+    if late:
+        return {late}
+    return {current.strftime('%Y-%m'), capture_period(job, enqueued_before=math.inf) or current.strftime('%Y-%m')}
+
+
+def _used(client, owner_id: str, month: str) -> float:
+    begin = datetime.strptime(month, '%Y-%m').replace(tzinfo=timezone.utc)
+    hours = [row for _, row in read_month(owner_id, begin, begin, firestore_client=client)]
+    return max(sum(row.get(name, 0) for row in hours) for name in ('transcription_seconds', 'speech_seconds'))
+
+
+def _charged(client, owner_id: str, grant: dict) -> bool:
+    """Whether every upload of the last recording was charged after it was granted.
+
+    A partial cannot close while one of its pieces is ready but not published, so a later charge includes them.
+    """
+    for content in grant['uploads']:
+        ledger = sync_content_ledger_ref(client, owner_id, content).get().to_dict() or {}
+        at = ledger.get('usage_committed_at')
+        if ledger.get('status') != 'completed' and not (isinstance(at, datetime) and at.timestamp() >= grant['at']):
+            return False
+    return True
