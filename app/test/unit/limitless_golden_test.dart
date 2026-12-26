@@ -293,6 +293,20 @@ List<int> storageBufferBytes({required int session, required int seq, required i
 
 List<int> pendantMessage(List<int> storageBuffer) => bytesField(2, storageBuffer);
 
+List<int> deviceStatusPacket({required int newestPage}) {
+  final storage = [
+    ...intField(1, 100),
+    ...intField(2, newestPage),
+    ...intField(3, 3),
+    ...intField(4, 120000),
+    ...intField(5, 170000),
+  ];
+  return bleWrapper(15, 0, 1, [
+    ...intField(1, 85),
+    ...bytesField(5, [...intField(1, 85), ...bytesField(5, storage)]),
+  ]);
+}
+
 String toHex(List<int> data) => data.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
 Directory fixtureDirectory() {
@@ -954,6 +968,7 @@ void main() {
       report: (value) {
         if (!outcome.isCompleted) outcome.complete(value);
       },
+      onAudioMissing: (_) {},
     );
     await initialSetup;
     await activated.future.timeout(const Duration(seconds: 2));
@@ -1031,6 +1046,7 @@ void main() {
             outcomes.add(outcome);
             if (!finished.isCompleted) finished.complete();
           },
+          onAudioMissing: (_) {},
         );
 
     refresh();
@@ -1044,6 +1060,55 @@ void main() {
     expect(activations, 1, reason: 'refresh must retain the exhausted watch');
     expect(transport.writes.map((data) => decodeWrapperCommand(data)['messageNumber']), [6, 8, 8]);
   });
+
+  test('flash that fills without live frames is reported over the real link, without touching stored sound', () async {
+    final transport = FakeDeviceTransport();
+    final device = BtDevice(name: 'Limitless Pendant', id: 'fake-limitless', type: DeviceType.limitless, rssi: -50);
+    final connection = LimitlessDeviceConnection(
+      device,
+      transport,
+      streamHealthWindow: const Duration(minutes: 1),
+      setupSettleDelay: Duration.zero,
+      reconnectSettleDelay: Duration.zero,
+      storedAudioProbeInterval: const Duration(milliseconds: 30),
+    );
+    addTearDown(connection.disconnect);
+    await connection.connect();
+    var newestPage = 2000;
+    transport.onWrite = (data) {
+      if (decodeWrapperCommand(data)['messageNumber'] != 21) return;
+      newestPage += 100;
+      transport.emit(limitlessRxCharUuid, deviceStatusPacket(newestPage: newestPage));
+    };
+
+    final verdicts = StreamController<bool>();
+    addTearDown(verdicts.close);
+    final verdict = StreamIterator(verdicts.stream);
+    addTearDown(verdict.cancel);
+    connection.watchCustomLiveAudio(
+      captureIsCurrent: () => true,
+      onEnabled: () {},
+      report: (_) {},
+      onAudioMissing: verdicts.add,
+    );
+    expect(await verdict.moveNext().timeout(const Duration(seconds: 5)), isTrue);
+    expect(verdict.current, isTrue);
+    // Status reads and live-stream requests only: no drain, acknowledgement or mode that touches stored sound.
+    final repair = transport.writes.skip(2).toList();
+    expect(repair.map((data) => decodeWrapperCommand(data)['messageNumber']).toSet(), {21, 8});
+
+    // A flash drain owns the link, then hands it back to the same capture.
+    await connection.enableBatchMode();
+    expect(await verdict.moveNext().timeout(const Duration(seconds: 5)), isTrue);
+    expect(verdict.current, isFalse);
+    await connection.disableBatchMode();
+    expect(await verdict.moveNext().timeout(const Duration(seconds: 5)), isTrue);
+    expect(verdict.current, isTrue);
+
+    transport.emitState(DeviceTransportState.disconnected);
+    expect(await verdict.moveNext().timeout(const Duration(seconds: 5)), isTrue);
+    expect(verdict.current, isFalse, reason: 'a lost link takes the report back');
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   test('concurrent Limitless status probes share one control write', () async {
     final transport = FakeDeviceTransport();

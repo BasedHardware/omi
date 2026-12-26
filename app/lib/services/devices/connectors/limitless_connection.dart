@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices.dart';
@@ -7,6 +6,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_clock_drift.dart';
 import 'package:omi/services/devices/connectors/limitless_fragment_assembler.dart';
 import 'package:omi/services/devices/connectors/limitless_realtime_health.dart';
+import 'package:omi/services/devices/connectors/limitless_stored_audio_probe.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
@@ -16,6 +16,7 @@ import 'package:omi/utils/logger.dart';
 class LimitlessDeviceConnection extends DeviceConnection {
   static const Duration _defaultStreamHealthWindow = Duration(seconds: 8);
   static const Duration _defaultStorageStatusTimeout = Duration(seconds: 3);
+  static const Duration _defaultStoredAudioProbeInterval = Duration(minutes: 1);
 
   /// Firmware settle windows between the setup writes. Injected shorter by
   /// tests over an in-memory transport, where the window is only an
@@ -63,7 +64,9 @@ class LimitlessDeviceConnection extends DeviceConnection {
   int _audioFramesSinceStreamActivation = 0;
   int _streamReactivationAttempts = 0;
   bool _streamHealthCheckInFlight = false;
+  final Duration _storedAudioProbeInterval;
   LimitlessRealtimeHealth? _customLiveHealth;
+  LimitlessStoredAudioProbe? _storedAudioProbe;
   ({bool Function() captureIsCurrent, bool Function(int epoch) start})? _customLiveWatch;
 
   /// Drift of pendant RTC vs phone at connect, before forward clock sync.
@@ -83,10 +86,12 @@ class LimitlessDeviceConnection extends DeviceConnection {
     super.transport, {
     Duration streamHealthWindow = _defaultStreamHealthWindow,
     Duration storageStatusTimeout = _defaultStorageStatusTimeout,
+    Duration storedAudioProbeInterval = _defaultStoredAudioProbeInterval,
     Duration setupSettleDelay = _defaultSetupSettleDelay,
     Duration reconnectSettleDelay = _defaultReconnectSettleDelay,
   })  : _streamHealthWindow = streamHealthWindow,
         _storageStatusTimeout = storageStatusTimeout,
+        _storedAudioProbeInterval = storedAudioProbeInterval,
         _setupSettleDelay = setupSettleDelay,
         _reconnectSettleDelay = reconnectSettleDelay;
 
@@ -175,12 +180,11 @@ class LimitlessDeviceConnection extends DeviceConnection {
     _cancelStreamHealthWatch();
   }
 
-  bool get supportsCustomLiveRecovery => Platform.isAndroid;
-
   void watchCustomLiveAudio({
     required bool Function() captureIsCurrent,
     required void Function() onEnabled,
     required void Function(LimitlessRealtimeHealthOutcome) report,
+    required void Function(bool missing) onAudioMissing,
   }) {
     // The existing binding checks the recording, capture policy and STT config.
     // Keep its timer and spent retry budget while it still owns the link.
@@ -193,14 +197,23 @@ class LimitlessDeviceConnection extends DeviceConnection {
 
       if (!isCurrent()) return false;
       _cancelStreamHealthWatch();
+      Future<void> reactivate() async {
+        if (_isReinitializing) return; // The current setup already enables the stream.
+        await transport.writeCharacteristic(limitlessServiceUuid, limitlessTxCharUuid, _encodeEnableDataStream());
+      }
+
       _customLiveHealth = LimitlessRealtimeHealth(
         window: _streamHealthWindow,
         isCurrent: isCurrent,
-        reactivate: () async {
-          if (_isReinitializing) return; // The current setup already enables the stream.
-          await transport.writeCharacteristic(limitlessServiceUuid, limitlessTxCharUuid, _encodeEnableDataStream());
-        },
+        reactivate: reactivate,
         report: report,
+      );
+      _storedAudioProbe = LimitlessStoredAudioProbe(
+        interval: _storedAudioProbeInterval,
+        isCurrent: isCurrent,
+        readStatus: getStorageStatus,
+        reactivate: reactivate,
+        onAudioMissing: onAudioMissing,
       );
       onEnabled();
       return true;
@@ -219,6 +232,9 @@ class LimitlessDeviceConnection extends DeviceConnection {
     final previous = _customLiveHealth;
     _customLiveHealth = null;
     previous?.close();
+    final probe = _storedAudioProbe;
+    _storedAudioProbe = null;
+    probe?.close();
   }
 
   void _attachRxSubscription() {
@@ -500,6 +516,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
     }
     _audioFramesSinceStreamActivation += frames.length;
     _customLiveHealth?.observeFrame();
+    _storedAudioProbe?.observeFrame();
     _streamHealthTimer?.cancel();
     _streamHealthTimer = null;
     for (final frame in frames) {
@@ -1401,7 +1418,8 @@ class LimitlessDeviceConnection extends DeviceConnection {
     if (!_isInitialized) return;
 
     try {
-      stopCustomLiveAudioWatch();
+      // The capture still owns the link: live mode after the drain picks its watch up again.
+      _closeCustomLiveAudioWatch();
       _cancelStreamHealthWatch();
       // Clear all buffers before switching modes to prevent cross-contamination
       _rawDataBuffer.clear();
