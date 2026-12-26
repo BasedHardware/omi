@@ -70,6 +70,7 @@
   "SYNC_RECORD_COVERAGE_RECOVERY_OWNER_KEYS": "2026-12-28",
   "SYNC_RECORD_COVERAGE_RECOVERY_PERCENT": "2026-12-08",
   "SYNC_RECORD_RETRY_PARTIAL_KEY": "2026-12-29",
+  "account_analytics_erase": "2027-01-01",
   "account_purge_parallel": "2027-01-01",
   "capture-stall-nudge-v1": "2026-12-11",
   "client_telemetry_transport_shadow": "2026-10-20",

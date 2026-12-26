@@ -1,5 +1,7 @@
 import { readFile, realpath, stat, unlink } from 'fs/promises'
 import { extname, resolve, sep } from 'path'
+import { isAccountFrame, rewindRoot } from './paths'
+import { getRewindAccount } from './rewindAccount'
 
 export const MAX_REWIND_FRAME_BYTES = 8 * 1024 * 1024
 
@@ -30,6 +32,15 @@ export async function readRewindFrame(root: string, imagePath: string): Promise<
   const metadata = await stat(canonicalPath)
   if (!isRewindFrameSizeAllowed(metadata.size)) throw new Error('frame exceeds preview size limit')
   return readFile(canonicalPath)
+}
+
+/** Read a frame for the signed-in account. The check is on the resolved path, so neither a
+ *  link nor a short name leads to another account's file. */
+export async function readAccountFrame(imagePath: string): Promise<Buffer> {
+  const account = getRewindAccount()
+  const [root, path] = await Promise.all([realpath(rewindRoot()), realpath(imagePath)])
+  if (!account || !isAccountFrame(root, path, account)) throw new Error('invalid frame path')
+  return readRewindFrame(rewindRoot(), imagePath)
 }
 
 export async function removeRewindFrame(root: string, imagePath: string): Promise<void> {
