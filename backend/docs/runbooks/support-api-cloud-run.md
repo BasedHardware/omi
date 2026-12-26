@@ -71,7 +71,8 @@ and `/tmp/<uid>_` in `BUCKET_TEMPORAL_SYNC_LOCAL` / `syncing-local`, prioritizin
 objects with `custom_time` set before `session-staging/`, then remaining objects).
 `syncing-local` keeps versions: a delete without a generation only hides a file, and
 the age rule erases the hidden version later. `place` and `release` therefore also
-cover hidden versions that have a `custom_time`. The
+cover hidden versions that have a `custom_time`. `release` (not `place`) also covers
+`chunks/<uid>/cap-held/` in `omi-private-cloud-sync`, every version of each file. The
 account-wipe path already treats those markers as a protected legal hold.
 `hold release` clears only objects carrying this marker for this uid and restores
 an operational temporary hold that was there before.
@@ -117,6 +118,10 @@ operator CLI needs and nothing more:
   `omi-private-cloud-sync`: the held-upload cancel's eraser removes the fenced
   holds' audio under `chunks/{uid}/cap-held/` and the upload's unlinked
   originals from that bucket, and nowhere else.
+- Metadata update (the custom role with only `storage.objects.update`) on
+  `omi-private-cloud-sync`: `hold release` clears this hold's own temporary holds
+  under `chunks/{uid}/cap-held/`. Grant it before anything sets a hold there;
+  without it the release ends with an error and those files stay held.
 - `roles/iam.serviceAccountTokenCreator` on itself, so DSAR export can sign the
   V4 URL through IAM `signBlob`. No JSON key is ever created.
 - `roles/secretmanager.secretAccessor` on the `ENCRYPTION_SECRET` secret only.
