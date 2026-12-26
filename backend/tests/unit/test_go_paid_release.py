@@ -2,13 +2,14 @@
 
 import base64
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
 import logging
 from types import SimpleNamespace
 
+import fakeredis
 import httpx
 import pytest
 
@@ -24,6 +25,7 @@ from utils.subscription import TranscriptionAllowance
 
 NOW = 1_800_000_000.0
 DAY = 24 * 3600
+BOOKED = f'go_cover_released:{int(NOW // DAY)}'
 FREE = {'plan': 'basic', 'status': 'active', 'current_period_end': None}
 
 
@@ -128,7 +130,7 @@ def workerd(monkeypatch):
         rows=[],
         settled=[],
         due=[],
-        redis={},
+        redis=Ledger(),
         redis_down=False,
         enabled=True,
         fallbacks=[],
@@ -170,26 +172,23 @@ def workerd(monkeypatch):
     return fake
 
 
+class Ledger(fakeredis.FakeRedis):
+    def __getitem__(self, key):
+        value = self.get(key)
+        return int(value) if isinstance(value, bytes) and key.startswith('go_cover_released:') else value
+
+    def clear(self):
+        self.flushdb()
+
+
 class FakeRedis:
     def __init__(self, fake):
         self.fake = fake
 
-    def _rows(self):
+    def __getattr__(self, name):
         if self.fake.redis_down:
             raise ConnectionError('redis down')
-        return self.fake.redis
-
-    def get(self, key):
-        return self._rows().get(key)
-
-    def set(self, key, value, ex):
-        self._rows()[key] = value
-
-    def incrby(self, key, amount):
-        self._rows()[key] = self._rows().get(key, 0) + amount
-
-    def expire(self, key, seconds):
-        self._rows()
+        return getattr(self.fake.redis, name)
 
 
 class Snapshot:
@@ -270,7 +269,7 @@ def test_a_release_whose_answer_was_lost_is_asked_for_the_rest_and_counted_in_fu
     workerd.reply['owner'] = {'state': 'processing', 'chunks': 0, 'seconds': 0.0}  # the same key, answered again
     assert go_paid_release.reconcile() == 1
     assert workerd.settled == [('again', 'owner', 7200.0)]
-    assert workerd.redis[go_paid_release._released_key(NOW)] == 28800
+    assert workerd.redis[BOOKED] == 28800
     workerd.rows[0].row['key'] = 'next'
     workerd.reply['owner'] = {'state': 'none', 'chunks': 0, 'seconds': 0.0}
     assert go_paid_release.reconcile() == 1
@@ -302,7 +301,7 @@ def test_the_review_walks_every_owner_then_answers_oldest_audio_first_and_rests(
     assert [call[0] for call in workerd.calls] == ['c', 'a'] and workerd.listed == 4
     state = json.loads(workerd.redis[go_paid_release.REVIEW_STATE])
     assert state == {'next_at': NOW + go_paid_release.REVIEW_EVERY_SECONDS}
-    assert workerd.redis[go_paid_release._released_key(NOW)] == 240
+    assert workerd.redis[BOOKED] == 240
 
 
 def test_the_next_review_comes_sooner_only_while_a_release_left_audio_behind(workerd):
@@ -389,12 +388,11 @@ def test_nothing_is_released_while_the_daily_bound_cannot_be_read(workerd):
 
 
 def test_a_release_is_booked_before_it_is_asked_and_the_unused_part_given_back(workerd, monkeypatch):
-    booked = go_paid_release._released_key(NOW)
     during = []
     ask = go_session.release_paid_held
 
     def release(uid, key, **kwargs):
-        during.append(workerd.redis[booked])
+        during.append(workerd.redis[BOOKED])
         workerd.redis_down = uid == 'uncounted'
         return ask(uid, key, **kwargs)
 
@@ -402,10 +400,10 @@ def test_a_release_is_booked_before_it_is_asked_and_the_unused_part_given_back(w
     workerd.reply['down'] = GoAdmissionUnavailable('down')
     workerd.rows = [Snapshot('down'), Snapshot('buyer')]
     go_paid_release.reconcile()
-    assert during == [28800, 28800] and workerd.redis[booked] == 120
+    assert during == [28800, 28800] and workerd.redis[BOOKED] == 120
     workerd.rows = [Snapshot('uncounted'), Snapshot('next')]  # Redis fails after the release was booked
     go_paid_release.reconcile()
-    assert during == [28800, 28800, 28920] and workerd.redis[booked] == 28920
+    assert during == [28800, 28800, 28920] and workerd.redis[BOOKED] == 28920
 
 
 def test_a_review_failure_never_blocks_the_owed_releases(workerd, monkeypatch):
@@ -519,14 +517,14 @@ def test_failed_defer_retries_the_continuation_without_booking_again(workerd, mo
     workerd.reply['buyer'] = {'state': 'processing', 'chunks': 0, 'seconds': 0}
     monkeypatch.setattr(go_paid_release, 'time', SimpleNamespace(time=lambda: NOW + 60))
     go_paid_release.reconcile()
-    assert workerd.redis[go_paid_release._released_key(NOW)] == 120
+    assert workerd.redis[BOOKED] == 120
     assert saved == [(NOW + 30, 'next')] * 2
     assert len(workerd.calls) == 1
     snapshot.row['key'] = 'next'
     workerd.reply['buyer'] = {'state': 'capped', 'chunks': 0, 'seconds': 0, 'over_limit': 2}
     go_paid_release.reconcile()
     assert workerd.settled == [('finish', 'buyer')]
-    assert workerd.redis[go_paid_release._released_key(NOW)] == 120
+    assert workerd.redis[BOOKED] == 120
 
 
 def test_listing_failure_is_distinct_from_owner_failure_and_resumes(workerd, monkeypatch, caplog):
@@ -620,7 +618,7 @@ def test_comparison_failed_defer_replays_only_the_write(workerd, monkeypatch, se
     monkeypatch.setattr(go_paid_release.time, 'time', lambda: NOW + 60)
     assert go_paid_release.reconcile() == 1
     assert len(workerd.calls) == 1
-    assert workerd.redis[go_paid_release._released_key(NOW)] == seconds
+    assert workerd.redis[BOOKED] == seconds
     assert writes == [(NOW + wait, 2, 'next')] * 2
 
     snapshot.row.update(key='next', attempts=writes[-1][1])
@@ -633,14 +631,98 @@ def test_comparison_failed_defer_replays_only_the_write(workerd, monkeypatch, se
 def test_continuation_cache_failure_reports_degraded_and_defers(workerd, monkeypatch):
     workerd.rows = [Snapshot('buyer')]
     workerd.reply['buyer'] = {'state': 'processing', 'chunks': 3, 'seconds': 120, 'over_limit': 1}
-    original = FakeRedis.set
+    original = workerd.redis.eval
 
-    def fail_marker(self, key, value, ex):
-        if key.startswith('go_cover_continue:'):
+    def fail_marker(script, *args):
+        if script == go_paid_release.SETTLE_STEP:
             raise ConnectionError
-        original(self, key, value, ex)
+        return original(script, *args)
 
-    monkeypatch.setattr(FakeRedis, 'set', fail_marker)
+    monkeypatch.setattr(workerd.redis, 'eval', fail_marker)
     assert go_paid_release.reconcile() == 1
     assert workerd.fallbacks == ['degraded']
     assert workerd.settled == [('again', 'buyer', 30)]
+
+
+@pytest.mark.parametrize('comparison', [False, True])
+@pytest.mark.parametrize('committed', [False, True])
+def test_continuation_and_firestore_failure_charge_the_step_once(workerd, monkeypatch, comparison, committed):
+    snapshot = Snapshot('buyer', attempts=1)
+    workerd.rows = [snapshot]
+    workerd.reply['buyer'] = {
+        'state': 'processing',
+        'chunks': 3,
+        'seconds': 120,
+        'over_limit': 1,
+        'retry_comparison': comparison,
+    }
+    writes = []
+    original = workerd.redis.eval
+    failed = False
+
+    def fail_marker(script, *args):
+        nonlocal failed
+        if script == go_paid_release.SETTLE_STEP and not failed:
+            failed = True
+            if committed:
+                original(script, *args)
+            raise ConnectionError
+        return original(script, *args)
+
+    def defer(row, *, due_at, attempts, key):
+        writes.append((due_at, attempts, key))
+        if len(writes) == 1:
+            raise TimeoutError
+
+    monkeypatch.setattr(workerd.redis, 'eval', fail_marker)
+    monkeypatch.setattr(go_paid_release.store, 'defer', defer)
+    with pytest.raises(TimeoutError):
+        go_paid_release.reconcile()
+    assert failed and workerd.fallbacks == ['degraded']
+    assert workerd.redis[BOOKED] == 120
+    workerd.reply['buyer'] = {'state': 'processing', 'chunks': 0, 'seconds': 0}
+    monkeypatch.setattr(go_paid_release.time, 'time', lambda: NOW + 60)
+    assert go_paid_release.reconcile() == 1
+    assert workerd.redis[BOOKED] == 120
+    assert len(workerd.calls) == 1
+    assert writes == ([(NOW + 480, 2, 'next')] if comparison else [(NOW + 30, 0, 'next')]) * 2
+
+
+def test_unsettled_booking_survives_redis_outage_and_failed_defer(workerd, monkeypatch):
+    workerd.rows = [Snapshot('buyer')]
+    workerd.reply['buyer'] = {'state': 'processing', 'chunks': 3, 'seconds': 120, 'over_limit': 1}
+    original = workerd.redis.eval
+    defer = go_paid_release.store.defer
+
+    def outage(script, *args):
+        if script == go_paid_release.SETTLE_STEP:
+            raise ConnectionError
+        return original(script, *args)
+
+    def fail_defer(*args, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(workerd.redis, 'eval', outage)
+    monkeypatch.setattr(go_paid_release.store, 'defer', fail_defer)
+    with pytest.raises(TimeoutError):
+        go_paid_release.reconcile()
+    assert workerd.redis[BOOKED] == go_paid_release.CALL_SECONDS
+    monkeypatch.setattr(workerd.redis, 'eval', original)
+    monkeypatch.setattr(go_paid_release.store, 'defer', defer)
+    workerd.reply['buyer'] = {'state': 'processing', 'chunks': 0, 'seconds': 0}
+    assert go_paid_release.reconcile() == 1
+    assert workerd.redis[BOOKED] == go_paid_release.CALL_SECONDS
+    assert workerd.settled == [('again', 'buyer', 7200)]
+
+
+def test_lost_go_answer_is_counted_in_full_once_on_retry(workerd):
+    workerd.rows = [Snapshot('buyer')]
+    workerd.reply['buyer'] = GoAdmissionUnavailable('lost')
+    assert go_paid_release.reconcile() == 0
+    assert workerd.redis[BOOKED] == 0
+    workerd.reply['buyer'] = {'state': 'processing', 'chunks': 0, 'seconds': 0}
+    assert go_paid_release.reconcile() == 1
+    assert go_paid_release.reconcile() == 1
+    assert workerd.redis[BOOKED] == go_paid_release.CALL_SECONDS
+    assert len(workerd.calls) == 2
+    assert workerd.settled[-2:] == [('again', 'buyer', 7200)] * 2
