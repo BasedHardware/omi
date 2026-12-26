@@ -1258,5 +1258,9 @@
   "backend/database/live_sources.py:collection": {
     "policy": "storage",
     "reason": "Owner-scoped lifecycle, lock and merge redirect metadata only, used to decide whether text derived from a conversation may be shown. No content is read."
+  },
+  "backend/database/conversation_markers.py:collection": {
+    "policy": "storage",
+    "reason": "Owner-scoped existence check for a recording that is set aside. It selects no field and returns yes or no."
   }
 }
