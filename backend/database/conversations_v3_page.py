@@ -5,7 +5,7 @@ kept for good: one crowded hour would leave an owner with thousands of waiting r
 ``GROWS_AFTER`` one pass tries the next larger size. The lease says so before that pass loads anything: whatever stops
 it, the passes after it use the size that worked, and the next larger try waits its full time."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 FULL = 32
 SIZE, SIZE_AT = 'v3_bounded_pending_limit', 'v3_bounded_pending_at'
@@ -31,6 +31,6 @@ def saved(lease, used, now):
     """The lease fields to write after a final commit that seeded ``used`` recordings."""
     if used >= FULL:
         return {field: None for field in (SIZE, SIZE_AT) if lease.get(field) is not None}
-    if used == lease.get(SIZE) and lease.get(SIZE_AT) and not _due(lease, now):
+    if used == lease.get(SIZE) and lease.get(SIZE_AT):
         return {}
     return {SIZE: used, SIZE_AT: now}
