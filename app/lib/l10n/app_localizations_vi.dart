@@ -4489,6 +4489,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get cancelSubscription => 'Hủy Đăng ký';
 
   @override
+  String get appSubscriptions => 'Gói đăng ký ứng dụng';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Không thể tải các gói đăng ký ứng dụng.';
+
+  @override
   String endsOnDate(String date) {
     return 'Kết thúc vào $date';
   }

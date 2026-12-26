@@ -4478,6 +4478,12 @@ class AppLocalizationsLt extends AppLocalizations {
   String get cancelSubscription => 'Atšaukti prenumeratą';
 
   @override
+  String get appSubscriptions => 'Programėlių prenumeratos';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Nepavyko įkelti programėlių prenumeratų.';
+
+  @override
   String endsOnDate(String date) {
     return 'Baigiasi $date';
   }

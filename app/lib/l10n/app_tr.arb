@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Ödeme ayarları açılamadı. Lütfen tekrar deneyin.",
     "managePaymentMethod": "Ödeme Yöntemini Yönet",
     "cancelSubscription": "Aboneliği İptal Et",
+    "appSubscriptions": "Uygulama abonelikleri",
+    "couldNotLoadAppSubscriptions": "Uygulama aboneliklerin yüklenemedi.",
     "endsOnDate": "{date} tarihinde sona erer",
     "active": "Aktif",
     "freePlan": "Ücretsiz Plan",

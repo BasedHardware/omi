@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Không thể mở cài đặt thanh toán. Vui lòng thử lại.",
     "managePaymentMethod": "Quản lý phương thức thanh toán",
     "cancelSubscription": "Hủy Đăng ký",
+    "appSubscriptions": "Gói đăng ký ứng dụng",
+    "couldNotLoadAppSubscriptions": "Không thể tải các gói đăng ký ứng dụng.",
     "endsOnDate": "Kết thúc vào {date}",
     "active": "Đang hoạt động",
     "freePlan": "Gói miễn phí",

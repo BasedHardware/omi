@@ -451,6 +451,16 @@ Future<Map<String, dynamic>?> getAppSubscription(String appId) async {
   return null;
 }
 
+/// Every app this person still pays for, including apps that are no longer offered.
+Future<ApiResult<List<wire.GeneratedPaidAppSubscription>>> getPaidAppSubscriptions({ApiSend? send}) =>
+    executeApi<List<wire.GeneratedPaidAppSubscription>>(
+      request: ApiRequest(url: '${Env.apiBaseUrl}v1/app-subscriptions', method: 'GET'),
+      send: send,
+      decode: (body) => wire.GeneratedPaidAppSubscriptionsResponse.fromJson(
+        jsonDecode(body) as Map<String, dynamic>,
+      ).subscriptions,
+    );
+
 Future<Map<String, dynamic>?> getAvailablePlans() async {
   await loadPlayStorefrontRegion();
   var response = await makeApiCall(

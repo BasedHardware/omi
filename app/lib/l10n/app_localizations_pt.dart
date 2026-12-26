@@ -4470,6 +4470,12 @@ class AppLocalizationsPt extends AppLocalizations {
   String get cancelSubscription => 'Cancelar assinatura';
 
   @override
+  String get appSubscriptions => 'Assinaturas de apps';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Não foi possível carregar suas assinaturas de apps.';
+
+  @override
   String endsOnDate(String date) {
     return 'Termina em $date';
   }
