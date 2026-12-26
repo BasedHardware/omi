@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound, PreconditionFailed
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Forbidden, NotFound, PreconditionFailed
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from database._client import (
@@ -372,7 +372,7 @@ def _counted_seconds(row: dict, parts: list[dict], claimed: list[dict]) -> float
 
 def _drop_unpublished_targets(
     bucket: Any, uid: str, identity: str, part_ids: list[str], claimed_ids: list[str]
-) -> None:
+) -> bool:
     """Remove composes this row published before losing fragments to another row.
 
     Claims are never released, so every destination an earlier attempt of this
@@ -380,6 +380,7 @@ def _drop_unpublished_targets(
     committed manifest names it. Only this row's seal destinations are
     candidates, never a fragment source. At most 2**MAX_FRAGMENTS - 1 names.
     """
+    complete = True
     claimed = list(dict.fromkeys(claimed_ids))
     lost = [fragment_id for fragment_id in dict.fromkeys(part_ids) if fragment_id and fragment_id not in claimed]
     for size in range(1, len(lost) + 1):
@@ -387,12 +388,13 @@ def _drop_unpublished_targets(
             target = _compose_target(bucket, uid, identity, [*claimed, *extra])
             try:
                 target.reload(timeout=10, retry=None)
-            except NotFound:
-                continue
-            try:
                 target.delete(if_generation_match=target.generation, timeout=10, retry=None)
             except (NotFound, PreconditionFailed):
                 pass
+            except Forbidden:
+                logger.warning('event=stt_cap_live_held outcome=cleanup_forbidden object_kind=composite')
+                complete = False
+    return complete
 
 
 def cleanup(uid: str, ref: Any) -> None:
@@ -408,7 +410,16 @@ def cleanup(uid: str, ref: Any) -> None:
     claimed = set(claimed_ids or [])
     bucket = cap_hold.get_private_cloud_sync_bucket()
     unresolved = False
-    for part in row.get('stage_parts') or []:
+    parts = row.get('stage_parts') or []
+    # Reconstruct obsolete destinations from the committed claim set, including
+    # a superseded seal that claimed nothing. Retry them on the rotating sweep.
+    if not legacy:
+        if len(parts) > MAX_FRAGMENTS:
+            raise ValueError('invalid live staging part count')
+        part_ids = [part['id'] for part in parts if part.get('id')]
+        if set(part_ids) - claimed:
+            unresolved = not _drop_unpublished_targets(bucket, uid, identity, part_ids, claimed_ids)
+    for part in parts:
         if not legacy and part.get('id') not in claimed:
             continue
         if not legacy:
@@ -429,6 +440,9 @@ def cleanup(uid: str, ref: Any) -> None:
             bucket.blob(part['audio_path']).delete(if_generation_match=part['audio_generation'], timeout=10, retry=None)
         except (NotFound, PreconditionFailed):
             pass
+        except Forbidden:
+            logger.warning('event=stt_cap_live_held outcome=cleanup_forbidden object_kind=fragment')
+            unresolved = True
     if unresolved:
         # Leave the flag set so the cleanup sweep can try this row again.
         return
@@ -474,15 +488,12 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
     # attempt lost are unpublished garbage. Deleting them is up to
     # 2**MAX_FRAGMENTS - 1 sequential GCS calls with 10s timeouts, so they run
     # after the commit, never inside the transaction callback.
-    unpublished: tuple[list[str], list[str]] | None = None
 
     @track_queue_transaction(firestore.transactional)
     def commit(tx: Any):
-        nonlocal unpublished
         with external_write_fence(uid, firestore_client=client, transaction=tx):
             row = ref.get(transaction=tx).to_dict() or {}
             if row.get('state') != 'sealing':
-                unpublished = None
                 return False
             parts = row['stage_parts']
             if not 0 < len(parts) <= MAX_FRAGMENTS:
@@ -509,14 +520,12 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
                 if not holder:
                     tx.create(_fragment_claim_ref(uid, fragment_id), _fragment_claim(identity, fragment_id))
                 claimed.append(part)
-            part_ids = list(by_id)
             claimed_ids = [part['id'] for part in claimed]
             if not claimed:
                 # This attempt may already have composed, then lost the claim
                 # commit and retried. Those destinations are dropped after the
                 # superseded row commits. The fragment sources belong to the
                 # rows that won the claims.
-                unpublished = (part_ids, [])
                 tx.set(
                     ref,
                     {
@@ -524,7 +533,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
                         'seconds': 0,
                         'stage_parts': parts,
                         'claimed_fragment_ids': [],
-                        'staging_cleanup': False,
+                        'staging_cleanup': True,
                         'live_custody_version': 4,
                         'created_at': row.get('created_at', time.time()),
                         'started_at': row.get('started_at'),
@@ -532,12 +541,6 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
                     },
                 )
                 return True
-            if len(claimed) < len(by_id):
-                # An earlier attempt may have composed the wider set this row
-                # could still claim then. That object is unpublished garbage.
-                unpublished = (part_ids, claimed_ids)
-            else:
-                unpublished = None
             # Composition copies authenticated encryption frames verbatim. The
             # reader decodes each independent Opus clock before joining PCM.
             target = _compose_target(bucket, uid, identity, claimed_ids)
@@ -597,12 +600,6 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
         result = commit_publication(client, commit)
     except Exception as error:
         return _leave_for_redrive(error, ref)
-    if unpublished is not None:
-        # Post-commit cleanup, owned by the row that committed. Every candidate
-        # is this hold's own compose destination — never a fragment source,
-        # never another hold's object — and the committed set itself is never a
-        # candidate, so a failure here can only leave garbage behind.
-        _drop_unpublished_targets(bucket, uid, identity, unpublished[0], unpublished[1])
     cleanup(uid, ref)
     return result
 
