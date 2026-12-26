@@ -347,7 +347,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               final spinner = showSpinner && barStep == null;
               final titleWidth = constraints.maxWidth - (spinner ? 32 : 0) - 10;
               final stacked =
-                  actionLabel != null && !_fitsBesideAction(context, title, titleStyle, actionLabel!, titleWidth);
+                  actionLabel != null && !titleFitsBesideAction(context, title, titleStyle, actionLabel!, titleWidth);
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
@@ -413,27 +413,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         ],
       ),
     );
-  }
-
-  /// Whether [title] keeps its words whole next to the action. Otherwise the action goes under it,
-  /// as it always does at the accessibility text sizes.
-  bool _fitsBesideAction(BuildContext context, String title, TextStyle titleStyle, String actionLabel, double width) {
-    final textScaler = MediaQuery.textScalerOf(context);
-    if (textScaler.scale(1) > 1.6) return false;
-    final painter = TextPainter(
-      text: TextSpan(
-        text: title,
-        style: DefaultTextStyle.of(context)
-            .style
-            .merge(titleStyle)
-            .copyWith(fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : null),
-      ),
-      textDirection: Directionality.of(context),
-      textScaler: textScaler,
-    )..layout();
-    final longestWord = painter.minIntrinsicWidth;
-    painter.dispose();
-    return longestWord + statusActionPillWidth(context, actionLabel) <= width;
   }
 
   Widget _cardLink(String label, VoidCallback onTap) {

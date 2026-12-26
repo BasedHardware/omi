@@ -231,8 +231,6 @@ Run offline policy/packaging tests with:
 python3 -m unittest discover -s omi/firmware/scripts/ci -p 'test_cv1_release.py'
 ```
 
-Backend policy tests live in `backend/tests/unit/test_firmware_rollout.py`;
-use the selected-file `BACKEND_UNIT_TEST_FILE_LIST` convention in
-`backend/test.sh`. Route tests and preflight through `omi-heavy run --` on shared
+Route tests and preflight through `omi-heavy run --` on shared
 hosts. No secrets, workflow dispatch, release mutation or device flashing is
 needed for these tests.

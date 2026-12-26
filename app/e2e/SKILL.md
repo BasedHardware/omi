@@ -531,6 +531,11 @@ widgets by stable `Key`s, and keep `expect(...)` checks that prove the intended 
 `app/test/visual_audit/visual_audit_smoke_test.dart` renders every registered scenario in the
 ordinary `app/test.sh` suite without writing images, so a scenario that breaks fails CI.
 
+`visual_audit_large_text_test.dart` and `visual_audit_light_rtl_test.dart` beside it draw every scenario
+again on a 320×568 phone, at the largest text size and in light right-to-left, and fail on overflow, cut
+or broken words and unreadable text. A new scenario needs nothing more to be covered. To look at the pictures:
+`VISUAL_AUDIT_OUT=<dir> flutter test --no-pub test/visual_audit/`. The states covered: `app/docs/screen-states.md`.
+
 For fast single-checkout widget render tests (`cd app && flutter test --no-pub --dart-define=OMI_RENDER_OUTPUT=<dir> <render_test.dart>`),
 use the shared shells in `app/test/helpers/render_shells.dart` (`setUpAll(loadFonts)`, `pumpHomeShell`, `pumpOnboardingShell`,
 `pumpSheetOnShell`, `captureRenderFrame`) so Home, onboarding, and sheets render with realistic app context.
