@@ -14,9 +14,11 @@ import (
 
 // waitingWords are the hidden words of a time. Nothing is published for an owner who refuses Go, so their words go on
 // waiting. With only cloud sync off they come back without sound, as an accepted recording does. Words of a conversation
-// that the owner deleted wait only to be erased. After hidden_until none are shown.
+// that the owner deleted wait only to be erased. After hidden_until none are shown. Its end is asked about again a day later
+// when nobody knows whether they may be erased (sessionprivacy.EndHidden), and that day does not bring them back either:
+// they come back when the deletion is found open.
 const waitingWords = `h.uid=$1 AND h.capture_start_s<$3 AND h.capture_end_s>$2 AND h.erase_asked_at IS NULL
-	AND h.hidden_until>statement_timestamp()
+	AND h.hidden_until>statement_timestamp() AND COALESCE(h.erase_wait_reason,'') NOT IN ('mark_gone','no_list')
 	AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=h.uid AND p.refused)`
 
 // An upload has a new copy, and its playable audio is saved from it within days. Give this sound as much time.

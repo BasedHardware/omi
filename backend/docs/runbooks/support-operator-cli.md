@@ -261,7 +261,9 @@ python scripts/support/ops.py --ticket T --actor A --reason R late-sound show UI
 - Without `--apply` it prints how many deletions of that time would be opened, and writes nothing.
 - The deleted conversation itself does not come back. Its late sound makes a conversation of its own.
 - Run it only when the person asks for it. It works for 26 days from the deletion, and at least 14 days from when the
-  words were hidden. After their term (`hidden_until`) they are erased, and the command reports 0 sessions.
+  words were hidden. After their term (`hidden_until`) they are erased, and the command reports 0 sessions. It also does
+  when their erasure waits because a deletion mark is gone or no list came. If the command opened every deletion of such
+  words, workerd shows them itself within a day.
 - Words are hidden from the conversation that their sound was uploaded to. When the person deletes that one too, they are
   erased and cannot be brought back. While workerd has not heard of such a deletion yet, the command refuses. Run it
   again a few minutes later.

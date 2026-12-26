@@ -3438,6 +3438,7 @@ def purge_audio(uid, rid):
         rid,
         defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
         go_closed=go_sources,
+        waits=conversations_v3_hidden_speech.kept_by_now,
     )
     if not claim:
         return

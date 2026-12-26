@@ -195,8 +195,8 @@ func (f *handoverFixture) late() (reason sessionprivacy.WaitReason) {
 	return reason
 }
 
-// Nobody knows whether an operator opened a deletion whose mark is gone. Its words are neither shown nor erased, and
-// an alert says so before the 30 days are over.
+// Nobody knows whether an operator opened a deletion whose mark is gone. Its words are neither shown nor erased, not even
+// when another deletion that hid them is open, and an alert says so before the 30 days are over.
 func TestWordsWhoseMarkIsGoneAreNeitherShownNorErased(t *testing.T) {
 	f, world := openPhoneFixture(t), &endings{}
 	f.hide()
@@ -217,18 +217,76 @@ func TestWordsWhoseMarkIsGoneAreNeitherShownNorErased(t *testing.T) {
 		}
 		f.after(oneDay + 10*time.Minute)
 	}
-	f.publish()
-	f.wantTexts()
+	stays := func(because string) {
+		t.Helper()
+		f.after(oneDay + 10*time.Minute)
+		if ended, shown := f.end(world), f.show(80, 150); ended != 0 || shown != 0 || len(world.erased) != 0 || f.hidden() != 1 {
+			t.Fatalf("%s: %d ended, %d shown", because, ended, shown)
+		}
+		if got := f.text("SELECT erase_wait_reason FROM hidden_speech"); got != "mark_gone" {
+			t.Fatalf("%s: they wait for %s", because, got)
+		}
+		f.publish()
+		f.wantTexts()
+	}
+	stays("its only mark is gone")
+	f.exec("UPDATE hidden_speech SET hidden_by='{gone,other}'")
 	f.deleteOther(nil)
-	words := sessionprivacy.HiddenWords{UID: "owner", First: 90, Last: 140, Deletions: []string{"gone", "other"}}
-	worker := &sessionRuntime{store: f.gpu.store, writer: f.writer(), gpu: f.gpu}
-	if opened, err := worker.hiddenOpened(t.Context(), words); opened || !errors.Is(err, docstore.ErrDeletionMarkGone) {
-		t.Fatalf("one of two marks is there: opened %t: %v", opened, err)
-	}
+	stays("one of two marks is there")
 	f.deleteOther(map[string]any{"late_sound_shown_at": time.Now()})
-	if opened, err := worker.hiddenOpened(t.Context(), words); !opened || err != nil {
-		t.Fatalf("one of two is opened: opened %t: %v", opened, err)
+	stays("one of two is open")
+	worker := &sessionRuntime{store: f.gpu.store, writer: f.writer(), gpu: f.gpu}
+	for _, deletions := range [][]string{{"gone", "other"}, {"other", "gone"}, {}, nil} {
+		words := sessionprivacy.HiddenWords{UID: "owner", First: 90, Last: 140, Deletions: deletions}
+		if opened, err := worker.hiddenOpened(t.Context(), words); opened || !errors.Is(err, docstore.ErrDeletionMarkGone) {
+			t.Fatalf("%v: opened %t: %v", deletions, opened, err)
+		}
 	}
+}
+
+// Words that name no deletion are not erased as if nobody had asked for them.
+func TestWordsThatNameNoDeletionAreNeitherShownNorErased(t *testing.T) {
+	f, world := openPhoneFixture(t), &endings{}
+	f.hide()
+	f.exec("UPDATE hidden_speech SET hidden_by='{}'")
+	for day := range 30 {
+		if ended := f.end(world); ended != 0 || len(world.erased) != 0 || f.hidden() != 1 {
+			t.Fatalf("day %d: %d ended, %v hidden", day, ended, f.hidden())
+		}
+		f.after(oneDay + 10*time.Minute)
+	}
+	if got := f.late(); got != sessionprivacy.WaitMarkGone {
+		t.Fatalf("late for %q", got)
+	}
+	f.end(world)
+	if got := f.show(80, 150); got != 0 || f.hidden() != 1 {
+		t.Fatalf("shown %d", got)
+	}
+}
+
+// Without a fresh list the words stay after their term, a day at a time. A request for their time does not show them
+// then. The worker does at its next look, when it finds the deletion open.
+func TestWordsThatWaitForTheListComeBackOnlyWhenTheirDeletionIsOpen(t *testing.T) {
+	f := openPhoneFixture(t)
+	world := &endings{keep: sessionPurger{docs: f.db.Store}.keep}
+	f.hide()
+	f.after(27 * oneDay)
+	if ended := f.end(world); ended != 0 || f.text("SELECT erase_wait_reason FROM hidden_speech") != "no_list" {
+		t.Fatalf("%d ended without a list", ended)
+	}
+	if got := f.show(80, 150); got != 0 || f.hidden() != 1 {
+		t.Fatalf("shown %d", got)
+	}
+	f.allow()
+	if got := f.show(80, 150); got != 0 || f.hidden() != 1 {
+		t.Fatalf("shown %d before the look", got)
+	}
+	f.after(oneDay + 61*time.Minute)
+	if ended := f.end(world); ended != 0 || f.hidden() != 0 {
+		t.Fatalf("%d ended, %v hidden", ended, f.hidden())
+	}
+	f.publish()
+	f.wantTexts("A100. B100.")
 }
 
 // deleteOther writes the mark of another deletion of the same time.
@@ -242,7 +300,8 @@ func (f *handoverFixture) deleteOther(more map[string]any) {
 	}
 }
 
-// Of several deletions that hid a piece, one that was opened is enough.
+// Of several deletions that hid a piece, one that was opened is enough when the marks of all are there: a publication
+// hides again what another one took.
 func TestOneOpenedDeletionOfSeveralIsEnough(t *testing.T) {
 	f := openPhoneFixture(t)
 	f.hide()

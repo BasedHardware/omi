@@ -3087,7 +3087,10 @@ def commit_projection(
                 }
                 if recording.get(SIZE_HELD):
                     # Held for size: its claims only, as below.
-                    update = {'claims': update['claims']}
+                    update = {
+                        'claims': update['claims'],
+                        **deleted_copies.look_at_empty(observed[rid], update['claims']),
+                    }
                 if not recording.get('_v3_rederive_live'):
                     update.update(
                         _source_quarantine_patch(recording, observed[rid], update['claims'], rows_by_id, existing)
@@ -3918,7 +3921,7 @@ def go_purge_sources(uid, rid, *, owed=True, firestore_client=None):
     return frozenset(_go_sources(rid, row, read)[0]) if not owed or _audio_purge_due(row) else frozenset()
 
 
-def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None):
+def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), waits=None, firestore_client=None):
     """Close the owner before prefix deletion so late sync cannot reuse it.
 
     A user deletion outranks record-WAL duplicate custody: the same commit that
@@ -3935,7 +3938,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     the rest before this returns. Where purges are dispatched
     (``defer_intake_purge``), the last commit also owes the later erasures of
     everything the caller is about to erase, in one row that also takes over
-    those of the recording's deleted cards. Returns False when the row is not
+    those of the recording's deleted cards. ``waits`` is asked in each transaction
+    whether something else keeps the row now. Returns False when the row is not
     purgeable, else an ``AudioPurgeClaim``.
     """
     client = firestore_client or get_firestore_client()
@@ -3948,7 +3952,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     def claim(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         intent = tombstones.document(rid).get(transaction=tx)
-        if not _audio_purge_due(row):
+        if not _audio_purge_due(row) or waits is not None and waits(client, uid, row, tx):
             return False, []
 
         @functools.cache

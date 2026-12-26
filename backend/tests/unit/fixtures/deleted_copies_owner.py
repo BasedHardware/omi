@@ -264,4 +264,4 @@ def an_app_gets(client, monkeypatch, row):
 
 def stored(client):
     """What the passes wrote on the recording, for a next one."""
-    return {key: client.rows[OTHER][key] for key in ('claims', 'v3_hides_speech')}
+    return {key: value for key, value in client.rows[OTHER].items() if key == 'claims' or key.startswith('v3_hid')}

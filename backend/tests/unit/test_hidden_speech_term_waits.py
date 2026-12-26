@@ -174,6 +174,39 @@ async def test_the_purge_stops_when_the_erasure_waits(owner, monkeypatch, sweep,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'path,row',
+    [
+        (('timed_erasure_keeps', 'u'), {'listed_at': at(0)}),
+        (('legal_holds', 'u'), HOLD),
+        (('account_deletions', 'u'), {'wipe_status': 'pending_deletion'}),
+    ],
+    ids=['list', 'legal hold', 'account deletion'],
+)
+async def test_what_comes_after_that_question_stops_the_erasure_too(
+    owner, monkeypatch, sweep, waiting, path, row
+):  # noqa: F811
+    """Go is asked in between, and that can take seconds."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    assert await sweep(until(owner)) == (['erased'], 0)
+    owner.rows[LIST_SENT] = {'sent_at': term.datetime.now(term.timezone.utc)}
+    before = dict(owner.rows[OTHER])
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: owner)
+    sources = store.go_purge_sources
+
+    def asked(*args, owed=True, **kwargs):
+        if owed:
+            owner.rows[path] = row
+            return set()
+        return sources(*args, owed=owed, **kwargs)
+
+    monkeypatch.setattr(store, 'go_purge_sources', asked)
+    assert service.purge_audio('u', OTHER[-1]) is None
+    assert owner.rows[OTHER] == before and (*OTHER[:2], 'deleted_conversations', OTHER[-1]) not in owner.rows
+    assert term.erasure_waits('u', OTHER[-1], firestore_client=owner), 'the next sweep puts it off'
+
+
+@pytest.mark.asyncio
 async def test_what_the_owner_deleted_does_not_wait(owner, monkeypatch, sweep, waiting):  # noqa: F811
     """Its last conversation was deleted after the term had cut the hidden time: that is the owner's own erasure."""
     delete(owner, 0, 60)
@@ -183,7 +216,7 @@ async def test_what_the_owner_deleted_does_not_wait(owner, monkeypatch, sweep, w
     waiting['batch'] = waiting['go'] = True
     owner.rows['timed_erasure_keeps', 'u'] = {'listed_at': at(0)}
     before = dict(owner.rows[OTHER])
-    assert store._audio_purge_due(before)
+    assert store._audio_purge_due(before) and not term.kept_by_now(owner, 'u', before, None)
     assert not term.erasure_waits('u', OTHER[-1], firestore_client=owner) and owner.rows[OTHER] == before
 
 

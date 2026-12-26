@@ -538,9 +538,9 @@ async def test_what_a_conversation_shows_by_then_is_not_cut(
     [
         ({'v3_backfill_run': 'run'}, 'cut'),
         ({'recording': None}, 'cut'),
-        ({'v3_hidden_spans': []}, 'shown'),
+        ({'v3_hides_speech': False, 'v3_hidden_spans': []}, 'shown'),
     ],
-    ids=['from the move to recordings', 'not a recording', 'without its hidden time'],
+    ids=['from the move to recordings', 'not a recording', 'without hidden time'],
 )
 async def test_such_a_recording_is_not_erased(owner, monkeypatch, sweep, fields, outcome):  # noqa: F811
     await cards_after(owner, monkeypatch, recording(words(2, 58)))

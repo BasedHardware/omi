@@ -25,7 +25,6 @@ from database.account_deletion_policy import account_deletion_marker_blocks_acce
 from utils.conversations.lifecycle_clocks import utc
 from utils.conversations.v3 import OWNER_DELETED, metrics
 from utils.conversations.v3.deleted_copies import (
-    DELETED_BY,
     HIDDEN_SINCE,
     HIDDEN_SPANS,
     HIDDEN_UNTIL,
@@ -34,6 +33,7 @@ from utils.conversations.v3.deleted_copies import (
     NOTHING_HIDDEN,
     TERM,
     UNTIL,
+    all_named,
     cut_by_owner,
     ended_from_to,
     hidden_by,
@@ -111,7 +111,7 @@ def _note_late(row: dict[str, Any], now: datetime, outcome: str) -> None:
     It is still there in a recording that shows nothing else, also after the cut, until that recording is erased. An end
     that nobody knows counts too. An alert reads this: three days are left then (``deleted_copies.TERM``)."""
     hidden = row.get(HIDDEN_SPANS) or []
-    ends = [utc(span.get(UNTIL)) for span in hidden]
+    ends = [utc(span.get(UNTIL)) for span in hidden] or ([None] if row.get(HIDES_SPEECH) else [])
     if _shows_nothing(row, []):
         # A part that was hidden later keeps the first one stored: that counts from when it was hidden.
         since = utc(row.get(HIDDEN_SINCE))
@@ -148,8 +148,7 @@ def _asked_for(client: Any, uid: str, tx: Any, row: dict[str, Any]) -> bool | No
     found = [marks.document(mark).get(transaction=tx) for mark in hidden_by(row)]
     if any((mark.to_dict() or {}).get('late_sound_shown_at') for mark in found):
         return True
-    named = all(span.get(DELETED_BY) for span in row.get(HIDDEN_SPANS) or ())
-    return False if named and all(mark.exists for mark in found) else None
+    return False if all_named(row) and all(mark.exists for mark in found) else None
 
 
 def _shows_nothing(row: dict[str, Any], cuts: list[Any]) -> bool:
@@ -279,6 +278,17 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
     return outcome
 
 
+def _by_the_term(row: dict[str, Any]) -> bool:
+    """Whether this erasure is the end of a term, and not one that the owner's own deletion began."""
+    return bool(row.get('v3_audio_purge_pending') and term_cut_already(row) and not cut_by_owner(row))
+
+
+def kept_by_now(client: Any, uid: str, row: dict[str, Any], tx: Any) -> bool:
+    """Asked in the transaction that begins the erasure: a hold, a list or a deletion of the account can have come since
+    ``erasure_waits``. The next sweep then puts it off."""
+    return _by_the_term(row) and _why_kept(client, uid, datetime.now(timezone.utc), tx) is not None
+
+
 def erasure_waits(uid: str, rid: str, *, firestore_client: Any = None) -> bool:
     """Asked right before a recording is erased. Time has passed since its term ended: what stops the erasure of the
     recording then stops it now, for a day. Not an erasure that the owner's own deletion began."""
@@ -286,11 +296,8 @@ def erasure_waits(uid: str, rid: str, *, firestore_client: Any = None) -> bool:
     ref = client.collection('users').document(uid).collection('conversations').document(rid)
     now = datetime.now(timezone.utc)
 
-    def by_the_term(row: dict[str, Any]) -> bool:
-        return bool(row.get('v3_audio_purge_pending') and term_cut_already(row) and not cut_by_owner(row))
-
     row = ref.get().to_dict() or {}
-    if not by_the_term(row):
+    if not _by_the_term(row):
         return False
     if not _why_kept(client, uid, now) and not _waits(client, uid, rid, row, True)[1]:
         return False
@@ -298,7 +305,7 @@ def erasure_waits(uid: str, rid: str, *, firestore_client: Any = None) -> bool:
     @firestore.transactional
     def later(tx: Any) -> bool:
         row = ref.get(transaction=tx).to_dict() or {}
-        if not by_the_term(row):
+        if not _by_the_term(row):
             return False
         if _erasure_goes_on(row):
             # Nobody can take it back any more: it stays owed, or what is left would stay for good.

@@ -11,8 +11,9 @@ Then it is erased.
   cloud sync off the copy of the sound goes at once, as before.
 - What an owner asks for waits for no term: the deletion of the conversation that the words were hidden from, of the last
   conversation of the recording, or of the account.
-- Whatever is unknown erases nothing and shows nothing. Under a legal hold, or while an account waits for its deletion,
-  nothing goes, and it is asked again every day.
+- Whatever is unknown erases nothing and shows nothing: a mark that is gone, words that name no deletion, and stored
+  hidden time that cannot be read. Each of them is reported as late.
+- Under a legal hold, or while an account waits for its deletion, nothing goes, and it is asked again every day.
 - Operators keep a list of accounts that no timer erases, and send it with `omi-support-ops timed-erasure-keeps send`.
   Without a list from the last three days no timer erases anything of anybody.
 - The builder waits for Go for up to three days: words that Go hid later in the same time have their own 14 days.

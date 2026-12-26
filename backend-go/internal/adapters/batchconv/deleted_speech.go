@@ -72,12 +72,13 @@ func (s SessionWriter) deletedWhile(ctx context.Context, a queue.Admitting, row 
 }
 
 // Opened reports that an operator has let the late sound of one of these deletions be shown
-// (backend/utils/support/late_sound.py). When none is known to be open and the mark of one is gone, it answers
-// docstore.ErrDeletionMarkGone.
+// (backend/utils/support/late_sound.py). When none is named or the mark of one is gone, it answers
+// docstore.ErrDeletionMarkGone, also when another one is open: a publication could not see the one that is gone, and
+// would show what it had hidden.
 func (s SessionWriter) Opened(ctx context.Context, a queue.Admitting, uid string, deletions []string) (opened bool, err error) {
 	err = s.Docs.FencedRead(ctx, a, uid, func(tx *docstore.Tx) error {
 		opened = false
-		gone := false
+		gone := len(deletions) == 0
 		for _, id := range deletions {
 			ref, refErr := docstore.Doc("users", uid, "deleted_conversations", id)
 			if refErr != nil {
@@ -91,7 +92,8 @@ func (s SessionWriter) Opened(ctx context.Context, a queue.Admitting, uid string
 			opened = opened || mark["late_sound_shown_at"] != nil
 			gone = gone || !found
 		}
-		if gone && !opened {
+		if gone {
+			opened = false
 			return docstore.ErrDeletionMarkGone
 		}
 		return nil

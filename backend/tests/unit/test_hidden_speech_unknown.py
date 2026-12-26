@@ -7,6 +7,7 @@ import pytest
 
 from database import conversations_v3 as store, conversations_v3_hidden_speech as term, deleted_intervals
 from database.batch_go_privacy import StillInGo
+from database.conversation_disclosure import disclose
 from tests.unit.fixtures.deleted_copies_owner import (  # noqa: F401 -- owner is a fixture
     FIRST,
     MARK,
@@ -26,7 +27,7 @@ from tests.unit.test_hidden_speech_term import (  # noqa: F401 -- go and sweep a
     sweep,
     until,
 )
-from utils.conversations.v3 import metrics
+from utils.conversations.v3 import deleted_copies, metrics
 
 ACCOUNT = ('users', 'u')
 SECOND = ('users', 'u', 'deleted_conversations', 'second')
@@ -142,10 +143,119 @@ async def test_a_deletion_whose_mark_is_gone_is_neither_erased_nor_shown(owner, 
 
 
 @pytest.mark.asyncio
-async def test_a_span_that_names_no_deletion_is_not_erased(owner, monkeypatch, sweep):  # noqa: F811
+@pytest.mark.parametrize('compared', [True, False], ids=['compared again', 'cannot be compared'])
+async def test_a_span_that_names_no_deletion_is_neither_erased_nor_shown(
+    owner, monkeypatch, sweep, compared
+):  # noqa: F811
     await cards_after(owner, monkeypatch, recording(words(2, 58)))
     owner.rows[OTHER]['v3_hidden_spans'][0]['deleted_by'] = []
-    assert await sweep(until(owner)) == (['mark_gone'], 0)
+    over = until(owner)
+    if not compared:
+        del owner.rows[FIRST]
+    assert not await cards_after(owner, monkeypatch, owner.rows[OTHER])
+    assert hidden(owner) == [(at(2), at(58))] and until(owner) == over
+    assert await sweep(over) == (['mark_gone'], 0)
+    owner.rows[MARK]['late_sound_shown_at'] = at(4000)
+    assert not await cards_after(owner, monkeypatch, owner.rows[OTHER]), 'nobody knows that it was this one'
+    assert await sweep(over + DAY) == (['mark_gone'], 0)
+
+
+def odd(change):
+    def write(row):
+        (span,) = row['v3_hidden_spans']
+        change(span)
+
+    return write
+
+
+UNREADABLE = {
+    'text': lambda row: row.update(v3_hidden_spans='text'),
+    'a part is text': lambda row: row.update(v3_hidden_spans=['text']),
+    'no part': lambda row: row.update(v3_hidden_spans=[]),
+    'no parts at all': lambda row: row.pop('v3_hidden_spans'),
+    'no start': odd(lambda span: span.pop('start')),
+    'an odd end': odd(lambda span: span.update(end='soon')),
+    'the end before the start': odd(lambda span: span.update(end=at(1))),
+    'no end of the wait': odd(lambda span: span.pop('until')),
+    'no deletions': odd(lambda span: span.pop('deleted_by')),
+    'odd deletions': odd(lambda span: span.update(deleted_by=5)),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('compared', [True, False], ids=['compared again', 'cannot be compared'])
+@pytest.mark.parametrize('codes', ['', None, 5, 'kept'], ids=['no code', 'none', 'odd codes', 'its code'])
+@pytest.mark.parametrize('change', UNREADABLE.values(), ids=UNREADABLE.keys())
+async def test_hidden_speech_that_cannot_be_read_stays_as_it_is(
+    owner, monkeypatch, sweep, change, codes, compared
+):  # noqa: F811
+    """It is neither shown nor erased, somebody hears of it in time, and once it is repaired all goes on."""
+    shown = await cards_after(owner, monkeypatch, recording(words(2, 58), words(100, 158)))
+    assert list(shown) == [(100, 158)]
+    row = owner.rows[OTHER]
+    good, over = {key: row[key] for key in ('v3_hidden_spans', 'v3_hidden_lines')}, until(owner)
+    good['v3_hidden_spans'] = [dict(span) for span in good['v3_hidden_spans']]
+    change(row)
+    if codes != 'kept':
+        row['v3_hidden_lines'] = codes
+    if not compared:
+        del owner.rows[FIRST]
+    before = {key: row.get(key) for key in good}
+    assert list(await cards_after(owner, monkeypatch, row)) == [(100, 158)]
+    row = owner.rows[OTHER]
+    monkeypatch.setattr('database.conversation_tombstones.is_deleted', lambda uid, cid: (*MARK[:3], cid) in owner.rows)
+    assert row['v3_hides_speech'] is True and {key: row.get(key) for key in good} == before
+    assert disclosed(row) == [100]
+
+    soon = until(owner)
+    assert soon < over and soon <= datetime.now(timezone.utc) + DAY
+    failed = late('failed') + late('mark_gone')
+    for when in (soon, over, over + DAY + timedelta(minutes=5)):
+        outcomes, failures = await sweep(when)
+        assert outcomes in ([], ['mark_gone']) and len(outcomes) + failures == 1
+    assert late('failed') + late('mark_gone') > failed and 'deleted_spans' not in owner.rows[OTHER]
+
+    owner.rows[OTHER].update(good, v3_hidden_until=soon)
+    assert list(await cards_after(owner, monkeypatch, owner.rows[OTHER])) == [(100, 158)]
+    assert await sweep(soon) == (['changed'], 0) and until(owner) == over, 'the wait is as long as before'
+    assert await sweep(over) == (['cut'], 0) and until(owner) is None
+    assert hidden(owner) == [] and owner.rows[OTHER]['deleted_spans'][0]['until'] == over
+
+
+def disclosed(row):
+    return [line['start'] for line in disclose('u', {**row, 'id': 'other'}).row['transcript_segments']]
+
+
+@pytest.mark.asyncio
+async def test_new_speech_of_a_recording_with_unreadable_hidden_speech_is_shown(owner, monkeypatch):  # noqa: F811
+    """Its codes tell the hidden lines from the others. A line that another deletion took since gets a code too."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    row, codes = owner.rows[OTHER], owner.rows[OTHER]['v3_hidden_lines']
+    row.update(
+        v3_hidden_spans='text', transcript_segments=recording(words(2, 58), words(300, 358))['transcript_segments']
+    )
+    assert list(await cards_after(owner, monkeypatch, row)) == [(300, 358)]
+    assert owner.rows[OTHER]['v3_hidden_lines'] == codes
+
+    row = owner.rows[OTHER]
+    owner.rows[SECOND] = {**owner.rows[MARK], **{key: at(400) for key in ('created_at', 'started_at')}}
+    owner.rows[SECOND]['finished_at'] = at(460)
+    owner.rows[FIRST]['deleted_spans'].append({'conversation_id': 'second', 'start': at(400), 'end': at(460)})
+    lines = words(2, 58), words(300, 358), words(402, 458)
+    row['transcript_segments'] = recording(*lines)['transcript_segments']
+    assert list(await cards_after(owner, monkeypatch, row)) == [(300, 358)]
+    assert len(owner.rows[OTHER]['v3_hidden_lines']) == 2 * len(codes)
+    del owner.rows[FIRST]
+    assert list(await cards_after(owner, monkeypatch, owner.rows[OTHER])) == [(300, 358)], 'also without a comparison'
+
+
+@pytest.mark.parametrize('spans', [[{'conversation_id': 'x'}], ['x'], 'text'])
+def test_an_odd_cut_does_not_clear_what_is_hidden(owner, spans):  # noqa: F811
+    held = {**recording(words(2, 58), deleted_spans=spans), 'id': 'other', 'v3_hides_speech': True}
+    deleted_copies.find(owner, 'u', [held])
+    assert deleted_copies.hides_speech(held)
+    written = deleted_copies.stored(held, [], at(9000))
+    assert written == {'v3_hides_speech': True, 'v3_hidden_until': at(9000) + DAY}
 
 
 OVERLAPS = {

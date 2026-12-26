@@ -36,9 +36,10 @@ def why_kept(
 
 
 def sent_at(client: Any, transaction: Any | None = None) -> datetime | None:
-    """When all of the list was sent last."""
+    """When all of the list was sent last. None also when the stored time cannot be read: the next send replaces it."""
     row = client.collection(COLLECTION).document(SENT).get(transaction=transaction, timeout=READ_TIMEOUT_SECONDS)
-    return (row.to_dict() or {}).get('sent_at')
+    sent = (row.to_dict() or {}).get('sent_at')
+    return sent if isinstance(sent, datetime) and sent.tzinfo is not None else None
 
 
 def listed(client: Any) -> frozenset[str]:

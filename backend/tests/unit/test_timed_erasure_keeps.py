@@ -130,6 +130,16 @@ def test_a_broken_file_is_refused(operator: Operator, text: str) -> None:
     assert operator.store.rows == before
 
 
+@pytest.mark.parametrize('sent', [None, 'yesterday', 5, datetime(2026, 12, 26, 9, 0)])
+def test_a_time_that_cannot_be_read_makes_no_list_fresh_and_the_next_send_repairs_it(
+    operator: Operator, sent: Any
+) -> None:
+    operator.store.rows[keeps.SENT] = {'sent_at': sent}
+    assert operator.why(STRANGER) == 'no_list'
+    assert operator.send(FIRST)['hours_since_last_send'] is None
+    assert operator.why(STRANGER) is None
+
+
 def test_a_send_that_stopped_half_way_makes_no_list_fresh(operator: Operator) -> None:
     operator.store.fail_after = 1
     with pytest.raises(command.TimedErasureKeepsError, match='ConnectionError'):
