@@ -615,18 +615,18 @@ def test_a_refusal_is_not_remembered_when_the_conversation_changes(send, change,
 
 def test_a_changed_device_id_always_reaches_the_step_that_saves_its_audio(send, monkeypatch):
     """#29935 saves the refused file at this call, before the session check."""
-    step = AsyncMock()
-    monkeypatch.setattr(record_wal_device_shadow, 'observe', step)
+    step = Mock()
+    monkeypatch.setattr(record_wal_device_shadow, 'launch', step)
     assert send(CASES['session_mismatch'], switch=True).outcome == HIT
-    step.assert_not_awaited()
+    step.assert_not_called()
     # The recording id is bound to an earlier conversation and is this conversation's own origin.
     changed = Case(
         409, 'record', rows=lambda rows: (_later_generation(rows), rows[ROW_KEY].update(client_device_id='ios_9'))
     )
     answer = send(changed, switch=True)
     assert (answer.outcome, answer.staged) == ('record', 1)
-    step.assert_awaited_once()
-    assert step.await_args is not None and len(step.await_args.kwargs['paths']) == 1
+    step.assert_called_once()
+    assert len(step.call_args.kwargs['paths']) == 1
 
 
 def test_the_rollover_probe_keeps_its_uploads(send, monkeypatch):
