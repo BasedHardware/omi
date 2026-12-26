@@ -4,9 +4,9 @@ It belongs to the account, never to a recorder: the next owner of a necklace doe
 with the account. Only a deletion of a period or of everything sets it. Deleting single conversations never does.
 
 Hardly any account has one. ``scoped_spans`` asks a list of those that do, so that nobody else waits for a lookup or
-is refused because of one. That list may be ``SCOPE_SECONDS`` old. The checks before a send and inside a commit ask for
-the document itself, so a time that was just set is not missed there; only if that fails does the list answer for them.
-So whoever sets a time waits ``SCOPE_SECONDS`` before erasing anything.
+is refused because of one. The checks before a send and inside a commit ask for the document itself; only if that fails
+does a list at most ``SCOPE_SECONDS`` old answer for them. While its refresh fails, a list can be ``SCOPE_MAX_AGE_SECONDS``
+old, so no waiting time after setting one makes erasing safe.
 """
 
 from collections.abc import Callable

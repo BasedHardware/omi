@@ -121,6 +121,10 @@ names no account, no API returns the mark, and the account wipe erases it.
 
 ## Deleted time
 
+**Do not set a time on a real account, and erase nothing because of one, before the Chief of Staff has said yes for that
+account.** Each account needs its own yes, and none is given while servers can still act on an old list (see below). Until
+then use `set` only on our own test account.
+
 For an owner who asked to erase a period, or everything so far, and keeps the account. Sound from that time that
 arrives later is held instead of becoming a conversation. Never set it for single deleted conversations, and never
 for a request to delete the whole account.
@@ -137,10 +141,10 @@ It is refused if anything changed in between. Check the account id against the t
 sound until somebody lifts it.
 
 The command erases nothing that is stored. It exists only where `DELETED_TIME_ENABLED=on` is set: without it `ops.py`
-does not know `deleted-time`. Set it only when every server has it on too: the command cannot see their setting, and
-without them the time has no effect (`docs/listen_pusher_pipeline/sync-and-recovery.md`). Erase nothing on the
-strength of a deleted time yet, however long ago it was set: a server that cannot refresh its list of accounts can use the
-old one for up to 6 hours, and until then it accepts and shows sound from the deleted time.
+does not know `deleted-time`. The switch has to be on for every server too: the command cannot see their setting, and
+without them the time has no effect (`docs/listen_pusher_pipeline/sync-and-recovery.md`). No waiting time makes erasing
+safe yet: a server that cannot refresh its list of accounts can use the old one for up to 6 hours, and until then it
+accepts and shows sound from the deleted time.
 
 ## Retention check and DSAR export
 
@@ -301,3 +305,29 @@ uses a separate flow with proof tied to the anonymous source account.
    account change, record explicit consent in the private ticket for the
    affected accounts, the specific action, and its expected effects. Then use
    an approved operator procedure for that action.
+
+## Early recordings
+
+A recording without a trusted date that seems older than the account's first pairing is closed, because it may be from
+someone who used the pendant before. When the owner misses their own recordings, find out which ones are theirs. Write
+the ids of exactly those into a file, one per line, and open them:
+
+```bash
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings status UID
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE --sha256 SUM --apply
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings undo UID --apply
+```
+
+- There is no way to open a whole account. Everything that is not on the list stays closed, and later recordings are
+  judged by their date as before.
+- List recordings, not the cards made from them. A card opens only when all of its recordings are open; the dry run
+  counts the cards that would open and those that stay closed.
+- The dry run prints the checksum of the list. `--apply` needs the same one, so an approval holds for one list only.
+- One entry that is deleted, on hold, a card, or not closed as early refuses the whole list.
+- Opened recordings appear as they are stored: nothing is summarized, sent or indexed for search.
+- `undo` closes everything that is open on the account. Neither command erases
+  anything, sets an expiry date or prints an id. A card that is rebuilt while it is closed gets the usual expiry date.
+- A stopped `open` or `undo` can be run again; it goes on with what is left.
+
+How the servers treat these recordings: `backend/docs/listen_pusher_pipeline/changes/2026-12-26-recordings-before-pairing.md`.
