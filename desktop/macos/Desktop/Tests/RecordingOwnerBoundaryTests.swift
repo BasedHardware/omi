@@ -238,25 +238,27 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     XCTAssertEqual(segments.map(\.text), ["last words"])
   }
 
-  func testAccountChangeStopsTheListenConnection() async throws {
-    let row = try await beginRecording(mode: .cloud)
-    let service = try TranscriptionService(language: "en")
-    service.connectHookForTesting = {}
-    service.start(onSegments: { _ in }, onEvent: { _ in })
-    state.transcriptionService = service
+  #if DEBUG
+    func testAccountChangeStopsTheListenConnection() async throws {
+      let row = try await beginRecording(mode: .cloud)
+      let service = try TranscriptionService(language: "en")
+      service.connectHookForTesting = {}
+      service.start(onSegments: { _ in }, onEvent: { _ in })
+      state.transcriptionService = service
 
-    try await changeOwner(to: nil)
+      try await changeOwner(to: nil)
 
-    XCTAssertNil(state.transcriptionService)
-    XCTAssertFalse(state.isTranscribing)
-    service.cleanupAndReconnect()
-    XCTAssertNil(service.reconnectTaskForTesting, "a stopped connection never comes back")
+      XCTAssertNil(state.transcriptionService)
+      XCTAssertFalse(state.isTranscribing)
+      service.cleanupAndReconnect()
+      XCTAssertNil(service.reconnectTaskForTesting, "a stopped connection never comes back")
 
-    try await changeOwner(to: ownerA)
-    let stored = try await TranscriptionStorage.shared.getSession(id: row)
-    XCTAssertEqual(stored?.status, .pendingUpload)
-    XCTAssertEqual(stored?.finalizationReason, .sessionEnded)
-  }
+      try await changeOwner(to: ownerA)
+      let stored = try await TranscriptionStorage.shared.getSession(id: row)
+      XCTAssertEqual(stored?.status, .pendingUpload)
+      XCTAssertEqual(stored?.finalizationReason, .sessionEnded)
+    }
+  #endif
 
   func testAccountChangeFinishesARecordingThatIsBeingSplit() async throws {
     let row = try await beginRecording()
@@ -793,38 +795,40 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
   }
 }
 
-/// Stopping also ends a connection whose token is still being fetched.
-final class TranscriptionServiceStopDuringConnectTests: XCTestCase {
-  func testStopWhileTheTokenIsBeingFetchedOpensNoSocket() async throws {
-    let stopped = try await connect(stopDuringTokenFetch: true)
-    XCTAssertNil(stopped.webSocketTask)
+#if DEBUG
+  /// Stopping also ends a connection whose token is still being fetched.
+  final class TranscriptionServiceStopDuringConnectTests: XCTestCase {
+    func testStopWhileTheTokenIsBeingFetchedOpensNoSocket() async throws {
+      let stopped = try await connect(stopDuringTokenFetch: true)
+      XCTAssertNil(stopped.webSocketTask)
 
-    let running = try await connect(stopDuringTokenFetch: false)
-    XCTAssertNotNil(running.webSocketTask, "the same connection opens when nothing stops it")
-    await MainActor.run { _ = running.stop(discardBufferedAudio: true) }
-  }
+      let running = try await connect(stopDuringTokenFetch: false)
+      XCTAssertNotNil(running.webSocketTask, "the same connection opens when nothing stops it")
+      await MainActor.run { _ = running.stop(discardBufferedAudio: true) }
+    }
 
-  private func connect(stopDuringTokenFetch: Bool) async throws -> TranscriptionService {
-    setenv("OMI_PYTHON_API_URL", "http://127.0.0.1:9/", 1)
-    defer { unsetenv("OMI_PYTHON_API_URL") }
-    let service = try TranscriptionService(language: "en")
-    let fetching = expectation(description: "token fetch started")
-    let token = Gate()
-    service.authHeaderForTesting = {
-      fetching.fulfill()
-      await token.wait()
-      return "Bearer test-token"
+    private func connect(stopDuringTokenFetch: Bool) async throws -> TranscriptionService {
+      setenv("OMI_PYTHON_API_URL", "http://127.0.0.1:9/", 1)
+      defer { unsetenv("OMI_PYTHON_API_URL") }
+      let service = try TranscriptionService(language: "en")
+      let fetching = expectation(description: "token fetch started")
+      let token = Gate()
+      service.authHeaderForTesting = {
+        fetching.fulfill()
+        await token.wait()
+        return "Bearer test-token"
+      }
+      await MainActor.run {
+        service.start(
+          onSegments: { _ in }, onEvent: { _ in },
+          onError: { _ in if stopDuringTokenFetch { XCTFail("a stop is not a connection error") } })
+      }
+      await fulfillment(of: [fetching], timeout: 10)
+      let connection = try XCTUnwrap(service.connectTask)
+      if stopDuringTokenFetch { await MainActor.run { _ = service.stop(discardBufferedAudio: true) } }
+      await token.open()
+      await connection.value
+      return service
     }
-    await MainActor.run {
-      service.start(
-        onSegments: { _ in }, onEvent: { _ in },
-        onError: { _ in if stopDuringTokenFetch { XCTFail("a stop is not a connection error") } })
-    }
-    await fulfillment(of: [fetching], timeout: 10)
-    let connection = try XCTUnwrap(service.connectTask)
-    if stopDuringTokenFetch { await MainActor.run { _ = service.stop(discardBufferedAudio: true) } }
-    await token.open()
-    await connection.value
-    return service
   }
-}
+#endif
