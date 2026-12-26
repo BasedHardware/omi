@@ -30,7 +30,7 @@ vi.mock('../lib/transcriptionClient', () => ({
 }))
 
 vi.mock('../lib/firebase', () => ({
-  auth: { currentUser: null },
+  auth: { currentUser: { uid: 'a' } },
   onAuthStateChanged: () => () => {}
 }))
 vi.mock('../lib/ownerGuard', () => ({ captureOwner: () => () => true }))
@@ -86,7 +86,9 @@ beforeEach(() => {
   insertLocalConversation.mockClear()
   notifyConversationsChanged.mockClear()
   // meetingSession reads window.omi.* and the global crypto.randomUUID.
-  vi.stubGlobal('window', { omi: { insertLocalConversation, notifyConversationsChanged } })
+  vi.stubGlobal('window', {
+    omi: { insertLocalConversation, localDataId: async () => 0, notifyConversationsChanged }
+  })
   if (!globalThis.crypto?.randomUUID) {
     vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-0000-0000-000000000000' })
   }

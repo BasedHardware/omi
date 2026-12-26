@@ -376,6 +376,8 @@ export type CaptureEvent =
       attemptId: number
       status: 'started' | 'startup-error' | 'runtime-error' | 'saved' | 'save-error'
       message?: string
+      /** The account that recorded it. */
+      owner?: string
     }
 
 /** The minimal surface the waveform visualizer needs from an amplitude source.
@@ -710,7 +712,15 @@ export type PickedChatFile = {
 export type OmiBridgeApi = {
   getCaptureSources: () => Promise<CaptureSource[]>
   remapConversationId: (fromId: string, toId: string) => Promise<number>
-  insertLocalConversation: (c: LocalConversation) => Promise<void>
+  /** A meeting names the local data it started in, and is not saved into any other, and its
+   *  account: rejects unless the local data is known to be that account's. */
+  insertLocalConversation: (
+    c: LocalConversation,
+    startedIn?: number,
+    owner?: string
+  ) => Promise<void>
+  /** Names the present local data. An account change that clears it starts another one. */
+  localDataId: () => Promise<number>
   getLocalConversation: (id: string) => Promise<LocalConversation | null>
   listLocalConversations: () => Promise<LocalConversation[]>
   pruneSyncedRecording: (

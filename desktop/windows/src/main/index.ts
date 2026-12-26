@@ -812,7 +812,6 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:remapConversationId', async (_e, fromId: string, toId: string) =>
     remapConversationId(fromId, toId)
   )
-  ipcMain.handle('db:insertLocalConversation', async (_e, c) => insertLocalConversation(c))
   ipcMain.handle('db:getLocalConversation', async (_e, id: string) => getLocalConversation(id))
   ipcMain.handle('db:listLocalConversations', async () => listLocalConversations())
   ipcMain.handle(
@@ -880,7 +879,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:recordVoiceTurnFailure', async (_e, idempotencyKey: string, error: string) =>
     recordVoiceTurnFailure(idempotencyKey, error)
   )
-  registerRewindAccountHandlers(() => mainWindow?.webContents)
+  registerRewindAccountHandlers(() => mainWindow?.webContents, insertLocalConversation)
   registerOmiListenHandlers((ownerId) => {
     const captureWc = getCaptureWc()
     const mainWc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
