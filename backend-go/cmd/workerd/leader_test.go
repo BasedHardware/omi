@@ -59,3 +59,40 @@ func TestAgeSamplesComeFromTheLeaderOnly(t *testing.T) {
 		t.Fatalf("a stale sample must be withdrawn:\n%s", body)
 	}
 }
+
+func TestWorkerdDisconnectSettings(t *testing.T) {
+	_, _, db, _ := openSessionHTTPTestStores(t)
+	cfg, err := readConfig(envLookup(map[string]string{"DATABASE_URL": db.Config().ConnString()}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.policy.BeforeConnect == nil {
+		t.Fatal("queue pools have no connection hook")
+	}
+	ctx := t.Context()
+	pool, err := openPostgresPool(ctx, cfg.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	l := &leader{dsn: cfg.databaseURL}
+	if !l.Acquire(ctx) {
+		t.Fatal("could not acquire leader connection")
+	}
+	defer l.Close(ctx)
+	for setting, want := range map[string]string{
+		"tcp_keepalives_idle": "10", "tcp_keepalives_interval": "5", "tcp_keepalives_count": "3",
+		"client_connection_check_interval": "5s", "idle_in_transaction_session_timeout": "1min",
+	} {
+		var session, leaderValue string
+		if err := pool.QueryRow(ctx, "SHOW "+setting).Scan(&session); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.conn.QueryRow(ctx, "SHOW "+setting).Scan(&leaderValue); err != nil {
+			t.Fatal(err)
+		}
+		if session != want || leaderValue != want {
+			t.Errorf("%s session=%s leader=%s, want %s", setting, session, leaderValue, want)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
@@ -38,7 +39,14 @@ func (l *leader) Acquire(ctx context.Context) bool {
 		}
 		l.drop(ctx)
 	}
-	conn, err := pgx.Connect(bound, l.dsn)
+	cfg, err := pgxpool.ParseConfig(l.dsn)
+	if err != nil {
+		return false
+	}
+	if err = pg.DetectDisconnects(bound, cfg.ConnConfig); err != nil {
+		return false
+	}
+	conn, err := pgx.ConnectConfig(bound, cfg.ConnConfig)
 	if err != nil {
 		return false
 	}

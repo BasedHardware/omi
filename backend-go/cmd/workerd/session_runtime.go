@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
@@ -59,7 +58,7 @@ type sessionRuntime struct {
 var errPrivacyMigrationLock = errors.New("privacy_migration_lock_timeout")
 
 func migrateSession(ctx context.Context, databaseURL string) error {
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := openPostgresPool(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
@@ -248,7 +247,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 }
 
 func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
-	pool, err := pgxpool.New(startup, cfg.databaseURL)
+	pool, err := openPostgresPool(startup, cfg.databaseURL)
 	if err != nil {
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
@@ -269,7 +268,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	}
 	// Admission holds a per-owner privacy transaction while intake uses the
 	// session pool, so the two cannot exhaust each other's connections.
-	privacyPool, err := pgxpool.New(startup, cfg.databaseURL)
+	privacyPool, err := openPostgresPool(startup, cfg.databaseURL)
 	if err != nil {
 		pool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session privacy Postgres pool")
