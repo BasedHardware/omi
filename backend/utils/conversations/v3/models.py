@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from threading import Event
 from time import monotonic
 from typing import Any, Awaitable, Callable, TypeVar
 from zoneinfo import ZoneInfo
@@ -124,6 +125,26 @@ class SectionEvents(BaseCallbackHandler):
             if isinstance(row, dict) and isinstance(row.get('body_markdown'), str) and row.get('heading'):
                 self.sent.add(index)
                 self.emit('## ' + row['heading'] + '\n\n' + row['body_markdown'])
+
+
+# A mutable marker also follows a copied context into the model coroutine.
+_summary_started: ContextVar[Event | None] = ContextVar('v3_summary_started', default=None)
+
+
+@contextmanager
+def track_summary_dispatch():
+    started = Event()
+    token = _summary_started.set(started)
+    try:
+        yield started
+    finally:
+        _summary_started.reset(token)
+
+
+def mark_summary_dispatch():
+    started = _summary_started.get()
+    if started is not None:
+        started.set()
 
 
 _notes_mode: ContextVar[
@@ -289,6 +310,7 @@ def notes_client(*, stream=True):
 @asynccontextmanager
 async def summary_model_attempt():
     """Let an explicit open replace only the lease held by a background model call."""
+    mark_summary_dispatch()
     mode = _notes_mode.get()
     if mode is None:
         yield

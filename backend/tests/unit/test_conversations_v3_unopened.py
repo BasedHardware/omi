@@ -383,3 +383,81 @@ async def test_failed_promotion_releases_writer_and_stops_stream(deferred_route,
     assert error.value.status_code == 409
     release.assert_called_once_with('u', 'summary-c', 'token')
     stream.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'platform, intent, poll, invite',
+    [
+        ('ios', '1', False, True),
+        ('Android', '1', False, True),
+        ('macos', '1', False, False),
+        ('windows', '1', False, False),
+        ('ios', '1', True, False),
+        ('ios', '0', False, False),
+        ('ios', None, False, False),
+    ],
+)
+@pytest.mark.parametrize('tile', ['done', 'failed'])
+def test_detail_only_invites_mobile_stream_without_scheduling_or_charging(
+    deferred_route, monkeypatch, platform, intent, poll, invite, tile
+):
+    row, prepare = deferred_route
+    row.update(
+        v3_unopened=False,
+        manual_end=True,
+        tile_state=tile,
+        summary_retryable=True,
+        structured={'title': 'Title'},
+        summary_covers_through=NOW,
+    )
+    monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', lambda *a: {})
+    headers = {'X-App-Platform': platform}
+    if intent:
+        headers['X-Omi-Recording-Detail'] = intent
+    request = SimpleNamespace(headers=headers, query_params={'status_poll': '1' if poll else '0'})
+    tasks = routes.BackgroundTasks()
+    response = routes.get_conversation_by_id('c', source=None, uid='u', request=request, background_tasks=tasks)
+    assert response['tile_state'] == ('writing' if invite else tile)
+    assert row['tile_state'] == tile and not tasks.tasks and 'v3_process_attempts' not in row
+    prepare.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'field',
+    [
+        'discarded',
+        'home_hidden',
+        'deleted',
+        'is_locked',
+        'recording',
+        'v3_process_pending',
+        'backfilled',
+        'v3_unopened',
+        'v3_backfill_process_pending',
+        'user_overview',
+    ],
+)
+def test_detail_does_not_offer_repair_for_ineligible_rows(field):
+    row = candidate(status='completed', tile_state='done', manual_end=True, v3_process_pending=False)
+    row[field] = True
+    assert not routes.v3_summary.detail_needs_summary('u', row)
+
+
+def test_detail_does_not_restart_exhausted_or_already_fresh_notes(monkeypatch):
+    from database import summary_attempts
+
+    row = candidate(
+        status='completed',
+        tile_state='done',
+        manual_end=True,
+        v3_process_pending=False,
+        structured={'overview': 'Earlier'},
+        summary_covers_through=NOW,
+    )
+    assert not routes.v3_summary.detail_needs_summary('u', row)
+    row['summary_covers_through'] -= timedelta(minutes=8)
+    assert routes.v3_summary.detail_needs_summary('u', row)
+    row.update(summary_attempts.charge(summary_attempts.fingerprint(row), 1))
+    for held in (False, True):
+        monkeypatch.setattr(leases, 'held', lambda *a: held)
+        assert routes.v3_summary.detail_needs_summary('u', row) is held

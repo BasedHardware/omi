@@ -1491,7 +1491,9 @@ def _prepare_reprocess(
                 retry_response = reprocess_not_completed_http_exception(error)
             elif isinstance(error, V3Conflict) and str(error) == 'account_deletion':
                 retry_response = HTTPException(status_code=403, detail='account_deletion_in_progress')
-            elif isinstance(error, V3Conflict) and str(error) == 'summary_edit_changed':
+            elif isinstance(error, V3Conflict) and str(error) == 'summary_empty':
+                retry_response = retryable_processing_response('summary_empty')
+            elif isinstance(error, V3Conflict) and str(error) in ('summary_edit_changed', 'summary_owner_cleared'):
                 retry_response = HTTPException(status_code=409, detail={'code': 'reprocess_input_changed'})
             elif isinstance(error, V3Conflict) and str(error) == 'summary_edit_unavailable':
                 retry_response = retryable_processing_response('transcript_edits_unavailable')
@@ -2330,6 +2332,16 @@ def get_conversation_by_id(
         # A failed tile can open without starting the summary stream. Serve the
         # stored detail while the builder retries the outline under its lease.
         background_tasks.add_task(_recover_detail_outline, uid, conversation['id'])
+    if (
+        explicit_open
+        and not polling
+        and request.headers.get('X-App-Platform', '').lower() in ('ios', 'android')
+        and conversation.get('id') == conversation_id
+        and python_owns_finalization(conversation)
+        and v3_summary.detail_needs_summary(uid, conversation)
+    ):
+        # As for unopened cards, only the response invites the app to request the stream.
+        conversation = {**conversation, 'tile_state': 'writing'}
     if include_translations is True:
         try:
             conversation, translation_status, next_cursor = translate_open_page(uid, conversation, translation_cursor)

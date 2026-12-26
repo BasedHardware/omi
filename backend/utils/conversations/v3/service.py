@@ -2967,6 +2967,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 writers.note_summary_tail(uid, row['id'], token, tail_words, tail_since)
             except Exception as error:
                 logger.warning('event=v3_live_tail outcome=stamp_error exception_type=%s', type(error).__name__)
+        dispatched = None
         summary_lease = None
         if not (manual or row.get('backfilled') or row.get('v3_unlocked') or policy.live_summary_target(row)):
             summary_lease = (row['id'], token, row.get('finished_at'))
@@ -2974,6 +2975,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             with (
                 fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
                 fence.summary_source(uid, row['id'], row),
+                models.track_summary_dispatch() as dispatched,
                 models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
                 live_tail.summarising(tail_text),
                 speaker_budget.path('end' if manual else 'backfill' if row.get('backfilled') else 'summary'),
@@ -3006,7 +3008,12 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 )
                 decline = fence.persistence_declined()
         except Conflict as error:
-            if str(error) in ('summary_edit_changed', 'summary_edit_unavailable'):
+            if str(error) in (
+                'summary_edit_changed',
+                'summary_edit_unavailable',
+                'summary_owner_cleared',
+                'summary_empty',
+            ):
                 return edit_refused()
             raise
         except (
@@ -3015,6 +3022,8 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             models.BackfillNotesDeletionBlocked,
             models.BackfillNotesAdmissionTimeout,
         ) as error:
+            if dispatched is not None and dispatched.is_set():
+                raise
             if backfill_prior is not None:
                 writers.park_backfill_processing(uid, row['id'], token, backfill_prior)
             elif isinstance(error, (pass_budget.PassBudgetSpent, ConversationMarkersUnavailable)):

@@ -223,6 +223,22 @@ def summary_projection_ready(row):
 
 
 def check_summary_edits(uid, cid, current, before, tx, client):
+    # An unlocked preview or a cached worker draft may already contain the owner's
+    # previous text. Reject that draft even when the replacement is an empty string.
+    if before:
+        prior, stored = before.get('structured') or {}, current.get('structured') or {}
+        for field in ('title', 'overview'):
+            key = 'user_' + field
+            if (current.get(key) or '').strip():
+                continue
+            if (before.get(key) or '').strip() or (
+                not (stored.get(field) or '').strip()
+                and (
+                    bool((prior.get(field) or '').strip())
+                    or (field not in prior and field in stored and key in current)
+                )
+            ):
+                raise Conflict('summary_owner_cleared')
     if not current.get('has_transcript_corrections'):
         if before and before.get('has_transcript_corrections'):
             raise Conflict('summary_edit_changed')
@@ -280,9 +296,9 @@ def store_summary(
     ref, held = store.user_conversations(client, uid).document(cid), leases.lease_ref(client, uid, 'summary-' + cid)
     live_cache = None
     draft = {}
+    if not present(structured):
+        raise Conflict('summary_empty')
     if live_input is not None:
-        if not present(structured):
-            raise Conflict('summary_empty')
         live_cache = {
             'input': _live_summary_fingerprint(live_input),
             **({'recording_count': len(live_input['v3_recording_ids'])} if live_input.get('v3_recording_ids') else {}),
@@ -332,6 +348,8 @@ def store_summary(
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
             return False
         check_summary_edits(uid, cid, current, summary_input, tx, client)
+        if current.get('home_hidden') or current.get('discarded') or current.get('sync_merged_into'):
+            raise Conflict('summary_source_changed')
         if snapshot.update_time != revision:
             if summary_input is None:
                 raise Conflict('summary_source_changed')
@@ -390,9 +408,21 @@ def store_summary(
             and (was_unlocked or (current.get('v3_open_locked') and current.get('status') == 'processing'))
             else {}
         )
+        if (
+            current.get('v3_derived')
+            and current.get('status') == 'processing'
+            and not open_lock
+            and not current.get('v3_process_pending')
+            and not current.get('v3_backfill_process_pending')
+            and not current.get('summary_due_at')
+            and not policy.awaiting_end_transcript(current)
+        ):
+            open_lock['status'] = 'completed'
         terminal_settled.stamp(current, open_lock, now=datetime.now(timezone.utc), enabled=settle_enabled)
         settled = current.get('v3_derived') and (bool(open_lock) or current.get('status') != 'in_progress')
         has_notes = present(patch['structured'])
+        if not has_notes:
+            raise Conflict('summary_empty')
         visibility_receipt = policy.native_manual_notes_receipt(current) if settled and has_notes else None
         clearing = cleared_native_visibility(current, has_notes=has_notes)
         if settled and not current.get('v3_notes_written'):
@@ -1164,27 +1194,8 @@ TERMINAL = _Terminal()
 
 
 def acquire_open_summary(uid, cid, *, firestore_client=None):
-    """Hand off a preemptible notes pass and refund its attempt in the same transaction."""
-
-    def refund(client, tx):
-        ref = store.user_conversations(client, uid).document(cid)
-        row = (
-            ref.get(
-                transaction=tx,
-                field_paths=[
-                    'v3_process_pending',
-                    'v3_process_attempts',
-                    'deleted',
-                    'is_locked',
-                    'finalization_engine',
-                    'finalization_owner_epoch',
-                ],
-            ).to_dict()
-            or {}
-        )
-        _refund_processing_attempt(tx, ref, row)
-
-    return leases.acquire(uid, 'summary-' + cid, promote_llm=True, on_promote=refund, firestore_client=firestore_client)
+    """Take over a background call without refunding work that may already be paid."""
+    return leases.acquire(uid, 'summary-' + cid, promote_llm=True, firestore_client=firestore_client)
 
 
 def _refund_processing_attempt(tx, ref, row):
@@ -1211,7 +1222,7 @@ def refund_processing_attempt(uid, row, token, *, firestore_client=None):
         lease = held.get(transaction=tx).to_dict() or {}
         if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
             raise Conflict('lease_lost')
-        if current.get('v3_process_fingerprint') == fingerprint:
+        if current.get('v3_process_speech_fingerprint') == fingerprint:
             _refund_processing_attempt(tx, ref, current)
 
     run_preloaded_transaction_with_contention_retry(client, refund)
@@ -1231,6 +1242,7 @@ def begin_processing(
     ref = store.user_conversations(client, uid).document(row['id'])
     held = leases.lease_ref(client, uid, 'summary-' + row['id'])
     fingerprint = summary_attempts.fingerprint(row)
+    legacy = processing_hash(row)
 
     repairs = []
     failed_row = {}
@@ -1287,7 +1299,7 @@ def begin_processing(
                 tx.update(ref, exhausted)
             failed_row.update({'id': row['id'], 'backfilled': current.get('backfilled'), **exhausted})
             return 'failed' if not current.get('v3_process_failed') else 'terminal'
-        charge = {} if manual else summary_attempts.charge(fingerprint, attempts)
+        charge = {} if manual else summary_attempts.charge(fingerprint, attempts, legacy=legacy)
         if opening is not None:
             # Charge before dispatch without changing the card or scheduling a worker.
             tx.update(ref, charge)

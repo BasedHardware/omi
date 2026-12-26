@@ -122,7 +122,11 @@ async def test_stream_serves_background_summary_settled_before_lease_acquisition
         'finished_at': AT,
         'transcript_segments': [{'text': 'word ' * 400}],
     }
-    settled = {**row, 'summary_covers_through': AT, 'structured': {'title': 'Background notes'}}
+    settled = {
+        **row,
+        'summary_covers_through': AT,
+        'structured': {'title': 'Background notes', 'overview': 'Stored body'},
+    }
     released = []
 
     def acquire(*args):

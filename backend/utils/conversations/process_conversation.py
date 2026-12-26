@@ -11,7 +11,13 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 from utils import funded_processing
 from utils.generated_compute import idle_dispatch_scope
 from utils.sync import processing_hold
-from utils.conversations.summary_delivery import ACCEPT_CONTEXT, PROCESS_CONTEXT, late_rebuild, late_reminder_passed
+from utils.conversations.summary_delivery import (
+    ACCEPT_CONTEXT,
+    PROCESS_CONTEXT,
+    late_rebuild,
+    late_reminder_passed,
+    present as notes_present,
+)
 from utils.llm import structure_flex
 from utils.processing_backlog import defer_estimate
 import os
@@ -493,6 +499,7 @@ def _get_structured_steps(
                 and covers
                 and conversation.finished_at
                 and covers >= conversation.finished_at
+                and notes_present(conversation.structured)
             ):
                 return conversation.structured, False
         prompt_conversation_id = (
@@ -817,9 +824,14 @@ def _get_structured_steps(
                     single_dispatch=notes_operation_active(),
                 ),
             ):
+                # Once the notes operation starts it may have paid, even if a later
+                # stage yields or the provider never acknowledges its response.
+                v3_service.models.mark_summary_dispatch()
                 structured = llm_input_dedupe.notes(
                     uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
                 )
+        if v3_policy.flag(main_conv, 'v3_derived') and not live_recap and not notes_present(structured):
+            raise V3Conflict('summary_empty')
         validate_structured_source_segment_ids(structured, transcript_segment_ids)
         return structured, False
     except (

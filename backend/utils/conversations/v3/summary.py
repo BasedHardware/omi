@@ -4,7 +4,7 @@ Section events use the chat line protocol. Only a complete, revision-fenced
 result is stored; cancellation releases the same lease as background notes.
 """
 
-from database import conversations_v3_leases as leases
+from database import conversations_v3_leases as leases, summary_attempts
 
 from database import conversations_v3_processing as writers
 
@@ -22,7 +22,7 @@ from database import conversations_v3 as store
 from models.conversation import Conversation
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.admission import excluded_by_r20261026_02
-from utils.conversations import quality_levers, summary_delivery
+from utils.conversations import media_disclosure, quality_levers, summary_delivery
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
 from utils.conversations.v3 import Conflict, metrics, models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
@@ -32,14 +32,23 @@ from utils.subscription import should_skip_omi_paid_postprocessing
 
 
 def fresh(row):
-    if row.get('v3_notes_written') and 'structured' in row and not summary_delivery.present(row.get('structured')):
+    if (row.get('v3_derived') or row.get('v3_notes_written')) and not summary_delivery.present(row.get('structured')):
         return False
     covers, end = row.get('summary_covers_through'), row.get('finished_at')
     return bool(covers and end and end - covers < timedelta(minutes=5))
 
 
 def summary_eligible(row):
+    if row.get('v3_derived') and any(row.get(k) for k in ('deleted', 'discarded', 'home_hidden', 'sync_merged_into')):
+        return False
     if is_pre_pairing_quarantined(row) or policy.awaiting_end_transcript(row):
+        return False
+    if (
+        row.get('user_title') is not None
+        and not row['user_title'].strip()
+        and ((row.get('structured') or {}).get('title') == row['user_title'])
+    ):
+        # A detail refresh must not undo a deliberately blank title.
         return False
     if row.get('processing_tier') == 'historical':
         # Historical rows summarize only through POST .../summary/open (its caps and gates).
@@ -57,6 +66,45 @@ def summary_eligible(row):
             or planner.word_count(row.get('transcript_segments') or []) >= visibility.MIN_HOME_WORDS
         )
     )
+
+
+def detail_needs_summary(uid, row):
+    """Signal the mobile stream without scheduling work or charging a detail read."""
+    if not row.get('v3_derived') or row.get('status') != 'completed' or not row.get('transcript_segments'):
+        return False
+    tile = row.get('tile_state')
+    if tile != 'done' and not (tile == 'failed' and row.get('summary_retryable')):
+        return False
+    if any(
+        row.get(k)
+        for k in (
+            'is_locked',
+            'recording',
+            'backfilled',
+            'v3_unopened',
+            'v3_process_pending',
+            'v3_backfill_process_pending',
+            'user_overview',
+            'deferred',
+            'processing_deferred',
+            'v3_unlocked',
+        )
+    ) or row.get('v3_process_failure_reason') in ('outline', 'transcription'):
+        return False
+    if fresh(row) or not summary_eligible(row) or paid_notes_refused(uid, row):
+        return False
+    if (row.get('v3_process_attempts') or 0) < summary_attempts.LIMIT:
+        return True
+    if summary_attempts.used(row, summary_attempts.fingerprint(row)) < summary_attempts.LIMIT:
+        return True
+    # Don't unmount a stream while the second call is running.
+    return leases.held(uid, 'summary-' + row['id'])
+
+
+def _require_complete_card(uid, row):
+    card = media_disclosure.read_card(uid, row['id'], row, owner=True)
+    if card.view is not row or card.holds_deleted or card.cut:
+        raise Conflict('summary_source_changed')
 
 
 def done(row):
@@ -298,6 +346,8 @@ async def stream(
             token = None
             yield done(row)
             return
+        if not live and row.get('v3_recording_ids'):
+            await run_blocking(db_executor, _require_complete_card, uid, row)
         if not live and row.get('has_transcript_corrections'):
             if not await run_blocking(db_executor, writers.summary_projection_ready, row):
                 raise Conflict('summary_edit_unreadable')
@@ -342,6 +392,8 @@ async def stream(
             return
         if not live:
             yield 'stage: finalizing\n\n'
+            if row.get('v3_recording_ids'):
+                await run_blocking(db_executor, _require_complete_card, uid, row)
         committed = {}
         armed = await run_blocking(
             db_executor,
@@ -392,7 +444,12 @@ async def stream(
             reason = 'summary_edit_changed' if cause == ('summary_edit_changed',) else 'summary_edit_unavailable'
             logging.getLogger(__name__).warning('event=v3_summary_open_edit_refused reason=%s', reason)
         projection_failed = edit_refused or cause == ('summary_edit_unreadable',)
-        raced = projection_failed or cause in (('summary_source_changed',), ('lease_lost',), ('account_deletion',))
+        raced = projection_failed or cause in (
+            ('summary_source_changed',),
+            ('summary_owner_cleared',),
+            ('lease_lost',),
+            ('account_deletion',),
+        )
         logging.getLogger(__name__).warning(
             'event=%s outcome=%s exception_type=%s',
             'v3_live_recap' if live else 'v3_summary_open',

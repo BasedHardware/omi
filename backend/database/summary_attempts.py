@@ -20,7 +20,7 @@ def fingerprint(row):
 
 
 def used(current, source):
-    previous = current.get('v3_process_fingerprint') or ''
+    previous = current.get('v3_process_speech_fingerprint') or current.get('v3_process_fingerprint') or ''
     # An older worker hashed the whole projection. Count its outstanding attempts
     # even when a speaker rename makes the previous projection impossible to reproduce.
     if previous == source or (previous and not previous.startswith(_PREFIX)):
@@ -28,8 +28,14 @@ def used(current, source):
     return 0
 
 
-def charge(source, count):
-    return {'v3_process_fingerprint': source, 'v3_process_attempts': count + 1}
+def charge(source, count, *, legacy=None):
+    # An old worker compares its full projection hash literally. Preserve it alongside
+    # the stable speech key so a deployment rollback sees the same outstanding charge.
+    return {
+        'v3_process_fingerprint': legacy or source,
+        'v3_process_speech_fingerprint': source,
+        'v3_process_attempts': count + 1,
+    }
 
 
 def already_claimed(previous, generation, key):

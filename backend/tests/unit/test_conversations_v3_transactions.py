@@ -2193,7 +2193,7 @@ def test_summary_refresh_preserves_owner_lists(strict, monkeypatch, field, revis
         'card',
         token,
         'earlier',
-        {'title': 'New notes', field: [{'description': 'Generated'}]},
+        {'title': 'New notes', 'overview': 'New body', field: [{'description': 'Generated'}]},
         AT,
         summary_input=before,
         firestore_client=strict,
@@ -2262,7 +2262,7 @@ def test_summary_refresh_keeps_a_task_accepted_during_generation(strict, monkeyp
         'card',
         token,
         'earlier',
-        {'title': 'New title', 'action_items': []},
+        {'title': 'New title', 'overview': 'New body', 'action_items': []},
         AT,
         summary_input=before,
         firestore_client=strict,
@@ -2278,7 +2278,7 @@ def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     strict.rows[card] = original.copy()
     token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
     strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
-    structured = {'title': 'Synthetic'}
+    structured = {'title': 'Synthetic', 'overview': 'Body'}
 
     if wipe_status == 'pending':
         with pytest.raises(store.Conflict, match='^account_deletion$'):
@@ -2304,7 +2304,9 @@ def test_on_open_summary_commit_finalizes_provisional_snapshot(strict, already_o
         'finished_at': AT,
     }
     token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
-    writers.store_summary('synthetic', 'card', token, 1, {'title': 'Synthetic'}, AT, firestore_client=strict)
+    writers.store_summary(
+        'synthetic', 'card', token, 1, {'title': 'Synthetic', 'overview': 'Body'}, AT, firestore_client=strict
+    )
     row = strict.rows[card]
     assert row['status'] == 'completed' and row['v3_open_locked'] and not row['v3_unlocked']
     assert row['summary_covers_through'] == AT and row['v3_process_pending']
@@ -2423,7 +2425,9 @@ def test_processing_writers_refuse_foreign_snapshot(strict, monkeypatch, engine)
         writers.settle_backfill_processing(uid, cid, failed=True, max_attempts=1, firestore_client=strict) == 'absent'
     )
     with pytest.raises(service.Conflict, match='summary_source_changed'):
-        writers.store_summary(uid, cid, token, 1, {'title': 'Synthetic'}, AT, firestore_client=strict)
+        writers.store_summary(
+            uid, cid, token, 1, {'title': 'Synthetic', 'overview': 'Body'}, AT, firestore_client=strict
+        )
     assert not lifecycle.complete(uid, cid)
     assert strict.rows[path] == stored
 
@@ -2630,7 +2634,7 @@ def test_mark_llm_preemptible_restarts_expired_transactions(strict, monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_preempted_notes_pass_refunds_only_its_attempt(strict, monkeypatch):
+async def test_preempted_model_call_keeps_its_charge(strict, monkeypatch):
     from utils.conversations.v3 import models
 
     monkeypatch.setattr(models.pass_budget, 'active', lambda: True)  # a bounded Cloud Tasks pass (outline Flex on)
@@ -2653,11 +2657,11 @@ async def test_preempted_notes_pass_refunds_only_its_attempt(strict, monkeypatch
                 assert foreground and foreground != token
                 assert writers.acquire_open_summary(uid, cid) is None
 
-    assert strict.rows[path]['v3_process_attempts'] == 1
+    assert strict.rows[path]['v3_process_attempts'] == 2
     assert strict.rows[path]['v3_process_pending'] is True
     leases.release(uid, key, foreground)
     token = leases.acquire(uid, key)
-    assert writers.begin_processing(uid, row, token, firestore_client=strict)
+    assert writers.begin_processing(uid, row, token, firestore_client=strict) is writers.TERMINAL
 
 
 @pytest.mark.asyncio
@@ -2836,11 +2840,15 @@ def test_open_notes_commit_observes_once_and_stamps_the_settle(strict, live_lane
     }
     token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
     before = _processed('finished')
-    writers.store_summary('synthetic', 'card', token, 1, {'title': 'Synthetic'}, AT, firestore_client=strict)
+    writers.store_summary(
+        'synthetic', 'card', token, 1, {'title': 'Synthetic', 'overview': 'Body'}, AT, firestore_client=strict
+    )
     stamped = strict.rows[card]['terminal_family_at']
     assert strict.rows[card]['status'] == 'completed' and isinstance(stamped, datetime)
     assert _processed('finished') == before + 1
-    writers.store_summary('synthetic', 'card', token, 1, {'title': 'Synthetic'}, AT, firestore_client=strict)
+    writers.store_summary(
+        'synthetic', 'card', token, 1, {'title': 'Synthetic', 'overview': 'Body'}, AT, firestore_client=strict
+    )
     assert _processed('finished') == before + 1 and strict.rows[card]['terminal_family_at'] == stamped
 
 
@@ -3003,7 +3011,12 @@ async def test_open_rebuilds_from_draft_and_streams_only_the_committed_projectio
 
     monkeypatch.setattr(StrictFirestoreTransaction, 'update', contend)
     frame, saved = await opened(lambda row: row.update(user_title='Withdrawn', user_overview='Withdrawn'))
-    assert retried and frame.startswith('done: ')
+    assert retried
+    if replacement is None:
+        assert frame.startswith('error: ')
+        assert saved['structured']['title'] == saved['structured']['overview'] == ''
+        return
+    assert frame.startswith('done: ')
     committed = json.loads(base64.b64decode(frame[6:]))['structured']
     assert committed == saved['structured']
     assert committed['title'] == (replacement or 'Stable')
@@ -3081,12 +3094,124 @@ async def test_abandoned_open_without_a_due_worker_exposes_manual_retry_only_on_
         snapshot = deepcopy(row)
         snapshot['_v3_revision'] = repr(row)
         if replaced:
-            row.update(v3_process_pending=True)
+            row.update(home_display='newer revision')
         return snapshot
 
     monkeypatch.setattr(service, '_load_processing_row', load)
     assert await service.summarise('synthetic', 'c') == 'done'
     arm.assert_not_called()
-    assert row['v3_process_pending'] is replaced
+    assert not row['v3_process_pending']
     assert row['tile_state'] == ('writing' if replaced else 'failed')
     assert bool(row.get('summary_retryable')) is not replaced
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('field', ['title', 'overview'])
+@pytest.mark.parametrize('clear', ['', ' ', None])
+async def test_cleared_owner_text_cannot_return_from_open_or_cached_worker(opened, strict, field, clear):
+    from database import conversations_v3_fence as fence
+
+    path = ('users', 'synthetic', 'conversations', 'c')
+    row = strict.rows[path]
+    row['user_' + field] = row['structured'][field] = 'Withdrawn'
+    before = deepcopy(row)
+
+    def withdraw(current):
+        current['user_' + field] = clear
+        current['structured'][field] = clear or ''
+
+    frame, saved = await opened(withdraw)
+    assert frame.startswith('error: ') and not saved['structured'][field].strip()
+    assert 'Withdrawn' not in str(saved['structured'])
+    with fence.summary_source('synthetic', 'c', before), pytest.raises(store.Conflict, match='summary_owner_cleared'):
+        fence.permits(strict.transaction(), strict, 'synthetic', 'c', saved)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('prior', [False, True])
+async def test_ten_empty_open_results_keep_two_charges_and_never_replace_notes(opened, strict, monkeypatch, prior):
+    row = strict.rows[('users', 'synthetic', 'conversations', 'c')]
+    coverage = AT - timedelta(minutes=8) if prior else AT
+    row.update(status='completed', tile_state='done', v3_process_pending=False, summary_covers_through=coverage)
+    if prior:
+        row['structured']['overview'] = 'Earlier'
+    expected = deepcopy(row['structured'])
+    paid = Mock(return_value={'title': 'Title alone', 'sections': [{'body_markdown': '   '}]})
+    monkeypatch.setattr(summary, 'write', paid)
+    monkeypatch.setattr(summary_auto_retry_arm, 'arm_after_commit', Mock())
+    for _ in range(10):
+        saved = strict.rows[('users', 'synthetic', 'conversations', 'c')]
+        token = await summary.prepare('synthetic', saved)
+        frames = [frame async for frame in summary.stream('synthetic', saved, token=token)]
+        assert frames[-1].startswith('error: ')
+    assert paid.call_count == 2
+    assert saved['v3_process_attempts'] == 2 and saved['structured'] == expected
+    assert saved['summary_covers_through'] == coverage
+    assert saved['tile_state'] == ('done' if prior else 'failed')
+    assert saved.get('summary_retryable', False) is not prior
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('pending', [False, True])
+async def test_open_completes_processing_only_when_no_worker_remains(opened, strict, pending):
+    from utils.conversations import home_step
+
+    row = strict.rows[('users', 'synthetic', 'conversations', 'c')]
+    row['v3_process_pending'] = pending
+    frame, saved = await opened(lambda _: None)
+    assert frame.startswith('done: ')
+    assert saved['v3_process_pending'] is pending
+    if not pending:
+        assert saved['status'] == 'completed' and home_step.classify(saved) == 'ready'
+
+
+def test_worker_rollback_reads_its_original_hash_and_retains_charge_on_return(strict):
+    from database import summary_attempts
+
+    uid, cid = 'synthetic', 'c'
+    row = {
+        'id': cid,
+        'v3_process_pending': True,
+        'status': 'processing',
+        'transcript_segments': [{'text': 'edited', 'original_text': 'source', 'start': 0}],
+    }
+    path = ('users', uid, 'conversations', cid)
+    strict.rows[path] = deepcopy(row)
+    token = leases.acquire(uid, 'summary-c', firestore_client=strict)
+    assert writers.begin_processing(uid, row, token, firestore_client=strict)
+    charged = strict.rows[path]
+    assert charged['v3_process_fingerprint'] == writers.processing_hash(row)
+    assert charged['v3_process_attempts'] == 1
+    # The old writer increments only its known fields.
+    charged.update(v3_process_attempts=2, v3_process_fingerprint=writers.processing_hash(row))
+    row['transcript_segments'][0].update(speaker='renamed', start=0.0)
+    assert summary_attempts.used(charged, summary_attempts.fingerprint(row)) == 2
+    assert writers.begin_processing(uid, row, token, firestore_client=strict) is writers.TERMINAL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cut_at', [1, 2])
+async def test_incomplete_card_blocks_open_before_model_or_before_publish(opened, strict, monkeypatch, cut_at):
+    from utils.conversations import media_disclosure
+
+    row = strict.rows[('users', 'synthetic', 'conversations', 'c')]
+    row['v3_recording_ids'] = ['recording']
+
+    def card(uid, cid, source, **kw):
+        return media_disclosure.CardRead(source, holds_deleted=read.call_count == cut_at)
+
+    read = Mock(side_effect=card)
+    monkeypatch.setattr(media_disclosure, 'read_card', read)
+    generated = Mock()
+    frame, saved = await opened(generated)
+    assert frame.startswith('error: ') and 'summary_covers_through' not in saved
+    assert read.call_count == cut_at and generated.call_count == cut_at - 1
+
+
+@pytest.mark.asyncio
+async def test_abandoned_open_does_not_fail_an_unrelated_processing_row(opened, strict, monkeypatch):
+    row = strict.rows[('users', 'synthetic', 'conversations', 'c')]
+    row.update(v3_process_pending=False)
+    monkeypatch.setattr(service, '_load_processing_row', lambda *a: {**row, '_v3_revision': repr(row)})
+    assert await service.summarise('synthetic', 'c') == 'done'
+    assert row['tile_state'] == 'writing' and not row.get('summary_retryable')

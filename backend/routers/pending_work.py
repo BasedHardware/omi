@@ -153,10 +153,17 @@ def run_claimed_retry(
         state = 'failed' if not result.structured.overview else 'succeeded'
     except Exception as error:
         store.finish(uid, operation, 'failed', item_id)
-        if isinstance(error, Conflict) and str(error) in ('summary_edit_changed', 'summary_edit_unavailable'):
-            stage = (
-                'reprocess_input_changed' if str(error) == 'summary_edit_changed' else 'transcript_edits_unavailable'
-            )
+        stage = (
+            {
+                'summary_edit_changed': 'reprocess_input_changed',
+                'summary_owner_cleared': 'reprocess_input_changed',
+                'summary_edit_unavailable': 'transcript_edits_unavailable',
+                'summary_empty': 'summary_empty',
+            }.get(str(error))
+            if isinstance(error, Conflict)
+            else None
+        )
+        if stage:
             logging.getLogger(__name__).warning('event=summary_retry_refused stage=%s', stage)
             operation['state'] = 'failed'
             return
