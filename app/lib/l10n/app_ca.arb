@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "No s'han pogut obrir els ajustos de pagament. Si us plau, torna-ho a provar.",
     "managePaymentMethod": "Gestionar mètode de pagament",
     "cancelSubscription": "Cancel·lar subscripció",
+    "appSubscriptions": "Subscripcions d'aplicacions",
+    "couldNotLoadAppSubscriptions": "No s'han pogut carregar les subscripcions d'aplicacions.",
     "endsOnDate": "Acaba el {date}",
     "active": "Actiu",
     "freePlan": "Pla gratuït",

@@ -1378,6 +1378,8 @@
     "couldNotOpenPaymentSettings": "تعذر فتح إعدادات الدفع. يرجى المحاولة مرة أخرى.",
     "managePaymentMethod": "إدارة طريقة الدفع",
     "cancelSubscription": "إلغاء الاشتراك",
+    "appSubscriptions": "اشتراكات التطبيقات",
+    "couldNotLoadAppSubscriptions": "تعذّر تحميل اشتراكات التطبيقات.",
     "endsOnDate": "ينتهي في {date}",
     "active": "نشط",
     "freePlan": "الخطة المجانية",

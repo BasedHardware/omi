@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Не може да се отворят настройките за плащане. Моля, опитайте отново.",
     "managePaymentMethod": "Управление на метод на плащане",
     "cancelSubscription": "Отмени абонамента",
+    "appSubscriptions": "Абонаменти за приложения",
+    "couldNotLoadAppSubscriptions": "Абонаментите за приложения не можаха да се заредят.",
     "endsOnDate": "Изтича на {date}",
     "active": "Активен",
     "freePlan": "Безплатен план",

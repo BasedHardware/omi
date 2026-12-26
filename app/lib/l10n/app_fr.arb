@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Impossible d'ouvrir les paramètres de paiement. Veuillez réessayer.",
     "managePaymentMethod": "Gérer le mode de paiement",
     "cancelSubscription": "Annuler l'abonnement",
+    "appSubscriptions": "Abonnements aux applications",
+    "couldNotLoadAppSubscriptions": "Impossible de charger vos abonnements aux applications.",
     "endsOnDate": "Se termine le {date}",
     "active": "Actif",
     "freePlan": "Forfait gratuit",

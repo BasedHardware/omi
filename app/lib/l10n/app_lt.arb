@@ -768,6 +768,8 @@
     "endToEndEncryption": "Šifravimas nuo galo iki galo",
     "endpointURL": "Galinio taško URL",
     "endpointUrl": "Galinio taško URL",
+    "appSubscriptions": "Programėlių prenumeratos",
+    "couldNotLoadAppSubscriptions": "Nepavyko įkelti programėlių prenumeratų.",
     "endsOnDate": "Baigiasi {date}",
     "enhanceTranscriptAccuracy": "Pagerinti transkripcijos tikslumą",
     "enterActionItemDescription": "Įveskite užduoties aprašymą",

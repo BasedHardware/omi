@@ -5120,6 +5120,8 @@
     "@cancelSubscription": {
         "description": "Button text to cancel a subscription"
     },
+    "appSubscriptions": "యాప్ సభ్యత్వాలు",
+    "couldNotLoadAppSubscriptions": "యాప్ సభ్యత్వాలను లోడ్ చేయడం సాధ్యం కాలేదు.",
     "endsOnDate": "{date} న ముగుస్తుంది",
     "@endsOnDate": {
         "description": "Shows end date",

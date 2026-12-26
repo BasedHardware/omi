@@ -4479,6 +4479,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cancelSubscription => 'Cancel Subscription';
 
   @override
+  String get appSubscriptions => 'App Subscriptions';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Couldn\'t load your app subscriptions.';
+
+  @override
   String endsOnDate(String date) {
     return 'Ends $date';
   }

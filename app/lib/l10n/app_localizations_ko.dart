@@ -4410,6 +4410,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get cancelSubscription => '구독 취소';
 
   @override
+  String get appSubscriptions => '앱 구독';
+
+  @override
+  String get couldNotLoadAppSubscriptions => '앱 구독을 불러오지 못했습니다.';
+
+  @override
   String endsOnDate(String date) {
     return '$date에 종료';
   }

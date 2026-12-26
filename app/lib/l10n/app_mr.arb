@@ -5120,6 +5120,8 @@
     "@cancelSubscription": {
         "description": "Button text to cancel a subscription"
     },
+    "appSubscriptions": "अॅप सदस्यता",
+    "couldNotLoadAppSubscriptions": "अॅप सदस्यता लोड करता आल्या नाहीत.",
     "endsOnDate": "{date} ला समाप्त होईल",
     "@endsOnDate": {
         "description": "Shows end date",
