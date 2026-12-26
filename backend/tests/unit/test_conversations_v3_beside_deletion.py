@@ -1689,6 +1689,24 @@ async def test_the_reader_shows_no_other_field_of_the_notes(world):
     assert set(shown) == {'title', 'overview', 'sections', 'emoji', 'category'}
 
 
+async def test_the_reader_waits_for_the_step_even_when_every_line_may_be_shown(world):
+    gone, mac = (30, 50, GONE), [(0, 20, MORE), (60, 90, OWN)]
+    world.store(
+        [recording('live', gone, (91, 95, OWN)), recording('mac', *mac, device='mac')],
+        [
+            conversation('gone', 30, 50, [('live', *gone)]),
+            conversation('kept', 0, 95, [*(('mac', *line) for line in mac), ('live', 91, 95, OWN)], title=SECRET),
+        ],
+    )
+    world.recordings['mac']['claims'] = [{'conversation_id': 'kept', 'start': at(0), 'end': at(95)}]
+    with pytest.MonkeyPatch().context() as patch:
+        patch.setattr(beside, 'clean_neighbours', lambda *a: None)
+        world.delete('gone')
+    assert len(world.view('kept')['transcript_segments']) == 3 and world.shown() == ('', '')
+    world.cards['kept'][CLEAN_OF] = ['gone']
+    assert world.shown()[0] == SECRET, 'only the mark was missing'
+
+
 async def test_the_reader_withholds_the_notes_when_a_source_is_blocked(world):
     beside_each_other(world, 'before')
     world.delete('gone')
