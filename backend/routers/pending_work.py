@@ -19,6 +19,9 @@ from config.home_processing import ownership_enabled
 from database import processing_attention as store
 from database import sync_jobs
 from database._client import db, run_transactional
+from database.conversations_v3_fence import ProcessingPersistenceFenced
+from utils.conversations.processing_retry import ProcessingNotCompleted
+from utils.llm.gateway_error_contract import reprocess_input_error
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
     request_deadline_absolute,
@@ -88,7 +91,7 @@ def run_claimed_retry(
 
     Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
     """
-    from routers.conversations import execute_reprocess, read_card
+    from routers.conversations import capture_reprocess_input, execute_reprocess, read_card
     from database import conversations as conversations_db
     from utils.conversations.factory import deserialize_conversation
 
@@ -126,6 +129,7 @@ def run_claimed_retry(
                 first_party_only=first_party_only,
                 automatic_retry=automatic,
                 before_persist=refuse_deleted_text(uid, conversation.id, raw),
+                reprocess_input=capture_reprocess_input(uid, raw),
             )
         finally:
             if deadline is not None:
@@ -267,7 +271,13 @@ def retry(
             return JSONResponse(status_code=409, content={'state': 'not_retryable'})
         raise
     if owned:
-        run_claimed_retry(uid, item_id, operation, background_tasks)
+        try:
+            run_claimed_retry(uid, item_id, operation, background_tasks)
+        except (ProcessingNotCompleted, ProcessingPersistenceFenced) as error:
+            response = reprocess_input_error(error)
+            if response is not None:
+                raise response from error
+            raise
     return _operation_response(operation)
 
 

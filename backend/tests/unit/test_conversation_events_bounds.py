@@ -158,7 +158,10 @@ def router():
     v3_fence = ModuleType("database.conversations_v3_fence")
     v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
 
+    v3_fence.ReprocessInputChanged = type("ReprocessInputChanged", (v3_fence.ProcessingPersistenceFenced,), {})
     gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
+    gateway_error_contract.reprocess_input_error = lambda _error: None
+    gateway_error_contract.retryable_processing_response = lambda _reason: HTTPException(status_code=503)
     gateway_error_contract.BYOK_INVALID_KEY_ERROR_DETAIL = {"code": "byok_invalid_key"}
     gateway_error_contract.BYOK_QUOTA_ERROR_DETAIL = {"code": "byok_quota"}
     gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL = {
@@ -186,6 +189,7 @@ def router():
         "database._client": client_mod,
         "database.account_deletion_marker": deletion_marker,
         "database.conversations_v3_fence": v3_fence,
+        "database.reprocess_input": _pkg("database.reprocess_input"),
         "database.legal_holds": legal_holds,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),

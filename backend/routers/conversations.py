@@ -41,7 +41,8 @@ from database import conversation_tombstones, home_visibility_index, speaker_ass
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
 from database.conversation_markers import deleted_ids
-from database.conversations_v3_fence import ProcessingPersistenceFenced
+from database.conversations_v3_fence import ProcessingPersistenceFenced, ReprocessInputChanged
+from database.reprocess_input import ReprocessInput
 from database.legal_holds import (
     DestructiveGateTakeover,
     DestructiveOperationInProgress,
@@ -179,6 +180,8 @@ from utils.llm.conversation_processing import SummaryProviderError, generate_sum
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
+    reprocess_input_error,
+    retryable_processing_response,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -1344,6 +1347,14 @@ async def reprocess_conversation_stream(
     return StreamingResponse(frames(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
 
 
+def capture_reprocess_input(uid: str, row: dict, rate_limit_expiry: int | None = None) -> ReprocessInput:
+    try:
+        return ReprocessInput.capture(uid, row)
+    except Exception as error:
+        _release_reprocess_slot(uid, rate_limit_expiry)
+        raise retryable_processing_response('transcript_edits_unavailable') from error
+
+
 def _prepare_reprocess(
     conversation_id, language_code, app_id, source, uid, response, background_tasks, rate_limit_expiry
 ):
@@ -1400,6 +1411,8 @@ def _prepare_reprocess(
     from database import processing_attention as attention_db
 
     explicit_app = _validate_reprocess_app_selection(uid, app_id) if app_id else None
+
+    reprocess_input = capture_reprocess_input(uid, conversation, rate_limit_expiry)
     historical_slots = historical_projection.admit_reprocess(uid, conversation_id, conversation)
     input_generation = attention_db.generation(conversation)
     preserve_title = bool(
@@ -1470,6 +1483,7 @@ def _prepare_reprocess(
                         effects_transcript if isinstance(effects_transcript, str) else None
                     ),
                     before_persist=before_persist,
+                    reprocess_input=reprocess_input,
                 )
         except lifecycle_service.RestoredRecordingRegistrationUnavailable as error:
             attention_db.finish(uid, operation, 'failed')
@@ -1478,7 +1492,7 @@ def _prepare_reprocess(
             attention_db.finish(uid, operation, 'failed')
             retry_response = error
             if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
-                retry_response = reprocess_not_completed_http_exception(error)
+                retry_response = reprocess_input_error(error) or reprocess_not_completed_http_exception(error)
             elif isinstance(error, V3Conflict) and str(error) == 'account_deletion':
                 retry_response = HTTPException(status_code=403, detail='account_deletion_in_progress')
             elif isinstance(error, RequestDeadlineExceeded):
@@ -1541,8 +1555,10 @@ def execute_reprocess(
     user_kept: bool = False,
     derived_effects_transcript_sha256: Optional[str] = None,
     before_persist: Optional[Callable[[Any], None]] = None,
+    reprocess_input=None,
 ):
     receipt_applied: list = []
+    persisted: list[bool] = []
 
     processed_conversation = process_conversation(
         uid,
@@ -1557,11 +1573,17 @@ def execute_reprocess(
             AppUsageAttribution.EXPLICIT_SELECTION if explicit_app else AppUsageAttribution.NON_USER_REPROCESS
         ),
         speaker_receipt_observer=receipt_applied.append,
+        persistence_observer=persisted.append,
         first_party_only=first_party_only,
         automatic_retry=automatic_retry,
         derived_effects_transcript_sha256=derived_effects_transcript_sha256,
         before_persist=before_persist,
+        reprocess_input=reprocess_input,
     )
+
+    # Legacy writes can decline without raising. Never return or learn from an unsaved note.
+    if persisted and not persisted[-1]:
+        raise ReprocessInputChanged('reprocess_input_changed')
 
     # Reprocessing a hidden conversation is an explicit recovery. Processing kept it
     # hidden; restore registers its recording obligation, then commits visibility.

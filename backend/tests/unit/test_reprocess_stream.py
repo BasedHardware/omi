@@ -222,3 +222,56 @@ async def test_disconnect_settles_retryable_failure(stream):
         await read
     assert stream.finished == ['failed']
     assert stream.released == [(('u', 'conversations:reprocess'), {'expires_at_ms': 42})]
+
+
+def test_reprocess_reads_corrected_words_and_stops_on_new_edit(stream):
+    from utils.agent_capabilities.transcripts import project
+    from utils.conversations.processing_retry import ProcessingNotCompleted
+    from utils.conversations.speaker_resolution_inputs import transcript_membership
+
+    segments = [dict(id='one', text='Friday', start=0, end=6, is_user=False)]
+    stream.row.update(
+        transcript_segments=segments,
+        has_transcript_corrections=True,
+        transcript_correction_overlay={
+            'source': [
+                dict(
+                    kind='transcript',
+                    segment_id='one',
+                    segment_index=0,
+                    start=0,
+                    before='Friday',
+                    after='Monday',
+                    undone=False,
+                )
+            ]
+        },
+    )
+    project('u', stream.row)
+
+    def changed(uid, language, conversation, **kwargs):
+        words = conversation.get_transcript(False)
+        assert 'Monday' in words and 'Friday' not in words
+        assert kwargs['reprocess_input'].captured == transcript_membership(segments)
+        raise ProcessingNotCompleted('reprocess_input_changed')
+
+    stream.on_process = changed
+    frames = stream.post()
+    error = json.loads(frames[-1].removeprefix('error: '))
+    assert error['status_code'] == 409
+    assert error['detail']['code'] == 'reprocess_input_changed'
+    assert stream.finished == ['failed']
+
+
+def test_fallback_to_original_text_never_reaches_the_model(stream):
+    stream.row.update(
+        has_transcript_corrections=True,
+        transcript_segments=[dict(id='s', text='unavailable projection', start=0, end=5)],
+    )
+    stream.on_process = lambda *args, **kwargs: pytest.fail('unexpected model call')
+    response = stream.client.post(URL)
+    assert response.status_code == 503
+    assert response.json()['detail'] == RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
+    assert response.headers['Retry-After'] == '2'
+    assert stream.finished == []
+    assert stream.released == [(('u', 'conversations:reprocess'), {'expires_at_ms': 42})]

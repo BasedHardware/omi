@@ -18,6 +18,10 @@ class ProcessingPersistenceFenced(RuntimeError):
     """The processing write declined a stale or no-longer-authorized result."""
 
 
+class ReprocessInputChanged(ProcessingPersistenceFenced):
+    stage = 'reprocess_input_changed'
+
+
 @dataclass(frozen=True)
 class PersistenceDecline:
     reason: str

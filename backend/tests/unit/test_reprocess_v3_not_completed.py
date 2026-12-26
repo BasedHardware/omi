@@ -20,7 +20,7 @@ from fastapi import BackgroundTasks, HTTPException, Response
 from models.structured import Structured
 
 import routers.conversations as conv_router
-from database.conversations_v3_fence import PersistenceDecline, ProcessingPersistenceFenced
+from database.conversations_v3_fence import PersistenceDecline, ProcessingPersistenceFenced, ReprocessInputChanged
 from utils.conversations.processing_retry import ProcessingNotCompleted
 from utils.conversations.v3 import Conflict, processing, service
 from utils.llm.gateway_error_contract import (
@@ -395,3 +395,27 @@ def test_the_budget_answer_is_not_gated_by_the_provider_retry_switch(reprocess_r
     assert raised.value.detail == RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
     assert reprocess_refusal == ['failed']
     assert released_slots == [('u', 'conversations:reprocess', 42)]
+
+
+def test_changed_input_requires_a_refresh_instead_of_automatic_retry(reprocess_refusal, monkeypatch):
+    def changed(*args, **kwargs):
+        raise ProcessingNotCompleted('reprocess_input_changed')
+
+    monkeypatch.setattr(conv_router, 'execute_reprocess', changed)
+    with pytest.raises(HTTPException) as raised:
+        _call_reprocess()
+    assert raised.value.status_code == 409
+    assert raised.value.detail['code'] == 'reprocess_input_changed'
+    assert 'Retry-After' not in (raised.value.headers or {})
+    assert reprocess_refusal == ['failed']
+
+
+def test_non_v3_stale_result_is_also_a_conflict(reprocess_refusal, monkeypatch):
+    def changed(*args, **kwargs):
+        raise ReprocessInputChanged('reprocess_input_changed')
+
+    monkeypatch.setattr(conv_router, 'execute_reprocess', changed)
+    with pytest.raises(HTTPException) as raised:
+        _call_reprocess()
+    assert raised.value.status_code == 409
+    assert raised.value.detail['code'] == 'reprocess_input_changed'

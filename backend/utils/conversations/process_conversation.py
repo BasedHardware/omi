@@ -2507,7 +2507,16 @@ def apply_settled_enrichment(
     step('memories', partial(extract_memories, uid, conversation, effect_source=source))
     if people is None:
         people = _conversation_people(uid, conversation)
-    step('tasks', partial(_save_action_items, uid, conversation, people, ProcessingTrigger.SYNC_UPDATE))
+
+    def save_tasks() -> None:
+        # A deferred pass reads the saved list. Re-extracting an accepted task would lose its link.
+        corrected = any(
+            segment.original_text is not None for segment in getattr(conversation, 'transcript_segments', ()) or ()
+        )
+        if not (corrected and any(item.target_task_id for item in conversation.structured.action_items)):
+            _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
+
+    step('tasks', save_tasks)
     if include_vector:
         step('vector', save_vector)
 
@@ -2741,7 +2750,7 @@ def _is_ingress_create(
 
 # Bound for reject-log provenance only. Schema caps are larger; logs must stay
 # a single line even when the payload never passed validation.
-def _store_budget_waiting(uid, conversation, *, client_projection=None, before_persist=None):
+def _store_budget_waiting(uid, conversation, *, client_projection=None, before_persist=None, reprocess_input=None):
     initial = _is_ingress_create(conversation)
     estimate = defer_estimate(conversation)
     # Model-free title only; preserve every transcript and external text field.
@@ -2767,7 +2776,8 @@ def _store_budget_waiting(uid, conversation, *, client_projection=None, before_p
             payload.update(client_processing_mutation(client_projection))
         persisted = lifecycle_service.create_completed_conversation(uid, payload, idempotent=True)
     else:
-        persisted = lifecycle_service.persist_processed_conversation(uid, payload)
+        kwargs = {'reprocess_input': reprocess_input} if reprocess_input is not None else {}
+        persisted = lifecycle_service.persist_processed_conversation(uid, payload, **kwargs)
     return result, persisted
 
 
@@ -3037,6 +3047,7 @@ def _preserve_capture_steps(function):
                     captured,
                     client_projection=kwargs.get('client_projection'),
                     before_persist=kwargs.get('before_persist'),
+                    reprocess_input=kwargs.get('reprocess_input'),
                 )
             if kwargs.get('persistence_observer') is not None:
                 kwargs['persistence_observer'](persisted)
@@ -3065,6 +3076,7 @@ def _process_conversation_steps(
     derived_effects_disposition_observer: Callable[[DerivedEffectsDisposition], None] | None = None,
     *,
     before_persist: Callable[[Conversation], None] | None = None,
+    reprocess_input=None,
     client_projection: ClientProcessing | None = None,
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     user_kept: bool = False,
@@ -3205,6 +3217,8 @@ def _process_conversation_steps(
             return lifecycle_service.persist_processed_conversation(
                 uid, payload, smart_merge_refresh=smart_merge_refresh
             )
+        if reprocess_input is not None:
+            return lifecycle_service.persist_processed_conversation(uid, payload, reprocess_input=reprocess_input)
         return lifecycle_service.persist_processed_conversation(uid, payload)
 
     idle = historical_minimum.idle_policy(uid, conversation, trigger, idle_first_open_at)
@@ -3231,7 +3245,11 @@ def _process_conversation_steps(
             )
             if is_initial_creation or waiting or raw_capture:
                 stored, persisted = _store_budget_waiting(
-                    uid, conversation, client_projection=client_projection, before_persist=before_persist
+                    uid,
+                    conversation,
+                    client_projection=client_projection,
+                    before_persist=before_persist,
+                    reprocess_input=reprocess_input,
                 )
                 report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
                 return stored
@@ -3561,6 +3579,12 @@ def _process_conversation_steps(
         )
         return conversation
 
+    retained = reprocess_input.retained if reprocess_input is not None else {}
+    if retained:
+        kept = Structured.model_validate(retained)
+        for name in retained:
+            setattr(conversation.structured, name, getattr(kept, name))
+
     if quiet and not (historical or content_excluded):
         with suppress(Exception):  # Search and chat find it, but the notes stand without it. The saver counts errors.
             save_structured_vector(uid, conversation)
@@ -3782,7 +3806,8 @@ def _process_conversation_steps(
                 # Same fail-closed idea as memory source replacement: a transient
                 # destructive-op fence must be observable on the sync reprocess
                 # path instead of disappearing into postprocess_executor.
-                _save_action_items(uid, conversation, people, trigger, automatic_retry=automatic_retry)
+                if 'action_items' not in retained or getattr(conversation, '_pending_task_capture', None):
+                    _save_action_items(uid, conversation, people, trigger, automatic_retry=automatic_retry)
                 if memories_ran and effects_transcript is not None:
                     # Both sources were re-derived from this transcript: a later
                     # template-only reprocess can keep them.
