@@ -241,7 +241,7 @@ class _CallRow extends StatelessWidget {
       title: title,
       subtitle: parts.isEmpty ? null : parts.join(' · '),
       semanticsHint: l10n.openCall,
-      onTap: () => routeToPage(context, const ActiveCallPage()),
+      onTap: () => routeToPage(context, const ActiveCallPage(), fullWindow: true),
     );
   }
 }

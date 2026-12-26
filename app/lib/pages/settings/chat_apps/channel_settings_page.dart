@@ -173,7 +173,7 @@ class ChannelSettingsPage extends StatelessWidget {
       case ApiSuccess():
         ChatAppsAnalytics.disconnected(channel);
         OmiFeedback.confirm(context, l10n.disconnectedFrom(name));
-        Navigator.of(context).maybePop();
+        omiMaybePop(context);
       case ApiFailure(:final problem):
         OmiFeedback.error(
           context,

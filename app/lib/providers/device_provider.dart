@@ -2117,12 +2117,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
             if (_isOmiGlassDevice) {
               navigator.push(
                 omiPageRoute(
+                  fullWindow: true,
                   builder: (context) =>
                       OmiGlassOtaUpdate(device: pairedDevice, latestFirmwareDetails: _latestOmiGlassFirmwareDetails),
                 ),
               );
             } else {
-              navigator.push(omiPageRoute(builder: (context) => FirmwareUpdate(device: pairedDevice)));
+              navigator.push(
+                omiPageRoute(fullWindow: true, builder: (context) => FirmwareUpdate(device: pairedDevice)),
+              );
             }
           },
           onCancel: () {

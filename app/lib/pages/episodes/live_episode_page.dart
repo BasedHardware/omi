@@ -80,7 +80,14 @@ typedef _LegacyShell = ({
 /// Summary and Transcript, Pause and End on glass) over the phone's own live lines. Once the server
 /// lists the conversation in progress, as Home's live row would show it, the page becomes that
 /// conversation's page in place, on Transcript, with no navigation; it stays that page from then on.
-class LiveEpisodePage extends StatefulWidget {
+class LiveEpisodePage extends StatefulWidget implements OmiPanePage {
+  /// It becomes the conversation's page in place, on the same provider.
+  @override
+  Object get paneGroup => ConversationDetailPage.group;
+
+  @override
+  Object? get paneKey => topConversationId;
+
   const LiveEpisodePage({
     super.key,
     this.topConversationId,
@@ -164,7 +171,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     final v3 = context.read<ConversationsV3Provider?>();
     if (v3 != null) {
       _v3Refresh = Timer.periodic(const Duration(seconds: 15), (_) {
-        if (!mounted || !v3.v3 || ModalRoute.of(context)?.isCurrent == false) return;
+        if (!mounted || !v3.v3 || !OmiPanes.isVisible(context)) return;
         final lifecycle = WidgetsBinding.instance.lifecycleState;
         if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
         unawaited(v3.refresh());
