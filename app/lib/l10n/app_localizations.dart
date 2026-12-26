@@ -23802,7 +23802,7 @@ abstract class AppLocalizations {
   /// Paywall carousel caption
   ///
   /// In en, this message translates to:
-  /// **'Unlimited questions, across every conversation'**
+  /// **'1,000 questions a month, across every conversation'**
   String get paywallTrialSlideAskTitle;
 
   /// Paywall example question
@@ -23880,7 +23880,7 @@ abstract class AppLocalizations {
   /// Paywall feature row
   ///
   /// In en, this message translates to:
-  /// **'Unlimited Ask Omi'**
+  /// **'1,000 questions to Omi a month'**
   String get paywallTrialFeatureAsk;
 
   /// Paywall plan card footnote

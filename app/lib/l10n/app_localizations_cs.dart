@@ -13313,7 +13313,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Jména mluvčích, detekována automaticky';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Neomezené otázky napříč každou konverzací';
+  String get paywallTrialSlideAskTitle => '1 000 otázek měsíčně napříč všemi konverzacemi';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Navrhněte následný e-mail z této schůzky.';
@@ -13358,7 +13358,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get paywallTrialProofLabel => 'Co říkají lidé';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 otázek pro Omi měsíčně';
 
   @override
   String get paywallTrialBilledMonthly => 'Účtováno měsíčně';

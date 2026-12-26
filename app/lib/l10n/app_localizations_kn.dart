@@ -13347,7 +13347,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'ಮಾತನಾಡುವವರ ಹೆಸರುಗಳು, ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಪತ್ತೆಯಾಗುತ್ತವೆ';
 
   @override
-  String get paywallTrialSlideAskTitle => 'ಪ್ರತಿ ಸಂಭಾಷಣೆಯಲ್ಲಿ ಅನಿಯಮಿತ ಪ್ರಶ್ನೆಗಳು';
+  String get paywallTrialSlideAskTitle => 'ತಿಂಗಳಿಗೆ 1,000 ಪ್ರಶ್ನೆಗಳು, ಪ್ರತಿ ಸಂಭಾಷಣೆಯಲ್ಲಿ';
 
   @override
   String get paywallTrialBubbleFollowUp => 'ಈ ಸಭೆಯಿಂದ ಅನುಸರಣಾ ಇಮೇಲ್ ಅನ್ನು ರಚಿಸಿ.';
@@ -13392,7 +13392,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get paywallTrialProofLabel => 'ಜನರು ಏನು ಹೇಳುತ್ತಾರೆ';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'ತಿಂಗಳಿಗೆ Omi ಗೆ 1,000 ಪ್ರಶ್ನೆಗಳು';
 
   @override
   String get paywallTrialBilledMonthly => 'ಮಾಸಿಕ ಬಿಲ್ ಮಾಡಲಾಗುತ್ತದೆ';

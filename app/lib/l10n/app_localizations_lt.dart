@@ -13334,7 +13334,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Kalbėtojų vardai, nustatomi automatiškai';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Neriboti klausimai, kiekviename pokalbyje';
+  String get paywallTrialSlideAskTitle => '1 000 klausimų per mėnesį apie visus pokalbius';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Parašykite tolesnį el. laišką po šio susitikimo.';
@@ -13379,7 +13379,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get paywallTrialProofLabel => 'Ką sako žmonės';
 
   @override
-  String get paywallTrialFeatureAsk => 'Neribotas Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 klausimų Omi per mėnesį';
 
   @override
   String get paywallTrialBilledMonthly => 'Apmokestinama kas mėnesį';

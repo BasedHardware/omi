@@ -13098,7 +13098,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => '自动识别发言人姓名';
 
   @override
-  String get paywallTrialSlideAskTitle => '无限提问，贯穿每次对话';
+  String get paywallTrialSlideAskTitle => '每月1,000次提问，贯穿每次对话';
 
   @override
   String get paywallTrialBubbleFollowUp => '根据本次会议起草一封后续邮件。';
@@ -13143,7 +13143,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialProofLabel => '用户评价';
 
   @override
-  String get paywallTrialFeatureAsk => '无限 Ask Omi';
+  String get paywallTrialFeatureAsk => '每月可向 Omi 提问 1,000 次';
 
   @override
   String get paywallTrialBilledMonthly => '按月计费';
