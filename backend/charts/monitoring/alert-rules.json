@@ -40840,6 +40840,136 @@
     "record": null
   },
   {
+    "uid": "omi-go-session-audio-saver-left-over",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "The playback saver claims more recordings than it saves in ten minutes",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_go_audio_saver_sessions_left_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",reason=\"time\"}[30m])) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-26T07:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The playback saver ended a round after ten minutes with claimed recordings that it had not started.",
+      "threshold": "Any recording left over for lack of time in 30 minutes, for 5m.",
+      "user_impact": "Such a recording stays claimed for 15 minutes and then waits again. If this goes on, the longest owed are claimed again and again and never saved, and their staged copies expire.",
+      "scope": "Only omi_go_audio_saver_sessions_left_total with reason time. shutdown and money are normal and not counted here. The saver runs in production only.",
+      "verification": "Compare increase(omi_go_audio_saver_sessions_left_total[1h]) by reason with increase(omi_go_audio_saver_sessions_received_total[1h]). A pod that waits for its daily budget also runs out of time: compare omi_go_audio_saver_spent_usd_total with the limit.",
+      "safe_next_action": "Lower AUDIO_CLAIM_LIMIT to what one pod saves in ten minutes, or set intake.saveSessionAudio=off. Never set on.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-audio-saver-left-over",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
     "uid": "omi-go-session-audio-unsaved-share",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",

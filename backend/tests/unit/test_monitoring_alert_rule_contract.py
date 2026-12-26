@@ -2394,6 +2394,19 @@ def test_go_audio_pause_of_one_replica_is_reported_after_an_hour():
         assert rule['notification_settings'] == rules['omi-go-session-audio-overdue']['notification_settings']
 
 
+def test_go_audio_saver_that_runs_out_of_time_is_reported_and_other_ends_are_not():
+    for rules in _all_rule_exports().values():
+        rule = rules['omi-go-session-audio-saver-left-over']
+        assert rule['data'][0]['model']['expr'] == (
+            'sum(increase(omi_go_audio_saver_sessions_left_total{namespace="prod-omi-backend",'
+            'job="go-playback-saver",reason="time"}[30m])) or vector(0)'
+        )
+        condition = rule['data'][1]['model']['expression']
+        assert [bool(math_expression(condition, {'A': left})) for left in (0, 0.5)] == [False, True]
+        assert (rule['for'], rule['noDataState'], rule['isPaused']) == ('5m', 'OK', False)
+        assert rule['notification_settings'] == rules['omi-go-session-audio-overdue']['notification_settings']
+
+
 def test_go_audio_age_does_not_need_a_task_and_share_covers_both_savers():
     for rules in _all_rule_exports().values():
         age = rules['omi-go-session-audio-overdue']['data']

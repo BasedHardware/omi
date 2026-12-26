@@ -229,6 +229,14 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 
 - `sum(rate(omi_go_audio_saver_saves_total[5m]))`, `max(omi_go_audio_saver_last_success_seconds)`, and increases in
   `omi_go_audio_saver_claim_errors_total` and `omi_go_audio_saver_save_errors_total`.
+- `sum by (reason) (increase(omi_go_audio_saver_sessions_left_total[1h]))` against
+  `sum(increase(omi_go_audio_saver_sessions_received_total[1h]))`. Left over are sessions that a pod claimed and did not
+  start. They stay claimed for 15 minutes and then wait again. `money` (a trial spent its total) and `shutdown` are normal.
+  **`time` must stay 0**: a round ends after ten minutes, the longest owed are last in it, and they would be claimed again
+  and again and never saved. `omi-go-session-audio-saver-left-over` fires on it, muted like the rule above. Then lower
+  `AUDIO_CLAIM_LIMIT` in `utils/batch_pipeline/go_session.py` to what one pod saves in ten minutes. A pod that waits for its
+  daily budget runs out of time too: ten minutes pay for $0.21 with one pod and $30 a day. A pod that crashes or is killed
+  counts nothing.
 - `omi_go_session_audio_chunks_total{outcome="erased"}`, the unsaved share, node count and vendor spend, against the
   preceding comparable window.
 - `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in
