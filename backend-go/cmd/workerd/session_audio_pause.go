@@ -18,11 +18,11 @@ const (
 // audioPause stops the saver from claiming while the database is busy. The measure is the number of statements that ran
 // at the same time, on average between two readings. A refused claim changes no row, so every session keeps its place.
 //
-// It starts paused, and pauses when it has no reading: a session that waits loses nothing, while a claim adds work to a
-// database that may already be unable to answer.
+// It starts paused, and pauses when it has no reading: a session that waits loses nothing while its staged audio exists,
+// and a claim adds work to a database that may already be unable to answer.
 type audioPause struct {
 	limit, resume float64
-	load          prometheus.Gauge
+	load          *prometheus.GaugeVec // No series without a reading: an old value would pass for the load of today.
 	since         *prometheus.GaugeVec
 
 	mu     sync.Mutex
@@ -32,11 +32,11 @@ type audioPause struct {
 	paused time.Time // Since when. Zero if not paused.
 }
 
-func newAudioPause(registry *prometheus.Registry, limit, resume float64) *audioPause {
-	p := &audioPause{limit: limit, resume: resume, load: prometheus.NewGauge(prometheus.GaugeOpts{
+func newAudioPause(registry *prometheus.Registry, cfg sessionConfig) *audioPause {
+	p := &audioPause{limit: cfg.pauseLoad, resume: cfg.resumeLoad, load: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "omi_go_batch_database_running_statements",
-		Help: "Statements running at the same time on the database server, averaged over the last minute, waits included. Every replica measures all of them: use max.",
-	}), since: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Help: "Statements running at the same time on the database server, averaged over the last minute, waits included. Every replica measures all of them: use max. Absent without a reading.",
+	}, nil), since: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "omi_go_batch_session_audio_claims_paused_since_seconds",
 		Help: "Unix time since which this replica gives the saver no new sessions, by reason: busy (the database) or unread (no reading of it yet). 0 while it does.",
 	}, []string{"reason"})}
@@ -61,12 +61,15 @@ func (p *audioPause) observe(total time.Duration, err error, now time.Time) {
 		return
 	}
 	load := float64(total-before) / float64(now.Sub(last))
-	p.load.Set(load)
+	p.load.WithLabelValues().Set(load)
 	switch {
 	case load >= p.limit:
 		p.pause("busy", now)
 	case load >= p.resume:
 		p.quiet = time.Time{}
+		if !p.paused.IsZero() {
+			p.show("busy")
+		}
 	case p.quiet.IsZero():
 		p.quiet = last
 	}
@@ -88,6 +91,9 @@ func (p *audioPause) claims(now time.Time) bool {
 
 func (p *audioPause) pause(reason string, now time.Time) {
 	p.quiet = time.Time{}
+	if reason == "unread" {
+		p.load.Reset()
+	}
 	if p.limit == 0 {
 		return // Without limits there is no saver to pause, only the load to show.
 	}

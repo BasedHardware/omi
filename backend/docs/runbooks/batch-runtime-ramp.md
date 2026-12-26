@@ -167,14 +167,20 @@ sessions are finished, and the others stay owed at the same place. The measure i
 `max(omi_go_batch_database_running_statements)`: statements running at the same time in every database of the server,
 averaged over a minute. `intake.audioSaverPauseLoad` stops claims at one reading, and they start again after five minutes
 below `intake.audioSaverResumeLoad`. Both are required for `pull`. Each replica measures for itself and starts paused, so
-expect about six minutes without claims after every install.
+expect about six minutes without claims after every install. A peak of about a minute can pause only one of them.
 
 - Choose the limits for the current number of processors, and again after each resize. The metric is there in every mode:
   compare a day of it, with its peak, to the CPU use of the instance. If one reading of 2.0 goes with 50% CPU, then 85% is
-  3.4 and 78% is 3.1. It includes waits for disk and locks, and leaves out the database's own background work, so do not
-  calculate it from the processors alone. A statement counts when it ends, so one long statement shows as one peak.
+  3.4 and 78% is 3.1. It includes waits for disk and locks, and leaves out the database's own background work and the
+  helper processes of parallel queries, so do not calculate it from the processors alone. The metric is absent while
+  there is no reading.
+- **It does not see long statements or long transactions while they run.** Each counts once its transaction has ended, and
+  then shows as one peak. Watch the CPU of the instance as well, and set `off` by hand if that stays high.
 - `max by (reason) (omi_go_batch_session_audio_claims_paused_since_seconds) > 0` is the Unix time a pause began. `busy`:
   the load reached the limit. `unread`: no reading for three minutes, a failed one, or a fresh start.
+- **No alert reports a long pause.** An ordinary load above the lower limit, or a peak every few minutes, keeps it paused
+  for good. While `pull` is set, look at this time once an hour: a pause older than an hour needs new limits or `off`.
+  Waiting sessions need their staged audio, which the bucket deletes after 7 to 21 days.
 - To go on sooner, raise the limits with an install. To stop by hand, set `off`.
 
 **Access of its service account, and nothing wider:**
@@ -203,7 +209,8 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    - another Kubernetes account using this one
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
 2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
-   `intake.saveSessionAudio` at `off`. Nothing is claimed.
+   `intake.saveSessionAudio` at `off`. Nothing is claimed. Two minutes later every `workerd` pod must show
+   `omi_go_batch_database_running_statements` above 0: without readings `pull` would stay paused.
 3. Trial: `audioSaver.enabled=true`, `replicas=1`, `stopUsd=2`, then `intake.saveSessionAudio=pull` with both load limits. With `stopUsd` the
    saver is a Job with one pod. It ends once it has spent $2, or when its pod stops for any other reason, and nothing
    starts it again. Then set `pull` back to `off`. Resuming a trial needs the Chief of Staff's go: delete the Job first,

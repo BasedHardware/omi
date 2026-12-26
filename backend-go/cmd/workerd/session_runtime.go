@@ -126,7 +126,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
 		nativeRecord: s.nativeRecord,
-		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio, pause: newAudioPause(registry, s.pauseLoad, s.resumeLoad),
+		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio, pause: newAudioPause(registry, s),
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },

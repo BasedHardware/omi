@@ -42,6 +42,9 @@ func TestStatementTimeCountsOtherLogins(t *testing.T) {
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
+		if after-before >= time.Minute {
+			t.Fatalf("a statement of one second added %v", after-before)
+		}
 		if after-before >= 900*time.Millisecond {
 			return
 		}

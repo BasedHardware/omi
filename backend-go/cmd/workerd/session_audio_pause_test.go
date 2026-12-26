@@ -14,6 +14,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
+var pauseLimits = sessionConfig{pauseLoad: 3.4, resumeLoad: 3.1}
+
 // loadMeter feeds an audioPause one reading a minute.
 type loadMeter struct {
 	*audioPause
@@ -22,7 +24,7 @@ type loadMeter struct {
 }
 
 func newLoadMeter() *loadMeter {
-	return &loadMeter{audioPause: newAudioPause(prometheus.NewRegistry(), 3.4, 3.1), now: time.Unix(1_000_000, 0)}
+	return &loadMeter{audioPause: newAudioPause(prometheus.NewRegistry(), pauseLimits), now: time.Unix(1_000_000, 0)}
 }
 
 func (m *loadMeter) minutes(n int, load float64) {
@@ -31,6 +33,12 @@ func (m *loadMeter) minutes(n int, load float64) {
 		m.total += time.Duration(load * float64(time.Minute))
 		m.observe(m.total, nil, m.now)
 	}
+}
+
+func (m *loadMeter) shown() int {
+	series := make(chan prometheus.Metric, 2)
+	m.load.Collect(series)
+	return len(series)
 }
 
 func (m *loadMeter) want(t *testing.T, claims bool, reason string, since time.Time) {
@@ -67,7 +75,7 @@ func TestAudioPause(t *testing.T) {
 	m.minutes(1, 3.4)
 	busy := m.now
 	m.want(t, false, "busy", busy)
-	checkGauge(t, m.load, 3.4)
+	checkGauge(t, m.load.WithLabelValues(), 3.4)
 	m.minutes(9, 3.2) // Between the limits a paused one stays paused.
 	m.want(t, false, "busy", busy)
 	m.minutes(4, 3)
@@ -103,10 +111,18 @@ func TestAudioPauseWithoutAReading(t *testing.T) {
 			lose(t, m)
 			lost := m.now
 			m.want(t, false, "unread", lost)
+			if m.shown() != 0 {
+				t.Fatal("an old load is still shown")
+			}
 			m.minutes(4, 1)
 			m.want(t, false, "unread", lost)
 			m.minutes(2, 1)
 			m.want(t, true, "", lost)
+			lose(t, m)
+			lost = m.now
+			m.want(t, false, "unread", lost)
+			m.minutes(3, 3.2) // Readings are back, and the load is not low enough: that is the reason now.
+			m.want(t, false, "busy", lost)
 		})
 	}
 }
@@ -114,9 +130,35 @@ func TestAudioPauseWithoutAReading(t *testing.T) {
 func TestLoadIsShownWithoutASaver(t *testing.T) {
 	m := newLoadMeter()
 	m.limit, m.resume = 0, 0
+	if m.shown() != 0 {
+		t.Fatal("a load is shown before the first reading")
+	}
 	m.minutes(3, 2)
 	m.want(t, false, "", m.now)
-	checkGauge(t, m.load, 2)
+	checkGauge(t, m.load.WithLabelValues(), 2)
+	m.observe(m.total, errors.New("gone"), m.now.Add(time.Minute))
+	if m.shown() != 0 {
+		t.Fatal("a failed reading leaves the old load")
+	}
+}
+
+func TestTheLimitsAtTheirEdges(t *testing.T) {
+	m := newLoadMeter()
+	m.minutes(1, 3.1)
+	start := m.now
+	m.minutes(8, 3.1) // The lower limit itself is not low enough.
+	m.want(t, false, "busy", start)
+	m.minutes(6, 3.05)
+	m.want(t, true, "", m.now)
+	m.now = m.now.Add(3 * time.Minute) // Three minutes old is still a reading, a second more is not.
+	m.want(t, true, "", m.now)
+	m.now = m.now.Add(time.Second)
+	m.want(t, false, "unread", m.now)
+
+	twice := newLoadMeter()
+	twice.minutes(6, 1)
+	twice.observe(twice.total+time.Second, nil, twice.now) // Two readings at one time say nothing about a load.
+	twice.want(t, false, "unread", twice.now)
 }
 
 func TestAPauseKeepsEveryPlace(t *testing.T) {
@@ -169,7 +211,7 @@ func TestAPauseKeepsEveryPlace(t *testing.T) {
 
 func TestWatchLoad(t *testing.T) {
 	f := newSessionAudioFixture(t)
-	runtime := &sessionRuntime{store: f.s, pause: newAudioPause(prometheus.NewRegistry(), 3.4, 3.1)}
+	runtime := &sessionRuntime{store: f.s, pause: newAudioPause(prometheus.NewRegistry(), pauseLimits)}
 	if err := runtime.watchLoad(t.Context()); err != nil || runtime.pause.read.IsZero() || runtime.pause.total <= 0 {
 		t.Fatalf("read %v at %v: %v", runtime.pause.total, runtime.pause.read, err)
 	}
