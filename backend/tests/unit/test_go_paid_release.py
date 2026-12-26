@@ -364,6 +364,24 @@ def test_a_walk_that_fails_goes_on_from_the_last_page(workerd, monkeypatch):
     assert asked == ['', 'a', 'a', 'b'] and [call[0] for call in workerd.calls] == ['a', 'b']
 
 
+def test_a_page_that_times_out_is_asked_again_for_fewer_owners(workerd, monkeypatch):
+    monkeypatch.setattr(go_paid_release, 'REVIEW_LIST_OWNERS', 4)
+    workerd.due, listing, asked = list('abcdefg'), go_session.cover_due, []
+
+    def slow(after, limit):
+        asked.append((after, limit))
+        if after < 'b' and limit > 1:
+            raise GoAdmissionUnavailable('timeout')
+        return listing(after, limit)
+
+    monkeypatch.setattr(go_session, 'cover_due', slow)
+    for _ in range(5):
+        go_paid_release.reconcile()
+    # Fewer owners after each failure, more again after each page that answers.
+    assert asked == [('', 4), ('', 2), ('', 1), ('a', 2), ('a', 1), ('b', 2), ('d', 4)]
+    assert [call[0] for call in workerd.calls] == workerd.due
+
+
 def test_saves_and_the_review_share_one_daily_bound_and_the_review_leaves_saves_their_part(workerd, monkeypatch):
     monkeypatch.setattr(go_paid_release, 'REVIEW_DAILY_SECONDS', 200)
     monkeypatch.setattr(go_paid_release, 'DAILY_SECONDS', 300)
