@@ -228,6 +228,9 @@ void main() {
         }
       }
     }
+    for (final proof in ['true', 1, null]) {
+      expect(Wal.fromJson(row(0, {'recovered_orphan': true, 'owner_proven': proof})).ownerUnproven, isTrue);
+    }
   });
 
   test('a name is kept behind a line that was cut off', () async {
@@ -674,6 +677,24 @@ void main() {
         expect(uploads.last, {name(0), name(1000)});
       });
     }
+
+    test('$store: the first good read ends the notice also when no row changes', () async {
+      await seed([recoveredBy621(0)], sqlite);
+      final phone = await launch();
+      final view = LocalRecordingsProvider(ledger: phone);
+      addTearDown(view.dispose);
+      await view.refresh();
+      final list = await waitingList().rename('${dir.path}/aside');
+      final wall = await Directory(waitingList().path).create();
+      await expectLater(phone.loadWaitingAudio(), throwsA(isA<FileSystemException>()));
+      await view.refresh();
+      expect(view.unavailable, isTrue);
+      await wall.delete();
+      await list.rename(waitingList().path);
+      await phone.loadWaitingAudio();
+      await pumpEventQueue(times: 100);
+      expect([view.unavailable, view.recordings.length], [false, 0]);
+    });
 
     test('$store: after a failed read at the start each pull tries again and ends', () async {
       await seed([

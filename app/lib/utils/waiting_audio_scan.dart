@@ -104,9 +104,10 @@ List<String> waitingFilesInIndexes(String documents, Iterable<String> Function(S
   final names = <String>{};
   // omi-perf-allow: sync-file-io -- runs on the wal_sqlite worker isolate.
   for (final entry in Directory(documents).listSync(followLinks: false)) {
+    if (entry is Directory) continue;
     final name = entry.path.split('/').last;
     if (name == 'wal_index.sqlite') names.addAll(inStore(entry.path));
-    if (entry is Directory || !_holdsIndexRows(name)) continue;
+    if (!_holdsIndexRows(name)) continue;
     try {
       // omi-perf-allow: sync-file-io -- runs on the wal_sqlite worker isolate.
       final text = latin1.decode(File(entry.path).readAsBytesSync());
