@@ -2483,6 +2483,32 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_conversation_merge_leftover_objects_total{outcome=\"failed\"}[6h])) or vector(0)",
+      "file": "alerts/processing-recovery.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversation_merge_leftover_objects_total"
+      ],
+      "owner_title": "Copies left by a stopped merge could not be removed",
+      "owner_uid": "omi-merge-leftovers-failed",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_conversation_merge_needs_person_total{outcome=\"held\"}[6h])) or vector(0)",
+      "file": "alerts/processing-recovery.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversation_merge_needs_person_total"
+      ],
+      "owner_title": "A stopped merge waits for a person",
+      "owner_uid": "omi-merge-held-for-a-person",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_capture_finalization_failures_total{reason=~\"memory_fence|memory_config\"}[5m])) or vector(0)",
       "file": "alerts/pusher-finalization.json",
       "issues": [],
@@ -2546,32 +2572,6 @@
       "owner_uid": "omi-journey-capture-settle-gap",
       "panel": null,
       "pointer": "/data/1/model/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(increase(omi_conversation_merge_leftover_objects_total{outcome=\"failed\"}[6h])) or vector(0)",
-      "file": "alerts/pusher-finalization.json",
-      "issues": [],
-      "metrics": [
-        "omi_conversation_merge_leftover_objects_total"
-      ],
-      "owner_title": "Copies left by a stopped merge could not be removed",
-      "owner_uid": "omi-merge-leftovers-failed",
-      "panel": null,
-      "pointer": "/data/0/model/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(increase(omi_conversation_merge_needs_person_total{outcome=\"held\"}[6h])) or vector(0)",
-      "file": "alerts/pusher-finalization.json",
-      "issues": [],
-      "metrics": [
-        "omi_conversation_merge_needs_person_total"
-      ],
-      "owner_title": "A stopped merge waits for a person",
-      "owner_uid": "omi-merge-held-for-a-person",
-      "panel": null,
-      "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {

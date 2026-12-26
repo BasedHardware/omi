@@ -29,9 +29,11 @@ back, leaves the row and its sound alone, and closes the job as `merge_target_un
 
 **The owner's delete of the merged card takes the originals too, as in #30689, but only with proof.** The deletion
 marker, in Python and Go, now copies `merge_target_job_id` from the row it hides, so it still names the job once the row
-is gone. A marker from an older version has no job ID, but it says `has_merged_sources`, which a recording that listen
-started doesn't. Either one counts. With neither, with a row that isn't the marker's, or with a listen session under the
-merged ID, the deleted recording may be another one. Then the originals are neither deleted nor brought back.
+is gone. A marker from an older version has no job ID. It counts only if it says `has_merged_sources` and has both exact
+times (`created_at` and `started_at`) that a merge copies from its first source. The job then records the answer
+(`card_deleted_by_owner`), so a retry still has it. Without proof, with a row that isn't the marker's, or with a listen
+session under the merged ID, the deleted recording may be another one. Then the originals are neither deleted nor
+brought back.
 
 **Such a merge waits for a person.** Its job ends as `held` / `merge_deletion_unproven` without an expiry, and the
 originals stay marked as merging: their cards keep the merging overlay and can't be deleted or merged from the list.
@@ -40,3 +42,18 @@ originals stay marked as merging: their cards keep the merging overlay and can't
 
 A rollback no longer deletes the sound itself: a recording could take the ID between its check and the delete. It
 removes the row in a transaction that checks the job's ID, and the job then owes the sound to the steps above.
+
+## End a held merge
+
+For the owner of SCA-9435. No IDs or conversation text in a ticket or a chat.
+
+1. At `ro-prod`, read the job row (`conversation_finalization_jobs`, `phase` `held`), and under its merged ID the deletion
+   marker, the listen session and the recording.
+2. Check that the originals are safe: both rows are there with `status` `merging` and without `deleted`, and their folders
+   still list sound. Read fields and listings only. Don't open text or sound.
+3. Find out which recording the owner deleted. If the records don't say, the owner has to be asked, and David decides
+   that.
+4. With approval for the outcome, make one update to the job row: `card_deleted_by_owner` `true` (the merged recording:
+   its originals are deleted too) or `false` (another one: the originals come back), `status` `leased`, `phase`
+   `recovering` and `reconcile_after_at` now. The next sweep does the rest. Never edit the originals.
+5. The alert ends within 6 hours of the last count. Check that the row says `rolled_back`.

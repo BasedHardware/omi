@@ -34,6 +34,7 @@ LEFTOVERS = 'leftovers_owed'
 LEFTOVERS_SETTLED = 'leftovers_settled_at'
 # The phase of a rollback that only a person can end. Its sources stay claimed, and it is counted once a day.
 HELD = 'held'
+CARD_DELETED = 'card_deleted_by_owner'
 REMIND_AFTER = timedelta(days=1)
 # A stopped worker can still finish a copy: its task ends after 25 minutes, and one storage call later.
 LEFTOVERS_AFTER = timedelta(minutes=30)
@@ -417,6 +418,22 @@ class TargetClaim:
     def check(self, client, tx, uid, cid, row):
         if row.get(TARGET_JOB) != self.job_id:
             raise RuntimeError('merged row is not proven to belong to this job')
+
+
+def owner_deleted_card(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
+    """Record that the owner deleted this job's merged card, before its sources go. A retry may not find the proof."""
+    client = client_for(firestore_client)
+    ref = client.collection(COLLECTION).document(job_id)
+
+    @firestore.transactional
+    def commit(transaction: Any) -> bool:
+        row = ref.get(transaction=transaction).to_dict() or {}
+        if row.get('phase') != 'recovering' or row.get('lease_epoch') != epoch:
+            return False
+        transaction.update(ref, {CARD_DELETED: True})
+        return True
+
+    return commit(client.transaction())
 
 
 def finish_recovery(

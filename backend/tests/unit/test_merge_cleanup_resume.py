@@ -1,5 +1,6 @@
 """Sealed manual merge cleanup retries do not rerun transcription or discard targets."""
 
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, call
 import pytest
 from utils.conversations import merge_conversations_job as coordinator
@@ -173,18 +174,28 @@ def test_a_merged_card_that_is_gone_without_a_mark_keeps_its_sources(monkeypatch
 MARK = ('users', 'owner', 'deleted_conversations', 'target')
 CARD = ('users', 'owner', 'conversations', 'target')
 SESSION = ('users', 'owner', 'recording_sessions', 'target')
+JOB_ROW = (coordinator.store.COLLECTION, 'job')
+START = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
+# A merged card takes both times from its first source.
+TIMES = {'created_at': START + timedelta(seconds=2), 'started_at': START}
+LATER = {'created_at': START + timedelta(hours=1), 'started_at': START + timedelta(minutes=59)}
 
 
 @pytest.fixture
 def rolled_back(monkeypatch):
     """The worker was lost before the merge was sealed, so its sources are about to be handed back."""
-    rows = {cid: {'id': cid, 'merge_job_id': 'job'} for cid in ['a', 'b']}
+    rows = {cid: {'id': cid, 'merge_job_id': 'job', **times} for cid, times in [('a', TIMES), ('b', LATER)]}
     order, store = Mock(), StrictFirestore()
+    store.rows[JOB_ROW] = {'phase': 'recovering', 'lease_epoch': 2}
     order.cleanup.side_effect = lambda *_args, **_kw: bool(store.rows.pop(CARD))
     monkeypatch.setattr(merge, 'cleanup_failed_merge_target', order.cleanup)
     monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda _owner, cid: rows.get(cid))
     monkeypatch.setattr(conversation_tombstones, 'accept_deletion', order.accept)
-    monkeypatch.setattr(coordinator.store, 'begin_recovery', lambda *_args, **_kw: {**JOB, 'recovery': 'rollback'})
+    monkeypatch.setattr(
+        coordinator.store,
+        'begin_recovery',
+        lambda *_args, **_kw: {**store.rows[JOB_ROW], **JOB, 'recovery': 'rollback'},
+    )
     monkeypatch.setattr(coordinator.store, 'finish_recovery', order.release)
     return rows, store.rows, order, lambda: coordinator.reconcile('job', firestore_client=store)
 
@@ -193,7 +204,7 @@ def steps(order):
     return [c[0] for c in order.mock_calls]
 
 
-NAMED, UNNAMED = {'merge_target_job_id': 'job', 'has_merged_sources': True}, {'has_merged_sources': True}
+NAMED, UNNAMED = {'merge_target_job_id': 'job'}, {'has_merged_sources': True, **TIMES}
 
 
 @pytest.mark.parametrize(
@@ -207,7 +218,7 @@ NAMED, UNNAMED = {'merge_target_job_id': 'job', 'has_merged_sources': True}, {'h
     ],
 )
 def test_a_rolled_back_merge_deletes_its_sources_when_the_owner_deleted_the_merged_card(rolled_back, mark, card):
-    """Python and Go roll out apart. A mark without the job's ID still says that the card held merged recordings."""
+    """Python and Go roll out apart. An older mark has the times of this merge's first source."""
     _sources, rows, order, reconcile = rolled_back
     rows[MARK] = dict(mark)
     if card is not None:
@@ -218,23 +229,32 @@ def test_a_rolled_back_merge_deletes_its_sources_when_the_owner_deleted_the_merg
     assert (CARD in rows) is (card is not None), "the delete's own erasure takes the card"
 
 
-def test_a_failed_delete_keeps_the_sources_claimed_and_the_next_try_still_knows_why(rolled_back):
-    _sources, rows, order, reconcile = rolled_back
-    rows[MARK] = {'merge_target_job_id': 'job'}
-    rows[CARD] = {'deleted': True, 'merge_target_job_id': 'job'}
-    order.accept.side_effect = RuntimeError('synthetic unavailable')
+@pytest.mark.parametrize('mark', [NAMED, UNNAMED], ids=['new delete', 'old delete'])
+def test_a_failed_delete_keeps_the_sources_claimed_and_the_next_try_still_knows_why(rolled_back, mark):
+    sources, rows, order, reconcile = rolled_back
+    rows[MARK], rows[CARD] = dict(mark), {'deleted': True, 'merge_target_job_id': 'job'}
+    order.accept.side_effect = [None, RuntimeError('synthetic unavailable')]
     with pytest.raises(RuntimeError):
         reconcile()
     order.release.assert_not_called()
-    del rows[CARD]  # The delete's own erasure ran in between.
+    # The deletes' own erasures ran in between: the card and the first source are gone.
+    del rows[CARD], sources['a']
     order.reset_mock(side_effect=True)
     assert reconcile() == 'rolled_back'
-    assert steps(order) == ['accept', 'accept', 'release']
+    assert steps(order) == ['accept', 'release'] and order.accept.call_args == call('owner', 'b')
 
 
 @pytest.mark.parametrize('card', [None, {}, {'merge_target_job_id': 'other'}, {'merge_target_job_id': 'job'}])
 @pytest.mark.parametrize(
-    'case', ['a plain recording', 'mark of another job', 'listen session', 'old mark and a session']
+    'case',
+    [
+        'a plain recording',
+        'only has_merged_sources',
+        'merged recording with its own times',
+        'mark of another job',
+        'listen session',
+        'old mark and a session',
+    ],
 )
 def test_a_delete_that_may_be_another_recordings_neither_deletes_nor_returns_the_sources(rolled_back, card, case):
     """Listen can take the ID and its owner delete that recording before the rollback, also with the row gone."""
@@ -243,6 +263,10 @@ def test_a_delete_that_may_be_another_recordings_neither_deletes_nor_returns_the
         'listen session': {'merge_target_job_id': 'job'},
         'mark of another job': {'merge_target_job_id': 'x'},
     }.get(case, {'conversation_id': 'target'})
+    if case == 'only has_merged_sources':
+        rows[MARK] = {'has_merged_sources': True}
+    if case == 'merged recording with its own times':
+        rows[MARK] = {**UNNAMED, 'created_at': START + timedelta(hours=3)}
     if case == 'old mark and a session':
         rows[MARK] = dict(UNNAMED)
     if 'session' in case:

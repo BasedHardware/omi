@@ -102,12 +102,15 @@ def test_a_row_that_was_replaced_is_refused_in_the_delete_itself(saved):
             claim.check(None, None, UID, saved.target, replaced)
 
 
-@pytest.mark.parametrize('proven', [True, False])
-def test_a_deleted_card_is_erased_and_an_unclear_delete_is_held(saved, monkeypatch, proven):
+@pytest.mark.parametrize('proven, deleted', [(True, True), (False, True), (False, False)])
+def test_a_deleted_card_is_erased_and_an_unclear_delete_is_held(saved, monkeypatch, proven, deleted):
     """The real marks, the real job row and the real audio erasure that a delete by the owner owes."""
     rows, job_row = saved.rows.rows, (jobs.COLLECTION, saved.job['job_id'])
     saved.removed.side_effect = lambda *args, **kwargs: bool(rows.pop(saved.path))
-    mark = conversation_tombstones.deletion_metadata(saved.target, rows[saved.path] if proven else {}, saved.clock)
+    mark = conversation_tombstones.deletion_metadata(
+        saved.target, rows[saved.path] if proven else {'sync_merged_from': ['x']}, saved.clock
+    )
+    assert proven or mark['has_merged_sources'] is True, 'which says nothing about whose recording it was'
     rows[('users', UID, 'deleted_conversations', saved.target)] = mark
     if not proven:
         del rows[saved.path]
@@ -132,6 +135,12 @@ def test_a_deleted_card_is_erased_and_an_unclear_delete_is_held(saved, monkeypat
             saved.clock += timedelta(days=days)
             merge_conversations_job.remind(saved.job['job_id'], firestore_client=saved.rows)
         assert counted() == before + 2 and saved.statuses() == {'merging'}
+        # "End a held merge" in the change note: one update, and the next sweep does the rest.
+        held.update({jobs.CARD_DELETED: deleted, 'status': 'leased', 'phase': 'recovering'})
+        held['reconcile_after_at'] = saved.clock
+        assert saved.recover() == 'rolled_back'
+        assert [call.args for call in accept.call_args_list] == ([(UID, 'a'), (UID, 'b')] if deleted else [])
+        assert held['phase'] == 'rolled_back' and saved.statuses() == {'completed'}
         return
     assert [call.args for call in accept.call_args_list] == [(UID, 'a'), (UID, 'b')]
     assert not saved.removed.called and saved.stored(saved.target)
