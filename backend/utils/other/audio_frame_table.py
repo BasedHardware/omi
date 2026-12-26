@@ -694,7 +694,8 @@ def append_projection_entries(
         if strict:
             raise
         if skipped is not None:
-            skipped.append({'reason': 'projection', **_projection_bounds(blob)})
+            stored = {key: entry[key] for key in ('path', 'generation', 'bucket') if key in entry}
+            skipped.append({'reason': 'projection', **_projection_bounds(blob), **stored})
         return
     if max_count is not None and len(chunks) > max_count:
         raise TimeoutError('speaker audio listing budget exhausted')
