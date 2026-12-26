@@ -736,7 +736,7 @@ def record_blocked(
         }
         talks = row.get(refused_talks.FIELD) or {}
         if refused:
-            update[refused_talks.FIELD] = talks = refused_talks.merged(talks, refused, settled, now)
+            update[refused_talks.FIELD] = refused_talks.merged(talks, refused, settled, now)
         stored = list(row.get(SIZE_QUARANTINE_FIELD) or [])
         stamps = dict(row.get(SIZE_QUARANTINE_AT_FIELD) or {})
         reasons = dict(row.get(SET_ASIDE_REASON_FIELD) or {})

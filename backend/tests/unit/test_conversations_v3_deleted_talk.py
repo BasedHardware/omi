@@ -689,9 +689,7 @@ async def test_a_recording_that_was_erased_before_it_was_set_aside_is_forgotten(
 
 
 def test_only_what_waits_for_a_new_card_is_remembered():
-    rows = [
-        planned_row(cid, 0, [cid, 'a', 'landed']) for cid in ('dead', 'stored', 'live')
-    ]
+    rows = [planned_row(cid, 0, [cid, 'a', 'landed']) for cid in ('dead', 'stored', 'live')]
     names = lambda row: set(row['v3_recording_ids'])
     recordings = waiting(a=(0, 9), landed=(0, 9))
     talk = {'dead': {'start': AT, 'end': AT + timedelta(seconds=9)}}
@@ -767,19 +765,24 @@ async def test_the_words_of_a_deleted_talk_do_not_return_through_a_copy_of_the_s
     assert hidden(today, WORDS['a']) and owed(today.rows) == {'a', 'z'} and cards(today.rows) == [('c',)]
 
 
-@pytest.mark.parametrize('state', ['held', 'not held any more', 'refused once'])
+@pytest.mark.parametrize('first', ['the refused one', 'the copy'])
+@pytest.mark.parametrize('state', ['held', 'held for its size', 'not held any more', 'refused once'])
 @pytest.mark.parametrize('seconds', [-5, 5])
-async def test_a_copy_that_is_taken_alone_waits_for_the_refused_recording(today, seconds, state):
+async def test_a_copy_that_is_taken_alone_waits_for_the_refused_recording(today, seconds, state, first):
     """Also when a late one of its minutes has brought the recording back before."""
     await held_talk(today, 'one recording')
     arrives(today, 'z', 5, [(0, AGAIN)])
     await today.run(2)
     if state == 'not held any more':
         today.rows[LEASE][WHY]['a'] = store.PULLED_BACK
+    elif state == 'held for its size':
+        del today.rows[LEASE][WHY]
     elif state == 'refused once':
         for field in (LIST, WHY, store.SIZE_QUARANTINE_AT_FIELD):
             del today.rows[LEASE][field]
     arrives(today, 'y', seconds, [(0, WORDS['a'])])
+    if first == 'the copy':
+        today.rows[C + 'y']['v3_pending_since'] = AT - timedelta(days=3)
     today.rows[LEASE]['v3_bounded_pending_limit'] = 1
     await today.run(8)
     assert hidden(today, WORDS['a'], AGAIN) and {'a', 'y', 'z'} <= owed(today.rows)
