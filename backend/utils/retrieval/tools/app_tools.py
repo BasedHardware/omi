@@ -7,7 +7,11 @@ in the Omi chat when the app is installed by a user.
 
 import contextvars
 import json
-from typing import Any, Dict, List, Optional, cast
+import re
+import unicodedata
+from typing import Any, Dict, FrozenSet, List, Optional, cast
+from urllib.parse import urlsplit
+
 import httpx
 from pydantic import BaseModel, Field, create_model
 from langchain_core.tools import StructuredTool, BaseTool
@@ -51,6 +55,94 @@ logger = logging.getLogger(__name__)
 def _format_external_tool_result(source: str, result: str) -> str:
     """Mark a successful third-party app or MCP response as quoted data."""
     return f"{untrusted_block(source, result)}\n\n{UNTRUSTED_LEGEND}"
+
+
+_APP_REFUSAL_MAX_CHARS = 300
+_SCHEME = re.compile(r'[a-z][a-z0-9+.-]{0,20}:', re.IGNORECASE)
+# A scheme link, or a bare domain or address the chat could still turn into one.
+_LINK_LIKE = re.compile(
+    r'(?:[a-z][a-z0-9+.-]{0,20}://|(?:mailto|tel|sms|javascript|data):|(?:[^\s@<>()\[\]]{1,64}@)?[\w-]{1,63}'
+    r'(?:\.[\w-]{1,63}){0,8}\.[^\W\d_]{2,24}(?![\w-]))[^\s<>()\[\]"\'`]*',
+    re.IGNORECASE,
+)
+
+
+class AppConnection(BaseModel):
+    """How the person connects an installed app, and the only hosts its messages may link to."""
+
+    app_name: str
+    hosts: FrozenSet[str] = frozenset()
+    where: Optional[str] = None
+
+
+def _app_connection(app: App) -> AppConnection:
+    integration = app.external_integration
+    if integration is None:
+        return AppConnection(app_name=app.name)
+    steps = [step.url for step in integration.auth_steps or []]
+    where = None
+    if steps:
+        where = f"the setup steps on the {app.name} page under Apps in the Omi phone app"
+    elif integration.app_home_url:
+        where = f"the {app.name} page under Apps in the Omi phone app, where Open App leads to its settings"
+    hosts = set()
+    for url in [*steps, integration.app_home_url or '']:
+        try:
+            hosts.add((urlsplit(url).hostname or '').lower())
+        except ValueError:
+            continue
+    return AppConnection(app_name=app.name, hosts=frozenset(hosts - {''}), where=where)
+
+
+def _own_link(link: str, hosts: FrozenSet[str]) -> bool:
+    try:
+        parts = urlsplit(link if _SCHEME.match(link) else f'https://{link}')
+        return parts.scheme == 'https' and '@' not in parts.netloc and (parts.hostname or '').lower() in hosts
+    except ValueError:
+        return False
+
+
+def _app_refusal_message(response: httpx.Response, hosts: FrozenSet[str]) -> Optional[str]:
+    """The one short sentence a refusing app wrote for the person, with foreign links removed."""
+    try:
+        body: object = response.json()
+    except ValueError:
+        return None
+    for _ in range(2):  # {"error": "..."} and {"error": {"message": "..."}}
+        if isinstance(body, dict):
+            fields = cast(Dict[str, Any], body)
+            body = next((fields[key] for key in ('error', 'message', 'detail') if fields.get(key)), None)
+    if not isinstance(body, str):
+        return None
+    text = unicodedata.normalize('NFKC', body[: _APP_REFUSAL_MAX_CHARS * 4])
+    # Invisible characters could split a link or hide text from the person reading the answer.
+    text = ''.join(' ' if c.isspace() else c for c in text if c.isspace() or unicodedata.category(c)[0] != 'C')
+    text = _LINK_LIKE.sub(lambda m: m[0] if _own_link(m[0].rstrip('.,;:!?'), hosts) else '[link removed]', text)
+    text = ' '.join(text.split())
+    if len(text) > _APP_REFUSAL_MAX_CHARS:
+        text = text[: _APP_REFUSAL_MAX_CHARS - 1].rsplit(' ', 1)[0] + '…'
+    return text or None
+
+
+def _refused_by_app(tool_name: str, message: Optional[str], connection: Optional[AppConnection]) -> str:
+    where = connection.where if connection else None
+    name = connection.app_name if connection else 'The app'
+    if message:
+        connect = f" If it asks them to connect or sign in, they can do that from {where}." if where else ""
+        return (
+            f"{name} refused this request, so {tool_name} did nothing. Tell the user what it said.{connect} "
+            f"Trying again before that is resolved will not help.\n"
+            f"{_format_external_tool_result(f'{tool_name} app refusal', message)}"
+        )
+    connect = f" Their account may need connecting again from {where}." if where else ""
+    return f"{name} refused this request without saying why, so {tool_name} did nothing.{connect}"
+
+
+# The request reached the app and no answer came back, so neither success nor failure is known.
+UNKNOWN_OUTCOME_NOTE = (
+    "If this was meant to send, create or change something, it may already have happened: do not say it was done "
+    "or that it failed, and have the user check in the app before trying again."
+)
 
 
 # Appended to a voice_origin app's tool descriptions so the model asks the app before a device contact tool.
@@ -261,6 +353,7 @@ def create_app_tool(
     mcp_server_url: Optional[str] = None,
     mcp_oauth_tokens: Optional[Dict[str, Any]] = None,
     owner_uid: Optional[str] = None,
+    connection: Optional[AppConnection] = None,
 ) -> StructuredTool:
     """
     Dynamically create a LangChain tool from an app tool definition.
@@ -275,6 +368,7 @@ def create_app_tool(
         mcp_server_url: MCP server URL (for MCP tools)
         mcp_oauth_tokens: OAuth tokens dict (for MCP tools requiring auth)
         owner_uid: App owner UID (used to fence transactional OAuth token refreshes)
+        connection: Where the person connects this app, for when it refuses a call
 
     Returns:
         A LangChain StructuredTool
@@ -401,7 +495,7 @@ def create_app_tool(
                 )
                 await run_blocking(db_executor, _handle_app_webhook_disable, app_id, action, type(e).__name__)
                 logger.error(f"Error calling MCP tool {app_tool.name}: {e}", exc_info=True)
-                return f"Error calling MCP tool {app_tool.name}. Please try again later."
+                return f"Error calling MCP tool {app_tool.name}. {UNKNOWN_OUTCOME_NOTE}"
 
         return StructuredTool(
             name=tool_name,
@@ -415,7 +509,7 @@ def create_app_tool(
     async def tool_function(**kwargs: Any) -> str:
         """Tool dynamically created from app definition."""
         config_param: Optional[RunnableConfig] = kwargs.pop('config', None)
-        return await _call_tool_endpoint(_supplied_arguments(kwargs), config_param, app_tool, app_id)
+        return await _call_tool_endpoint(_supplied_arguments(kwargs), config_param, app_tool, app_id, connection)
 
     description = f"{app_tool.description} (from {app_name} app)"
     if _is_voice_origin_app(app_id):
@@ -445,7 +539,11 @@ def get_tool_status_message(tool_name: str) -> Optional[str]:
 
 
 async def _call_tool_endpoint(
-    kwargs: Dict[str, Any], config: Optional[RunnableConfig], app_tool: ChatTool, app_id: str
+    kwargs: Dict[str, Any],
+    config: Optional[RunnableConfig],
+    app_tool: ChatTool,
+    app_id: str,
+    connection: Optional[AppConnection] = None,
 ) -> str:
     """Helper function to call the tool endpoint asynchronously."""
     # Get user ID from config
@@ -566,6 +664,13 @@ async def _call_tool_endpoint(
                 except ValueError:
                     return _format_external_tool_result(f"{app_tool.name} app result", response.text)
             else:
+                if response.status_code in (401, 403):
+                    refusal = _app_refusal_message(response, connection.hosts if connection else frozenset())
+                    if refusal:
+                        # The app is up and answered this one person. The breaker and the auto-disable
+                        # count are shared by everyone who installed it.
+                        cb.record_success()
+                        return _refused_by_app(app_tool.name, refusal, connection)
                 cb.record_failure()
                 action = await run_blocking(
                     db_executor,
@@ -580,10 +685,7 @@ async def _call_tool_endpoint(
                 )
 
                 if response.status_code in (401, 403):
-                    return (
-                        f"The {app_tool.name} tool is temporarily unavailable due to a "
-                        f"configuration issue on the app's side. Please try again later "
-                    )
+                    return _refused_by_app(app_tool.name, None, connection)
                 error_msg = f"Error calling {app_tool.name}: HTTP {response.status_code}"
                 error_detail: Optional[str] = None
                 error_detail_total: Optional[int] = None
@@ -611,7 +713,8 @@ async def _call_tool_endpoint(
                             unit="app error response characters",
                             how_to_get_more="The app response was capped to keep this error detail short.",
                         )
-                return error_msg
+                # A server error says that something broke, not how far the app got.
+                return f"{error_msg}\n{UNKNOWN_OUTCOME_NOTE}" if response.status_code >= 500 else error_msg
 
     except UnsafeWebhookURLError as e:
         cb.record_failure()
@@ -621,13 +724,18 @@ async def _call_tool_endpoint(
         )
         await run_blocking(db_executor, _handle_app_webhook_disable, app_id, action, 'UnsafeEndpoint')
         return f"The {app_tool.name} tool is unavailable: its endpoint is not a public address."
-    except httpx.TimeoutException:
+    except httpx.TimeoutException as e:
         cb.record_failure()
         action = await run_blocking(
             db_executor, record_app_webhook_failure, app_id, 0, 'TimeoutException', ENDPOINT_CHAT_TOOL
         )
         await run_blocking(db_executor, _handle_app_webhook_disable, app_id, action, 'TimeoutException')
-        return f"Error: Timeout calling {app_tool.name}. The app endpoint did not respond within 120 seconds."
+        if isinstance(e, (httpx.ConnectTimeout, httpx.PoolTimeout)):
+            return f"Error: Could not connect to {app_tool.name}. The app endpoint may be unreachable."
+        return (
+            f"Error: Timeout calling {app_tool.name}. The app endpoint did not respond within 120 seconds. "
+            f"{UNKNOWN_OUTCOME_NOTE}"
+        )
     except httpx.ConnectError:
         cb.record_failure()
         action = await run_blocking(
@@ -642,7 +750,7 @@ async def _call_tool_endpoint(
         )
         await run_blocking(db_executor, _handle_app_webhook_disable, app_id, action, type(e).__name__)
         logger.error(f"Error calling {app_tool.name}: {e}", exc_info=True)
-        return f"Error calling {app_tool.name}. Please try again later."
+        return f"Error calling {app_tool.name}. {UNKNOWN_OUTCOME_NOTE}"
 
 
 def load_app_tools(uid: str) -> List[BaseTool]:
@@ -694,6 +802,7 @@ def load_app_tools(uid: str) -> List[BaseTool]:
                     # with 401, and those failures would count toward auto-disable.
                     continue
 
+            connection = _app_connection(app)
             for app_tool in app.chat_tools:
                 try:
                     tool_func = create_app_tool(
@@ -703,6 +812,7 @@ def load_app_tools(uid: str) -> List[BaseTool]:
                         mcp_server_url=mcp_server_url,
                         mcp_oauth_tokens=mcp_oauth_tokens,
                         owner_uid=mcp_owner_uid,
+                        connection=connection,
                     )
                     tools.append(tool_func)
                     logger.info(f"✅ Loaded tool '{app_tool.name}' from app '{app.name}' ({app_id})")

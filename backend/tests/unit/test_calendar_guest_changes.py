@@ -68,7 +68,7 @@ async def test_google_is_not_asked_to_email_guests(google):
     """Whether chat may email a user's guests is a product decision that has not been made."""
     at = datetime(2026, 3, 5, 18, tzinfo=timezone.utc)
 
-    await calendar_tools.create_google_calendar_event('token', 'Sync', at, at, attendees=['ann@example.com'])
+    await calendar_tools.create_google_calendar_event('token', 'event-1', 'Sync', at, at, attendees=['ann@example.com'])
     assert google.await_args.kwargs.get('params') is None
 
     sent = await _update(google, add_attendees='cat@example.com')

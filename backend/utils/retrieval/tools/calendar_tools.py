@@ -7,6 +7,7 @@ import traceback
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, cast
 from urllib.parse import quote
+from uuid import uuid4
 
 import httpx
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
@@ -16,8 +17,8 @@ from utils.model_text import (
     UNTRUSTED_LEGEND,
     count_header,
     format_date,
-    format_instant,
     format_span,
+    sign_in_failed,
     truncation_note,
 )
 from utils.observability.fallback import record_fallback
@@ -50,13 +51,85 @@ from utils.retrieval.tools.google_utils import refresh_google_token
 from utils.log_sanitizer import sanitize, sanitize_pii, sanitize_provider_error
 import logging
 
-from utils.retrieval.tools.calendar_render import render_calendar_event
+from utils.retrieval.tools.calendar_render import (
+    readable_range,
+    render_calendar_event,
+    render_event_choices,
+    searched_window,
+)
+from utils.tool_outcome import report_outcome
 from utils.retrieval.tools import device_calendar_events
 from utils.retrieval.google_calendar_selection import event_path, event_reference, read_ids
 from utils.retrieval import google_calendar_catalog_cache
 from utils.retrieval.turn_refs import register_record_ref
 
 logger = logging.getLogger(__name__)
+
+
+SIGN_IN_EXPIRED = "Google Calendar authentication expired. Please reconnect your Google Calendar from settings."
+EVENT_GONE = (
+    "That event is no longer on the calendar, so there is nothing left to change or delete. "
+    "Trying again will not help."
+)
+CREATE_UNCONFIRMED = (
+    "Error: Google Calendar did not confirm the new event, so it may or may not be on the calendar. Do not say it "
+    "was created or that it failed; check the calendar at that time before creating it again."
+)
+UPDATE_UNCONFIRMED = (
+    "Error: Google Calendar did not confirm the change, so it may or may not have been made. Do not say the event was "
+    "updated or that it failed; check the event before changing it again."
+)
+DELETE_UNCONFIRMED = (
+    "Error: Google Calendar did not confirm the deletion, so the event may already be gone. Do not say it was deleted "
+    "or that it failed; check the calendar before deleting it again."
+)
+
+
+def _is_gone(error: BaseException) -> bool:
+    return isinstance(error, GoogleAPIError) and error.status_code in (404, 410)
+
+
+def _earlier_attempt_lost(error: BaseException) -> bool:
+    """The transport repeats an unanswered request; a refusal of the repeat says nothing about the first one."""
+    return isinstance(error, GoogleAPIError) and error.__cause__ is not None
+
+
+def _may_have_happened(error: BaseException) -> bool:
+    """Only a refusal or no connection proves the calendar is unchanged; a lost answer or a server error does not."""
+    if isinstance(error, GoogleAPIError):
+        return error.status_code >= 500 or _earlier_attempt_lost(error)
+    return isinstance(error, httpx.HTTPError) and not isinstance(error, httpx.ConnectError)
+
+
+def _unconfirmed(text: str) -> str:
+    report_outcome('unconfirmed')
+    return text
+
+
+def _create_failed_text(error: BaseException) -> str:
+    if isinstance(error, httpx.ConnectError):
+        return "Unable to reach Google Calendar right now. Please try again in a moment."
+    if isinstance(error, GoogleAPIError) and not _may_have_happened(error):
+        return f"Error creating calendar event (Google Calendar status {error.status_code}). Please try again."
+    return _unconfirmed(CREATE_UNCONFIRMED)
+
+
+def _note_delete_failure(result: CalendarMutationResult, title: str, error: BaseException) -> None:
+    if _may_have_happened(error):
+        result.unconfirmed.append(title)
+    else:
+        reason = "already gone from the calendar" if _is_gone(error) else "could not delete this event"
+        result.failed.append((title, reason))
+
+
+def _deleted_text(result: CalendarMutationResult) -> str:
+    if result.succeeded and result.failed:
+        report_outcome('partly_done')
+    elif result.unconfirmed:
+        report_outcome('unconfirmed')
+    elif result.succeeded:
+        report_outcome('done')
+    return format_deleted_calendar_events(result)
 
 
 def _log_failure(context: str, error: BaseException) -> None:
@@ -213,6 +286,7 @@ async def resolve_attendee_to_email(access_token: str, attendee: str) -> Optiona
 
 async def create_google_calendar_event(
     access_token: str,
+    event_id: str,
     summary: str,
     start_time: datetime,
     end_time: datetime,
@@ -225,6 +299,7 @@ async def create_google_calendar_event(
 
     Args:
         access_token: Google Calendar access token
+        event_id: Our own id for the new event, the same for every attempt, so that a repeat cannot add a second one
         summary: Event title/summary
         start_time: Event start time (datetime with timezone)
         end_time: Event end time (datetime with timezone)
@@ -252,6 +327,7 @@ async def create_google_calendar_event(
 
     # Build event body
     event_body: Dict[str, Any] = {
+        'id': event_id,
         'summary': summary,
         'start': {
             'dateTime': start_time_str,
@@ -274,13 +350,22 @@ async def create_google_calendar_event(
 
     logger.info(f"📅 Creating Google Calendar event from {start_time_str} to {end_time_str}")
 
-    event = await google_api_request(
-        "POST",
-        'https://www.googleapis.com/calendar/v3/calendars/primary/events',
-        access_token,
-        body=event_body,
-    )
-    return event
+    try:
+        return await google_api_request(
+            "POST",
+            'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+            access_token,
+            body=event_body,
+        )
+    except GoogleAPIError as error:
+        if error.status_code != 409:
+            raise
+    # An earlier attempt was saved and only its answer was lost. The read adds no more than the link to the event.
+    try:
+        return await get_google_calendar_event(access_token, event_id)
+    except (GoogleAPIError, httpx.HTTPError) as error:
+        _log_failure("Created event could not be read back", error)
+        return event_body
 
 
 async def get_google_calendar_event(access_token: str, event_id: str) -> Dict[str, Any]:
@@ -542,9 +627,14 @@ async def _get_selected_calendar_events(
 
 
 async def _newest_past_events(
-    uid: str, access_token: str, time_min: datetime, time_max: datetime, max_results: int
+    uid: str,
+    access_token: str,
+    time_min: datetime,
+    time_max: datetime,
+    max_results: int,
+    on_degraded: Optional[Callable[[], None]] = None,
 ) -> List[Dict[str, Any]]:
-    """The newest events of a range that has ended, newest first."""
+    """The newest events of a range that has ended, newest first. ``on_degraded``: a calendar could not be read."""
     # Start with last 30 days, then expand backwards month by month
     all_events: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -565,6 +655,7 @@ async def _newest_past_events(
             time_min=search_start,
             time_max=search_end,
             max_results=2500,
+            on_degraded=on_degraded,
         )
         for event in window:
             event_id = event.get('id')
@@ -599,6 +690,10 @@ async def _newest_past_events(
 
 
 DEVICE_CALENDAR_SOURCE_NOTE = "Source: calendars synced from the user's phone."
+UNREADABLE_CALENDAR_NOTE = (
+    "One of the user's selected calendars could not be read, so events may be missing. Say so; do not tell the "
+    "user they are free or have nothing else."
+)
 DEVICE_CALENDAR_PARTIAL_NOTE = "Device calendar search is partial. Some matching device events may have been omitted."
 
 
@@ -669,6 +764,7 @@ async def _device_calendar_events_response(
     shown = events[:max_results]
     if not shown:
         scope = " in the scanned portion of the range" if device_result.truncated else ""
+        report_outcome('partly_read' if device_result.truncated else 'empty')
         return (
             f"No calendar events found{scope} between {format_date(time_min, clock)} and {format_date(time_max, clock)}."
             f"\n{DEVICE_CALENDAR_SOURCE_NOTE}{partial_note}"
@@ -689,6 +785,7 @@ async def _device_calendar_events_response(
         result += render_calendar_event(event, i, clock)
         register_record_ref((config or {}).get('configurable'), 'calendar_events', event.get('id'))
     result += "\n" + UNTRUSTED_LEGEND
+    report_outcome('found')
     return result.strip()
 
 
@@ -782,9 +879,19 @@ async def get_calendar_events_tool(
 
         requested_time_min = time_min
         requested_time_max = time_max
+        unreadable: List[bool] = []
+
+        def note_unreadable() -> None:
+            unreadable.append(True)
+
         range_widened = False
         defaulted_search_range = False
         search_range_label = ""
+
+        if not search_query:  # a search widens its own range below
+            time_min, err = readable_range(time_min, time_max)
+            if err:
+                return err
 
         # If search_query is provided, expand date range to ensure we don't miss events
         # Default to searching back 1 year if no dates provided, or expand range if dates are too narrow
@@ -849,6 +956,7 @@ async def get_calendar_events_tool(
                     time_max=time_max,
                     max_results=max_results,
                     search_query=search_query,
+                    on_degraded=note_unreadable,
                 )
             elif newest_first:
                 logger.info(
@@ -858,7 +966,9 @@ async def get_calendar_events_tool(
                 assert time_min is not None
                 assert time_max is not None
 
-                events = await _newest_past_events(uid, access_token, time_min, time_max, max_results)
+                events = await _newest_past_events(
+                    uid, access_token, time_min, time_max, max_results, on_degraded=note_unreadable
+                )
             else:
                 # For smaller ranges (<=30 days), fetch normally
                 logger.info(f"📅 Fetching calendar events with time_min={time_min}, time_max={time_max}")
@@ -869,6 +979,7 @@ async def get_calendar_events_tool(
                     time_max=time_max,
                     max_results=max_results,
                     search_query=search_query,
+                    on_degraded=note_unreadable,
                 )
         except GoogleAPIError as e:
             _log_failure("Google API error fetching calendar events", e)
@@ -881,7 +992,9 @@ async def get_calendar_events_tool(
                         if newest_first:
                             assert time_min is not None
                             assert time_max is not None
-                            events = await _newest_past_events(uid, new_token, time_min, time_max, max_results)
+                            events = await _newest_past_events(
+                                uid, new_token, time_min, time_max, max_results, on_degraded=note_unreadable
+                            )
                         else:
                             events = await get_google_calendar_events(
                                 uid=uid,
@@ -890,6 +1003,7 @@ async def get_calendar_events_tool(
                                 time_max=time_max,
                                 max_results=max_results,
                                 search_query=search_query,
+                                on_degraded=note_unreadable,
                             )
                     except Exception as retry_error:
                         _log_failure("Error after token refresh", retry_error)
@@ -898,9 +1012,7 @@ async def get_calendar_events_tool(
                 else:
                     logger.error(f"❌ Token refresh failed")
                     emit_sync_failed(telemetry_context, e)
-                    return (
-                        "Google Calendar authentication expired. Please reconnect your Google Calendar from settings."
-                    )
+                    return sign_in_failed(SIGN_IN_EXPIRED, must_reconnect=bool(integration.get('reauth_required')))
             elif e.is_permission_error:
                 emit_sync_failed(telemetry_context, e)
                 return "Google Calendar access denied. Please reconnect your Google Calendar from settings with proper permissions."
@@ -927,6 +1039,8 @@ async def get_calendar_events_tool(
         )
         device_search_partial = device_result is not None and device_result.truncated
         partial_note = f"\n{DEVICE_CALENDAR_PARTIAL_NOTE}" if device_search_partial else ""
+        if unreadable:
+            partial_note += f"\n{UNREADABLE_CALENDAR_NOTE}"
         if device_result is not None and device_result.events:
             events = device_calendar_events.merge_events(events, device_result.events)
             events.sort(key=device_calendar_events.event_start, reverse=order == "newest first")
@@ -944,6 +1058,9 @@ async def get_calendar_events_tool(
             emit_sync_succeeded(telemetry_context, item_count=0)
             searched_range = f"\n{search_range_label}" if search_range_label else ""
             scope = " in the scanned portion of the range" if device_search_partial else ""
+            if unreadable:
+                scope = " in the calendars that could be read" + scope
+            report_outcome('partly_read' if partial_note else 'empty')
             return f"No calendar events found{scope}{date_info}.{searched_range}{partial_note}"
 
         # Format events
@@ -959,8 +1076,8 @@ async def get_calendar_events_tool(
         )
         if search_range_label:
             result += search_range_label + "\n"
-        if device_search_partial:
-            result += DEVICE_CALENDAR_PARTIAL_NOTE + "\n"
+        if partial_note:
+            result += partial_note.strip() + "\n"
         result += "\n"
         for i, event in enumerate(events, 1):
             result += render_calendar_event(event, i, clock)
@@ -976,6 +1093,7 @@ async def get_calendar_events_tool(
             )
         result += "\n" + UNTRUSTED_LEGEND
         emit_sync_succeeded(telemetry_context, item_count=len(events))
+        report_outcome('found')
         return result.strip()
     except Exception as e:
         _log_failure("Unexpected error in get_calendar_events_tool", e)
@@ -1093,9 +1211,11 @@ async def create_calendar_event_tool(
                 attendee_list = resolved_emails
 
         # Create the event
+        new_event_id = uuid4().hex
         try:
             event = await create_google_calendar_event(
                 access_token=access_token,
+                event_id=new_event_id,
                 summary=title,
                 start_time=start_dt,
                 end_time=end_dt,
@@ -1104,6 +1224,7 @@ async def create_calendar_event_tool(
                 attendees=attendee_list,
             )
 
+            report_outcome('done')
             event_link = event.get('htmlLink', '')
 
             result = f"✅ Successfully created calendar event: {title}\n"
@@ -1130,6 +1251,7 @@ async def create_calendar_event_tool(
                     try:
                         event = await create_google_calendar_event(
                             access_token=new_token,
+                            event_id=new_event_id,
                             summary=title,
                             start_time=start_dt,
                             end_time=end_dt,
@@ -1138,6 +1260,7 @@ async def create_calendar_event_tool(
                             attendees=attendee_list,
                         )
 
+                        report_outcome('done')
                         event_link = event.get('htmlLink', '')
 
                         result = f"✅ Successfully created calendar event: {title}\n"
@@ -1155,19 +1278,21 @@ async def create_calendar_event_tool(
                         return result.strip()
                     except Exception as retry_error:
                         _log_failure("Error after token refresh", retry_error)
-                        return "Error creating calendar event. Please try again."
+                        if _earlier_attempt_lost(e):
+                            return _unconfirmed(CREATE_UNCONFIRMED)
+                        return _create_failed_text(retry_error)
+                elif _earlier_attempt_lost(e):
+                    return _unconfirmed(CREATE_UNCONFIRMED)
                 else:
                     logger.error(f"❌ Token refresh failed")
-                    return (
-                        "Google Calendar authentication expired. Please reconnect your Google Calendar from settings."
-                    )
-            elif e.is_permission_error:
+                    return sign_in_failed(SIGN_IN_EXPIRED, must_reconnect=bool(integration.get('reauth_required')))
+            elif e.is_permission_error and not _earlier_attempt_lost(e):
                 return "Google Calendar write access is not available. Please reconnect your Google Calendar from settings with proper permissions."
             else:
-                return f"Error creating calendar event (Google Calendar status {e.status_code}). Please try again."
-        except (httpx.TimeoutException, httpx.ConnectError) as e:
+                return _create_failed_text(e)
+        except Exception as e:
             _log_failure("Network error creating calendar event", e)
-            return "Unable to reach Google Calendar right now. Please try again in a moment."
+            return _create_failed_text(e)
 
     except Exception as e:
         _log_failure("Unexpected error in create_calendar_event_tool", e)
@@ -1236,28 +1361,43 @@ async def delete_calendar_event_tool(
         if event_id:
             try:
                 await delete_google_calendar_event(access_token, event_id)
+                report_outcome('done')
                 return f"✅ Successfully deleted calendar event (ID: {event_id})"
             except GoogleAPIError as e:
                 _log_failure("Google API error deleting event by ID", e)
 
+                lost = _may_have_happened(e)
+                if lost and not e.is_auth_error:
+                    return _unconfirmed(DELETE_UNCONFIRMED)
+                if _is_gone(e):
+                    return EVENT_GONE
                 if e.is_auth_error:
                     logger.info(f"🔄 Attempting to refresh Google Calendar token...")
                     new_token = await refresh_google_token(uid, integration)
                     if new_token:
                         try:
                             await delete_google_calendar_event(new_token, event_id)
+                            report_outcome('done')
                             return f"✅ Successfully deleted calendar event (ID: {event_id})"
                         except Exception as retry_error:
                             _log_failure("Error after token refresh deleting event", retry_error)
+                            if lost or _may_have_happened(retry_error):
+                                return _unconfirmed(DELETE_UNCONFIRMED)
+                            if _is_gone(retry_error):
+                                return EVENT_GONE
                             return "Error deleting calendar event. Please try again."
+                    elif lost:
+                        return _unconfirmed(DELETE_UNCONFIRMED)
                     else:
-                        return "Google Calendar authentication expired. Please reconnect your Google Calendar from settings."
+                        return sign_in_failed(SIGN_IN_EXPIRED, must_reconnect=bool(integration.get('reauth_required')))
                 elif e.is_permission_error:
                     return "Google Calendar write access is not available. Please reconnect your Google Calendar from settings with proper permissions."
                 else:
                     return f"Error deleting calendar event (Google Calendar status {e.status_code}). Please try again."
-            except (httpx.TimeoutException, httpx.ConnectError) as e:
+            except httpx.HTTPError as e:
                 _log_failure("Network error deleting event by ID", e)
+                if _may_have_happened(e):
+                    return _unconfirmed(DELETE_UNCONFIRMED)
                 return "Unable to reach Google Calendar right now. Please try again in a moment."
             except Exception as e:
                 _log_failure("Unexpected error deleting event by ID", e)
@@ -1292,6 +1432,9 @@ async def delete_calendar_event_tool(
         if time_min and not time_max:
             time_max = time_min + timedelta(days=1)
             logger.info("Auto-set calendar end_date to one day after start_date")
+        time_min, err = readable_range(time_min, time_max)
+        if err:
+            return err
 
         # Search for matching events
         try:
@@ -1305,12 +1448,7 @@ async def delete_calendar_event_tool(
             )
 
             if not events:
-                date_info = ""
-                if time_min and time_max:
-                    date_info = f" between {format_instant(time_min, clock)} and {format_instant(time_max, clock)}"
-                elif time_min:
-                    date_info = f" on {format_date(time_min, clock)}"
-
+                date_info = searched_window(time_min, time_max, clock)
                 title_info = f" matching '{event_title}'" if event_title else ""
                 return f"No calendar events found{title_info}{date_info}."
 
@@ -1320,11 +1458,7 @@ async def delete_calendar_event_tool(
                 matching_events = [e for e in events if event_title.lower() in e.get('summary', '').lower()]
 
             if not matching_events:
-                date_info = ""
-                if time_min and time_max:
-                    date_info = f" between {format_instant(time_min, clock)} and {format_instant(time_max, clock)}"
-                elif time_min:
-                    date_info = f" on {format_date(time_min, clock)}"
+                date_info = searched_window(time_min, time_max, clock)
                 return f"No calendar events found matching '{event_title}'{date_info}."
 
             logger.info(f"📅 Found {len(matching_events)} matching event(s) to delete")
@@ -1345,9 +1479,9 @@ async def delete_calendar_event_tool(
                     mutation_result.succeeded.append(event)
                 except Exception as e:
                     logger.error("Failed to delete calendar event: %s", sanitize_provider_error(e))
-                    mutation_result.failed.append((event_title_found, "could not delete this event"))
+                    _note_delete_failure(mutation_result, event_title_found, e)
 
-            return format_deleted_calendar_events(mutation_result)
+            return _deleted_text(mutation_result)
 
         except GoogleAPIError as e:
             _log_failure("Google API error searching events to delete", e)
@@ -1366,13 +1500,7 @@ async def delete_calendar_event_tool(
                             search_query=event_title,
                         )
 
-                        date_info_retry = ""
-                        if time_min and time_max:
-                            date_info_retry = (
-                                f" between {format_instant(time_min, clock)} and {format_instant(time_max, clock)}"
-                            )
-                        elif time_min:
-                            date_info_retry = f" on {format_date(time_min, clock)}"
+                        date_info_retry = searched_window(time_min, time_max, clock)
 
                         if not events:
                             return f"No calendar events found matching '{event_title}'{date_info_retry}."
@@ -1397,16 +1525,14 @@ async def delete_calendar_event_tool(
                                         "Failed to delete calendar event after token refresh: %s",
                                         sanitize_provider_error(delete_error),
                                     )
-                                    mutation_result.failed.append((event_title_found, "could not delete this event"))
+                                    _note_delete_failure(mutation_result, event_title_found, delete_error)
 
-                        return format_deleted_calendar_events(mutation_result)
+                        return _deleted_text(mutation_result)
                     except Exception as retry_error:
                         _log_failure("Error after token refresh deleting events", retry_error)
                         return "Error deleting calendar events. Please try again."
                 else:
-                    return (
-                        "Google Calendar authentication expired. Please reconnect your Google Calendar from settings."
-                    )
+                    return sign_in_failed(SIGN_IN_EXPIRED, must_reconnect=bool(integration.get('reauth_required')))
             elif e.is_permission_error:
                 return "Google Calendar write access is not available. Please reconnect your Google Calendar from settings with proper permissions."
             else:
@@ -1539,29 +1665,47 @@ async def update_calendar_event_tool(
             # If only start_date provided, set end_date to 1 day later
             if time_min and not time_max:
                 time_max = time_min + timedelta(days=1)
+            time_min, err = readable_range(time_min, time_max)
+            if err:
+                return err
 
             # Search for matching events
-            try:
-                events = await get_google_calendar_events(
+            async def search(token: str) -> List[Dict[str, Any]]:
+                return await get_google_calendar_events(
                     uid=uid,
-                    access_token=access_token,
+                    access_token=token,
                     time_min=time_min,
                     time_max=time_max,
                     max_results=10,
                     search_query=event_title,
                 )
 
-                if not events:
-                    return f"No calendar events found matching '{event_title}'."
+            try:
+                try:
+                    events = await search(access_token)
+                except GoogleAPIError as search_error:
+                    if not search_error.is_auth_error:
+                        raise
+                    new_token = await refresh_google_token(uid, integration)
+                    if not new_token:
+                        return sign_in_failed(SIGN_IN_EXPIRED, must_reconnect=bool(integration.get('reauth_required')))
+                    access_token = new_token
+                    events = await search(access_token)
 
                 # Filter events by title if provided
                 matching_events = [e for e in events if event_title.lower() in e.get('summary', '').lower()]
 
+                clock = clock_for_config(config, uid)
                 if not matching_events:
-                    return f"No calendar events found matching '{event_title}'."
+                    window = searched_window(time_min, time_max, clock)
+                    return f"No calendar events found matching '{event_title}'{window}."
 
                 if len(matching_events) > 1:
-                    return f"Multiple events found matching '{event_title}'. Please provide the event_id to specify which one to update."
+                    return (
+                        f"Multiple events found matching '{event_title}'; nothing was changed. Ask the user which one, "
+                        f"then call again with its event_id:\n{render_event_choices(matching_events, clock)}\n"
+                        f"{UNTRUSTED_LEGEND}"
+                    )
 
                 target_event_id = matching_events[0].get('id')
                 if not target_event_id:
@@ -1578,6 +1722,8 @@ async def update_calendar_event_tool(
         except GoogleAPIError as e:
             _log_failure("Google API error getting event", e)
 
+            if _is_gone(e):
+                return EVENT_GONE
             if e.is_auth_error:
                 logger.info(f"🔄 Attempting to refresh Google Calendar token...")
                 new_token = await refresh_google_token(uid, integration)
@@ -1587,11 +1733,11 @@ async def update_calendar_event_tool(
                         access_token = new_token
                     except Exception as retry_error:
                         _log_failure("Error after token refresh getting event", retry_error)
+                        if _is_gone(retry_error):
+                            return EVENT_GONE
                         return "Error getting calendar event. Please try again."
                 else:
-                    return (
-                        "Google Calendar authentication expired. Please reconnect your Google Calendar from settings."
-                    )
+                    return sign_in_failed(SIGN_IN_EXPIRED, must_reconnect=bool(integration.get('reauth_required')))
             elif e.is_permission_error:
                 return "Google Calendar access denied. Please reconnect your Google Calendar from settings with proper permissions."
             else:
@@ -1602,6 +1748,10 @@ async def update_calendar_event_tool(
         except Exception as e:
             _log_failure("Unexpected error getting event", e)
             return "Error getting calendar event. Please try again."
+
+        # Google still answers for a deleted event, marked cancelled; changing it would change nothing visible.
+        if current_event.get('status') == 'cancelled':
+            return EVENT_GONE
 
         # Prepare update fields
         update_summary = title if title is not None else None
@@ -1651,6 +1801,7 @@ async def update_calendar_event_tool(
             if remove_attendees:
                 attendee_strings = [a.strip() for a in remove_attendees.split(',') if a.strip()]
                 emails_to_remove: List[str] = []
+                not_guests: List[str] = []
                 for attendee in attendee_strings:
                     email = await resolve_attendee_to_email(access_token, attendee)
                     if email:
@@ -1661,6 +1812,15 @@ async def update_calendar_event_tool(
                             if attendee.lower() in current_email.lower():
                                 emails_to_remove.append(current_email)
                                 break
+                        else:
+                            not_guests.append(attendee)
+                    if email and email.lower() not in [current.lower() for current in current_emails]:
+                        not_guests.append(attendee)
+                if not_guests:
+                    return (
+                        f"Error: {', '.join(not_guests)} could not be matched to a guest of this event, so nothing was "
+                        f"changed. Its guests are: {', '.join(current_emails) or 'none'}. Ask the user whom to remove."
+                    )
 
                 removed = {email.lower() for email in emails_to_remove}
                 update_attendees = [a for a in update_attendees if (a.get('email') or '').lower() not in removed]
@@ -1684,6 +1844,7 @@ async def update_calendar_event_tool(
             )
 
         def _format_updated(updated_event: Dict[str, Any]) -> str:
+            report_outcome('done')
             result = f"✅ Successfully updated calendar event: {updated_event.get('summary', 'Untitled')}\n"
             if update_summary:
                 result += f"   Title: {update_summary}\n"
@@ -1708,6 +1869,11 @@ async def update_calendar_event_tool(
         except GoogleAPIError as e:
             _log_failure("Google API error updating calendar event", e)
 
+            lost = _may_have_happened(e)
+            if lost and not e.is_auth_error:
+                return _unconfirmed(UPDATE_UNCONFIRMED)
+            if _is_gone(e):
+                return EVENT_GONE
             if e.is_auth_error:
                 logger.info(f"🔄 Attempting to refresh Google Calendar token...")
                 new_token = await refresh_google_token(uid, integration)
@@ -1719,17 +1885,21 @@ async def update_calendar_event_tool(
                         return _format_updated(updated_event)
                     except Exception as retry_error:
                         _log_failure("Error after token refresh updating event", retry_error)
+                        if lost or _may_have_happened(retry_error):
+                            return _unconfirmed(UPDATE_UNCONFIRMED)
                         return "Error updating calendar event. Please try again."
+                elif lost:
+                    return _unconfirmed(UPDATE_UNCONFIRMED)
                 else:
-                    return (
-                        "Google Calendar authentication expired. Please reconnect your Google Calendar from settings."
-                    )
+                    return sign_in_failed(SIGN_IN_EXPIRED, must_reconnect=bool(integration.get('reauth_required')))
             elif e.is_permission_error:
                 return "Google Calendar write access is not available. Please reconnect your Google Calendar from settings with proper permissions."
             else:
                 return f"Error updating calendar event (Google Calendar status {e.status_code}). Please try again."
-        except (httpx.TimeoutException, httpx.ConnectError) as e:
+        except httpx.HTTPError as e:
             _log_failure("Network error updating calendar event", e)
+            if _may_have_happened(e):
+                return _unconfirmed(UPDATE_UNCONFIRMED)
             return "Unable to reach Google Calendar right now. Please try again in a moment."
 
     except Exception as e:

@@ -52,6 +52,15 @@ MAX_ACTION_ITEMS_FOR_LLM = 200
 MAX_RESULT_CHARS = 60000
 
 
+def _read_back(uid: str, action_item_id: str) -> Optional[Dict[str, Any]]:
+    """The row after a write that already succeeded; a failed read must not turn that write into an error."""
+    try:
+        return action_items_db.get_action_item(uid, action_item_id)
+    except Exception as e:
+        logger.error('Action item saved but not read back: %s', type(e).__name__)
+        return None
+
+
 def _cap_action_items_for_llm(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], bool]:
     """Keep at most ``MAX_ACTION_ITEMS_FOR_LLM`` action items for the chat model.
 
@@ -526,9 +535,9 @@ def create_action_item_tool(
         logger.info(f"✅ create_action_item_tool - successfully created action item {action_item_id}")
 
         # Get the created item for confirmation
-        created_item = action_items_db.get_action_item(uid, action_item_id)
+        created_item = _read_back(uid, action_item_id)
         if not created_item:
-            return "Action item created, but couldn't retrieve details."
+            return "Action item created, but couldn't retrieve details. It is saved: do not create it again."
 
         # Build concise confirmation message
         task_desc = created_item.get('description', 'Task')
@@ -728,7 +737,7 @@ def update_action_item_tool(
         logger.info(f"✅ update_action_item_tool - successfully updated action item {action_item_id}")
 
         # Get updated item for confirmation
-        updated_item = action_items_db.get_action_item(uid, action_item_id)
+        updated_item = _read_back(uid, action_item_id)
         if not updated_item:
             return f"Successfully updated action item '{action_item_id}', but couldn't retrieve details."
         result = f"Successfully updated action item: {updated_item.get('description', 'Unknown')}\n"
