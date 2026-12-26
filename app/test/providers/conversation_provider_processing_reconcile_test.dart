@@ -1118,12 +1118,17 @@ void main() {
   test('delete completion from a prior session cannot mutate the new session', () async {
     final delete = Completer<bool>();
     final provider = ConversationProvider(isSignedIn: () => true);
-    provider.conversationDeleteFetcherOverride = (_) => delete.future;
+    final sent = Completer<void>();
+    provider.conversationDeleteFetcherOverride = (_) {
+      sent.complete();
+      return delete.future;
+    };
     addTearDown(provider.dispose);
 
     final oldConversation = _conversation('c1', status: ConversationStatus.completed, title: 'Old account');
     provider.memoriesToDelete[oldConversation.id] = oldConversation;
     provider.deleteConversationOnServer(oldConversation.id);
+    await sent.future;
 
     provider.clearUserData();
     final newConversation = _conversation('c1', status: ConversationStatus.completed, title: 'New account');
@@ -1140,12 +1145,17 @@ void main() {
   test('delete failure from a prior session cannot mutate the new session', () async {
     final delete = Completer<bool>();
     final provider = ConversationProvider(isSignedIn: () => true);
-    provider.conversationDeleteFetcherOverride = (_) => delete.future;
+    final sent = Completer<void>();
+    provider.conversationDeleteFetcherOverride = (_) {
+      sent.complete();
+      return delete.future;
+    };
     addTearDown(provider.dispose);
 
     final oldConversation = _conversation('c1', status: ConversationStatus.completed, title: 'Old account');
     provider.memoriesToDelete[oldConversation.id] = oldConversation;
     provider.deleteConversationOnServer(oldConversation.id);
+    await sent.future;
 
     provider.clearUserData();
     final newConversation = _conversation('c1', status: ConversationStatus.completed, title: 'New account');

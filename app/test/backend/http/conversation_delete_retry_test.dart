@@ -1,7 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/env/env.dart';
+import 'package:omi/services/auth_service.dart';
+
+class _AuthStub implements AuthService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 /// A busy account gate answers DELETE with 409 `account_gate_busy` + Retry-After; the delete waits
 /// and retries within its budget instead of failing (a bulk delete used to lose most of its rows).
@@ -36,6 +46,58 @@ void main() {
     expect(await delete((attempt) => attempt == 1 ? busy('3') : http.Response('', 204)), isTrue);
     expect(attempts, 2);
     expect(waits, [const Duration(seconds: 3)]);
+  });
+
+  for (final change in ['switch', 'return', 'provider closed']) {
+    test('409 retry stops after a session change ($change)', () async {
+      SharedPreferences.setMockInitialValues({'uid': 'A'});
+      await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+      final prefs = SharedPreferencesUtil();
+      final sent = <String>[];
+      var current = true;
+      final result = await deleteConversationServer(
+        'c1',
+        canSend: () => current,
+        send: () async {
+          sent.add(prefs.uid);
+          return sent.length == 1 ? busy('1') : http.Response('', 204);
+        },
+        wait: (_) async {
+          if (change == 'provider closed') {
+            current = false;
+          } else {
+            await prefs.saveString('uid', 'B');
+            if (change == 'return') await prefs.saveString('uid', 'A');
+          }
+        },
+      );
+      expect(sent, ['A']);
+      expect(result, isFalse);
+    });
+  }
+
+  test('the HTTP transport blocks a delete if the account changes during header resolution', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'A'});
+    await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+    Env.overrideApiBaseUrl('https://example.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    var headersBuilt = false;
+    final result = await deleteConversationServer('c1',
+        execution: ApiExecutionSeams(
+          auth: _AuthStub(),
+          headers: (_) async {
+            headersBuilt = true;
+            await SharedPreferencesUtil().saveString('uid', 'B');
+            return {};
+          },
+          transport: (_) async {
+            attempts++;
+            return http.Response('', 204);
+          },
+        ));
+    expect(headersBuilt, isTrue);
+    expect(attempts, 0);
+    expect(result, isFalse);
   });
 
   test('a gate that stays busy gives up at the budget with bounded attempts', () async {

@@ -15,6 +15,8 @@ typedef _HomePage = ({
 extension _ConversationHomeFetch on ConversationProvider {
   int _recordServerPageIds(List<ServerConversation> rows, int storageCount) {
     final prefs = SharedPreferencesUtil();
+    ConversationProvider._acceptedPages.add(rows);
+    prefs.reconcileConversationDeletes(rows);
     var retained = storageCount;
     for (final row in rows) {
       if (prefs.isConversationDeleteConfirmed(row.id)) {

@@ -228,9 +228,12 @@ void main() {
     await readStarted.future;
 
     await day.deleteConversationLocally(target);
-    await day.deleteConversationOnServer(target.id);
+    final deletion = day.deleteConversationOnServer(target.id);
+    // The confirmation is immediate, but eviction queues behind this held merge read.
+    await Future<void>.delayed(Duration.zero);
+    expect(prefs.isConversationDeleteConfirmed(target.id), isTrue);
     read.complete(snapshot);
-    await completion;
+    await Future.wait([completion, deletion]);
 
     expect(home.conversations, [keep]);
     expect((await prefs.loadCachedConversations()).map((c) => c.id), ['keep']);

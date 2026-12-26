@@ -1,0 +1,3 @@
+{
+  "change": "Omi now retries saving your conversation list if you delete a conversation during the save."
+}

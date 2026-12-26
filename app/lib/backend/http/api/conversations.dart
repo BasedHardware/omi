@@ -645,18 +645,26 @@ Duration conversationDeleteRetryDelay(http.Response response, DateTime Function(
 /// [send], [wait] and [now] are test seams.
 Future<bool> deleteConversationServer(
   String conversationId, {
+  bool Function()? canSend,
+  ApiExecutionSeams? execution,
   Future<http.Response?> Function()? send,
   Future<void> Function(Duration)? wait,
   DateTime Function()? now,
 }) async {
+  final prefs = SharedPreferencesUtil();
+  final owner = prefs.uid;
+  final session = prefs.accountSession;
+  bool current() => prefs.accountSession == session && prefs.uid == owner && (canSend?.call() ?? true);
   final clock = now ?? DateTime.now;
   final deadline = clock().add(conversationDeleteRetryBudget);
-  while (true) {
+  while (current()) {
     final response = await (send?.call() ??
         makeApiCall(
           url: '${Env.apiBaseUrl}v1/conversations/$conversationId?cascade=true',
           headers: {},
           method: 'DELETE',
+          canSend: current,
+          execution: execution,
           body: '',
         ));
     if (response == null) return false;
@@ -666,6 +674,7 @@ Future<bool> deleteConversationServer(
     if (clock().add(delay).isAfter(deadline)) return false;
     await (wait?.call(delay) ?? Future<void>.delayed(delay));
   }
+  return false;
 }
 
 Future<bool> unlinkCalendarEvent(String conversationId) async {

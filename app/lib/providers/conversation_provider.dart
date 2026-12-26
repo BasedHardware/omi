@@ -161,9 +161,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, ConversationMergeWatch> _mergeWatchers = {};
   final Map<String, PendingConversationMerge> _pendingMerges = {};
   final Set<String> _mergedAwayConversationIds = {};
-  // Cache read/modify/write and journal retirement are one ordered operation.
-  // Keep the tail across account clears; queued work rechecks its own scope.
-  Future<void> _conversationPersistence = Future<void>.value();
+  // Home and Day share one cache. Serialize the entire read/modify/write for each sign-in.
+  static final _conversationPersistence = <int, Future<void>>{};
+  final _cacheRestores = <int, List<({ServerConversation row, bool refused})>>{};
   String? _mergeJournalOwner;
   String? _mergeJournalOrigin;
   final MergeConversationFetcher _mergeConversationFetcher;
@@ -345,6 +345,17 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _foregroundProbe = foreground;
     _setupMergeListener();
     _loadSettings();
+    _pageSubscription = _acceptedPages.stream.listen((rows) {
+      if (memoriesToDelete.isEmpty) return;
+      final session = SharedPreferencesUtil().conversationCacheSession;
+      for (final row in rows) {
+        final hidden = memoriesToDelete[row.id];
+        if (hidden == null || !_isHomeListRow(row) || row.deleted || row.isMergedDonor) continue;
+        if (_pendingDeletes[row.id]?.cacheSession == session || _sendingDeletes[row.id] == session) {
+          memoriesToDelete[row.id] = row.keepingTranscriptOf(hidden);
+        }
+      }
+    });
     _confirmedDeleteSubscription = _confirmedDeletes.stream.listen((id) {
       if (!SharedPreferencesUtil().isConversationDeleteConfirmed(id)) return;
       if (_conversationServerLoadedIds.remove(id) && _conversationServerOffset > 0) _conversationServerOffset--;
@@ -428,6 +439,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final journalOwner = _mergeJournalOwner ?? SharedPreferencesUtil().uid;
     if (journalOwner.isNotEmpty) unawaited(ConversationMergeJournal.clear(journalOwner));
     _mergedAwayConversationIds.clear();
+    _cacheRestores.clear();
     _mergeJournalOwner = null;
     _mergeJournalOrigin = null;
     _sessionGeneration++;
@@ -1880,7 +1892,11 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// [pendingDeleteWindow] so Undo can restore them, then kept as tombstones through the in-flight
   /// request so a concurrent refresh cannot reinsert them.
   Map<String, ServerConversation> memoriesToDelete = {};
-  final Map<String, ({Timer timer, VoidCallback? onFailure})> _pendingDeletes = {};
+  final Map<String, ({Timer timer, VoidCallback? onFailure, int cacheSession})> _pendingDeletes = {};
+  // A page accepted by Home or Day may contain an edit to a row hidden by the other view.
+  static final _acceptedPages = StreamController<List<ServerConversation>>.broadcast(sync: true);
+  late final StreamSubscription<List<ServerConversation>> _pageSubscription;
+  final _sendingDeletes = <String, int>{};
   static final _confirmedDeletes = StreamController<String>.broadcast();
   late final StreamSubscription<String> _confirmedDeleteSubscription;
 
@@ -1915,6 +1931,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     SiriIntegration.current.queueDelete('conversation', conversation.id);
     _pendingDeletes.remove(conversation.id)?.timer.cancel();
     _pendingDeletes[conversation.id] = (
+      cacheSession: SharedPreferencesUtil().conversationCacheSession,
       timer: Timer(pendingDeleteWindow, () => commitPendingDelete(conversation.id)),
       onFailure: onFailure,
     );
@@ -1951,7 +1968,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final generation = _sessionGeneration;
     final prefs = SharedPreferencesUtil();
     final owner = prefs.uid;
-    final cacheSession = prefs.conversationCacheSession;
+    final cacheSession = pending?.cacheSession ?? prefs.conversationCacheSession;
+    if (cacheSession != prefs.conversationCacheSession) return;
     bool ownsCache() =>
         (generation == _sessionGeneration || generation == _disposedSessionGeneration) &&
         _isSignedIn() &&
@@ -1960,6 +1978,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     bool current() => generation == _sessionGeneration && ownsCache();
 
     final wasLoadedFromServer = _conversationServerLoadedIds.contains(conversationId);
+    var sent = false;
+    _sendingDeletes[conversationId] = cacheSession;
     bool succeeded;
     try {
       succeeded = await (conversationId.startsWith('ondevice-')
@@ -1967,27 +1987,27 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
               Future.value(false))
           : _inServerDeleteTurn(() async {
               // A queued delete must not go out under a different account.
-              if (!_isSignedIn() || prefs.uid != owner) return false;
+              if (!ownsCache() || !await prefs.beginConversationDelete(conversationId)) return false;
+              if (!ownsCache()) return false;
+              sent = true;
               return conversationDeleteFetcherOverride?.call(conversationId) ??
-                  deleteConversationServer(conversationId);
+                  deleteConversationServer(conversationId, canSend: ownsCache);
             }));
     } catch (_) {
       succeeded = false;
     }
+    if (_sendingDeletes[conversationId] == cacheSession) _sendingDeletes.remove(conversationId);
     // A confirmed delete outlives its route, but never its account session.
     if (!ownsCache()) return;
 
     if (!succeeded) {
       final deleted = memoriesToDelete[conversationId];
-      if (deleted != null) {
-        if (current()) {
-          await _restoreDeletedConversation(deleted);
-        } else {
-          await _restoreSiriAfterOptimisticDelete(deleted);
-        }
+      try {
+        if (deleted != null) await _restoreDeletedConversation(deleted, updateLists: current(), refused: sent);
+      } finally {
+        if (sent && ownsCache()) await prefs.finishConversationDelete(owner, conversationId, refused: true);
       }
       if (!ownsCache()) return;
-      _clearDeleteTombstone(conversationId);
       if (current()) notifyListeners();
       pending?.onFailure?.call();
       return;
@@ -2014,6 +2034,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         await persistDeletion;
         if (ownsCache() && await prefs.evictCachedConversation(conversationId) && ownsCache()) {
           _clearDeleteTombstone(conversationId);
+          await prefs.finishConversationDelete(owner, conversationId);
         }
       });
     } catch (error) {
@@ -2077,7 +2098,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final pending = _pendingDeletes.remove(conversation.id);
     if (pending == null) return;
     pending.timer.cancel();
-    await _restoreDeletedConversation(conversation);
+    if (pending.cacheSession != SharedPreferencesUtil().conversationCacheSession) return;
+    await _restoreDeletedConversation(memoriesToDelete[conversation.id] ?? conversation, updateLists: true);
   }
 
   /// Foreground-only list maintenance. Null and `resumed` fetch; `inactive` is already
@@ -2147,6 +2169,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.removeObserver(this);
       _pollLifecycleObserved = false;
     }
+    _pageSubscription.cancel();
     _confirmedDeleteSubscription.cancel();
     _cancelProcessingPlaceholderTimers();
     _processingReconcileTimer?.cancel();
@@ -2521,9 +2544,17 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _queueConversationPersistence(Future<void> Function() action) {
-    final next = _conversationPersistence.then((_) => action());
-    // Let the caller observe a failure, without poisoning later reconciliation.
-    _conversationPersistence = next.catchError((Object _) {});
+    final prefs = SharedPreferencesUtil();
+    final session = prefs.conversationCacheSession;
+    final previous = _conversationPersistence[session] ?? Future<void>.value();
+    final next = previous.then((_) async {
+      if (prefs.conversationCacheSession == session) await action();
+    });
+    // Report failures to the caller while allowing the next operation to run.
+    final tail = _conversationPersistence[session] = next.catchError((Object _) {});
+    unawaited(tail.whenComplete(() {
+      if (identical(_conversationPersistence[session], tail)) _conversationPersistence.remove(session);
+    }));
     return next;
   }
 

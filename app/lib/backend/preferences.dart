@@ -16,7 +16,9 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
+import 'package:omi/backend/conversation_delete_receipt.dart';
 import 'package:omi/backend/preferences_quarantine.dart';
 import 'package:omi/backend/recording_choices.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
@@ -42,6 +44,7 @@ import 'package:omi/utils/conversation_cache_encode.dart';
 import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/env/physical_qualification.dart';
 
+part 'preferences_conversation_deletes.dart';
 part 'preferences_memory_deletes.dart';
 part 'transcription_preference.dart';
 part 'preferences_people.dart';
@@ -149,8 +152,13 @@ class SharedPreferencesUtil {
     _conversationCacheReadSession++;
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
+    ConversationDeletePreferences._active.clear();
+    ConversationDeletePreferences._cleanupNeeded.clear();
+    _uncommittedConversationWrite = null;
+    _unverifiedConversationOwner = false;
     _preferences = await SharedPreferences.getInstance();
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
+    await _instance._recoverRefusedDeletes();
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
     await AnalyticsChoice.load(_preferences!);
@@ -1494,31 +1502,40 @@ class SharedPreferencesUtil {
   List<ServerConversation> get cachedConversations {
     final ownerUid = uid;
     if (ownerUid.isEmpty || cachedConversationsOwner != ownerUid) return [];
-    return _excludeConfirmedConversationDeletes(_decodeCachedList('cachedConversations', ServerConversation.fromJson));
+    return _excludeConversationDeletes(_decodeCachedList('cachedConversations', ServerConversation.fromJson),
+        reading: true);
   }
 
   set cachedConversations(List<ServerConversation> value) {
     _cachedConversationsGeneration++;
-    final conversations = encodeConversationCacheSnapshot(_excludeConfirmedConversationDeletes(value));
+    _cachedConversationsSave++;
+    final conversations = encodeConversationCacheSnapshot(_excludeConversationDeletes(value));
     saveStringList('cachedConversations', conversations);
+    _unverifiedConversationOwner = false;
+    _uncommittedConversationWrite = null;
     saveString(_cachedConversationsOwnerKey, uid);
   }
 
-  /// The account [cachedConversations] holds rows for. Every writer sets it after the rows, so a
-  /// write a kill cut short leaves the previous stamp or none, and Home shows the skeleton rather
-  /// than rows of an account that may no longer be signed in.
+  /// Set after the first list for an account. Same-account replacements leave it in place.
   static const String _cachedConversationsOwnerKey = 'cachedConversationsOwner';
 
-  String get cachedConversationsOwner => getString(_cachedConversationsOwnerKey);
+  static bool _unverifiedConversationOwner = false;
+  String get cachedConversationsOwner => _unverifiedConversationOwner ? '' : getString(_cachedConversationsOwnerKey);
 
   /// Whether Home can count on rows for [ownerUid] before reading them. True only for a cache this
   /// account wrote: one from before accounts were stamped, or another account's, is not.
   bool hasCachedConversationsFor(String ownerUid) =>
-      ownerUid.isNotEmpty && cachedConversationsOwner == ownerUid && getStringList('cachedConversations').isNotEmpty;
+      ownerUid.isNotEmpty &&
+      cachedConversationsOwner == ownerUid &&
+      (getStringList('cachedConversations').isNotEmpty || _restores(ownerUid).isNotEmpty);
 
   /// Bumped by every cache write and by [clear]; an older background write
   /// never lands over a newer write or a sign-out clear.
   static int _cachedConversationsGeneration = 0;
+
+  /// A whole-list save or display clear supersedes an older save. A confirmed deletion only
+  /// changes the generation, so the running save retries without that row.
+  static int _cachedConversationsSave = 0;
   // Clear/init invalidate reads even while their asynchronous cleanup is still
   // running. Ordinary cache refreshes may instead retry the latest snapshot.
   static int _conversationCacheReadSession = 0;
@@ -1540,6 +1557,9 @@ class SharedPreferencesUtil {
       _conversationCacheReadSession,
       ownerUid,
       p?.get(_conversationCacheEvictionKey(ownerUid)),
+      p?.get(_pendingDeleteKey(ownerUid)),
+      _uncommittedConversationWrite,
+      cachedConversationsOwner,
       p?.get('cachedConversations'),
       p?.get('cachedMemories'),
       p?.get('migratedMemories'),
@@ -1547,7 +1567,7 @@ class SharedPreferencesUtil {
   }
 
   /// In-memory confirmations are cleared by [init]; the owner's persisted evictions are what keep a
-  /// confirmed delete hidden across a restart, so both are read (as [_excludeConfirmedConversationDeletes] does).
+  /// confirmed delete hidden across a restart, so both are read (as [_excludeConversationDeletes] does).
   bool isConversationDeleteConfirmed(String id) {
     if (_confirmedConversationDeletes.contains(id)) return true;
     final ownerUid = uid;
@@ -1556,6 +1576,7 @@ class SharedPreferencesUtil {
 
   /// Fence stale writers and persist the confirmed deletion before cache eviction.
   Future<void> recordConfirmedConversationDelete(String id) async {
+    ConversationDeletePreferences._active.remove((uid, id));
     if (_confirmedConversationDeletes.add(id)) _cachedConversationsGeneration++;
     final ownerUid = uid;
     if (ownerUid.isEmpty) return;
@@ -1575,7 +1596,7 @@ class SharedPreferencesUtil {
   /// Restore full history off the UI isolate. A cleared/replaced account never
   /// receives an old completion; a racing cache write gets one fresh attempt.
   /// The synchronous getter remains available to compatibility-only callers.
-  Future<List<ServerConversation>> loadCachedConversations({String? expectedOwnerUid}) async {
+  Future<List<ServerConversation>> loadCachedConversations({String? expectedOwnerUid, bool forRepair = false}) async {
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
     bool current() {
@@ -1623,7 +1644,10 @@ class SharedPreferencesUtil {
         if (_cachedConversationsGeneration != migrationGeneration) return [];
       }
       if (!current()) return [];
-      return _excludeConfirmedConversationDeletes(decoded.conversations);
+      // Repairs must keep temporary copies, including across a restart. They
+      // can see pending rows so they don't overwrite a newer saved edit.
+      final rows = forRepair ? _withRestores(ownerUid, decoded.conversations) : decoded.conversations;
+      return _excludeConversationDeletes(rows, reading: !forRepair);
     }
     // Concurrent live rows are reconciled by the provider. Never publish a
     // superseded cache snapshot merely to complete a best-effort fallback.
@@ -1645,29 +1669,66 @@ class SharedPreferencesUtil {
 
   /// Same as the [cachedConversations] setter, but encodes a large list off the
   /// UI isolate. Rows are stored as Home draws them, without transcripts.
-  Future<void> cacheConversations(List<ServerConversation> value) async {
-    final generation = ++_cachedConversationsGeneration;
+  /// A delete confirmed meanwhile does not drop the save: it runs again without that row, so the
+  /// next start still shows this list. A newer save, a clear or another account ends it.
+  Future<bool> cacheConversations(List<ServerConversation> value) async {
+    final rows = List<ServerConversation>.of(value);
+    final save = ++_cachedConversationsSave;
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
-    bool current() => session == _conversationCacheReadSession && uid == ownerUid;
-    final snapshot = List<ServerConversation>.of(_excludeConfirmedConversationDeletes(value));
-    final encoded =
-        await encodeConversationCacheOffUi(snapshot, threshold: cachedConversationsBackgroundEncodeThreshold);
-    if (generation != _cachedConversationsGeneration || !current()) return;
-    // Remove the old account's stamp before replacing the shared rows. If the app stops after
-    // this point, the rows are unowned and cannot be painted by either account.
-    if (cachedConversationsOwner.isNotEmpty) {
-      if (!await remove(_cachedConversationsOwnerKey) || cachedConversationsOwner.isNotEmpty) {
-        return;
+    bool wanted() => save == _cachedConversationsSave && session == _conversationCacheReadSession && uid == ownerUid;
+    while (wanted()) {
+      final generation = ++_cachedConversationsGeneration;
+      bool current() => generation == _cachedConversationsGeneration && wanted();
+      final encoded = await encodeConversationCacheOffUi(
+        _excludeConversationDeletes(rows),
+        threshold: cachedConversationsBackgroundEncodeThreshold,
+      );
+      if (!current()) continue;
+      // Replacing one value preserves the entire last readable list until storage accepts its successor.
+      final sameOwner = ownerUid.isNotEmpty && cachedConversationsOwner == ownerUid;
+      if (!sameOwner) {
+        // A refused clear can leave another account's stamp on disk even if the plugin forgot it.
+        if (!await remove(_cachedConversationsOwnerKey) || cachedConversationsOwner.isNotEmpty) return false;
+        if (!current()) continue;
       }
+      final saved = await _writeConversationRows(encoded);
+      if (!current()) continue;
+      if (!saved || ownerUid.isEmpty) return saved;
+      if (sameOwner) {
+        if (_restores(ownerUid).isNotEmpty) {
+          await _retireRestores(ownerUid, rows);
+          if (!current()) continue;
+        }
+        return true;
+      }
+      // SharedPreferences updates its map before storage acknowledges the new owner.
+      _unverifiedConversationOwner = true;
+      final stamped = await saveString(_cachedConversationsOwnerKey, ownerUid);
+      if (wanted() && stamped) _unverifiedConversationOwner = false;
+      if (!current()) continue;
+      return stamped;
     }
-    if (generation != _cachedConversationsGeneration || !current()) return;
-    if (!await saveStringList('cachedConversations', encoded) ||
-        generation != _cachedConversationsGeneration ||
-        !current()) {
-      return;
+    return false;
+  }
+
+  // The plugin changes its map before storage answers. Keep the last accepted rows available
+  // to readers and other writers until a replacement succeeds, even across overlapping writes.
+  static ({Object? attempted, List<String> previous})? _uncommittedConversationWrite;
+
+  Future<bool> _writeConversationRows(List<String> rows) async {
+    final session = _conversationCacheReadSession;
+    final previous = getStringList('cachedConversations');
+    final write = saveStringList('cachedConversations', rows);
+    final attempted = _preferences?.get('cachedConversations');
+    _uncommittedConversationWrite = (attempted: attempted, previous: previous);
+    if (!await write) return false;
+    final latest = _uncommittedConversationWrite;
+    if (session == _conversationCacheReadSession && latest != null) {
+      _uncommittedConversationWrite =
+          identical(latest.attempted, attempted) ? null : (attempted: latest.attempted, previous: rows);
     }
-    if (ownerUid.isNotEmpty) await saveString(_cachedConversationsOwnerKey, ownerUid);
+    return true;
   }
 
   /// Removes a confirmed deletion from both the current cache and any legacy
@@ -1689,8 +1750,10 @@ class SharedPreferencesUtil {
         if (generation != _cachedConversationsGeneration) continue;
         // SharedPreferences can reflect an earlier rejected write in memory.
         // Check both snapshots on disk before retiring the persisted marker.
-        final writes =
-            await Future.wait([for (final entry in retained.entries) saveStringList(entry.key, entry.value)]);
+        final writes = await Future.wait([
+          _writeConversationRows(retained['cachedConversations']!),
+          if (retained.containsKey('cachedMemories')) saveStringList('cachedMemories', retained['cachedMemories']!),
+        ]);
         if (!current()) return false;
         if (writes.any((saved) => !saved)) break;
         if (generation != _cachedConversationsGeneration) continue;
@@ -1722,13 +1785,15 @@ class SharedPreferencesUtil {
     return saveStringList(key, {...getStringList(key), id}.toList());
   }
 
-  List<ServerConversation> _excludeConfirmedConversationDeletes(List<ServerConversation> rows) {
+  List<ServerConversation> _excludeConversationDeletes(List<ServerConversation> rows, {bool reading = false}) {
     final ownerUid = uid;
     final ids = {
       ..._confirmedConversationDeletes,
+      if (reading && ownerUid.isNotEmpty) ...getStringList(_pendingDeleteKey(ownerUid)),
       if (ownerUid.isNotEmpty) ...getStringList(_conversationCacheEvictionKey(ownerUid)),
     };
-    return ids.isEmpty ? rows : rows.where((row) => !ids.contains(row.id)).toList();
+    final visible = reading ? _withRestores(ownerUid, rows) : rows;
+    return ids.isEmpty ? visible : visible.where((row) => !ids.contains(row.id)).toList();
   }
 
   List<ServerMessage> get cachedMessages {
@@ -1942,7 +2007,14 @@ class SharedPreferencesUtil {
   void clearAccountDisplayData(String ownerUid) {
     _scopeLegacyUserData(ownerUid);
     _conversationCacheReadSession++;
-    cachedConversations = <ServerConversation>[];
+    ConversationDeletePreferences._active.clear();
+    _cachedConversationsGeneration++;
+    _cachedConversationsSave++;
+    _uncommittedConversationWrite = null;
+    // The incoming uid may already be installed. Never stamp a clear, even if the rows fail to clear.
+    unawaited(remove(_cachedConversationsOwnerKey));
+    unawaited(saveStringList('cachedConversations', const []));
+    _clearRestores(ownerUid);
     cachedMessages = <ServerMessage>[];
     cachedPeople = <Person>[];
     cachedPeopleStatsTruncated = false;
@@ -1960,7 +2032,6 @@ class SharedPreferencesUtil {
     _preferences?.remove('cachedMemories');
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey('cachedMemories', ownerUid));
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey(_yourDaysCacheKey, ownerUid));
-    _preferences?.remove(_cachedConversationsOwnerKey);
   }
 
   static const String _yourDaysCacheKey = 'yourDaysCache';
@@ -2084,6 +2155,10 @@ class SharedPreferencesUtil {
       PhysicalQualification.enabled ? _preferences?.getDouble(key) ?? defaultValue : _readOrDefault(key, defaultValue);
 
   List<String> getStringList(String key, {List<String> defaultValue = const []}) {
+    final pending = _uncommittedConversationWrite;
+    if (key == 'cachedConversations' && pending != null && identical(pending.attempted, _preferences?.get(key))) {
+      return pending.previous;
+    }
     if (PhysicalQualification.enabled) return _preferences?.getStringList(key) ?? defaultValue;
     final value = _preferences?.get(key);
     // A list loaded from disk is List<Object?>, not List<String>; see _isStoredStringList.
@@ -2097,6 +2172,7 @@ class SharedPreferencesUtil {
       if (value != uid) {
         _conversationCacheReadSession++;
         _confirmedConversationDeletes.clear();
+        ConversationDeletePreferences._active.clear();
       }
     }
     final changed = key == 'btDevice' && _preferences?.getString(key) != value;
@@ -2136,6 +2212,8 @@ class SharedPreferencesUtil {
   /// process death part-way through never loses a kept key.
   Future<bool> clear({Set<String> keep = const {}}) async {
     _conversationCacheReadSession++;
+    _uncommittedConversationWrite = null;
+    ConversationDeletePreferences._active.clear();
     // Drop any in-flight background conversation cache write (sign-out, account deletion).
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
