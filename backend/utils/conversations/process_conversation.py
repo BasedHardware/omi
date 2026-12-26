@@ -2443,8 +2443,8 @@ def _deliver_written_action_items(
                 remind(row)
 
     def _date_then_sync():
-        if may_send_tasks(uid, conversation.id):
-            task_dates.ask_then(uid, conversation, result.live, _run_auto_sync)
+        # The date transaction checks the deletion marker before asking. Delivery checks it again.
+        task_dates.ask_then(uid, conversation, result.live, _run_auto_sync)
 
     job = _date_then_sync if asking else _run_auto_sync
     if not after_vectors:

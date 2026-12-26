@@ -8,11 +8,16 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
+import fakeredis
 import pytest
 
+from database import _client, action_item_versions, redis_db
 from database.action_item_refresh_policy import protected_donor
+from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from models.structured import ActionItem
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from utils import executors, task_sync
+from utils.llm.gateway_client import LLM_GATEWAY_USAGE_FEATURE_HEADER, _gateway_usage_headers
 from utils.observability import fallback
 from utils.conversations import action_item_refresh as refresh, process_conversation as writer, task_dates
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -50,10 +55,51 @@ def task(task_id='t1', *cited, **changes):
     return {**row, **CLOCKS, 'provenance': [{'transcript_segment_ids': list(cited or ('s2',))}], **changes}
 
 
+USER = ('users', 'u')
+SOURCE = (*USER, 'conversations', 'c')
+MARKER = (*USER, TOMBSTONES, 'c')
+ITEMS = (*USER, 'action_items')
+
+
+class TaskStore(StrictFirestore):
+    fail_batch = False
+
+    def get_all(self, references, **kwargs):
+        if self.fail_batch and references[0].path[:-1] == ITEMS:
+            raise TimeoutError()
+        return super().get_all(references, **kwargs)
+
+    def saved(self, *tasks):
+        for row in tasks:
+            self.rows[(*ITEMS, row['id'])] = dict(row)
+        return list(tasks)
+
+    @property
+    def tasks(self):
+        return {key[-1]: row for key, row in self.rows.items() if key[:-1] == ITEMS}
+
+    def remove(self, key):
+        self.rows.pop(key, None)
+
+
 @pytest.fixture
-def world(monkeypatch):
-    """The model's answer, what it was asked, and the saved rows it may date."""
-    world = SimpleNamespace(answer=json.dumps({'due': [ANSWER]}), asked=[], rules=[], rows={}, source={}, zone='UTC')
+def no_deleted_conversations(monkeypatch):
+    """Replace conftest's always-empty marker lookup with the real reader on the test store."""
+    world = TaskStore(
+        {
+            USER: {'time_zone': 'UTC', 'default_task_integration': 'todoist'},
+            (*USER, 'task_integrations', 'todoist'): {'connected': True},
+            SOURCE: {},
+        }
+    )
+    monkeypatch.setattr(_client, '_firestore_client', world)
+    return world
+
+
+@pytest.fixture
+def world(no_deleted_conversations, monkeypatch):
+    world = no_deleted_conversations
+    world.answer, world.asked, world.rules = json.dumps({'due': [ANSWER]}), [], []
 
     class Model:
         def invoke(self, messages):
@@ -63,36 +109,12 @@ def world(monkeypatch):
                 raise world.answer
             return SimpleNamespace(content=world.answer() if callable(world.answer) else world.answer)
 
-    def stage(_operation, task_id, patch):
-        world.rows[task_id].update(patch)
-
-    def snapshot(row):
-        return SimpleNamespace(exists=row is not None, to_dict=lambda: row and dict(row), create_time=CREATED)
-
-    items = SimpleNamespace(
-        read_control=lambda: {}, read_snapshot=lambda task_id: snapshot(world.rows.get(task_id)), stage_write=stage
-    )
-    source = SimpleNamespace(get=lambda _fields, transaction: snapshot(world.source))
-    path = SimpleNamespace(collection=lambda _name: path, document=lambda name: source if name == 'c' else path)
-    tx = SimpleNamespace(action_items=items, transaction=None)
-    store = SimpleNamespace(run=lambda write: write(tx), client=path)
-    monkeypatch.setattr(task_dates, 'conversation_tombstoned', lambda *_: False)
-    monkeypatch.setattr(task_dates, 'get_llm', lambda *_a, **_k: Model())
-    monkeypatch.setattr(task_dates, 'FirestoreSpaceStore', lambda _uid: store)
-    monkeypatch.setattr(task_dates, 'bump_action_items_list_version', lambda _uid: None)
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'create_time', CREATED, raising=False)
+    monkeypatch.setattr(action_item_versions, '_redis', lambda: redis)
+    monkeypatch.setattr(redis_db, 'create_bounded_redis_client', lambda _timeout: redis)
+    monkeypatch.setattr(task_dates, 'get_llm', Mock(return_value=Model()))
     monkeypatch.setattr(task_dates, '_room', threading.BoundedSemaphore(task_dates.ROOM))
-    monkeypatch.setattr(task_dates.notification_db, 'get_user_time_zone', lambda _uid: world.zone)
-    monkeypatch.setattr(
-        task_dates.action_items_db,
-        'get_action_items_by_ids',
-        lambda _uid, ids: [dict(world.rows[i]) for i in ids if i in world.rows and not world.rows[i].get('deleted')],
-    )
-
-    def saved(*tasks):
-        world.rows.update({row['id']: dict(row) for row in tasks})
-        return list(tasks)
-
-    world.saved = saved
     return world
 
 
@@ -104,11 +126,7 @@ def test_the_words_give_the_date(case):
     assert (due and due.astimezone(zone).strftime('%Y-%m-%dT%H:%M')) == case['due']
 
 
-def test_dates_use_the_task_route_with_separate_spend_attribution(world, monkeypatch):
-    from utils.llm.gateway_client import LLM_GATEWAY_USAGE_FEATURE_HEADER, _gateway_usage_headers
-
-    model = Mock(wraps=task_dates.get_llm)
-    monkeypatch.setattr(task_dates, 'get_llm', model)
+def test_dates_use_the_task_route_with_separate_spend_attribution(world):
     headers = []
     answer = world.answer
 
@@ -118,19 +136,19 @@ def test_dates_use_the_task_route_with_separate_spend_attribution(world, monkeyp
 
     world.answer = reply
     assert task_dates.give('u', conversation(), world.saved(task())) == {'t1'}
-    model.assert_called_once_with('conv_action_items', request_timeout=15, max_retries=0)
+    task_dates.get_llm.assert_called_once_with('conv_action_items', request_timeout=15, max_retries=0)
     assert headers[0][LLM_GATEWAY_USAGE_FEATURE_HEADER] == 'spoken_task_dates'
 
 
 def test_the_question_holds_the_cited_turns_only(world):
     assert task_dates.give('u', conversation(), world.saved(task())) == {'t1'}
     assert world.asked == ["Turns:\n3. Owner: I'll call her the day after tomorrow.\n\nTask 1 (turn 3): Call Ana"]
-    assert world.rows['t1']['due_at'] == THE_DAY and world.rows['t1']['due_confidence'] == 1.0
+    assert world.tasks['t1']['due_at'] == THE_DAY and world.tasks['t1']['due_confidence'] == 1.0
 
 
 def test_the_date_is_the_servers_change_and_the_next_one_is_the_persons(world):
     task_dates.give('u', conversation(), world.saved(task()))
-    row = world.rows['t1']
+    row = world.tasks['t1']
     assert row['updated_at'] == row['spoken_date_at'] > CREATED and not protected_donor(row, [])
     assert protected_donor({**row, 'updated_at': row['updated_at'] + timedelta(seconds=1)}, [])
     assert protected_donor({**row, 'priority': 'high'}, [])
@@ -142,6 +160,11 @@ def test_others_promises_are_named_only_when_the_owners_voice_is_known(world):
         task_dates.give('u', conversation(*rows), world.saved(task()))
     known, unknown = world.rules
     assert known == task_dates.RULES % task_dates.OTHERS and unknown == task_dates.RULES % ''
+
+
+def test_speaker_labels_come_from_the_whole_conversation():
+    rows = [segment(1, speaker_id=71), segment(3, 'Tomorrow.', speaker_id=82, speaker='SPEAKER_82')]
+    assert task_dates.question(rows, [(task(), [1])]) == 'Turns:\n2. Speaker B: Tomorrow.\n\nTask 1 (turn 2): Call Ana'
 
 
 def test_a_long_turn_is_cut(world):
@@ -173,7 +196,7 @@ MERGED = {'merge_metadata': {'source_details': [{'started_at': '2026-11-04T15:20
     ids=['no zone', 'bad zone', 'untrusted clock', 'no start', 'merged without a start'],
 )
 def test_no_question_without_a_real_clock(world, zone, changes):
-    world.zone = zone
+    world.rows[USER]['time_zone'] = zone
     assert task_dates.give('u', conversation(**changes), world.saved(task())) == set() and world.asked == []
 
 
@@ -188,13 +211,13 @@ def test_no_date_from_a_turn_without_a_moment(world, rows):
 
 def test_tomorrow_is_counted_where_the_recording_was_made(world):
     said = datetime(2030, 1, 8, 7, 30, tzinfo=timezone.utc)  # Monday 23:30 in Los Angeles, Tuesday in London
-    world.zone = 'Europe/London'
+    world.rows[USER]['time_zone'] = 'Europe/London'
     world.answer = json.dumps({'due': [{'task': 1, 'words': 'tomorrow', 'day': 'tomorrow'}]})
     for place, day in (('America/Los_Angeles', 8), ('Nowhere/Here', 9), (None, 9)):
         there = conversation(segment(2, 'I\'ll call her tomorrow.'), started_at=said, capture_timezone=place)
         assert task_dates.give('u', there, world.saved(task())) == {'t1'}
         zone = ZoneInfo('America/Los_Angeles' if day == 8 else 'Europe/London')
-        assert world.rows['t1']['due_at'] == datetime(2030, 1, day, 9, tzinfo=zone)
+        assert world.tasks['t1']['due_at'] == datetime(2030, 1, day, 9, tzinfo=zone)
 
 
 def test_a_turn_counts_from_its_own_moment(world):
@@ -223,7 +246,7 @@ def test_a_turn_counts_from_its_own_moment(world):
 def test_a_bad_answer_is_no_date(world, answer):
     world.answer = answer
     assert task_dates.give('u', conversation(), world.saved(task())) == set()
-    assert len(world.asked) == 1 and world.rows['t1']['due_at'] is None
+    assert len(world.asked) == 1 and world.tasks['t1']['due_at'] is None
 
 
 def test_words_of_the_turn_before_are_not_this_tasks(world):
@@ -257,12 +280,12 @@ def test_what_a_person_did_meanwhile_stands(world, meanwhile):
     rows = world.saved(task())
 
     def answer():
-        world.rows['t1'].update(meanwhile) if meanwhile else world.rows.clear()
+        world.tasks['t1'].update(meanwhile) if meanwhile else world.remove((*ITEMS, 't1'))
         return json.dumps({'due': [ANSWER]})
 
     world.answer = answer
     assert task_dates.give('u', conversation(), rows) == set()
-    assert world.rows.get('t1', {}).get('due_at') == (meanwhile or {}).get('due_at')
+    assert world.tasks.get('t1', {}).get('due_at') == (meanwhile or {}).get('due_at')
 
 
 @pytest.mark.parametrize(
@@ -271,13 +294,16 @@ def test_what_a_person_did_meanwhile_stands(world, meanwhile):
 @pytest.mark.parametrize('when', ['before', 'during'])
 def test_a_conversation_that_is_gone_gives_no_date(world, source, when):
     def go():
-        world.source = source
+        if source is None:
+            world.remove(SOURCE)
+        else:
+            world.rows[SOURCE] = source
         return json.dumps({'due': [ANSWER]})
 
     world.answer = go
     if when == 'before':
         go()
-    assert task_dates.give('u', conversation(), world.saved(task())) == set() and world.rows['t1']['due_at'] is None
+    assert task_dates.give('u', conversation(), world.saved(task())) == set() and world.tasks['t1']['due_at'] is None
     assert len(world.asked) == (when == 'during')
 
 
@@ -298,31 +324,46 @@ def test_the_switch(world, monkeypatch):
 
 
 @pytest.fixture
-def written(world, monkeypatch):
-    """The real task writer on the same rows. ``jobs`` wait until they are run; ``log`` is what leaves the server."""
-    world.jobs, world.log, world.old = [], [], []
+def delivery(world, monkeypatch):
+    """Both writers deliver into the same reminder and task-app recorders."""
+    world.log, world.pool = [], None
+
+    async def export(uid, items):
+        if world.pool:
+            return await task_sync.auto_sync_action_items_batch(uid, items)
+        world.log.append(('export', [(row['id'], row['due_at']) for row in items]))
+
+    def remind(**message):
+        world.log.append(('reminder', message['action_item_id'], message['due_at']))
+
+    for module, reminder in ((writer, 'send_action_item_data_message'), (refresh, 'dispatch_action_item_reminder')):
+        monkeypatch.setattr(module, reminder, remind)
+        monkeypatch.setattr(module, 'auto_sync_action_items_batch', export)
+    return world
+
+
+@pytest.fixture
+def written(delivery, monkeypatch):
+    """Run deferred work explicitly, except when testing shutdown on the real pools."""
+    world = delivery
+    world.jobs, world.old, world.rewrite = [], [], None
 
     def replace(_uid, _cid, data):
+        if world.rewrite:
+            return world.rewrite
         made = world.saved(*({**row, 'id': f't{n}'} for n, row in enumerate(data, 1)))
         return writer.Rewrite(live=made, created=[] if world.old else [row['id'] for row in made], kept=len(world.old))
 
-    async def export(_uid, items):
-        world.log.append(('export', *(item['due_at'] for item in items)))
+    def submit(_executor, job):
+        if world.pool:
+            return executors.submit_with_context(world.pool, job)
+        world.jobs.append(job)
 
     monkeypatch.setattr(writer.action_item_refresh_db, 'replace', replace)
-    for quiet in ('delete_action_item_vectors_batch', 'upsert_action_item_vectors_batch', 'emit_product_event'):
+    for quiet in ('upsert_action_item_vectors_batch', 'emit_product_event'):
         monkeypatch.setattr(writer, quiet, lambda *_a, **_k: None)
     monkeypatch.setattr(writer, 'preserve_refresh_tasks', lambda *_: False)
-    monkeypatch.setattr(writer, 'deleted_after_wait', lambda *_: False)
-    monkeypatch.setattr(writer, 'may_send_tasks', lambda *_: True)
-    monkeypatch.setattr(writer, 'skip_old_creation', lambda *_a, **_k: False)
-    monkeypatch.setattr(writer, 'skip_old_export', lambda *_: False)
-    monkeypatch.setattr(writer, 'conversation_ended_at', lambda *_: START)
-    monkeypatch.setattr(writer, 'auto_sync_action_items_batch', export)
-    monkeypatch.setattr(writer, 'submit_with_context', lambda _executor, job, *_a: world.jobs.append(job))
-    monkeypatch.setattr(
-        writer, 'send_action_item_data_message', lambda **m: world.log.append(('reminder', m['due_at']))
-    )
+    monkeypatch.setattr(writer, 'submit_with_context', submit)
 
     def write(trigger=ProcessingTrigger.CAPTURE_END, **kwargs):
         item = ActionItem(description='Call Ana', source_segment_ids=['s2'], updated_at=CLOCKS['updated_at'])
@@ -339,25 +380,25 @@ def written(world, monkeypatch):
 
 def test_the_question_waits_for_the_tasks_and_the_export_for_the_question(written):
     written.write()
-    assert written.rows['t1']['due_at'] is None and written.asked == []  # saved, and nothing waits for a model
+    assert written.tasks['t1']['due_at'] is None and written.asked == []  # saved, and nothing waits for a model
     written.run()
-    assert len(written.asked) == 1 and written.rows['t1']['due_at'] == THE_DAY
-    assert written.log == [('export', THE_DAY), ('reminder', THE_DAY.isoformat())]
+    assert len(written.asked) == 1 and written.tasks['t1']['due_at'] == THE_DAY
+    assert written.log == [('export', [('t1', THE_DAY)]), ('reminder', 't1', THE_DAY.isoformat())]
 
 
 @pytest.mark.parametrize(
     'meanwhile,log',
     [
-        ({'due_at': THE_DAY + timedelta(days=9)}, [('export', THE_DAY + timedelta(days=9))]),
-        ({'completed': True}, [('export',)]),
-        ({'deleted': True}, [('export',)]),
-        ({'apple_reminder_id': 'a'}, [('export',)]),
+        ({'due_at': THE_DAY + timedelta(days=9)}, [('export', [('t1', THE_DAY + timedelta(days=9))])]),
+        ({'completed': True}, [('export', [])]),
+        ({'deleted': True}, [('export', [])]),
+        ({'apple_reminder_id': 'a'}, [('export', [])]),
     ],
     ids=['dated', 'finished', 'deleted', 'linked'],
 )
 def test_the_export_has_what_the_person_did_during_the_question(written, meanwhile, log):
     def answer():
-        written.rows['t1'].update(meanwhile, updated_at=THE_DAY)
+        written.tasks['t1'].update(meanwhile, updated_at=THE_DAY)
         return json.dumps({'due': [ANSWER]})
 
     written.answer = answer
@@ -366,36 +407,33 @@ def test_the_export_has_what_the_person_did_during_the_question(written, meanwhi
     assert written.log == log
 
 
-def test_without_room_the_tasks_are_exported_at_once(written, monkeypatch):
-    counter = Mock()
-    monkeypatch.setattr(fallback, 'OMI_FALLBACK_TOTAL', counter)
-    monkeypatch.setattr(task_dates, '_room', threading.BoundedSemaphore(1))
-    written.write()
-    with task_dates._room:
-        written.run()
-    assert written.asked == [] and written.log == [('export', None)]
-    counter.labels.assert_called_once_with(
+def test_without_room_the_tasks_are_exported_at_once(written):
+    counter = fallback.OMI_FALLBACK_TOTAL.labels(
         component='conversation_notes',
         from_mode='spoken_task_dates',
         to_mode='undated_tasks',
         reason='capacity_full',
         outcome='degraded',
     )
-    counter.labels.return_value.inc.assert_called_once_with()
+    before = counter._value.get()
+    written.write()
+    for _ in range(task_dates.ROOM):
+        assert task_dates._room.acquire(blocking=False)
+    written.run()
+    task_dates._room.release()
+    assert written.asked == [] and written.log == [('export', [('t1', None)])]
+    assert counter._value.get() == before + 1
     written.write()
     written.run()
     assert len(written.asked) == 1
 
 
-def test_tasks_that_cannot_be_read_again_are_exported_as_written(written, monkeypatch):
-    def down(*_args):
-        raise TimeoutError()
-
+def test_tasks_that_cannot_be_read_again_are_exported_as_written(written):
     written.write()
-    monkeypatch.setattr(task_dates.action_items_db, 'get_action_items_by_ids', down)
+    written.fail_batch = True
     with pytest.raises(TimeoutError):
         written.run()
-    assert written.log == [('export', None)]
+    assert written.log == [('export', [('t1', None)])]
 
 
 def test_a_shutdown_during_the_question_loses_no_export(written, monkeypatch):
@@ -413,15 +451,9 @@ def test_a_shutdown_during_the_question_loses_no_export(written, monkeypatch):
         return {'success': True}
 
     written.answer = answer
-    monkeypatch.setattr(writer, 'submit_with_context', executors.submit_with_context)
-    monkeypatch.setattr(writer, 'postprocess_executor', pools[0])
-    monkeypatch.setattr(writer, 'auto_sync_action_items_batch', task_sync.auto_sync_action_items_batch)
+    written.pool = pools[0]
     monkeypatch.setattr(task_sync, 'db_executor', pools[1])
     monkeypatch.setattr(task_sync, 'create_task_internal', create)
-    monkeypatch.setattr(task_sync.users_db, 'get_default_task_integration', lambda _uid: 'todoist')
-    monkeypatch.setattr(task_sync.users_db, 'get_task_integration', lambda *_: {'connected': True})
-    monkeypatch.setattr(task_sync.action_items_db, 'get_action_item', lambda _uid, task_id: written.rows[task_id])
-    monkeypatch.setattr(task_sync.action_items_db, 'update_action_item', lambda *_: True)
     written.write()
     assert asking.wait(10)
     threading.Timer(0.2, may_answer.set).start()
@@ -446,15 +478,15 @@ def test_a_failed_question_still_exports(written):
     written.answer = TimeoutError()
     written.write()
     written.run()
-    assert written.log == [('export', None)]
+    assert written.log == [('export', [('t1', None)])]
 
 
 @pytest.mark.parametrize('trigger', [ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.MERGE])
 def test_tasks_that_are_written_again_are_not_asked_about(written, trigger):
     written.write(trigger)
     written.run()
-    assert written.asked == [] and written.rows['t1']['due_at'] is None
-    assert written.log == [('export', None)]
+    assert written.asked == [] and written.tasks['t1']['due_at'] is None
+    assert written.log == [('export', [('t1', None)])]
 
 
 @pytest.mark.parametrize('had_tasks,asks', [(False, 1), (True, 0)])
@@ -463,29 +495,32 @@ def test_recovery_asks_only_on_the_first_write(written, had_tasks, asks):
     written.old = [{**task('old'), 'description': 'Buy bread'}] if had_tasks else []
     written.write(trigger)
     written.run()
-    assert len(written.asked) == asks and written.log[0] == ('export', THE_DAY if asks else None)
+    assert len(written.asked) == asks and written.log[0] == ('export', [('t1', THE_DAY if asks else None)])
 
 
-def test_nothing_leaves_when_the_conversation_is_deleted_during_the_question(written, monkeypatch):
-    monkeypatch.setattr(writer, 'may_send_tasks', lambda *_: not written.asked)
+def test_nothing_leaves_when_the_conversation_is_deleted_during_the_question(written):
+    def answer():
+        written.rows[MARKER] = {}
+        return json.dumps({'due': [ANSWER]})
+
+    written.answer = answer
     written.write()
     written.run()
     assert len(written.asked) == 1 and written.log == []
 
 
-def test_a_mixed_retry_exports_both_without_asking(written, monkeypatch):
+def test_a_mixed_retry_exports_both_without_asking(written):
     live = written.saved(task('old', description='Pay rent'), task())
-    result = writer.Rewrite(live=live, created=['t1'])
-    monkeypatch.setattr(writer.action_item_refresh_db, 'replace', lambda *_: result)
+    written.rewrite = writer.Rewrite(live=live, created=['t1'])
     written.write(ProcessingTrigger.SERVER_RECOVERY)
     written.run()
-    assert written.asked == [] and written.log == [('export', None, None)]
+    assert written.asked == [] and written.log == [('export', [('old', None), ('t1', None)])]
 
 
 def test_a_retry_does_not_pay_twice(written, monkeypatch):
     written.answer = '{"due": []}'  # Still undated at retry, yet it was already asked about.
     written.write()
-    written.old = [{**written.rows['t1'], 'conversation_id': 'c'}]
+    written.old = [{**written.tasks['t1'], 'conversation_id': 'c'}]
     written.write()
     written.run()
     assert len(written.asked) == 1
@@ -501,57 +536,48 @@ def test_a_retry_does_not_pay_twice(written, monkeypatch):
     assert len(written.asked) == 2
 
 
-def test_a_task_that_a_later_sync_adds_is_asked_about_before_it_is_delivered(world, monkeypatch):
-    log = []
-
-    async def export(_uid, rows):
-        log.append(('export', rows[0]['due_at']))
-
-    rows = world.saved({**task(), 'status': 'active'})
-    monkeypatch.setattr(refresh.refresh_db, 'pending_rows', lambda *_: rows)
-    monkeypatch.setattr(refresh, 'dispatch_action_item_reminder', lambda **m: log.append(('reminder', m['due_at'])))
-    monkeypatch.setattr(refresh, 'skip_old_export', lambda *_: False)
-    monkeypatch.setattr(refresh, 'may_send_tasks', lambda *_: True)
-    monkeypatch.setattr(refresh, 'auto_sync_action_items_batch', export)
+def test_a_task_that_a_later_sync_adds_is_asked_about_before_it_is_delivered(delivery):
+    rows = delivery.saved({**task(), 'status': 'active'})
     refresh._deliver('u', 'c', rows, START, conversation=conversation())
-    assert log == [('reminder', THE_DAY.isoformat()), ('export', THE_DAY)]
+    assert delivery.log == [('reminder', 't1', THE_DAY.isoformat()), ('export', [('t1', THE_DAY)])]
 
 
-def test_a_later_sync_delivers_the_tasks_as_they_stand_after_the_question(world, monkeypatch):
-    log, soon = [], THE_DAY + timedelta(days=1)
-
-    async def export(_uid, rows):
-        log.append(('export', [row['id'] for row in rows]))
+def test_a_later_sync_delivers_the_tasks_as_they_stand_after_the_question(delivery):
+    soon = THE_DAY + timedelta(days=1)
 
     def answer():
-        world.rows['t1'].update(completed=True, updated_at=THE_DAY)
-        world.rows['t2'].update(completed=True, updated_at=THE_DAY)
+        delivery.tasks['t1'].update(completed=True, updated_at=THE_DAY)
+        delivery.tasks['t2'].update(completed=True, updated_at=THE_DAY)
         return json.dumps({'due': [ANSWER]})
 
-    world.answer = answer
-    rows = world.saved(task(), task('t2', due_at=soon), task('t3', due_at=soon))
-    monkeypatch.setattr(refresh.refresh_db, 'pending_rows', lambda *_: rows)
-    monkeypatch.setattr(refresh, 'dispatch_action_item_reminder', lambda **m: log.append(m['action_item_id']))
-    monkeypatch.setattr(refresh, 'skip_old_export', lambda *_: False)
-    monkeypatch.setattr(refresh, 'may_send_tasks', lambda *_: True)
-    monkeypatch.setattr(refresh, 'auto_sync_action_items_batch', export)
+    delivery.answer = answer
+    rows = delivery.saved(task(), task('t2', due_at=soon), task('t3', due_at=soon))
     refresh._deliver('u', 'c', rows, START, conversation=conversation())
-    assert log == ['t3', ('export', ['t3'])]
-    # Deleted during the question: checked before it, and again before anything leaves.
-    log.clear(), world.rows.clear()
-    world.answer = json.dumps({'due': []})
-    rows, open_until = world.saved(task('t4'), task('t5', due_at=soon)), iter([True, False])
-    monkeypatch.setattr(refresh, 'may_send_tasks', lambda *_: next(open_until))
+    assert delivery.log == [('reminder', 't3', soon.isoformat()), ('export', [('t3', soon)])]
+
+    def delete():
+        delivery.rows[MARKER] = {}
+        return json.dumps({'due': []})
+
+    delivery.log.clear()
+    delivery.answer = delete
+    rows = delivery.saved(task('t4'), task('t5', due_at=soon))
     refresh._deliver('u', 'c', rows, START, conversation=conversation())
-    assert log == [] and len(world.asked) == 2 and not list(open_until)
+    assert delivery.log == [] and len(delivery.asked) == 2
 
 
 @pytest.mark.parametrize('before', [True, False])
-def test_a_deletion_marker_prevents_the_question_or_its_save(world, monkeypatch, before):
-    monkeypatch.setattr(task_dates, 'conversation_tombstoned', lambda *_: before or bool(world.asked))
+def test_a_deletion_marker_prevents_the_question_or_its_save(world, before):
+    def delete():
+        world.rows[MARKER] = {}
+        return json.dumps({'due': [ANSWER]})
+
+    if before:
+        delete()
+    world.answer = delete
     assert not task_dates.give('u', conversation(), world.saved(task()))
     assert len(world.asked) == (0 if before else 1)
-    assert world.rows['t1']['due_at'] is None
+    assert world.tasks['t1']['due_at'] is None
 
 
 def test_earlier_account_generation_is_never_asked_about(world):
@@ -559,8 +585,8 @@ def test_earlier_account_generation_is_never_asked_about(world):
     assert not world.asked
 
 
-def test_deletion_while_queued_prevents_the_first_question(written, monkeypatch):
+def test_deletion_while_queued_prevents_the_first_question(written):
     written.write()
-    monkeypatch.setattr(writer, 'may_send_tasks', lambda *_: False)
+    written.rows[MARKER] = {}
     written.run()
     assert not written.asked and not written.log

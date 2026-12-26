@@ -28,6 +28,7 @@ from database.conversation_effect_fence import conversation_tombstoned
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import track_usage
 from utils.observability.fallback import record_fallback
+from utils.speakers.display import display_participants
 
 logger = logging.getLogger(__name__)
 
@@ -130,8 +131,9 @@ def undated(conversation: Any, tasks: Tasks) -> list[Asked]:
 
 
 def question(rows: Sequence[Any], asked: Sequence[Asked]) -> str:
+    speakers = display_participants(rows, owner_name='Owner')
     shown = sorted({n for _, cited in asked for n in cited})
-    lines = [f'{n + 1}. {"Owner" if rows[n].is_user else rows[n].speaker}: {rows[n].text[:TURN_CHARS]}' for n in shown]
+    lines = [f'{n + 1}. {speakers.label(rows[n])}: {rows[n].text[:TURN_CHARS]}' for n in shown]
     tasks = [
         f'Task {number} (turn {", ".join(str(n + 1) for n in cited)}): {task["description"]}'
         for number, (task, cited) in enumerate(asked, 1)
@@ -188,10 +190,12 @@ def undelivered(rows: Tasks) -> list[dict[str, Any]]:
 def give(uid: str, conversation: Any, tasks: Tasks) -> set[str]:
     """Ask once about tasks that were just saved, save the dates, and return the ids that got one. Never raises."""
     try:
-        spoken = turns(conversation, uid)
-        kept = _save(uid, conversation.id, tasks, {}) if spoken else set()
-        asked = undated(conversation, [task for task in tasks if task['id'] in kept])
-        if not asked:
+        candidates = undated(conversation, tasks)
+        if not candidates or not (spoken := turns(conversation, uid)):
+            return set()
+        kept = _save(uid, conversation.id, [task for task, _ in candidates], {})
+        asked = [(task, cited) for task, cited in candidates if task['id'] in kept]
+        if not asked or not default_on(KILL_SWITCH_ENV):
             return set()
         rows = conversation.transcript_segments
         with track_usage(uid, 'spoken_task_dates'):
@@ -212,7 +216,9 @@ def give(uid: str, conversation: Any, tasks: Tasks) -> set[str]:
             found = {due_at(answer, said, now) for answer in mine}
             if len(found) == 1 and (due := found.pop()):
                 dates[task['id']] = due
-        return _save(uid, conversation.id, tasks, dates) & dates.keys() if dates else set()
+        if not dates:
+            return set()
+        return _save(uid, conversation.id, [task for task, _ in asked if task['id'] in dates], dates)
     except Exception as error:
         logger.warning('event=spoken_task_dates outcome=failed exception_type=%s', type(error).__name__)
         return set()
@@ -230,7 +236,7 @@ def _save(uid: str, conversation_id: str, tasks: Tasks, dates: Mapping[str, date
     def write(tx: Any) -> set[str]:
         if conversation_tombstoned(tx.transaction, store.client, uid, conversation_id):
             return set()
-        row = source.get(['deleted', 'discarded', 'sync_merged_into'], transaction=tx.transaction)
+        row = source.get(field_paths=['deleted', 'discarded', 'sync_merged_into'], transaction=tx.transaction)
         if not default_on(KILL_SWITCH_ENV) or not row.exists or any((row.to_dict() or {}).values()):
             return set()
         generation = tx.action_items.read_control().get('account_generation', 0)

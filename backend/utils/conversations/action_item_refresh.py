@@ -9,7 +9,6 @@ on an ambiguous provider outcome. The legacy writer handles all other triggers.
 from __future__ import annotations
 
 import asyncio
-from functools import partial
 import logging
 from typing import Any, Callable
 
@@ -108,15 +107,17 @@ def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at: Any, co
     if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
         return
     rows = task_dates.undelivered(refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows]))
-    send = partial(_send, uid, conversation_id, ended_at)
-    if conversation is None:
-        return send(rows, set())
-    task_dates.ask_then(uid, conversation, rows, send)
+    if conversation is None or not task_dates.undated(conversation, rows):
+        return _send(uid, conversation_id, ended_at, rows)
+
+    def after_question(current, _dated):
+        if may_send_tasks(uid, conversation_id):
+            _send(uid, conversation_id, ended_at, current)
+
+    task_dates.ask_then(uid, conversation, rows, after_question)
 
 
-def _send(uid: str, conversation_id: str, ended_at: Any, rows: Any, _dated: set[str]) -> None:
-    if not may_send_tasks(uid, conversation_id):  # Again: the question took its time.
-        return
+def _send(uid: str, conversation_id: str, ended_at: Any, rows: Any) -> None:
     for row in rows:
         if row.get('due_at') and not late_reminder_passed(conversation_id, row['due_at']):
             dispatch_action_item_reminder(
