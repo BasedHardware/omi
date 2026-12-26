@@ -69,6 +69,7 @@ on:
           - worker-env-primary
           - worker-t4-repin
           - record-seal-image-only
+          - record-seal-cronjob-plan
           - worker-env-only
           - worker-env-fixture-inverse
           - publish-only
@@ -237,7 +238,7 @@ jobs:
   # this job's digest and source, so the admitted image is exactly the one deployed.
   batch-worker-provenance:
     if: >-
-      inputs.mode != 'record-seal-image-only' &&
+      inputs.mode != 'record-seal-image-only' && inputs.mode != 'record-seal-cronjob-plan' &&
       github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker'
       && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
       && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && inputs.mode != 'worker-t4-repin'
@@ -410,7 +411,7 @@ jobs:
 
   deploy:
     if: >-
-      inputs.mode != 'record-seal-image-only' &&
+      inputs.mode != 'record-seal-image-only' && inputs.mode != 'record-seal-cronjob-plan' &&
       !cancelled()
       && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'
       && (needs.batch-worker-provenance.result == 'success' || needs.batch-worker-provenance.result == 'skipped')
@@ -895,7 +896,9 @@ jobs:
           IMAGE_DIGEST: ${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest }}
         run: |
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
+            CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+              --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
               -f "./$TARGET_VALUES" --set-string "image.digest=${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
             if [[ "$DEPLOY_ENV" == "prod" ]]; then
@@ -913,13 +916,17 @@ jobs:
                 --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml \
                 --image-digest "$IMAGE_DIGEST"
             else
+              CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
               helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+                --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
                 -f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY" \
                 --set-string image.tag= --set-string "image.digest=$IMAGE_DIGEST" \
                 --atomic --wait --timeout 15m
             fi
           else
+            CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+              --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
               -f "./$TARGET_VALUES" --set-string "image.tag=${{ steps.vars.outputs.short_sha }}"
           fi
 
@@ -999,6 +1006,7 @@ jobs:
           TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
           EXPECTED_DIGEST: ${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          WORKER_ROLLBACK: ${{ inputs.preserve_live_worker == true && inputs.worker_rollback_receipt != '' }}
         run: |
           # The deploy action writes a static token. Keep its cluster and CA, and use
           # the WIF credential source for fresh tokens during verification and diagnostics.
@@ -1040,6 +1048,17 @@ jobs:
             local target="$1" remaining output
             while (( (remaining = rollout_deadline - SECONDS) > 0 )); do
               local request_budget=$((remaining < 30 ? remaining : 30))
+              # HPA scale-up can keep rollout status waiting for a GPU even after
+              # every old replica is gone. Defer the gap to the strict pod report.
+              if [[ "$WORKER_ROLLBACK" == true && "$target" == "$TARGET_RELEASE" ]]; then
+                output="$(read_cluster get "deploy/$target" -o json)" || return 1
+                if jq -e '.status.observedGeneration == .metadata.generation and
+                          .status.replicas == .spec.replicas and .status.updatedReplicas == .spec.replicas and
+                          .status.availableReplicas > 0 and .status.availableReplicas < .spec.replicas' <<< "$output" >/dev/null; then
+                  echo "All replicas updated. Checking rollback images and unavailable pods separately."
+                  return 0
+                fi
+              fi
               # --watch=false uses kubectl's rollout verdict with a fresh client each time.
               output="$(read_cluster rollout status "deploy/$target" --watch=false --timeout="${request_budget}s")" || return 1
               printf '%s\n' "$output"
@@ -1081,7 +1100,7 @@ jobs:
               echo "::error::deploy/$TARGET_RELEASE rolled out $deployed_image, not the expected digest $EXPECTED_DIGEST"
               exit 1
             fi
-            echo "deploy/$TARGET_RELEASE is ready on $EXPECTED_DIGEST"
+            echo "deploy/$TARGET_RELEASE template uses $EXPECTED_DIGEST"
           fi
           # The T4 stockout fallback keeps its operator-set replicas across upgrades;
           # when it is serving, it must roll out the same digest too.
@@ -1105,7 +1124,10 @@ jobs:
               echo "deploy/$fallback ($fallback_replicas replicas) is ready"
             fi
           fi
-          report
+          # Receipt verification precedes the strict rollback report.
+          if [[ "$WORKER_ROLLBACK" != true ]]; then
+            report
+          fi
 
       # The step conclusion is the deployer's machine-readable failure signal.
       - name: GKE rollout credential expired
@@ -1121,6 +1143,14 @@ jobs:
           python3 .github/worker-workflow/.github/scripts/worker_image_only.py verify \
             --rollback-digest "$ROLLBACK_DIGEST" \
             --receipt "$RUNNER_TEMP/worker-image-receipt.json"
+
+      - name: Verify worker rollback pod images and health
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_rollback_receipt != '' && inputs.worker_dry_run != true
+        env:
+          IMAGE_DIGEST: ${{ steps.promote.outputs.image_digest }}
+        run: |
+          timeout 1440 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
+            --env prod --include-gke --gke-service batch-pipeline-worker --worker-rollback-digest "${IMAGE_DIGEST:?}"
 
       - name: Dry-run the dormant T4 image repin
         if: inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply' && steps.proof.outcome == 'success'
@@ -1202,3 +1232,50 @@ jobs:
         with:
           enabled: ${{ vars.RECORD_SEAL_IMAGE_ENABLED }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+
+  record-seal-cronjob-plan:
+    if: inputs.mode == 'record-seal-cronjob-plan' && github.ref == 'refs/heads/main'
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+      id-token: write
+    env:
+      WORKER_IMAGE_ONLY_DRY_RUN: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/record_seal_plan.py
+            /.github/scripts/worker_image_only.py
+            /.github/scripts/admit_producer_proof.py
+      - name: Require reviewed plan and live Release controls
+        id: controls
+        env:
+          RELEASE_CONTROL_URL: ${{ secrets.RECORD_SEAL_PLAN_CONTROL_URL }}
+        run: python3 .github/scripts/record_seal_plan.py check
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: gcloud auth configure-docker gcr.io --quiet
+      - uses: google-github-actions/get-gke-credentials@v3
+        with:
+          project_id: based-hardware
+          location: us-central1
+          cluster_name: prod-omi-gke
+      - name: Verify pinned build and rehearse three templates
+        env:
+          CONTROL_BINDING: ${{ steps.controls.outputs.binding }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_CONTROL_URL: ${{ secrets.RECORD_SEAL_PLAN_CONTROL_URL }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/record_seal_plan.py plan | tee -a "$GITHUB_STEP_SUMMARY"

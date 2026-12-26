@@ -208,6 +208,14 @@ class Subscription {
 
   bool get billedByPlay => provider == 'play';
 
+  /// Whether the server will remind this reader before the first charge: a Stripe trial that goes on
+  /// to a charge. Stripe asks for it three days before the end, so a shorter rest gets none.
+  bool trialReminderComes([DateTime? now]) =>
+      status == SubscriptionStatus.active &&
+      hasRecurringStripeSubscription &&
+      !cancelAtPeriodEnd &&
+      (trialEnd ?? 0) > (now ?? DateTime.now()).add(const Duration(days: 3)).millisecondsSinceEpoch ~/ 1000;
+
   /// True when this entitlement is backed by a recurring Stripe subscription
   /// (`sub_...`). Granted plans (missing id or one-time `pi_...` org grants) and
   /// Google Play plans have no recurring Stripe subscription to modify or cancel.
@@ -482,12 +490,17 @@ class ProcessingBacklog {
     this.exceedsRemaining = false,
   });
 
+  int get waitingCount => heldAudioCount + deferredConversations;
   int get waitingSeconds => heldAudioSeconds + deferredSeconds;
 
   bool get isCapped => state == 'capped';
   bool get isWaitingChoice => state == 'waiting_choice';
   bool get isProcessing => state == 'processing';
   bool get isVisible => isCapped || isWaitingChoice || isProcessing;
+
+  /// Nothing more fits this month, so starting would process nothing.
+  bool get isLimitUsed =>
+      isCapped && budgetExhausted || isWaitingChoice && remainingUnits != null && remainingUnits! <= 0;
 
   factory ProcessingBacklog.fromJson(Map<String, dynamic> json) =>
       ProcessingBacklog.fromGenerated(wire.GeneratedProcessingBacklog.fromJson(json));

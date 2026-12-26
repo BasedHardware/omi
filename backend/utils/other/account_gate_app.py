@@ -1,7 +1,9 @@
 """The one mapping from account-gate and transaction-contention errors to HTTP (SCA-6490).
 
 Registered once on the app, so a new route cannot answer 500 for them. Nothing was
-written when they are raised before a commit; the client retries.
+written when they are raised before a commit; the client retries. An owner edit refused
+because the transcript's edit history is full is mapped here too, for every route, and so is a
+conversation whose deletion marker could not be read.
 """
 
 import logging
@@ -12,6 +14,7 @@ from fastapi.exception_handlers import http_exception_handler
 from google.api_core.exceptions import Aborted, InvalidArgument
 from starlette.exceptions import HTTPException
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -19,6 +22,8 @@ from database.legal_holds import (
     LegalHoldActive,
     LegalHoldAuthorityUnavailable,
 )
+from database.transcript_part_retirement import TranscriptRetirementQueueFull
+from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from utils.multipart import settle_upload_refusal
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.firestore_contention import is_contention
@@ -80,6 +85,18 @@ async def _contention_or_reraise(request: Request, error: Exception) -> Response
     return await _busy(request, error)
 
 
+async def _edit_history_full(request: Request, _error: Exception) -> Response:
+    status, detail = TRANSCRIPT_EDIT_HTTP_ERRORS['correction_limit']
+    return await http_exception_handler(request, HTTPException(status, detail=detail))
+
+
+async def _deletion_unknown(request: Request, error: BaseException) -> Response:
+    path = getattr(request.scope.get('route'), 'path', '')
+    logger.warning('conversation check unavailable: %s %s %s', request.method, path, type(error).__name__)
+    unavailable = HTTPException(503, detail='Conversation temporarily unavailable', headers={'Retry-After': '2'})
+    return await http_exception_handler(request, unavailable)
+
+
 async def _http_error(request: Request, error: Exception) -> Response:
     assert isinstance(error, HTTPException)
     # A route's catch-all turns these into its own 500; the cause still says "retry".
@@ -87,12 +104,19 @@ async def _http_error(request: Request, error: Exception) -> Response:
         for cause in _chain(error):
             if isinstance(cause, _GATE_ERRORS) or is_contention(cause):
                 return await _busy(request, cause)
+            if isinstance(cause, ConversationMarkersUnavailable):
+                return await _deletion_unknown(request, cause)
+    # The routes answer 409 for every ValueError; the cause tells a full history from a stale speaker.
+    if error.status_code == 409 and any(isinstance(cause, TranscriptRetirementQueueFull) for cause in _chain(error)):
+        return await _edit_history_full(request, error)
     return await http_exception_handler(request, error)
 
 
 def register_account_gate_handlers(app: FastAPI) -> None:
     for error_type in (*_GATE_ERRORS, FirestoreContentionExhausted, Aborted):
         app.add_exception_handler(error_type, _busy)
+    app.add_exception_handler(TranscriptRetirementQueueFull, _edit_history_full)
+    app.add_exception_handler(ConversationMarkersUnavailable, _deletion_unknown)
     # The raw SDK reports an exhausted or expired transaction as these.
     app.add_exception_handler(ValueError, _contention_or_reraise)
     app.add_exception_handler(InvalidArgument, _contention_or_reraise)

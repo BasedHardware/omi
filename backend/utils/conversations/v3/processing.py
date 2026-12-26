@@ -4,10 +4,13 @@ import logging
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 
+from google.api_core.exceptions import NotFound
+
 from database import conversations_v3_fence as fence, conversations_v3_leases as leases
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database import conversations_v3_processing as writers
 from models.finalization_owner import FinalizationOwnedElsewhere
+from utils.conversations.media_disclosure import PIECE_DELETED
 from utils.conversations.processing_retry import ProcessingNotCompleted
 from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import Conflict, models, policy
@@ -39,6 +42,24 @@ def _not_completed(persisted, elapsed_seconds: float) -> ProcessingNotCompleted:
         elapsed_seconds,
     )
     return ProcessingNotCompleted(stage, elapsed_seconds=elapsed_seconds, notes_stage=lane)
+
+
+def settle_deleted_text(uid, row, token):
+    """Settle a card whose text holds a deleted piece: no notes, and nothing to retry.
+
+    The settle is refused when other text landed meanwhile, which still owes its own notes.
+    """
+    # Imported here: lifecycle also calls this package at intake.
+    from utils.conversations import lifecycle
+
+    try:
+        lifecycle.complete(uid, row['id'])
+    except NotFound:
+        return  # The owner deleted the whole card meanwhile.
+    content_hash = writers.processing_hash(row)
+    writers.settle_processing(
+        uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True, content_hash=content_hash
+    )
 
 
 def run_external(fn, uid, language, conversation, *args, **kwargs):
@@ -105,7 +126,10 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                         raise error from settle_error
                     raise
                 try:
-                    writers.fail_processing(uid, conversation.id, token, revision, content_hash=content_hash)
+                    if isinstance(error, ProcessingPersistenceFenced) and str(error) == PIECE_DELETED:
+                        settle_deleted_text(uid, row, token)
+                    else:
+                        writers.fail_processing(uid, conversation.id, token, revision, content_hash=content_hash)
                 except Conflict as settle_error:
                     if isinstance(
                         error, (ProcessingNotCompleted, ProcessingPersistenceFenced, RequestDeadlineExceeded)

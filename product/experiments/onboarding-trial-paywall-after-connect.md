@@ -7,9 +7,8 @@ the [registry](README.md#ended-tests). The pre-registration below is kept as wri
 Connect, earn more paid subscribers per onboarding entrant than offering it only at sign-up?
 
 **Why.**
-- Onboarding trial starters who had not paired cancelled within 48 hours at 24.5%, paired ones at
-  8.7%.
-- Owner 7-day trials ending Nov 29 to Dec 7 paid 44% (294/668).
+- Onboarding trial starters who had not paired cancelled within 48 hours far more often than paired
+  ones. The rates are private.
 - Plaud and Fieldy show their paywall after pairing; Pocket shows it before
   (`~/mobile-ux-agent/runs/2026-12-02/competitors-live/{pocket,plaud,fieldy}/log.md`).
 - Nik's variant (Dec 9): "two paywalls, one at the start, one at the end." The trial variant has
@@ -74,10 +73,8 @@ Choice`; refunds and disputes per first charge; `Product Error` per entrant. For
 of trial starts that came from the second paywall.
 
 **Sample size.** Plan for 2,100 exposed per arm, the midpoint of the 2,000–2,200 range for paid
-subscribers per entrant. Superwall reserves all iOS traffic. In Nov 26–Dec 9, 2026, 1,339 of 1,364
-first Android onboarding paywall viewers matched the reconstructed eligibility checks. The other 25 had no
-matching Firestore user record. First viewers are a proxy for entrants at consent. At 100%, that
-estimates 95.6 eligible/day, or 31.9/arm/day. Allow 66 days of enrolment and 21 days for outcomes.
+subscribers per entrant. Superwall reserves all iOS traffic. First Android
+onboarding paywall viewers are a proxy for entrants at consent; the daily estimate is private. Allow 66 days of enrolment and 21 days for outcomes.
 If the Dec 15 train is live and approved that day, enrolment ends about Feb 19 and the read is
 Mar 12 (Feb 21 and Mar 14 for a Dec 17 start). See the [registry](README.md#where-the-numbers-come-from)
 for the billing checks and historical limits.

@@ -26,6 +26,7 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3_wire.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
@@ -46,6 +47,8 @@ typedef SpeakerAssignmentCall = Future<bool> Function(String, List<String>,
     {bool? isUser, String? personId, int? speakerId});
 typedef ConversationReprocessCall = Future<ReprocessResult> Function(String,
     {String? appId, bool requireSpeakerReceipt, bool forceOmi});
+typedef ConversationReprocessStreamCall = Future<ReprocessResult?> Function(String,
+    {String? appId, bool forceOmi, required void Function(SummaryStreamEvent event) onEvent});
 typedef ConversationDetailFetchCall = Future<ServerConversation?> Function(String);
 
 /// Where the open conversation's full detail fetch stands. The page renders the list's copy first;
@@ -71,6 +74,25 @@ String? followedServerTitle({
   return nextServerTitle;
 }
 
+/// One summary: an app's result, or the first-party one when [appId] is null.
+typedef _SummaryKey = ({String conversationId, String? appId});
+
+/// Text that did not save: the summary it is for, and the summary text it was written over.
+typedef UnsavedSummaryEdit = ({String conversationId, String? appId, String content, String over});
+
+/// The saves under way for one summary, and what the server last confirmed for it.
+class _SummarySaves {
+  _SummarySaves(this.target, this.savedText, this.savedContent, this.savedSections);
+
+  final Object target;
+
+  /// The summary as the reader sees it, which can be [savedSections] rendered.
+  String savedText;
+  String savedContent;
+  List<Section> savedSections;
+  int pending = 0;
+}
+
 class ConversationDetailProvider extends ChangeNotifier
     with MessageNotifierMixin, ConversationSummaryGeneration, ConversationRecordingSpeakers {
   static final RegExp _syncConversationId = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-');
@@ -80,6 +102,7 @@ class ConversationDetailProvider extends ChangeNotifier
     RecordingAssignmentCall? assignRecording,
     Future<RecordingTranscript?> Function(String)? fetchRecording,
     ConversationReprocessCall? reprocess,
+    ConversationReprocessStreamCall? reprocessStream,
     ConversationDetailFetchCall? fetchConversation,
     Future<ConversationByIdResult> Function(String)? fetchConversationResult,
     Future<ConversationByIdResult> Function(String)? backgroundFetchConversationResult,
@@ -109,6 +132,8 @@ class ConversationDetailProvider extends ChangeNotifier
         _rejectSpeaker = rejectSpeaker ?? rejectConversationSpeaker,
         _rejectLine = rejectLine ?? rejectConversationLine,
         _reprocess = reprocess ?? reProcessConversationServer,
+        // A caller that supplies only the blocking call gets only that call.
+        _reprocessStream = reprocessStream ?? (reprocess == null ? streamReprocessConversation : null),
         _fetchConversationResult = fetchConversationResult ??
             (fetchConversation == null
                 ? ((id) => getConversationDetailReadResult(id, userInitiated: true))
@@ -146,6 +171,10 @@ class ConversationDetailProvider extends ChangeNotifier
   @override
   Future<RecordingTranscript?> fetchRecordingTranscript(String id) => _fetchRecording(id);
   final ConversationReprocessCall _reprocess;
+  final ConversationReprocessStreamCall? _reprocessStream;
+
+  /// Off, every reprocess is the one blocking request it was before streaming.
+  static bool streamReprocess = true;
   @override
   final EnabledSummaryAppsFetch enabledSummaryAppsFetch;
   @override
@@ -191,6 +220,10 @@ class ConversationDetailProvider extends ChangeNotifier
     }
     return id;
   }
+
+  /// Whether the open conversation is the one a page opened as [conversationId], also after a sync
+  /// bridge gave it another id.
+  bool isOpen(String conversationId) => conversationOrNull?.id == _bridgedId(conversationId);
 
   @visibleForTesting
   Set<String> get trackedSpeakerConversationIds => {
@@ -808,6 +841,46 @@ class ConversationDetailProvider extends ChangeNotifier
   /// The template the running reprocess asked for; null while it runs Omi's own summary.
   String? reprocessingAppId;
 
+  String? _reprocessStage;
+  String? _reprocessTitle;
+  String _reprocessMarkdown = '';
+  Timer? _reprocessTextNotify;
+
+  /// Streamed text repaints the page at most this often.
+  static const Duration _streamedTextInterval = Duration(milliseconds: 100);
+
+  /// The running reprocess answers all at once, so there is no text or stage to show.
+  bool reprocessUsesFallback = false;
+
+  /// What the open conversation's running reprocess streamed so far: the server's step (`reading`,
+  /// `writing`, `finalizing`), the early title, and the summary text.
+  String? get reprocessStreamStage => isReprocessingOpenConversation ? _reprocessStage : null;
+  String? get reprocessStreamTitle => isReprocessingOpenConversation ? _reprocessTitle : null;
+  String get reprocessStreamMarkdown => isReprocessingOpenConversation ? _reprocessMarkdown : '';
+
+  ({String id, String? title, bool settled})? _liveSummaryTitle;
+
+  /// The live summary section's own stream: the early title of conversation [id], and whether the
+  /// section stopped writing ([settled]). A null [title] keeps the one already reported.
+  void reportLiveSummaryTitle(String id, {String? title, required bool settled}) {
+    final known = _liveSummaryTitle;
+    final next = (id: id, title: title ?? (known?.id == id ? known?.title : null), settled: settled);
+    if (_isDisposed || next == known) return;
+    _liveSummaryTitle = next;
+    notifyListeners();
+  }
+
+  /// The open conversation's live summary section has nothing more to write.
+  bool get liveSummarySettled =>
+      _liveSummaryTitle != null && _liveSummaryTitle!.id == conversationOrNull?.id && _liveSummaryTitle!.settled;
+
+  /// The name streamed for the open conversation before its summary is stored. Display only.
+  String? get generatingTitle {
+    if (isReprocessingOpenConversation) return _reprocessTitle;
+    final live = _liveSummaryTitle;
+    return live != null && live.id == conversationOrNull?.id ? live.title : null;
+  }
+
   /// Bumped by every detail read, by opening another conversation and by a reprocess landing. A
   /// read applies only while it is still the latest, so a slow earlier response (an older poll, the
   /// previous conversation's fetch) can never replace newer data or another conversation's state.
@@ -901,85 +974,192 @@ class ConversationDetailProvider extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<void> saveEditingSegmentText(int segmentIndex, String newText) async {
-    final segment = conversation.transcriptSegments[segmentIndex];
+  /// [segmentId], never a row number: the transcript can be read again while the edit sheet is open.
+  Future<void> saveEditingSegmentText(String segmentId, String newText) async {
+    TranscriptSegment? line() =>
+        conversationOrNull?.transcriptSegments.firstWhereOrNull((segment) => segment.id == segmentId);
+    final segment = line();
+    if (segment == null) {
+      notifyError('SEGMENT_EDIT_GONE');
+      return;
+    }
+    final conversationId = conversation.id;
     final oldText = segment.text;
+    final text = newText.trim();
 
-    if (newText.trim().isEmpty || newText.trim() == oldText) return;
+    if (text.isEmpty || text == oldText) return;
 
     // Optimistic update
-    segment.text = newText.trim();
+    segment.text = text;
     notifyListeners();
 
-    final success = await updateConversationSegmentText(conversation.id, segment.id, newText.trim());
-    if (!success && !_isDisposed) {
-      conversation.transcriptSegments[segmentIndex].text = oldText;
-      notifyError('SEGMENT_EDIT_FAILED');
+    final result = await persistSegmentEdit(conversationId, segmentId, text);
+    if (result != SegmentTextEditResult.saved && !_isDisposed) {
+      final shown = conversationOrNull?.id == conversationId ? line() : null;
+      if (shown?.text == text) shown!.text = oldText;
+      notifyError(result == SegmentTextEditResult.historyFull ? 'SEGMENT_EDIT_LIMIT' : 'SEGMENT_EDIT_FAILED');
       notifyListeners();
     }
   }
 
-  Future<void> _saveEditingSummary(String? appId, String newContent) async {
+  @visibleForTesting
+  Future<SegmentTextEditResult> persistSegmentEdit(String conversationId, String segmentId, String text) =>
+      updateConversationSegmentText(conversationId, segmentId, text);
+
+  /// Summary edits that could not be saved, one per summary, kept so their text is not lost. They
+  /// live as long as this provider, which is replaced when the account changes.
+  final Map<_SummaryKey, UnsavedSummaryEdit> _unsavedSummaryEdits = {};
+
+  /// Summaries with a save under way.
+  final Map<_SummaryKey, _SummarySaves> _summarySaves = {};
+
+  /// Counts the saves of each summary, so that a late failure knows whether a newer one replaced it.
+  final Map<_SummaryKey, int> _summarySaveTurns = {};
+
+  static _SummaryKey _keyOf(UnsavedSummaryEdit edit) => (conversationId: edit.conversationId, appId: edit.appId);
+
+  Iterable<UnsavedSummaryEdit> _unsavedEditsOf(String conversationId) =>
+      _unsavedSummaryEdits.values.where((edit) => edit.conversationId == conversationId);
+
+  bool hasUnsavedSummaryEdit(String conversationId) => _unsavedEditsOf(conversationId).isNotEmpty;
+
+  /// The edit a message about the open conversation is for: the one that failed last.
+  UnsavedSummaryEdit? get lastUnsavedSummaryEdit {
+    final open = conversationOrNull;
+    return open == null ? null : _unsavedEditsOf(open.id).lastOrNull;
+  }
+
+  /// Text to put back in the editor when [appId]'s summary is edited again after a failed save. Text
+  /// written for a summary that is no longer there comes back in the one that took its place.
+  UnsavedSummaryEdit? unsavedSummaryEdit(String conversationId, String? appId) {
+    final edits = _unsavedEditsOf(conversationId);
+    return edits.firstWhereOrNull((edit) => edit.appId == appId) ??
+        edits.firstWhereOrNull((edit) => _summaryText(_keyOf(edit)) == null);
+  }
+
+  bool _isKept(UnsavedSummaryEdit edit) => _unsavedSummaryEdits[_keyOf(edit)] == edit;
+
+  /// Lets go of [edit], and of no other text.
+  void discardUnsavedSummaryEdit(UnsavedSummaryEdit edit) {
+    if (_isKept(edit)) _unsavedSummaryEdits.remove(_keyOf(edit));
+  }
+
+  /// Whether Try Again can save [edit]: it is still the kept text of a summary in the open conversation,
+  /// which reads as it did when the edit was written. Otherwise the reader decides in the editor.
+  bool canRetryUnsavedSummaryEdit(UnsavedSummaryEdit edit) => _isKept(edit) && _summaryText(_keyOf(edit)) == edit.over;
+
+  /// Saves [edit] again, and nothing else. Another kept edit of the conversation then gets its own message.
+  Future<void> retryUnsavedSummaryEdit(UnsavedSummaryEdit edit) async {
+    if (!canRetryUnsavedSummaryEdit(edit)) return;
+    await _saveEditingSummary(edit.appId, edit.over, edit.content);
+    if (_isDisposed || _isKept(edit) || conversationOrNull?.id != edit.conversationId) return;
+    announceUnsavedSummaryEdit(edit.conversationId);
+  }
+
+  /// Says so when the conversation being opened still has a summary edit that never saved: the save
+  /// can fail after the reader has left the page.
+  void announceUnsavedSummaryEdit(String conversationId) {
+    if (hasUnsavedSummaryEdit(conversationId)) notifyError('SUMMARY_EDIT_FAILED');
+  }
+
+  void _keepSummaryEdit(UnsavedSummaryEdit edit) {
+    final key = _keyOf(edit);
+    // Removed first, so that the last entry is the one that failed last.
+    _unsavedSummaryEdits.remove(key);
+    _unsavedSummaryEdits[key] = edit;
+    if (key.conversationId == conversationOrNull?.id) notifyError('SUMMARY_EDIT_FAILED');
+    notifyListeners();
+  }
+
+  static AppResponse? _appResult(ServerConversation conversation, String? appId) =>
+      conversation.appResults.firstWhereOrNull((result) => result.appId == appId);
+
+  /// What [key]'s summary reads now in the open conversation, as [ConversationSummarySelection] shows
+  /// it. Null when a save cannot reach it: gone, ambiguous, or behind an app's summary.
+  String? _summaryText(_SummaryKey key) {
+    final open = conversationOrNull;
+    if (open == null || open.id != key.conversationId) return null;
+    if (key.appId == null) {
+      final selection = ConversationSummarySelection.select(open);
+      return selection.isApp ? null : selection.content;
+    }
+    final results = open.appResults.where((result) => result.appId == key.appId).toList();
+    return results.length == 1 ? results.single.content.trim() : null;
+  }
+
+  /// Saves [newContent], written over the summary text [over]. If the summary reads differently by now
+  /// nothing is sent, on Save and on Try Again alike: the text is kept for the reader to decide.
+  Future<void> _saveEditingSummary(String? appId, String over, String newContent) async {
     final trimmed = newContent.trim();
     if (trimmed.isEmpty) return;
 
-    if (appId == null) {
-      final ownerUid = SharedPreferencesUtil().uid;
-      final editedConversation = conversation;
-      final editedStructured = editedConversation.structured;
-      final oldOverview = editedStructured.overview;
-      final oldSections = List<Section>.from(editedStructured.sections);
-      if (trimmed == oldOverview) return;
+    final ownerUid = SharedPreferencesUtil().uid;
+    final edited = conversation;
+    final key = (conversationId: edited.id, appId: appId);
+    // Written over text of the reader's own that failed to save meanwhile: that text's base counts.
+    final kept = _unsavedSummaryEdits[key];
+    final base = kept != null && kept.content == over ? kept.over : over;
+    if (_summaryText(key) != base) {
+      return _keepSummaryEdit((conversationId: edited.id, appId: appId, content: trimmed, over: base));
+    }
 
-      editedStructured.overview = trimmed;
-      // The first-party summary PATCH replaces the compatibility overview and
-      // clears generated sections on the server. Keep the local projection in
-      // the same state while the request is in flight.
-      editedStructured.sections = [];
-      notifyListeners();
-
-      final success = await persistSummaryEdit(editedConversation.id, null, trimmed);
-      if (success && ownerUid.isNotEmpty && ownerUid == SharedPreferencesUtil().uid) {
-        SiriIntegration.current.queueUpsertConversations([editedConversation], expectedUid: ownerUid);
+    final structured = edited.structured;
+    final result = appId == null ? null : _appResult(edited, appId);
+    String shown() => result?.content ?? structured.overview;
+    void show(String content, List<Section> sections) {
+      if (result != null) {
+        result.content = content;
+      } else {
+        structured.overview = content;
+        structured.sections = sections;
       }
-      if (!success && !_isDisposed && identical(conversationOrNull, editedConversation)) {
-        // A refresh or a newer edit may have replaced this state while the
-        // request was pending. Roll back only the exact optimistic snapshot
-        // that this request still owns.
-        if (identical(editedConversation.structured, editedStructured) &&
-            editedStructured.overview == trimmed &&
-            editedStructured.sections.isEmpty) {
-          editedStructured.overview = oldOverview;
-          editedStructured.sections = oldSections;
-          notifyError('SUMMARY_EDIT_FAILED');
-          notifyListeners();
-        }
+    }
+
+    // This save replaces any kept text: the reader has just chosen these words over it.
+    _unsavedSummaryEdits.remove(key);
+    if (trimmed == shown()) return;
+
+    // While an earlier save is still under way, the text on screen is not on the server yet. A
+    // rollback must return to what the server has, not to that text.
+    final target = result ?? structured;
+    final current = _summarySaves[key];
+    final saves = current != null && identical(current.target, target)
+        ? current
+        : _summarySaves[key] = _SummarySaves(target, base, shown(), List<Section>.from(structured.sections));
+    final turn = _summarySaveTurns[key] = (_summarySaveTurns[key] ?? 0) + 1;
+    saves.pending++;
+
+    // The first-party summary PATCH replaces the compatibility overview and
+    // clears generated sections on the server. Keep the local projection in
+    // the same state while the request is in flight.
+    show(trimmed, []);
+    notifyListeners();
+
+    final success = await persistSummaryEdit(edited.id, appId, trimmed);
+    if (--saves.pending == 0 && identical(_summarySaves[key], saves)) _summarySaves.remove(key);
+    if (success) {
+      saves
+        ..savedText = trimmed
+        ..savedContent = trimmed
+        ..savedSections = [];
+      if (appId == null && ownerUid.isNotEmpty && ownerUid == SharedPreferencesUtil().uid) {
+        SiriIntegration.current.queueUpsertConversations([edited], expectedUid: ownerUid);
       }
       return;
     }
+    if (_isDisposed) return;
 
-    final editedConversation = conversation;
-    final index = editedConversation.appResults.indexWhere((r) => r.appId == appId);
-    if (index < 0) return;
-    final editedResult = editedConversation.appResults[index];
-    final oldContent = editedResult.content;
-    if (trimmed == oldContent) return;
+    // A refresh or a newer edit may have replaced this state while the
+    // request was pending. Roll back only the exact optimistic snapshot
+    // that this request still owns.
+    final owned = identical(result == null ? edited.structured : _appResult(edited, appId), target);
+    if (owned && shown() == trimmed) show(saves.savedContent, saves.savedSections);
 
-    editedResult.content = trimmed;
-    notifyListeners();
-
-    final success = await persistSummaryEdit(editedConversation.id, appId, trimmed);
-    if (!success && !_isDisposed && identical(conversationOrNull, editedConversation)) {
-      // See the first-party branch above: never roll back over a refreshed
-      // conversation, replaced result, or newer edit.
-      if (index < editedConversation.appResults.length &&
-          identical(editedConversation.appResults[index], editedResult) &&
-          editedResult.content == trimmed) {
-        editedResult.content = oldContent;
-        notifyError('SUMMARY_EDIT_FAILED');
-        notifyListeners();
-      }
-    }
+    // A newer save of the same summary replaced this text on purpose. Anything else is kept, also
+    // when a refresh replaced the conversation or the reader opened another one.
+    if (turn != _summarySaveTurns[key]) return notifyListeners();
+    if (_summaryText(key) == trimmed) return notifyListeners(); // the server has it after all
+    _keepSummaryEdit((conversationId: edited.id, appId: appId, content: trimmed, over: saves.savedText));
   }
 
   /// The persistence seam keeps optimistic summary state testable without
@@ -989,20 +1169,11 @@ class ConversationDetailProvider extends ChangeNotifier
     return updateConversationSummary(conversationId, appId, content);
   }
 
-  /// Save an edit against the same summary identity used for display. Legacy
-  /// app output without an id, duplicate app ids, and stale selections are
+  /// Save an edit against the same summary identity used for display. App output without an id is
   /// read-only because the current mutation API addresses results by app id.
   Future<void> saveEditingSummarySelection(ConversationSummarySelection selection, String newContent) async {
-    if (!selection.canEdit(conversation)) return;
-    if (!selection.isApp) {
-      await _saveEditingSummary(null, newContent);
-      return;
-    }
-    final index = selection.resultIndex;
-    if (index == null || index < 0 || index >= conversation.appResults.length) return;
-    final result = conversation.appResults[index];
-    if (result.appId == null) return;
-    await _saveEditingSummary(result.appId, newContent);
+    if (selection.isApp && selection.appId == null) return;
+    await _saveEditingSummary(selection.appId, selection.content, newContent);
   }
 
   void toggleIsTranscriptExpanded() {
@@ -1174,6 +1345,9 @@ class ConversationDetailProvider extends ChangeNotifier
     notifyListeners();
   }
 
+  /// False when [reprocessConversation] would leave without asking the server.
+  bool get canReprocess => !conversation.id.startsWith('ondevice-') && !loadingReprocessConversation && !_savingSpeaker;
+
   /// Regenerates the open conversation's summary, with [appId]'s template or Omi's own. Resolves
   /// false without doing anything while another reprocess or a speaker save is in flight.
   ///
@@ -1185,7 +1359,7 @@ class ConversationDetailProvider extends ChangeNotifier
   /// [forceOmi] (with a null [appId]) asks for Omi's own notes only: the server runs neither the
   /// preferred template nor a suggestion. Without it a null [appId] keeps the legacy meaning.
   Future<bool> reprocessConversation({String? appId, bool forceOmi = false}) async {
-    if (conversation.id.startsWith('ondevice-') || loadingReprocessConversation || _savingSpeaker) return false;
+    if (!canReprocess) return false;
     _speakerSummaryRefreshTimer?.cancel();
     _speakerSummaryRefreshTimer = null;
     final target = conversation;
@@ -1202,14 +1376,33 @@ class ConversationDetailProvider extends ChangeNotifier
     reprocessingAppId = appId;
     loadingReprocessConversation = true;
     reprocessConversationId = target.id;
+    // The receipt is a response header, known only after the pipeline ran: a stream cannot carry it.
+    final stream = streamReprocess && !requireSpeakerReceipt ? _reprocessStream : null;
+    reprocessUsesFallback = stream == null;
     notifyListeners();
     try {
-      final result = await _reprocess(
-        target.id,
-        appId: appId,
-        requireSpeakerReceipt: requireSpeakerReceipt,
-        forceOmi: forceOmi && appId == null,
-      );
+      final omiOnly = forceOmi && appId == null;
+      ReprocessResult? result;
+      if (stream != null) {
+        result = await stream(
+          target.id,
+          appId: appId,
+          forceOmi: omiOnly,
+          onEvent: (event) => _onReprocessEvent(target.id, event),
+        );
+      }
+      if (result == null) {
+        if (!reprocessUsesFallback && !_isDisposed) {
+          reprocessUsesFallback = true;
+          notifyListeners();
+        }
+        result = await _reprocess(
+          target.id,
+          appId: appId,
+          requireSpeakerReceipt: requireSpeakerReceipt,
+          forceOmi: omiOnly,
+        );
+      }
       if (_isDisposed) {
         _finishReprocessLoading();
         _flushEndedSpeakerLabelingSession(target.id);
@@ -1259,6 +1452,8 @@ class ConversationDetailProvider extends ChangeNotifier
       // Update the cached conversation to ensure we have the latest data. Reads already in
       // flight predate this result; drop them.
       if (conversationOrNull?.id == target.id) {
+        // The title field takes the new name now; it otherwise waits for the next detail read.
+        _followServerTitle(updatedConversation);
         _cachedConversation = updatedConversation;
         _refreshGeneration++;
       }
@@ -1319,7 +1514,41 @@ class ConversationDetailProvider extends ChangeNotifier
     );
   }
 
+  void _onReprocessEvent(String id, SummaryStreamEvent event) {
+    if (_isDisposed || !loadingReprocessConversation || reprocessConversationId != id) return;
+    switch (event) {
+      case SummaryStage(:final stage):
+        _reprocessStage = stage;
+        // A retried request starts over.
+        if (stage == 'reading') _reprocessMarkdown = '';
+      case SummaryTitle(:final title) when title.trim().isNotEmpty:
+        _reprocessTitle = title.trim();
+      case SummarySection(:final markdown) when markdown.trim().isNotEmpty:
+        _reprocessMarkdown = _reprocessMarkdown.isEmpty ? markdown : '$_reprocessMarkdown\n\n$markdown';
+        _notifyStreamedText();
+        return;
+      case SummaryChunk(:final delta) when delta.isNotEmpty:
+        _reprocessMarkdown += delta;
+        _notifyStreamedText();
+        return;
+      default:
+        return;
+    }
+    notifyListeners();
+  }
+
+  void _notifyStreamedText() => _reprocessTextNotify ??= Timer(_streamedTextInterval, () {
+        _reprocessTextNotify = null;
+        if (!_isDisposed) notifyListeners();
+      });
+
   void _finishReprocessLoading() {
+    _reprocessTextNotify?.cancel();
+    _reprocessTextNotify = null;
+    _reprocessStage = null;
+    _reprocessTitle = null;
+    _reprocessMarkdown = '';
+    reprocessUsesFallback = false;
     loadingReprocessConversation = false;
     selectedAppForReprocessing = null;
     reprocessingAppId = null;
@@ -1577,6 +1806,7 @@ class ConversationDetailProvider extends ChangeNotifier
         status: _cachedConversation!.status,
         homeStep: _cachedConversation!.homeStep,
         isLocked: _cachedConversation!.isLocked,
+        lockReason: _cachedConversation!.lockReason,
         starred: _cachedConversation!.starred,
         folderId: _cachedConversation!.folderId,
         visibility: _cachedConversation!.visibility,
@@ -1618,8 +1848,9 @@ class ConversationDetailProvider extends ChangeNotifier
     }
   }
 
-  /// Lists Google Calendar events around the conversation time for the picker UI
-  Future<List<CalendarEventLink>> listCalendarEventsForPicker() async {
+  /// Lists Google Calendar events around the conversation time for the picker UI; null when the
+  /// calendar could not be read.
+  Future<List<CalendarEventLink>?> listCalendarEventsForPicker() async {
     try {
       final conversationStart = conversation.startedAt ?? conversation.createdAt;
       final conversationEnd = conversation.finishedAt ?? conversationStart.add(const Duration(hours: 1));
@@ -1630,7 +1861,7 @@ class ConversationDetailProvider extends ChangeNotifier
       return await listGoogleCalendarEvents(timeMin: timeMin, timeMax: timeMax, maxResults: 30);
     } catch (e) {
       debugPrint('Error listing calendar events: $e');
-      return [];
+      return null;
     }
   }
 
@@ -1643,6 +1874,7 @@ class ConversationDetailProvider extends ChangeNotifier
   void dispose() {
     _finishSpeakerLabelingSession();
     _isDisposed = true;
+    _reprocessTextNotify?.cancel();
     super.dispose();
   }
 }

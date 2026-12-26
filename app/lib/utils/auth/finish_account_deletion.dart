@@ -8,12 +8,13 @@ import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/services.dart';
-import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/legacy_pendant_cleanup.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/auth/clear_deleted_account_session.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 
 /// How long the per-device forget phase may run before moving on to the native sweep.
 const deletedAccountForgetDeviceTimeout = Duration(seconds: 2);
@@ -84,13 +85,26 @@ List<String> savedBluetoothDeviceIds(SharedPreferencesUtil prefs) {
   }
 }
 
+/// Clears the preferences store after a deletion, except the note about other accounts that came back.
+Future<void> clearPreferencesForDeletion() => SharedPreferencesUtil().clear(keep: const {returnedAccountUidsKey});
+
 /// Shared with the normal deletion flow: erase local audio only after the server accepts deletion.
-Future<void> clearFinishedDeletion(BuildContext context) async {
+Future<void> clearFinishedDeletion(BuildContext context) {
   final uid = SharedPreferencesUtil().uid;
+  return whileFinishingDeletion(uid, () => _clearFinishedDeletion(context, uid));
+}
+
+Future<void> _clearFinishedDeletion(BuildContext context, String uid) async {
   final deleted = await readDeletedAccountUids();
   final owners = withDeletedAccountUid(deleted, uid);
   if (!context.mounted || SharedPreferencesUtil().uid != uid) {
-    if (uid.isNotEmpty) await saveDeletedAccountUids(owners);
+    if (uid.isNotEmpty) {
+      try {
+        await saveDeletedAccountUids(owners);
+      } finally {
+        await eraseLegacyPendantRecordings(uid);
+      }
+    }
     return;
   }
   // Read before anything clears them; the preferences wipe removes the saved devices.
@@ -106,10 +120,7 @@ Future<void> clearFinishedDeletion(BuildContext context) async {
       } finally {
         await retirement;
         await phone.purgeAccountWals(uid);
-        if (uid.isNotEmpty) {
-          await PendantJournal.instance
-              .erase(uid, pendingOnly: false, authorized: () => SharedPreferencesUtil().uid == uid);
-        }
+        await eraseLegacyPendantRecordings(uid);
       }
     },
     clearUserState: () async {
@@ -118,7 +129,7 @@ Future<void> clearFinishedDeletion(BuildContext context) async {
       }
     },
     clearWal: WalFileManager.clearAll,
-    clearPreferences: SharedPreferencesUtil().clear,
+    clearPreferences: clearPreferencesForDeletion,
     rememberDeletedAccount: uid.isEmpty ? null : () => saveDeletedAccountUids(owners),
     forgetPairedDevices: (isCancelled) => forgetPairedDevicesForDeletedAccount(
       savedDeviceIds: savedDeviceIds,

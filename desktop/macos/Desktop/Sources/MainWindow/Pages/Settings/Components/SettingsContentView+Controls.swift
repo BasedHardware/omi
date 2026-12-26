@@ -1002,25 +1002,6 @@ extension SettingsContentView {
     }
   }
 
-  func privacyToggleRow(
-    icon: String,
-    title: String,
-    subtitle: String,
-    isOn: Binding<Bool>,
-    errorText: String? = nil,
-    onChange: @escaping (Bool) -> Void
-  ) -> some View {
-    privacySettingRow(icon: icon, title: title, subtitle: subtitle, errorText: errorText) {
-      Toggle("", isOn: isOn)
-        .toggleStyle(OmiToggleStyle())
-        .labelsHidden()
-        .controlSize(.small)
-        .onChange(of: isOn.wrappedValue) { _, newValue in
-          onChange(newValue)
-        }
-    }
-  }
-
   func privacySettingRow<Control: View>(
     icon: String,
     title: String,

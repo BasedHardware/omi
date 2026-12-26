@@ -22,6 +22,7 @@ import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/pages/home/item_list_sheet.dart';
 import 'package:omi/pages/memories/page.dart';
 import 'package:omi/pages/memories/widgets/memory_edit_sheet.dart';
@@ -38,6 +39,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/ui/feedback/omi_feedback.dart';
 import 'package:omi/ui/feedback/omi_missing_target.dart';
+import 'package:omi/ui/omi_routes.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/share_links.dart';
@@ -286,8 +288,10 @@ Future<bool> openHomeDeepLink(
     case 'settings':
       // The sheet is pushed synchronously, so a page pushed next lands on top of it.
       unawaited(openSettings());
-      if (id == 'data-privacy') unawaited(routeToPage(context, const DataPrivacyPage()));
-      if (id == 'device') unawaited(routeToPage(context, const DeviceSettings()));
+      final page =
+          switch (id) { 'data-privacy' => const DataPrivacyPage(), 'device' => const DeviceSettings(), _ => null };
+      // Onto Settings, not from Home: with two panes that would take the pane Settings just got.
+      if (page != null) unawaited(Navigator.of(context).push(omiPageRoute<void>(builder: (_) => page)));
     case 'memories':
     case 'facts':
       unawaited(routeToPage(context, const MemoriesPage()));
@@ -307,6 +311,9 @@ Future<bool> openHomeDeepLink(
           conversation = found;
         case ConversationOpenGone():
           OmiMissingTarget.conversationGone.show(context);
+          return false;
+        case ConversationOpenOlderThanPlan():
+          unawaited(showOlderNotesInfo(context));
           return false;
         case ConversationOpenLocked():
           OmiMissingTarget.conversationLocked.show(context);
@@ -427,5 +434,5 @@ Future<void> _prepareChat(BuildContext context, String? id) async {
   if (appId.isNotEmpty) selectedApp = await appProvider.getAppFromId(appId);
   appProvider.setSelectedChatAppId(appId);
   await messageProvider.refreshMessages();
-  if (messageProvider.messages.isEmpty) messageProvider.sendInitialAppMessage(selectedApp);
+  messageProvider.greetIfEmpty(selectedApp);
 }

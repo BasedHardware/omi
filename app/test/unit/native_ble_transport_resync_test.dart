@@ -91,26 +91,31 @@ void main() {
     });
   });
 
-  test('a failed button retry stops until capture binds again', () {
-    fakeAsync((async) {
-      transport.dispose();
-      final host = _FakeBleHostApi()..subscriptionResult = Completer<void>();
-      transport = NativeBleTransport(uuid, hostApi: host);
-      BleBridge.instance.onDeviceReady(uuid, [
-        BleService(uuid: buttonServiceUuid, characteristicUuids: [buttonTriggerCharacteristicUuid]),
-      ]);
-      final sub = transport.getCharacteristicStream(buttonServiceUuid, buttonTriggerCharacteristicUuid).listen((_) {});
-      host.subscriptionResult!.completeError(StateError('BUSY'));
-      async.elapse(const Duration(minutes: 1));
-      expect(host.subscribed, hasLength(2));
-      host.subscriptionResult = null;
-      transport.getCharacteristicStream(buttonServiceUuid, buttonTriggerCharacteristicUuid);
-      async.flushMicrotasks();
-      expect(host.subscribed, hasLength(3));
-      expect(transport.subscriptionFailures, isEmpty);
-      sub.cancel();
+  for (final (name, service, characteristic) in [
+    ('button', buttonServiceUuid, buttonTriggerCharacteristicUuid),
+    ('stored recordings', storageDataStreamServiceUuid, storageDataStreamCharacteristicUuid),
+  ]) {
+    test('a failed $name retry stops until it is asked for again', () {
+      fakeAsync((async) {
+        transport.dispose();
+        final host = _FakeBleHostApi()..subscriptionResult = Completer<void>();
+        transport = NativeBleTransport(uuid, hostApi: host);
+        BleBridge.instance.onDeviceReady(uuid, [
+          BleService(uuid: service, characteristicUuids: [characteristic]),
+        ]);
+        final sub = transport.getCharacteristicStream(service, characteristic).listen((_) {});
+        host.subscriptionResult!.completeError(StateError('BUSY'));
+        async.elapse(const Duration(minutes: 1));
+        expect(host.subscribed, hasLength(2));
+        host.subscriptionResult = null;
+        transport.getCharacteristicStream(service, characteristic);
+        async.flushMicrotasks();
+        expect(host.subscribed, hasLength(3));
+        expect(transport.subscriptionFailures, isEmpty);
+        sub.cancel();
+      });
     });
-  });
+  }
 
   test('retiring a button listener cancels recovery without touching other subscriptions', () {
     fakeAsync((async) {

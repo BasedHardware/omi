@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
+
+import 'package:awesome_notifications/awesome_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/app_globals.dart';
+import 'package:omi/pages/home/home_deep_links.dart';
 import 'package:omi/pages/home/home_navigation.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/experiments/paused_pendant_reminder.dart';
 import 'package:omi/services/notifications.dart';
 
 void main() {
@@ -228,5 +233,30 @@ void main() {
       );
       expect(result, isNull);
     });
+  });
+
+  testWidgets('tapping the paused-pendant reminder opens Home and is counted once', (tester) async {
+    final events = <String>[];
+    PausedPendantReminder.instance = PausedPendantReminder(emit: (event) => events.add(event.wireName));
+    addTearDown(PausedPendantReminder.resetForTesting);
+    final opened = <String>[];
+    Future<bool> opener(String route, {bool Function()? canOpen}) async {
+      opened.add(route);
+      return true;
+    }
+
+    HomeNavigation.register(opener);
+    addTearDown(() => HomeNavigation.unregister(opener));
+    await tester.pumpWidget(MaterialApp(navigatorKey: globalNavigatorKey, home: const SizedBox()));
+    await NotificationUtil.onActionReceivedMethodImpl(
+      ReceivedAction().fromMap({
+        'id': PausedPendantReminder.notificationId,
+        'channelKey': 'channel',
+        'payload': PausedPendantReminder.payload,
+      }),
+    );
+    expect(opened, ['/conversations']);
+    expect(HomeDeepLink.parse(opened.single)!.tabIndex, HomeProvider.homeTab);
+    expect(events, ['Paused Omi Reminder Tapped']);
   });
 }

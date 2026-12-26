@@ -267,14 +267,7 @@ enum DesktopConversationMatchPolicy {
       return nil
     }
 
-    let fractionalFormatter = ISO8601DateFormatter()
-    fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = fractionalFormatter.date(from: string) {
-      return date
-    }
-
-    let formatter = ISO8601DateFormatter()
-    return formatter.date(from: string)
+    return OmiISO8601.date(from: string)
   }
 }
 
@@ -390,6 +383,8 @@ class AppState: ObservableObject {
   @Published var filteredConversationsCount: Int? = nil  // Count matching the active conversations filters.
   let conversationRepository = ConversationRepository()
   let conversationRestored = PassthroughSubject<ServerConversation, Never>()
+  /// Sent once the server stored a change. Search results are a separate copy that the repository does not update.
+  let conversationChanged = PassthroughSubject<(id: String, deleted: Bool), Never>()
 
   // Conversation filters
   @Published var showStarredOnly: Bool = false
@@ -590,10 +585,6 @@ class AppState: ObservableObject {
     !UserDefaults.standard.bool(forKey: .disableSystemAudioCapture)
       && !UserDefaults.standard.bool(forKey: .onboardingSystemAudioSkipped)
   }
-  var vadGateService: VADGateService? {
-    get { servicesCoordinator.vadGateService }
-    set { servicesCoordinator.vadGateService = newValue }
-  }
   var localMicService: LocalTranscriptionService? {
     get { servicesCoordinator.localMicService }
     set { servicesCoordinator.localMicService = newValue }
@@ -642,6 +633,9 @@ class AppState: ObservableObject {
   /// Serializes segment persistence so a local duplicate replacement cannot race
   /// the original mic segment's upsert in SQLite.
   var transcriptPersistenceTail: Task<Void, Never>?
+  /// Row writes of recordings that have stopped but are not finished yet. An
+  /// account change waits for them (`quiesceCaptureForOwnerTransition`).
+  var stopWrites: Task<Void, Never>?
   /// Segments that arrived before this recording's DB session existed. Local
   /// capture starts before the session row is written (the row waits on an
   /// off-main HAL lookup), so the opening words land here and are flushed to
@@ -728,11 +722,10 @@ class AppState: ObservableObject {
   /// skip-while-non-empty reload guards would then pin the stale data).
   private(set) var ownerScopeGeneration: UInt64 = 0
 
-  /// Clear account-owned conversation UI state on an in-place account switch.
-  /// The .userDidSignOut handler in DesktopHomeView covers full sign-out (and
-  /// additionally resets onboarding and stops transcription); an in-place
-  /// switch posts only .runtimeOwnerDidChange, so without this the previous
-  /// account's folders, filters, counts, and people kept rendering.
+  /// Clear account-owned conversation UI state on every account change. Capture
+  /// has already been stopped by `quiesceCaptureForOwnerTransition` by the time
+  /// `.runtimeOwnerDidChange` is posted; what is left here is presentation and
+  /// the bookkeeping of recordings that belong to the previous account.
   func resetOwnerScopedContent() {
     ownerScopeGeneration &+= 1
     folders = []
@@ -746,6 +739,10 @@ class AppState: ObservableObject {
     isLoadingConversations = false
     isLoadingFolders = false
     people = []
+    isFinalizingCapture = false
+    pendingFinishedRecordings = []
+    lifecycleSequenceByRecordingSession = [:]
+    pendingSegmentsBeforeSession = []
   }
 
   init() {
@@ -942,7 +939,7 @@ class AppState: ObservableObject {
       localMicService = nil
       localSystemService = nil
     }
-    return Task {
+    let drain = RecordingOwnerScope.task {
       defer { if let attempt { Self.pendingCaptureStops.remove(attempt) } }
       var session = bound
       if session == nil { session = await creating?.value }
@@ -985,22 +982,30 @@ class AppState: ObservableObject {
             id: id, reason: reason, finishedAt: end, stopTail: tail)
         })
     }
+    return trackStopWrites(drain)
   }
 
   @discardableResult
   func stopCaptureForSleep() async -> Task<Void, Never>? {
+    stopCaptureWithoutFinalizing(reason: .systemSleep)
+  }
+
+  /// Stop now and leave the row queued in its own account's database; the retry
+  /// service uploads it later.
+  @discardableResult
+  func stopCaptureWithoutFinalizing(reason: TranscriptionFinalizationReason) -> Task<Void, Never>? {
     guard isTranscribing else { return nil }
     // No suspension until the live state is clear. Wake can start a new
     // recording while the old row is still being created or written.
     recordingGeneration &+= 1
-    let drain = drainCapture(reason: .systemSleep, stoppedAt: Date())
+    let drain = drainCapture(reason: reason, stoppedAt: Date())
     // Unsent cloud PCM is dropped here, never handed to the wake restart (WS-1).
     let unsent = stopAudioCapture()
     if !unsent.isEmpty {
       log("Transcription: audio_unsent_on_terminal_stop bytes=\(unsent.count)")
     }
     clearTranscriptionState(
-      finalizationReason: .systemSleep, runFinalizer: false, allowCloudForceProcess: false, finishSession: false)
+      finalizationReason: reason, runFinalizer: false, allowCloudForceProcess: false, finishSession: false)
     return drain
   }
 

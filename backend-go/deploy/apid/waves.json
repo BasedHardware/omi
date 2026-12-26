@@ -76,13 +76,14 @@
                        "HOME_TRANSCRIPTION_MAX_AGE_SECONDS", "HOME_TRANSCRIPTION_PRESENTATION_GATE",
                        "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED",
                        "FSR_CONVERSATION_CURSOR_TTL_SECONDS", "FSR_DELETION_NEGATIVE_TTL_SECONDS", "HTTP_GET_TIMEOUT",
-                       "CONVERSATIONS_V3", "CONVERSATIONS_V3_STAGE", "OMI_HOME_VISIBILITY_INDEX_ENABLED",
-                       "OMI_HOME_VISIBILITY_INDEX_OWNERS", "OMI_HOME_VISIBILITY_INDEX_PERCENT",
+                       "CONVERSATIONS_V3", "CONVERSATIONS_V3_STAGE",
+                       "OMI_HOME_VISIBILITY_INDEX_OWNERS",
                        "OMI_HOME_VISIBILITY_INDEX_STAGE", "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT"],
         "levers": {"name": "FIRESTORE_READ_LEVERS",
                    "keys": ["conversation_list_cursor", "conversation_list_bookmark", "conversation_list_bookmark_shadow",
                             "deletion_marker_cache"]},
-        "reported": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
+        "reported": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT", "OMI_HOME_VISIBILITY_INDEX_ENABLED",
+                     "OMI_HOME_VISIBILITY_INDEX_PERCENT"],
         "secretRefs": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT"]
       },
       "refusalCounter": "omi_apid_conversation_read_refused_total",
@@ -140,14 +141,14 @@
       "env": [],
       "iam": [],
       "routes": [
-        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/latest"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/stable"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/version"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/appcast.xml"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/latest"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/beta"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/windows"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/update-feed/windows"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/latest", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/stable", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/version", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/appcast.xml", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/latest", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/beta", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/windows", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/update-feed/windows", "graduated": true},
         {"unit": "desktop", "method": "GET", "pattern": "/.well-known/apple-developer-domain-association.txt"},
         {"unit": "desktop", "method": "GET", "pattern": "/v2/agent/status"}
       ]
@@ -177,21 +178,21 @@
         {"unit": "edge", "method": "GET", "pattern": "/v1/static-map"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/knowledge-ledger/prompt-snapshot"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/knowledge-ledger/mirror-snapshot"},
-        {"unit": "edge", "method": "GET", "pattern": "/v1/jit/rollout-decision"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/jit/rollout-decision", "graduated": true},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/trigger-snapshot"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/proactivity/feed", "boostedRateLimit": "proactivity:api", "graduated": true},
         {"unit": "edge", "method": "GET", "pattern": "/v1/flags"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/trends"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/frame-requests/temporary/{request_id}/image", "urlPath": "/v1/frame-requests/temporary/*"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/releases/{release_id}", "urlPath": "/v2/desktop/releases/*"},
-        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/paywall"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/releases/{release_id}", "urlPath": "/v2/desktop/releases/*", "graduated": true},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/paywall", "graduated": true},
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/trial", "graduated": true},
-        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/top-features"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/top-features", "graduated": true},
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/total", "graduated": true},
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/usage", "graduated": true},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/all", "graduated": true},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/canonical/list"},
-        {"unit": "goals", "method": "GET", "pattern": "/v1/daily-score"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/daily-score", "graduated": true},
         {"unit": "goals", "method": "GET", "pattern": "/v1/scores", "graduated": true},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control"},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/profile", "graduated": true},
@@ -199,9 +200,9 @@
         {"unit": "action-items", "method": "GET", "pattern": "/v1/action-items/shared/{token}", "urlPath": "/v1/action-items/shared/*"},
         {"unit": "user-content", "method": "GET", "pattern": "/v1/daily-summaries/{summary_id}/shared", "urlPath": "/v1/daily-summaries/*"},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/changelogs", "graduated": true},
-        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/features"},
-        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/general"},
-        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/all"}
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/features", "graduated": true},
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/general", "graduated": true},
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/all", "graduated": true}
       ]
     },
     {
@@ -228,7 +229,7 @@
       "routes": [
         {"unit": "review", "method": "GET", "pattern": "/v1/entities", "boostedRateLimit": "review:read", "graduated": true},
         {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read", "graduated": true},
-        {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"}
+        {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages", "graduated": true}
       ]
     },
     {
@@ -373,7 +374,8 @@
       ],
       "guards": [
         {"method": "GET", "pattern": "/v1/conversations/count", "queryParameterMatches": [{"name": "status_poll", "presentMatch": true}]},
-        {"method": "GET", "pattern": "/v1/conversations/hidden-noise-counts", "queryParameterMatches": [{"name": "status_poll", "presentMatch": true}]}
+        {"method": "GET", "pattern": "/v1/conversations/hidden-noise-counts", "queryParameterMatches": [{"name": "status_poll", "presentMatch": true}]},
+        {"method": "GET", "pattern": "/v1/conversations/{conversation_id}", "headerMatches": [{"headerName": "X-Omi-Apid-Fallback", "exactMatch": "1"}]}
       ]
     },
     {
@@ -490,29 +492,29 @@
       "routes": [
         {"unit": "users", "method": "GET", "pattern": "/v1/users/assistant-settings", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/language", "graduated": true},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/location-context-consent"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/private-cloud-sync"},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/location-context-consent", "graduated": true},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/private-cloud-sync", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/store-recording-permission", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/training-data-opt-in", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/transcription-preferences", "graduated": true},
-        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage", "graduated": true},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates", "graduated": true},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/{candidate_id}"},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/staged-tasks"},
-        {"unit": "goals", "method": "GET", "pattern": "/v1/goals"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/goals", "graduated": true},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/{goal_id}"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/{goal_id}/detail"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/{goal_id}/history"},
-        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/{goal_id}/progress-events"},
-        {"unit": "insights", "method": "GET", "pattern": "/v1/advice"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/{goal_id}/progress-events", "graduated": true},
+        {"unit": "insights", "method": "GET", "pattern": "/v1/advice", "graduated": true},
         {"unit": "insights", "method": "GET", "pattern": "/v1/wrapped/{year}"},
-        {"unit": "folders", "method": "GET", "pattern": "/v1/folders/{folder_id}"},
+        {"unit": "folders", "method": "GET", "pattern": "/v1/folders/{folder_id}", "graduated": true},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/chat-sessions"},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/chat-sessions/{session_id}"},
-        {"unit": "memories", "method": "GET", "pattern": "/v3/memories/review-queue/{review_id}"},
-        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/{announcement_id}"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/previews/{slug}"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/previews/{slug}/{source_sha}"}
+        {"unit": "memories", "method": "GET", "pattern": "/v3/memories/review-queue/{review_id}", "graduated": true},
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/{announcement_id}", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/previews/{slug}", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/previews/{slug}/{source_sha}", "graduated": true}
       ],
       "guards": [
         {"method": "GET", "pattern": "/v1/goals/all"},

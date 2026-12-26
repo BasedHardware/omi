@@ -1502,6 +1502,139 @@ kubectl() {
         self.assertIn("bash .github/deploy-inputs/.github/scripts/validate_deploy_inputs.sh", step["run"])
         return "bash " + shlex.quote(str(Path(__file__).resolve().parent / "validate_deploy_inputs.sh"))
 
+    def test_rollback_checks_running_images_before_accepting_gpu_wait(self):
+        rollout = self.step("Verify rollout")
+        verify = self.step("Verify preserved worker runtime and sibling bindings")
+        report = self.step("Verify worker rollback pod images and health")
+        self.assertLess(self.steps.index(rollout), self.steps.index(verify))
+        self.assertLess(self.steps.index(verify), self.steps.index(report))
+        self.assertIn("worker_image_only.py verify", verify["run"])
+        self.assertIn("inputs.worker_rollback_receipt != ''", rollout["env"]["WORKER_ROLLBACK"])
+        self.assertIn("inputs.worker_rollback_receipt != ''", report["if"])
+        self.assertIn("inputs.worker_dry_run != true", report["if"])
+        self.assertEqual(report["env"]["IMAGE_DIGEST"], "${{ steps.promote.outputs.image_digest }}")
+
+        labels = {"app": worker.TARGET}
+        digest = OLD.split("@")[1]
+        primary = deployment()
+        primary["spec"]["replicas"] = 3
+        primary["metadata"]["generation"] = 7
+        primary["status"] = {"observedGeneration": 7, "replicas": 3, "updatedReplicas": 3, "readyReplicas": 2,
+                             "availableReplicas": 2, "unavailableReplicas": 1}
+        running = {"metadata": {"name": "one", "labels": labels}, "status": {
+            "phase": "Running", "containerStatuses": [{"name": "worker", "ready": True, "imageID": OLD}]}}
+        second = copy.deepcopy(running)
+        second["metadata"]["name"] = "two"
+        pending = {"metadata": {"name": "three", "labels": labels},
+                   "spec": {"containers": [{"name": "worker", "image": OLD}]},
+                   "status": {"phase": "Pending", "conditions": [
+                       {"type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                        "message": "0/5 nodes are available: 1 Insufficient nvidia.com/gpu"}]}}
+        state = {"deployments": [primary], "pods": [running, second, pending]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github").mkdir()
+            (root / ".github/firestore-workflow").symlink_to(Path(__file__).resolve().parents[2])
+            kubectl = root / "kubectl"
+            kubectl.write_text("""#!/bin/bash
+case "$1 $2" in
+  'config set-credentials'|'config set-context') exit 0 ;;
+esac
+case "$4 $5 $7" in
+  "get deploy/$TARGET_RELEASE json") cat primary.json ;;
+  "get deploy/$TARGET_RELEASE jsonpath="*) echo "$PIN" ;;
+  "get deploy/$TARGET_RELEASE-t4 -o") echo 0 ;;
+  *) exit 1 ;;  # rollout status cannot succeed during the GPU wait
+esac
+""")
+            (root / "primary.json").write_text(json.dumps(primary))
+            kubectl.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + ":" + os.environ["PATH"], SERVICE="batch-pipeline-worker",
+                       TARGET_RELEASE=worker.TARGET, DEPLOY_NAMESPACE=worker.NAMESPACE, DEPLOY_ENV="prod",
+                       WORKER_ROLLBACK="true", PRESERVE_LIVE="true", IMAGE_DIGEST=digest, EXPECTED_DIGEST=digest, PIN=OLD)
+            # A premature report or a blocking rollout status fails this command.
+            subprocess.run(["bash", "-ec", rollout["run"]], cwd=root, env=env, check=True)
+
+            def inspect(rollback=True):
+                (root / "state.json").write_text(json.dumps(state))
+                script = report["run"].strip() + " --k8s-state state.json"
+                if not rollback:
+                    script = script.replace(' --worker-rollback-digest "${IMAGE_DIGEST:?}"', '')
+                return subprocess.run(["bash", "-ec", script], cwd=root, env=env, capture_output=True, text=True)
+
+            result = inspect()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("waiting for GPU", result.stdout)
+            self.assertEqual(inspect(rollback=False).returncode, 1)
+
+            # HPA adds the pending pod between the first deployment and pod reads.
+            before = copy.deepcopy(primary)
+            before["spec"]["replicas"] = 2
+            before["status"].update(updatedReplicas=2, unavailableReplicas=0)
+            kubectl.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+resource = sys.argv[4]
+calls = Path("calls")
+with calls.open("a") as log:
+    print(resource, file=log)
+snapshots = json.loads(Path("snapshots.json").read_text())
+index = calls.read_text().splitlines().count(resource) - 1
+print(json.dumps({"items": snapshots[index].get(resource, [])}))
+""")
+
+            def live_report(snapshots):
+                (root / "calls").write_text("")
+                (root / "snapshots.json").write_text(json.dumps(snapshots))
+                result = subprocess.run(["bash", "-ec", report["run"]], cwd=root, env=env,
+                                        capture_output=True, text=True)
+                calls = (root / "calls").read_text().splitlines()
+                self.assertEqual(calls.count("deployments"), len(snapshots))
+                self.assertEqual(calls.count("pods"), len(snapshots))
+                return result
+
+            scheduled = copy.deepcopy(pending)
+            scheduled["spec"]["nodeName"] = "gpu-node"
+            scheduled["status"] = {"phase": "Pending"}
+            warming = copy.deepcopy(running)
+            warming["metadata"]["name"] = "three"
+            warming["status"]["containerStatuses"][0]["ready"] = False
+            ready = copy.deepcopy(warming)
+            ready["status"]["containerStatuses"][0]["ready"] = True
+            complete = copy.deepcopy(primary)
+            complete["status"].update(readyReplicas=3, availableReplicas=3, unavailableReplicas=0)
+            started = live_report([
+                dict(state, pods=[running, second, scheduled]),
+                dict(state, pods=[running, second, warming]),
+                dict(state, deployments=[complete], pods=[running, second, ready]),
+            ])
+            self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+
+            skew = dict(state, deployments=[before])
+            recovered = live_report([skew, state])
+            self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+            self.assertIn("waiting for GPU", recovered.stdout)
+            # Scale-down removes the pending pod before the deployment read catches up.
+            fewer = dict(state, pods=[running, second])
+            scaled_down = live_report([fewer, dict(fewer, deployments=[before])])
+            self.assertEqual(scaled_down.returncode, 0, scaled_down.stdout + scaled_down.stderr)
+            self.assertNotIn("waiting for GPU", scaled_down.stdout)
+            exhausted = live_report([skew] * 3)
+            self.assertEqual(exhausted.returncode, 1)
+            self.assertIn("inconsistent with deployment counts", exhausted.stdout)
+            with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=NEW):
+                self.assertEqual(live_report([skew]).returncode, 1)
+
+            for image_id in (NEW, ""):
+                with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=image_id):
+                    self.assertIn("FAIL [two]", inspect().stdout)
+            with mock.patch.dict(primary["status"], observedGeneration=6):
+                self.assertEqual(inspect().returncode, 1)
+            with mock.patch.dict(pending["spec"]["containers"][0], image=NEW):
+                self.assertEqual(inspect().returncode, 1)
+            pending["status"]["conditions"][0]["message"] = "Insufficient cpu"
+            self.assertEqual(inspect().returncode, 1)
+
     def test_default_helm_path_and_success_only_writer_keep_existing_controls(self):
         helm = self.step("Deploy Diarizer to GKE cluster using Helm")
         writer = self.step("Deploy worker image preserving live runtime")
@@ -1528,13 +1661,13 @@ kubectl() {
         # No always(), continue-on-error, or second job can route around a failed gate.
         self.assertNotIn("continue-on-error", writer)
         self.assertEqual(set(self.workflow["jobs"]), {
-            "deploy", "worker-env-rehearsal", "batch-worker-provenance", "record-seal-image-only",
+            "deploy", "worker-env-rehearsal", "batch-worker-provenance", "record-seal-image-only", "record-seal-cronjob-plan",
         })
         self.assertEqual(self.workflow["jobs"]["record-seal-image-only"]["if"],
                          "inputs.mode == 'record-seal-image-only' && inputs.worker_dry_run != true")
         self.assertEqual(
             self.workflow["jobs"]["deploy"]["if"],
-            "inputs.mode != 'record-seal-image-only' && !cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
+            "inputs.mode != 'record-seal-image-only' && inputs.mode != 'record-seal-cronjob-plan' && !cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
             "&& (needs.batch-worker-provenance.result == 'success' "
             "|| needs.batch-worker-provenance.result == 'skipped')",
         )
@@ -1906,6 +2039,9 @@ kubectl() {
     # sha256 of its exact script. A new or moved step, or any edit to one of these scripts, fails here until it
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
+        ('record-seal-cronjob-plan', 6, 'Verify pinned build and rehearse three templates'): "060ee195bfd884b0833725c3e15d9c05e249bd013946fe3eced2df579f65fa61",
+        ('record-seal-cronjob-plan', 4, None): "b914bbfd98dbac5efb026d300ac824e7487aa56f30746335509e00c330da7fef",
+        ('record-seal-cronjob-plan', 1, 'Require reviewed plan and live Release controls'): "5da95176c8b9cf6fa6aef70f7ca2caa1c59177b037673becd8c9aefcaa0d5a66",
         ('worker-env-rehearsal', 0, 'Validate production rehearsal inputs'): "4d08f5a323522624a1df7a77d9888b0d4767fba19fd02762962790d53129cbf2",
         ('worker-env-rehearsal', 4, 'Rehearse forward and round-trip env patches'): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
         ('worker-env-rehearsal', 5, 'Rehearse standalone inverse on isolated fixtures'): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
@@ -1918,7 +2054,7 @@ kubectl() {
         ('deploy', 16, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
         ('deploy', 17, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
         ('deploy', 24, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
-        ('deploy', 29, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
+        ('deploy', 30, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
     }
 
     @staticmethod
@@ -1930,7 +2066,7 @@ kubectl() {
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "58deb7a363c4c5eac5915acbf6ef48f21c16af7b4328cbb5cbfcfc2df946be3a"
+    DRY_RUN_CONTEXT_DIGEST = "df985a3f656c6c73e86fade73436c8164d35dd9e77e6a7d49a554f8961fcb466"
 
     def context_digest(self):
         context = {
@@ -1953,6 +2089,10 @@ kubectl() {
     # Every uses: step reachable in dry-run mode, pinned by position and the sha256 of its uses, with, env, if
     # and id, so an input edit (a checkout ref, credentials target) fails here until reviewed.
     DRY_RUN_REACHABLE_USES_STEPS = {
+        ('record-seal-cronjob-plan', 5, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
+        ('record-seal-cronjob-plan', 3, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
+        ('record-seal-cronjob-plan', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
+        ('record-seal-cronjob-plan', 0, 'actions/checkout@v7'): "dc2dbdc2f35d60c780cdf66f1d2154b83dd3a0ebf0f2c561045568bd569e8006",
         ('worker-env-rehearsal', 1, 'actions/checkout@v7'): "72df2f15d2faa3a06324fbf3f4ef95390dc42b3b30f0677c28a46f8e60daa0b5",
         ('worker-env-rehearsal', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
         ('worker-env-rehearsal', 3, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
@@ -1966,8 +2106,8 @@ kubectl() {
         ('deploy', 12, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ('deploy', 13, 'google-github-actions/setup-gcloud@v3'): "e3fd7e6baeab8ee7db74e6663c5ab2aa64e920cda51244892d565afbf67e34dd",
         ('deploy', 18, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ('deploy', 31, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
-        ('deploy', 32, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
+        ('deploy', 32, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
+        ('deploy', 33, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
     }
 
     @staticmethod
@@ -2075,7 +2215,7 @@ kubectl() {
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "b1bc8186e733d97f7777cc0b34159ecc918c3ec8323e6c7f83245ad6ccd98019"
+    INPUTS_DIGEST = "6e20a0a4927b67ae0c50af2985a2903193799bdf727cc8fdbfbd552a1ffa4a25"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.

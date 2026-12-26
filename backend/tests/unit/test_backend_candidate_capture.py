@@ -19,6 +19,7 @@ from models.action_item import EvidenceRef, TaskCreatePayload
 from models.structured_extraction import ActionItemsExtraction
 from utils.llm import conversation_processing
 from utils.llm.wake_word_adjudication import WakeWordAdjudication, WakeWordInvocationVerdict
+from tests.unit.fixtures.task_rewrite import stub_rewrite
 
 
 def _enable_canonical(monkeypatch):
@@ -80,15 +81,15 @@ def _mock_saved_batch(monkeypatch, create):
     """The reminder read sees the synthetic rows this test's write actually persisted."""
     saved = {}
 
-    def persist(uid, rows, **kwargs):
-        ids = create(uid, rows, **kwargs)
+    def persist(uid, rows):
+        ids = create(uid, rows)
         for task_id, row in zip(ids, rows):
             saved[(uid, task_id)] = process_conversation.action_items_db.prepare_action_item_for_read(
                 deepcopy({**row, 'id': task_id})
             )
         return ids
 
-    monkeypatch.setattr(process_conversation.action_items_db, 'create_action_items_batch', persist)
+    stub_rewrite(monkeypatch, process_conversation, persist)
     monkeypatch.setattr(
         process_conversation.action_items_db,
         'get_action_items_by_ids',
@@ -610,7 +611,8 @@ def test_extraction_only_proposes_and_never_accepts_or_writes_a_task(monkeypatch
     )
     records = []
 
-    def create(uid, proposal, **kwargs):
+    def create(uid, proposal, *, source_conversation_id, **kwargs):
+        assert source_conversation_id == 'conversation-1'  # its transaction reads that deletion marker
         record = _record(proposal, len(records) + 1)
         records.append(record)
         return record
@@ -627,8 +629,8 @@ def test_extraction_only_proposes_and_never_accepts_or_writes_a_task(monkeypatch
         lambda **kwargs: pytest.fail('Candidate capture cannot notify'),
     )
     monkeypatch.setattr(
-        process_conversation.action_items_db,
-        'create_action_items_batch',
+        process_conversation.action_item_refresh_db,
+        'replace',
         lambda *args, **kwargs: pytest.fail('extraction must never write an action item'),
     )
     monkeypatch.setattr(
@@ -696,14 +698,12 @@ def test_non_desktop_conversation_writes_tasks_and_never_proposes(monkeypatch, s
         'prepare_wake_word_capture_gate',
         lambda *a, **kw: pytest.fail('wake adjudication belongs to the Candidate path'),
     )
-    monkeypatch.setattr(process_conversation.action_items_db, 'get_action_items_by_conversation', lambda *a, **kw: [])
-    monkeypatch.setattr(process_conversation.action_items_db, 'delete_action_items_for_conversation', lambda *a: 0)
     monkeypatch.setattr(process_conversation, 'upsert_action_item_vectors_batch', lambda *a: None)
     monkeypatch.setattr(process_conversation, 'submit_with_context', lambda *a, **kw: None)
     monkeypatch.setattr(process_conversation, 'emit_product_event', lambda **event: None)
     written = []
 
-    def create_batch(uid, action_items_data, **kwargs):
+    def create_batch(uid, action_items_data):
         written.extend(action_items_data)
         return [f'action-item-{index}' for index, _ in enumerate(action_items_data)]
 
@@ -725,28 +725,19 @@ def test_non_desktop_conversation_writes_tasks_and_never_proposes(monkeypatch, s
 
 def test_non_desktop_reprocess_replaces_the_conversations_previous_tasks(monkeypatch):
     deleted = []
-    monkeypatch.setattr(
-        process_conversation.action_items_db,
-        'get_action_items_by_conversation',
-        lambda *a, **kw: [{'id': 'stale-1'}],
-    )
-    monkeypatch.setattr(
-        process_conversation.action_items_db,
-        'delete_action_items_for_conversation',
-        lambda uid, conversation_id: deleted.append(conversation_id),
-    )
     monkeypatch.setattr(process_conversation, 'delete_action_item_vectors_batch', lambda uid, ids: deleted.extend(ids))
     monkeypatch.setattr(process_conversation, 'upsert_action_item_vectors_batch', lambda *a: None)
     monkeypatch.setattr(process_conversation, 'submit_with_context', lambda *a, **kw: None)
     monkeypatch.setattr(process_conversation, 'emit_product_event', lambda **event: None)
-    _mock_saved_batch(monkeypatch, lambda uid, data, **kw: ['action-item-0'])
+    monkeypatch.setattr(process_conversation.action_items_db, 'get_action_items_by_ids', lambda *a: [])
+    stub_rewrite(monkeypatch, process_conversation, lambda uid, rows: ['new'], removed=[{'id': 'stale-1'}])
 
     process_conversation._save_action_items(
         'user-1',
         _conversation(_action('Send the budget'), source=ConversationSource.phone),
     )
 
-    assert deleted == ['stale-1', 'conversation-1']
+    assert deleted == ['stale-1']
 
 
 def test_off_mode_still_only_proposes_and_never_reaches_a_writer(monkeypatch):
@@ -758,22 +749,16 @@ def test_off_mode_still_only_proposes_and_never_reaches_a_writer(monkeypatch):
         'get_task_workflow_control',
         lambda uid: TaskWorkflowControl(workflow_mode='off', account_generation=3),
     )
-    monkeypatch.setattr(process_conversation.action_items_db, 'get_action_items_by_conversation', lambda *args: [])
-    monkeypatch.setattr(process_conversation.action_items_db, 'delete_action_items_for_conversation', lambda *args: 0)
     monkeypatch.setattr(
         process_conversation.action_items_db, 'retire_action_items_for_conversation', lambda *args, **kwargs: 0
     )
     writes = []
 
-    def write(uid, rows, **kwargs):
-        writes.append((rows, kwargs))
-        return kwargs.get('document_ids') or [f'task-{len(writes)}']
+    def write(uid, rows):
+        writes.append(rows)
+        return [f'task-{len(writes)}']
 
-    monkeypatch.setattr(
-        process_conversation.action_items_db,
-        'create_action_items_batch',
-        write,
-    )
+    stub_rewrite(monkeypatch, process_conversation, write)
     monkeypatch.setattr(process_conversation, 'submit_with_context', lambda *args, **kwargs: None)
 
     conversation = _conversation(
@@ -1068,7 +1053,7 @@ def test_capture_exception_does_not_fall_back_to_a_writer(monkeypatch):
         writes.append(rows)
         return [f'task-{index + 1}' for index in range(len(rows))]
 
-    monkeypatch.setattr(process_conversation.action_items_db, 'create_action_items_batch', write)
+    stub_rewrite(monkeypatch, process_conversation, write)
     monkeypatch.setattr(
         process_conversation.action_items_db,
         'create_action_item',

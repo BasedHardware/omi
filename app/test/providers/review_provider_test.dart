@@ -331,6 +331,29 @@ void main() {
       expect(provider.remainingToday, 1);
     });
 
+    test('a failed answer restores only its own item, keeping an answer saved meanwhile', () async {
+      final a = _item(_speakerJson('a'));
+      final b = _item(_speakerJson('b'));
+      final c = _item(_speakerJson('c'));
+      final pendingA = Completer<ApiResult<int>>();
+      final provider = ReviewProvider(
+        isEligible: () => true,
+        reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
+        loadItems: () async => ApiSuccess(ReviewItemsResponse(items: [a, b, c], remainingToday: 3)),
+        sendAnswer: (item, _) => item.itemId == a.itemId ? pendingA.future : Future.value(const ApiSuccess(2)),
+        loadOpenLoopCards: () async => _noCards,
+      );
+      await provider.load();
+
+      final failed = provider.answer(a, const ReviewAnswer.speaker(personId: 'p1'));
+      expect(await provider.answer(b, const ReviewAnswer.speaker(personId: 'p1')), isTrue);
+      pendingA.complete(const ApiFailure(ApiProblem(ApiProblemKind.server)));
+      expect(await failed, isFalse);
+
+      expect(provider.items.map((i) => i.itemId), ['speaker:a', 'speaker:c']);
+      expect(provider.remainingToday, 2);
+    });
+
     test('finds the question about an entity and the speaker question in a conversation', () async {
       final provider = ReviewProvider(
         isEligible: () => true,

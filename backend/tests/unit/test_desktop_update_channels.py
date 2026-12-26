@@ -7,7 +7,7 @@ import pytest
 from fakeredis import FakeRedis
 from database import redis_db
 from database.desktop_update_cache import BetaCacheUnavailable, fence_beta_pointer
-from utils import desktop_update_resolver as resolver
+from database import desktop_update_cache as cache_io
 from google.api_core.exceptions import AlreadyExists
 
 from database.desktop_update_channels import (
@@ -17,8 +17,6 @@ from database.desktop_update_channels import (
     _build_pointer,
     admit_qualified_beta_manifest,
     capture_beta_admission,
-    get_channel_release,
-    get_release_manifest,
     normalize_release_manifest,
     normalize_serving_backends,
     promote_channel,
@@ -90,7 +88,7 @@ class TestReleaseManifestPersistence:
         ref.create.assert_called_once_with(manifest)
         assert ref.get.call_count == 2
 
-    def test_registered_manifest_round_trips_through_retry_retained_read_and_promotion(self):
+    def test_registered_manifest_round_trips_through_retry_and_promotion(self):
         """A Firestore snapshot preserves the canonical manifest bytes exactly."""
         client = StrictFirestore()
         manifest = _manifest()
@@ -102,7 +100,6 @@ class TestReleaseManifestPersistence:
         assert isinstance(stored["created_at"], str)
 
         assert register_release_manifest(manifest, firestore_client=client) == registered
-        assert get_release_manifest(manifest["release_id"], firestore_client=client) == registered
 
         pointer = promote_channel(
             "macos",
@@ -111,11 +108,8 @@ class TestReleaseManifestPersistence:
             expected_generation=0,
             firestore_client=client,
         )
-        resolved = get_channel_release("macos", "stable", firestore_client=client)
 
         assert pointer["generation"] == 1
-        assert resolved is not None
-        assert resolved["manifest"] == registered
         assert client.rows[("desktop_release_manifests", manifest["release_id"])] == manifest
         assert (
             promote_channel(
@@ -128,8 +122,7 @@ class TestReleaseManifestPersistence:
             == pointer
         )
 
-    def test_qualified_beta_admission_preserves_created_canonical_manifest_for_exact_retry_and_resolution(self):
-        """The transaction-created snapshot is the canonical object Beta subsequently resolves."""
+    def test_qualified_beta_admission_preserves_created_canonical_manifest_for_exact_retry(self):
         client = StrictFirestore({(BETA_ADMISSION_COLLECTION, BETA_ADMISSION_DOCUMENT): _control()})
         manifest = normalize_release_manifest(_manifest())
         canonical_bytes = json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()
@@ -156,11 +149,6 @@ class TestReleaseManifestPersistence:
         assert client.transactions[-1].creates == []
         assert retry['idempotent'] is True
         assert retry['pointer']['generation'] == first['pointer']['generation'] == 1
-
-        resolved = get_channel_release('macos', 'beta', firestore_client=client)
-        assert resolved is not None
-        assert resolved['manifest'] == manifest
-        assert json.dumps(resolved['manifest'], sort_keys=True, separators=(',', ':')).encode() == canonical_bytes
 
 
 class TestBetaAdmissionControl:
@@ -327,42 +315,6 @@ class TestBetaAdmissionControl:
 
         with pytest.raises(ValueError, match="immutable"):
             register_release_manifest(_manifest(), firestore_client=client)
-
-    def test_resolves_pointer_to_manifest(self):
-        pointer_snapshot = MagicMock(exists=True)
-        pointer_snapshot.to_dict.return_value = {
-            "release_id": _manifest()["release_id"],
-            "generation": 4,
-            "updated_at": "2026-07-09T12:00:00Z",
-        }
-        manifest_snapshot = MagicMock(exists=True)
-        manifest_snapshot.to_dict.return_value = _manifest()
-        pointer_ref = MagicMock()
-        pointer_ref.get.return_value = pointer_snapshot
-        manifest_ref = MagicMock()
-        manifest_ref.get.return_value = manifest_snapshot
-        collection = MagicMock()
-        collection.document.side_effect = [pointer_ref, manifest_ref]
-        client = MagicMock()
-        client.collection.return_value = collection
-
-        result = get_channel_release("macos", "beta", firestore_client=client)
-
-        assert result is not None
-        assert result["pointer"]["generation"] == 4
-        assert result["manifest"]["release_id"] == _manifest()["release_id"]
-
-    def test_reads_retained_manifest_without_a_channel_or_release_metadata(self):
-        snapshot = MagicMock(exists=True)
-        snapshot.to_dict.return_value = _manifest()
-        ref = MagicMock()
-        ref.get.return_value = snapshot
-        client = MagicMock()
-        client.collection.return_value.document.return_value = ref
-
-        assert get_release_manifest(_manifest()["release_id"], firestore_client=client) == normalize_release_manifest(
-            _manifest()
-        )
 
 
 class TestChannelPromotionRules:
@@ -678,13 +630,10 @@ class TestServingBackendsProvenance:
             serving_backends=serving,
             firestore_client=client,
         )
-        resolved = get_channel_release("macos", "stable", firestore_client=client)
         stored_pointer = client.rows[("desktop_update_channels", "macos-stable")]
         stored_manifest = client.rows[("desktop_release_manifests", manifest["release_id"])]
 
         assert pointer["serving_backends"] == normalize_serving_backends(serving)
-        assert resolved is not None
-        assert resolved["pointer"]["serving_backends"] == pointer["serving_backends"]
         assert stored_pointer["serving_backends"] == pointer["serving_backends"]
         assert "serving_backends" not in stored_manifest
         assert stored_manifest == manifest
@@ -796,12 +745,12 @@ class TestBetaBreakglass:
         )
         request = self._request(broken["release_id"], target["release_id"], 4, operation="rollback")
         previous = {"pointer": current, "manifest": broken}
-        assert resolver.publish_beta_pointer_release(previous)
+        assert cache_io.publish_beta_pointer_release(previous)
         return client, request, previous, target
 
     @pytest.mark.parametrize("interruption", [ConnectionError, SystemExit])
     def test_abandoned_rollback_expires(self, cache, monkeypatch, rollback_case, interruption):
-        client, request, previous, target = rollback_case
+        client, request, _, target = rollback_case
         # StrictFirestore writes eagerly. Isolate the failed attempt's uncommitted rows.
         attempt = StrictFirestore(client.rows)
         transaction = attempt.transaction()
@@ -813,22 +762,19 @@ class TestBetaBreakglass:
         with pytest.raises(interruption):
             rollback_beta(request, firestore_client=attempt)
 
-        monkeypatch.setattr(
-            resolver, "get_channel_release", lambda *args: get_channel_release(*args, firestore_client=client)
-        )
-        assert resolver.resolve_pointer_release("macos", "beta") == (None, "none", "publication_pending")
         keys = [
             redis_db._generic_cache_key(key("macos", "beta"))
-            for key in (resolver.live_cache_key, resolver.lkg_cache_key)
+            for key in (cache_io.live_cache_key, cache_io.lkg_cache_key)
         ]
         for key in keys:
+            assert json.loads(cache.get(key))["pending"] is True
             assert 0 < cache.ttl(key) <= 300
             cache.expire(key, 0)
-        assert resolver.resolve_pointer_release("macos", "beta")[0]["manifest"] == previous["manifest"]
 
         receipt = rollback_beta(request, firestore_client=client)
         assert rollback_beta(request, firestore_client=client) == receipt
-        assert resolver.resolve_pointer_release("macos", "beta")[0]["manifest"] == target
+        assert cache_io.publish_beta_pointer_release({"pointer": receipt["pointer"], "manifest": receipt["manifest"]})
+        assert redis_db.get_generic_cache(cache_io.live_cache_key("macos", "beta"))["manifest"] == target
         assert cache.ttl(keys[1]) > 300
 
     def test_retry_refreshes_pending_fence(self, cache, rollback_case):
@@ -836,7 +782,7 @@ class TestBetaBreakglass:
         fence_beta_pointer(5)
         keys = [
             redis_db._generic_cache_key(key("macos", "beta"))
-            for key in (resolver.live_cache_key, resolver.lkg_cache_key)
+            for key in (cache_io.live_cache_key, cache_io.lkg_cache_key)
         ]
         for key in keys:
             cache.expire(key, 5)
@@ -845,7 +791,7 @@ class TestBetaBreakglass:
 
     @pytest.mark.parametrize("expire_live", [False, True])
     def test_rollback_publication_recovery(self, cache, monkeypatch, expire_live, rollback_case):
-        client, request, previous, target = rollback_case
+        client, request, _, target = rollback_case
         with monkeypatch.context() as unavailable:
             unavailable.setattr(redis_db, "_PUBLISH_BETA_POINTER_CACHE", MagicMock(side_effect=ConnectionError))
             with pytest.raises(BetaCacheUnavailable):
@@ -856,20 +802,15 @@ class TestBetaBreakglass:
         restored = {"pointer": receipt["pointer"], "manifest": receipt["manifest"]}
         with monkeypatch.context() as failed:
             failed.setattr(redis_db, "_PUBLISH_BETA_POINTER_CACHE", MagicMock(side_effect=ConnectionError))
-            assert resolver.publish_beta_pointer_release(restored) is None
+            assert cache_io.publish_beta_pointer_release(restored) is None
 
         if expire_live:
-            cache.delete(redis_db._generic_cache_key(resolver.live_cache_key("macos", "beta")))
-        monkeypatch.setattr(resolver, "get_channel_release", MagicMock(side_effect=ConnectionError))
-        assert resolver.resolve_pointer_release("macos", "beta")[0] is None
-        monkeypatch.setattr(resolver, "get_channel_release", lambda *_: previous)
-        assert resolver.resolve_pointer_release("macos", "beta")[0] is None
-
+            cache.delete(redis_db._generic_cache_key(cache_io.live_cache_key("macos", "beta")))
         assert rollback_beta(request, firestore_client=client) == receipt
         assert not client.transactions[-1].has_written
-        assert resolver.publish_beta_pointer_release(restored)
+        assert cache_io.publish_beta_pointer_release(restored)
         fence_beta_pointer(receipt["pointer"]["generation"])
-        for key in (resolver.live_cache_key, resolver.lkg_cache_key):
+        for key in (cache_io.live_cache_key, cache_io.lkg_cache_key):
             assert redis_db.get_generic_cache(key("macos", "beta"))["manifest"] == target
 
     def _stored(self, build: int, *, qualified: bool = True, qualification_tier: str | None = None):

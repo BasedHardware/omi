@@ -189,13 +189,6 @@ def test_memory_service_never_consults_per_user_store_selector(monkeypatch, serv
     assert service.read("uid-b") == []
 
 
-def test_read_pinned_ignores_released_memory_system_pin(service_mod):
-    service = service_mod.MemoryService(db_client=_FirestoreFake())
-    service.read = MagicMock(return_value=[])
-    assert service.read_pinned("uid-test", service_mod.MemorySystem.LEGACY) == []
-    service.read.assert_called_once()
-
-
 def test_canonical_failure_does_not_fall_back_to_historical_writer(monkeypatch, service_mod):
     service = service_mod.MemoryService(db_client=_FirestoreFake())
     service._canonical.write = MagicMock(side_effect=RuntimeError("canonical unavailable"))

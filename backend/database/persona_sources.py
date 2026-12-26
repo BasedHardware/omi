@@ -7,8 +7,9 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from google.cloud.firestore_v1 import transactional
 
+from database import marketplace_drafts
 from database._client import get_firestore_client
-from database.apps import apps_collection
+from database.apps import apps_collection, is_creator_deletion_blocked_for_write
 from models.app import GENERATED_PROMPT_MARK, PrivateSources, is_persona, sent_app_fields
 from models.persona_sources import (
     EditRefused,
@@ -35,6 +36,8 @@ def _save(
         current = ref.get(transaction=transaction).to_dict()
         if not isinstance(current, dict) or current.get('uid') != uid:
             return None
+        if is_creator_deletion_blocked_for_write(uid, client=client, transaction=transaction):
+            return None
         updates = plan(current)
         if updates is None:
             return None
@@ -48,7 +51,10 @@ def _save(
         elif old and not changed and 'safe_description' not in current:
             # This write may set updated_at, after which the fields no longer show where the text came from.
             updates['safe_description'] = text_key(old)
-        if updates:
+        if current.get('approved') and marketplace_drafts.needs_persona_review(current, updates):
+            current['id'] = persona_id
+            updates = marketplace_drafts.stage(transaction, client, ref, current, updates)
+        elif updates:
             transaction.update(ref, updates)
         return {**current, **updates, 'id': persona_id}
 

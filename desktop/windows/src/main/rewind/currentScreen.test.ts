@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import {
+  clearCurrentScreen,
   setCurrentScreen,
   getCurrentScreen,
   currentScreenAgeMs,
@@ -26,6 +27,14 @@ describe('currentScreen cache', () => {
     setCurrentScreen('first')
     setCurrentScreen('second')
     expect(getCurrentScreen().text).toBe('second')
+  })
+
+  it('forgets the text on clear and still counts as filled this session', () => {
+    vi.setSystemTime(new Date('2026-06-09T00:00:00Z'))
+    setCurrentScreen('on screen')
+    clearCurrentScreen()
+    expect(getCurrentScreen().text).toBe('')
+    expect(getCurrentScreen().ts).not.toBe(0)
   })
 
   it('stamps the time on set, so age reflects how stale the text is', () => {

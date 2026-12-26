@@ -140,8 +140,8 @@ page-bounded lookup cannot provision or write a default subscription.
 candidates per turn. Each of the eight slots runs on its own: its owner keeps
 taking turns, and when that owner has no work left the slot goes to the next paid
 owner in the rotation, until the 300-second budget ends or the rotation has gone
-once around. The budget is short because sealing, cleanup, hand-off erasure, the
-pendant journal and the fleet gauge each run once per sweep, and the gauge alerts
+once around. The budget is short because sealing, cleanup, hand-off erasure
+and the fleet gauge each run once per sweep, and the gauge alerts
 at 900 seconds. A slow owner holds one slot and never the other seven. The cursor
 moves one owner at a time, so owners the sweep did not reach start the next one.
 With the parallel drain off, all five owners wait for each other after every item
@@ -326,12 +326,19 @@ slot is 128 KiB + 128 bytes; the extra covers four fragments coexisting with the
 composed source. A writer cannot advance until that group's cleanup succeeds.
 Slots are consumed after durable stage/publication receipt, never before upload.
 Retries keep the same fragment and acquisition identities. An unresolved reply
-prevents refund; clean partial close refunds unused slots plus the overlap slot.
-A full block conservatively leaves one spare reserved. A killed writer strands
+prevents refund. Clean close and block rollover refund every reserved byte beyond
+the encrypted size of the fragments published on that block, so a 10 ms clip is
+charged about 215 bytes instead of a minute slot. A fragment without a known size,
+such as a journal write, stays charged as a full slot. The group count is not
+refunded for short clips. Rollover and a month change refund before they acquire. A
+refund that fails or takes over 5 seconds leaves the old charge and never stops
+capture. Settling adds one transaction per full block, which the operation counts
+below do not include. A full block whose only spare is the overlap slot skips it.
+A killed writer strands
 its whole block, covering bounded orphan objects even when killed between GCS
 upload and the transaction commit. Such unreachable orphans remain until account
 deletion; no unbounded retry identity/object creation is allowed. The **8 GiB /
-100,000 group quota per user/capture UTC month** remains hard, shared across
+300,000 group quota per user/capture UTC month** remains hard, shared across
 sessions/channels. It is cumulative reservation capacity, not replenished by STT.
 Old v3 sources keep their prior reservation rules. Retained months accumulate;
 there is no lifetime retention cap.

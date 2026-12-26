@@ -52,6 +52,17 @@ def sync_pcm_format(filename: str) -> tuple[int, int] | None:
     return rate, width
 
 
+def opus_frame_samples(filename: str) -> int:
+    """Samples the decoder makes room for per packet, always one of the sizes Opus has.
+
+    A name without a size means 160. One with a size Opus does not have still decodes,
+    with room for the longest packet, so nothing the phone recorded is lost over its name.
+    """
+    match = re.search(r'_fs(\d+)', filename)
+    named = match.group(1) if match else '160'
+    return next((samples for samples in OPUS_FRAME_SAMPLES if str(samples) == named), max(OPUS_FRAME_SAMPLES))
+
+
 def _validate(streams: Iterable[tuple[str, BinaryIO]], *, probe_only: bool = False) -> None:
     max_files = PROBE_MAX_FILES if probe_only else MAX_BACKFILL_FILES
     max_raw = PROBE_MAX_RAW_BYTES if probe_only else MAX_BACKFILL_RAW_BYTES

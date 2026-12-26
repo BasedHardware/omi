@@ -204,6 +204,8 @@ env:
     value: "false"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
     value: "24"
+  - name: SYNC_BACKFILL_MAX_AGE_SECONDS
+    value: "2592000"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_LAZY_ENABLED
@@ -369,14 +371,8 @@ env:
     value: "https://backend-dt5lrfkkoa-uc.a.run.app"
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA
     value: "1031333818730-compute@developer.gserviceaccount.com"
-  - name: REFERRAL_PUBLIC_BASE_URL
-    value: "https://api.omiapi.com"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
-  - name: DESKTOP_UPDATE_POINTERS_MODE
-    value: "primary"
-  - name: DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE
-    value: "0.01"
   - name: USE_VERTEX_AI
     value: "true"
   - name: TTS_PROVIDER
@@ -416,11 +412,6 @@ env:
         name: dev-omi-backend-secrets
         key: PUSHER_SHARED_SECRET
         optional: true
-  - name: FAL_KEY
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: FAL_KEY
   - name: OPENAI_API_KEY
     valueFrom:
       secretKeyRef:
@@ -617,8 +608,6 @@ env:
     value: "1"
   - name: PARAKEET_WINDOW_POST_TIMEOUT_SECONDS
     value: "8"
-  - name: PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS
-    value: "1.2"
   - name: PARAKEET_WINDOW_PACE_SECONDS
     value: "6"
   - name: PARAKEET_WINDOW_MAX_CONTEXT_SECONDS
@@ -637,31 +626,14 @@ env:
     value: "30"
   - name: STT_SERVICE_MODELS
     value: "parakeet-window,modulate-velma-2,soniox"
-  - name: NO_SOCKET_TIMEOUT
-    value: "true"
   - name: HOSTED_PUSHER_API_URL
     value: "http://pusher.omiapi.com"
   - name: BUCKET_PLUGINS_LOGOS
     value: "plugin_resources"
   - name: DD_SERVICE
     value: "backend-listen"
-  - name: DD_ENV
-    value: "dev"
-  - name: DD_TRACE_SAMPLE_RATE
-    value: "1"
-  - name: DD_SITE
-    value: "us5.datadoghq.com"
-  - name: DD_TRACE_PROPAGATION_STYLE
-    value: "datadog"
-  - name: DD_TRACE_ENABLED
-    value: "false"
   - name: DD_VERSION
     value: "1"
-  - name: DD_API_KEY
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: DD_API_KEY
   - name: LANGCHAIN_TRACING_V2
     value: "false"
   - name: LANGCHAIN_ENDPOINT
@@ -673,8 +645,6 @@ env:
         key: LANGCHAIN_API_KEY
   - name: LANGCHAIN_PROJECT
     value: "development"
-  - name: DD_LOGS_ENABLED
-    value: "false"
   - name: STRIPE_API_KEY
     valueFrom:
       secretKeyRef:

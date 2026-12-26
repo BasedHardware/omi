@@ -95,6 +95,18 @@ RING_PASSES = Counter(
     'Ring transfer passes reported by clients.',
     [*RING_DIMENSIONS, 'outcome'],
 )
+# One report per installation and UTC day, so phones and reports count phone-days. States can overlap.
+UPLOAD_FILE_REPORTS = Counter(
+    'omi_client_upload_files_reports_total', 'Phones that reported their refused recording files.', BASE_DIMENSIONS
+)
+UPLOAD_FILES = Counter(
+    'omi_client_upload_files_total', 'Recording files reported by phones, by state.', [*BASE_DIMENSIONS, 'state']
+)
+UPLOAD_FILE_PHONES = Counter(
+    'omi_client_upload_files_phones_total',
+    'Phones that reported at least one recording file in a state.',
+    [*BASE_DIMENSIONS, 'state'],
+)
 
 
 def reject(reason):
@@ -126,6 +138,12 @@ def record_sync_backlog(snapshot: dict[str, Any], platform: str, channel: str, h
             RING.observe('pendant_ring_' + key, labels, ring[key])
         for outcome, count in ring.get('passes', {}).items():
             RING_PASSES.labels(*labels, outcome).inc(count)
+    if 'upload_files' in snapshot:
+        UPLOAD_FILE_REPORTS.labels(platform, channel).inc()
+        for state, count in snapshot['upload_files'].items():
+            if count:
+                UPLOAD_FILES.labels(platform, channel, state).inc(count)
+                UPLOAD_FILE_PHONES.labels(platform, channel, state).inc()
     BACKLOG_SNAPSHOTS.labels(*backlog_labels).inc()
 
 

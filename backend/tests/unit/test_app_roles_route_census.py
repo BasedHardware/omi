@@ -229,3 +229,118 @@ def test_conversation_action_items_delete_has_one_handler():
 
     assert handlers(action_items.router) == []
     assert handlers(conversations.router) == ['delete_action_item']
+
+
+def test_graduated_reads_are_absent_from_deployable_roles():
+    graduated = {
+        '/v1/advice',
+        '/v1/announcements/all',
+        '/v1/announcements/features',
+        '/v1/announcements/general',
+        '/v1/announcements/{announcement_id}',
+        '/v1/daily-score',
+        '/v1/folders/{folder_id}',
+        '/v1/goals',
+        '/v1/goals/{goal_id}/progress-events',
+        '/v1/jit/rollout-decision',
+        '/v1/users/location-context-consent',
+        '/v1/users/me/llm-usage',
+        '/v1/users/me/llm-usage/top-features',
+        '/v1/users/me/paywall',
+        '/v1/users/private-cloud-sync',
+        '/v1/users/stats/chat-messages',
+        '/v2/desktop/appcast.xml',
+        '/v2/desktop/download/beta',
+        '/v2/desktop/download/latest',
+        '/v2/desktop/download/windows',
+        '/v2/desktop/previews/{slug}',
+        '/v2/desktop/previews/{slug}/{source_sha}',
+        '/v2/desktop/releases/{release_id}',
+        '/v2/desktop/update-feed/windows',
+        '/v2/firmware/latest',
+        '/v2/firmware/stable',
+        '/v2/firmware/version',
+        '/v3/memories/review-queue/{review_id}',
+    }
+    operations = _deployed_operations()
+    assert not graduated.intersection(path for method, path in operations if method == 'GET')
+    assert ('POST', '/v1/users/private-cloud-sync') in operations
+
+
+def _deployed_operations():
+    return {
+        (method, route.path)
+        for mount in app_roles.mounts_for(AppRole.ALL)
+        for route in getattr(mount.router_module, mount.attr).routes
+        for method in getattr(route, 'methods', None) or ()
+    }
+
+
+def test_read_and_hosted_mcp_deletion_holds():
+    """SCA-10339: release each operation explicitly, independent of the Go traffic percentage."""
+    held = {
+        ('GET', '/v1/static-map'),
+        ('GET', '/v1/candidates/control'),
+        ('GET', '/v1/daily-summaries/{summary_id}/shared'),
+        ('GET', '/v1/action-items/shared/{token}'),
+        ('GET', '/v1/trends'),
+        ('GET', '/v1/conversations/{conversation_id}/shared/screenshots'),
+        ('GET', '/v1/conversations/{conversation_id}'),
+        ('GET', '/.well-known/oauth-authorization-server'),
+        ('HEAD', '/.well-known/oauth-authorization-server'),
+        ('GET', '/.well-known/oauth-protected-resource'),
+        ('HEAD', '/.well-known/oauth-protected-resource'),
+        ('GET', '/.well-known/oauth-protected-resource/v1/mcp'),
+        ('HEAD', '/.well-known/oauth-protected-resource/v1/mcp'),
+        ('GET', '/.well-known/oauth-protected-resource/v1/mcp/sse'),
+        ('HEAD', '/.well-known/oauth-protected-resource/v1/mcp/sse'),
+        ('GET', '/.well-known/openai-apps-challenge'),
+        ('GET', '/authorize'),
+        ('POST', '/authorize'),
+        ('POST', '/token'),
+        ('DELETE', '/v1/mcp'),
+        ('GET', '/v1/mcp'),
+        ('HEAD', '/v1/mcp'),
+        ('POST', '/v1/mcp'),
+        ('DELETE', '/v1/mcp/'),
+        ('GET', '/v1/mcp/'),
+        ('HEAD', '/v1/mcp/'),
+        ('POST', '/v1/mcp/'),
+        ('GET', '/v1/mcp/action-items'),
+        ('POST', '/v1/mcp/action-items'),
+        ('GET', '/v1/mcp/action-items/search'),
+        ('DELETE', '/v1/mcp/action-items/{action_item_id}'),
+        ('PATCH', '/v1/mcp/action-items/{action_item_id}'),
+        ('POST', '/v1/mcp/action-items/{action_item_id}/complete'),
+        ('GET', '/v1/mcp/chat'),
+        ('GET', '/v1/mcp/chat/wait'),
+        ('GET', '/v1/mcp/conversations'),
+        ('GET', '/v1/mcp/conversations/deleted'),
+        ('GET', '/v1/mcp/conversations/search'),
+        ('GET', '/v1/mcp/conversations/{conversation_id}'),
+        ('GET', '/v1/mcp/daily-summaries'),
+        ('GET', '/v1/mcp/goals'),
+        ('GET', '/v1/mcp/keys'),
+        ('POST', '/v1/mcp/keys'),
+        ('GET', '/v1/mcp/keys/scopes'),
+        ('DELETE', '/v1/mcp/keys/{key_id}'),
+        ('GET', '/v1/mcp/memories'),
+        ('POST', '/v1/mcp/memories'),
+        ('GET', '/v1/mcp/memories/search'),
+        ('DELETE', '/v1/mcp/memories/{memory_id}'),
+        ('PATCH', '/v1/mcp/memories/{memory_id}'),
+        ('GET', '/v1/mcp/oauth/grants'),
+        ('DELETE', '/v1/mcp/oauth/grants/{grant_id}'),
+        ('GET', '/v1/mcp/people'),
+        ('POST', '/v1/mcp/people/{person_id}/dismiss'),
+        ('PATCH', '/v1/mcp/people/{person_id}/name'),
+        ('GET', '/v1/mcp/profile'),
+        ('GET', '/v1/mcp/screen-activity'),
+        ('DELETE', '/v1/mcp/sse'),
+        ('GET', '/v1/mcp/sse'),
+        ('HEAD', '/v1/mcp/sse'),
+        ('POST', '/v1/mcp/sse'),
+        ('GET', '/v1/mcp/sse/info'),
+    }
+    missing = held - _deployed_operations()
+    assert not missing, f'Python deletions awaiting individual clearance on SCA-10339: {sorted(missing)}'

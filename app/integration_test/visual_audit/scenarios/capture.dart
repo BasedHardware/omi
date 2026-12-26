@@ -109,6 +109,8 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   @override
   bool get isPaused => live == AuditLive.pendantPaused || live == AuditLive.phonePaused;
   @override
+  bool get pausePending => false;
+  @override
   bool get isCallActive => false;
   @override
   bool get isPendantBatchRecording => false;
@@ -176,6 +178,14 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   List<Wal> get unsyncedSessionWals => const [];
   @override
   int get inFlightAudioSeconds => 0;
+  @override
+  double get bleReceiveRateKbps => 0;
+  @override
+  double get wsSendRateKbps => 0;
+  @override
+  void addMetricsListener() {}
+  @override
+  void removeMetricsListener() {}
   // Capture actions a tap may reach; the audit shows the screen the tap leads to, it does not
   // capture audio.
   @override

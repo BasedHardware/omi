@@ -406,10 +406,8 @@ updates:
   - backend/config/app_channel.py
   - backend/database/desktop_previews.py
   - backend/database/desktop_update_channels.py
-  - backend/desktop_download_page.py
-  - backend/routers/firmware.py
   - backend/routers/updates.py
-  - backend/utils/desktop_update_resolver.py
+  - backend/database/desktop_update_cache.py
   - backend/utils/github_releases.py
   - backend/utils/maintenance_notice.py
 apps-catalog:
@@ -427,6 +425,7 @@ desktop:
 listen-edge:
   - backend/config/conversations_v3.py
   - backend/config/listen_finalization.py
+  - backend/config/listen_producer_wait.py
   - backend/config/listen_reconnect.py
   - backend/config/policy/batch.py
   - backend/config/record_wal_storage.py

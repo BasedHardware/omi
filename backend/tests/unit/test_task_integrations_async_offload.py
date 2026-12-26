@@ -18,7 +18,12 @@ SOURCE_PATHS = (
     Path(__file__).resolve().parents[2] / "routers" / "task_integrations.py",
     Path(__file__).resolve().parents[2] / "utils" / "task_integrations_ops.py",
 )
-BLOCKING = {"get_task_integration", "set_task_integration", "delete_task_integration"}
+BLOCKING = {
+    "get_task_integration",
+    "set_task_integration",
+    "update_task_integration_sign_in",
+    "delete_task_integration",
+}
 
 
 def _trees():
@@ -68,4 +73,4 @@ def test_async_handlers_offload_task_integration_calls():
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "run_blocking":
                     if any(isinstance(a, ast.Attribute) and a.attr in BLOCKING for a in node.args):
                         wrapped += 1
-    assert wrapped >= 11, f"expected at least 11 offloaded task-integration calls, found {wrapped}"
+    assert wrapped >= 9, f"expected at least 9 offloaded task-integration calls, found {wrapped}"

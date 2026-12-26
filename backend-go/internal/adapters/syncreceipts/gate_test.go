@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge/rules"
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
@@ -73,6 +74,30 @@ func TestGateEvaluatesTheAccountsRule(t *testing.T) {
 		}
 		if got := tc.gate.Enabled(t.Context(), c, api.ReceiptLongPoll); got != tc.want {
 			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+// A payload is served only from a snapshot the store confirmed recently.
+func TestFreshPayload(t *testing.T) {
+	rule := rules.FlagRule{Key: "k", Active: true, Rollout: 100, Payload: `{"days":30}`}
+	for _, c := range []struct {
+		name string
+		rule rules.FlagRule
+		age  time.Duration
+		want bool
+	}{
+		{"fresh", rule, time.Minute, true},
+		{"stale", rule, time.Hour, false},
+		{"inactive", rules.FlagRule{Key: "k", Rollout: 100, Payload: "{}"}, 0, false},
+		{"another key", rules.FlagRule{Key: "other", Active: true, Rollout: 100}, 0, false},
+	} {
+		gate := Gate{Snapshot: func(context.Context, apix.Call) rules.FlagSnapshot {
+			return rules.FlagSnapshot{Configured: true, Loaded: true, Age: c.age, Rules: []rules.FlagRule{c.rule}}
+		}}
+		payload, on := gate.FreshPayload(t.Context(), apitest.CallForTest(t, "owner"), "k", 3*time.Minute)
+		if on != c.want || on && payload != rule.Payload {
+			t.Errorf("%s: %q %v", c.name, payload, on)
 		}
 	}
 }

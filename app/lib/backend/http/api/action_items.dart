@@ -426,6 +426,7 @@ Future<Map<String, dynamic>?> shareActionItems(List<String> taskIds) async {
   }
 }
 
+/// Null when the link has expired or never existed (404). Throws when it could not be read.
 Future<Map<String, dynamic>?> getSharedActionItems(String token) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/action-items/shared/$token',
@@ -434,14 +435,13 @@ Future<Map<String, dynamic>?> getSharedActionItems(String token) async {
     body: '',
   );
 
-  if (response == null) return null;
+  if (response?.statusCode == 404) return null;
 
-  if (response.statusCode == 200) {
+  if (response != null && response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     return wire.GeneratedSharedActionItemsResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).toJson();
   } else {
-    Logger.debug('getSharedActionItems error ${response.statusCode}');
-    return null;
+    throw Exception('Failed to load shared tasks: ${response?.statusCode}');
   }
 }
 
@@ -504,7 +504,15 @@ Future<PendingSyncResponse?> getPendingSyncItems({String platform = 'apple_remin
   }
 }
 
-Future<bool> syncBatchUpdate(List<Map<String, dynamic>> items) async {
+/// The ids in [items] that the server wrote. It answers 200 even when it skipped deleted or locked tasks.
+@visibleForTesting
+Set<String> syncBatchWrittenIds(List<Map<String, dynamic>> items, String body) {
+  final receipt = wire.GeneratedBatchMutationResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
+  return {for (final item in items) item['id'] as String}.difference({...?receipt.missingIds, ...?receipt.lockedIds});
+}
+
+/// The ids the server wrote; none when the request failed.
+Future<Set<String>> syncBatchUpdate(List<Map<String, dynamic>> items) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/action-items/sync-batch',
     headers: {},
@@ -512,13 +520,12 @@ Future<bool> syncBatchUpdate(List<Map<String, dynamic>> items) async {
     body: jsonEncode({'items': items}),
   );
 
-  if (response == null) return false;
+  if (response == null) return const {};
 
   if (response.statusCode == 200) {
-    wire.GeneratedBatchMutationResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    return true;
+    return syncBatchWrittenIds(items, response.body);
   } else {
     Logger.debug('syncBatchUpdate error ${response.statusCode}');
-    return false;
+    return const {};
   }
 }

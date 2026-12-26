@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show PlatformException;
 
 import 'package:clock/clock.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
@@ -242,9 +243,8 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       _streamControllers[key] = StreamController<List<int>>.broadcast();
       _activeSubscriptionKeys.add(key);
     }
-    final retryButton =
-        characteristicUuid.toLowerCase() == buttonTriggerCharacteristicUuid && subscriptionFailures.containsKey(key);
-    if (_state == DeviceTransportState.connected && (newStream || retryButton)) {
+    final retryFailed = _retriesFailedSubscribe(characteristicUuid) && subscriptionFailures.containsKey(key);
+    if (_state == DeviceTransportState.connected && (newStream || retryFailed)) {
       unawaited(_subscribeCharacteristic(serviceUuid, characteristicUuid));
     }
 
@@ -254,8 +254,15 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   // Bound missing native callbacks without changing the platform's GATT lifetime.
   static const subscriptionTimeout = Duration(seconds: 20);
 
+  /// A failed subscribe here leaves the link up with audio working, but every button tap or every stored
+  /// recording missing until the pendant reconnects.
+  static bool _retriesFailedSubscribe(String characteristicUuid) => const {
+        buttonTriggerCharacteristicUuid,
+        storageDataStreamCharacteristicUuid
+      }.contains(characteristicUuid.toLowerCase());
+
   Future<void> _subscribeCharacteristic(String serviceUuid, String characteristicUuid,
-      {bool force = false, bool retryButton = true}) async {
+      {bool force = false, bool retryOnce = true}) async {
     final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
     if (!force && _subscribedSubscriptionKeys.contains(key)) return;
     final generation = _subscriptionGeneration;
@@ -286,9 +293,8 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       _subscribedSubscriptionKeys.remove(key);
       failure = e;
       subscriptionFailures[key] = e;
-      // A failed button subscribe can otherwise leave audio working but all taps silent until reconnect.
-      if (retryButton &&
-          characteristicUuid.toLowerCase() == buttonTriggerCharacteristicUuid &&
+      if (retryOnce &&
+          _retriesFailedSubscribe(characteristicUuid) &&
           _hasCharacteristic(serviceUuid, characteristicUuid)) {
         unawaited(Future<void>.delayed(const Duration(milliseconds: 250), () async {
           if (generation != _subscriptionGeneration ||
@@ -297,7 +303,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
               _streamControllers[key]?.hasListener != true) {
             return;
           }
-          await _subscribeCharacteristic(serviceUuid, characteristicUuid, retryButton: false);
+          await _subscribeCharacteristic(serviceUuid, characteristicUuid, retryOnce: false);
         }));
       }
       if (isBleAudioCharacteristicUuid(characteristicUuid)) {
@@ -629,7 +635,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     final controller = _streamControllers['${serviceUuid.toLowerCase()}:$characteristicKey'];
     if (characteristicKey == buttonTriggerCharacteristicUuid &&
         controller?.hasListener != true &&
-        _isSingleTap(value)) {
+        (SharedPreferencesUtil().doubleTapAsks ? _isDoubleTap(value) : _isSingleTap(value))) {
       // No capture listener: this tap can never start a voice question.
       const TypedEvents()
           .emit(const PendantVoiceQuestionDropped(reason: PendantVoiceQuestionDroppedReason.noButtonListener));
@@ -639,6 +645,9 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
 
   static bool _isSingleTap(Uint8List value) =>
       value.length >= 4 && value[0] == 1 && value[1] == 0 && value[2] == 0 && value[3] == 0;
+
+  static bool _isDoubleTap(Uint8List value) =>
+      value.length >= 4 && value[0] == 2 && value[1] == 0 && value[2] == 0 && value[3] == 0;
 
   ValueChanged<Uint8List> _prepareCharacteristicBatch(String serviceKey, String characteristicKey) {
     final key = '$serviceKey:$characteristicKey';

@@ -206,6 +206,24 @@ void main() {
     expect(tasks.isSelectionMode, isFalse);
     expect(find.textContaining('Todoist'), findsOneWidget);
   });
+  for (final width in [340.0, 350.0, 445.0]) {
+    testWidgets('the bar fits a pane $width wide with every action in reach', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 626);
+      addTearDown(tester.view.reset);
+      final provider = integrations(() async => status('todoist'));
+      final tasks = await pumpBar(tester, provider, []);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      final cancel = tester.getRect(find.text('Cancel'));
+      final export = tester.getRect(find.text('Export · 1'));
+      expect(cancel.left, greaterThanOrEqualTo(0));
+      expect(cancel.right, lessThan(tester.getRect(find.byIcon(Icons.drive_file_move_outline)).left));
+      expect(export.right, lessThanOrEqualTo(width));
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(tasks.isSelectionMode, isFalse);
+    });
+  }
   testWidgets('repeated taps during status resolution produce one export', (tester) async {
     final pending = Completer<TaskIntegrationsResponse?>();
     var reads = 0;

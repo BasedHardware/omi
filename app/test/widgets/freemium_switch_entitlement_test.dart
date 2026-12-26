@@ -33,8 +33,14 @@ class _PromptQueue extends PromptQueue {
   Completer<void>? _dismissal;
 
   @override
-  bool enqueue(String id, int priority, {required PromptPresenter show, bool Function()? canShowNow}) {
-    final queued = super.enqueue(id, priority, canShowNow: canShowNow, show: (_) {
+  bool enqueue(
+    String id,
+    int priority, {
+    required PromptPresenter show,
+    bool Function()? canShowNow,
+    bool phoneWide = false,
+  }) {
+    final queued = super.enqueue(id, priority, canShowNow: canShowNow, phoneWide: phoneWide, show: (_) {
       expect(id, kFreemiumPlansPromptId);
       displays++;
       _dismissal = Completer<void>();

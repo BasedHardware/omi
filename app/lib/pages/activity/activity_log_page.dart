@@ -469,16 +469,9 @@ class _BatchRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
             ),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    subtitle,
-                    style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+            OmiActionRow(
+              gap: 0,
+              action: Wrap(children: [
                 OmiButton.tertiary(
                   key: ValueKey('activity_log_review_${batch.key}'),
                   label: l10n.reviewAction,
@@ -493,7 +486,13 @@ class _BatchRow extends StatelessWidget {
                     isLoading: busy,
                     onPressed: busy ? null : onUndo,
                   ),
-              ],
+              ]),
+              child: Text(
+                subtitle,
+                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           ],
         ),

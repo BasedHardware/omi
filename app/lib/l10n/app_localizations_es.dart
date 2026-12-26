@@ -3225,6 +3225,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get public => 'Público';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Esta transcripción ha alcanzado su límite de ediciones. Tu cambio no se guardó.';
+
+  @override
   String get failedToSaveCheckConnection => 'Error al guardar. Por favor, verifica tu conexión.';
 
   @override
@@ -13156,7 +13160,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Tengo un Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13312,10 +13316,13 @@ class AppLocalizationsEs extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Graba tus llamadas telefónicas con Omi';
+
+  @override
   String get paywallTrialHeadline => 'Así funciona tu prueba gratuita.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Resúmenes Unlimited, guardados para siempre';
+  String get paywallTrialSlideSummariesTitle => 'Resúmenes Unlimited, siempre abiertos con Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13343,7 +13350,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Nombres de oradores, detectados automáticamente';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Preguntas Unlimited, en cada conversación';
+  String get paywallTrialSlideAskTitle => '1.000 preguntas al mes, sobre todas tus conversaciones';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Redacta un correo de seguimiento de esta reunión.';
@@ -13388,7 +13395,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get paywallTrialProofLabel => 'Lo que dice la gente';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 preguntas a Omi al mes';
 
   @override
   String get paywallTrialBilledMonthly => 'Facturado mensualmente';
@@ -13586,6 +13593,31 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Toca tu Omi para conectarlo.';
+
+  @override
+  String get waitingRoomTitle => 'Para empezar necesitas un Omi';
+
+  @override
+  String get waitingRoomBody =>
+      'Es un colgante pequeño que llevas puesto. Convierte tus conversaciones en resúmenes y tareas.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Tu Omi está en camino';
+
+  @override
+  String get waitingRoomOrderedBody => 'Cuando llegue, vuelve aquí y conéctalo. Tarda más o menos un minuto.';
+
+  @override
+  String get waitingRoomArrived => 'Mi Omi ya llegó';
+
+  @override
+  String get waitingRoomStepOrdered => 'Pedido hecho';
+
+  @override
+  String get waitingRoomTrackOrder => 'Seguir pedido';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Inicia sesión con el correo que usaste para el pedido';
 
   @override
   String get onboardingNoOmiYet => '¿Aún no tienes tu Omi?';
@@ -14213,25 +14245,16 @@ class AppLocalizationsEs extends AppLocalizations {
   String get processingPaused => 'Procesamiento en pausa. Has alcanzado el límite de este mes.';
 
   @override
-  String get processingStored =>
-      'Tus grabaciones y transcripciones están guardadas. Las grabaciones pendientes esperarán hasta que decidas procesarlas.';
+  String get processingStored => 'Tus grabaciones quedan guardadas para más tarde.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration en espera · Procesar ahora usa aproximadamente el $percent% de este mes';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Unas $hours horas de procesamiento · $percent% de la cuota de este mes.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, el $percent% del tiempo de este mes.';
   }
 
   @override
   String get processingNewestFirst =>
       'Procesaremos primero las grabaciones más recientes, hasta donde alcance la cuota. El resto seguirá en espera.';
-
-  @override
-  String get processingAction => 'Procesar grabaciones pendientes';
 
   @override
   String get processingProgress => 'Procesando tus grabaciones pendientes…';
@@ -16127,6 +16150,40 @@ class AppLocalizationsEs extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'A salvo · procesamiento en pausa';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count notas anteriores',
+      one: '1 nota anterior',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Más de 30 días · no se eliminó';
+
+  @override
+  String get olderNotesTitle => 'De hace más de 30 días';
+
+  @override
+  String get olderNotesPlan =>
+      'El plan gratuito muestra las notas de los últimos 30 días. Pro vuelve a mostrar las anteriores.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Las notas anteriores necesitarán Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'A partir del $date, el plan gratuito muestra las notas de los últimos $days días. Las notas anteriores se ocultan, no se eliminan. Pro vuelve a mostrarlas todas. Puedes exportarlo todo en cualquier momento en Ajustes, en $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'No se eliminó nada. Puedes exportarlo todo en Ajustes, en $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Está tardando más de lo habitual';
 
   @override
@@ -17840,6 +17897,21 @@ class AppLocalizationsEs extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'La restauración no se completó';
 
   @override
+  String get summaryReadingTranscript => 'Leyendo transcripción…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generando título…';
+
+  @override
+  String get summarySafeToLeave => 'Se ejecuta en segundo plano · es seguro salir';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcripción lista';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Título y tareas pendientes';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Tu plan gratuito transcribe en tu teléfono. Mejora tu plan para transcribir en la nube.';
 
@@ -17926,16 +17998,8 @@ class AppLocalizationsEs extends AppLocalizations {
       'Mejora para obtener transcripciones en la nube en tiempo real y etiquetas de hablante, sin esperar al cargador.';
 
   @override
-  String get leadAgentTitle => 'Agente principal';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Toca tu Pendant y habla. $name recibe lo que dices y responde en su propio chat.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name todavía no ha configurado la voz. Copia este prompt y pégaselo a $name. Todo lo que digas antes de eso quedará en espera.';
+    return '$name aún no ha configurado la voz. Copia este prompt y pégaselo a $name para que pueda responder al botón de tu colgante.';
   }
 
   @override
@@ -17969,63 +18033,432 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => '¿Dejar que tu persona use datos privados?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => '¿Hacer pública tu persona?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '«$name» es pública. Las personas que chatean con ella pueden aprender de todo lo que usa.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Ahora mismo eso puede incluir tus recuerdos privados y conversaciones recientes.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Cuando «$name» sea pública, las personas que chatean con ella podrán aprender de todo lo que usa. Elige qué será.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Usar solo datos públicos';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Solo los recuerdos marcados como públicos y tus publicaciones de X conectadas. Omi reescribe tu persona y su descripción para que coincidan.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Permitir datos privados';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'También tus recuerdos privados y conversaciones recientes. Otras personas podrían saber qué contienen.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Nada cambia hasta que elijas. Puedes responder o cambiarlo en Configuración, en Datos y privacidad.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Puedes cambiarlo más adelante en Configuración, en Datos y privacidad.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Guardado. Omi está reescribiendo tu persona.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Guardado. Tu persona puede usar datos privados.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Persona pública';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Qué pueden aprender los demás de tu persona';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Usa solo recuerdos públicos y publicaciones de X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Puede usar recuerdos privados y conversaciones';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Aún sin elegir. Puede usar conversaciones recientes';
+
+  @override
+  String get freshNoOmiGetOne => '¿No tienes un Omi? Consigue uno';
+
+  @override
+  String get freshKickerPrivacy => 'Privacidad';
+
+  @override
+  String get freshDataEncrypted => 'Cifrado';
+
+  @override
+  String get freshDataEncryptedDetail => 'En tránsito y en reposo';
+
+  @override
+  String get freshDataOpenSource => 'Código abierto';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Cualquiera puede comprobar lo que hace';
+
+  @override
+  String get freshDataDelete => 'Borra cuando quieras';
+
+  @override
+  String get freshDataDeleteDetail => 'Cualquier conversación o todos tus datos';
+
+  @override
+  String get freshKickerImportant => 'Importante';
+
+  @override
+  String get freshPermissionsTitle => 'Activa las notificaciones y la ubicación';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Tu iPhone te pedirá permiso para cada una.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Tu teléfono te pedirá permiso para cada una.';
+
+  @override
+  String get freshSampleNotification => 'Charla con Sam: 3 tareas pendientes';
+
+  @override
+  String get freshSamplePlace => 'Café con Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centro · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Las notificaciones están desactivadas';
+
+  @override
+  String get freshNotificationsOffBody => 'No sabrás cuándo está listo un resumen o una tarea.';
+
+  @override
+  String get freshLocationOffTitle => 'La ubicación está desactivada';
+
+  @override
+  String get freshLocationOffBody => 'Tus conversaciones no mostrarán dónde ocurrieron.';
+
+  @override
+  String get freshTurnOnInSettings => 'Activar en Ajustes';
+
+  @override
+  String get freshContinueWithout => 'Continuar sin esto';
+
+  @override
+  String get freshMoreLanguages => 'Más idiomas';
+
+  @override
+  String get freshRedLightReady => 'La luz roja indica que está listo para conectarse.';
+
+  @override
+  String get freshKickerTour => 'Recorrido';
+
+  @override
+  String get freshTourBody => 'Un recorrido práctico y rápido. Unos 2 minutos.';
+
+  @override
+  String get freshKickerAsk => 'Pregunta';
+
+  @override
+  String get freshAskTitle => 'Omi puede responder a tus preguntas';
+
+  @override
+  String get freshOneShortPress => 'Una pulsación corta';
+
+  @override
+  String get freshAskOutLoud => 'Pregunta lo que quieras en voz alta';
+
+  @override
+  String get freshPressAgain => 'Pulsa el botón otra vez cuando termines';
+
+  @override
+  String get freshVoiceOffDetail => 'Las respuestas se quedan en la pantalla';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'En privado, solo en tus oídos';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Altavoz del teléfono cuando no hay auriculares';
+
+  @override
+  String get freshKickerPower => 'Encender y apagar';
+
+  @override
+  String get freshTurnOffTitle => 'Te enseñamos a apagar tu Omi';
+
+  @override
+  String get freshTurnOffDetail => 'La luz se apaga y Omi también';
+
+  @override
+  String get freshTurnOnTitle => 'Te enseñamos a encender tu Omi';
+
+  @override
+  String get freshTurnOnPress => 'Pulsa el botón una vez';
+
+  @override
+  String get freshTurnOnDetail => 'Omi vibra y vuelve a grabar';
+
+  @override
+  String get freshLightBlue => 'Azul';
+
+  @override
+  String get freshLightRed => 'Rojo';
+
+  @override
+  String get freshLightNone => 'Sin luz';
+
+  @override
+  String get freshLightReady => 'Listo para conectarse';
+
+  @override
+  String get freshDoubleTapTitle => 'Elige qué hace el doble toque';
+
+  @override
+  String get freshMuteDetail => 'Pausa la grabación cuando quieras privacidad';
+
+  @override
+  String get freshEndDetail => 'Guárdala y empieza una nueva';
+
+  @override
+  String get freshStarDetail => 'Márcala como importante';
+
+  @override
+  String get freshAskSummary => 'Pulsa, habla y vuelve a pulsar';
+
+  @override
+  String get freshVoiceAnswers => 'Respuestas por voz';
+
+  @override
+  String get freshHoldButton => 'Mantén pulsado el botón';
+
+  @override
+  String get freshReplay => 'Repite este recorrido cuando quieras en Configuración.';
+
+  @override
+  String get freshKickerFirstRecording => 'Primera grabación';
+
+  @override
+  String get freshWorkTitle => '¿A qué te dedicas?';
+
+  @override
+  String get freshWorkFounder => 'Fundador/a';
+
+  @override
+  String get freshWorkManager => 'Gerente';
+
+  @override
+  String get freshWorkEngineer => 'Ingeniero/a';
+
+  @override
+  String get freshWhyTitle => '¿Por qué Omi?';
+
+  @override
+  String get freshChooseAny => 'Elige todas las que quieras';
+
+  @override
+  String get freshWhyMeetings => 'Reuniones';
+
+  @override
+  String get freshWhyStudying => 'Estudios';
+
+  @override
+  String get freshKickerOneQuestion => 'Una pregunta';
+
+  @override
+  String get freshKickerAiTools => 'Herramientas de IA';
+
+  @override
+  String get freshAiToolsTitle => 'Dale oídos a tu IA';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Conectar $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Ya casi está';
+
+  @override
+  String get freshUseOnMac => 'Usa Omi en tu Mac';
+
+  @override
+  String get freshWhileYouWait => 'Mientras esperas';
+
+  @override
+  String get freshTrialReminder => 'Te avisaremos antes de que termine tu prueba.';
+
+  @override
+  String get doubleTapAskOmi => 'Pregunta a Omi (un solo toque desactivado)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'El resumen cambió, así que tu edición no se guardó. Toca dos veces el resumen para ver tu texto.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Tu elección se ha guardado, pero $appName aún no recibe tus tareas.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName no confirmó que la actualización haya terminado. Espera un momento y vuelve a intentarlo para comprobar su versión.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi sigue en pausa';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Este número de teléfono no parece correcto. Compruébalo o añade el prefijo del país.';
+
+  @override
+  String get planChangedNowMessage => 'Tu nuevo plan ya está activo.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'Tu prueba gratuita continúa. Tu nuevo plan comienza cuando termine.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      '¡Cambio programado! Tu plan anual continúa hasta el final de tu período de facturación y luego cambia automáticamente a mensual.';
+
+  @override
+  String get transcriptLineChanged => 'Esta línea cambió mientras la editabas. Ábrela de nuevo para corregirla.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Tu app está lista, pero su icono falló. Envía tu prompt de nuevo para reintentar solo el icono.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'No se pudo transcribir';
+
+  @override
+  String get tasksLoadFailed => 'No se pudieron cargar tus tareas.';
+
+  @override
+  String get couldNotLoadTask => 'No se pudo cargar esta tarea';
+
+  @override
+  String get homeLockedProcess => 'Toca para procesar';
+
+  @override
+  String get processingLimitReached => 'Límite mensual alcanzado';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '¿Procesar $count grabaciones?',
+      one: '¿Procesar $count grabación?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aproximadamente $count minutos',
+      one: 'Aproximadamente $count minuto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aproximadamente $hours horas',
+      one: 'Aproximadamente $hours hora',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Esperando audio';
+
+  @override
+  String get pendantButtonTitle => 'Botón del colgante';
+
+  @override
+  String get pendantButtonOmi => 'Omi (predeterminado)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Responde al botón de tu colgante';
+
+  @override
+  String get pendantButtonLiveWebhook => 'En vivo · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'En vivo · Escuchando';
+
+  @override
+  String get pendantButtonQueuing => 'Listo · En cola sin conexión';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Necesita configuración de voz';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Configura un agente para voz…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Toca un agente de esta lista para conectarlo o copiar su prompt de configuración de voz.';
+
+  @override
+  String get pendantButtonSendTest => 'Enviar prueba';
+
+  @override
+  String get pendantButtonTestDelivered => 'Entregado';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Entregado en $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Buzón de voz aún no configurado';
+
+  @override
+  String get pendantButtonTestNotListening => 'El agente no está escuchando en este momento';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'El servicio de activación no está disponible — inténtalo de nuevo';
+
+  @override
+  String get pendantButtonTestTimeout => 'Se agotó el tiempo de espera del webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'URL de webhook rechazada';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'El webhook devolvió $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Demasiadas pruebas. Espera un minuto e inténtalo de nuevo.';
+
+  @override
+  String get pendantButtonTestFailed => 'No se pudo enviar la prueba. Inténtalo de nuevo.';
 }

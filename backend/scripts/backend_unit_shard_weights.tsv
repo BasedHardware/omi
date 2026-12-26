@@ -272,7 +272,6 @@ tests/unit/test_recovered_release_sim.py	8.1
 tests/unit/test_silent_device_push.py	8.1
 tests/unit/test_speaker_label_rerun.py	8.1
 tests/unit/test_batch_final_pass.py	8.1
-tests/unit/test_pendant_journal_service_cohort.py	8.0
 tests/unit/test_conversation_search_date_validation.py	8.0
 tests/unit/test_dev_api_memories_pagination.py	8.0
 tests/unit/test_memories_archive_and_read_contracts.py	8.0
@@ -351,7 +350,6 @@ tests/unit/test_modulate_empty_frame_send_loop.py	6.3
 tests/unit/test_messaging_adapters.py	6.2
 tests/unit/test_firestore_runtime_witnesses.py	6.2
 tests/unit/test_dev_ask_endpoint.py	6.2
-tests/unit/test_legacy_retirement_env.py	6.2
 tests/unit/test_conversations_status_filter_cap.py	6.1
 tests/unit/test_batch_pipeline_shadow.py	6.0
 tests/unit/test_live_embedding_l4_charts.py	6.0
@@ -612,7 +610,6 @@ tests/unit/test_batch_stage_env_ratchet.py	3.9
 tests/unit/test_batch_pipeline_worker_bundle.py	3.9
 tests/unit/test_sync_phase_metrics.py	3.9
 tests/unit/test_desktop_chat.py	3.9
-tests/unit/test_firmware_bootloader.py	3.9
 tests/unit/test_wear_sequence_config.py	3.9
 tests/unit/test_conversation_llm_input_dedupe.py	3.8
 tests/unit/test_wear_reactivation.py	3.8
@@ -771,7 +768,6 @@ tests/unit/test_parakeet_request_metrics.py	3.2
 tests/unit/test_privacy_plan_group.py	3.2
 tests/unit/test_record_token_lease.py	3.2
 tests/unit/test_reliability_experiment_commit_wake.py	3.2
-tests/unit/test_firmware_rollout.py	3.2
 tests/unit/test_capture_assignment_dedupe.py	3.2
 tests/unit/test_shaped_chat_budget_synthesis.py	3.2
 tests/unit/test_surface_parity_capture.py	3.2
@@ -959,7 +955,6 @@ tests/unit/test_batch_pipeline_merge_deleted_head.py	2.8
 tests/unit/test_smoke_cloud_run_health.py	2.8
 tests/unit/test_pinecone_partition_index.py	2.8
 tests/unit/test_llm_gateway_anthropic_passthrough.py	2.8
-tests/unit/test_firmware_pagination.py	2.8
 tests/unit/test_final_pass_rehome.py	2.7
 tests/unit/test_shaped_chat_context.py	2.7
 tests/unit/test_mcp_request_observability.py	2.7
@@ -1072,7 +1067,6 @@ tests/unit/test_batch_provider_failover.py	2.5
 tests/unit/test_urlmap_route_rules_planners.py	2.5
 tests/unit/test_messaging_launch_hardening.py	2.5
 tests/unit/test_batch_pipeline_cohort_config.py	2.5
-tests/unit/test_edge_storm_preparation.py	2.5
 tests/unit/test_summary_auto_retry.py	2.5
 tests/unit/test_first_week_summary.py	2.5
 tests/unit/test_x_connector_hardening.py	2.5
@@ -1296,7 +1290,6 @@ tests/unit/test_legacy_memory_surface_inventory.py	2.1
 tests/unit/test_fair_use_async.py	2.1
 tests/unit/test_batch_pipeline_followup_push.py	2.1
 tests/unit/test_batch_pipeline_validation_disposition.py	2.1
-tests/unit/test_soak_check.py	2.1
 tests/unit/test_memory_outbox_worker.py	2.1
 tests/unit/test_direct_transcript_search.py	2.1
 tests/unit/test_atomic_apply.py	2.1

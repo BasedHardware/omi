@@ -77,6 +77,11 @@ func TestClipAccess(t *testing.T) {
 	if b.svc.played != 1 || b.svc.clips != 3 {
 		t.Fatal("playback binding")
 	}
+	b.put(t, "users/"+b.uid+"/deleted_conversations/c", row{"conversation_id": "c"})
+	b.request(t, 4, "", clipQuery, 404, "")
+	if b.svc.clips != 3 {
+		t.Fatal("a clip was cut from a conversation that no longer exists")
+	}
 }
 
 func TestSettingsInvalidation(t *testing.T) {
@@ -129,7 +134,6 @@ func TestOwnerAndDeletion(t *testing.T) {
 		b.request(t, i, body, clipQuery, 409, "account_gate_busy")
 	}
 	b.request(t, 3, answerBody, "", 503, "account_gate_busy")
-	b.request(t, 9, "", "", 403, "journal_unavailable")
 	if b.svc.deleted != 0 || b.svc.clips != 0 {
 		t.Fatal("escaped fence")
 	}
@@ -144,6 +148,13 @@ func TestLockedAndDeleted(t *testing.T) {
 	}
 	b.put(t, path, row{"deleted": true})
 	b.request(t, 4, "", clipQuery, 404, "Conversation not found")
+	b.put(t, path, row{"recording": true})
+	b.request(t, 0, rejectBody, clipQuery, 404, "Conversation or speaker not found")
+	b.request(t, 4, "", clipQuery, 404, "Conversation not found")
+	b.request(t, 8, renameBody, clipQuery, 404, "Conversation not found")
+	b.put(t, path, row{"id": "c"})
+	b.put(t, "users/"+b.uid+"/deleted_conversations/c", row{"conversation_id": "c"})
+	b.request(t, 0, rejectBody, clipQuery, 404, "Conversation or speaker not found")
 }
 
 func TestRollback(t *testing.T) {
@@ -153,46 +164,5 @@ func TestRollback(t *testing.T) {
 	b.request(t, 0, rejectBody, "", 409, "account_gate_busy")
 	if b.svc.deleted != 0 || b.read(t, "users/"+b.uid+"/conversations/c")["manual_speaker_assignments"] != nil {
 		t.Fatal("leaked failed assignment")
-	}
-}
-
-func registration() string {
-	return `{"version":1,"device":"` + strings.Repeat("a", 64) + `","epoch":"` + strings.Repeat("b", 32) + `"}`
-}
-
-func TestJournalRoundTrip(t *testing.T) {
-	b := open(t)
-	b.seed(t)
-	b.request(t, 9, "", "", 200, `"replay":false`)
-	base := strings.TrimSuffix(registration(), "}") + `,"generation":0,`
-	end := base + `"operation":"end","end":1}`
-	b.request(t, 11, end, "", 409, "held")
-	for range 2 {
-		b.request(t, 10, registration(), "", 200, `"release":false`)
-	}
-	offer := base + `"operation":"offer","manifest":"bfe4ae6319f4cedf24fc0bc58a3abfcf63f637fd04ab7b909f165918110ca177","leaves":[{"start":0,"count":1,"sha256":"` + strings.Repeat("c", 64) + `"}]}`
-	b.request(t, 11, offer, "", 200, "missing")
-	b.request(t, 11, strings.Replace(offer, "bfe4", "cfe4", 1), "", 422, "invalid")
-	for range 2 {
-		b.request(t, 11, end, "", 200, `"end":1`)
-	}
-	b.request(t, 11, strings.Replace(end, `"end":1`, `"end":2`, 1), "", 409, "held")
-	b.request(t, 10, registration(), "", 403, "journal_unavailable")
-	b.put(t, "batch_pipeline_privacy/"+hash([]byte(b.uid)), row{"generation": 1, "blocked": true})
-	b.request(t, 11, end, "", 409, "held")
-}
-
-func TestJournalLimits(t *testing.T) {
-	b := open(t)
-	b.seed(t)
-	b.request(t, 11, strings.Repeat("x", api.MaxEnvelope+1), "", 413, "too_large")
-	if err := b.store.Redis.SetEX(t.Context(), "rl:pendant_journal:v1:"+b.uid, "240", time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	for i, body := range map[int]string{9: "", 10: registration(), 11: "{}"} {
-		out := b.request(t, i, body, "", 429, "")
-		if out.Header["Retry-After"] == "" {
-			t.Fatal("no retry delay")
-		}
 	}
 }

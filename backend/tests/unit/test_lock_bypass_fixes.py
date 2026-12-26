@@ -332,11 +332,7 @@ def _force_legacy_memory_paths(module):
     module.pin_memory_system = MagicMock(return_value=MemorySystem.LEGACY)
     if hasattr(module, 'read_default_read_rollout'):
         module.read_default_read_rollout = MagicMock(return_value=legacy)
-    for attr in (
-        'list_default_chat_memories_decision_text',
-        'list_default_mcp_memories',
-        'search_default_mcp_memories_vector',
-    ):
+    for attr in ('list_default_chat_memories_decision_text',):
         if hasattr(module, attr):
             setattr(module, attr, MagicMock(return_value=legacy))
     if hasattr(module, 'guard_legacy_memory_write'):
@@ -428,7 +424,7 @@ class TestFolderConversationRedaction:
         import database.conversations as conversations_db
 
         # These fixtures are already hydrated. Keep the real endpoint projection and redaction.
-        monkeypatch.setattr(conversations_db, 'prepare_conversation_for_read', lambda row, uid, **kwargs: row)
+        monkeypatch.setattr(conversations_db, 'prepare_listed_conversation', lambda row, uid, **kwargs: row)
 
     def test_folder_endpoint_redacts_locked(self):
         """get_folder_conversations must redact locked fields."""
@@ -935,6 +931,9 @@ class TestActionItemsLockEnforcement:
 class TestMcpSseLockRedaction:
     """M5: MCP SSE get_conversations must redact locked conversation structured data."""
 
+    @patch('utils.conversations.media_disclosure.get_firestore_client', new=MagicMock())
+    @patch('utils.conversations.media_disclosure.has_markers', new=lambda *a, **kw: False)
+    @patch('utils.conversations.media_disclosure.deleted_ids', new=lambda *a, **kw: set())
     def test_mcp_sse_redacts_locked(self):
         """MCP SSE conversation cards must expose no action items or events for locked rows."""
         from routers import mcp_sse
@@ -975,7 +974,6 @@ class TestMcpSseLockRedaction:
     def test_mcp_sse_search_memories_filters_locked_and_backfills_limit(self):
         """MCP SSE search delegates filtering and limiting to universal authority."""
 
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool
         from utils.mcp_server.handlers import memories as sse_memories
 
@@ -1134,6 +1132,9 @@ class TestUsersLockEnforcement:
 class TestMcpRestLockRedaction:
     """MCP REST get_conversations must redact locked conversation content."""
 
+    @patch('utils.conversations.media_disclosure.get_firestore_client', new=MagicMock())
+    @patch('utils.conversations.media_disclosure.has_markers', new=lambda *a, **kw: False)
+    @patch('utils.conversations.media_disclosure.deleted_ids', new=lambda *a, **kw: set())
     def test_mcp_rest_redacts_locked(self):
         """GET /v1/mcp/conversations calls real router and redacts locked fields."""
         import database.mcp_conversation_pages as mcp_conversation_pages
@@ -1147,9 +1148,8 @@ class TestMcpRestLockRedaction:
 
         assert conversations[0]['structured']['action_items'] == []
         assert conversations[0]['structured']['events'] == []
-        assert conversations[0]['transcript_segments'] == []
         assert len(conversations[1]['structured']['action_items']) == 1
-        assert len(conversations[1]['transcript_segments']) == 1
+        assert 'transcript_segments' not in conversations[1]  # A card list carries no lines.
         locked_response = result[0].model_dump()
         unlocked_response = result[1].model_dump()
         assert locked_response['structured']['title'] == 'Test Conversation'
@@ -1311,6 +1311,8 @@ class TestNotificationLlmLockFilter:
 class TestIntegrationSearchLockRedaction:
     """Integration search/list endpoints must redact title/overview for locked conversations."""
 
+    @patch('utils.conversations.media_disclosure.get_firestore_client', new=MagicMock())
+    @patch('utils.conversations.media_disclosure.deleted_ids', new=lambda *a, **kw: set())
     def test_integration_search_redacts_locked_title_overview(self):
         """Integration search re-fetches full convos — must also blank title/overview."""
         import database.conversations as conversations_db
@@ -1475,7 +1477,6 @@ class TestPersonaGenerationLockFilter:
         utils.apps is fully stubbed due to deep import chains, so we reload it
         inside the test to get the real function with all deps pre-stubbed.
         """
-        import importlib
 
         # Temporarily remove the stub so we can load the real module
         old_mod = sys.modules.pop('utils.apps', None)
@@ -1531,6 +1532,8 @@ class TestPersonaGenerationLockFilter:
 class TestIntegrationListLockRedaction:
     """get_conversations_via_integration must redact locked conversation content."""
 
+    @patch('utils.conversations.media_disclosure.get_firestore_client', new=MagicMock())
+    @patch('utils.conversations.media_disclosure.deleted_ids', new=lambda *a, **kw: set())
     def test_integration_list_redacts_locked_title_overview(self):
         """Integration list must blank title/overview/action_items/events/transcript for locked."""
         import copy
@@ -1766,7 +1769,6 @@ class TestMcpSseMemoryLockEnforcement:
     """Gaps 8-9: MCP SSE delete/edit must reject locked memories."""
 
     def test_mcp_sse_delete_memory_rejects_locked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool, ToolExecutionError
         from utils.mcp_server.handlers import memories as sse_memories
         from fastapi import HTTPException
@@ -1782,7 +1784,6 @@ class TestMcpSseMemoryLockEnforcement:
         assert 'paid plan' in exc_info.value.message.lower()
 
     def test_mcp_sse_delete_memory_allows_unlocked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool
         from utils.mcp_server.handlers import memories as sse_memories
 
@@ -1795,7 +1796,6 @@ class TestMcpSseMemoryLockEnforcement:
         memory_service.return_value.delete_external_memory.assert_called_once()
 
     def test_mcp_sse_delete_memory_404_missing(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool, ToolExecutionError
         from utils.mcp_server.handlers import memories as sse_memories
         from fastapi import HTTPException
@@ -1812,7 +1812,6 @@ class TestMcpSseMemoryLockEnforcement:
         assert exc_info.value.code == -32001
 
     def test_mcp_sse_edit_memory_rejects_locked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool, ToolExecutionError
         from utils.mcp_server.handlers import memories as sse_memories
         from fastapi import HTTPException
@@ -1832,7 +1831,6 @@ class TestMcpSseMemoryLockEnforcement:
         assert exc_info.value.code == -32002
 
     def test_mcp_sse_edit_memory_allows_unlocked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool
         from utils.mcp_server.handlers import memories as sse_memories
 

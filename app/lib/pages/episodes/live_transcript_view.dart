@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -19,11 +20,13 @@ import 'package:omi/pages/conversation_capturing/widgets/speaker_suggestion_chip
 import 'package:omi/pages/conversation_detail/widgets/name_speaker_sheet.dart';
 import 'package:omi/pages/episodes/live_preview_transcript.dart';
 import 'package:omi/pages/on_device/on_phone_banner.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
@@ -45,6 +48,7 @@ import 'package:omi/widgets/speaker_label.dart';
 import 'package:omi/widgets/speaker_label_badge.dart';
 import 'package:omi/widgets/transcript.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 
 /// The live transcript: the capture's recovery and upload banners, then every line as it arrives,
 /// photos in the timeline, speaker naming and Omi's speaker suggestions.
@@ -238,8 +242,14 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                         )
                       : provider.segments.isEmpty && provider.photos.isEmpty
                           ? Center(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(OmiSpacing.xxl, 50, OmiSpacing.xxl, 0),
+                              // Scrolls clear of the page's controls when large text makes it tall.
+                              child: SingleChildScrollView(
+                                padding: EdgeInsets.fromLTRB(
+                                  OmiSpacing.xxl,
+                                  50,
+                                  OmiSpacing.xxl,
+                                  isLargeText(context) ? 120 : 0,
+                                ),
                                 child: Text(
                                   textAlign: TextAlign.center,
                                   style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
@@ -569,7 +579,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     // The line can be replaced or removed while the sheet is open, so what was tapped is read now.
     final lineOnly = anchor.isUnplacedSpeech;
     final suggestion = provider.suggestionsBySegmentId[segmentId] ?? SpeakerLabelSuggestionEvent.empty();
-    showNameSpeakerSheet(
+    Future<bool>? saved;
+    unawaited(showNameSpeakerSheet(
       context,
       speakerId: speakerId,
       segmentId: segmentId,
@@ -583,7 +594,7 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
         final identity = provider.speakerAssignmentIdentity;
         var reported = false;
-        unawaited(provider.assignSpeakerToConversation(
+        final save = provider.assignSpeakerToConversation(
           speakerId,
           personId,
           personName,
@@ -607,14 +618,21 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                   result.stale ? context.l10n.speakerSelectionChanged : context.l10n.failedToSaveCheckConnection);
             }
           },
-        ).then((saved) {
+        );
+        saved = save;
+        unawaited(save.then((saved) {
           if (!mounted || provider.speakerAssignmentIdentity != identity) return;
           if (!saved && !reported) OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
           setState(() {});
         }));
         return true;
       },
-    );
+    ).then((_) {
+      // Never here while anything records; then offered at the next name given after it.
+      if (saved case final saved? when mounted) {
+        unawaited(ValueMomentPaywall.proMomentAfterSave(context, ProMoment.speakerNaming, saved, liveScreen: true));
+      }
+    }));
   }
 
   void _editSegmentSpeaker(TranscriptSegment segment, CaptureProvider provider) =>
@@ -816,6 +834,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     required bool transcriptionInterrupted,
   }) {
     if (!provider.pendantCaptureVerified) return '';
+    // Nothing is being recorded, so no line below that promises a transcript is true.
+    if (LiveConversationPauseButton.readerPaused(provider)) return context.l10n.phoneOnlyRecordingPaused;
     if (provider.localSttFailure != null) return context.l10n.transcriptionUnavailableRecordingSaved;
     if (usage.isOutOfCredits && !provider.transcribingOnPhoneAtCap && !provider.transcribingOnPhone) {
       return context.l10n.transcriptionUnavailableRecordingSaved;
@@ -876,28 +896,13 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     if (totalSeconds <= 5 && !waitingWithoutDuration) return null;
     final worst = worstSessionSyncState(unsyncedWals);
     if ((worst != null && _isTerminalWalState(worst)) || worst == WalSyncDisplayState.retrying) return null;
-    final l10n = context.l10n;
     final behind = (totalSeconds / 10).round() * 10;
     return SafeArea(
       top: false,
       bottom: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.sm),
-        child: Row(
-          key: const Key('live_preview_behind_line'),
-          children: [
-            Icon(Icons.schedule, size: 14, color: OmiColors.textTertiary),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                behind > 0 ? l10n.livePreviewBehind(OmiDuration.compact(behind, l10n)) : l10n.livePreviewCatchingUp,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-              ),
-            ),
-          ],
-        ),
+        child: LivePreviewTail.catchUpLine(context, behind: behind),
       ),
     );
   }
@@ -937,7 +942,12 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       text = retryable ? context.l10n.audioUploadFailedTapRetry(label) : context.l10n.audioUploadFailedKeptLocal(label);
     } else if (retrying) {
       dotColor = OmiColors.textTertiary;
-      text = context.l10n.audioUploadRetrying(label);
+      // With automatic upload off no retry starts until the reader taps Sync, so none is promised.
+      final manual = autoUploadOffShown(syncing: context.read<SyncProvider?>()?.syncState.isSyncing ?? false) != null &&
+          unsyncedWals.any(walWaitsForManualSync);
+      text = manual
+          ? '${context.l10n.syncStatusAutoUploadOff} · ${context.l10n.audioSavedLocally(label)}'
+          : context.l10n.audioUploadRetrying(label);
     } else if (uploading) {
       dotColor = OmiColors.textTertiary;
       text = context.l10n.uploadingAudioForTranscription(label);
@@ -966,9 +976,11 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                 decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
               ),
               const SizedBox(width: 8),
-              Text(
-                text,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
+              Flexible(
+                child: Text(
+                  text,
+                  style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
+                ),
               ),
               if (!failed && !retrying && uploading) ...[
                 const SizedBox(width: 8),
@@ -1119,17 +1131,18 @@ class LivePreviewTail extends StatefulWidget {
       this.lines,
       this.whenEmpty,
       this.includeBottomInset = true})
-      : showHeading = true,
+      : catchUpRequiresLines = false,
+        showHeading = true,
         horizontalInset = OmiSpacing.md;
 
-  /// The conversation page's form: the lines continue the transcript, so there is no heading, no
-  /// side inset (the page already insets the transcript) and no bottom inset.
+  /// The conversation page's form: the lines continue the transcript, so there is no heading and no
+  /// bottom inset, and they start at the saved words' own left edge.
   const LivePreviewTail.continuingTranscript(
-      {super.key, required this.preview, required this.coverage, this.lines, this.whenEmpty})
-      : catchUp = null,
+      {super.key, required this.preview, required this.coverage, this.lines, this.whenEmpty, this.catchUp})
+      : catchUpRequiresLines = true,
         includeBottomInset = false,
         showHeading = false,
-        horizontalInset = 0;
+        horizontalInset = OmiSpacing.sm;
 
   final LivePreviewController preview;
   final LivePreviewCoverage coverage;
@@ -1145,6 +1158,26 @@ class LivePreviewTail extends StatefulWidget {
 
   /// What sits between the final transcript and the preview, rebuilt with the preview's ticks.
   final WidgetBuilder? catchUp;
+  final bool catchUpRequiresLines;
+
+  static Widget catchUpLine(BuildContext context, {int behind = 0}) {
+    final l10n = context.l10n;
+    return Row(
+      key: const Key('live_preview_behind_line'),
+      children: [
+        Icon(Icons.schedule, size: 14, color: OmiColors.textTertiary),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            behind > 0 ? l10n.livePreviewBehind(OmiDuration.compact(behind, l10n)) : l10n.livePreviewCatchingUp,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   State<LivePreviewTail> createState() => _LivePreviewTailState();
@@ -1208,13 +1241,21 @@ class _LivePreviewTailState extends State<LivePreviewTail> {
         final lines = widget.coverage.excludeCovered(widget.lines?.call() ?? widget.preview.lines);
         final ids = lines.map((line) => line.id).toSet();
         _rows.removeWhere((id, _) => !ids.contains(id));
-        if (lines.isEmpty && widget.catchUp == null) return widget.whenEmpty ?? const SizedBox.shrink();
+        final showCatchUp = widget.catchUp != null && (!widget.catchUpRequiresLines || lines.isNotEmpty);
+        if (lines.isEmpty && !showCatchUp) return widget.whenEmpty ?? const SizedBox.shrink();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (widget.catchUp case final catchUp?) catchUp(context),
-            if (lines.isNotEmpty && widget.showHeading && !_savedLayout) const LivePreviewDivider(),
+            if (showCatchUp)
+              Padding(
+                padding: widget.catchUpRequiresLines
+                    ? EdgeInsets.fromLTRB(widget.horizontalInset, OmiSpacing.sm, widget.horizontalInset, 0)
+                    : EdgeInsets.zero,
+                child: widget.catchUp!(context),
+              ),
+            if (lines.isNotEmpty && widget.showHeading && !_savedLayout && !widget.preview.vendorFallbackActive)
+              const LivePreviewDivider(),
             for (var i = 0; i < lines.length; i++) _line(lines[i], i == 0, i > 0 ? lines[i - 1] : null),
             if (widget.includeBottomInset) SizedBox(height: MediaQuery.paddingOf(context).bottom + 84),
           ],

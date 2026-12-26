@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
@@ -16,6 +18,10 @@ import 'package:omi/utils/reliability_experiments.dart';
 abstract interface class LiveWordsCapture implements Listenable {
   RecordingState get recordingState;
   bool get isPaused;
+
+  /// The connection has no live words only because the device tour was running on it, and the tour is
+  /// over. The phone's recogniser then fills in until the next connection asks for the grant.
+  bool get liveWordsLeftOutByTour;
 
   /// Seal the phone file being written, so the audio up to now uploads in the normal order.
   void sealOpenPhoneFile();
@@ -51,12 +57,16 @@ extension LiveWordsCapturing on LiveWordsCapture {
 /// server's grant already kept it. Coming to the front also seals the phone file being written, so
 /// the stored transcript catches up sooner.
 ///
-/// Off, this does nothing: no listener effect, no connection, no recogniser start.
+/// Outside the experiment, a negotiated fallback opens only for a visible transcript.
+/// Preserve the stream across a short foreground navigation, never across backgrounding.
+/// Without a fallback, the phone can show words on the tour's connection for display only.
 class LiveWordsCoordinator {
   LiveWordsCoordinator({
     required this.capture,
     required this.preview,
     required this.vendor,
+    this.visibility,
+    this.fallbackActive,
     bool Function()? enabled,
     bool Function()? cascade,
     String Function()? language,
@@ -74,6 +84,10 @@ class LiveWordsCoordinator {
   final LiveWordsCapture capture;
   final LivePreviewController preview;
   final VendorLiveWords vendor;
+  final ValueListenable<ListenClientStateSnapshot>? visibility;
+  final bool Function()? fallbackActive;
+  Timer? _hidden;
+  bool _visible = false;
   final Duration reportEvery;
   final bool Function() _enabled;
   final bool Function() _cascade;
@@ -100,6 +114,7 @@ class LiveWordsCoordinator {
     _started = true;
     _inFront = _lifecycleState() == AppLifecycleState.resumed;
     capture.addListener(sync);
+    visibility?.addListener(sync);
     sync();
   }
 
@@ -107,6 +122,8 @@ class LiveWordsCoordinator {
     if (!_started) return;
     _started = false;
     capture.removeListener(sync);
+    visibility?.removeListener(sync);
+    _hidden?.cancel();
     _report?.cancel();
     _report = null;
     vendor.dispose();
@@ -131,12 +148,26 @@ class LiveWordsCoordinator {
     _syncing = true;
     try {
       final on = _enabled();
-      final capturing = on && _capturing;
-      final active = capturing && _inFront;
-      // Off, nothing below uses the language: skip the preference read on every capture change.
-      final language = on ? _language() : 'multi';
+      final state = visibility?.value;
+      final negotiated = !on && fallbackActive?.call() == true;
+      final fallback = negotiated && _capturing && state?.foreground == true;
+      final visible = fallback && state!.transcriptVisible;
+      if (!fallback || visible) {
+        _hidden?.cancel();
+        _hidden = null;
+      } else if (_visible) {
+        _hidden = Timer(const Duration(seconds: 15), () {
+          _hidden = null;
+          sync();
+        });
+      }
+      _visible = visible;
+      final capturing = on ? _capturing : visible || _hidden != null;
+      final active = capturing && (!on || _inFront);
+      final afterTour = !on && !negotiated && _inFront && _capturing && capture.liveWordsLeftOutByTour;
+      final language = on || active || afterTour ? _language() : 'multi';
       vendor.setState(capturing: capturing, inFront: active, language: language);
-      preview.setFrontCapture(active, language: language);
+      preview.setFrontCapture((on && active) || afterTour, language: language);
       if (active != _wasActive) {
         _wasActive = active;
         _log('active', {

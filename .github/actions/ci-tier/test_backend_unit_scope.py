@@ -31,6 +31,18 @@ class Scope(unittest.TestCase):
     def decide(self, files, event="pull_request", text=TEXT, pr="7", code=0, group_files=None):
         return scope.decide(event, text, "BasedHardware/omi", pr, gh(files, code), merge_group_files=group_files)
 
+    def test_app_reader_scope(self):
+        for event in ("pull_request", "merge_group"):
+            for path, expected in (
+                ("app/lib/pages/home/home_deep_links.dart", True),
+                ("app/lib/pages/settings/about_page.dart", False),
+            ):
+                with self.subTest(event=event, path=path):
+                    applies, reason = self.decide([path], event, group_files=[path])
+                    self.assertEqual(applies, expected, reason)
+                    if applies:
+                        self.assertIn("app path referenced by backend unit test", reason)
+
     def test_reads_the_workflows_own_push_paths(self):
         paths = scope.workflow_paths(TEXT, "push")
         self.assertIn("backend/**", paths)
@@ -254,14 +266,14 @@ class Workflow(unittest.TestCase):
         pull_request = TEXT[TEXT.index("\n  pull_request:"):TEXT.index("\n  workflow_dispatch:")]
         self.assertIn("ready_for_review", pull_request)
         draft_guard = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
-        for job_name in ("ci-tier", "backend-unit-shard", "backend-unit-suite"):
+        for job_name in ("ci-tier", "backend-unit-shard-pr", "backend-unit-suite"):
             block = re.search(
                 rf"(?ms)^  {re.escape(job_name)}:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)",
                 TEXT,
             )
             self.assertIsNotNone(block, job_name)
             self.assertIn(draft_guard, block.group(1))
-        self.assertEqual(TEXT.count("needs.ci-tier.outputs.applies == 'true'"), 2)
+        self.assertEqual(TEXT.count("needs.ci-tier.outputs.applies == 'true'"), 4)
         gate = TEXT[TEXT.index("  backend-unit-suite:"):]
         self.assertIn("always() && !cancelled()", gate)
         self.assertIn('[ "$TIER_RESULT" = "success" ] && [ "$APPLIES" = "false" ]', gate)

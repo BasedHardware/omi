@@ -32,10 +32,11 @@ unrelated in-memory stores; it is not a claim about Firestore client identity.
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import RLock
 from typing import Any
 
+from google.cloud.firestore_v1.base_query import FieldFilter, Or
 from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
@@ -89,6 +90,20 @@ _MOBILE_LATE_FIELDS = [
     'usage_committed_at',
     'usage_committed_seconds',
     'allowance_billed_seconds',
+]
+
+# A card's delete reads only these fields of its recordings (recording_cuts.plan_cut).
+_CUT_FIELDS = [
+    'recording',
+    'status',
+    'claims',
+    'deleted_spans',
+    'send_blocked_spans',
+    'v3_pending',
+    'v3_backfill_run',
+    'v3_backfill_deleted_copies',
+    'v3_audio_purge_pending',
+    'v3_audio_erased',
 ]
 
 _SUPPORTED_OPERATIONS = (
@@ -178,6 +193,7 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                ['id'],
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
                 ['stripe_checkout_intent', 'stripe_customer_id'],
@@ -202,6 +218,7 @@ class StrictFirestoreDocument:
                 ['processing_tier'],
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
+                ['action_item_refresh', 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept'],
                 ['sync_merged_into'],
                 [
                     'deleted',
@@ -256,6 +273,12 @@ class StrictFirestoreDocument:
                 ["language"],
                 ["private_cloud_sync_enabled"],
                 ['data_protection_level', 'private_cloud_sync_enabled'],
+                [
+                    'private_cloud_sync_enabled',
+                    'deleted',
+                    'deletion_requested_at',
+                    'speaker_auto_enroll_privacy_version',
+                ],
                 ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level'],
                 [
                     'uses_custom_stt',
@@ -263,6 +286,7 @@ class StrictFirestoreDocument:
                     'data_protection_level',
                     'retained_without_transcription_at',
                 ],
+                ['owner_id', 'content_id', 'wal_overlap_repair', 'archive_cut', 'coalesce_target'],
                 ['discarded', 'deleted', 'sync_merged_into'],
                 [
                     'deleted',
@@ -293,7 +317,13 @@ class StrictFirestoreDocument:
                     'sync_merged_into',
                     'status',
                     'sync_batch_session_id',
+                    'finished_at',
+                    'v3_derived',
+                    'v3_recording_ids',
+                    'recording_pieces',
+                    'v3_claims_transferred_to',
                 ],
+                _CUT_FIELDS[1:],  # 'recording' is filtered out above
                 ['sync_batch_session_id'],
                 [
                     'discarded',
@@ -399,7 +429,9 @@ class StrictFirestoreDocument:
                     "are supported"
                 )
             data = _field_mask(data, field_paths)
-        return StrictFirestoreSnapshot(data)
+        snapshot = StrictFirestoreSnapshot(data)
+        snapshot.reference = self
+        return snapshot
 
     def create(self, data: dict[str, Any]) -> None:
         _assert_storable(data)
@@ -432,6 +464,8 @@ class StrictFirestoreCollection:
     def where(self, *args: Any, filter: Any = None) -> StrictFirestoreIdQuery | StrictFirestoreKeyRangeProbe:
         if args or filter is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        if isinstance(filter, Or):
+            return StrictFirestoreIdQuery(self._database, self._path).where_any(filter)
         if filter.field_path == '__name__':
             return StrictFirestoreKeyRangeProbe(self._database, self._path).where(filter=filter)
         return StrictFirestoreIdQuery(self._database, self._path).where(filter=filter)
@@ -531,9 +565,11 @@ class StrictFirestoreIdQuery:
         self._filters: tuple[tuple[str, str, Any], ...] = ()
         self._projection: tuple[str, ...] | None = None
         self._limit: int | None = None
+        self._any: Or | None = None
 
     def _copy(self) -> StrictFirestoreIdQuery:
         result = StrictFirestoreIdQuery(self._database, self._path)
+        result._any = self._any
         result._filters = self._filters
         result._projection = self._projection
         result._limit = self._limit
@@ -547,8 +583,28 @@ class StrictFirestoreIdQuery:
         result._filters += ((filter.field_path, filter.op_string, filter.value),)
         return result
 
+    def where_any(self, filter: Or) -> StrictFirestoreIdQuery:
+        """Flat equality-only disjunction; test_early_session_conflict_emulator.py proves the shape."""
+        for leaf in filter.filters:
+            if not isinstance(leaf, FieldFilter) or leaf.op_string != '==':
+                raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+            if leaf.field_path == '__name__':
+                # Production refuses a document-name branch without a composite index.
+                raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        result = self._copy()
+        result._any = filter
+        return result
+
+    def _matches_any(self, value: dict[str, Any]) -> bool:
+        return self._any is None or any(
+            leaf.field_path in value and value[leaf.field_path] == leaf.value for leaf in self._any.filters
+        )
+
     def select(self, fields: tuple[str, ...]) -> StrictFirestoreIdQuery:
-        if fields and not (self._path[-1] == 'action_items' and fields == ('conversation_id',)):
+        if fields and not (
+            (self._path[-1] == 'action_items' and fields == ('conversation_id',))
+            or (self._any is not None and fields == ('status', 'engine'))
+        ):
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         result = self._copy()
         result._projection = fields
@@ -562,7 +618,9 @@ class StrictFirestoreIdQuery:
         return result
 
     def stream(self, *, transaction: StrictFirestoreTransaction | None = None):
-        if not self._filters or self._projection is None or self._limit is None:
+        # A rewrite of a conversation's tasks reads them whole, in its transaction.
+        whole = transaction is not None and self._path[-1] == 'action_items' and self._projection is None
+        if not (self._filters or self._any) or (self._projection is None and not whole) or self._limit is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if transaction is not None:
             if transaction._database is not self._database:
@@ -572,14 +630,24 @@ class StrictFirestoreIdQuery:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         rows = []
         for path, value in sorted(self._database.rows.items()):
-            if path[:-1] == self._path and all(
-                field in value and (value[field] == expected if op == '==' else value[field] in expected)
-                for field, op, expected in self._filters
+            if (
+                path[:-1] == self._path
+                and self._matches_any(value)
+                and all(
+                    field in value and (value[field] == expected if op == '==' else value[field] in expected)
+                    for field, op, expected in self._filters
+                )
             ):
                 snapshot = StrictFirestoreSnapshot(
-                    {field: value[field] for field in self._projection if field in value}
+                    value if whole else {field: value[field] for field in self._projection if field in value}
                 )
                 snapshot.reference = StrictFirestoreDocument(self._database, path)
+                if whole:
+                    # Only "written again since its creation" is modelled, for transactional updates.
+                    snapshot.create_time = datetime.now(timezone.utc)
+                    snapshot.update_time = snapshot.create_time + timedelta(
+                        microseconds=int(path in self._database.rewritten)
+                    )
                 rows.append(snapshot)
         return iter(rows[: self._limit])
 
@@ -637,7 +705,8 @@ class StrictFirestoreTransaction:
             if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
                 len(ref.path) == 4
                 and ref.path[0] == 'users'
-                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry')
+                and ref.path[2]
+                in ('memory_historical_overrides', 'summary_auto_retry', 'processing_backlog', 'stt_cap_live_storage')
             ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal
@@ -645,6 +714,8 @@ class StrictFirestoreTransaction:
                 # release fields, release keeps placement fields). Historical
                 # memory overrides preserve fields owned by other writers. The automatic
                 # summary retry arm merges flat fields and keeps the sweep's attempt marker.
+                # A new backlog choice sets flat fields and empty maps, and Firestore writes an empty map whole.
+                # The held-audio month counter merges two flat numbers.
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
@@ -701,6 +772,7 @@ class StrictFirestoreTransaction:
         if (patch.get('stripe_checkout_intent') or {}).get('published_at') is SERVER_TIMESTAMP:
             payload['stripe_checkout_intent']['published_at'] = datetime.now(timezone.utc)
         self.updates.append((ref.path, payload))
+        self._database.rewritten.add(ref.path)
         # Emulator proof: test_conversation_terminal_family_firestore.py covers
         # nested updates, quoted keys, and replacement of non-map ancestors.
         for key, value in payload.items():
@@ -743,6 +815,7 @@ class StrictFirestore:
         require_begun: bool = False,
     ):
         self.rows = deepcopy(rows or {})
+        self.rewritten: set[tuple[str, ...]] = set()
         self._require_begun = require_begun
         self.lock = RLock()
         self._allow_reads_after_writes = allow_reads_after_writes
@@ -776,9 +849,10 @@ class StrictFirestore:
         transaction: StrictFirestoreTransaction | None = None,
     ) -> list[StrictFirestoreSnapshot]:
         if timeout is not None:
-            assert 0 < timeout <= 3 and retry is None
+            assert 0 < timeout <= 3 and (retry is None or field_paths == ['id'])
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
-        # pending-marker masks (a non-transactional read of one or two fields) are modelled.
+        # pending-marker masks (a non-transactional read of one or two fields) are modelled,
+        # and so is the existence check of conversation markers.
         if field_paths is not None and field_paths not in (
             _MOBILE_LATE_FIELDS,
             _STT_DISPATCH_FIELDS,
@@ -786,6 +860,8 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
+            ['id'],
+            _CUT_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []

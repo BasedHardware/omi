@@ -110,11 +110,11 @@ class FreeMinutesWarning {
     return end.day == 1 && end.hour == 0 && end.minute == 0 && end.second == 0 ? end : null;
   }
 
-  /// An Omi is among the wearables saved on this phone, whichever one is selected now, or one of
+  /// An Omi is among the wearables this account saved on this phone, whichever one is selected now, or one of
   /// [conversations] came from an Omi (the same account on another phone). An account with
   /// neither is not a known owner.
   static bool ownsOmi(Iterable<ServerConversation>? conversations) =>
-      SharedPreferencesUtil().btDevices.any((device) => device.type.analyticsVendor == 'omi') ||
+      SharedPreferencesUtil().accountSavedDevices.any((device) => device.type.analyticsVendor == 'omi') ||
       (conversations?.any(ValueMomentPaywall.capturedByOmi) ?? false);
 
   static String _answeredKey(String uid) => 'freeMinutesWarningAnswered:$uid';
@@ -316,6 +316,7 @@ class _FreeMinutesRowState extends State<FreeMinutesRow> {
       const TypedEvents().emit(PlanMinutesWarningTapped(threshold: warning.threshold));
     } else {
       _dismissed = warning.threshold;
+      PaywallPacing.markOfferDeclined();
     }
     // Looked at again at the tap: the plan, the month or the pacing may have changed since the row
     // was built. A row that no longer applies leaves without opening a paywall.

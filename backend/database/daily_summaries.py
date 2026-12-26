@@ -27,7 +27,7 @@ users/{uid}/desktop_daily_usage/{date}__{client_device_id}
     └── updated_at
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from collections.abc import Mapping
 from typing import Any, Callable, Dict, List, Optional, cast
 
@@ -35,9 +35,11 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import firestore
 from google.api_core.exceptions import FailedPrecondition
 from utils.observability.fallback import record_fallback
-from utils.other.list_budget import ListReadBudget, budgeted_stream_iter
+from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_stream_iter
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
-from database.conversation_sources import visible_records
+from database.conversation_sources import shared_summary_source_gone, visible_records
+from database.live_account_writes import set_for_account
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined, utc_datetime
 import logging
 from ._client import db, get_firestore_client
@@ -45,6 +47,10 @@ from . import redis_db
 
 DAILY_SUMMARIES_COLLECTION = 'daily_summaries'
 DESKTOP_DAILY_USAGE_COLLECTION = 'desktop_daily_usage'
+# ``created_at`` is stamped when a recap is finished; its conversations were read a little earlier.
+_RECAP_WRITING_TIME = timedelta(hours=1)
+_MAX_DELETION_RECORDS = 500
+_DELETIONS_SECONDS = 2.0
 
 
 def _is_hidden_daily_summary(row: Mapping[str, Any]) -> bool:
@@ -134,17 +140,20 @@ def create_daily_summary(uid: str, summary_data: Dict[str, Any]) -> str:
     """
     user_ref = db.collection('users').document(uid)
     summary_ref = user_ref.collection(DAILY_SUMMARIES_COLLECTION).document(summary_data['id'])
-    summary_ref.set(summary_data)
+    set_for_account(uid, summary_ref, summary_data, client=db, during_grace=True)
     return summary_data['id']
 
 
-def get_daily_summary(uid: str, summary_id: str, *, for_delete: bool = False) -> Optional[Dict[str, Any]]:
+def get_daily_summary(
+    uid: str, summary_id: str, *, for_delete: bool = False, public: bool = False
+) -> Optional[Dict[str, Any]]:
     """
     Get a single daily summary by ID.
 
     Args:
         uid: User ID
         summary_id: Summary document ID
+        public: For the link that anyone can open. Also None if a source conversation is hidden or no longer stored
 
     Returns:
         Summary data dict or None if not found
@@ -156,18 +165,23 @@ def get_daily_summary(uid: str, summary_id: str, *, for_delete: bool = False) ->
     if getattr(doc, "exists", False):
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
+            if public:
+                return None if shared_summary_source_gone(uid, raw, client=db) else cast(Dict[str, Any], raw)
             if for_delete or visible_records(uid, [raw], client=db, summaries=True):
                 return cast(Dict[str, Any], raw)
     return None
 
 
-def get_daily_summary_by_date(uid: str, date: str) -> Optional[Dict[str, Any]]:
+def get_daily_summary_by_date(
+    uid: str, date: str, *, read_budget: Optional[ListReadBudget] = None
+) -> Optional[Dict[str, Any]]:
     """
     Get a daily summary by date (YYYY-MM-DD format).
 
     Args:
         uid: User ID
         date: Date string in YYYY-MM-DD format
+        read_budget: Shared allowance for the date query and source verification.
 
     Returns:
         Summary data dict or None if not found
@@ -175,10 +189,10 @@ def get_daily_summary_by_date(uid: str, date: str) -> Optional[Dict[str, Any]]:
     user_ref = db.collection('users').document(uid)
     query = user_ref.collection(DAILY_SUMMARIES_COLLECTION).where(filter=FieldFilter('date', '==', date)).limit(5)
 
-    for doc in query.stream():
+    for doc in budgeted_stream_iter(query, read_budget):
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
-            if visible_records(uid, [raw], client=db, summaries=True):
+            if visible_records(uid, [raw], client=db, summaries=True, budget=read_budget):
                 return cast(Dict[str, Any], raw)
     return None
 
@@ -261,6 +275,56 @@ def get_daily_summaries(
     return summaries
 
 
+def without_deleted_days(uid: str, summaries: List[Dict[str, Any]], *, client: Any = None) -> List[Dict[str, Any]]:
+    """Leave out recaps that don't list their conversations when one of that day was deleted later.
+
+    A recap with ``conversation_refs`` is checked against its own list by ``visible_records``.
+    An older one names only some of its conversations or none, so the day decides.
+    A failed read raises: the caller must not use the recaps unchecked.
+    """
+    unlisted = [row for row in summaries if row.get('conversation_refs') is None]
+    if not unlisted:
+        return summaries
+    client = client if client is not None else db
+    written = [utc_datetime(row.get('created_at')) for row in unlisted]
+    query = client.collection('users').document(uid).collection('deleted_conversations')
+    if all(written):
+        query = query.where(filter=FieldFilter('deleted_at', '>=', min(filter(None, written)) - _RECAP_WRITING_TIME))
+    query = query.select(['deleted_at', 'started_at', 'created_at', 'has_merged_sources', 'sync_merged_into'])
+    records = [
+        doc.to_dict() or {}
+        for doc in query.limit(_MAX_DELETION_RECORDS).stream(retry=FIRESTORE_NO_RETRY, timeout=_DELETIONS_SECONDS)
+    ]
+    if len(records) == _MAX_DELETION_RECORDS:
+        return [row for row in summaries if row.get('conversation_refs') is not None]
+    # A merge keeps the words in another conversation.
+    records = [record for record in records if not record.get('sync_merged_into')]
+    return [
+        row
+        for row in summaries
+        if row.get('conversation_refs') is not None or not any(_may_have_covered(row, record) for record in records)
+    ]
+
+
+def _may_have_covered(summary: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
+    """Whether the recap can hold words of the deleted conversation. Unknown times count as yes."""
+    written, deleted = utc_datetime(summary.get('created_at')), utc_datetime(record.get('deleted_at'))
+    if written and deleted and deleted < written - _RECAP_WRITING_TIME:
+        return False
+    started = utc_datetime(record.get('started_at'))
+    # Records before Dec 23 2026 have no start and don't say that the conversation holds others.
+    if started is None or record.get('has_merged_sources'):
+        return True
+    try:
+        day = datetime.strptime(str(summary.get('date')), '%Y-%m-%d').replace(tzinfo=timezone.utc)
+    except ValueError:
+        return True
+    # The recap doesn't store its time zone: take the day from UTC+14 to UTC-12.
+    # Recaps before June 23 2026 chose their conversations by ``created_at``.
+    first, end = day - timedelta(hours=14), day + timedelta(hours=36)
+    return any(time and first <= time < end for time in (started, utc_datetime(record.get('created_at'))))
+
+
 def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]) -> None:
     """
     Overwrite an existing daily summary in place, preserving the original id.
@@ -275,7 +339,7 @@ def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]
     # fresh UUID, and we don't want that leaking into the stored payload
     # where readers key off summary['id'].
     payload: Dict[str, Any] = {**summary_data, 'id': summary_id}
-    summary_ref.set(payload)
+    set_for_account(uid, summary_ref, payload, client=db, during_grace=True)
 
 
 def mark_daily_summary_delivery_completed(uid: str, summary_id: str, *, firestore_client: Any = None) -> bool:
@@ -346,18 +410,19 @@ def get_summaries_count(uid: str) -> int:
     return max(0, total - len(hidden_ids))
 
 
-def _count_quarantined_day_recordings(collection: Any, start: datetime, end: datetime) -> int:
+def _count_quarantined_day_recordings(
+    collection: Any, start: datetime, end: datetime, *, read_budget: Optional[ListReadBudget] = None
+) -> int:
     """Count non-discarded, non-recording quarantined conversations in ``[start, end]`` via single-field index."""
     start_utc = utc_datetime(start)
     end_utc = utc_datetime(end)
     if start_utc is None or end_utc is None:
         return 0
     count = 0
-    for snapshot in (
-        collection.where(filter=FieldFilter(QUARANTINE_FIELD, '==', True))
-        .select(['started_at', 'discarded', 'recording', QUARANTINE_FIELD, 'home_hidden_reason'])
-        .stream()
-    ):
+    query = collection.where(filter=FieldFilter(QUARANTINE_FIELD, '==', True)).select(
+        ['started_at', 'discarded', 'recording', QUARANTINE_FIELD, 'home_hidden_reason']
+    )
+    for snapshot in budgeted_stream_iter(query, read_budget):
         row = snapshot.to_dict() or {}
         if row.get('discarded') is not False or row.get('recording'):
             continue
@@ -368,17 +433,38 @@ def _count_quarantined_day_recordings(collection: Any, start: datetime, end: dat
     return count
 
 
-def get_day_recording_count(uid: str, start: datetime, end: datetime, *, firestore_client: Any = None) -> int:
+def get_day_recording_count(
+    uid: str,
+    start: datetime,
+    end: datetime,
+    *,
+    firestore_client: Any = None,
+    read_budget: Optional[ListReadBudget] = None,
+) -> int:
     """Aggregate all non-discarded, non-quarantined recordings by started_at, independent of list caps."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     collection = client.collection('users').document(uid).collection('conversations')
     query = MCP_DAILY_RECORDINGS_QUERY.build(
         collection, {'start': start, 'end': end, 'discarded': False}, field_filter_factory=FieldFilter
     )
+
+    def count_rows(source: Any) -> int:
+        aggregation = source.count()
+        if read_budget is None:
+            rows = aggregation.get()
+        else:
+            rows = aggregation.get(timeout=read_budget.rpc_timeout(), retry=FIRESTORE_NO_RETRY)
+            read_budget.charge()
+        return int(rows[0][0].value or 0)
+
     try:
-        total = int(query.count().get()[0][0].value or 0)
-        recordings = int(query.where(filter=FieldFilter('recording', '==', True)).count().get()[0][0].value or 0)
-        quarantined = _count_quarantined_day_recordings(collection, start, end) if total > recordings else 0
+        total = count_rows(query)
+        recordings = count_rows(query.where(filter=FieldFilter('recording', '==', True)))
+        quarantined = (
+            _count_quarantined_day_recordings(collection, start, end, read_budget=read_budget)
+            if total > recordings
+            else 0
+        )
         return max(0, total - recordings - quarantined)
     except FailedPrecondition:
         record_fallback(
@@ -391,13 +477,13 @@ def get_day_recording_count(uid: str, start: datetime, end: datetime, *, firesto
         )
         # Single-field fallback works during index rollout. Never turn a capped
         # scan into a count: fail explicitly if this fallback cannot finish.
-        snapshots = list(
+        fallback = (
             collection.where(filter=FieldFilter('started_at', '>=', start))
             .where(filter=FieldFilter('started_at', '<=', end))
             .select(['discarded', 'recording', QUARANTINE_FIELD, 'home_hidden_reason'])
             .limit(10001)
-            .stream()
         )
+        snapshots = list(budgeted_stream_iter(fallback, read_budget))
         if len(snapshots) > 10000:
             raise RuntimeError('daily_recording_count_incomplete: required index is not ready')
         return sum(
@@ -409,14 +495,17 @@ def get_day_recording_count(uid: str, start: datetime, end: datetime, *, firesto
         )
 
 
-def get_daily_summary_generation_status(uid: str, date: str, *, firestore_client: Any = None) -> Optional[dict]:
+def get_daily_summary_generation_status(
+    uid: str, date: str, *, firestore_client: Any = None, read_budget: Optional[ListReadBudget] = None
+) -> Optional[dict]:
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    snapshot = client.collection('users').document(uid).collection('daily_summary_generation').document(date).get()
+    reference = client.collection('users').document(uid).collection('daily_summary_generation').document(date)
+    snapshot = budgeted_document_get(reference, read_budget)
     return snapshot.to_dict() if snapshot.exists else None
 
 
 def set_daily_summary_generation_status(uid: str, date: str, status: str, *, firestore_client: Any = None) -> None:
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    client.collection('users').document(uid).collection('daily_summary_generation').document(date).set(
-        {'status': status, 'updated_at': datetime.now(timezone.utc), 'generated_at': None}
-    )
+    status_ref = client.collection('users').document(uid).collection('daily_summary_generation').document(date)
+    fields = {'status': status, 'updated_at': datetime.now(timezone.utc), 'generated_at': None}
+    set_for_account(uid, status_ref, fields, client=client, during_grace=True)

@@ -99,6 +99,8 @@ class _Query:
         return self._with(offset=num_to_skip)
 
     def start_after(self, position):
+        if isinstance(position, _Snapshot):
+            return self._with(after=(position.to_dict()['created_at'], position.id))
         return self._with(after=(position['created_at'], position['__name__'].id))
 
     def document(self, doc_id):
@@ -121,7 +123,11 @@ class _Client:
 
     def collection(self, name):
         if name == 'deleted_conversations':
-            return SimpleNamespace(document=lambda cid: SimpleNamespace(id=cid, marker=True))
+            return SimpleNamespace(
+                document=lambda cid: SimpleNamespace(
+                    id=cid, marker=True, path=f'users/{UID}/deleted_conversations/{cid}'
+                )
+            )
         assert name in {'users', 'conversations'}
         return self if name == 'users' else self._conversations
 
@@ -163,6 +169,8 @@ def _client():
 def test_conversation_card_pages_hide_a_dream_duplicate(monkeypatch, arguments, expected_ids):
     client = _client()
     monkeypatch.setattr(conversations_handler.mcp_conversation_pages, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations_handler.media_disclosure, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations_handler.media_disclosure, 'has_markers', lambda *a, **k: False)
 
     result = conversations_handler.get_conversations(UID, arguments)
 
@@ -181,6 +189,8 @@ def test_projected_reads_by_id_hide_a_dream_duplicate():
 def test_live_marker_filters_mcp_page_and_detail(monkeypatch):
     client = _Client([_row(3), _row(2), _row(1)], removed=['c3'])
     monkeypatch.setattr(conversations_handler.mcp_conversation_pages, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations_handler.media_disclosure, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations_handler.media_disclosure, 'has_markers', lambda *a, **k: False)
     first = conversations_handler.get_conversations(UID, {'limit': 1})
     assert [row['id'] for row in first['conversations']] == ['c2']
     second = conversations_handler.get_conversations(UID, {'limit': 1, 'cursor': first['next_cursor']})

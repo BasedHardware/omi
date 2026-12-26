@@ -11,7 +11,6 @@
 tests/unit/test_goals_sort_missing_created_at.py
 tests/unit/test_goals_id_fallback.py
 tests/unit/test_review_queue_cascade_purge.py
-tests/unit/test_firmware_pagination.py
 tests/unit/test_folder_name_enrichment.py
 tests/unit/test_staged_tasks_dedup.py
 tests/unit/test_delete_account_stripe_cancel.py
@@ -24,7 +23,6 @@ tests/unit/test_action_items_pagination_order.py
 tests/unit/test_merge_validation.py
 tests/unit/test_user_usage.py
 tests/unit/test_chat_quota.py
-tests/unit/test_llm_usage_endpoints.py
 tests/unit/test_memories_stale_updates.py
 tests/unit/test_non_active_routes.py
 tests/unit/test_non_active_route_audit.py

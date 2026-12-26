@@ -13,6 +13,8 @@ import sys
 import types
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from database import conversation_markers
 from utils.action_item_visibility import visible_action_items
 
@@ -134,10 +136,10 @@ finally:
     sys.modules.update(_original_stub_modules)
 
 
-def _setup_gates():
-    integ.visible_action_items = visible_action_items
-    integ.apps_db.get_app_by_id_db = MagicMock(return_value={'id': 'app-1', 'name': 'test'})
-    integ.redis_db.get_enabled_apps = MagicMock(return_value=['app-1'])
+@pytest.fixture(autouse=True)
+def _setup_gates(monkeypatch):
+    monkeypatch.setattr(integ, 'visible_action_items', visible_action_items)
+    monkeypatch.setattr(integ.redis_db, 'get_enabled_apps', MagicMock(return_value=['app-1']))
 
 
 def _call_tasks():
@@ -194,7 +196,6 @@ def test_get_tasks_skips_malformed_record():
     valid = {'id': 'good', 'description': 'do x', 'completed': False, 'is_locked': False}
     malformed = {'id': 'bad', 'is_locked': False}  # missing required description/completed
     integ.action_items_db.get_action_items = MagicMock(return_value=[valid, malformed])
-    _setup_gates()
 
     with patch.object(integ, 'verify_api_key', return_value=True), patch.object(integ, 'apps_utils') as au:
         au.app_can_read_tasks.return_value = True
@@ -208,7 +209,6 @@ def test_get_tasks_locked_null_description_does_not_crash():
     valid = {'id': 'good', 'description': 'do x', 'completed': False, 'is_locked': False}
     locked_null = {'id': 'locked-1', 'description': None, 'is_locked': True, 'completed': False}
     integ.action_items_db.get_action_items = MagicMock(return_value=[valid, locked_null])
-    _setup_gates()
 
     with patch.object(integ, 'verify_api_key', return_value=True), patch.object(integ, 'apps_utils') as au:
         au.app_can_read_tasks.return_value = True
@@ -222,7 +222,6 @@ def test_get_tasks_locked_null_description_does_not_crash():
 
 def test_get_tasks_all_malformed_returns_empty():
     integ.action_items_db.get_action_items = MagicMock(return_value=[{'id': 'b1'}, {'id': 'b2'}])
-    _setup_gates()
 
     with patch.object(integ, 'verify_api_key', return_value=True), patch.object(integ, 'apps_utils') as au:
         au.app_can_read_tasks.return_value = True
@@ -234,7 +233,6 @@ def test_get_tasks_all_malformed_returns_empty():
 def test_get_memories_skips_malformed_record():
     valid = _make_memory('good')
     malformed = {'id': 'bad', 'is_locked': False}  # missing required uid/created_at/content
-    _setup_gates()
 
     with (
         patch.object(integ, 'verify_api_key', return_value=True),
@@ -269,7 +267,6 @@ def _call_memories():
 
 
 def test_get_memories_all_malformed_returns_empty():
-    _setup_gates()
 
     with (
         patch.object(integ, 'verify_api_key', return_value=True),
@@ -351,7 +348,6 @@ def test_resolve_geolocation_none_passthrough():
 
 
 def test_get_tasks_hides_marked_conversations_before_truncating_locked_descriptions():
-    _setup_gates()
     tasks = [
         {
             'id': 'attached',

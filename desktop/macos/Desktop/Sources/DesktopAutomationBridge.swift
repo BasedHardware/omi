@@ -1316,7 +1316,8 @@ final class DesktopAutomationActionRegistry {
       params: ["enabled"]
     ) { params in
       let enabled = boolParam(params["enabled"], default: true)
-      AssistantSettings.shared.audioRecordingMode = enabled ? .onlyMeetings : .off
+      let settings = AssistantSettings.shared
+      settings.audioRecordingMode = enabled ? settings.audioRecordingModeWhenEnabled : .off
       return ["enabled": enabled ? "true" : "false"]
     }
 

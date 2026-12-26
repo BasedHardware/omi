@@ -3,8 +3,8 @@
 backend-listen sends ``X-Pusher-Secret`` and pusher verifies it, so both charts
 must read one Kubernetes Secret key. The reference stays ``optional: true`` until
 the Secret Manager key exists: a required reference to an absent key would stop
-every new pod with CreateContainerConfigError. Enforcement is a separate flag that
-no chart sets yet.
+every new pod with CreateContainerConfigError. Only production pusher enables
+enforcement.
 """
 
 from __future__ import annotations
@@ -46,8 +46,9 @@ def test_values_mount_the_shared_secret_as_optional(chart, env):
             'secretKeyRef': {'name': f'{env}-omi-backend-secrets', 'key': 'PUSHER_SHARED_SECRET', 'optional': True}
         },
     }
-    # Turning enforcement on is a later, separate change after the mount is serving.
-    assert _entries(values, 'PUSHER_SHARED_SECRET_REQUIRED') == []
+    flag = 'PUSHER_SHARED_SECRET_REQUIRED'
+    expected = [{'name': flag, 'value': 'true'}] if (chart, env) == ('pusher', 'prod') else []
+    assert _entries(values, flag) == expected
 
 
 @pytest.mark.parametrize(('chart', 'env'), CASES)
