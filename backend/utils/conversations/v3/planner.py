@@ -46,7 +46,6 @@ from collections.abc import Iterator, Mapping
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
-from difflib import SequenceMatcher
 from itertools import groupby
 from typing import Any
 from utils.conversations.final_pass_split import unsplit_lines

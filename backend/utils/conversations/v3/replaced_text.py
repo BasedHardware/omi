@@ -113,11 +113,9 @@ def _span(segment: Mapping[str, Any], origin: datetime) -> _Span:
 def _replaced(card: Mapping[str, Any], held: set[Any]) -> list[_Span]:
     """The card's stored lines that no loaded recording holds any more (``held``: the ids they hold)."""
     stored = {s['id']: s for s in _segments(card) if s.get('id')}
-    if stored.keys() <= held:
-        return []
     # The later pieces of a line the final pass split have ids of their own.
-    pieces = {piece['id'] for sid in stored if sid in held for piece in expand_split(sid, stored)}
-    return [_span(line, card['started_at']) for sid, line in stored.items() if sid not in held and sid not in pieces]
+    still = {piece['id'] for sid in stored if sid in held for piece in expand_split(sid, stored)}
+    return [_span(line, card['started_at']) for sid, line in stored.items() if sid not in still]
 
 
 def repeats(cards: Iterable[Mapping[str, Any]], recordings: Mapping[str, Any]) -> dict[str, Hidden]:
@@ -139,13 +137,13 @@ def _compare(card: Mapping[str, Any], replaced: list[_Span], recordings: Mapping
         # Only a recording whose audio this card holds can have replaced its text here.
         claims = [(c['start'], c['end']) for c in recording.get('claims') or () if c['conversation_id'] == card['id']]
         origin = recording.get('started_at') or recording.get('recorded_start')
-        if not claims or origin is None:
+        # The words of one that is gone or arrived undecoded are not known to be replaced: nothing here can say so.
+        if not claims or origin is None or not isinstance(recording.get('transcript_segments'), list):
             continue
         claimed += claims
         new.update(
             {(rid, s['id']): _span(s, origin) for s in _segments(recording) if s.get('id') not in {None, *on_card}}
         )
-    # The words of a recording that is gone or arrived undecoded are not known to be replaced: nothing here can say so.
     replaced = [span for span in replaced if any(a <= span[0] + (span[1] - span[0]) / 2 <= b for a, b in claimed)]
     stored: list[_Word] = []
     lines = []
@@ -165,7 +163,7 @@ def _compare(card: Mapping[str, Any], replaced: list[_Span], recordings: Mapping
         for old, run in lines:
             if same_line(timed, old):
                 if [stored[i].token for i in run] == [word.token for word in words]:
-                    found.append((0, abs(timed['start'] - old['start']), span[0], line, run))
+                    found.append((False, abs(timed['start'] - old['start']), span[0], line, run))
                 else:
                     used.update(run)  # the card's own check leaves this line out for these words
         for begin in places.get(words[0].token, []) if words else []:
@@ -175,7 +173,8 @@ def _compare(card: Mapping[str, Any], replaced: list[_Span], recordings: Mapping
             whole = run[0].starts and run[-1].ends
             apart = max(abs(words[0].at - run[0].at), abs(words[-1].at - run[-1].at))
             if apart <= near and (whole or sum(_token_weight(w.token) for w in words) >= _MIN_REPEAT_WEIGHT):
-                found.append((1 if whole else 2, apart, span[0], line, range(begin, begin + len(words))))
+                found.append((True, apart, span[0], line, range(begin, begin + len(words))))
+    # First the lines the card's own check leaves out anyway, then the nearest.
     hidden: set[Line] = set()
     for _, _, _, line, run in sorted(found, key=lambda match: match[:4]):
         if line not in hidden and used.isdisjoint(run):

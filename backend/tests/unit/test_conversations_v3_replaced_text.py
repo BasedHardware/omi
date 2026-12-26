@@ -226,6 +226,9 @@ async def test_a_pass_logs_one_line_of_counts_for_a_card(world, caplog):
     assert await world.go() == 'committed'
     logged = [r.getMessage() for r in caplog.records if 'v3_replaced_text_once' in r.getMessage()]
     assert logged == [f'event=v3_replaced_text_once hidden={len(server(said, 9))}']
+    caplog.clear()
+    replaced_text.report(frozenset())
+    assert not caplog.records
 
 
 @pytest.mark.asyncio
@@ -496,6 +499,7 @@ def test_the_same_small_addition_in_two_sentences_is_kept_in_both():
         ("don't worry about it", "don't", 'open the door before the dog is back'),
         ('yes i will be there', 'yes', 'it is fine'),
         ('we will all see you there', 'we will all see you', 'and the kids'),
+        ('i can not say yes', 'yes', 'it is fine'),
     ],
 )
 def test_a_few_words_inside_a_longer_stored_line_answer_for_nothing(before, line, after):
@@ -514,11 +518,43 @@ def test_a_short_line_is_left_out_where_the_card_has_the_same_line():
     ]
 
 
-@pytest.mark.parametrize('apart, shown', [(1.9, []), (2.1, ['new0']), (-1.9, []), (-2.1, ['new0'])])
-def test_the_words_must_stand_at_the_same_moment(apart, shown):
+@pytest.mark.parametrize(
+    'start, end, shown',
+    [
+        (1.9, 1.9, []),
+        (2.1, 2.1, ['new0']),
+        (-1.9, -1.9, []),
+        (-2.1, -2.1, ['new0']),
+        (0, 2.4, ['new0']),  # only the last word is too far away
+        (-2.4, 0, ['new0']),  # only the first one is
+    ],
+)
+def test_the_words_must_stand_at_the_same_moment(start, end, shown):
     said = ' '.join(speech(14))
     card = heard('old', (10, 13, ' '.join(said.split()[:7])), (13, 16, ' '.join(said.split()[7:])), (30, 34, END))
-    assert added(card, heard('new', (10 + apart, 16 + apart, said), (30, 34, END))) == shown
+    # A late line can have been stored after the ones it was said before.
+    for stored in (card, card[::-1]):
+        assert added(stored, heard('new', (10 + start, 16 + end, said), (30, 34, END))) == shown
+
+
+def test_of_two_equal_new_lines_the_nearest_one_is_the_stored_one():
+    said = speech(8)
+    card = heard('old', (10, 11, ' '.join(said[:4])), (11, 12, ' '.join(said[4:])), (20, 24, END))
+    new = heard('new', (8.5, 10.5, ' '.join(said)), (10.3, 12.3, ' '.join(said)), (20, 24, END))
+    assert added(card, new) == added(card, new[::-1]) == ['new0']
+
+
+def test_a_line_that_stands_at_two_places_uses_up_one():
+    said = ' '.join(speech(6))
+    card = heard('old', (0, 3, f'{said} {said}'), (20, 24, END))
+    assert added(card, heard('new', (0.75, 2.25, said), (2.4, 3.9, said), (20, 24, END))) == []
+
+
+def test_a_line_the_cards_own_check_leaves_out_uses_up_its_words_first():
+    """That check allows a line of the same words more distance than this rule. Another line does not count for them too."""
+    said = speech(9)
+    card = heard('old', (0, 9, ' '.join(said)), (20, 24, END))
+    assert added(card, heard('new', (6, 9, ' '.join(said)), (0, 6, ' '.join(said[:6])), (20, 24, END))) == ['new1']
 
 
 @pytest.mark.parametrize('pause', [0.2, 1.4, 1.9, 6.0])
@@ -557,11 +593,14 @@ def test_a_near_copy_the_card_leaves_out_uses_up_its_words():
 
 def test_a_corrected_line_is_compared_by_the_words_it_was_heard_with():
     """And a line that now says what its owner corrected it to is the card's own check's to find: nothing of it is cut."""
-    was, now = 'Dr Corbi will call you tomorrow', 'Doctor Corby will call you tomorrow'
+    was, now = 'Dr Corbi will call you tomorrow', 'I have to phone Doctor Corby myself'
     line = {**segment('old', 0, 4.8, now), 'original_text': was}
     around = heard('end', (20, 24, END))
     assert added([line, *around], heard('new', (0, 4.8, was), (20, 24, END))) == []
     assert added([line, *around], heard('new', (0, 4.8, now), (20, 24, END))) == []
+    # Also in a line that goes on with the next stored one.
+    card = [line, segment('next', 4.8, 7, 'around three or four')]
+    assert added(card, heard('new', (0, 7, f'{was} around three or four'))) == []
     longer = heard('new', (0, 6.8, f'{now} at three'), (20, 24, END))
     assert added([line, *around], longer) == ['new0']
 
@@ -570,10 +609,10 @@ def test_a_corrected_line_is_compared_by_the_words_it_was_heard_with():
 def test_a_recording_that_cannot_be_read_answers_for_nothing(how):
     """Its last sentence is on the card. The next recording begins with the same words at once, and its phone missed
     that. Nobody can say that the stored line was replaced, so it is shown."""
-    said, more = ' '.join(speech(8)), ' '.join(speech(12, seed=2))
-    card = heard('old', (0, 2.4, said), (12, 16.8, more))
-    y = recording_of('y', heard('new', (2.6, 9, f'{said} {said}'), (12, 16.8, more)))
-    y['claims'][0]['start'] += timedelta(seconds=2.6)
+    first, said, more = ' '.join(speech(4, seed=3)), ' '.join(speech(6)), ' '.join(speech(12, seed=2))
+    card = heard('old', (0, 2, f'{first} {said}'), (12, 16.8, more))
+    y = recording_of('y', heard('new', (2.1, 3.3, said), (12, 16.8, more)))
+    y['claims'][0]['start'] += timedelta(seconds=2.1)
     x = {**recording_of('x', card[:1]), 'transcript_segments': 'not decoded'}
     found = replaced_text.repeats([card_of(card)], {'x': x, 'y': y} if how == 'undecoded' else {'y': y})
     assert found == {'card': {('y', 'new1')}}
@@ -583,8 +622,23 @@ def test_only_a_recording_of_the_card_replaces_its_text():
     said = ' '.join(speech(12))
     recording = recording_of('r', heard('new', (0, 4.8, said)))
     assert replaced_text.repeats([card_of(heard('old', (0, 4.8, said)))], {'r': recording}) == {'card': {('r', 'new0')}}
+    recording['recorded_start'] = recording.pop('started_at')
+    assert replaced_text.repeats([card_of(heard('old', (0, 4.8, said)))], {'r': recording}) == {'card': {('r', 'new0')}}
     recording['claims'][0]['conversation_id'] = 'another'
     assert replaced_text.repeats([card_of(heard('old', (0, 4.8, said)))], {'r': recording}) == {}
+    mine = recording_of('m', heard('mine', (6, 10.8, ' '.join(speech(12, seed=2)))))
+    mine['claims'][0]['start'] = T0
+    assert replaced_text.repeats([card_of(heard('old', (0, 4.8, said)))], {'r': recording, 'm': mine}) == {}
+
+
+def test_only_a_new_line_with_an_id_is_left_out():
+    """One that is on the card already, or that has no id to name it by, uses up nothing."""
+    said = ' '.join(speech(12))
+    (old, kept), new = heard('old', (0, 4.8, said), (0, 4.8, said)), heard('new', (0.5, 5.3, said))
+    found = replaced_text.repeats([card_of([old, kept])], {'r': recording_of('r', [kept, *new])})
+    assert found == {'card': {('r', 'new0')}}
+    recording = recording_of('r', [{**new[0], 'id': None}])
+    assert replaced_text.repeats([card_of([old])], {'r': recording}) == {}
 
 
 def test_a_line_the_recording_still_holds_answers_for_nothing():
