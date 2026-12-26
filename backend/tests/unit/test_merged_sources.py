@@ -817,3 +817,12 @@ def test_merge_cleanup_passes_on_a_long_chain(world):
     before = counted('passed_on', 'hop_limit')
     assert merged_sources.claim('u', 's', ['d0'], merging=True) == []
     assert mark_of('d0') not in db.rows and counted('passed_on', 'hop_limit') == before + 1
+
+
+def test_a_long_redirect_does_not_skip_other_late_erasures(world):
+    chain = {f'd{i}': into(f'd{i + 1}', v3_audio_erased=True) for i in range(go_conversation_purge.MAX_MERGE_HOPS + 1)}
+    db = world(s={}, **chain)
+    db.rows[mark_of('s')] = {}
+    db.rows[(later_erasures.SESSION_AUDIO_COLLECTION, 'job')] = later_erasures._row('u', ['d0', 's'], timedelta())
+    later_pass(db, timedelta(days=2))
+    assert db.held('d0') == len(PLACES) and db.held('s') == len(PLACES) - 1

@@ -240,7 +240,17 @@ def run(job: str, generation: int, *, erase: Callable[[str, list[str]], None], f
 
         return run_transactional(client, commit, transient=True)
 
-    erasable = [cid for cid in conversation_ids if _erasable(client, uid, cid, conversation_ids[-1])]
+    from database.conversation_tombstones import MergeDepthExceeded
+
+    erasable = []
+    for cid in conversation_ids:
+        try:
+            if _erasable(client, uid, cid, conversation_ids[-1]):
+                erasable.append(cid)
+        except MergeDepthExceeded:
+            from database.merged_sources import SOURCES
+
+            SOURCES.labels('kept', 'hop_limit').inc()
     try:
         if erasable:
             erase(uid, erasable)

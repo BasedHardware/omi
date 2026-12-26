@@ -2505,3 +2505,22 @@ def test_same_card_projection_preserves_original_playback(strict, change):
         assert _row('other') not in strict.rows
     assert published_ids(strict.rows[_row('c')]) == [job]
     assert strict.rows[R]['claims'] == [claim]
+
+
+@pytest.mark.parametrize('during_claim', [False, True])
+def test_a_long_redirect_keeps_the_recording_purge_pending(strict, purge_world, monkeypatch, during_claim):
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        'sync_merged_from': ['d0'],
+    }
+    for i in range(store.go_conversation_purge.MAX_MERGE_HOPS + 1):
+        strict.rows[_row(f'd{i}')] = {'deleted': True, 'sync_merged_into': f'd{i+1}'}
+    if during_claim:
+        monkeypatch.setattr(store, 'go_purge_sources', lambda *args: frozenset())
+    before = _purge_count('hop_limit')
+    service.purge_audio('synthetic', 'r')
+    assert strict.rows[R]['v3_audio_purge_pending'] and not purge_world
+    assert _purge_count('hop_limit') == before + 1
