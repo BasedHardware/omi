@@ -176,6 +176,10 @@ class LocalRecordingsProvider extends ChangeNotifier {
     }
     if (_disposed || generation != _generation || currentUid != SharedPreferencesUtil().uid) return;
     recordings.sort((a, b) => b.timerStart.compareTo(a.timerStart));
+    if (_audio.currentPlayingId != null) {
+      final stopped = _rows.values.where((wal) => _audio.isPlaying(wal.id) && !_ledger.available(wal)).firstOrNull;
+      if (stopped != null) unawaited(_audio.togglePlayback(stopped));
+    }
     _rows
       ..clear()
       ..addAll(rows);
@@ -191,10 +195,14 @@ class LocalRecordingsProvider extends ChangeNotifier {
     return null;
   }
 
-  Wal? _walFor(LocalRecording r) => _rows[r.fileName];
+  /// Null for a recording that may not be used right now, also while a list still on screen names it.
+  Wal? _walFor(LocalRecording r) => switch (_rows[r.fileName]) {
+        final wal? when _ledger.available(wal) => wal,
+        _ => null,
+      };
 
   Future<LocalUploadOutcome> upload(LocalRecording rec) async {
-    final wal = _rows[rec.fileName];
+    final wal = _walFor(rec);
     if (wal == null || wal.isSyncing || wal.status == WalStatus.uploaded) return LocalUploadOutcome.busy;
     final session = _ledger.sessionGeneration;
     try {
@@ -224,7 +232,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
   }
 
   Future<void> delete(LocalRecording rec) async {
-    final wal = _rows[rec.fileName];
+    final wal = _walFor(rec);
     if (wal == null) return;
     if (isPlaying(rec)) await togglePlayback(rec);
     await _ledger.deleteWal(wal);

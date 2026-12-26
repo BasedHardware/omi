@@ -7,27 +7,48 @@ extension WalWaitingAudio on LocalWalSyncImpl {
   /// True for every name while the list cannot be read.
   bool audioWaits(String name) => _waitingAudioUnreadable || _waitingAudio.contains(walStoredFileKey(name));
 
-  /// A playback copy lives in the cache: it can share a name, never the file.
+  /// A playback copy lives in the cache: it can share a name, never the file. Sound still in memory has no file yet.
   bool _waits(Wal wal) =>
       wal.ownerUnproven ||
-      (_waitingAudio.isNotEmpty || _waitingAudioUnreadable) && !wal.playbackCopy && audioWaits(wal.fileBasename);
+      (_waitingAudio.isNotEmpty || _waitingAudioUnreadable) &&
+          !wal.playbackCopy &&
+          (wal.storage != WalStorage.mem || (wal.filePath?.isNotEmpty ?? false)) &&
+          audioWaits(wal.fileBasename);
 
-  /// Throws when the list cannot be read: nobody can then tell which audio waits. The first good read after that lists
-  /// and uploads the other audio again.
-  Future<void> loadWaitingAudio() async {
+  /// Whether this account may see, play or save [wal] right now.
+  bool available(Wal wal) => !_waits(wal);
+
+  /// Throws when the list cannot be read: nobody can then tell which audio waits, so all of it goes out of sight.
+  Future<void> _readWaitingAudio() async {
     try {
       _waitingAudio.addAll((await WaitingAudioFile.read()).map(walStoredFileKey));
     } catch (_) {
-      _waitingAudioUnreadable = true;
+      if (!_waitingAudioUnreadable) {
+        _waitingAudioUnreadable = true;
+        if (!_initialIndexAdmissionPending && _reconcileCurrentOwnerSync()) _notifyUpdated(_sessionGeneration);
+      }
       rethrow;
     }
-    if (!_waitingAudioUnreadable) return;
     _waitingAudioUnreadable = false;
-    if (_initialIndexAdmissionPending) return; // The start goes on by itself.
+  }
+
+  /// [_readWaitingAudio] for everyone but the start. The first good read after a failed one lists and uploads the other
+  /// audio again, and repeats a start that failed.
+  Future<void> loadWaitingAudio() async {
+    final failed = _waitingAudioUnreadable;
+    await _readWaitingAudio();
+    if (_initialIndexAdmissionPending) return _repeatFailedStart();
+    if (!failed) return;
     await _saveWaitingAudio();
     await _logTickFailure('waiting audio', _reconcileAndPersistCurrentOwner());
     heldRevision.value++;
     unawaited(_wakeUploads());
+  }
+
+  Future<void> _repeatFailedStart() async {
+    if (_headlessIndexLoad || !(_flushingTimer?.isActive ?? false)) return;
+    await _initializationInFlight; // It can have failed just before the file became readable.
+    if (_initialIndexAdmissionPending) await _initializeWals();
   }
 
   /// After a failed read only: tries again. While that fails too, every file goes on waiting.
@@ -52,10 +73,9 @@ extension WalWaitingAudio on LocalWalSyncImpl {
   }
 
   Future<void> _retryRecordingsRead() async {
-    if (_initialIndexAdmissionPending && !_headlessIndexLoad && (_flushingTimer?.isActive ?? false)) {
-      await _initializationInFlight; // It can have failed just before the file became readable.
-      if (_initialIndexAdmissionPending) await _initializeWals();
-      if (_initialIndexAdmissionPending) return;
+    if (_initialIndexAdmissionPending) {
+      await _repeatFailedStart();
+      if (_initialIndexAdmissionPending && (_flushingTimer?.isActive ?? false)) return;
     }
     await _retryWaitingAudio();
     if (!_waitingAudioUnreadable) await walReady;

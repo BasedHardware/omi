@@ -17,6 +17,7 @@ import 'package:omi/utils/persistent_isolate.dart';
 import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_row.dart';
+import 'package:omi/utils/waiting_audio_scan.dart';
 
 String walSqlitePath(String documentsPath) => '$documentsPath/${WalSqliteStore.fileName}';
 
@@ -96,14 +97,14 @@ enum WalSqliteOp {
   commit,
   replaceAll,
   ownerStamp,
+  unprovenFiles,
   // Read-only cold-history ops: WalFileManager runs these on its second
   // (reader) worker, so a long history summary never delays a commit.
   coldRows,
   batchJournals,
   coldSummary,
   coldReferences,
-  fileKnown,
-  unprovenFiles;
+  fileKnown;
 
   bool get readOnly => index >= coldRows.index;
 }
@@ -190,7 +191,8 @@ Object? walSqliteWorkerHandle(Object? message) {
           (store) => store.coldFileReferences(m[2] as int, _strings(m[3]).toSet(),
               exclude: _strings(m[4]), foldCase: m[5] as bool));
     case WalSqliteOp.unprovenFiles:
-      return withWalSqliteStore(path, (store) => store.coldFilesWithoutProvenOwner(m[2] as int));
+      return waitingFilesInIndexes(
+          m[2] as String, (path) => withWalSqliteStore(path, (store) => store.filesWithoutProvenOwner()));
     case WalSqliteOp.fileKnown:
       return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.namesFile(name)));
   }

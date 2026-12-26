@@ -855,6 +855,7 @@ void main() {
         isTrue,
         reason: 'unreadable authority check must fail closed on SQLite rather than writing to stale JSON',
       );
+      await expectLater(WalFileManager.loadWals(), throwsA(anything));
     });
   });
 }

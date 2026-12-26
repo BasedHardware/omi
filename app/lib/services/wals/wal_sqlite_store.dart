@@ -16,6 +16,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'package:omi/utils/waiting_audio_scan.dart';
 import 'package:omi/services/wals/wal.dart';
 
 part 'held_replay_worker.dart';
@@ -624,13 +625,12 @@ class WalSqliteStore {
         .map((row) => row['file_path'] as String);
   }
 
-  /// The files of cold rows that wait for a proven owner ([Wal.ownerUnproven]).
-  List<String> coldFilesWithoutProvenOwner(int coldBefore) => [
-        for (final row in _db.select(
-            'SELECT file_path FROM wals WHERE resident=0 AND timer_start < ? AND file_path IS NOT NULL '
-            "AND instr(payload_json, '\"recovered_orphan\":true') > 0 AND instr(payload_json, '\"owner_proven\":true') = 0",
-            [coldBefore]))
-          (row['file_path'] as String).split('/').last,
+  /// The files of all rows that wait for a proven owner ([Wal.ownerUnproven]), also of rows no reader can decode.
+  List<String> filesWithoutProvenOwner() => [
+        for (final row in _db.select('SELECT file_path, CAST(payload_json AS BLOB) payload FROM wals '
+            "WHERE instr(payload_json, 'recovered_orphan') > 0"))
+          for (final name in waitingFilesInText(latin1.decode(row['payload'] as List<int>)))
+            if (name ?? (row['file_path'] as String?)?.split('/').last case final file? when file.isNotEmpty) file,
       ];
 
   /// Cold rows naming each of [basenames] (keyed by [walStoredFileKey] with [foldCase]), counted per name.

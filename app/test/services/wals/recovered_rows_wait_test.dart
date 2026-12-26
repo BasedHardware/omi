@@ -1,13 +1,16 @@
 @Timeout(Duration(minutes: 3))
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -17,10 +20,13 @@ import 'package:omi/services/wals/orphan_audio_export.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'package:omi/utils/wal_index_journal.dart';
+import 'package:omi/utils/wal_index_lock.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../support/custody_test_helpers.dart';
@@ -104,6 +110,14 @@ void main() {
 
   File audio(int second) => File('${dir.path}/${name(second)}');
   File waitingList() => File('${dir.path}/waiting_audio.txt');
+
+  /// The next launch meets the files as they are then, as a new process does.
+  Future<void> closed() => WalFileManager.resetIndexStoreForTesting();
+  Future<void> withoutList() async {
+    if (waitingList().existsSync()) waitingList().deleteSync();
+    await closed();
+  }
+
   Set<String> waitingNames() => waitingList().readAsLinesSync().where((line) => line.isNotEmpty).toSet();
   Future<Set<String>> exported(LocalWalSyncImpl phone) async =>
       {for (final file in await ownerUnknownAudioForExport(phone, now: now)) file.path.split('/').last};
@@ -214,6 +228,12 @@ void main() {
         }
       }
     }
+  });
+
+  test('a name is kept behind a line that was cut off', () async {
+    await waitingList().writeAsString('\na.bin\nb.b');
+    await WaitingAudioFile.append(['c.bin']);
+    expect(await WaitingAudioFile.read(), ['a.bin', 'b.b', 'c.bin']);
   });
 
   test('a changed proof is a changed row', () {
@@ -437,6 +457,7 @@ void main() {
         row(0, {'recovered_orphan': true}),
         row(1000),
       ], sqlite);
+      await withoutList();
       final broken = await Link(waitingList().path).create('${dir.path}/missing/list');
       var phone = await launch();
       await phone.purgeAccountWals('owner');
@@ -625,7 +646,7 @@ void main() {
         await view.refreshExportAvailability();
         if (sorted) await phone.rehydrateForCurrentUser();
         await view.refresh();
-        expect([view.recordings.length, view.unavailable], [sorted ? 0 : 1, true]);
+        expect([view.recordings.length, view.unavailable], [0, true]);
         await wall.delete();
         await list.rename(waitingList().path);
 
@@ -660,6 +681,7 @@ void main() {
         row(1000),
         recoveredBy621(2000, held: true),
       ], sqlite);
+      await withoutList();
       final wall = await Directory(waitingList().path).create();
       final phone = await launch(null, false);
       final view = LocalRecordingsProvider(ledger: phone, initialize: false);
@@ -678,12 +700,360 @@ void main() {
       expect(waitingNames(), {name(2000)});
     });
 
+    /// Changes the stored text of a row, so that no reader can decode it.
+    Future<void> inStore(int second, String Function(String payload) change) async {
+      if (sqlite) {
+        final db = sqlite3.open('${dir.path}/wal_index.sqlite');
+        for (final stored
+            in db.select('SELECT row_key, payload_json FROM wals WHERE timer_start = ?', [start + second])) {
+          db.execute('UPDATE wals SET payload_json = ? WHERE row_key = ?',
+              [change(stored['payload_json'] as String), stored['row_key']]);
+        }
+        db.dispose();
+      } else {
+        final index = File('${dir.path}/wals.json'), text = index.readAsStringSync();
+        final from = text.indexOf('{"timer_start":${start + second},'), to = text.indexOf('}', from) + 1;
+        index.writeAsStringSync(text.replaceRange(from, to, change(text.substring(from, to))));
+      }
+    }
+
+    String without(String text, String part) {
+      expect(text, contains(part));
+      return text.replaceFirst(part, '');
+    }
+
+    final damages = <String, String Function(String)>{
+      'a word where a number belongs': (row) => without(row, '"retry_count":0')
+          .replaceFirst('"last_retry_at"', '"retry_count":"x","last_retry_at"')
+          .replaceFirst(',,', ','),
+      'no start time': (row) => without(row, '"timer_start":$start,'),
+      'a missing quote': (row) => without(row, '"codec'),
+      'its own end missing': (row) => row.substring(0, row.length - 1),
+    };
+    for (final MapEntry(key: damage, value: change) in damages.entries) {
+      for (final second in ['no', 'own', 'next']) {
+        test('$store: a recovered row with $damage waits, $second other row for its file', () async {
+          await seed([
+            recoveredBy621(0),
+            if (second != 'no') row(5, {'file_path': name(0), 'owner_uid': second == 'own' ? 'owner' : 'next'}),
+            row(1000),
+          ], sqlite);
+          await File('${dir.path}/wals_backup.json').writeAsString(jsonEncode({
+            'wals': [
+              if (second != 'no') row(5, {'file_path': name(0), 'owner_uid': second == 'own' ? 'owner' : 'next'}),
+              row(1000),
+            ]
+          }));
+          await inStore(0, change);
+          await withoutList();
+          SharedPreferencesUtil().uid = second == 'next' ? 'next' : 'owner';
+          online = true;
+          later = true;
+          // SQLite gives out no row at all while the text of one is broken. JSON goes back to its copy.
+          final loads = !sqlite || !damage.contains('missing');
+          LocalWalSyncImpl? phone;
+          for (var i = 0; i < 2; i++) {
+            phone = await launch(phone, loads);
+            expect(waitingNames(), {name(0)});
+            expect(files(await phone.getAllWals()), isNot(contains(name(0))));
+            expect(await exported(phone), isNot(contains(name(0))));
+            await syncAll(phone);
+            await phone.applySyncedCopyRetention();
+            await phone.reclaimOrphanAudio();
+          }
+          expect(sent, second == 'next' || !loads ? isEmpty : [name(1000)]);
+          expect(await audio(0).exists(), isTrue);
+
+          if (loads) {
+            await phone!.stop();
+            await WalFileManager.clearAll();
+            phone = await launch(phone);
+            expect(await exported(phone), isNot(contains(name(0))));
+            expect(phone.audioWaits(name(0)), isTrue);
+          }
+        });
+      }
+    }
+
+    String journal(List<Map<String, Object?>> rows) => latin1.decode([
+          ...walJournalFrame(walJournalHeaderBody('1:2:3', null)),
+          ...walJournalFrame(
+              walJournalRecordBody(1, {for (final (i, row) in rows.indexed) i: jsonEncode(row)}, const [])),
+        ]);
+    for (final (copy, whole) in [
+      ('wals.json', true), // SQLite: the index from before it, which stays as a copy.
+      ('wals_backup.json', true),
+      ('wals_backup.json', false),
+      ('wals.json.tmp', false),
+      ('wals_backup.json.tmp', false),
+      ('wals.journal', true),
+      ('wals.journal', false),
+      ('wals.journal.tmp', false),
+      ('wals.json.corrupt-1', true),
+      ('wals.json.corrupt-1', false),
+      ('wals_backup.json.corrupt-1', false),
+    ]) {
+      if (copy == 'wals.json' && !sqlite) continue;
+      test('$store: a mark that only $copy still has counts (${whole ? 'whole' : 'cut off'})', () async {
+        await seed([
+          row(5, {'file_path': name(0)}),
+          row(1000)
+        ], sqlite);
+        final rows = [row(9000), recoveredBy621(0)];
+        final text = copy.startsWith('wals.journal') ? journal(rows) : jsonEncode({'wals': rows});
+        await File('${dir.path}/$copy').writeAsBytes(
+            latin1.encode(whole ? text : text.substring(0, text.indexOf('"seconds"', text.length - 700))));
+        await withoutList();
+        online = true;
+        final phone = await launch();
+        expect(waitingNames(), {name(0)});
+        expect(files(await phone.getAllWals()), {name(1000)});
+        await syncAll(phone);
+        expect(sent, [name(1000)]);
+      });
+    }
+
+    test('$store: while a copy of the index cannot be read nothing loads, then the start is repeated', () async {
+      await seed([
+        row(5, {'file_path': name(0)}),
+        row(1000, {'hold_for_user': true})
+      ], sqlite);
+      final copy = File('${dir.path}/wals.json.corrupt-1');
+      await copy.writeAsString(jsonEncode({
+        'wals': [recoveredBy621(0)]
+      }));
+      await withoutList();
+      await Process.run('chmod', ['000', copy.path]);
+      if (copy.openable) return markTestSkipped('this user may read every file');
+      final phone = await launch(null, false);
+      final view = LocalRecordingsProvider(ledger: phone, initialize: false);
+      addTearDown(view.dispose);
+      await view.refresh();
+      expect([view.recordings.length, view.unavailable], [0, true]);
+      await expectLater(WalFileManager.clearAll(), throwsA(isA<FileSystemException>()));
+      await Process.run('chmod', ['600', copy.path]);
+      await view.refresh();
+      expect([for (final recording in view.recordings) recording.fileName], [name(1000)]);
+      expect(waitingNames(), {name(0)});
+    });
+
+    test('$store: no repair, import back or full rewrite drops a damaged row before its name is kept', () async {
+      await seed([
+        recoveredBy621(0),
+        row(5, {'file_path': name(0), 'owner_uid': null}),
+        row(1000)
+      ], sqlite);
+      await inStore(0, damages.values.first);
+      await withoutList();
+      final broken = await Link(waitingList().path).create('${dir.path}/missing/list');
+      bool stored() => sqlite
+          ? (sqlite3.open('${dir.path}/wal_index.sqlite')..execute('PRAGMA busy_timeout=5000'))
+              .select("SELECT 1 FROM wals WHERE instr(payload_json, '\"retry_count\":\"x\"') > 0")
+              .isNotEmpty
+          : File('${dir.path}/wals.json').readAsStringSync().contains('"retry_count":"x"');
+      online = true;
+      var phone = await launch(null, sqlite); // SQLite leaves the row in place, JSON has to repair the file first.
+      await syncAll(phone);
+      expect(sent, sqlite ? [name(1000)] : isEmpty);
+      for (final rewrite in [
+        WalFileManager.clearAll,
+        if (sqlite) () => WalFileManager.saveWals([Wal.fromJson(row(1000))]),
+        if (!sqlite) WalFileManager.loadIndexedWals,
+        if (!sqlite) WalFileManager.loadCustodyIndex,
+      ]) {
+        await expectLater(rewrite(), throwsA(isA<FileSystemException>()));
+        expect(stored(), isTrue);
+      }
+      if (sqlite) {
+        walSqliteStoreOverride = false; // Back to the JSON files, which are written anew.
+        await phone.stop();
+        await closed();
+        await WalFileManager.init();
+        expect(WalFileManager.sqliteIndexActive, isTrue);
+        expect(stored(), isTrue);
+      }
+      await broken.delete();
+      sent.clear();
+      phone = await launch(phone);
+      expect(WalFileManager.sqliteIndexActive, isFalse);
+      expect(waitingNames(), {name(0)});
+      await syncAll(phone);
+      expect(sent, isNot(contains(name(0))));
+      expect(files(await phone.getAllWals()), isNot(contains(name(0))));
+    });
+
+    for (final (reader, read) in <(String, Future<Object?> Function())>[
+      ('rows', WalFileManager.loadIndexedWals),
+      ('custody', WalFileManager.loadCustodyIndex),
+      ('purge', WalFileManager.captureLiveWalPurgeSnapshot),
+      ('receipts', WalFileManager.retireCommittedLiveWalReceipts),
+      ('save', () => WalFileManager.saveWals([Wal.fromJson(row(1000))])),
+      ('clear', WalFileManager.clearAll),
+    ]) {
+      test('$store: a reader that comes before the start keeps the name too ($reader)', () async {
+        await seed([
+          recoveredBy621(0),
+          row(5, {'file_path': name(0)}),
+          row(1000)
+        ], sqlite);
+        await inStore(0, damages.values.first);
+        await withoutList();
+        await read();
+        expect(waitingNames(), {name(0)});
+      });
+    }
+
+    test('$store: an index the start went over once is not searched again, and no name is written twice', () async {
+      await seed([recoveredBy621(0), row(1000)], sqlite);
+      LocalWalSyncImpl? phone;
+      for (var i = 0; i < 3; i++) {
+        phone = await launch(phone);
+        await phone.persistRetryMetadata(phone.testWals.single);
+      }
+      expect(waitingList().readAsLinesSync().where((line) => line.isNotEmpty), [name(0)]);
+    });
+
+    for (final (damage, change) in [
+      ('one bad row', (String text) => text.replaceFirst('"retry_count":0', '"retry_count":"x"')),
+      ('a missing quote', (String text) => text.replaceFirst('"codec', 'codec')),
+      ('its end missing', (String text) => text.substring(0, text.length - 60)),
+    ]) {
+      test('$store: the first start with an old index with $damage', () async {
+        final rows = [
+          recoveredBy621(0),
+          row(5, {'file_path': name(0)}),
+          row(1000)
+        ];
+        for (final row in rows) {
+          await File('${dir.path}/${row['file_path']}').writeAsBytes(frames);
+        }
+        await File('${dir.path}/wals.json').writeAsString(change(jsonEncode({'wals': rows})));
+        await File('${dir.path}/wals_backup.json').writeAsString(jsonEncode({'wals': rows.skip(1).toList()}));
+        walSqliteStoreOverride = sqlite;
+        await closed();
+        online = true;
+        later = true;
+        LocalWalSyncImpl? phone;
+        for (var i = 0; i < 2; i++) {
+          phone = await launch(phone);
+          expect(WalFileManager.sqliteIndexActive, sqlite);
+          expect(waitingNames(), {name(0)});
+          expect(files(await phone.getAllWals()), {name(1000)});
+          expect(await exported(phone), isEmpty);
+          await syncAll(phone);
+        }
+        expect(sent, [name(1000)]);
+      });
+    }
+
+    test('$store: an index that breaks after the start costs no name and no file', () async {
+      await seed([
+        recoveredBy621(0),
+        row(1000, {'status': 'synced', 'synced_at': start + 1060}),
+        row(2000)
+      ], sqlite);
+      var phone = await launch();
+      await inStore(0, (text) => without(text, '"codec'));
+      if (!sqlite) await advanceWalWriterVersion('${dir.path}/wals.json'); // As another engine leaves it.
+      later = true;
+      for (final step in <Future<void> Function()>[
+        () => phone.persistRetryMetadata(phone.testWals.first),
+        () => phone.purgeAccountWals('owner'),
+        phone.reclaimOrphanAudio,
+        phone.applySyncedCopyRetention,
+        WalFileManager.loadCustodyIndex,
+      ]) {
+        try {
+          await step();
+        } catch (_) {
+          // Whatever cannot read the index may refuse.
+        }
+        expect(await audio(0).exists(), isTrue);
+        expect(waitingNames(), {name(0)});
+      }
+      // A save that would change the broken row is refused, also the last one of a closing app.
+      if (sqlite) await inStore(0, (text) => text.replaceFirst(',":"opus', ',"codec":"opus'));
+      phone = await launch(phone);
+      expect(phone.audioWaits(name(0)), isTrue);
+      expect(await exported(phone), isEmpty);
+    });
+
+    test('$store: a check for the export alone repeats a start that failed', () async {
+      await seed([
+        row(0, {'hold_for_user': true}),
+        row(1000),
+        recoveredBy621(2000)
+      ], sqlite);
+      await withoutList();
+      final wall = await Directory(waitingList().path).create();
+      final phone = await launch(null, false);
+      final view = LocalRecordingsProvider(ledger: phone);
+      addTearDown(view.dispose);
+      await view.refresh();
+      expect(view.unavailable, isTrue);
+      await wall.delete();
+      await view.refreshExportAvailability();
+      expect(phone.fleetInventoryReady, isTrue);
+      for (var tries = 0; view.recordings.isEmpty && tries < 100; tries++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect([view.unavailable, for (final recording in view.recordings) recording.fileName], [false, name(0)]);
+    });
+
+    test('$store: a list still on screen when the read fails can no longer be used', () async {
+      await seed([
+        row(0, {'hold_for_user': true}),
+        row(1000),
+        recoveredBy621(2000)
+      ], sqlite);
+      final phone = await launch();
+      final view = LocalRecordingsProvider(ledger: phone, initialize: false); // It is not told that rows went.
+      addTearDown(view.dispose);
+      await view.refresh();
+      final shown = view.recordings.single;
+      expect(view.canPlay(shown), isTrue);
+      final list = await waitingList().rename('${dir.path}/aside');
+      final wall = await Directory(waitingList().path).create();
+      online = true;
+      await view.refreshExportAvailability();
+      expect(await phone.getAllWals(), isEmpty);
+      expect([view.canPlay(shown), await view.getWaveform(shown), await view.upload(shown)],
+          [false, null, LocalUploadOutcome.busy]);
+      await view.delete(shown);
+      await expectLater(view.saveAudio([shown]), throwsStateError);
+      expect(sent, isEmpty);
+      expect(await audio(0).exists(), isTrue);
+      await wall.delete();
+      await list.rename(waitingList().path);
+      await view.refresh();
+      expect(view.canPlay(view.recordings.single), isTrue);
+    });
+
+    test('$store: sound that is only in memory goes on being recorded while the list cannot be read', () async {
+      await seed([row(1000)], sqlite);
+      final phone = await launch();
+      final live = Wal(
+          timerStart: start + 5000,
+          codec: BleAudioCodec.opusFS320,
+          seconds: 1,
+          device: 'pendant',
+          ownerUid: 'owner',
+          data: List.generate(50, (_) => [1, 0, 0, 0, 7]));
+      phone.testWals.add(live);
+      await Directory(waitingList().path).create();
+      await expectLater(phone.loadWaitingAudio(), throwsA(isA<FileSystemException>()));
+      await phone.rehydrateForCurrentUser();
+      expect(phone.testWals, [live]);
+      expect(files(phone.testForeignWals), {name(1000)});
+    });
+
     test('$store: a cut-off or damaged line spoils no other name', () async {
       await seed([
         row(0),
         row(1000, {'recovered_orphan': true}),
         row(2000),
       ], sqlite);
+      await closed();
       await waitingList().writeAsBytes([0xff, 0xfe, 10, ...utf8.encode('${name(0)}\n${name(2000).substring(0, 20)}')]);
       online = true;
       var phone = await launch();
@@ -763,9 +1133,81 @@ void main() {
         await phone.recordingsReadable(limit: const Duration(minutes: 1)).timeout(const Duration(seconds: 5)), isFalse);
   });
 
+  test('a start that ends after the pull stopped waiting still ends the notice', () async {
+    await seed([], false);
+    final rows = Completer<List<Wal>>();
+    final phone = LocalWalSyncImpl(CustodyListener(), loadWals: () => rows.future);
+    addTearDown(phone.stop);
+    phone.start();
+    final view = LocalRecordingsProvider(ledger: phone, initialize: false); // Nothing else tells it.
+    addTearDown(view.dispose);
+    await view.refresh();
+    expect(view.unavailable, isTrue);
+    await audio(0).writeAsBytes(frames);
+    rows.complete([
+      Wal.fromJson(row(0, {'hold_for_user': true}))
+    ]);
+    await phone.walReady;
+    for (var tries = 0; view.unavailable && tries < 100; tries++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect([view.unavailable, view.recordings.length], [false, 1]);
+  });
+
+  test('a recording that plays when the read fails is stopped', () async {
+    await seed([
+      row(0, {'hold_for_user': true}),
+    ], false);
+    final phone = await launch();
+    final view = LocalRecordingsProvider(ledger: phone);
+    addTearDown(view.dispose);
+    await view.refresh();
+    // The player never answers, so the recording stays the one that plays.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('xyz.canardoux.flutter_sound_player'), (_) => Completer<Object?>().future);
+    unawaited(view.togglePlayback(view.recordings.single));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(view.currentPlayingId, isNotNull);
+    await Directory(waitingList().path).create();
+    await view.refreshExportAvailability();
+    for (var tries = 0; view.currentPlayingId != null && tries < 100; tries++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(view.currentPlayingId, isNull);
+  });
+
   test('a start that never answers ends the wait too', () async {
     final phone = LocalWalSyncImpl(CustodyListener());
     expect(await phone.recordingsReadable(limit: const Duration(milliseconds: 50)), isFalse);
+  });
+
+  test('damaged rows in the history of SQLite, also at a sign-out', () async {
+    addTearDown(() => WalFileManager.warmTerminalRows = walWarmTerminalRows);
+    WalFileManager.warmTerminalRows = 1;
+    Map<String, Object?> synced(int second, [Map<String, Object?> more = const {}]) =>
+        row(second, {'status': 'synced', 'synced_at': start + second + 60, 'conversation_id': 'conversation', ...more});
+    await seed([
+      synced(0, {'recovered_orphan': true, 'owner_uid': null}),
+      synced(5, {'file_path': name(0)}),
+      synced(20),
+      synced(400),
+      synced(500),
+    ], true);
+    final db = sqlite3.open('${dir.path}/wal_index.sqlite');
+    db.execute(
+        "UPDATE wals SET resident = 0, payload_json = replace(payload_json, '\"seconds\":1', '\"seconds\":\"x\"') "
+        "WHERE owner_uid IS NULL");
+    expect(db.updatedRows, 1);
+    db.dispose();
+    await withoutList();
+    var phone = await launch();
+    expect(waitingNames(), {name(0)});
+    expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
+    await WalFileManager.stampOwnerlessCold('owner', everywhere: true);
+    phone = await launch(phone);
+    expect(waitingNames(), {name(0)});
+    expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
+    expect(await audio(0).exists(), isTrue);
   });
 
   test('history that stays in SQLite hides the file too', () async {
@@ -784,9 +1226,10 @@ void main() {
     final db = sqlite3.open('${dir.path}/wal_index.sqlite');
     db.execute('UPDATE wals SET resident = 0');
     db.dispose();
-    WalFileManager.unprovenReadsForTesting = 0;
+    await withoutList();
+    WalFileManager.waitingScansForTesting = 0;
     var phone = await launch();
-    expect(WalFileManager.unprovenReadsForTesting, 1, reason: 'history is read through once');
+    expect(WalFileManager.waitingScansForTesting, 1, reason: 'the index is read through once');
     expect(phone.testForeignWals, isEmpty, reason: 'its row is not in memory');
     expect(waitingNames(), {name(0)});
     expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
@@ -803,4 +1246,15 @@ void main() {
     phone = await launch(phone);
     expect(phone.waitingAudioForTesting, {name(0)});
   });
+}
+
+extension on File {
+  bool get openable {
+    try {
+      openSync().closeSync();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
 }

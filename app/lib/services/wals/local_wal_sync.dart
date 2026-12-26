@@ -1394,9 +1394,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         if (!_walReady.isCompleted) _walReady.complete();
         return;
       }
-      await loadWaitingAudio();
-      _noteWaitingAudio(loaded);
-      _noteWaitingNames(await WalFileManager.coldFilesWithoutProvenOwner());
+      await _readWaitingAudio();
+      _noteWaitingNames(WalFileManager.waitingNames);
       await _saveWaitingAudio();
       if (!_isCurrent(generation)) {
         if (!_walReady.isCompleted) _walReady.complete();

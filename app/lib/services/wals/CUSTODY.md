@@ -835,9 +835,15 @@ upload, also a confirmed one, proves nothing. Its file waits on the phone, by na
 names it is listed, played, exported, polled or uploaded, and nothing erases the file, also not after its row went with
 a deleted account. The names are in `Documents/waiting_audio.txt` (`WalWaitingAudio`), without an account, only ever
 appended (`WaitingAudioFile`), so it outlives the index and the settings. A name is on disk before its row may go, also
-in `WalFileManager.clearAll`; if it cannot be written the row stays. While the list cannot
-be read every file waits, ordinary ones too: nothing is listed, sent or erased, and at a start the index does not load.
-A pull, a return to the app, an index save (so every upload pass) or an export reads it again; the first good read lists and
+in `WalFileManager.clearAll`; if it cannot be written the row stays. The names are taken from the stored text of the
+index, not from decoded rows (`utils/waiting_audio_scan.dart`): once per process, before anything reads, repairs, imports or
+rewrites it, from wal_index.sqlite and every JSON copy (current, backup, journal, `.tmp`, set aside as damaged). So a row
+that cannot be decoded, or a broken file around it, costs no name, and the other rows load as before. If one of these
+files cannot be read at all, no index loads and the next call tries again. While the list cannot
+be read every file waits, ordinary ones too: nothing is listed, sent or erased, rows already listed go out of sight, and
+at a start the index does not load. Sound still in memory is no file yet and goes on being recorded.
+A pull, a return to the app, an index save (so every upload pass) or an export reads it again and repeats a start that
+failed; the first good read lists and
 uploads the ordinary files again. A pull ends within `recordingsReadable`'s limit and says it could not refresh.
 `_walAdmittedAtLoad` asks the list at load, when recovery adds a row
 and again right before every upload; retention, orphan reclaim, export and the account purge ask it before they touch
