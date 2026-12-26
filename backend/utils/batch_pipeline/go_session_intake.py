@@ -743,6 +743,8 @@ async def admit_session_upload(
             facts['v3'] = True
         elif v3_required:
             return sync_unavailable_response('go_v3_closed')
+        if backfill:
+            facts |= backfill.capture_facts()
         if facts:
             upload.bind_capture(facts)
         if not session_cohort_contains(uid, established=True):

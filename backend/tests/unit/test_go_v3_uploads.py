@@ -231,8 +231,9 @@ def test_only_owners_python_admits_send_the_verdict(monkeypatch, enabled, held_o
 
 def test_an_oversized_place_never_costs_the_verdict():
     upload = go_session.Upload(UID)
-    upload.bind_capture({'v3': True, 'geolocation': {'address': 'x' * 5000}})
-    assert json.loads(upload._capture) == {'v3': True}
+    accepted = {'hold_accepted_at': '2026-12-01T09:30:00+00:00'}
+    upload.bind_capture({'v3': True, **accepted, 'geolocation': {'address': 'x' * 5000}})
+    assert json.loads(upload._capture) == {'v3': True, **accepted}
     upload.close()
 
 
