@@ -19,7 +19,7 @@ enum OnboardingBackdrop {
       };
 }
 
-/// Full-bleed onboarding background image sized to the current viewport's physical pixels.
+/// Full-bleed onboarding background image, cropped (never squeezed) to the window's shape.
 class OnboardingBackground extends StatelessWidget {
   const OnboardingBackground({super.key, required this.assetPath});
 
@@ -27,22 +27,21 @@ class OnboardingBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
     // Every photo is dark at the top, in the light theme too: the clock and the battery are white on it.
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
-      child: Container(
-        height: media.size.height,
-        decoration: BoxDecoration(
-          image: DecorationImage(
-            image: ResizeImage(
-              AssetImage(assetPath),
-              width: (media.size.width * media.devicePixelRatio).round(),
-              height: (media.size.height * media.devicePixelRatio).round(),
+      child: OmiEdgeToEdge(
+        background: DecoratedBox(
+          decoration: BoxDecoration(
+            image: DecorationImage(
+              image: AssetImage(assetPath),
+              fit: BoxFit.cover,
+              // The subject is in the upper part of the photo; a wide window crops the rest.
+              alignment: const Alignment(0, -0.35),
             ),
-            fit: BoxFit.cover,
           ),
         ),
+        child: SizedBox(width: double.infinity, height: MediaQuery.sizeOf(context).height),
       ),
     );
   }
