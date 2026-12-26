@@ -517,7 +517,7 @@ def mark(
             )
             raise RuntimeError('first-week conversation metadata read failed; retry the outbox mark') from error
         else:
-            first_week = _first_week_for_obligation(uid, metadata=metadata, now=current)
+            first_week = first_week_for_obligation(uid, metadata=metadata, now=current)
     if metadata is not None and not effects_only:
         initial_recent = _recent_conversation(uid, conversation_id, current, metadata=metadata)
     update = mark_update(
@@ -618,7 +618,7 @@ def mark_update(
             old = late_words.joined(old, now=current)
         row = dict(old or {})
         if coalesce != 'end_tail' and tail_refresh.pending(old):
-            row['due_at'] = None  # A non-tail producer takes over without inheriting the tail delay.
+            row.pop('due_at', None)  # A non-tail producer takes over without inheriting the tail delay.
         row.pop('_wake', None)  # Dispatch intent belongs to this CAS result, not its persisted replay.
         row.update(
             document_id=key(uid, conversation_id + ('\0effects' if effects_only else '')),
@@ -782,7 +782,7 @@ def _deadline_seconds(row: Row) -> int:
     return deadline_seconds()
 
 
-def _first_week_for_obligation(uid: str, *, metadata: dict[str, Any], now: float) -> dict[str, Any] | None:
+def first_week_for_obligation(uid: str, *, metadata: dict[str, Any], now: float) -> dict[str, Any] | None:
     if not first_week_enabled():
         return None
     if metadata.get('processing_tier') == 'historical':
