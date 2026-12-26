@@ -130,7 +130,7 @@ for a request to delete the whole account.
 | `deleted-time show <uid>` | Lists the deleted times with their `index`, and the `revision` that `lift` needs |
 | `deleted-time set <uid> --everything --before <time> --apply` | Everything recorded before that time |
 | `deleted-time set <uid> --from <time> --before <time> --apply` | Only that period. Times need a zone and may not be in the future |
-| `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on most phones within a day. Some app versions wait until their owner tries again |
+| `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on the phone within a day if the app syncs |
 
 Look twice: run `show`, compare the times with the owner's own words, then run the change with the `revision` you saw.
 It is refused if anything changed in between. Check the account id against the ticket: a wrong one holds a stranger's
