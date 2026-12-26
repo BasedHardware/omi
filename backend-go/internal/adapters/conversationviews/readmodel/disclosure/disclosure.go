@@ -20,6 +20,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 var (
@@ -29,7 +30,7 @@ var (
 	ErrUnread = errors.New("disclosure: deletion state unread")
 	// ErrPairingUnknown means only Firebase Auth, which this read does not reach, dates the
 	// account an untrusted capture has to be newer than.
-	ErrPairingUnknown = errors.New("disclosure: account date unknown")
+	ErrPairingUnknown = playback.ErrPairingUnknown
 )
 
 const (
@@ -80,7 +81,7 @@ func New(read Reader, owner string) *Cards {
 // checks with the row: audio being erased, or a capture from before the owner's pairing, hides
 // the row.
 func (c *Cards) Allowed(fields map[string]any) (bool, error) {
-	if truthy(fields["deleted"]) || truthy(fields["v3_audio_erased"]) || truthy(fields["v3_audio_purge_pending"]) {
+	if playback.Truthy(fields["deleted"]) || playback.Truthy(fields["v3_audio_erased"]) || playback.Truthy(fields["v3_audio_purge_pending"]) {
 		return false, nil
 	}
 	return c.pairingAllows(fields)
@@ -186,7 +187,7 @@ func (c *Cards) load(ids []string) error {
 func (c *Cards) resolve(id string) (fields map[string]any, blocked bool, err error) {
 	seen := map[string]bool{}
 	fields, blocked, err = c.recording(id)
-	for err == nil && truthy(fields["sync_merged_into"]) {
+	for err == nil && playback.Truthy(fields["sync_merged_into"]) {
 		next, ok := mergedInto(fields)
 		seen[id] = true
 		if !ok || blocked || seen[next] || len(seen) == maxMergeHops {
@@ -203,7 +204,7 @@ func (c *Cards) resolve(id string) (fields map[string]any, blocked bool, err err
 	if fields["recording"] != true || len(seen) > 0 && (blocked || !survives(fields, seen)) {
 		return nil, false, ErrHidden
 	}
-	return fields, blocked || truthy(fields["deleted"]) || truthy(fields["v3_claims_transferred_to"]), nil
+	return fields, blocked || playback.Truthy(fields["deleted"]) || playback.Truthy(fields["v3_claims_transferred_to"]), nil
 }
 
 // recording is one stored recording of the owner's and whether its audio is withheld from them;
@@ -219,7 +220,7 @@ func (c *Cards) recording(id string) (fields map[string]any, blocked bool, err e
 	if src.fields == nil || field(src.fields, "id", id) != any(id) || field(src.fields, "owner_uid", c.owner) != any(c.owner) {
 		return nil, false, ErrHidden
 	}
-	if src.marked || truthy(src.fields["v3_audio_erased"]) || truthy(src.fields["v3_audio_purge_pending"]) || truthy(src.fields["is_locked"]) {
+	if src.marked || playback.Truthy(src.fields["v3_audio_erased"]) || playback.Truthy(src.fields["v3_audio_purge_pending"]) || playback.Truthy(src.fields["is_locked"]) {
 		return src.fields, true, nil
 	}
 	allowed, err := c.pairingAllows(src.fields)
@@ -230,14 +231,14 @@ func (c *Cards) recording(id string) (fields map[string]any, blocked bool, err e
 // time, or gave its claims elsewhere, vouches for nothing.
 func mergedInto(fields map[string]any) (string, bool) {
 	next, ok := validID(fields["sync_merged_into"])
-	return next, ok && truthy(fields["deleted"]) && !truthy(fields["deleted_spans"]) &&
+	return next, ok && playback.Truthy(fields["deleted"]) && !playback.Truthy(fields["deleted_spans"]) &&
 		field(fields, "v3_claims_transferred_to", next) == any(next)
 }
 
 // survives reports a merge survivor whose lineage names every recording merged into it.
 func survives(fields map[string]any, seen map[string]bool) bool {
 	lineage, ok := fields["sync_merged_from"].([]any)
-	if !ok || truthy(fields["deleted"]) {
+	if !ok || playback.Truthy(fields["deleted"]) {
 		return false
 	}
 	named := map[string]bool{}
