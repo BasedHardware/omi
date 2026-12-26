@@ -25,6 +25,7 @@ from utils.notifications import (
     sync_action_item_reminder,
 )
 from utils.model_text import count_header, format_date, format_instant, truncation_note
+from utils.log_sanitizer import error_type, hash_log_identifier
 from utils.user_clock import clock_for_config
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
 from utils.retrieval.transcript_recall import register_sources
@@ -155,7 +156,7 @@ def get_action_items_tool(
     logger.info(f"🚀 get_action_items_tool START - limit: {limit}, offset: {offset}, completed: {completed}")
     logger.info(
         f"🔧 get_action_items_tool called - limit: {limit}, offset: {offset}, completed: {completed}, "
-        f"conversation_id: {conversation_id}"
+        f"has_conversation_id: {conversation_id is not None}"
     )
 
     # Get config from parameter or context variable (like other tools do)
@@ -193,7 +194,7 @@ def get_action_items_tool(
 
         logger.info(f"✅ get_action_items_tool - uid: {uid}, limit: {limit}")
     except Exception as config_error:
-        logger.error(f"❌ get_action_items_tool - error accessing config: {config_error}", exc_info=True)
+        logger.error(f"❌ get_action_items_tool - error accessing config: {error_type(config_error)}")
         return "Error: Configuration error."
 
     # Hard-scope: force conversation_id and intersect creation dates with chat_scope (#4515).
@@ -270,7 +271,7 @@ def get_action_items_tool(
     try:
         logger.info(f"🔍 Calling action_items_db.get_action_items with:")
         logger.info(f"   uid: {uid}")
-        logger.info(f"   conversation_id: {conversation_id}")
+        logger.info(f"   conversation: {hash_log_identifier(conversation_id) if conversation_id else None}")
         logger.info(f"   completed: {completed}")
         logger.info(f"   start_date: {start_dt}")
         logger.info(f"   end_date: {end_dt}")
@@ -293,7 +294,7 @@ def get_action_items_tool(
 
         logger.info(f"🔍 Database call completed - received {len(action_items) if action_items else 0} items")
     except Exception as e:
-        logger.error(f"❌ Error getting action items: {e}", exc_info=True)
+        logger.error(f"❌ Error getting action items: {error_type(e)}")
         return "Error retrieving action items. Please try again."
 
     action_items_count = len(action_items) if action_items else 0
@@ -446,7 +447,7 @@ def create_action_item_tool(
         configurable: Any = cfg.get('configurable')
         uid = configurable.get('user_id')
     except (KeyError, TypeError, AttributeError) as e:
-        logger.error(f"❌ create_action_item_tool - error accessing config: {e}", exc_info=True)
+        logger.error(f"❌ create_action_item_tool - error accessing config: {error_type(e)}")
         return "Error: Configuration not available"
 
     if not uid:
@@ -522,7 +523,9 @@ def create_action_item_tool(
         if not action_item_id:
             return "Error: Failed to create action item."
 
-        logger.info(f"✅ create_action_item_tool - successfully created action item {action_item_id}")
+        logger.info(
+            f"✅ create_action_item_tool - successfully created action item {hash_log_identifier(action_item_id)}"
+        )
 
         # Get the created item for confirmation
         created_item = action_items_db.get_action_item(uid, action_item_id)
@@ -555,7 +558,9 @@ def create_action_item_tool(
                     reminder_state = 'requested'
             except Exception as notif_error:
                 reminder_state = 'failed'
-                logger.error(f"⚠️ Failed to send notification: {notif_error}")
+                logger.error(
+                    f"⚠️ Failed to send notification: {error_type(notif_error)} task: {hash_log_identifier(action_item_id)}"
+                )
 
         receipt_data = dict(created_item)
         if channel and reminder_state:
@@ -568,14 +573,16 @@ def create_action_item_tool(
         try:
             send_action_item_created_notification(uid, task_desc)
         except Exception as notif_error:
-            logger.error(f"⚠️ Failed to send creation notification: {notif_error}")
+            logger.error(
+                f"⚠️ Failed to send creation notification: {error_type(notif_error)} task: {hash_log_identifier(action_item_id)}"
+            )
 
         return result
 
     except TaskSourceValidationError as e:
         return f'Error: {e} Ask the user to choose an available source; do not retry by dropping the source link.'
     except Exception as e:
-        logger.error(f"❌ Error creating action item: {e}", exc_info=True)
+        logger.error(f"❌ Error creating action item: {error_type(e)}")
         return "Error creating action item. Please try again."
 
 
@@ -622,7 +629,7 @@ def update_action_item_tool(
         Confirmation message about the update.
     """
     logger.info(
-        f"🔧 update_action_item_tool called - action_item_id: {action_item_id}, "
+        f"🔧 update_action_item_tool called - task: {hash_log_identifier(action_item_id)}, "
         f"completed: {completed}, has_description: {description is not None}, has_due_at: {due_at is not None}"
     )
 
@@ -646,7 +653,7 @@ def update_action_item_tool(
         configurable: Any = cfg.get('configurable')
         uid = configurable.get('user_id')
     except (KeyError, TypeError, AttributeError) as e:
-        logger.error(f"❌ update_action_item_tool - error accessing config: {e}", exc_info=True)
+        logger.error(f"❌ update_action_item_tool - error accessing config: {error_type(e)}")
         return "Error: Configuration not available"
 
     if not uid:
@@ -724,7 +731,9 @@ def update_action_item_tool(
         if not success:
             return f"Error: Failed to update action item with ID '{action_item_id}'."
 
-        logger.info(f"✅ update_action_item_tool - successfully updated action item {action_item_id}")
+        logger.info(
+            f"✅ update_action_item_tool - successfully updated action item {hash_log_identifier(action_item_id)}"
+        )
 
         # Get updated item for confirmation
         updated_item = action_items_db.get_action_item(uid, action_item_id)
@@ -745,7 +754,9 @@ def update_action_item_tool(
             try:
                 send_action_item_completed_notification(uid, updated_item.get('description', 'Task'))
             except Exception as notif_error:
-                logger.error(f"⚠️ Failed to send completion notification: {notif_error}")
+                logger.error(
+                    f"⚠️ Failed to send completion notification: {error_type(notif_error)} task: {hash_log_identifier(action_item_id)}"
+                )
                 # Don't fail the update if notification fails
 
         # Reconcile the scheduled reminder to match the new state — cancel on completion, (re)schedule
@@ -762,7 +773,9 @@ def update_action_item_tool(
                     deleted=bool(updated_item.get('deleted')),
                 )
             except Exception as notif_error:
-                logger.error(f"⚠️ Failed to sync action item reminder: {notif_error}")
+                logger.error(
+                    f"⚠️ Failed to sync action item reminder: {error_type(notif_error)} task: {hash_log_identifier(action_item_id)}"
+                )
 
         return result
 
@@ -776,5 +789,5 @@ def update_action_item_tool(
             "Retry with completed, description, due_at, clear_due_date, or delete."
         )
     except Exception as e:
-        logger.error(f"❌ Error updating action item: {e}", exc_info=True)
+        logger.error(f"❌ Error updating action item: {error_type(e)} task: {hash_log_identifier(action_item_id)}")
         return "Error updating action item. Please try again."
