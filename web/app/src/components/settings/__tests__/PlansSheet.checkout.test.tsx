@@ -21,6 +21,7 @@ vi.mock('posthog-js', () => ({
     identify: vi.fn(),
     reset: vi.fn(),
     setPersonProperties: vi.fn(),
+    get_property: vi.fn(),
   },
 }));
 
@@ -33,11 +34,13 @@ vi.mock('@/lib/api', () => ({
   getUserSubscription: vi.fn(),
 }));
 
+import { PostHogManager } from '@/lib/analytics/posthog';
 import { CHECKOUT_POPUP_BLOCKED } from '@/lib/checkoutWindow';
 import { PlansSheet } from '@/components/settings/PlansSheet';
 
 describe('PlansSheet checkout', () => {
   beforeEach(() => {
+    PostHogManager.identify('user'); // events wait until auth has answered
     createCheckoutSession.mockClear();
     upgradeSubscription.mockClear();
     capture.mockClear();

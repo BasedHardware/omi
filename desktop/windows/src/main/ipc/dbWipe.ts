@@ -58,6 +58,7 @@ export const USER_DATA_TABLES = [
   // these DELETEs, so they are deliberately absent (like rewind_frames_fts). DDL
   // lives in taskStore.ts, which dbWipe.test.ts's drift guard also scans.
   'action_items',
+  'task_pending_edits',
   'staged_tasks',
   'jit_trigger_mirror',
   'jit_fact_mirror',

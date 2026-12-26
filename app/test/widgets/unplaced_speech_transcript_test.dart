@@ -25,6 +25,9 @@ import 'package:omi/pages/conversation_detail/conversation_detail_meta.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_tab.dart';
 import 'package:omi/pages/episodes/live_transcript_view.dart';
+import 'package:omi/pages/paywall/paywall_pacing.dart';
+import 'package:omi/pages/paywall/paywall_router.dart';
+import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -36,10 +39,12 @@ import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/enums.dart';
 import 'package:omi/widgets/transcript.dart';
 
 import '../helpers/recording_speaker_fixtures.dart';
 import '../support/capture/capture_replay_world.dart';
+import '../support/pro_moment_fixture.dart';
 
 /// Speech the batch diarizer placed with no voice, on the screens that show it. Its speaker id can
 /// also be a real voice's, so a name, a count or a correction must never cross between the two.
@@ -89,6 +94,8 @@ class _NoDevice extends ChangeNotifier implements DeviceProvider {
   @override
   bool get havingNewFirmware => false;
   @override
+  bool get isFirmwareUpdateInProgress => false;
+  @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
@@ -120,13 +127,14 @@ class _Saves extends NoopCaptureExternalActions {
   final named = <(List<String>, String, (String, String)?)>[];
   final tapped = <String?>[];
   Completer<void>? held;
+  bool answer = true;
   @override
   Future<bool> assignSpeaker(String conversationId, List<String> segmentIds, String personId,
       {int? speakerId, (String, String)? voice, String? tappedSegmentId}) async {
     named.add((segmentIds, personId, voice));
     tapped.add(tappedSegmentId);
     await held?.future;
-    return true;
+    return answer;
   }
 }
 
@@ -146,8 +154,9 @@ class _Live extends CaptureProvider {
           inProgressConversationLoader: refresh ?? () async {},
           localSegmentStore: LocalSegmentStore.disabled(),
         );
+  bool ended = false;
   @override
-  String? get liveCaptureSource => 'omi';
+  String? get liveCaptureSource => ended ? null : 'omi';
 }
 
 Widget _app(Widget child, List<ChangeNotifierProvider> providers) => MultiProvider(
@@ -486,7 +495,7 @@ void main() {
       return capture;
     }
 
-    Future<_Live> pump(WidgetTester tester, List<TranscriptSegment> rows) async {
+    Future<_Live> pump(WidgetTester tester, List<TranscriptSegment> rows, {UsageProvider? usage}) async {
       final capture = capturing(rows);
       tester.view.physicalSize = const Size(800, 1800);
       tester.view.devicePixelRatio = 1;
@@ -495,7 +504,7 @@ void main() {
       await tester.pumpWidget(_app(const LiveTranscriptView(), [
         ChangeNotifierProvider<CaptureProvider>.value(value: capture),
         ChangeNotifierProvider<DeviceProvider>(create: (_) => _NoDevice()),
-        ChangeNotifierProvider<UsageProvider>(create: (_) => UsageProvider()),
+        ChangeNotifierProvider<UsageProvider>(create: (_) => usage ?? UsageProvider()),
       ]));
       await tester.pumpAndSettle();
       return capture;
@@ -532,6 +541,39 @@ void main() {
       expect((people(capture)['j'], people(capture)['a2']), (null, null));
       await close(tester, capture);
     });
+
+    for (final (what, saved, ended, offered) in [
+      ('saved after the recording ended', true, true, true),
+      ('not saved', false, true, false),
+      ('saved while it still records', true, false, false),
+    ]) {
+      testWidgets('a name $what ${offered ? 'brings' : 'never brings'} the Omi Pro offer', (tester) async {
+        SharedPreferencesUtil()
+          ..uid = 'reader'
+          ..onboardingCompleted = true;
+        PaywallPacing.resetSession();
+        PaywallRouter.resetProMoments();
+        await tester.runAsync(() => assignProMoments('test', payload: '{"allow_background_wear":["ios","android"]}'));
+        final capture = await pump(tester, rows(),
+            usage: UsageProvider(availablePlansRequest: () async => proMomentPrices)
+              ..debugSetSubscription(proMomentReader()));
+        capture
+          ..ended = ended
+          ..recordingState = ended ? RecordingState.stop : RecordingState.deviceRecord;
+        saves.answer = saved;
+        await tester.tapAt(_namesAt(tester)[1].$2);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('tag_speaker_person_maya')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        expect(saves.named, hasLength(1));
+        expect(find.byType(TrialPaywallPage), offered ? findsOneWidget : findsNothing);
+        await close(tester, capture);
+      });
+    }
 
     testWidgets('"Not a Person" on an unplaced line leaves the voice with the same id alone', (tester) async {
       final seeded = rows();

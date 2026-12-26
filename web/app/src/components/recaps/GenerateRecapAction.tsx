@@ -70,6 +70,8 @@ export function GenerateRecapAction({
       <Button
         variant="ghost"
         size="sm"
+        // On phones it shares a row with buttons of the larger text size.
+        className="max-sm:gap-0 max-sm:text-sm"
         disabled={busy}
         onClick={() => {
           setError(null);

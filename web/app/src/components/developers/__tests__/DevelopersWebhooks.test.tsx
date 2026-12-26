@@ -93,3 +93,26 @@ describe('Developers > Audio Bytes webhook', () => {
     );
   });
 });
+
+describe('Developers > webhooks that could not be read', () => {
+  const switches = () => screen.queryAllByRole('button', { name: / webhook$/ });
+
+  it.each([
+    ['the switches', () => getDeveloperWebhooksStatus.mockRejectedValueOnce(new Error())],
+    ['an address', () => getDeveloperWebhook.mockRejectedValueOnce(new Error())],
+  ])('never shows them as off or without an address: %s', async (_what, fail) => {
+    fail();
+    render(<DevelopersPage />);
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Couldn’t load your webhooks',
+    );
+    expect(switches()).toHaveLength(0);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    });
+    await waitFor(() => expect(interval().value).toBe('30'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(switches()).toHaveLength(4);
+  });
+});

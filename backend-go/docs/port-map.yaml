@@ -427,6 +427,7 @@ desktop:
 listen-edge:
   - backend/config/conversations_v3.py
   - backend/config/listen_finalization.py
+  - backend/config/listen_producer_wait.py
   - backend/config/listen_reconnect.py
   - backend/config/policy/batch.py
   - backend/config/record_wal_storage.py

@@ -249,8 +249,8 @@ describe('deleteMemoriesPaced Stop responsiveness', () => {
     expect(tally).toEqual({ deleted: 1, failed: 0, firstError: undefined })
   })
 
-  // retentionSweep.ts calls this with no `shouldStop`, so that path keeps its
-  // single unsliced timer rather than polling it can never use. Two ids are
+  // A caller with no `shouldStop` keeps a single unsliced timer rather than
+  // polling it can never use. Two ids are
   // used (not one) so the pacing wait between them still fires: the tail wait
   // after the *last* id is skipped entirely (see the pacing-tail describe
   // block below), so a single-id fixture would no longer exercise this timer.

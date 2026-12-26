@@ -482,18 +482,21 @@ enum ConnectorImportOperations {
 
   @MainActor
   static func rescanLocalFiles() async -> Outcome {
+    let sessionEnded = Outcome.failure(message: "Indexing couldn't complete. Try again.")
+    guard let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return sessionEnded }
     let previousCount = await currentIndexedFileCount()
     AnalyticsManager.shared.onboardingChatToolUsed(
       tool: "scan_files",
       properties: ["surface": "import_connector_sheet"]
     )
-    let result = await ChatToolExecutor.scanLocalFiles()
+    let result = await ChatToolExecutor.scanLocalFiles(authorizationSnapshot: session)
 
     guard result.didCompleteSuccessfully, result.hasReadableUserFileTarget else {
       return .failure(message: localFilesFailureLine(for: result))
     }
 
     let updatedCount = await currentIndexedFileCount()
+    guard RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return sessionEnded }
     let newItems = max(updatedCount - previousCount, 0)
     return .success(
       SyncResult(sourceCount: updatedCount, memoryCount: nil, newItems: newItems),

@@ -400,6 +400,8 @@ FIELD_SITES = {
                 'v3_process_pending',
             ),
         ),
+        # Only a discarded row whose text holds a deleted piece. `lifecycle.complete` leaves such a row alone.
+        ('settle_processing.settle', 'status', "'completed'", ('status',)),
         (
             'store_summary.persist',
             'status',
@@ -852,6 +854,11 @@ FIELD_SITES = {
         ('run_transactional', 'status', "'exhausted'", ('status',)),
         ('run_transactional', 'status', "'retried_ok'", ('status',)),
     ],
+    # The account's deletion status in a refusal, not a conversation's lifecycle.
+    'database/account_deletion_policy.py': [
+        ('account_deletion_refusal', 'status', 'status', ('code', 'retryable', 'status'))
+    ],
+    'database/conversation_effect_fence.py': [('AccountUnavailable.__init__', 'status', 'status', ('status',))],
     'database/action_item_codec.py': [
         (
             'prepare_action_item_for_read',
@@ -4232,6 +4239,7 @@ FIELD_SITES = {
         ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
         ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
         ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
+        ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
         (
             '_run_limitless_job',
             'status',
@@ -4734,9 +4742,6 @@ FIELD_SITES = {
     ],
     'utils/other/daily_recap.py': [
         ('finish_legacy_stub', 'status', "'generated'", ('generated_at', 'status')),
-    ],
-    'utils/other/endpoints.py': [
-        ('enforce_account_deletion_http_access', 'status', 'status', ('code', 'retryable', 'status'))
     ],
     'utils/processing_backlog.py': [
         ('allowance_increased.limit', 'status', "'active'", ('current_period_end', 'status'))

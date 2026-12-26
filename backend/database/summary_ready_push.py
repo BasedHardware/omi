@@ -137,7 +137,11 @@ def get_first_conversations(uid: str, limit: int, *, firestore_client: Any = Non
 def get_early_conversation(
     uid: str, conversation_id: str, *, firestore_client: Any = None
 ) -> Optional[EarlyConversation]:
-    """One conversation as ``get_first_conversations`` reads it, fresh; None when it is gone."""
+    """One conversation as ``get_first_conversations`` reads it, fresh; None when it is gone or marked deleted."""
+    from .conversation_markers import deleted_ids
+
     client = _client(firestore_client)
     doc = client.collection('users').document(uid).collection('conversations').document(conversation_id).get()
-    return _early_conversation(conversation_id, _fields(doc)) if doc.exists else None
+    if not doc.exists or deleted_ids(uid, [conversation_id], client=client):
+        return None
+    return _early_conversation(conversation_id, _fields(doc))

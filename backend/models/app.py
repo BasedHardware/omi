@@ -156,7 +156,7 @@ class ExternalIntegration(BaseModel):
     chat_messages_enabled: bool = False
     chat_messages_target: Literal['main', 'app'] = 'app'
     chat_messages_notify: bool = False
-    # The MCP endpoint is display data. Its OAuth credentials stay on the stored document.
+    # Only the author and app review read it. The OAuth credentials stay on the stored document.
     mcp_server_url: Optional[str] = None
     # The stored sign-in was refused; the owner has to authorize the connection again.
     mcp_sign_in_required: bool = False

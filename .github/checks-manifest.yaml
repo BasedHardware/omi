@@ -70,6 +70,11 @@ checks:
     triggers: [".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
     lanes: ["local", "ci"]
     reason: "SCA-2149: image.digest-only Helm overrides would activate 28 levers over the approved live empty map; execute the guarded image-only primitive against private-runtime and drift fixtures"
+  - id: record-seal-plan-tests
+    command: ["python3", ".github/scripts/test_record_seal_plan.py"]
+    triggers: [".github/scripts/record_seal_plan.py", ".github/scripts/test_record_seal_plan.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/scripts/admit_producer_proof.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-11128: enforce dry-run-only admission and reviewed worker template bindings"
   - id: worker-env-only-tests
     command: ["python3", ".github/scripts/test_worker_env_only.py"]
     triggers: [".github/scripts/worker_env_only.py", ".github/scripts/worker_env_fixture_inverse.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
@@ -306,7 +311,7 @@ checks:
     reason: "Registry extraction, uniqueness, date warnings, retirement and rendered-doc drift must remain covered by hermetic fixtures"
   - id: posthog-flag-sync-fixtures
     command: ["python3", "scripts/test_posthog_flag_sync.py"]
-    triggers: ["config/feature-flags.yaml", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", ".github/checks-manifest.yaml"]
+    triggers: ["config/feature-flags.yaml", "backend/config/refused_flag_rules.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PostHog sync remains read-only by default and creation may only arm a missing kill switch at zero percent"
   - id: openfoodfacts-robustness-and-coercion-tests
@@ -1819,9 +1824,14 @@ checks:
     reason: "Play flipped changesNotSentForReview five times by 2026-11-21; android-internal-auto publishes without it and retries held only on Play's held instruction, recording the mode for the dispatcher"
   - id: android-resign-contract
     command: ["python3", ".github/scripts/test_resign_codemagic_bundle.py"]
-    triggers: [".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/workflows/android_resign_upload.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/scripts/codemagic_cli_requirements.txt", ".github/workflows/android_resign_upload.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the re-sign run holds the Play upload key in a public repository, so its main-only start, off-by-default upload, content comparison, full fingerprint check and key cleanup must stay pinned"
+  - id: android-upload-key-copy-contract
+    command: ["python3", ".github/scripts/test_copy_upload_key.py"]
+    triggers: [".github/scripts/copy_upload_key.py", ".github/scripts/test_copy_upload_key.py", ".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/workflows/android_upload_key_copy.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the one-time copy handles the Play upload key in a public repository, so its production approval, main-only start, certificate check before any write, cleanup and silent logs must stay pinned until it is removed"
   - id: mobile-distribution-contract
     command: ["python3", ".github/scripts/test_mobile_distribution.py"]
     triggers: [".github/scripts/mobile_distribution.py", ".github/scripts/test_mobile_distribution.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/scripts/test_dispatch_mobile_internal_builds.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
