@@ -1,4 +1,4 @@
-"""A page of a recording received over 72 h ago is not charged; on-time pages and other uploads are."""
+"""A page is free only if for over 72 h its very sound was here and its owner had minutes left. All else is charged."""
 
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -9,30 +9,56 @@ from unittest.mock import Mock
 import pytest
 
 from database import llm_usage
+from database import record_custody_append as custody
 from database.batch_pipeline_projection import ProjectionStore
 from database.sync_ledger import BATCH_PARTIAL_STATUS
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils.batch_pipeline import idle_metrics
+from tests.unit.test_record_partial import audio, finish, pending, source  # noqa: F401
+from utils.batch_pipeline import idle_metrics, late_part, record_partial
 from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.record_lease_append import wake_partial
+from utils.other.gcs_audio_discovery import list_chunk_inventory
+from utils.transcription_allowance import TranscriptionAllowance
 
 NOW = datetime(2027, 1, 20, 12, tzinfo=timezone.utc).timestamp()
 HOUR = 3600
-JOBS, RESULTS = 'batch_pipeline_dev_jobs', 'batch_pipeline_dev_results'
+JOBS, RESULTS, INTAKES = (f'batch_pipeline_dev_{name}' for name in ('jobs', 'results', 'intakes'))
 LEDGER = ('users', 'owner', 'sync_content_ledger', 'content')
 
 
+def allowance(reason='plan_within_allowance'):
+    managed = reason != 'plan_allowance_exhausted'
+    return TranscriptionAllowance('managed' if managed else 'on_device', None, reason, limit_seconds=1200)
+
+
 @pytest.fixture
-def page(monkeypatch):
-    """Two units of 30 s speech each, admitted an hour ago for a recording received ten days ago."""
-    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+def minutes(monkeypatch):
+    """The allowance answer. The generation itself is the real one, read from the owner's row."""
+    state = SimpleNamespace(answer=allowance(), reads=0)
+
+    def funded(uid, *, lane):
+        assert lane == 'batch'
+        state.reads += 1
+        return state.answer
+
+    monkeypatch.setattr(late_part, 'funded_allowance', funded)
     monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    return state
+
+
+@pytest.fixture
+def page(monkeypatch, minutes):
+    """Two units of 30 s speech each, admitted an hour ago. Sound and minutes were there for ten days."""
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    owner = {'subscription': {'plan': 'plus', 'status': 'active'}}
     rows = {
-        ('batch_pipeline_dev_intakes', 'bp_content'): {
+        ('users', 'owner'): owner,
+        (INTAKES, 'bp_content'): {
             'owner_id': 'owner',
             'server_batch_only': True,
             'record_partial_parent': 'recording',
+            'record_partial_wait': {'since': NOW - 240 * HOUR, 'generation': late_part.generation(owner, NOW)},
         },
-        (JOBS, 'recording'): {'enqueued_at': NOW - 240 * HOUR},
         LEDGER: {'status': 'processing', 'job_id': 'bp_content'},
     }
     for unit in ('a', 'b'):
@@ -42,7 +68,8 @@ def page(monkeypatch):
         'owner', 'bp_content', 'content', ('a', 'b'), record_origin=True, native_record=True, partial_record=True
     )
     store = ProjectionStore(SimpleNamespace(client=StrictFirestore(rows), namespace='batch_pipeline_dev'))
-    return SimpleNamespace(store=store, binding=binding, rows=store.client.rows)
+    rows = store.client.rows
+    return SimpleNamespace(store=store, binding=binding, rows=rows, wait=rows[INTAKES, 'bp_content'])
 
 
 def commit(page, accounting, status, now=NOW):
@@ -66,26 +93,52 @@ def test_a_late_part_is_not_charged(page):
 
 
 @pytest.mark.parametrize('hours,charged', [(1, 60), (72, 60), (72.01, 0)])
-def test_the_limit_is_72_hours_after_the_recording_was_received(page, hours, charged):
-    page.rows[JOBS, 'recording']['enqueued_at'] = NOW - hours * HOUR
+def test_the_limit_is_72_hours_with_sound_and_minutes(page, hours, charged):
+    page.wait['record_partial_wait']['since'] = NOW - hours * HOUR
     accounting = page.store.prepare_accounting(page.binding, NOW)
     assert (accounting['billing_delta'], accounting['late_part_seconds']) == (charged, 60 - charged)
     assert accounting['fair_use_seconds'] == charged
 
 
-@pytest.mark.parametrize('case', ['no parent', 'parent gone', 'parent undated', 'not a partial recording'])
-def test_everything_else_is_charged_as_before(page, case):
+@pytest.mark.parametrize('case', ['no proof', 'no generation', 'intake gone', 'not a partial recording'])
+def test_everything_unproven_is_charged_as_before(page, case):
     binding = page.binding
-    if case == 'no parent':
-        del page.rows['batch_pipeline_dev_intakes', 'bp_content']['record_partial_parent']
-    elif case == 'parent gone':
-        del page.rows[JOBS, 'recording']
-    elif case == 'parent undated':
-        page.rows[JOBS, 'recording']['enqueued_at'] = 0
+    if case == 'no proof':  # An old recording alone is no reason: its parent's age is not looked at.
+        del page.wait['record_partial_wait']
+        page.rows[JOBS, 'recording'] = {'enqueued_at': NOW - 240 * HOUR}
+    elif case == 'no generation':
+        page.wait['record_partial_wait']['generation'] = None
+    elif case == 'intake gone':
+        del page.rows[INTAKES, 'bp_content']
+        binding = replace(binding, native_record=False)
     else:
         binding = replace(binding, partial_record=False)
     accounting = page.store.prepare_accounting(binding, NOW)
     assert accounting['billing_delta'] == 60 and accounting['late_part_seconds'] == 0
+
+
+@pytest.mark.parametrize('case', ['used up', 'bought more', 'new month', 'support credit', 'check off', 'pairing'])
+def test_a_page_whose_owner_may_have_waited_for_minutes_is_charged(page, minutes, case):
+    """Minutes that ran out come back only with a new plan, credit or month, and each of them is a new generation."""
+    now, owner = NOW, page.rows['users', 'owner']
+    if case == 'used up':
+        minutes.answer = allowance('plan_allowance_exhausted')
+    elif case == 'bought more':
+        owner['subscription']['plan'] = 'unlimited'
+    elif case == 'new month':
+        now = datetime(2027, 2, 1, 1, tzinfo=timezone.utc).timestamp()
+    elif case == 'support credit':
+        owner[late_part.SUPPORT_CREDIT_FIELD] = {'seconds': 60}
+    else:  # Neither answer says anything about the time before it.
+        minutes.answer = allowance('dispatch_scope_disabled' if case == 'check off' else 'first_pairing_window')
+    accounting = page.store.prepare_accounting(page.binding, now)
+    assert accounting['billing_delta'] == 60 and accounting['late_part_seconds'] == 0
+
+
+def test_an_ordinary_page_asks_for_no_allowance(page, minutes):
+    page.wait['record_partial_wait']['since'] = NOW - HOUR
+    page.store.prepare_accounting(page.binding, NOW)
+    assert minutes.reads == 0
 
 
 def test_only_the_rest_of_a_page_is_free_when_it_turns_late(page):
@@ -101,12 +154,247 @@ def test_only_the_rest_of_a_page_is_free_when_it_turns_late(page):
     assert page.rows[LEDGER]['usage_committed_seconds'] == 60
 
 
-def test_a_late_page_that_settles_in_two_steps_stays_free(page):
+@pytest.mark.parametrize('unit_age', [1, 100])
+def test_only_the_rest_of_a_free_page_is_charged_when_its_owner_ran_out(page, minutes, unit_age):
+    for unit in ('a', 'b'):
+        page.rows[JOBS, unit]['enqueued_at'] = NOW - unit_age * HOUR
+    first = page.store.prepare_accounting(replace(page.binding, segment_ids=('a',)), NOW, held=True)
+    assert commit(page, first, BATCH_PARTIAL_STATUS) == 0
+    minutes.answer = allowance('plan_allowance_exhausted')
+    rest = page.store.prepare_accounting(page.binding, NOW + 60)
+    assert rest['late_part_seconds'] == 0 and commit(page, rest, 'completed', NOW + 60) == 30
+    assert page.rows[LEDGER]['allowance_billed_seconds'] == 30
+
+
+def test_a_late_page_charged_while_a_unit_is_held_counts_its_free_seconds(page):
     first = page.store.prepare_accounting(replace(page.binding, segment_ids=('a',)), NOW, held=True)
     assert first['late_part_seconds'] == 30 and commit(page, first, BATCH_PARTIAL_STATUS) == 0
     rest = page.store.prepare_accounting(page.binding, NOW + 60)
     assert rest['late_part_seconds'] == 30 and commit(page, rest, 'completed', NOW + 60) == 0
     assert page.rows[LEDGER]['allowance_billed_seconds'] == 0
+
+
+# The mark: since when the owner is known to have had minutes left.
+
+
+def renew(page, mark, now):
+    return late_part.renew_mark(page.store.client, 'owner', mark, now)
+
+
+def test_the_mark_lasts_as_long_as_the_generation(page, minutes):
+    first = renew(page, None, NOW)
+    assert first['since'] == first['checked_at'] == NOW and minutes.reads == 1
+    kept = renew(page, first, NOW + HOUR)
+    assert kept == {**first, 'checked_at': NOW + HOUR} and minutes.reads == 1  # One small read an hour while it lasts.
+    page.rows['users', 'owner']['subscription']['plan'] = 'unlimited'
+    assert renew(page, kept, NOW + 2 * HOUR)['since'] == NOW + 2 * HOUR
+
+
+def test_no_mark_while_there_are_no_minutes(page, minutes):
+    mark = renew(page, None, NOW)
+    minutes.answer = allowance('plan_allowance_exhausted')
+    page.rows['users', 'owner']['subscription']['plan'] = 'basic'
+    spent = renew(page, mark, NOW + HOUR)
+    assert spent == {'checked_at': NOW + HOUR} and late_part.page_wait(spent, NOW) is None
+    minutes.answer = allowance()
+    assert renew(page, spent, NOW + 2 * HOUR)['since'] == NOW + 2 * HOUR
+
+
+def test_an_unreadable_owner_keeps_the_mark_and_starts_none(page):
+    mark = renew(page, None, NOW)
+    del page.rows['users', 'owner']
+    assert renew(page, mark, NOW + HOUR) == {**mark, 'checked_at': NOW + HOUR}
+    assert renew(page, None, NOW) == {'checked_at': NOW}
+
+
+def test_the_newest_sound_of_a_page_counts_and_an_unknown_one_ends_the_proof():
+    received = late_part.received_times(
+        [
+            {'path': 'old', 'generation': 1, 'created_at': 10},
+            {'path': 'pack', 'generation': '2', 'raw_created_at': 30},
+            {'path': 'undated', 'generation': 3},
+        ]
+    )
+
+    def unit(*refs):
+        return (0, 1, [{'path': path, 'generation': generation} for path, generation in refs])
+
+    assert late_part.newest_received([unit(('old', 1)), unit(('pack', 2), ('old', 1))], received) == 30
+    assert late_part.newest_received([unit(('old', 1)), unit(('undated', 3))], received) is None
+    assert late_part.newest_received([unit(('old', 2))], received) is None  # Another version of the same object.
+    mark = {'generation': 'g', 'since': 20, 'checked_at': 40}
+    assert late_part.page_wait(mark, 30) == {'since': 30, 'generation': 'g'}
+    assert late_part.page_wait(mark, 10) == {'since': 20, 'generation': 'g'}
+    assert late_part.page_wait(mark, None) is None and late_part.page_wait(None, 10) is None
+
+
+def test_the_listing_reports_the_storage_servers_clock():
+    created = datetime(2027, 1, 5, tzinfo=timezone.utc)
+    blob = SimpleNamespace(name='chunks/u/c/100.000.opus', size=1, generation=1, metadata={}, time_created=created)
+    bucket = Mock(**{'list_blobs.return_value': [blob]})
+    bucket.name = 'primary'
+    options = dict.fromkeys(
+        ['timeout', 'retry', 'deadline', 'max_count', 'raw_memo', 'listing_memo', 'playback_sources', 'list_raw']
+    )
+    flags = dict.fromkeys(['source_identity', 'require_archive', 'include_raw', 'include_archive', 'strict_refresh'])
+    client = Mock(**{'bucket.return_value': bucket})
+    listed = list_chunk_inventory(client, 'primary', None, 'u', 'c', source_metadata=True, **options, **flags)
+    assert [chunk['created_at'] for chunk in listed] == [created.timestamp()]
+
+
+# From the upload to the charge, through the real plan, admission and accounting.
+
+
+@pytest.fixture
+def recording(source, audio, minutes, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(record_partial.config, 'PAGE_UNITS', 1)
+    source[1].rows['users', 'synthetic']['subscription'] = {'plan': 'plus', 'status': 'active'}
+    return SimpleNamespace(source=source, audio=audio, rows=source[1].rows)
+
+
+def upload(recording, capture_at, received_at):
+    recording.audio.add(capture_at)
+    recording.audio.chunks[-1]['created_at'] = received_at
+
+
+def content(recording):
+    return record_partial.page_content(pending(recording.source)['partial_run'])
+
+
+def charge(recording, now, speech=30):
+    """What the page the run stands on is charged."""
+    jobs = [row for (table, *_), row in recording.rows.items() if table == JOBS and row.get('projection_binding')]
+    raw = next(
+        row['projection_binding'] for row in jobs if row['projection_binding']['content_id'] == content(recording)
+    )
+    binding = ProjectionBinding(**{**raw, 'segment_ids': tuple(raw['segment_ids'])})
+    for unit in binding.segment_ids:
+        recording.rows[JOBS, unit]['enqueued_at'] = now - 60
+        recording.rows[RESULTS, unit] = {'projection': {'state': 'ready', 'speech_seconds': speech}}
+    recording.rows[INTAKES, binding.job_id]['server_batch_only'] = True
+    accounting = ProjectionStore(recording.source[0]).prepare_accounting(binding, now)
+    return accounting['billing_delta'], accounting['fair_use_seconds']
+
+
+async def settle(recording, now):
+    key = 'synthetic/' + content(recording)
+    recording.source[0].run(lambda tx: tx.put('content', key, {'status': 'completed'}))
+    await recording.audio.drain(now=now)
+
+
+async def wait_hourly(recording, start, hours):
+    for hour in range(1, hours + 1):
+        await recording.audio.drain(now=start + hour * HOUR)
+
+
+START = datetime(2027, 1, 5, tzinfo=timezone.utc).timestamp()
+
+
+def begin(recording):
+    """The recording is registered at START. Its age alone must never make a page free."""
+    assert finish(recording.source) == 'partial_finished'
+    job = pending(recording.source)
+    job['enqueued_at'] = START
+    recording.source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
+
+
+async def test_a_page_that_waited_behind_another_one_is_free(recording):
+    for capture in (100, 200):
+        upload(recording, capture, START - HOUR)
+    begin(recording)
+    await recording.audio.drain(now=START)
+    await recording.audio.drain(now=START)
+    assert charge(recording, START + 60) == (30, 30)
+    await wait_hourly(recording, START, 80)
+    now = START + 80 * HOUR
+    await settle(recording, now)
+    await recording.audio.drain(now=now)
+    assert charge(recording, now + 60) == (0, 0)
+
+
+async def test_sound_uploaded_today_into_an_old_recording_is_charged(recording, monkeypatch):
+    """The recording and its first file are ten days old, the new sound is not."""
+    monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'serve')
+    monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', '100')
+    upload(recording, 100, START)
+    begin(recording)
+    await recording.audio.drain(now=START)
+    await recording.audio.drain(now=START)
+    await settle(recording, START)
+    today = START + 240 * HOUR
+    assert custody.begin('synthetic', 'record', 'custody:late', firestore_client=recording.source[1])
+    upload(recording, 105, today)
+    assert custody.finish('synthetic', 'record', 'custody:late', accepted=True, firestore_client=recording.source[1])
+    await recording.audio.drain(now=today)
+    await recording.audio.drain(now=today)
+    run = pending(recording.source)['partial_run']
+    assert run['generation'] == 2 and run['minutes']['since'] == START  # The owner had minutes all the time.
+    assert charge(recording, today + 60) == (30, 30)
+
+
+async def test_each_page_has_the_age_of_its_own_sound(recording):
+    """Sound stored after ten hours and sound stored after ten days are planned together, on two pages."""
+    upload(recording, 100, START)
+    begin(recording)
+    await recording.audio.drain(now=START)
+    await recording.audio.drain(now=START)
+    await settle(recording, START)
+    today = START + 240 * HOUR
+    upload(recording, 200, START + 10 * HOUR)
+    upload(recording, 300, today)
+    wake_partial(recording.source[0], 'synthetic', 'record', today)
+    await recording.audio.drain(now=today)
+    await recording.audio.drain(now=today)
+    assert charge(recording, today + 60) == (0, 0)
+    await settle(recording, today)
+    await recording.audio.drain(now=today)
+    assert charge(recording, today + 60) == (30, 30)
+
+
+@pytest.mark.parametrize('admitted_after', [0, 71])
+async def test_a_page_that_waited_for_its_owners_minutes_is_charged(recording, minutes, admitted_after):
+    upload(recording, 100, START)
+    begin(recording)
+    await recording.audio.drain(now=START)
+    await recording.audio.drain(now=START + admitted_after * HOUR)
+    # The minutes ran out, the units waited, and a new plan let them go on.
+    recording.rows['users', 'synthetic']['subscription'] = {'plan': 'unlimited', 'status': 'active'}
+    minutes.answer = allowance('plan_unlimited')
+    assert charge(recording, START + 73 * HOUR) == (30, 30)
+
+
+async def test_a_page_behind_one_that_waited_for_minutes_is_charged(recording, minutes):
+    for capture in (100, 200):
+        upload(recording, capture, START - HOUR)
+    begin(recording)
+    await recording.audio.drain(now=START)
+    await recording.audio.drain(now=START)
+    await wait_hourly(recording, START, 80)
+    recording.rows['users', 'synthetic']['subscription'] = {'plan': 'unlimited', 'status': 'active'}
+    now = START + 81 * HOUR
+    await settle(recording, now)
+    await recording.audio.drain(now=now)
+    assert charge(recording, now + 60) == (30, 30)
+
+
+async def test_a_run_planned_before_this_rule_is_charged_and_gets_its_mark(recording, monkeypatch):
+    for capture in (100, 200):
+        upload(recording, capture, START - HOUR)
+    begin(recording)
+    original = recording.audio.artifacts.stage_record_plan
+
+    def before(seed, plan, **kwargs):
+        plan.pop('page_received_at')
+        return original(seed, plan, **kwargs)
+
+    monkeypatch.setattr(recording.audio.artifacts, 'stage_record_plan', before)
+    await recording.audio.drain(now=START)
+    job = pending(recording.source)
+    job['partial_run'].pop('minutes')
+    recording.source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
+    await recording.audio.drain(now=START)
+    assert pending(recording.source)['partial_run']['minutes']['since'] == START
+    assert charge(recording, START + 100 * HOUR) == (30, 30)
 
 
 def test_uncharged_seconds_are_counted_without_identities(page, caplog):
@@ -131,3 +419,14 @@ def test_a_committed_completion_reports_them_once(page, monkeypatch, changed):
     monkeypatch.setattr(page.store, '_settle_allowance', lambda *args, **kwargs: None)
     page.store.complete('a', page.binding, NOW, accounting)
     assert seen == ([(accounting, NOW)] if changed else [])
+
+
+@pytest.mark.parametrize('changed', [True, False])
+def test_a_page_charged_while_a_unit_is_held_reports_them_once(page, monkeypatch, changed):
+    accounting = page.store.prepare_accounting(replace(page.binding, segment_ids=('a',)), NOW, held=True)
+    outcome = ({'held_segments': 1}, ([0.0], []))
+    before = idle_metrics.LATE_PART._value.get()
+    monkeypatch.setattr(page.store, 'run', lambda commit: (outcome, changed, ['a']))
+    monkeypatch.setattr(page.store, '_settle_allowance', lambda *args, **kwargs: None)
+    assert page.store.complete_partial(page.binding, NOW, accounting) == outcome
+    assert idle_metrics.LATE_PART._value.get() == before + (30 if changed else 0)

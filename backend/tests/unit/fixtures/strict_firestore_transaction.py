@@ -404,6 +404,8 @@ class StrictFirestoreDocument:
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
                 ],
+                # late_part.owner_generation: what the plan allows, never content.
+                ['subscription', 'support_transcription_credit'],
                 # conversation_idle_policy: the idle and operator title claims.
                 [
                     'idle_backlog',

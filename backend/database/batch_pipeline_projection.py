@@ -83,7 +83,13 @@ from database.batch_pipeline_projection_usage import (
     usage_stamp,
     billing_parts,
 )
-from database.batch_pipeline_legacy_period import bill_late, late_period, legacy_period, stamped_period
+from database.batch_pipeline_legacy_period import (
+    LATE_SECONDS,
+    bill_late,
+    late_period,
+    legacy_period,
+    stamped_period,
+)
 from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCK_TYPE,
     PROJECTION_HEAD_BLOCKED_SINCE,
@@ -756,14 +762,18 @@ class ProjectionStore:
                 break
         return entries
 
-    def late_part(self, intake: dict, now: float) -> bool:
-        """Whether this page belongs to a recording received over 72 h ago.
+    def late_part(self, binding: ProjectionBinding, intake: dict, now: float) -> bool:
+        """Whether this page charges nothing: for over 72 h its sound was here and its owner had minutes left.
 
         A partial recording admits its pages one after another, so a page's own units look new however long it waited.
-        That wait is ours: such a page charges nothing. A page whose recording is unknown is charged as before.
+        Anything unproven is charged as before (``utils/batch_pipeline/late_part.py``).
         """
-        parent = intake.get('record_partial_parent')
-        return bool(parent) and late_period(self.ref('jobs', parent).get().to_dict() or {}, now) is not None
+        wait = intake.get('record_partial_wait') or {}
+        if not binding.partial_record or not wait.get('generation') or now - wait['since'] <= LATE_SECONDS:
+            return False
+        from utils.batch_pipeline.late_part import minutes_left
+
+        return minutes_left(self.client, binding.owner_id, now) == wait['generation']
 
     def prepare_accounting(
         self, binding: ProjectionBinding, now: float, *, held: bool = False, result_entries: dict | None = None
@@ -889,7 +899,7 @@ class ProjectionStore:
             ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
         )
         previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
-        late_part = binding.partial_record and self.late_part(intake, now)
+        late_part = self.late_part(binding, intake, now)
         if late_part:
             idle_execution_seconds = seconds
         if intake.get('usage_period'):  # The owner chose the month that pays; a late close keeps it.

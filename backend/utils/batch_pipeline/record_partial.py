@@ -8,7 +8,7 @@ from prometheus_client import Counter
 
 from config import record_partial as config
 from config.record_audio import require_record_audio_barrier
-from utils.batch_pipeline import live_receipt_overlap
+from utils.batch_pipeline import late_part, live_receipt_overlap
 from utils.batch_pipeline.record_provider import admit_record_units
 from database.batch_pipeline_policy import load_job_policy
 from database.record_partial import continuation_refusal, renew_page_receipt, update_run
@@ -159,7 +159,20 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
             iterator.close()
 
     units, _ = await run_blocking(storage_executor, collect)
-    plan = {'version': 1, 'fingerprint': fingerprint, 'units': units, 'prior_coverage': coverage}
+    received = late_part.received_times(chunks)
+    plan = {
+        'version': 1,
+        'fingerprint': fingerprint,
+        'units': units,
+        'prior_coverage': coverage,
+        'page_received_at': [
+            late_part.newest_received(units[first : first + config.PAGE_UNITS], received)
+            for first in range(0, len(units), config.PAGE_UNITS)
+        ],
+    }
+    minutes = await run_blocking(
+        db_executor, late_part.renew_mark, store.client, pending['owner_id'], (previous or {}).get('minutes'), now
+    )
     uri = await run_blocking(
         storage_executor,
         artifacts.stage_record_plan,
@@ -179,6 +192,7 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
         'complete': not units,
         'inventory_changed_at': now,
         'next_inventory_at': now + config.INVENTORY_POLL_SECONDS,
+        'minutes': minutes,
     }
     changed = await run_blocking(
         db_executor,
@@ -226,6 +240,15 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     if not run or run.get('complete'):
         await prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now)
         return {'outcome': 'partial'}
+    if late_part.mark_due(run.get('minutes'), now):
+        minutes = await run_blocking(
+            db_executor, late_part.renew_mark, store.client, pending['owner_id'], run.get('minutes'), now
+        )
+        marked = {**run, 'minutes': minutes}
+        if not await run_blocking(db_executor, update_run, store, pending, barrier, run, marked, now=now):
+            event('state_changed', late=run['generation'] > 1)
+            return {'outcome': 'partial'}
+        run = marked
     content = page_content(run)
     ledger = await run_blocking(
         db_executor, store.run, lambda tx: tx.get('content', f"{pending['owner_id']}/{content}")
@@ -404,6 +427,10 @@ async def admit_page(
         **({'language_receipts': language_receipts} if language_receipts else {}),
         **({'server_batch_only': True} if row.get('server_batch_only') is True else {}),
     }
+    # A plan staged before this field existed has no arrival times, so its pages are charged.
+    received_at = plan['page_received_at'][run['page']] if 'page_received_at' in plan else None
+    if wait := late_part.page_wait(run.get('minutes'), received_at):
+        intake['record_partial_wait'] = wait
     live_receipt_proof = None
     if live_receipt_overlap.enabled() and live_receipt_overlap.live_candidate(row, binding):
         staged, live_receipt_proof = await run_blocking(
