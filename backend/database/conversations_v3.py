@@ -3075,10 +3075,11 @@ def commit_projection(
                     claims.extend({'conversation_id': row['id'], **span} for span in spans)
                 if original_claims_changed(observed[rid], claims):
                     raise Conflict('source_changed')
+                claims = unique_claims(claims)
                 # The new speech is still owed to the next pass; leave purge decisions to that pass.
                 update = {
                     **(hold_patch if hold_patch.get(policy.SETTLE_UNTIL_FIELD) is not None else {}),
-                    'claims': unique_claims(claims),
+                    'claims': claims,
                     'v3_pending': True,
                     'v3_pending_since': observed[rid].get('v3_pending_since')
                     or recording.get('v3_pending_since')
@@ -3087,10 +3088,7 @@ def commit_projection(
                 }
                 if recording.get(SIZE_HELD):
                     # Held for size: its claims only, as below.
-                    update = {
-                        'claims': update['claims'],
-                        **deleted_copies.look_at_empty(observed[rid], update['claims']),
-                    }
+                    update = {'claims': claims, **deleted_copies.look_at_empty(observed[rid], claims)}
                 if not recording.get('_v3_rederive_live'):
                     update.update(
                         _source_quarantine_patch(recording, observed[rid], update['claims'], rows_by_id, existing)
