@@ -503,7 +503,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   }
 
   // Audio playback delegates
-  String? get currentPlayingWalId => _audioPlayerUtils.currentPlayingId;
   bool get isProcessingAudio => _audioPlayerUtils.isProcessingAudio;
   Duration get currentPosition => _audioPlayerUtils.currentPosition;
   Duration get totalDuration => _audioPlayerUtils.totalDuration;
@@ -1651,7 +1650,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   }
 
   // Audio playback delegate methods
-  bool isWalPlaying(String walId) => _audioPlayerUtils.isPlaying(walId);
+  bool isWalPlaying(Wal wal) => _audioPlayerUtils.isPlaying(wal);
   bool canPlayOrShareWal(Wal wal) => _audioPlayerUtils.canPlayOrShare(wal);
 
   Future<void> toggleWalPlayback(Wal wal) async {
@@ -1676,22 +1675,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     await _audioPlayerUtils.skipBackward(duration: duration);
   }
 
-  Future<List<double>?> getWaveformForWal(String walId) async {
-    final wal = _allWals.firstWhere((w) => w.id == walId, orElse: () => throw Exception('WAL not found'));
-
-    String? wavFilePath = _audioPlayerUtils.getCachedAudioPath(walId);
-    if (wavFilePath == null && canPlayOrShareWal(wal)) {
-      wavFilePath = await _audioPlayerUtils.ensureAudioFileExists(wal);
-    }
-
-    return await compute(_generateWaveformInBackground, {'walId': walId, 'wavFilePath': wavFilePath});
-  }
-
-  static Future<List<double>?> _generateWaveformInBackground(Map<String, dynamic> params) async {
-    final String walId = params['walId'];
-    final String? wavFilePath = params['wavFilePath'];
-
-    return await WaveformUtils.generateWaveform(walId, wavFilePath);
+  Future<List<double>?> getWaveformForWal(Wal selected) async {
+    final key = walRowKey(selected);
+    final wal = _allWals.firstWhere((w) => w.filePath == selected.filePath && walRowKey(w) == key,
+        orElse: () => throw Exception('WAL not found'));
+    return _audioPlayerUtils.getWaveform(wal);
   }
 
   @override

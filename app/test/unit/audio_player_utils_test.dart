@@ -244,7 +244,7 @@ void main() {
             shares.add(path);
             shared[path] = await File(path).readAsBytes();
           }
-          return ''; // Native sheet dismissed; output must remain readable by receiving apps.
+          return ''; // Native sheet closed after reading the files.
         },
       );
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -494,8 +494,11 @@ void main() {
         player.shareRecordingAsAudio([a, b])
       ]);
       expect(shares.toSet(), hasLength(2));
-      final sizes = await Future.wait(shares.map((p) => File(p).length()));
+      final sizes = shares.map((p) => shared[p]!.length);
       expect(sizes, unorderedEquals([46, 48]));
+      for (final path in shares) {
+        expect(await File(path).exists(), isFalse);
+      }
     });
 
     test('zero-length Opus payloads never become synthesized audio', () async {
