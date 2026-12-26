@@ -39,6 +39,10 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+`audio_owed_index.sql` is an optional index for the claims, the sweep and the count of owed sessions. An operator creates
+it by hand, never a migration: see "Index for the sessions that owe a save" in
+[the runbook](../../../../backend/docs/runbooks/batch-runtime-ramp.md). `TestAudioOwedIndex` runs them with and without it.
+
 A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
 owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
 still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
