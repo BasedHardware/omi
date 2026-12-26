@@ -3238,6 +3238,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get public => 'Publiczne';
 
   @override
+  String get transcriptEditLimitReached => 'Ta transkrypcja osiągnęła limit edycji. Twoja zmiana nie została zapisana.';
+
+  @override
   String get failedToSaveCheckConnection => 'Nie udało się zapisać. Sprawdź połączenie.';
 
   @override
@@ -18285,4 +18288,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Przypomnimy Ci przed końcem okresu próbnego.';
+
+  @override
+  String get doubleTapAskOmi => 'Zapytaj Omi (pojedyncze dotknięcie wyłączone)';
 }

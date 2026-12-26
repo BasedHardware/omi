@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Дасягнуты ліміт правак гэтай стэнаграмы. Ваша змена не захавана.",
     "failedToSaveCheckConnection": "Не ўдалося захаваць. Будь ласка, праверыце сувязь.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -12914,5 +12915,6 @@
     "freshKickerAlmostThere": "Амаль гатова",
     "freshUseOnMac": "Карыстайцеся Omi на Mac",
     "freshWhileYouWait": "Пакуль вы чакаеце",
-    "freshTrialReminder": "Мы нагадаем вам перад заканчэннем пробнага перыяду."
+    "freshTrialReminder": "Мы нагадаем вам перад заканчэннем пробнага перыяду.",
+    "doubleTapAskOmi": "Спытаць Omi (адзіночны націск выключаны)"
 }

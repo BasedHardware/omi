@@ -3213,6 +3213,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get public => 'ציבורי';
 
   @override
+  String get transcriptEditLimitReached => 'התמלול הזה הגיע למגבלת העריכות. השינוי שלך לא נשמר.';
+
+  @override
   String get failedToSaveCheckConnection => 'השמירה נכשלה. אנא בדוק את החיבור שלך.';
 
   @override
@@ -18087,4 +18090,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'נזכיר לך לפני שתקופת הניסיון תסתיים.';
+
+  @override
+  String get doubleTapAskOmi => 'שאל את Omi (הקשה בודדת כבויה)';
 }

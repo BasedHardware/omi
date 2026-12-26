@@ -3235,6 +3235,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get public => 'Julkinen';
 
   @override
+  String get transcriptEditLimitReached => 'Tämän litteroinnin muokkausraja on täynnä. Muutostasi ei tallennettu.';
+
+  @override
   String get failedToSaveCheckConnection => 'Tallennus epäonnistui. Tarkista yhteytesi.';
 
   @override
@@ -18248,4 +18251,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Muistutamme sinua ennen kokeilujakson päättymistä.';
+
+  @override
+  String get doubleTapAskOmi => 'Kysy Omilta (yksittäisnapautus pois käytöstä)';
 }

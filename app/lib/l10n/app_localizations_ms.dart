@@ -3240,6 +3240,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get public => 'Awam';
 
   @override
+  String get transcriptEditLimitReached => 'Transkrip ini telah mencapai had suntingan. Perubahan anda tidak disimpan.';
+
+  @override
   String get failedToSaveCheckConnection => 'Gagal menyimpan. Sila periksa sambungan anda.';
 
   @override
@@ -18278,4 +18281,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Kami akan mengingatkan anda sebelum percubaan anda tamat.';
+
+  @override
+  String get doubleTapAskOmi => 'Tanya Omi (ketukan tunggal dimatikan)';
 }

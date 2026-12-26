@@ -3237,6 +3237,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get public => 'Verejná';
 
   @override
+  String get transcriptEditLimitReached => 'Tento prepis dosiahol limit úprav. Vaša zmena nebola uložená.';
+
+  @override
   String get failedToSaveCheckConnection => 'Uloženie zlyhalo. Skontrolujte pripojenie.';
 
   @override
@@ -18226,4 +18229,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Pripomenieme vám to skôr, než sa skúšobné obdobie skončí.';
+
+  @override
+  String get doubleTapAskOmi => 'Spýtať sa Omi (jedno ťuknutie vypnuté)';
 }

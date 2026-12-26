@@ -3220,6 +3220,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get public => 'Offentlig';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Denne transskription har nået grænsen for redigeringer. Din ændring blev ikke gemt.';
+
+  @override
   String get failedToSaveCheckConnection => 'Kunne ikke gemme. Tjek din forbindelse.';
 
   @override
@@ -18225,4 +18229,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Vi minder dig om det, før din prøveperiode slutter.';
+
+  @override
+  String get doubleTapAskOmi => 'Spørg Omi (enkelttryk slået fra)';
 }

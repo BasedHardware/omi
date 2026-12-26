@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "এই ট্রান্সক্রিপ্টের সম্পাদনার সীমা পূর্ণ হয়েছে। আপনার পরিবর্তন সংরক্ষণ করা হয়নি।",
     "failedToSaveCheckConnection": "সংরক্ষণ করতে ব্যর্থ। আপনার সংযোগ পরীক্ষা করুন।",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -12914,5 +12915,6 @@
     "freshKickerAlmostThere": "প্রায় শেষ",
     "freshUseOnMac": "আপনার Mac-এ Omi ব্যবহার করুন",
     "freshWhileYouWait": "অপেক্ষার ফাঁকে",
-    "freshTrialReminder": "আপনার ট্রায়াল শেষ হওয়ার আগে আমরা আপনাকে মনে করিয়ে দেব।"
+    "freshTrialReminder": "আপনার ট্রায়াল শেষ হওয়ার আগে আমরা আপনাকে মনে করিয়ে দেব।",
+    "doubleTapAskOmi": "Omi-কে জিজ্ঞাসা করুন (একক ট্যাপ বন্ধ)"
 }

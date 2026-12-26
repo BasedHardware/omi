@@ -157,7 +157,7 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
     if (
         snapshot.exists
         and python_owns_finalization(snapshot.to_dict() or {})
-        and not cleanup_failed_merge_target(job['uid'], job['merge_target_id'])
+        and not cleanup_failed_merge_target(job['uid'], job['merge_target_id'], job['conversation_ids'])
     ):
         return 'cleanup_pending'
     return (
@@ -169,7 +169,7 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
 
 def resume_source_cleanup(job: dict) -> bool:
     """Replay only sealed source cleanup: no transcription or paid notes call."""
-    from database import conversations
+    from database import conversations, conversations_v3
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
 
@@ -178,6 +178,11 @@ def resume_source_cleanup(job: dict) -> bool:
     survivor = conversations.get_conversation(owner, target)
     if not survivor or survivor.get('deleted'):
         raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
+    rows = [conversations.get_conversation(owner, cid) or {} for cid in job['conversation_ids']]
+    cards = [row for row in rows if row.get('v3_derived') and row.get('merge_job_id') == job['job_id']]
+    if cards:
+        # The lost worker may have stopped before this. A repeat changes nothing.
+        conversations_v3.transfer_claims(owner, cards, survivor, resumed=True)
     for cid in job['conversation_ids']:
         checkpoint(job['job_id'], job['lease_epoch'])
         source = conversations.get_conversation(owner, cid)

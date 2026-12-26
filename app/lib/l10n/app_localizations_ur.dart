@@ -3240,6 +3240,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get public => 'عوامی';
 
   @override
+  String get transcriptEditLimitReached => 'اس ٹرانسکرپٹ میں ترمیم کی حد پوری ہو گئی ہے۔ آپ کی تبدیلی محفوظ نہیں ہوئی۔';
+
+  @override
   String get failedToSaveCheckConnection => 'محفوظ کرنے میں ناکام۔ براہ کرم اپنے کنکشن کی جانچ کریں۔';
 
   @override
@@ -18245,4 +18248,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'آپ کا ٹرائل ختم ہونے سے پہلے ہم آپ کو یاد دلائیں گے۔';
+
+  @override
+  String get doubleTapAskOmi => 'Omi سے پوچھیں (سنگل ٹیپ آف)';
 }

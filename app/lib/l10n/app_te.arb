@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "ఈ ట్రాన్‌స్క్రిప్ట్ సవరణ పరిమితిని చేరుకుంది. మీ మార్పు సేవ్ కాలేదు.",
     "failedToSaveCheckConnection": "సేవ్ చేయడం విఫలమైంది. దయచేసి మీ కనెక్షన్‌ను చెక్ చేయండి.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -12914,5 +12915,6 @@
     "freshKickerAlmostThere": "దాదాపు పూర్తయింది",
     "freshUseOnMac": "మీ Macలో Omi వాడండి",
     "freshWhileYouWait": "మీరు వేచి ఉండే సమయంలో",
-    "freshTrialReminder": "మీ ట్రయల్ ముగిసే ముందు మేము మీకు గుర్తు చేస్తాము."
+    "freshTrialReminder": "మీ ట్రయల్ ముగిసే ముందు మేము మీకు గుర్తు చేస్తాము.",
+    "doubleTapAskOmi": "Omiని అడగండి (ఒకే ట్యాప్ ఆఫ్)"
 }

@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "ಈ ಪ್ರತಿಲೇಖನವು ಸಂಪಾದನೆಯ ಮಿತಿಯನ್ನು ತಲುಪಿದೆ. ನಿಮ್ಮ ಬದಲಾವಣೆಯನ್ನು ಉಳಿಸಲಾಗಿಲ್ಲ.",
     "failedToSaveCheckConnection": "ಉಳಿಸಲು ವಿಫಲವಾಯಿತು. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಿ.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -12914,5 +12915,6 @@
     "freshKickerAlmostThere": "ಇನ್ನೇನು ಮುಗಿಯಿತು",
     "freshUseOnMac": "ನಿಮ್ಮ Mac ನಲ್ಲಿ Omi ಬಳಸಿ",
     "freshWhileYouWait": "ನೀವು ಕಾಯುತ್ತಿರುವಾಗ",
-    "freshTrialReminder": "ನಿಮ್ಮ ಟ್ರಯಲ್ ಮುಗಿಯುವ ಮೊದಲು ನಾವು ನಿಮಗೆ ನೆನಪಿಸುತ್ತೇವೆ."
+    "freshTrialReminder": "ನಿಮ್ಮ ಟ್ರಯಲ್ ಮುಗಿಯುವ ಮೊದಲು ನಾವು ನಿಮಗೆ ನೆನಪಿಸುತ್ತೇವೆ.",
+    "doubleTapAskOmi": "Omiಗೆ ಕೇಳಿ (ಒಂದೇ ಟ್ಯಾಪ್ ಆಫ್)"
 }

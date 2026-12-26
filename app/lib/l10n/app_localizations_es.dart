@@ -3225,6 +3225,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get public => 'Público';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Esta transcripción ha alcanzado su límite de ediciones. Tu cambio no se guardó.';
+
+  @override
   String get failedToSaveCheckConnection => 'Error al guardar. Por favor, verifica tu conexión.';
 
   @override
@@ -18296,4 +18300,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Te avisaremos antes de que termine tu prueba.';
+
+  @override
+  String get doubleTapAskOmi => 'Pregunta a Omi (un solo toque desactivado)';
 }

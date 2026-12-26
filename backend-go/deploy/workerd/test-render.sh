@@ -127,6 +127,13 @@ fi
 [[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
   { echo 'audio save kill switch did not render' >&2; exit 1; }
 
+if render "${intake[@]}" --set-string intake.saveSessionAudio=pull >/dev/null 2>&1; then
+  echo 'pull accepted without saver key binding' >&2; exit 1
+fi
+pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret=saver)
+[[ "$pull" == *'GO_BATCH_AUDIO_SAVER_KEY'* && "$pull" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "pull"'* ]] ||
+  { echo 'pull configuration missing' >&2; exit 1; }
+
 # SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod renders
 # neither until Release turns them on, together, after SCA-2520.
 [[ "$intake_render" != *CONVERSATIONS_V3_MULTIPART_WRITE* && "$disabled" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
@@ -206,6 +213,12 @@ claims_ok "$toggles" "${toggles/\"6\"/\"24+7\"}" || { echo 'claims preflight ref
 off_switch='[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
+# SCA-10741: the audio saver's key may be bound on a running worker, but only from its own Secret.
+saver_env='[{"name":"GO_BATCH_AUDIO_SAVER_KEY","valueFrom":{"secretKeyRef":{"name":"go-playback-saver","key":"GO_BATCH_AUDIO_SAVER_KEY"}}}]'
+claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||
+  { echo 'claims preflight refused the audio saver key' >&2; exit 1; }
+! claims_ok '[]' "${saver_env/go-playback-saver/other-secret}" ||
+  { echo 'claims preflight admitted the audio saver key from another Secret' >&2; exit 1; }
 # SCA-10726: Release may set or clear the multipart transcript switch and cohort on a running worker.
 multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
 claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
@@ -282,7 +295,8 @@ first="$("$identity" --digest "$digest")"
 [[ "$first" == *"\"backend_go_tree\":\"$(git -C "$chart" rev-parse HEAD:backend-go)\""* ]] ||
   { echo 'release identity does not report the backend-go tree' >&2; exit 1; }
 rendered_of() { sed -E 's/.*"rendered_sha256":"([a-f0-9]{64})".*/\1/' <<<"$1"; }
-default_render="$(render)"
+head_commit="$(git -C "$chart" rev-parse HEAD)"
+default_render="$(render --set-string "chartSourceCommit=$head_commit")"
 render_hash() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
 [[ "$(rendered_of "$first")" == "$(render_hash "$default_render")" ]] ||
   { echo 'default release identity no longer matches the prod workerd render' >&2; exit 1; }
@@ -309,7 +323,6 @@ done
 # A synthetic commit changes the default chart values and puts a copy of the original chart at
 # another path. The identity must report that tree and render the selected chart from it.
 repo_root="$(git -C "$chart" rev-parse --show-toplevel)"
-head_commit="$(git -C "$repo_root" rev-parse HEAD)"
 index="$(mktemp)"
 trap 'rm -f "$release_values" "$index"' EXIT
 GIT_INDEX_FILE="$index" git -C "$repo_root" read-tree "$head_commit"
@@ -324,14 +337,16 @@ fixture_commit="$(GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@invalid GIT_C
 fixture="$("$identity" --digest "$digest" --ref "$fixture_commit")"
 [[ "$fixture" == *"\"backend_go_tree\":\"$(git -C "$repo_root" rev-parse "$fixture_commit:backend-go")\""* ]] ||
   { echo 'release identity does not follow --ref' >&2; exit 1; }
-[[ "$(rendered_of "$fixture")" != "$(rendered_of "$first")" ]] ||
+# Hold the stamp constant so a different commit alone cannot satisfy the values check.
+original_at_fixture="$(render --set-string "chartSourceCommit=$fixture_commit")"
+[[ "$(rendered_of "$fixture")" != "$(render_hash "$original_at_fixture")" ]] ||
   { echo 'release identity renders the working copy instead of the --ref tree' >&2; exit 1; }
 alt="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart")"
-[[ "$(rendered_of "$alt")" == "$(rendered_of "$first")" ]] ||
+[[ "$(rendered_of "$alt")" == "$(render_hash "$original_at_fixture")" ]] ||
   { echo 'release identity ignores the selected chart from --ref' >&2; exit 1; }
 renamed="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart" --release prod-omi-identity-fixture)"
 renamed_render="$(helm template prod-omi-identity-fixture "$chart" --namespace prod-omi-backend \
-  -f "$chart/values-prod.yaml" --set-string "image.digest=$digest")"
+  -f "$chart/values-prod.yaml" --set-string "image.digest=$digest" --set-string "chartSourceCommit=$fixture_commit")"
 [[ "$(rendered_of "$renamed")" == "$(render_hash "$renamed_render")" ]] ||
   { echo 'release identity ignores the selected release name' >&2; exit 1; }
 # At install time the checkout must equal --ref: HEAD's worktree is not the fixture commit.

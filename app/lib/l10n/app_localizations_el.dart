@@ -3256,6 +3256,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get public => 'Δημόσιο';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Αυτή η μεταγραφή έφτασε το όριο επεξεργασιών. Η αλλαγή σας δεν αποθηκεύτηκε.';
+
+  @override
   String get failedToSaveCheckConnection => 'Αποτυχία αποθήκευσης. Ελέγξτε τη σύνδεσή σας.';
 
   @override
@@ -18371,4 +18375,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος.';
+
+  @override
+  String get doubleTapAskOmi => 'Ρώτησε το Omi (το μονό πάτημα είναι απενεργοποιημένο)';
 }

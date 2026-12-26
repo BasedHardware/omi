@@ -3237,6 +3237,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get public => 'Публічна';
 
   @override
+  String get transcriptEditLimitReached => 'Для цієї розшифровки досягнуто ліміту правок. Вашу зміну не збережено.';
+
+  @override
   String get failedToSaveCheckConnection => 'Не вдалося зберегти. Перевірте підключення.';
 
   @override
@@ -18271,4 +18274,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Ми нагадаємо вам до завершення пробного періоду.';
+
+  @override
+  String get doubleTapAskOmi => 'Запитати Omi (одне натискання вимкнено)';
 }

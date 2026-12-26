@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Mitä haluaisit muistaa?",
     "category": "Kategoria",
     "public": "Julkinen",
+    "transcriptEditLimitReached": "Tämän litteroinnin muokkausraja on täynnä. Muutostasi ei tallennettu.",
     "failedToSaveCheckConnection": "Tallennus epäonnistui. Tarkista yhteytesi.",
     "createMemory": "Luo muisti",
     "deleteMemoryConfirmation": "Poistetaanko tämä muisto? Tätä ei voi perua.",
@@ -5440,5 +5441,6 @@
     "freshKickerAlmostThere": "Melkein valmista",
     "freshUseOnMac": "Käytä Omia Macilla",
     "freshWhileYouWait": "Odottaessasi",
-    "freshTrialReminder": "Muistutamme sinua ennen kokeilujakson päättymistä."
+    "freshTrialReminder": "Muistutamme sinua ennen kokeilujakson päättymistä.",
+    "doubleTapAskOmi": "Kysy Omilta (yksittäisnapautus pois käytöstä)"
 }
