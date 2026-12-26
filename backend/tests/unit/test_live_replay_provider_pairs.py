@@ -19,11 +19,11 @@ from utils.stt import (
     replay_delivery,
 )
 from utils.metrics import OMI_FALLBACK_TOTAL
-from utils.stt.live_failure import PendingLiveFailover, live_stt_terminal_reason, settle_terminal_socket
+from utils.stt.live_failure import settle_terminal_socket
 from utils.stt.live_gate import GateState
 from utils.stt.live_metrics import REPLAY_AUDIO, REPLAY_CLOSED, REPLAY_SKIPPED, REPLAY_WALL
 from utils.stt.live_signal import provider_observation
-from utils.stt.replay_delivery import ReplayTailSocket, replay_packets
+from utils.stt.replay_delivery import LIVE_TAIL_SECONDS, ReplayTailSocket, abort_replay_socket, replay_packets
 from utils.stt.resilient_stream import ResilientAudio, replay_chunks, socket_is_finishing
 from utils.stt.send_queue import AudioSendQueue
 from utils.stt.soniox import SafeSonioxSocket
@@ -436,7 +436,7 @@ async def test_stalled_default_queue_replay_never_hides_behind_2000_slots(monkey
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('successor', ['soniox', 'modulate-velma-2'])
-async def test_adopted_tail_bound_is_censored_not_provider_death(monkeypatch, successor):
+async def test_adopted_tail_sheds_an_oversized_burst_without_a_provider_death(monkeypatch, successor):
     actual, _, raws, legs, observations = await setup_receiver(monkeypatch, ['parakeet-window', successor])
     actual.stt_socket.raw.fail('first_text_deadline')
     try:
@@ -444,23 +444,24 @@ async def test_adopted_tail_bound_is_censored_not_provider_death(monkeypatch, su
         tail = actual.stt_socket
         assert isinstance(tail, ReplayTailSocket)
         assert not tail.connection.is_connection_dead
-        assert not tail.send(b'\x01\x00' * (27 * 16000), 135 * 16000)
-        # The tail's own live-residence bound filled: a local queue, never
-        # destination capacity (which stays capacity_full).
-        assert tail.typed_death_reason == 'send_queue_full'
-        assert not raws[-1].is_connection_dead
-        assert live_stt_terminal_reason(tail, 'send_failed') == 'send_queue_full'
-        hop = PendingLiveFailover.from_socket(tail, actual.host.stt_service.value, 'unavailable')
-        assert hop.reason == 'send_queue_full'
         before = fallback_count()
-        hop.note_failure(None)
-        hop.note_failure(None)
-        assert legs[-1].leg_outcome.settled
-        assert fallback_count() - before == 1
+        assert tail._write_wait_seconds == 2.0  # A stalled replacement dies as fast as an initial leg.
+        actual.host.state.fair_use_track_dg_usage = True
+        actual.host.state.dg_usage_ms_pending = 120_000  # What the receiver meters for this packet.
+        assert tail.send(b'\x01\x00' * (120 * 16000), 135 * 16000)
+        # Only audio that can still reach the provider stays metered.
+        assert actual.host.state.dg_usage_ms_pending == tail._tail_bytes // 32
+        # The burst outgrew this leg's bound: older audio is skipped, and neither
+        # the leg nor its provider dies for it.
+        assert tail._tail_bytes <= LIVE_TAIL_SECONDS * 32000
+        assert tail.tail[-1].start + len(tail.tail[-1].data) // 2 == (135 + 120) * 16000
+        assert not tail.is_connection_dead and tail.typed_death_reason is None
+        assert not raws[-1].is_connection_dead
+        assert not legs[-1].leg_outcome.settled
+        assert fallback_count() == before
         assert provider_observation('failover', 'send_queue_full') is None
-        recorded = [entry for entry in observations if entry[0] == legs[-1].routing_target]
-        assert recorded and recorded[-1][5] == 'send_queue_full'
-        assert recorded[-1][5] != 'connection_lost'
+        await abort_replay_socket(tail)  # Do not drain 26 s of audio in real time.
+        actual.stt_socket = None
     finally:
         await actual._drain_stt_sockets()
         await stop(raws)

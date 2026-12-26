@@ -678,8 +678,9 @@ def _merge_edge(
     return merged
 
 
-# Merged node ID -> (source, assertion, revision) -> name from that assertion.
-AssertionLabels = Dict[str, Dict[Tuple[str, str, int], str]]
+# Capture the original endpoints alongside their map IDs, before old aliases
+# can collapse two distinct entities onto the same display node.
+AssertionSources = Dict[str, Tuple[MemoryGraphAssertion, Dict[str, List[Dict[str, Any]]], Dict[str, str]]]
 
 
 def merge_knowledge_graph_records(
@@ -687,7 +688,7 @@ def merge_knowledge_graph_records(
     assertions: Iterable[MemoryGraphAssertion],
     *,
     authoritative_memory_ids: Optional[Iterable[str]] = None,
-    assertion_labels: Optional[AssertionLabels] = None,
+    assertion_sources: Optional[AssertionSources] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Merge legacy shared graph projections with authoritative per-memory assertions."""
     ordered_assertions = sorted(
@@ -757,21 +758,14 @@ def merge_knowledge_graph_records(
             matching_ids = {node_id for term in _node_terms(raw_node) for node_id in node_ids_by_term.get(term, set())}
             resolved_id = original_id if original_id in nodes_by_id else min(matching_ids, default=original_id)
             node_id_map[original_id] = resolved_id
-            # Keep current names separate from display labels inherited through old aliases.
-            label = raw_node.get('label')
-            if (
-                assertion_labels is not None
-                and isinstance(label, str)
-                and label.strip()
-                and not (original_id.startswith('person:') and label.strip() == original_id)
-            ):
-                source = (assertion.memory_id, assertion.assertion_id, assertion.item_revision)
-                assertion_labels.setdefault(resolved_id, {})[source] = label
             incoming = {**raw_node, 'id': resolved_id, 'memory_ids': [assertion.memory_id]}
             nodes_by_id[resolved_id] = _merge_node(nodes_by_id.get(resolved_id), incoming)
             canonical_node_ids.add(resolved_id)
             for term in _node_terms(nodes_by_id[resolved_id]):
                 node_ids_by_term.setdefault(term, set()).add(resolved_id)
+
+        if assertion_sources is not None:
+            assertion_sources[assertion.memory_id] = (assertion, records, node_id_map)
 
         for raw_edge in records['edges']:
             source_id = node_id_map.get(cast(str, raw_edge['source_id']), cast(str, raw_edge['source_id']))
@@ -810,7 +804,7 @@ def merge_knowledge_graph_records(
 
 
 def get_knowledge_graph(
-    uid: str, *, db_client: Any = None, assertion_labels: Optional[AssertionLabels] = None
+    uid: str, *, db_client: Any = None, assertion_sources: Optional[AssertionSources] = None
 ) -> Dict[str, Any]:
     """Return a bounded graph snapshot for GET /v1/knowledge-graph.
 
@@ -842,7 +836,7 @@ def get_knowledge_graph(
         },
         assertions,
         authoritative_memory_ids=authoritative_citation_ids,
-        assertion_labels=assertion_labels,
+        assertion_sources=assertion_sources,
     )
     merged_nodes = merged['nodes']
     merged_edges = merged['edges']

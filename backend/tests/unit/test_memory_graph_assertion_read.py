@@ -16,7 +16,8 @@ from models.memory_promotion import (
     build_memory_graph_assertion,
     canonical_graph_entity_id,
 )
-from utils.memory import kg_graph_traversal
+from models.product_memory import MemoryItem
+from utils.memory import kg_chat_access, kg_chat_labels, kg_graph_traversal
 
 UID = "uid-memory-graph-read"
 NOW = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
@@ -26,6 +27,7 @@ class _Snapshot:
     def __init__(self, db: "_FakeDb", path: str, *, exists: bool):
         self._db = db
         self._path = path
+        self.reference = _DocRef(db, path)
         self.id = path.rsplit("/", 1)[-1]
         self.exists = exists
 
@@ -87,7 +89,7 @@ class _FakeDb:
     def document(self, path: str):
         return _DocRef(self, path)
 
-    def get_all(self, refs):
+    def get_all(self, refs, **kwargs):
         refs = list(refs)
         self.get_all_batch_sizes.append(len(refs))
         return [ref.get() for ref in refs]
@@ -489,17 +491,21 @@ def test_bounded_graph_read_returns_only_edges_closed_over_the_node_page(monkeyp
 def test_existing_graph_traversal_sees_atomic_assertion_without_an_llm_call(monkeypatch):
     assertion = _assertion()
     graph = kg_db.merge_knowledge_graph_records({"nodes": [], "edges": []}, [assertion])
-    monkeypatch.setattr(kg_graph_traversal, "user_allows_kg_traversal", lambda *_args, **_kwargs: True)
-    monkeypatch.setattr(
-        kg_graph_traversal,
-        "_long_term_memory_ids",
-        lambda *_args, **_kwargs: {assertion.memory_id},
+    item = MemoryItem.model_validate(
+        _active_item(
+            assertion,
+            version=1,
+            content="Live fact",
+            evidence=[],
+            visibility="private",
+            user_asserted=True,
+            sensitivity_labels=[],
+            captured_at=NOW,
+            updated_at=NOW,
+        )
     )
-    monkeypatch.setattr(
-        kg_graph_traversal,
-        "fetch_authoritative_product_memory_items_by_ids",
-        lambda *_args, **_kwargs: [],
-    )
+    monkeypatch.setattr(kg_chat_access, "_read_access", lambda *_: (4, set()))
+    monkeypatch.setattr(kg_graph_traversal, "fetch_authoritative_product_memory_items_by_ids", lambda *a, **kw: [item])
 
     result = kg_graph_traversal.traverse_knowledge_graph(
         UID,
@@ -518,6 +524,11 @@ def test_existing_graph_traversal_sees_atomic_assertion_without_an_llm_call(monk
             (assertion.memory_id,),
         )
     ]
+
+
+@pytest.fixture
+def current_names(monkeypatch):
+    monkeypatch.setenv("KG_CHAT_LABELS_MODE", "current")
 
 
 def _chat_db(assertion, **overrides):
@@ -539,6 +550,14 @@ def _chat_db(assertion, **overrides):
     )
     item.update(overrides)
     docs = _docs_for(assertion, item)
+    docs[f"users/{UID}/memory_state/head"] = dict(
+        uid=UID,
+        source="memory_state_head",
+        schema_version=1,
+        account_generation=4,
+        head_commit_id="commit",
+        commit_sequence=10,
+    )
     docs[f"users/{UID}/knowledge_nodes/old"] = {
         "id": "old",
         "label": "Previous title",
@@ -549,7 +568,7 @@ def _chat_db(assertion, **overrides):
 
 
 @pytest.mark.parametrize("edited", [False, True])
-def test_chat_uses_current_label_even_when_it_matches_a_stored_alias(monkeypatch, edited):
+def test_chat_uses_current_label_even_when_it_matches_a_stored_alias(current_names, monkeypatch, edited):
     assertion = _assertion(subject_entity_id="user")
     db = _chat_db(assertion, user_asserted=edited, promotion={"person_edited": edited})
     monkeypatch.setattr(kg_db, "db", db)
@@ -559,7 +578,7 @@ def test_chat_uses_current_label_even_when_it_matches_a_stored_alias(monkeypatch
     answer = kg_graph_traversal.format_traversal_result(result)
     assert "Previous title" not in answer
     assert "I live in Seattle." in answer
-    assert result.triples[0].target_id == "old"
+    assert result.triples[0].target_id == canonical_graph_entity_id("Seattle")
     original = kg_db.get_knowledge_graph(UID, db_client=db)
     assert any(node["label"] == "Previous title" for node in original["nodes"])
     assert not kg_graph_traversal.traverse_knowledge_graph(UID, "Previous title", db_client=db).seed_node_ids
@@ -577,7 +596,7 @@ def test_chat_uses_current_label_even_when_it_matches_a_stored_alias(monkeypatch
         {"item_revision": 3},
     ],
 )
-def test_chat_drops_labels_without_a_current_source(monkeypatch, overrides):
+def test_chat_drops_labels_without_a_current_source(current_names, monkeypatch, overrides):
     db = _chat_db(_assertion(), **overrides)
     monkeypatch.setattr(kg_db, "db", db)
     result = kg_graph_traversal.traverse_knowledge_graph(UID, "Seattle", db_client=db)
@@ -586,7 +605,7 @@ def test_chat_drops_labels_without_a_current_source(monkeypatch, overrides):
     assert not result.memory_citations
 
 
-def test_chat_cannot_take_a_label_from_a_private_channel_source(monkeypatch):
+def test_chat_cannot_take_a_label_from_a_private_channel_source(current_names, monkeypatch):
     db = _chat_db(_assertion())
     monkeypatch.setattr(kg_graph_traversal, "channel_private_filter_active", lambda: True)
     result = kg_graph_traversal.traverse_knowledge_graph(UID, "Seattle", db_client=db)
@@ -594,7 +613,7 @@ def test_chat_cannot_take_a_label_from_a_private_channel_source(monkeypatch):
     assert not result.triples
 
 
-def test_chat_does_not_guess_a_renamed_person_from_a_stored_node(monkeypatch):
+def test_chat_does_not_guess_a_renamed_person_from_a_stored_node(current_names, monkeypatch):
     db = _chat_db(_assertion(subject_entity_id="person:p1"))
     db.docs[f"users/{UID}/knowledge_nodes/person:p1"] = {"id": "person:p1", "label": "Old name"}
     db.docs[f"users/{UID}/people/p1"] = {"name": "New name", "aliases": ["Old name"]}
@@ -605,22 +624,8 @@ def test_chat_does_not_guess_a_renamed_person_from_a_stored_node(monkeypatch):
     assert not kg_graph_traversal.traverse_knowledge_graph(UID, "Old name", db_client=db).seed_node_ids
 
 
-def test_chat_keeps_a_named_person_from_a_current_relationship():
-    assertion = build_memory_graph_assertion(
-        uid=UID,
-        memory_id="mem-brother",
-        item_revision=1,
-        content_hash="hash-brother",
-        evidence_ids=["ev-brother"],
-        graph_plan=PromotionGraphPlan(
-            subject_entity_id="user",
-            predicate="brother",
-            arguments={"person": {"entity_id": "person:p1", "label": "Mike"}},
-        ),
-        commit_id="commit-brother",
-        commit_sequence=1,
-        created_at=NOW,
-    )
+def test_chat_keeps_a_named_person_from_a_current_relationship(current_names):
+    assertion = _brother("mem-brother")
     db = _chat_db(assertion, content="My brother is Mike.", user_asserted=True)
     db.docs[f"users/{UID}/knowledge_nodes/person:p1"] = {"id": "person:p1", "label": "Past name"}
     db.docs[f"users/{UID}/people/p1"] = {"name": "Mike", "aliases": ["Past name"]}
@@ -632,12 +637,12 @@ def test_chat_keeps_a_named_person_from_a_current_relationship():
     assert not kg_graph_traversal.traverse_knowledge_graph(UID, "Past name", db_client=db).seed_node_ids
 
 
-def test_chat_does_not_use_unverified_legacy_names_or_scan_unrelated_items():
+def test_chat_does_not_use_unverified_legacy_names_or_scan_unrelated_items(current_names):
     db = _FakeDb(_legacy_graph_docs())
     result = kg_graph_traversal.traverse_knowledge_graph(UID, "Seattle", db_client=db)
     assert not result.nodes
     assert not result.triples
-    assert not db.get_all_batch_sizes
+    assert db.get_all_batch_sizes == [2]
     assert len(kg_db.get_knowledge_graph(UID, db_client=db)["edges"]) == 2
 
 
@@ -728,3 +733,116 @@ def test_load_fenced_assertions_ignores_miskeyed_memory_item_documents():
         )
         == []
     )
+
+
+def _brother(mid, name="Mike", sequence=1):
+    return build_memory_graph_assertion(
+        uid=UID,
+        memory_id=mid,
+        item_revision=1,
+        content_hash=f"hash-{mid}",
+        evidence_ids=[f"ev-{mid}"],
+        graph_plan=PromotionGraphPlan(
+            subject_entity_id="user",
+            predicate="brother",
+            arguments={"person": {"entity_id": "person:p1", "label": name}},
+        ),
+        commit_id=f"commit-{mid}",
+        commit_sequence=sequence,
+        created_at=NOW,
+    )
+
+
+def test_two_current_records_of_one_person_keep_one_edge(current_names):
+    db = _chat_db(_brother("a"))
+    db.docs.update(_chat_db(_brother("b", sequence=2)).docs)
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "Mike", db_client=db)
+    assert len(result.triples) == 1
+    assert set(result.triples[0].memory_ids) == {"a", "b"}
+
+
+def test_shared_stored_alias_never_names_another_person(current_names):
+    db = _chat_db(_assertion("home", subject_entity_id="person:p1"))
+    db.docs.update(_chat_db(_assertion("friend", subject_entity_id="user", location="Mike")).docs)
+    db.docs[f"users/{UID}/knowledge_nodes/person:p1"] = {
+        "id": "person:p1",
+        "label": "Past name",
+        "aliases": ["Mike"],
+        "memory_ids": ["friend"],
+    }
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "Mike", hops=2, db_client=db)
+    assert [t.memory_ids for t in result.triples] == [("friend",)]
+    assert "Seattle" not in {t.target_label for t in result.triples}
+
+
+def test_shared_retired_label_cannot_swap_two_cities(current_names):
+    db = _chat_db(_assertion("one", subject_entity_id="user"))
+    db.docs.update(_chat_db(_assertion("two", subject_entity_id="user", location="Portland")).docs)
+    db.docs[f"users/{UID}/knowledge_nodes/old"]["aliases"] = ["Seattle", "Portland"]
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "user", db_client=db)
+    assert {(t.target_label, t.memory_ids) for t in result.triples} == {("Seattle", ("one",)), ("Portland", ("two",))}
+
+
+@pytest.mark.parametrize("ref", ["person:p1", "Person:p1", "  PERSON:x"])
+def test_string_reference_is_not_a_person_name(current_names, ref):
+    db = _chat_db(_assertion(subject_entity_id="user", location=ref))
+    assert not kg_graph_traversal.traverse_knowledge_graph(UID, "user", db_client=db).triples
+
+
+def test_shadow_keeps_old_answer_even_on_error_and_never_reads_extra(monkeypatch):
+    from unittest.mock import Mock
+
+    db = _chat_db(_assertion(subject_entity_id="user"))
+    counts = Mock()
+    monkeypatch.setattr(kg_chat_labels, "_COUNTS", counts)
+    monkeypatch.delenv("KG_CHAT_LABELS_MODE", raising=False)
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "Previous title", db_client=db)
+    assert result.triples[0].source_label == "Previous title"
+    assert db.get_all_batch_sizes == [1, 1, 1, 2]
+    assert {call.args[0] for call in counts.labels.call_args_list} <= {
+        "requests",
+        "nonempty",
+        "emptied",
+        "before",
+        "after",
+        "retained",
+        "no_assertion",
+        "no_name",
+        "no_match",
+    }
+    for failing in ("comparison", "observer", "counter"):
+        db.get_all_batch_sizes.clear()
+        with monkeypatch.context() as ctx:
+            if failing == "comparison":
+                ctx.setattr(kg_chat_labels, "current_graph", Mock(side_effect=RuntimeError("not for logs")))
+            elif failing == "observer":
+                ctx.setattr(kg_chat_labels, "observe", Mock(side_effect=RuntimeError("not for logs")))
+            else:
+                counts.labels.side_effect = RuntimeError("not for logs")
+            assert kg_graph_traversal.traverse_knowledge_graph(UID, "Previous title", db_client=db) == result
+            assert db.get_all_batch_sizes == [1, 1, 1, 2]
+
+
+def test_shadow_counts_loss_even_when_another_edge_splits(monkeypatch):
+    from unittest.mock import Mock
+
+    db = _chat_db(_assertion("one", subject_entity_id="user"))
+    db.docs.update(_chat_db(_assertion("two", subject_entity_id="user", location="Portland")).docs)
+    db.docs.update(_chat_db(_assertion("unconfirmed", subject_entity_id="user", location="Person:p1")).docs)
+    db.docs[f"users/{UID}/knowledge_nodes/old"]["aliases"] = ["Seattle", "Portland"]
+    totals = {}
+    monkeypatch.setattr(
+        kg_chat_labels, "_COUNTS", Mock(labels=lambda key: Mock(inc=lambda amount: totals.update({key: amount})))
+    )
+    monkeypatch.setenv("KG_CHAT_LABELS_MODE", "count")
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "user", db_client=db)
+    assert len(result.triples) == totals["before"] == totals["after"] == 2
+    assert totals["retained"] == totals["no_name"] == totals["requests"] == totals["nonempty"] == 1
+    assert totals["emptied"] == 0
+
+
+def test_current_mode_omits_unverified_graph_on_comparison_error(monkeypatch, current_names):
+    db = _chat_db(_assertion(subject_entity_id="user"))
+    monkeypatch.setattr(kg_chat_labels, "current_graph", lambda *args: 1 / 0)
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "user", db_client=db)
+    assert not result.triples and not result.memory_citations and not result.nodes

@@ -1,10 +1,15 @@
-"""Bounded read-only traversal of current memory graph assertions for chat."""
+"""Bounded read-only knowledge-graph traversal for universal memory (WS-N).
+
+The KG is stored in Firestore (``users/{uid}/knowledge_nodes`` +
+``knowledge_edges``) via ``database.knowledge_graph`` — there is no live Neo4j
+backend in this repo. Traversal is bounded by hop, fan-out, and triple caps.
+"""
 
 from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, cast
 
 from database._client import db as default_db_client
@@ -15,7 +20,9 @@ from utils.memory.memory_system import (  # compatibility exports; never a gate
     MemorySystem as MemorySystem,
     resolve_memory_system as resolve_memory_system,
 )
-from models.product_memory import MemoryItem
+from models.product_memory import MemoryAccessPolicy, MemoryItem, is_default_access_eligible
+from utils.memory.kg_chat_access import visible_citations
+from utils.memory import kg_chat_labels
 from utils.memory.product_memory_read_service import (
     MAX_PRODUCT_MEMORY_READ_LIMIT,
     fetch_authoritative_product_memory_items_by_ids,
@@ -96,6 +103,7 @@ def _graph_memory_items(uid: str, memory_ids: Iterable[str], *, db_client: Any) 
 def _can_cite(item: MemoryItem) -> bool:
     return (
         is_indexable_long_term_atom(item)
+        and is_default_access_eligible(item, MemoryAccessPolicy.for_omi_chat()).allowed
         and item.valid_to is None
         and not (item.promotion or {}).get("is_locked")
         and not (channel_private_filter_active() and is_channel_private_memory(item))
@@ -105,28 +113,6 @@ def _can_cite(item: MemoryItem) -> bool:
 def _long_term_memory_ids(uid: str, memory_ids: Iterable[str], *, db_client: Any) -> Set[str]:
     items = _graph_memory_items(uid, memory_ids, db_client=db_client)
     return {item.memory_id for item in items if _can_cite(item)}
-
-
-def _chat_graph(uid: str, query: str, *, db_client: Any) -> Tuple[Dict[str, Any], Set[str]]:
-    labels: kg_db.AssertionLabels = {}
-    graph = kg_db.get_knowledge_graph(uid, db_client=db_client, assertion_labels=labels)
-    # A miss must not trigger an extra batch of memory reads.
-    term = (query or "").strip().lower()
-    if not term or not any(term in name.lower() for names in labels.values() for name in names.values()):
-        return {}, set()
-
-    edges = graph["edges"]
-    refs = (mid for edge in edges for mid in edge["memory_ids"])
-    items = [item for item in _graph_memory_items(uid, refs, db_client=db_client) if _can_cite(item)]
-    current = {(item.memory_id, item.graph_assertion_id, item.item_revision) for item in items if item.graph_ready}
-    # Assertions arrive in commit order. Keep the latest confirmed name even
-    # for a person, without reusing any display name or aliases from the map.
-    nodes: List[GraphNode] = []
-    for node in graph["nodes"]:
-        names = [name for key, name in labels.get(node["id"], {}).items() if key in current]
-        if names:
-            nodes.append({**node, "label": names[-1], "aliases": []})
-    return {"nodes": nodes, "edges": edges}, {item.memory_id for item in items}
 
 
 def _normalize_hops(requested: int) -> Tuple[int, bool]:
@@ -238,35 +224,107 @@ def traverse_knowledge_graph(
         result.skipped_reason = "invalid_uid"
         return result
 
-    allowed_memory_ids = None
+    supplied = graph is not None
+    sources: kg_db.AssertionSources = {}
     if graph is None:
-        graph, allowed_memory_ids = _chat_graph(uid, entity_query, db_client=client)
+        graph = kg_db.get_knowledge_graph(uid, db_client=client, assertion_sources=sources)
 
     raw_nodes = graph.get("nodes")
     raw_edges = graph.get("edges")
     nodes = cast(List[GraphNode], raw_nodes) if isinstance(raw_nodes, list) else []
     edges = cast(List[GraphEdge], raw_edges) if isinstance(raw_edges, list) else []
+    result.seed_node_ids = _resolve_seed_node_ids(nodes, entity_query)
+    serve_current = os.getenv("KG_CHAT_LABELS_MODE", "count") == "current"
+    if serve_current and not result.seed_node_ids:
+        # Count mode never expands the original lookup on a miss.
+        result.seed_node_ids = kg_chat_labels.current_seeds(sources, entity_query)
+
+    # Only edge references can contribute to a triple; unrelated corpus rows
+    # cannot affect traversal. Do not truncate references: batch all of them.
+    referenced_ids = (
+        memory_id
+        for edge in edges
+        if isinstance((raw_ids := edge.get("memory_ids")), list)
+        for memory_id in cast(List[Any], raw_ids)
+        if isinstance(memory_id, str)
+    )
+    allowed_memory_ids = _long_term_memory_ids(uid, referenced_ids, db_client=client) if result.seed_node_ids else set()
+    # Select citations before spending the source budget. Firestore returns
+    # them unordered, so restore traversal order before picking the first 100.
+    triples = _walk(result, nodes, edges, allowed_memory_ids)
+    cited = list(dict.fromkeys(mid for triple in triples for mid in triple.memory_ids))
+    latest = {item.memory_id: item for item in _graph_memory_items(uid, cited, db_client=client) if _can_cite(item)}
+    ordered = [latest[mid] for mid in cited if mid in latest]
+    visible = visible_citations(uid, ordered, client=client)
+    if visible is None:
+        result.seed_node_ids = []
+        result.skipped_reason = "access_unavailable"
+        return result
+
+    # Re-walk only checked sources. Removing a bridge must also disconnect
+    # second-hop facts. No additional documents are read for this walk.
+    result.triples = triples if len(visible) == len(cited) else _walk(result, nodes, edges, set(visible))
+    _attach_citations(result, nodes, visible)
+    if supplied:
+        return result
+
+    try:
+        candidate, kept = _current_names(result, sources, visible)
+        if not serve_current:
+            kg_chat_labels.observe(len(result.triples), len(candidate.triples), kept, bool(candidate.seed_node_ids))
+    except Exception:
+        kg_chat_labels.observe_error()
+        if serve_current:
+            return TraversalResult(entity_query, hops, effective_hops, hops_capped, skipped_reason="access_unavailable")
+        return result
+    return candidate if serve_current else result
+
+
+def _attach_citations(result: TraversalResult, nodes: List[GraphNode], visible: Dict[str, MemoryItem]) -> None:
+    used = {node for t in result.triples for node in (t.source_id, t.target_id)}
+    result.nodes = sorted((node for node in nodes if node.get("id") in used), key=lambda node: node["id"])
+    for mid in dict.fromkeys(mid for t in result.triples for mid in t.memory_ids):
+        result.memory_citations.append({"memory_id": mid, "content": (visible[mid].content or "").strip()})
+
+
+def _current_names(
+    original: TraversalResult, sources: kg_db.AssertionSources, visible: Dict[str, MemoryItem]
+) -> Tuple[TraversalResult, Tuple[int, int, int]]:
+    # Reuse the exact relationships and checked items behind this answer.
+    # Follow only paths reachable from a name confirmed on an original endpoint.
+    links = [(t.source_id, t.target_id, t.relation, t.memory_ids) for t in original.triples]
+    nodes, edges, supported, named, origins = kg_chat_labels.current_graph(links, sources, visible)
+    candidate = replace(
+        original,
+        seed_node_ids=_resolve_seed_node_ids(nodes, original.entity_query),
+        nodes=[],
+        triples=[],
+        memory_citations=[],
+    )
+    candidate.triples = _walk(candidate, nodes, edges, set(visible))
+    _attach_citations(candidate, nodes, visible)
+    retained = {
+        index
+        for triple in candidate.triples
+        for mid in triple.memory_ids
+        for index in origins[(frozenset((triple.source_id, triple.target_id)), triple.relation, mid)]
+    }
+    return candidate, (len(supported), len(named), len(retained))
+
+
+def _walk(
+    result: TraversalResult, nodes: List[GraphNode], edges: List[GraphEdge], allowed_memory_ids: Set[str]
+) -> List[GraphTriple]:
+    if not result.seed_node_ids or not allowed_memory_ids:
+        return []
+    effective_hops = result.effective_hops
     nodes_by_id: Dict[str, GraphNode] = {
         node_id: node for node in nodes if isinstance((node_id := node.get("id")), str)
     }
-    result.seed_node_ids = _resolve_seed_node_ids(nodes, entity_query)
-    if not result.seed_node_ids:
-        return result
-
-    if allowed_memory_ids is None:
-        referenced_ids = (
-            memory_id
-            for edge in edges
-            if isinstance((raw_ids := edge.get("memory_ids")), list)
-            for memory_id in cast(List[Any], raw_ids)
-            if isinstance(memory_id, str)
-        )
-        allowed_memory_ids = _long_term_memory_ids(uid, referenced_ids, db_client=client)
     adjacency = _build_adjacency(edges)
     visited_nodes: Set[str] = set()
     collected_edge_ids: Set[str] = set()
     collected_triples: List[GraphTriple] = []
-    collected_node_ids: Set[str] = set(result.seed_node_ids)
 
     frontier: List[Tuple[str, int]] = [(node_id, 0) for node_id in result.seed_node_ids]
     for node_id in result.seed_node_ids:
@@ -295,34 +353,15 @@ def traverse_knowledge_graph(
 
             neighbor_id = edge.get("target_id")
             if neighbor_id:
-                collected_node_ids.add(neighbor_id)
                 if neighbor_id not in visited_nodes and depth + 1 < effective_hops:
                     visited_nodes.add(neighbor_id)
                     frontier.append((neighbor_id, depth + 1))
 
-    result.triples = collected_triples
-    result.nodes = [nodes_by_id[node_id] for node_id in sorted(collected_node_ids) if node_id in nodes_by_id]
-
-    cited_ids: List[str] = []
-    seen_citations: Set[str] = set()
-    for triple in collected_triples:
-        for memory_id in triple.memory_ids:
-            if memory_id not in seen_citations:
-                seen_citations.add(memory_id)
-                cited_ids.append(memory_id)
-
-    if cited_ids:
-        items_by_id = {item.memory_id: item for item in _graph_memory_items(uid, cited_ids, db_client=client)}
-        for memory_id in cited_ids:
-            item = items_by_id.get(memory_id)
-            if item and _can_cite(item):
-                result.memory_citations.append({"memory_id": memory_id, "content": (item.content or "").strip()})
-
-    return result
+    return collected_triples
 
 
 def format_traversal_result(result: TraversalResult) -> str:
-    if result.skipped_reason == "invalid_uid":
+    if result.skipped_reason in {"invalid_uid", "access_unavailable"}:
         return "Knowledge graph traversal is unavailable for this account."
 
     if not result.seed_node_ids:
