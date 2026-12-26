@@ -121,6 +121,21 @@ class OmiSettingsGroup extends StatelessWidget {
   }
 }
 
+/// A still 8pt dot saying what state a connection is in: pass a status colour, or
+/// [OmiColors.textTertiary] when there is nothing to do. For something live now use `OmiLiveDot`.
+class OmiStatusDot extends StatelessWidget {
+  const OmiStatusDot(this.color, {super.key});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      );
+}
+
 /// One settings row: leading icon, title, optional subtitle, and one trailing element — a chevron
 /// (navigates), a switch ([OmiSettingsRow.toggle]), a value text, or a custom widget.
 ///
@@ -134,6 +149,7 @@ class OmiSettingsRow extends StatelessWidget {
     required this.title,
     this.leading,
     this.subtitle,
+    this.subtitleLeading,
     this.value,
     this.trailing,
     this.onTap,
@@ -152,6 +168,7 @@ class OmiSettingsRow extends StatelessWidget {
     this.subtitle,
   })  : toggleValue = value,
         onToggle = onChanged,
+        subtitleLeading = null,
         value = null,
         trailing = null,
         onTap = null,
@@ -165,6 +182,10 @@ class OmiSettingsRow extends StatelessWidget {
   final Widget? leading;
 
   final String? subtitle;
+
+  /// A small state mark (an [OmiStatusDot] or a 14pt icon) before [subtitle]. Decorative: the
+  /// subtitle says the state in words.
+  final Widget? subtitleLeading;
 
   /// Current value shown trailing in secondary text ("English", "Off"). Ellipsized so the title
   /// always keeps at least 40% of the row.
@@ -230,7 +251,18 @@ class OmiSettingsRow extends StatelessWidget {
                       Text(title, style: OmiType.body.copyWith(color: titleColor)),
                       if (subtitle != null) ...[
                         const SizedBox(height: 2),
-                        Text(subtitle!, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+                        if (subtitleLeading == null)
+                          Text(subtitle!, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary))
+                        else
+                          Row(
+                            children: [
+                              ExcludeSemantics(child: subtitleLeading!),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(subtitle!, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+                              ),
+                            ],
+                          ),
                       ],
                       if (stackValue) ...[
                         const SizedBox(height: OmiSpacing.xxs),

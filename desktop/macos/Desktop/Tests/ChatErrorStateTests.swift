@@ -430,7 +430,7 @@ final class ChatErrorStateTests: XCTestCase {
     let source = try sourceFile("AuthService.swift")
     XCTAssertTrue(source.contains("validateSavedSessionAfterFirebaseNil()"))
     XCTAssertFalse(source.contains("Keeping saved session (not overriding isSignedIn)"))
-    XCTAssertTrue(source.contains("skipping REST validation while launch restore is in flight"))
+    XCTAssertTrue(source.contains("skipping REST validation while launch restore or sign-out is in flight"))
   }
 
   func testChatSignInRecoveryDoesNotDuplicatePlanRefresh() throws {

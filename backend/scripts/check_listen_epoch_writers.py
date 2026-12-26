@@ -327,10 +327,6 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Sets deleted/discarded on created rows (:592) and tx.set restores full prior rows (:601). No status fence, so a row could be in_progress. One txn covers SEVERAL cids (ids)',
     ),
-    'backend/database/daily_summaries.py::set_daily_summary_generation_status': _writer(
-        NOT_LIVE,
-        '(1) writes users/{uid}/daily_summary_generation/{date} (daily_summaries.py:362)',
-    ),
     'backend/database/frame_requests.py::attach_frame_request_to_conversation': _writer(
         NOT_LIVE,
         "(2) conversation row gets only has_content/has_photos (frame_requests.py:343). 'discarded' at :336 is in the photo subdoc payload",
@@ -509,6 +505,14 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/sync_jobs.py::create_sync_job': _writer(
         NOT_LIVE,
         '(1) Redis job JSON (sync_jobs.py:253)',
+    ),
+    'backend/database/shopify_prepaid_grants.py::claim_grant': _writer(
+        NOT_LIVE,
+        '(1) writes the shopify_prepaid_grants doc and users/{uid}.subscription_promo',
+    ),
+    'backend/database/shopify_prepaid_grants.py::revoke_grant': _writer(
+        NOT_LIVE,
+        '(1) writes the shopify_prepaid_grants doc and users/{uid}.subscription_promo',
     ),
     'backend/database/users.py::ensure_backend_onboarding_admission': _writer(
         NOT_LIVE,

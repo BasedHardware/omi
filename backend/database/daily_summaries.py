@@ -39,6 +39,7 @@ from utils.other.list_budget import ListReadBudget, budgeted_document_get, budge
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
 from database.conversation_sources import shared_summary_source_gone, visible_records
+from database.live_account_writes import set_for_account
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined, utc_datetime
 import logging
 from ._client import db, get_firestore_client
@@ -135,7 +136,7 @@ def create_daily_summary(uid: str, summary_data: Dict[str, Any]) -> str:
     """
     user_ref = db.collection('users').document(uid)
     summary_ref = user_ref.collection(DAILY_SUMMARIES_COLLECTION).document(summary_data['id'])
-    summary_ref.set(summary_data)
+    set_for_account(uid, summary_ref, summary_data, client=db, during_grace=True)
     return summary_data['id']
 
 
@@ -284,7 +285,7 @@ def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]
     # fresh UUID, and we don't want that leaking into the stored payload
     # where readers key off summary['id'].
     payload: Dict[str, Any] = {**summary_data, 'id': summary_id}
-    summary_ref.set(payload)
+    set_for_account(uid, summary_ref, payload, client=db, during_grace=True)
 
 
 def mark_daily_summary_delivery_completed(uid: str, summary_id: str, *, firestore_client: Any = None) -> bool:
@@ -451,6 +452,6 @@ def get_daily_summary_generation_status(
 
 def set_daily_summary_generation_status(uid: str, date: str, status: str, *, firestore_client: Any = None) -> None:
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    client.collection('users').document(uid).collection('daily_summary_generation').document(date).set(
-        {'status': status, 'updated_at': datetime.now(timezone.utc), 'generated_at': None}
-    )
+    status_ref = client.collection('users').document(uid).collection('daily_summary_generation').document(date)
+    fields = {'status': status, 'updated_at': datetime.now(timezone.utc), 'generated_at': None}
+    set_for_account(uid, status_ref, fields, client=client, during_grace=True)

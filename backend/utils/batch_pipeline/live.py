@@ -851,11 +851,7 @@ async def _manual_finish_admitted(
 async def _native_record_cohort_contains(uid: str, *, go_owns: bool = False) -> bool:
     # A cold or expired synchronous check on the event loop schedules the read
     # and immediately denies. Join that bounded refresh, then check the grant.
-    if (
-        default_on('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED')
-        and not protected_native_record_enabled(uid)
-        and external_native_record_candidate(uid)
-    ):
+    if not protected_native_record_enabled(uid) and external_native_record_candidate(uid):
         await warm_ramp()
     return go_native_record.native_record_cohort_contains(uid, go_owns=go_owns)
 

@@ -5,12 +5,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Connect {{ app_name }} to Omi</title>
-    <!-- Include Firebase SDKs -->
-    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
-    <!-- Include FirebaseUI for easy login UI, or use custom Firebase auth calls -->
-    <script src="https://www.gstatic.com/firebasejs/ui/6.0.1/firebase-ui-auth.js"></script>
-    <link type="text/css" rel="stylesheet" href="https://www.gstatic.com/firebasejs/ui/6.0.1/firebase-ui-auth.css" />
     {% include "_oauth_shared_styles.html" %}
 </head>
 
@@ -119,6 +113,8 @@
                     </form>
                     <div class="oauth-divider" id="social-sign-in-divider">or continue with</div>
                     <div id="firebaseui-auth-container"></div>
+                    <p class="oauth-subtitle" id="in-app-browser-note" style="text-align: center" hidden>If Google or Apple does not open here, open
+                        this page in your browser.</p>
                     <div class="loader" id="loader" role="status" aria-live="polite">
                         <span class="spinner" aria-hidden="true"></span>
                         <span>Connecting…</span>
@@ -160,9 +156,6 @@
             projectId: "{{ firebase_project_id }}"
         };
 
-        // Initialize Firebase
-        firebase.initializeApp(firebaseConfig);
-
         const loader = document.getElementById('loader');
         const errorMessage = document.getElementById('error-message');
         const errorText = document.getElementById('error-text');
@@ -192,6 +185,11 @@
             emailSignInForm.style.display = 'grid';
             socialSignInDivider.style.display = 'flex';
             firebaseUiContainer.style.display = 'block';
+            // FirebaseUI removes its buttons once a sign-in succeeds. Bring them back so
+            // the person can pick another account.
+            if (ui && !firebaseUiContainer.childElementCount) {
+                showProviders({ provider: 'google.com', customParameters: { prompt: 'select_account' } });
+            }
         }
 
         function showSignInError() {
@@ -219,7 +217,10 @@
             })
                 .then(response => {
                     if (!response.ok) {
-                        return response.json().then(err => { throw new Error(err.detail || 'Authentication failed'); });
+                        // The detail is not always a sentence, and a gateway may not answer in JSON.
+                        return response.json().catch(() => ({})).then(err => {
+                            throw new Error(typeof err.detail === 'string' ? err.detail : 'We could not complete sign-in. Please try again.');
+                        });
                     }
                     return response.json();
                 })
@@ -246,20 +247,12 @@
                 });
         }
 
-        function isAppleDevice() {
-            return /Mac|iPod|iPhone|iPad/.test(navigator.platform);
-        }
-
-        let signInOptions = [
-            firebase.auth.GoogleAuthProvider.PROVIDER_ID,
-        ];
-
-        if (isAppleDevice()) {
-            signInOptions.push('apple.com');
-        }
-
         emailSignInForm.addEventListener('submit', function (event) {
             event.preventDefault();
+            if (!authReady) {
+                showLibraryError();
+                return;
+            }
             clearError();
 
             if (!emailInput.value.trim() || !passwordInput.value) {
@@ -279,30 +272,116 @@
                 });
         });
 
-        const uiConfig = {
-            signInFlow: 'popup', // Use popup flow instead of redirect
-            signInSuccessUrl: null, // We will handle redirect manually
-            signInOptions: signInOptions,
-            callbacks: {
-                signInSuccessWithAuthResult: function (authResult, redirectUrlParam) {
-                    finishSignIn(authResult.user);
-                    return false;
-                },
-                signInFailure: function (error) {
-                    showError('Sign-in failed. Please try again.');
-                },
-                uiShown: function () {
-                    setLoading(false);
-                }
+        let ui = null;
+        let authReady = false;
+
+        function showLibraryError() {
+            showError('Sign-in could not load. Check your connection, turn off any content blocker for this page, then reload it.');
+        }
+
+        function explainProviderError(code) {
+            if (code === 'auth/cancelled-popup-request') {
+                return; // A newer sign-in window replaced this one.
             }
-        };
+            if (code === 'auth/popup-closed-by-user' || code === 'auth/user-cancelled') {
+                showError('Sign-in was not finished. Choose Google or Apple to try again.');
+            } else if (code === 'auth/account-exists-with-different-credential') {
+                showError('This email already signs in to Omi another way. Use the way you signed in before.');
+            } else if (code === 'auth/web-storage-unsupported' || code === 'auth/operation-not-supported-in-this-environment') {
+                showError('Google and Apple sign-in do not work in this browser. Open this page in another browser.');
+            } else {
+                showError('Sign-in failed. Please try again.');
+            }
+        }
 
-        // Initialize the FirebaseUI Widget using Firebase.
-        const ui = new firebaseui.auth.AuthUI(firebase.auth());
-        // The start method will wait until the DOM is loaded.
-        ui.start('#firebaseui-auth-container', uiConfig);
+        // FirebaseUI stays silent when the window is closed, and breaks when the email
+        // belongs to another provider. Explain those here and hand it a code it ignores.
+        // It keeps handling a blocked pop-up itself, by redirecting this page.
+        function explainProviderErrors(returningFromRedirect) {
+            const auth = firebase.auth.Auth.prototype;
+            const signInWithPopup = auth.signInWithPopup;
+            const getRedirectResult = auth.getRedirectResult;
+            auth.signInWithPopup = function (provider) {
+                clearError();
+                return signInWithPopup.call(this, provider).catch(function (error) {
+                    if (error.code === 'auth/popup-blocked') {
+                        throw error;
+                    }
+                    explainProviderError(error.code);
+                    throw { code: 'auth/popup-closed-by-user' };
+                });
+            };
+            auth.getRedirectResult = function () {
+                return getRedirectResult.call(this).then(function (result) {
+                    if (returningFromRedirect && !result.user) {
+                        showError('Sign-in was not finished. Allow pop-ups for this page and try again, or open it in another browser.');
+                    }
+                    return result;
+                }, function (error) {
+                    explainProviderError(error.code);
+                    return { user: null, credential: null };
+                }).finally(function () {
+                    returningFromRedirect = false;
+                });
+            };
+        }
 
+        function showProviders(google) {
+            ui.start('#firebaseui-auth-container', {
+                signInFlow: 'popup', // Use popup flow instead of redirect
+                signInSuccessUrl: null, // We will handle redirect manually
+                // Offer Apple on every platform: accounts created with Apple on iOS must be able
+                // to sign in from Windows, Linux and Android browsers too.
+                signInOptions: [google, 'apple.com'],
+                callbacks: {
+                    signInSuccessWithAuthResult: function (authResult) {
+                        finishSignIn(authResult.user);
+                        return false;
+                    },
+                    uiShown: function () {
+                        setLoading(false);
+                    }
+                }
+            });
+        }
+
+        function startSignIn() {
+            clearTimeout(libraryTimeout);
+            if (!window.firebase || !firebase.auth) {
+                showLibraryError();
+                return;
+            }
+            firebase.initializeApp(firebaseConfig);
+            authReady = true;
+            if (!window.firebaseui) {
+                showLibraryError();
+                return;
+            }
+            clearError();
+            ui = new firebaseui.auth.AuthUI(firebase.auth());
+            explainProviderErrors(ui.isPendingRedirect());
+            showProviders(firebase.auth.GoogleAuthProvider.PROVIDER_ID);
+        }
+
+        // Android marks a browser inside another app with "; wv". Such a browser can
+        // replace this page with the provider's page and never come back.
+        document.getElementById('in-app-browser-note').hidden = !/; wv\)/.test(navigator.userAgent);
+
+        // Coming back from the app can restore this page as it was left, still connecting.
+        window.addEventListener('pageshow', function (event) {
+            if (event.persisted) {
+                window.location.reload();
+            }
+        });
+
+        // The page is readable while the libraries below load, or fail to.
+        const libraryTimeout = setTimeout(showLibraryError, 10000);
     </script>
+    <link type="text/css" rel="stylesheet" href="https://www.gstatic.com/firebasejs/ui/6.0.1/firebase-ui-auth.css" />
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/ui/6.0.1/firebase-ui-auth.js"></script>
+    <script>startSignIn();</script>
 </body>
 
 </html>

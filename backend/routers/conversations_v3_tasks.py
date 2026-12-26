@@ -1,5 +1,6 @@
 """Authenticated internal builder/sweep routes; no public or client control plane."""
 
+import asyncio
 import logging
 import os
 from typing import Literal
@@ -19,6 +20,7 @@ from utils.conversations.v3 import (
     memory,
     metrics,
     pass_budget,
+    recovery_sweep,
     service,
     triggers,
     wake_attribution,
@@ -242,15 +244,24 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
     return {'outcome': outcome}
 
 
+async def _start_planned():
+    try:
+        async with asyncio.timeout(recovery_sweep.BACKFILL_SECONDS):
+            return await backfill.start_planned()
+    except TimeoutError as error:
+        recovery_sweep.failure('backfill', error)
+        raise service.SweepIncomplete('v3 planned backfills timed out') from error
+
+
 @router.post('/v1/conversations-v3/sweep', include_in_schema=False)
 async def sweep(_retry: int = Depends(verify_cloud_tasks_oidc)):
     try:
         enqueued = await service.sweep()
     except service.SweepIncomplete:
         # Planned backfills still get their turn; the scheduler still sees the failure.
-        await backfill.start_planned()
+        await _start_planned()
         raise
-    return {'enqueued': enqueued, 'backfill_started': await backfill.start_planned()}
+    return {'enqueued': enqueued, 'backfill_started': await _start_planned()}
 
 
 class BackfillRequest(BaseModel):
