@@ -123,7 +123,8 @@ Deploy in this order:
    and `backend-sync-backfill` to 100%. `backend-sync` runs the save and erasure
    tasks; any of the first three can hold the purge lease and dispatch erasures.
    v3 purges of Go recordings wait from here until step 3.
-3. Install `workerd`. Saving is on by default.
+3. Install `workerd`. Production keeps saving off (`intake.saveSessionAudio`), so finished recordings stay owed until the
+   playback saver runs; steps 4 and 5 apply once saving is on.
 4. In the first hour read `omi_go_session_audio_sessions_total` (saves),
    `omi_go_session_audio_listings_total` (bucket listings) and
    `omi_go_session_audio_chunks_total{outcome="stored"}` (objects written).
