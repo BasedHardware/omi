@@ -384,18 +384,17 @@ def test_a_begun_recording_goes_on_a_minute_after_one_refusal(world, monkeypatch
     merge = OrderedMerge(world.store, catch_up_depth=0)
     assert merge.commit_next(OWNER, world.now)['segment_id'] == 'a'
     world.piece('early', DEC - 3600, 10, upload='u0')
-    row = world.store.rows['owners', owner_key(OWNER)]
     if stop == 'list':
         world.store.rows['backlog_release', 'gate'].update(schema_version=2, mode='allowlist_only', owner_keys=[])
     elif stop == 'budget':
         world.open()
         world.store.rows['backlog_release', 'gate'].update(rate_per_hour=1, tokens_used=1)
     else:
-        row['projection_watermark'] = 7
+        world.store.rows['owners', owner_key(OWNER)]['projection_watermark'] = 7
     assert merge.commit_next(OWNER, world.now) is None
     assert world.refusal() == {'list': 'allowlist', 'budget': 'rate', 'projection': 'projection'}[stop]
     world.open()
-    row.pop('projection_watermark', None)
+    world.store.rows['owners', owner_key(OWNER)].pop('projection_watermark', None)
     went = []
     for _ in range(4):  # The pump comes back every 20 seconds.
         entry = merge.commit_next(OWNER, world.now)
