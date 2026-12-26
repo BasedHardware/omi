@@ -4885,7 +4885,7 @@
     "deviceCatchUpFromOmi": "dari Omi Anda",
     "onTheWayMovingFromOmi": "Memindahkan audio dari Omi ke ponsel ini. Percakapan akan terisi seiring audio tiba.",
     "paywallTrialSavePercent": "Hemat {percent}%",
-    "localAudioKeepDays": "{days} hari",
+    "localAudioKeepDays": "{days, plural, one{{days} hari} two{{days} hari} few{{days} hari} many{{days} hari} other{{days} hari}}",
     "permissionPrimingNotificationsSample": "Percakapan Anda dengan Sam: 3 tindak lanjut untuk dikirim",
     "pairingConnectFailed": "Tidak dapat terhubung. Pastikan lampunya merah dan perangkat berada di dekat ponsel Anda, atau pilih perangkat lain.",
     "permissionPrimingLocationBody": "Omi mencatat lokasi setiap percakapan agar Anda bisa menemukannya lagi berdasarkan tempat. Anda bisa mengubahnya kapan saja di Setelan.",

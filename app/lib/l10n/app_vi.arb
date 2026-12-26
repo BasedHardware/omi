@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "từ Omi của bạn",
     "onTheWayMovingFromOmi": "Đang chuyển âm thanh từ Omi sang điện thoại này. Các cuộc trò chuyện sẽ xuất hiện khi âm thanh được chuyển đến.",
     "paywallTrialSavePercent": "Tiết kiệm {percent}%",
-    "localAudioKeepDays": "{days} ngày",
+    "localAudioKeepDays": "{days, plural, one{{days} ngày} two{{days} ngày} few{{days} ngày} many{{days} ngày} other{{days} ngày}}",
     "permissionPrimingNotificationsSample": "Đoạn chat với Sam: 3 tin nhắn cần gửi tiếp",
     "pairingConnectFailed": "Không thể kết nối. Kiểm tra xem đèn có màu đỏ và thiết bị có ở cạnh điện thoại không, hoặc chọn thiết bị khác.",
     "permissionPrimingLocationBody": "Omi ghi lại địa điểm diễn ra mỗi cuộc trò chuyện để bạn có thể tìm lại sau này theo địa điểm. Bạn có thể thay đổi bất cứ lúc nào trong Cài đặt.",

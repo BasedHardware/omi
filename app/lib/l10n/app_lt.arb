@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "iš jūsų Omi",
     "onTheWayMovingFromOmi": "Garso įrašai perkeliami iš jūsų Omi į šį telefoną. Pokalbiai pildomi jiems atkeliaujant.",
     "paywallTrialSavePercent": "Sutaupykite {percent}%",
-    "localAudioKeepDays": "{days} dienų",
+    "localAudioKeepDays": "{days, plural, one{{days} diena} two{{days} dienos} few{{days} dienos} many{{days} dienų} other{{days} dienų}}",
     "permissionPrimingNotificationsSample": "Jūsų pokalbis su Samu: 3 tolesni veiksmai, kuriuos reikia išsiųsti",
     "pairingConnectFailed": "Nepavyko prisijungti. Patikrinkite, ar lemputė raudona ir įrenginys yra šalia telefono, arba pasirinkite kitą įrenginį.",
     "permissionPrimingLocationBody": "Omi pažymi, kur vyko kiekvienas pokalbis, kad vėliau galėtumėte jį rasti pagal vietą. Tai bet kada galite pakeisti nustatymuose.",

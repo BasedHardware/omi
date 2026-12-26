@@ -12299,7 +12299,7 @@
     "consentPromiseOpenSource": "Omi اوپن سورس ہے، اس لیے کوئی بھی دیکھ سکتا ہے کہ یہ کیا کرتا ہے۔",
     "deviceCatchUpFromOmi": "آپ کے Omi سے",
     "paywallTrialSavePercent": "{percent}% بچائیں",
-    "localAudioKeepDays": "{days} دن",
+    "localAudioKeepDays": "{days, plural, one{{days} دن} two{{days} دن} few{{days} دن} many{{days} دن} other{{days} دن}}",
     "permissionPrimingNotificationsSample": "Sam کے ساتھ آپ کی چیٹ: بھیجنے کے لیے 3 فالو اپس",
     "firstMemoryListeningDevice": "آپ کے Omi کے ذریعے سن رہا ہے",
     "permissionPrimingBackgroundTitle": "Omi کو پس منظر میں کام کرنے دیں",

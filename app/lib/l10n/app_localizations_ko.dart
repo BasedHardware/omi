@@ -4642,7 +4642,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      '최근 7일은 최대 2GB의 최근 오디오를 보관합니다. 클라우드 사본이 확인되지 않은 오디오는 더 오래 보관될 수 있습니다. 항상은 저장된 녹음 파일의 자동 삭제를 끕니다.';
+      '최근 7일을 선택하면 보통 최근 오디오를 2GB까지 보관합니다. 클라우드 사본이 확인되지 않은 오디오는 더 오래 보관될 수 있습니다. 항상을 선택하면 저장된 녹음이 자동으로 삭제되지 않습니다.';
 
   @override
   String get cloudStorageEnabled => '클라우드 저장소 활성화됨';
@@ -15844,7 +15844,16 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days일';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days일',
+      many: '$days일',
+      few: '$days일',
+      two: '$days일',
+      one: '$days일',
+    );
+    return '$_temp0';
   }
 
   @override

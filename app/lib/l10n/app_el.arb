@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "από το Omi σου",
     "onTheWayMovingFromOmi": "Μεταφέρουμε ήχο από το Omi σου σε αυτό το τηλέφωνο. Οι συνομιλίες θα εμφανίζονται καθώς φτάνουν.",
     "paywallTrialSavePercent": "Εξοικονομήστε {percent}%",
-    "localAudioKeepDays": "{days} ημέρες",
+    "localAudioKeepDays": "{days, plural, one{{days} ημέρα} two{{days} ημέρες} few{{days} ημέρες} many{{days} ημέρες} other{{days} ημέρες}}",
     "permissionPrimingNotificationsSample": "Η συνομιλία σου με τον Sam: 3 υπενθυμίσεις για αποστολή",
     "pairingConnectFailed": "Δεν ήταν δυνατή η σύνδεση. Ελέγξτε ότι το φως του είναι κόκκινο και ότι βρίσκεται δίπλα στο τηλέφωνό σας ή επιλέξτε άλλη συσκευή.",
     "permissionPrimingLocationBody": "Το Omi σημειώνει πού έγινε κάθε συνομιλία, ώστε να μπορείς να τη βρεις αργότερα με βάση την τοποθεσία. Μπορείς να το αλλάξεις ανά πάσα στιγμή στις Ρυθμίσεις.",

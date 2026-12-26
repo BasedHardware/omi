@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "fra Omi-enheten din",
     "onTheWayMovingFromOmi": "Lyden flyttes fra Omi-enheten din til denne telefonen. Samtalene fylles ut etter hvert som lyden kommer fram.",
     "paywallTrialSavePercent": "Spar {percent}%",
-    "localAudioKeepDays": "{days} dager",
+    "localAudioKeepDays": "{days, plural, one{{days} dag} two{{days} dager} few{{days} dager} many{{days} dager} other{{days} dager}}",
     "permissionPrimingNotificationsSample": "Samtalen din med Sam: 3 oppfølginger som skal sendes",
     "pairingConnectFailed": "Kunne ikke koble til. Kontroller at lyset er rødt og at den er ved siden av telefonen, eller velg en annen enhet.",
     "permissionPrimingLocationBody": "Omi noterer hvor hver samtale fant sted, så du kan finne den igjen etter sted. Du kan endre dette når som helst i Innstillinger.",

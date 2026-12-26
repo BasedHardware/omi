@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "Omiから",
     "onTheWayMovingFromOmi": "Omiからこのスマートフォンに音声を転送中です。音声が届くと会話が順次反映されます。",
     "paywallTrialSavePercent": "{percent}%お得",
-    "localAudioKeepDays": "{days}日間",
+    "localAudioKeepDays": "{days, plural, one{{days}日} two{{days}日間} few{{days}日間} many{{days}日間} other{{days}日間}}",
     "permissionPrimingNotificationsSample": "Samとの会話：送信するフォローアップが3件",
     "pairingConnectFailed": "接続できませんでした。ランプが赤色で、デバイスがスマートフォンのすぐそばにあることを確認するか、別のデバイスを選択してください。",
     "permissionPrimingLocationBody": "Omiは会話ごとに場所を記録するので、後から場所で検索できます。この設定はいつでも設定から変更できます。",

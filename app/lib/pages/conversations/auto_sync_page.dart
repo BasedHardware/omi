@@ -7,6 +7,7 @@ import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/local_storage_page.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart'
     show AutoUploadOffLine, walAttentionLabel, walWaitingLabel;
@@ -151,7 +152,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                       DeviceStorageCard(status: ringStatus),
                     ],
                     const SizedBox(height: 32),
-                    _buildStorageSettings(syncProvider),
+                    ListenableBuilder(
+                        listenable: AnalyticsManager().featureFlagRefreshes,
+                        builder: (_, __) => _buildStorageSettings(syncProvider)),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
                       _buildFilterChips(syncProvider.derivedWals.pendingNonConversationSeconds),
@@ -1239,28 +1242,30 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
     showOfflineSyncStorageSheet(
       context: context,
-      builder: (sheetContext) => OfflineSyncStorageSheet(
-        amounts: amounts,
-        onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
-        onDeletePendingOnPhone: () => clear(sheetContext, StorageClearScope.notUploadedPhone),
-        onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
-        onDeleteSavedBackups: () => clear(sheetContext, StorageClearScope.savedBackups),
-        onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
-        footer: !usesLegacyAudioRemoval
-            ? null
-            : _AutoRemoveRow(
-                initialValue: SharedPreferencesUtil().autoRemoveSyncedCopies,
-                onChanged: (value) async {
-                  SharedPreferencesUtil().autoRemoveSyncedCopies = value;
-                  if (value) {
-                    // Apply immediately: expired copies should not wait for the next
-                    // sync pass or app restart.
-                    await provider.applySyncedCopyRetention();
-                  }
-                  if (mounted) setState(() {});
-                },
-              ),
-      ),
+      builder: (sheetContext) => ListenableBuilder(
+          listenable: AnalyticsManager().featureFlagRefreshes,
+          builder: (_, __) => OfflineSyncStorageSheet(
+                amounts: amounts,
+                onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
+                onDeletePendingOnPhone: () => clear(sheetContext, StorageClearScope.notUploadedPhone),
+                onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
+                onDeleteSavedBackups: () => clear(sheetContext, StorageClearScope.savedBackups),
+                onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
+                footer: !usesLegacyAudioRemoval
+                    ? null
+                    : _AutoRemoveRow(
+                        initialValue: SharedPreferencesUtil().autoRemoveSyncedCopies,
+                        onChanged: (value) async {
+                          SharedPreferencesUtil().autoRemoveSyncedCopies = value;
+                          if (value) {
+                            // Apply immediately: expired copies should not wait for the next
+                            // sync pass or app restart.
+                            await provider.applySyncedCopyRetention();
+                          }
+                          if (mounted) setState(() {});
+                        },
+                      ),
+              )),
     );
   }
 

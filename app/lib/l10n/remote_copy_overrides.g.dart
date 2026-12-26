@@ -4940,7 +4940,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'livePreviewBehind': ['duration'],
     'liveTranscribedUpTo': ['time'],
     'loadMoreRemaining': ['count'],
-    'localAudioKeepDays': ['days'],
     'lowBatteryAlertBody': ['level'],
     'makeItemPrivateExplanation': ['item'],
     'makeItemPrivateQuestion': ['item'],
@@ -5299,6 +5298,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'homeOlderNotesTitle',
     'homeUnresolvedTasks',
     'itemLinkListTitle',
+    'localAudioKeepDays',
     'lockedTasksKept',
     'memoriesCount',
     'monthsFreeBadge',
@@ -14358,10 +14358,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get localAudioKeepCurrentSubtitle =>
       RemoteCopy.active?.text('localAudioKeepCurrentSubtitle', localeName) ?? super.localAudioKeepCurrentSubtitle;
-
-  @override
-  String localAudioKeepDays(int days) =>
-      RemoteCopy.active?.format('localAudioKeepDays', localeName, [days]) ?? super.localAudioKeepDays(days);
 
   @override
   String get localAudioKeepRecent =>

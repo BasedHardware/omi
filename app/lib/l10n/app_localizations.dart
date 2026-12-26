@@ -28308,7 +28308,7 @@ abstract class AppLocalizations {
   /// 'Keep audio on phone' row value and current-setting label for an older install that removes synced audio after a number of days. {days} is a whole number like 30.
   ///
   /// In en, this message translates to:
-  /// **'{days} days'**
+  /// **'{days, plural, one{{days} day} two{{days} days} few{{days} days} many{{days} days} other{{days} days}}'**
   String localAudioKeepDays(int days);
 
   /// 'Keep audio on phone' row value and current-setting label for an older install that keeps synced audio on the phone until the user deletes it.

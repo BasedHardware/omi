@@ -4885,7 +4885,7 @@
     "deviceCatchUpFromOmi": "depuis votre Omi",
     "onTheWayMovingFromOmi": "Transfert de l'audio de votre Omi vers ce téléphone. Les conversations se complètent au fur et à mesure.",
     "paywallTrialSavePercent": "Économisez {percent} %",
-    "localAudioKeepDays": "{days} jours",
+    "localAudioKeepDays": "{days, plural, one{{days} jour} two{{days} jours} few{{days} jours} many{{days} jours} other{{days} jours}}",
     "permissionPrimingNotificationsSample": "Votre conversation avec Sam : 3 suivis à envoyer",
     "pairingConnectFailed": "Connexion impossible. Vérifiez que le voyant est rouge et que l'appareil est près de votre téléphone, ou choisissez un autre appareil.",
     "permissionPrimingLocationBody": "Omi note le lieu de chaque conversation pour que vous puissiez la retrouver plus tard par endroit. Vous pouvez modifier ce réglage à tout moment dans les réglages.",

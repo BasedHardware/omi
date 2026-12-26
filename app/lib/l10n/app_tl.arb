@@ -12299,7 +12299,7 @@
     "consentPromiseOpenSource": "Open source ang Omi, kaya puwedeng tingnan ng kahit sino kung ano ang ginagawa nito.",
     "deviceCatchUpFromOmi": "mula sa Omi mo",
     "paywallTrialSavePercent": "Makatipid ng {percent}%",
-    "localAudioKeepDays": "{days} araw",
+    "localAudioKeepDays": "{days, plural, one{{days} araw} two{{days} araw} few{{days} araw} many{{days} araw} other{{days} araw}}",
     "permissionPrimingNotificationsSample": "Chat mo kay Sam: 3 follow-up na ipapadala",
     "firstMemoryListeningDevice": "Nakikinig gamit ang Omi mo",
     "permissionPrimingBackgroundTitle": "Panatilihing gumagana ang Omi sa background",

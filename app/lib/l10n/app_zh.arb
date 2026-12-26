@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "来自您的 Omi",
     "onTheWayMovingFromOmi": "正在将音频从您的 Omi 传输到这部手机。音频到达后，对话会陆续显示。",
     "paywallTrialSavePercent": "节省 {percent}%",
-    "localAudioKeepDays": "{days} 天",
+    "localAudioKeepDays": "{days, plural, one{{days} 天} two{{days} 天} few{{days} 天} many{{days} 天} other{{days} 天}}",
     "permissionPrimingNotificationsSample": "您与 Sam 的聊天：有 3 条后续消息待发送",
     "pairingConnectFailed": "无法连接。检查指示灯是否为红色、设备是否在手机旁边，或选择其他设备。",
     "permissionPrimingLocationBody": "Omi 会记录每段对话发生的地点，方便您之后按地点查找。您可以随时在“设置”中更改此项。",

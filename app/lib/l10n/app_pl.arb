@@ -4885,7 +4885,7 @@
     "deviceCatchUpFromOmi": "z twojego Omi",
     "onTheWayMovingFromOmi": "Dźwięk jest przenoszony z Omi na ten telefon. Rozmowy uzupełniają się w miarę przesyłania.",
     "paywallTrialSavePercent": "Oszczędzasz {percent}%",
-    "localAudioKeepDays": "{days} dni",
+    "localAudioKeepDays": "{days, plural, one{{days} dzień} two{{days} dni} few{{days} dni} many{{days} dni} other{{days} dni}}",
     "permissionPrimingNotificationsSample": "Twoja rozmowa z Samem: 3 dalsze działania do wysłania",
     "pairingConnectFailed": "Nie udało się połączyć. Sprawdź, czy świeci się czerwone światło i czy urządzenie znajduje się obok telefonu, albo wybierz inne urządzenie.",
     "permissionPrimingLocationBody": "Omi zapisuje miejsce każdej rozmowy, aby można ją było później znaleźć według lokalizacji. Możesz to zmienić w dowolnym momencie w Ustawieniach.",

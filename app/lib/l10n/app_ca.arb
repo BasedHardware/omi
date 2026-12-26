@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "des del teu Omi",
     "onTheWayMovingFromOmi": "S'està transferint l'àudio del teu Omi a aquest telèfon. Les converses apareixeran a mesura que arribin.",
     "paywallTrialSavePercent": "Estalvia {percent}%",
-    "localAudioKeepDays": "{days} dies",
+    "localAudioKeepDays": "{days, plural, one{{days} dia} two{{days} dies} few{{days} dies} many{{days} dies} other{{days} dies}}",
     "permissionPrimingNotificationsSample": "El teu xat amb Sam: 3 seguiments per enviar",
     "pairingConnectFailed": "No s'ha pogut connectar. Comprova que la llum sigui vermella i que el dispositiu sigui al costat del telèfon, o tria'n un altre.",
     "permissionPrimingLocationBody": "Omi anota on ha tingut lloc cada conversa perquè després la puguis trobar per lloc. Pots canviar-ho en qualsevol moment a Configuració.",

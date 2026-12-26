@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "från din Omi",
     "onTheWayMovingFromOmi": "Ljud flyttas från din Omi till den här telefonen. Konversationer visas allt eftersom ljudet kommer fram.",
     "paywallTrialSavePercent": "Spara {percent}%",
-    "localAudioKeepDays": "{days} dagar",
+    "localAudioKeepDays": "{days, plural, one{{days} dag} two{{days} dagar} few{{days} dagar} many{{days} dagar} other{{days} dagar}}",
     "permissionPrimingNotificationsSample": "Din chatt med Sam: 3 uppföljningar att skicka",
     "pairingConnectFailed": "Det gick inte att ansluta. Kontrollera att lampan lyser rött och att enheten är intill telefonen, eller välj en annan enhet.",
     "permissionPrimingLocationBody": "Omi antecknar var varje konversation ägde rum, så att du kan hitta den senare utifrån platsen. Du kan ändra detta när som helst i Inställningar.",

@@ -12299,7 +12299,7 @@
     "consentPromiseOpenSource": "Omi ఓపెన్ సోర్స్, కాబట్టి అది ఏమి చేస్తుందో ఎవరైనా చూడవచ్చు.",
     "deviceCatchUpFromOmi": "మీ Omi నుంచి",
     "paywallTrialSavePercent": "{percent}% ఆదా చేయండి",
-    "localAudioKeepDays": "{days} రోజులు",
+    "localAudioKeepDays": "{days, plural, one{{days} రోజు} two{{days} రోజులు} few{{days} రోజులు} many{{days} రోజులు} other{{days} రోజులు}}",
     "permissionPrimingNotificationsSample": "Samతో మీ చాట్: పంపాల్సిన 3 తదుపరి పనులు",
     "firstMemoryListeningDevice": "మీ Omi ద్వారా వింటోంది",
     "permissionPrimingBackgroundTitle": "Omiని బ్యాక్‌గ్రౌండ్‌లో పనిచేయనివ్వండి",

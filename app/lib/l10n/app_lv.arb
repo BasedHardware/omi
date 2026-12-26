@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "no jūsu Omi",
     "onTheWayMovingFromOmi": "Audio tiek pārsūtīts no jūsu Omi uz šo tālruni. Sarunas tiek papildinātas, kad audio pienāk.",
     "paywallTrialSavePercent": "Ietaupiet {percent}%",
-    "localAudioKeepDays": "{days} dienas",
+    "localAudioKeepDays": "{days, plural, one{{days} diena} two{{days} dienas} few{{days} dienas} many{{days} dienas} other{{days} dienas}}",
     "permissionPrimingNotificationsSample": "Jūsu saruna ar Samu: 3 turpmākas darbības, ko nosūtīt",
     "pairingConnectFailed": "Neizdevās izveidot savienojumu. Pārbaudiet, vai indikators ir sarkans un ierīce atrodas blakus tālrunim, vai izvēlieties citu ierīci.",
     "permissionPrimingLocationBody": "Omi atzīmē, kur notika katra saruna, lai vēlāk to varētu atrast pēc vietas. To jebkurā laikā varat mainīt iestatījumos.",

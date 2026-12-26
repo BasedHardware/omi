@@ -12299,7 +12299,7 @@
     "consentPromiseOpenSource": "Omi je otvorenog koda, pa svatko može provjeriti što radi.",
     "deviceCatchUpFromOmi": "s vašeg uređaja Omi",
     "paywallTrialSavePercent": "Uštedite {percent}%",
-    "localAudioKeepDays": "{days} dana",
+    "localAudioKeepDays": "{days, plural, one{{days} dan} two{{days} dana} few{{days} dana} many{{days} dana} other{{days} dana}}",
     "permissionPrimingNotificationsSample": "Vaš razgovor sa Samom: 3 podsjetnika za slanje",
     "firstMemoryListeningDevice": "Sluša putem uređaja Omi",
     "permissionPrimingBackgroundTitle": "Omogućite Omiju rad u pozadini",

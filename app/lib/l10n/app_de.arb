@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "von deinem Omi",
     "onTheWayMovingFromOmi": "Audio wird von deinem Omi auf dieses Smartphone übertragen. Unterhaltungen erscheinen nach und nach, sobald sie angekommen sind.",
     "paywallTrialSavePercent": "Sparen Sie {percent}%",
-    "localAudioKeepDays": "{days} Tage",
+    "localAudioKeepDays": "{days, plural, one{{days} Tag} two{{days} Tage} few{{days} Tage} many{{days} Tage} other{{days} Tage}}",
     "permissionPrimingNotificationsSample": "Dein Chat mit Sam: 3 offene Nachrichten zum Senden",
     "pairingConnectFailed": "Verbindung fehlgeschlagen. Prüfe, ob das Licht rot leuchtet und das Gerät neben deinem Smartphone liegt, oder wähle ein anderes Gerät aus.",
     "permissionPrimingLocationBody": "Omi notiert, wo jede Unterhaltung stattgefunden hat, damit du sie später nach Ort finden kannst. Du kannst das jederzeit in den Einstellungen ändern.",

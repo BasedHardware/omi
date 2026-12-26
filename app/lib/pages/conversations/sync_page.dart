@@ -33,6 +33,7 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'widgets/sync_error_card.dart';
 import 'widgets/offline_sync_storage_sheet.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'local_storage_page.dart';
 import 'private_cloud_sync_page.dart';
 import 'synced_conversations_page.dart';
@@ -536,8 +537,9 @@ class _SyncPageState extends State<SyncPage> {
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(20)),
       child: Column(
         children: [
-          Builder(
-            builder: (context) {
+          ListenableBuilder(
+            listenable: AnalyticsManager().featureFlagRefreshes,
+            builder: (context, _) {
               return _buildSettingsItem(
                 icon: FontAwesomeIcons.mobile,
                 title: context.l10n.storeAudioOnPhone,

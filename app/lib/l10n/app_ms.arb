@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "daripada Omi anda",
     "onTheWayMovingFromOmi": "Audio sedang dipindahkan daripada Omi anda ke telefon ini. Perbualan akan dilengkapkan apabila audio tiba.",
     "paywallTrialSavePercent": "Jimat {percent}%",
-    "localAudioKeepDays": "{days} hari",
+    "localAudioKeepDays": "{days, plural, one{{days} hari} two{{days} hari} few{{days} hari} many{{days} hari} other{{days} hari}}",
     "permissionPrimingNotificationsSample": "Perbualan anda dengan Sam: 3 tindakan susulan untuk dihantar",
     "pairingConnectFailed": "Tidak dapat menyambung. Pastikan lampunya merah dan peranti berada di sebelah telefon, atau pilih peranti lain.",
     "permissionPrimingLocationBody": "Omi mencatat tempat setiap perbualan berlaku supaya anda boleh mencarinya semula mengikut tempat. Anda boleh mengubahnya pada bila-bila masa dalam Tetapan.",

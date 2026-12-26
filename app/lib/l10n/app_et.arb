@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "sinu Omist",
     "onTheWayMovingFromOmi": "Heli teisaldamine sinu Omist sellesse telefoni. Vestlused ilmuvad kohale jõudes.",
     "paywallTrialSavePercent": "Säästa {percent}%",
-    "localAudioKeepDays": "{days} päeva",
+    "localAudioKeepDays": "{days, plural, one{{days} päev} two{{days} päeva} few{{days} päeva} many{{days} päeva} other{{days} päeva}}",
     "permissionPrimingNotificationsSample": "Sinu vestlus Samiga: 3 järelteavitust saatmiseks",
     "pairingConnectFailed": "Ühendamine ebaõnnestus. Kontrollige, kas tuli põleb punaselt ja seade on telefoni kõrval, või valige mõni muu seade.",
     "permissionPrimingLocationBody": "Omi märgib üles, kus iga vestlus toimus, et saaksid selle hiljem asukoha järgi üles leida. Saad seda seadetes igal ajal muuta.",

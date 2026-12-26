@@ -4892,7 +4892,7 @@
     "deviceCatchUpFromOmi": "fra din Omi",
     "onTheWayMovingFromOmi": "Overfører lyd fra din Omi til denne telefon. Samtaler vises, efterhånden som de kommer frem.",
     "paywallTrialSavePercent": "Spar {percent}%",
-    "localAudioKeepDays": "{days} dage",
+    "localAudioKeepDays": "{days, plural, one{{days} dag} two{{days} dage} few{{days} dage} many{{days} dage} other{{days} dage}}",
     "permissionPrimingNotificationsSample": "Din chat med Sam: 3 opfølgninger, der skal sendes",
     "pairingConnectFailed": "Kunne ikke oprette forbindelse. Tjek, at lyset er rødt, og at enheden er ved siden af din telefon, eller vælg en anden enhed.",
     "permissionPrimingLocationBody": "Omi noterer, hvor hver samtale fandt sted, så du kan finde den efter sted senere. Du kan ændre dette når som helst i Indstillinger.",

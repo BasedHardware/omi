@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "आपके Omi से",
     "onTheWayMovingFromOmi": "आपके Omi से इस फ़ोन पर ऑडियो आ रहा है। ऑडियो पहुँचते ही बातचीत पूरी होती जाएगी।",
     "paywallTrialSavePercent": "{percent}% की बचत करें",
-    "localAudioKeepDays": "{days} दिन",
+    "localAudioKeepDays": "{days, plural, one{{days} दिन} two{{days} दिन} few{{days} दिन} many{{days} दिन} other{{days} दिन}}",
     "permissionPrimingNotificationsSample": "Sam के साथ आपकी बातचीत: भेजने के लिए 3 फ़ॉलो-अप",
     "pairingConnectFailed": "कनेक्ट नहीं हो पाया। जाँचें कि बत्ती लाल है और डिवाइस आपके फ़ोन के पास है, या कोई दूसरा डिवाइस चुनें।",
     "permissionPrimingLocationBody": "Omi हर बातचीत की जगह नोट करता है, ताकि आप बाद में उसे जगह के आधार पर ढूँढ सकें। आप इसे कभी भी सेटिंग में बदल सकते हैं।",

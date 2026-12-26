@@ -10,6 +10,11 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 
+import 'package:omi/services/experiments/orphan_audio_reclaim.dart';
+import 'package:omi/services/wals/local_audio_retention.dart';
+import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+
 class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   int retentionPasses = 0;
   @override
@@ -22,7 +27,45 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _Flags extends PostHogAnalyticsAdapter {
+  _Flags(Future<Map<String, OmiFlag>?> Function() fetch) : super(apiKey: 'test', omiFlags: fetch);
+
+  bool _ready = false;
+
+  @override
+  bool get isInitialized => _ready;
+
+  @override
+  Future<void> init() async => _ready = true;
+
+  @override
+  Future<String> settleIdentity(String? identity, {required bool reset}) async {
+    // The shipped account change, which drops the answers of the one before.
+    if (identity != null) identify(userId: identity);
+    return identity ?? 'anonymous';
+  }
+
+  @override
+  void registerSuperProperties(Map<String, Object> properties) {}
+}
+
 void main() {
+  tearDown(AnalyticsManager.resetForTesting);
+
+  test('day labels preserve counts in every language', () {
+    for (final locale in AppLocalizations.supportedLocales) {
+      final l = lookupAppLocalizations(locale);
+      for (final n in [1, 2, 3, 7, 11, 21, 22, 30]) {
+        expect(l.localAudioKeepDays(n), contains('$n'), reason: '$locale $n');
+        expect(l.autoRemoveSyncedCopiesDays(n), contains('$n'), reason: '$locale $n');
+      }
+    }
+    expect(lookupAppLocalizations(const Locale('tl')).localAudioKeepDays(30), '30 araw');
+    expect(lookupAppLocalizations(const Locale('ru')).autoRemoveSyncedCopiesDays(2), contains('2 дня'));
+    expect(lookupAppLocalizations(const Locale('ar')).localAudioKeepDays(30), '30 يومًا');
+    expect(lookupAppLocalizations(const Locale('cs')).localAudioKeepDays(30), '30 dní');
+  });
+
   Future<_Sync> pump(WidgetTester tester, Map<String, Object> prefs) async {
     SharedPreferences.setMockInitialValues(prefs);
     await SharedPreferencesUtil.init();
@@ -40,6 +83,38 @@ void main() {
   }
 
   Finder checkOn(String key) => find.descendant(of: find.byKey(Key(key)), matching: find.byIcon(Icons.check));
+
+  testWidgets('upgrade refresh keeps confirmation-based cleanup separate from Last 7 days', (tester) async {
+    final flags = <String, OmiFlag>{};
+    final sync = await pump(tester, {'autoRemoveSyncedCopies': false});
+    AnalyticsManager.configure(_Flags(() async => flags));
+    await tester.runAsync(() async {
+      await AnalyticsManager.init();
+      AnalyticsManager().bindIdentity('test');
+      await pumpEventQueue();
+    });
+    await tester.pump();
+    expect(find.text('Until you delete it'), findsOneWidget);
+    flags[ExistingSyncedAudioRetention.killSwitchFlag] = (enabled: false, variant: null, payloadJson: null);
+    expect(await tester.runAsync(() => AnalyticsManager().reloadFeatureFlags()), isTrue);
+    await tester.pump();
+    expect(find.text('Until you delete it'), findsNothing);
+    expect(find.text('7 days'), findsOneWidget);
+    expect(checkOn('keep_audio_current'), findsOneWidget);
+    expect(checkOn('keep_audio_recent'), findsNothing);
+    await tester.tap(find.text('7 days'));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch to Last 7 days?'), findsNothing);
+    expect(SharedPreferencesUtil().localAudioRetention, isEmpty);
+    expect(sync.retentionPasses, 0);
+    SharedPreferencesUtil().localAudioRetention = 'recent';
+    flags[LocalAudioRetention.killSwitchFlag] = (enabled: true, variant: null, payloadJson: null);
+    await tester.runAsync(() => AnalyticsManager().reloadFeatureFlags());
+    await tester.pump();
+    expect(find.text('30 days'), findsOneWidget);
+    expect(find.text('Last 7 days'), findsNothing);
+    expect(checkOn('keep_audio_recent'), findsOneWidget);
+  });
 
   test('legacy removal only applies without a newer choice', () async {
     for (final (prefs, expected) in [
@@ -59,6 +134,9 @@ void main() {
   testWidgets('a new install shows Last 7 days chosen', (tester) async {
     await pump(tester, {'localAudioRetention': 'recent'});
     expect(find.text('Keep audio on phone'), findsOneWidget);
+    expect(find.textContaining('Audio without a confirmed cloud copy may stay longer.'), findsOneWidget);
+    expect(find.text('Omi may remove audio sooner if space runs low.'), findsOneWidget);
+    expect(find.text('Saved recordings won’t be removed automatically.'), findsOneWidget);
     expect(checkOn('keep_audio_recent'), findsOneWidget);
     expect(checkOn('keep_audio_always'), findsNothing);
   });

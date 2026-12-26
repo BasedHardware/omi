@@ -4943,7 +4943,7 @@
     "deviceCatchUpFromOmi": "az Omidról",
     "onTheWayMovingFromOmi": "Hang átvitele az Omidról erre a telefonra. A beszélgetések az átvitel közben egészülnek ki.",
     "paywallTrialSavePercent": "Takaríts meg {percent}%-ot",
-    "localAudioKeepDays": "{days} nap",
+    "localAudioKeepDays": "{days, plural, one{{days} nap} two{{days} nap} few{{days} nap} many{{days} nap} other{{days} nap}}",
     "permissionPrimingNotificationsSample": "Beszélgetés Sammel: 3 elküldendő teendő",
     "pairingConnectFailed": "Nem sikerült csatlakozni. Ellenőrizd, hogy pirosan világít-e, és a telefonod mellett van-e, vagy válassz másik eszközt.",
     "permissionPrimingLocationBody": "Az Omi feljegyzi, hol zajlottak a beszélgetések, így később hely szerint is megtalálhatod őket. Ezt bármikor módosíthatod a Beállításokban.",

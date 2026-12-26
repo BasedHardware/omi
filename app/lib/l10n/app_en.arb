@@ -19785,7 +19785,7 @@
     "@deviceAlsoCatchingUp": {
         "description": "Device page stat tile second caption, after 'Not uploading · {duration} · safe on this phone': audio is also moving from the Omi pendant to the phone right now."
     },
-    "localAudioKeepDays": "{days} days",
+    "localAudioKeepDays": "{days, plural, one{{days} day} two{{days} days} few{{days} days} many{{days} days} other{{days} days}}",
     "@localAudioKeepDays": {
         "description": "'Keep audio on phone' row value and current-setting label for an older install that removes synced audio after a number of days. {days} is a whole number like 30.",
         "placeholders": {

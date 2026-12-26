@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "de pe Omi",
     "onTheWayMovingFromOmi": "Audio-ul este transferat de pe Omi pe acest telefon. Conversațiile se completează pe măsură ce acesta ajunge.",
     "paywallTrialSavePercent": "Economisești {percent}%",
-    "localAudioKeepDays": "{days} zile",
+    "localAudioKeepDays": "{days, plural, one{{days} zi} two{{days} zile} few{{days} zile} many{{days} de zile} other{{days} de zile}}",
     "permissionPrimingNotificationsSample": "Conversația ta cu Sam: 3 acțiuni de urmărire de trimis",
     "pairingConnectFailed": "Conectarea nu a reușit. Verifică dacă lumina este roșie și dacă dispozitivul este lângă telefon sau alege alt dispozitiv.",
     "permissionPrimingLocationBody": "Omi notează unde a avut loc fiecare conversație, ca să o poți găsi ulterior după loc. Poți schimba oricând această opțiune în Setări.",

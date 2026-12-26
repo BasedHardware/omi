@@ -12090,7 +12090,7 @@ class AppLocalizationsRu extends AppLocalizations {
       other: 'Синхронизированные копии могут быть удалены через $days дней.',
       many: 'Синхронизированные копии могут быть удалены через $days дней.',
       few: 'Синхронизированные копии могут быть удалены через $days дня.',
-      two: 'Синхронизированные копии могут быть удалены через $days дней.',
+      two: 'Синхронизированные копии могут быть удалены через $days дня.',
       one: 'Синхронизированные копии могут быть удалены через $days день.',
     );
     return '$_temp0';
@@ -16131,7 +16131,16 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days дней';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days дней',
+      many: '$days дней',
+      few: '$days дня',
+      two: '$days дня',
+      one: '$days день',
+    );
+    return '$_temp0';
   }
 
   @override

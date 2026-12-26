@@ -12299,7 +12299,7 @@
     "consentPromiseOpenSource": "Omi ಓಪನ್ ಸೋರ್ಸ್ ಆಗಿದೆ, ಆದ್ದರಿಂದ ಅದು ಏನು ಮಾಡುತ್ತದೆ ಎಂಬುದನ್ನು ಯಾರಾದರೂ ಪರಿಶೀಲಿಸಬಹುದು.",
     "deviceCatchUpFromOmi": "ನಿಮ್ಮ Omi ನಿಂದ",
     "paywallTrialSavePercent": "{percent}% ಉಳಿಸಿ",
-    "localAudioKeepDays": "{days} ದಿನಗಳು",
+    "localAudioKeepDays": "{days, plural, one{{days} ದಿನ} two{{days} ದಿನಗಳು} few{{days} ದಿನಗಳು} many{{days} ದಿನಗಳು} other{{days} ದಿನಗಳು}}",
     "permissionPrimingNotificationsSample": "Sam ಜೊತೆಗಿನ ನಿಮ್ಮ ಸಂಭಾಷಣೆ: ಕಳುಹಿಸಲು 3 ಫಾಲೋ-ಅಪ್‌ಗಳು",
     "firstMemoryListeningDevice": "ನಿಮ್ಮ Omi ಮೂಲಕ ಆಲಿಸಲಾಗುತ್ತಿದೆ",
     "permissionPrimingBackgroundTitle": "Omi ಅನ್ನು ಹಿನ್ನೆಲೆಯಲ್ಲೂ ಕೆಲಸ ಮಾಡಲು ಬಿಡಿ",

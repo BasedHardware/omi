@@ -16117,7 +16117,16 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days dana';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days dana',
+      many: '$days dana',
+      few: '$days dana',
+      two: '$days dana',
+      one: '$days dan',
+    );
+    return '$_temp0';
   }
 
   @override

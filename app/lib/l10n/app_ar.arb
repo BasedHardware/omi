@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "من جهاز Omi",
     "onTheWayMovingFromOmi": "جارٍ نقل الصوت من جهاز Omi إلى هذا الهاتف. ستظهر المحادثات عند وصولها.",
     "paywallTrialSavePercent": "وفّر {percent}٪",
-    "localAudioKeepDays": "{days} يومًا",
+    "localAudioKeepDays": "{days, plural, one{{days} يوم} two{{days} يومين} few{{days} أيام} many{{days} يومًا} other{{days} يومًا}}",
     "permissionPrimingNotificationsSample": "محادثتك مع Sam: 3 متابعات لإرسالها",
     "pairingConnectFailed": "تعذر الاتصال. تحقق من أن ضوءه أحمر وأنه بجوار هاتفك، أو اختر جهازًا آخر.",
     "permissionPrimingLocationBody": "يسجّل Omi مكان كل محادثة كي تتمكن من العثور عليها لاحقًا حسب المكان. يمكنك تغيير هذا في أي وقت من الإعدادات.",

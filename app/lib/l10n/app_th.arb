@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "จาก Omi ของคุณ",
     "onTheWayMovingFromOmi": "กำลังย้ายเสียงจาก Omi ของคุณมายังโทรศัพท์เครื่องนี้ บทสนทนาจะทยอยปรากฏเมื่อเสียงมาถึง",
     "paywallTrialSavePercent": "ประหยัด {percent}%",
-    "localAudioKeepDays": "{days} วัน",
+    "localAudioKeepDays": "{days, plural, one{{days} วัน} two{{days} วัน} few{{days} วัน} many{{days} วัน} other{{days} วัน}}",
     "permissionPrimingNotificationsSample": "แชตของคุณกับ Sam: มีการติดตามผล 3 รายการที่ต้องส่ง",
     "pairingConnectFailed": "เชื่อมต่อไม่ได้ ตรวจดูว่าไฟเป็นสีแดงและวางอุปกรณ์ไว้ข้างโทรศัพท์ หรือลองเลือกอุปกรณ์อื่น",
     "permissionPrimingLocationBody": "Omi บันทึกสถานที่ที่เกิดบทสนทนาแต่ละครั้ง เพื่อให้คุณค้นหาตามสถานที่ได้ภายหลัง คุณเปลี่ยนได้ทุกเมื่อในการตั้งค่า",

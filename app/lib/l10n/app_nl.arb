@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "vanaf je Omi",
     "onTheWayMovingFromOmi": "Audio wordt van je Omi naar deze telefoon verplaatst. Gesprekken worden aangevuld zodra de audio binnenkomt.",
     "paywallTrialSavePercent": "Bespaar {percent}%",
-    "localAudioKeepDays": "{days} dagen",
+    "localAudioKeepDays": "{days, plural, one{{days} dag} two{{days} dagen} few{{days} dagen} many{{days} dagen} other{{days} dagen}}",
     "permissionPrimingNotificationsSample": "Je gesprek met Sam: 3 vervolgacties om te versturen",
     "pairingConnectFailed": "Kan geen verbinding maken. Controleer of het lampje rood is en het apparaat naast je telefoon ligt, of kies een ander apparaat.",
     "permissionPrimingLocationBody": "Omi noteert waar elk gesprek plaatsvond, zodat je het later op locatie kunt terugvinden. Je kunt dit op elk moment wijzigen in Instellingen.",

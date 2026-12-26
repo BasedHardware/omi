@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "Omi-laitteestasi",
     "onTheWayMovingFromOmi": "Ääni siirtyy Omistasi tähän puhelimeen. Keskustelut täydentyvät siirron edetessä.",
     "paywallTrialSavePercent": "Säästä {percent}%",
-    "localAudioKeepDays": "{days} päivää",
+    "localAudioKeepDays": "{days, plural, one{{days} päivä} two{{days} päivää} few{{days} päivää} many{{days} päivää} other{{days} päivää}}",
     "permissionPrimingNotificationsSample": "Keskustelusi Samin kanssa: 3 jatkotoimea lähetettävänä",
     "pairingConnectFailed": "Yhdistäminen epäonnistui. Tarkista, että valo on punainen ja laite on puhelimen vieressä, tai valitse toinen laite.",
     "permissionPrimingLocationBody": "Omi merkitsee jokaisen keskustelun paikan, jotta löydät sen myöhemmin sijainnin perusteella. Voit muuttaa tätä milloin tahansa asetuksissa.",

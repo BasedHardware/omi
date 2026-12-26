@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "z vašeho Omi",
     "onTheWayMovingFromOmi": "Přenáší se zvuk z vašeho Omi do tohoto telefonu. Konverzace se budou zobrazovat, jakmile dorazí.",
     "paywallTrialSavePercent": "Ušetřete {percent}%",
-    "localAudioKeepDays": "{days} dní",
+    "localAudioKeepDays": "{days, plural, one{{days} den} two{{days} dny} few{{days} dny} many{{days} dní} other{{days} dní}}",
     "permissionPrimingNotificationsSample": "Váš chat se Sam: 3 následné zprávy k odeslání",
     "pairingConnectFailed": "Připojení se nezdařilo. Zkontrolujte, zda svítí červeně a je vedle telefonu, nebo vyberte jiné zařízení.",
     "permissionPrimingLocationBody": "Omi zaznamenává, kde se každá konverzace odehrála, abyste ji později mohli najít podle místa. Toto můžete kdykoli změnit v Nastavení.",

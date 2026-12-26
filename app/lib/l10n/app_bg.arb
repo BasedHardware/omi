@@ -4850,7 +4850,7 @@
     "deviceCatchUpFromOmi": "от вашия Omi",
     "onTheWayMovingFromOmi": "Прехвърляме аудиото от вашия Omi към този телефон. Разговорите ще се появяват, когато пристигнат.",
     "paywallTrialSavePercent": "Спестете {percent}%",
-    "localAudioKeepDays": "{days} дни",
+    "localAudioKeepDays": "{days, plural, one{{days} ден} two{{days} дни} few{{days} дни} many{{days} дни} other{{days} дни}}",
     "permissionPrimingNotificationsSample": "Разговорът ви със Sam: 3 последващи съобщения за изпращане",
     "pairingConnectFailed": "Неуспешно свързване. Проверете дали светлината му свети в червено и дали е до телефона ви, или изберете друго устройство.",
     "permissionPrimingLocationBody": "Omi отбелязва къде се е състоял всеки разговор, за да можете да го намерите по място по-късно. Можете да промените това по всяко време в настройките.",

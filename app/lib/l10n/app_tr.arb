@@ -4885,7 +4885,7 @@
     "deviceCatchUpFromOmi": "Omi'nizden",
     "onTheWayMovingFromOmi": "Ses, Omi'nizden bu telefona aktarılıyor. Geldikçe konuşmalar görünür.",
     "paywallTrialSavePercent": "%{percent} tasarruf edin",
-    "localAudioKeepDays": "{days} gün",
+    "localAudioKeepDays": "{days, plural, one{{days} gün} two{{days} gün} few{{days} gün} many{{days} gün} other{{days} gün}}",
     "permissionPrimingNotificationsSample": "Sam ile sohbetiniz: Gönderilecek 3 takip mesajı",
     "pairingConnectFailed": "Bağlanılamadı. Işığının kırmızı olduğunu ve telefonunuzun yanında bulunduğunu kontrol edin ya da farklı bir cihaz seçin.",
     "permissionPrimingLocationBody": "Omi, daha sonra konuma göre bulabilmeniz için her konuşmanın nerede gerçekleştiğini kaydeder. Bunu istediğiniz zaman Ayarlar'dan değiştirebilirsiniz.",

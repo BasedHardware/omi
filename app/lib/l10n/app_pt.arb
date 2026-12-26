@@ -4885,7 +4885,7 @@
     "deviceCatchUpFromOmi": "do seu Omi",
     "onTheWayMovingFromOmi": "O áudio está a ser transferido do seu Omi para este telemóvel. As conversas são completadas à medida que chega.",
     "paywallTrialSavePercent": "Economize {percent}%",
-    "localAudioKeepDays": "{days} dias",
+    "localAudioKeepDays": "{days, plural, one{{days} dia} two{{days} dias} few{{days} dias} many{{days} dias} other{{days} dias}}",
     "permissionPrimingNotificationsSample": "A sua conversa com Sam: 3 ações de acompanhamento para enviar",
     "pairingConnectFailed": "Não foi possível ligar. Verifique se a luz está vermelha e se está junto ao telemóvel, ou escolha outro dispositivo.",
     "permissionPrimingLocationBody": "O Omi regista onde decorreu cada conversa, para que a possa encontrar mais tarde pelo local. Pode alterar isto a qualquer momento nas Definições.",
