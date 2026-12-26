@@ -614,22 +614,16 @@ public class ProactiveAssistantsPlugin: NSObject {
     windowMonitor?.stop()
     windowMonitor = nil
 
-    if let task = taskAssistant {
-      Task {
-        await task.stop()
-      }
-    }
+    let running: [(any ProactiveAssistant)?] = [taskAssistant, memoryAssistant, suggestionAssistant]
+    for case let assistant? in running { Task { await assistant.stop() } }
     Task { await TaskDeduplicationService.shared.stop() }
     Task { await TaskPromotionService.shared.stop() }
-    if let memory = memoryAssistant {
-      Task {
-        await memory.stop()
-      }
-    }
+    AssistantCoordinator.shared.reset()
     _ = RewindShutdownFlush.flush(timeout: 5, context: "ProactiveAssistantsPlugin")
 
     taskAssistant = nil
     memoryAssistant = nil
+    suggestionAssistant = nil
     screenCaptureService = nil
 
     isMonitoring = false
@@ -944,6 +938,7 @@ public class ProactiveAssistantsPlugin: NSObject {
 
     // Get current window info (use real app name, not cached)
     let (realAppName, windowTitle, windowID) = await WindowMonitor.getActiveWindowInfoAsync()
+    guard self.screenCaptureService === screenCaptureService else { return }
     guard !ScreenCaptureTargetPolicy.shouldWaitForUserWindow(appName: realAppName) else {
       logCaptureGate("waiting_for_user_window")
       return
@@ -1140,6 +1135,8 @@ public class ProactiveAssistantsPlugin: NSObject {
         let fullHash = await Task.detached(priority: .userInitiated) {
           RewindOCRService.previewScaleDHash(of: cgImage)
         }.value
+        // Monitoring ended while this frame was being taken, so nothing follows it any more.
+        guard self.screenCaptureService === screenCaptureService else { return }
         captureTrigger.markCaptured(
           app: appName, windowTitle: currentWindowTitle, at: captureTime, frameHash: fullHash)
 
@@ -1204,6 +1201,7 @@ public class ProactiveAssistantsPlugin: NSObject {
       // whatever is currently active, which may differ from the earlier resolution.
       var resolvedApp = appName
       let (freshApp, freshTitle, _) = await WindowMonitor.getActiveWindowInfoAsync()
+      guard self.screenCaptureService === screenCaptureService else { return }
       if let freshApp = freshApp {
         resolvedApp = freshApp
         currentWindowTitle = freshTitle

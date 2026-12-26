@@ -179,6 +179,7 @@ def _calendar_module():
             "utils.retrieval.tools.calendar_render",
             str(BACKEND_DIR / "utils" / "retrieval" / "tools" / "calendar_render.py"),
         )
+        load_module_fresh("utils.retrieval.turn_refs", str(BACKEND_DIR / "utils" / "retrieval" / "turn_refs.py"))
         module = load_module_fresh(
             "utils.retrieval.tools._calendar_tools_sanitization_test",
             str(BACKEND_DIR / "utils" / "retrieval" / "tools" / "calendar_tools.py"),
