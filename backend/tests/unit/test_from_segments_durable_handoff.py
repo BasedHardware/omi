@@ -13,7 +13,7 @@ from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
 import database.conversations as conversations_db
-from database import conversation_tombstones, legal_holds
+from database import conversation_tombstones, legal_holds, recording_text_replay
 from database.recording_text_replay import RecordingTextUnclear, require_storable, require_upload_storable
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
@@ -39,20 +39,23 @@ HOLD_ERRORS = {
 
 
 class Ref:
-    def __init__(self, path):
-        self.path = path
+    def __init__(self, path, store=None):
+        self.path, self.store = path, store
 
     def collection(self, name):
-        return Ref(f'{self.path}/{name}'.lstrip('/'))
+        return Ref(f'{self.path}/{name}'.lstrip('/'), self.store)
 
     document = collection
+
+    def get(self, *, field_paths, transaction):
+        return next(self.store.get_all([self], field_paths=field_paths, transaction=transaction))
 
 
 class Store(Ref):
     """The conversation rows and the finalization outbox. The worker is ``finish``."""
 
     def __init__(self):
-        super().__init__('')
+        super().__init__('', self)
         self.rows = {}
         self.jobs = []
         self.tombstones = {}
@@ -65,9 +68,10 @@ class Store(Ref):
         self.persisted = []
         self.byok_keys = {}
 
-    def get_all(self, refs, *, field_paths, transaction):
+    def get_all(self, refs, *, field_paths, transaction, timeout=None):
         if self.unreadable:
             raise ServiceUnavailable('down')
+        assert len(refs) <= 100
         for ref in refs:
             _users, _uid, collection, key = ref.path.split('/')
             rows = self.rows if collection == 'conversations' else self.tombstones
@@ -103,9 +107,16 @@ class Store(Ref):
         if HOLD_ERRORS[self.hold]:
             raise HOLD_ERRORS[self.hold]
 
-    def hide(self, _uid, conversation_id, *, legal_hold_deferred, arm_erasure):
+    def update(self, ref, fields):
+        self.rows[ref.path.split('/')[-1]].update(fields)
+
+    def hide(self, _uid, conversation_id, *, legal_hold_deferred, arm_erasure, taken_back):
         assert legal_hold_deferred and not arm_erasure
         self.rows[conversation_id]['deleted'] = True
+        self.tombstones[conversation_id] = {'taken_back': True} if taken_back else {}
+
+    def read_mark(self, _uid, identity):
+        return copy.deepcopy(self.tombstones.get(identity))
 
     def request_finalization(self, _uid, conversation_id, **kwargs):
         if self.unavailable:
@@ -144,9 +155,11 @@ def store(monkeypatch):
     monkeypatch.setattr(conversations_db, 'delete_conversation', store.delete)
     monkeypatch.setattr(conversation_tombstones, 'accept_deletion', store.hide)
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', store.is_deleted)
+    monkeypatch.setattr(conversation_tombstones, 'read_mark', store.read_mark)
+    monkeypatch.setattr(recording_text_replay.firestore, 'transactional', lambda body: body)
+    monkeypatch.setattr(recording_text_replay, 'run_transactional', lambda client, body: body(client))
     monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', store.check_hold)
-    for module in (deleted_upload, finalizer):
-        monkeypatch.setattr(module, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(deleted_upload, 'get_firestore_client', lambda: store)
     return store
 
 
@@ -261,6 +274,16 @@ def _merged(start, end, into='whole', **fields):
     return _recording(start, end, claims=[], deleted=True, sync_merged_into=into, **fields)
 
 
+def _whole(*parts, **fields):
+    return _recording(sync_merged_from=list(parts or ['session-1']), **fields)
+
+
+def _spelling(source='user', undone=False):
+    """A corrected word, as the chat, the review page and Omi's own nightly pass all store it."""
+    entry = {'kind': 'spelling', 'before': 'Jon', 'after': 'John', 'source': source, 'undone': undone}
+    return {'has_transcript_corrections': True, 'transcript_correction_overlay': {'source': [entry]}}
+
+
 REMOVED = [_claim('removed', 0, 60)]
 CUT = _recording(deleted_spans=REMOVED)
 CORRECTED = {'has_user_transcript_corrections': True}
@@ -271,8 +294,8 @@ def _checks(outcome, reason=''):
 
 
 def _refused(answer):
-    # Not 'deleted', which makes a Mac erase its copy, and not an error, which it repeats.
-    return (answer.status_code, answer.json()['id'], answer.json()['status']) == (200, 'session-1', 'completed')
+    """Not ``deleted``, which makes a Mac erase its copy, and not ``completed``, after which it may."""
+    return answer.status_code == 422 and answer.json()['detail']['code'] == 'recording_text_not_stored'
 
 
 @pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])
@@ -286,13 +309,19 @@ def _refused(answer):
         ({'session-1': _recording(send_blocked_spans=REMOVED)}, {}),
         ({'session-1': _recording(claims=[*REMOVED, _claim('kept', 60, 120)])}, {'removed': {}}),
         ({'session-1': _recording(deleted=True)}, {}),
-        ({'session-1': _merged(0, 60), 'whole': CUT}, {}),
-        ({'session-1': _merged(0, 60, deleted_spans=REMOVED), 'whole': _recording()}, {}),
-        ({'session-1': _merged(0, 60)}, {'whole': {}}),
-        ({'session-1': _merged(0, 60, 'between'), 'whole': CUT}, {'between': {'sync_merged_into': 'whole'}}),
+        ({'session-1': _merged(0, 60), 'whole': _whole(deleted_spans=REMOVED)}, {}),
+        ({'session-1': _merged(0, 60, deleted_spans=REMOVED), 'whole': _whole()}, {}),
+        ({'session-1': _merged(0, 60), 'whole': _whole()}, {'whole': {}}),
+        (
+            {'session-1': _merged(0, 60, 'between'), 'whole': _whole('between', deleted_spans=REMOVED)},
+            {'between': {'sync_merged_into': 'whole'}},
+        ),
         ({'session-1': _recording(**CORRECTED)}, {}),
         ({'session-1': _recording(), 'kept': CORRECTED}, {}),
-        ({'session-1': _merged(60, 120), 'whole': _recording(), 'kept': CORRECTED}, {}),
+        ({'session-1': _recording(), 'kept': _spelling()}, {}),
+        ({'session-1': _recording(**_spelling())}, {}),
+        ({'session-1': _merged(60, 120), 'whole': _whole(), 'kept': CORRECTED}, {}),
+        ({'session-1': _recording(), 'kept': {'pre_pairing_quarantined': True}}, {}),
     ],
     ids=[
         'part',
@@ -308,7 +337,10 @@ def _refused(answer):
         'merged_twice',
         'corrected',
         'corrected_conversation',
+        'respelled_conversation',
+        'respelled',
         'merged_then_corrected',
+        'recorded_before_the_pairing',
     ],
 )
 def test_text_whose_owner_removed_words_is_never_stored_again(store, client, request, monkeypatch, inline, rows, marks):
@@ -334,14 +366,26 @@ def test_text_whose_owner_removed_words_is_never_stored_again(store, client, req
         ({'session-1': _recording(claims=None, deleted_spans=None, send_blocked_spans=[])}, {}),
         ({'session-1': {'status': 'completed'}}, {}),
         ({'session-1': _recording(deleted=True, v3_rederive_live_undone='run')}, {}),
-        ({'session-1': _merged(60, 120), 'whole': CUT}, {}),
-        ({'session-1': _merged(60, 120), 'whole': _recording(claims=REMOVED)}, {'removed': {}}),
-        ({'session-1': _merged(60, 120, 'between'), 'between': _merged(0, 120), 'whole': CUT}, {}),
-        ({'session-1': _merged(60, 120, 'between'), 'whole': CUT}, {'between': {'sync_merged_into': 'whole'}}),
-        ({'session-1': _merged(0, 60), 'whole': _recording(), 'kept': CORRECTED}, {}),
-        ({'session-1': _merged(0, 60)}, {}),
+        ({'session-1': _merged(60, 120), 'whole': _whole(deleted_spans=REMOVED)}, {}),
+        ({'session-1': _merged(60, 120), 'whole': _whole(claims=REMOVED)}, {'removed': {}}),
+        (
+            {
+                'session-1': _merged(60, 120, 'between'),
+                'between': _merged(0, 120, sync_merged_from=['session-1']),
+                'whole': _whole('between', deleted_spans=REMOVED),
+            },
+            {},
+        ),
+        (
+            {'session-1': _merged(60, 120, 'between'), 'whole': _whole('between', deleted_spans=REMOVED)},
+            {'between': {'sync_merged_into': 'whole'}},
+        ),
+        ({'session-1': _merged(0, 60), 'whole': _whole(), 'kept': CORRECTED}, {}),
+        ({'session-1': _whole('other')}, {}),
         ({'session-1': _recording()}, {'kept': {'kept_by_merge': True}}),
-        ({'session-1': _merged(0, 60, 'r0'), **{f'r{n}': _merged(0, 60, f'r{n + 1}') for n in range(20)}}, {}),
+        ({'session-1': _recording(), 'kept': _spelling(undone=True)}, {}),
+        ({'session-1': _recording(), 'kept': _spelling('dream')}, {}),
+        ({'session-1': _recording(claims=[_claim(f'c{n}', n, n + 1) for n in range(120)])}, {}),
     ],
     ids=[
         'recording',
@@ -353,9 +397,11 @@ def test_text_whose_owner_removed_words_is_never_stored_again(store, client, req
         'other_part_after_two_merges',
         'other_part_after_a_merge_without_a_row',
         'other_part_corrected',
-        'merged_into_nothing',
+        'absorbed_another',
         'marked_by_a_merge',
-        'merged_often',
+        'respelling_undone',
+        'respelled_by_omi',
+        'more_conversations_than_one_read_takes',
     ],
 )
 def test_text_of_a_recording_that_lost_nothing_is_stored(store, client, rows, marks):
@@ -370,39 +416,117 @@ def test_text_of_a_recording_that_lost_nothing_is_stored(store, client, rows, ma
 
 
 @pytest.mark.parametrize(
-    ('rows', 'reason'),
+    ('rows', 'marks', 'reason'),
     [
-        ({'session-1': _recording(claims=[{'conversation_id': None}])}, 'identity'),
-        ({'session-1': _recording(claims='x')}, 'marks'),
-        ({'session-1': _recording(deleted_spans=['x'])}, 'marks'),
-        ({'session-1': _recording(sync_merged_into='a/b')}, 'identity'),
-        ({'session-1': _recording(sync_merged_into='session-1')}, 'merge_loop'),
-        ({'session-1': _recording(deleted_spans=REMOVED, sync_merged_from=['other'])}, 'merged_from'),
-        ({'session-1': _merged(0, 60, finished_at=None), 'whole': CUT}, 'merged_into'),
-        ({'session-1': _merged(0, 60), 'whole': _recording(deleted_spans=[{'start': None}])}, 'merged_into'),
-        (None, 'unreadable'),
+        ({'session-1': _recording(claims=[{'conversation_id': None}])}, {}, 'identity'),
+        ({'session-1': _recording(id='another')}, {}, 'identity'),
+        ({'session-1': _recording(owner_uid='someone')}, {}, 'identity'),
+        ({'session-1': _merged(0, 60, 'a/b')}, {}, 'identity'),
+        ({'session-1': _recording(claims='x')}, {}, 'marks'),
+        ({'session-1': _recording(deleted_spans=['x'])}, {}, 'marks'),
+        ({'session-1': _recording(deleted_spans=0)}, {}, 'marks'),
+        ({'session-1': _recording(send_blocked_spans={})}, {}, 'marks'),
+        ({'session-1': _recording(sync_merged_from='x')}, {}, 'marks'),
+        ({'session-1': _recording(), 'kept': {'deleted': True}}, {}, 'marks'),
+        ({'session-1': _recording(), 'kept': {**_spelling(), 'transcript_correction_overlay': 5}}, {}, 'marks'),
+        ({'session-1': _whole('other', deleted_spans=REMOVED)}, {}, 'merged_from'),
+        ({'session-1': _whole('other'), 'kept': CORRECTED}, {}, 'merged_from'),
+        ({'session-1': _merged(0, 60, finished_at=None), 'whole': _whole(deleted_spans=REMOVED)}, {}, 'merged_into'),
+        ({'session-1': _merged(0, 60), 'whole': _whole(deleted_spans=[{'start': None}])}, {}, 'merged_into'),
+        (
+            {'session-1': _merged(0, 60), 'whole': _whole(deleted_spans=[_claim('', 90, 80)])},
+            {},
+            'merged_into',
+        ),
+        ({'session-1': _merged(0, 60), 'whole': CUT}, {}, 'merged_into'),
+        ({'session-1': _merged(0, 60)}, {}, 'merged_into'),
+        ({'session-1': {**_merged(0, 60), 'deleted': False}, 'whole': _whole()}, {}, 'merged_into'),
+        ({'session-1': _merged(0, 60, v3_claims_transferred_to='other'), 'whole': _whole()}, {}, 'merged_into'),
+        (
+            {'session-1': _merged(0, 60, sync_merged_from=['other']), 'whole': _whole(deleted_spans=REMOVED)},
+            {},
+            'merged_into',
+        ),
+        ({'whole': _whole(deleted_spans=REMOVED)}, {'session-1': {'sync_merged_into': 'whole'}}, 'merged_into'),
+        (
+            {
+                'session-1': _merged(0, 60, 'whole', sync_merged_from=['whole']),
+                'whole': _merged(0, 60, 'session-1', sync_merged_from=['session-1']),
+            },
+            {},
+            'merge_loop',
+        ),
+        (
+            {
+                'session-1': _merged(0, 60, 'r0'),
+                **{f'r{n}': _merged(0, 60, f'r{n + 1}', sync_merged_from=[f'r{n - 1}']) for n in range(1, 20)},
+                'r0': _merged(0, 60, 'r1', sync_merged_from=['session-1']),
+            },
+            {},
+            'merge_depth',
+        ),
     ],
 )
-def test_a_doubt_keeps_the_text_with_the_client_and_never_calls_it_saved(store, client, rows, reason):
-    store.rows, store.unreadable = copy.deepcopy(rows or {}), rows is None
+def test_a_doubt_keeps_the_text_with_the_client_and_never_calls_it_saved(store, client, rows, marks, reason):
+    store.rows, store.tombstones = copy.deepcopy(rows), copy.deepcopy(marks)
     before = _checks('unclear', reason)
+
+    assert _refused(client.post(PATH, json=_body()))
+
+    assert (store.rows, store.jobs) == (rows, [])
+    assert _checks('unclear', reason) == before + 1
+
+
+def test_marks_that_cannot_be_read_ask_for_a_retry(store, client):
+    store.unreadable = True
+    before = _checks('unclear', 'unreadable')
 
     answer = client.post(PATH, json=_body())
 
     assert answer.status_code == 503
     assert answer.headers['Retry-After']
-    assert (store.rows, store.jobs) == (rows or {}, [])
-    assert _checks('unclear', reason) == before + 1
+    assert (store.rows, store.jobs) == ({}, [])
+    assert _checks('unclear', 'unreadable') == before + 1
+
+
+@pytest.mark.parametrize('recording_id', ['a/b', '..', '__x__', 'x' * 1501])
+def test_an_id_that_names_no_recording_is_refused(store, client, recording_id):
+    store.is_deleted = store.create = MagicMock(side_effect=AssertionError('looked up'))
+
+    assert client.post(PATH, json=_body(client_session_id=recording_id)).status_code == 422
 
 
 def test_a_merged_recording_without_a_row_has_no_known_place_in_the_whole(store):
     store.tombstones['session-1'] = {'sync_merged_into': 'whole'}
-    store.rows['whole'] = _recording()
+    store.rows['whole'] = _whole()
     require_storable(store, 'uid1', 'session-1')
 
-    store.rows['whole'] = CUT
+    store.rows['whole'] = _whole(deleted_spans=REMOVED)
     with pytest.raises(RecordingTextUnclear, match='merged_into'):
         require_storable(store, 'uid1', 'session-1')
+
+
+@pytest.mark.parametrize('identity', ['upload', 'recording'])
+def test_only_the_owners_delete_is_answered_deleted(store, client, identity):
+    """A Mac erases its copy on ``deleted``. A merge leaves a marker too, and its words live on."""
+    client.post(PATH, json=_body())
+    [upload] = store.rows
+    row, key = store.rows.pop(upload), upload if identity == 'upload' else 'session-1'
+
+    store.tombstones = {key: {}}
+    assert client.post(PATH, json=_body()).json()['status'] == 'deleted'
+
+    for mark in ({'kept_by_merge': True}, {'sync_merged_into': 'whole'}):
+        store.rows, store.tombstones, store.jobs = {'whole': _whole()}, {key: mark}, []
+        answer = client.post(PATH, json=_body())
+        if identity == 'upload':  # it was saved, and then became a part of another conversation
+            assert (answer.json()['status'], answer.json()['discarded']) == ('completed', False)
+            assert store.jobs == []
+        elif 'kept_by_merge' in mark:  # nothing says where its words are
+            assert _refused(answer)
+        else:
+            assert answer.status_code == 503 and store.jobs == [upload]
+    assert row['id'] == upload
 
 
 @pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])
@@ -427,6 +551,33 @@ def test_a_part_deleted_before_the_retry_takes_the_stored_text_back(store, clien
     assert store.jobs == []
 
 
+@pytest.mark.parametrize('hold', list(HOLD_ERRORS))
+def test_a_text_the_server_took_back_is_never_answered_deleted(store, client, hold):
+    """Under a legal hold the row stays hidden with a marker, and an unreadable hold erases nothing yet."""
+    store.unavailable = developer.lifecycle_service.FinalizationDispatchUnavailable('contended')
+    assert client.post(PATH, json=_body()).status_code == 503
+    store.unavailable, store.hold = None, hold
+    store.rows['session-1'] = copy.deepcopy(CUT)
+
+    answers = [client.post(PATH, json=_body()) for _ in range(3)]
+
+    assert all(answer.status_code == 503 if hold == 'unreadable' else _refused(answer) for answer in answers)
+    del store.rows['session-1']
+    assert [row['deleted'] for row in store.rows.values()] == ([] if hold == 'none' else [True])
+    assert store.jobs == []
+
+
+def test_a_row_that_was_only_hidden_is_removed_by_the_next_upload(store, client):
+    """The worker gave up on it: hidden with status completed, and nobody was shown its words."""
+    client.post(PATH, json=_body())
+    [upload] = store.rows
+    store.rows[upload].update(status=ConversationStatus.completed, deleted=True, taken_back=True)
+    store.rows['session-1'] = copy.deepcopy(CUT)
+
+    assert _refused(client.post(PATH, json=_body()))
+    assert store.rows == {'session-1': CUT}
+
+
 def test_a_part_deleted_while_the_request_wrote_the_notes_takes_the_text_back(store, client, byok):
     def process(_uid, _language, conversation, **_kwargs):
         store.rows['session-1'] = copy.deepcopy(CUT)
@@ -437,6 +588,13 @@ def test_a_part_deleted_while_the_request_wrote_the_notes_takes_the_text_back(st
     assert _refused(client.post(PATH, json=_body()))
     assert store.rows == {'session-1': CUT}
     assert store.persisted == []
+
+
+def test_notes_that_could_not_be_saved_are_never_answered_completed(store, client, byok, monkeypatch):
+    developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation
+    monkeypatch.setattr(conversations_db, 'persist_processing_result_with_lifecycle', lambda *_, **__: False)
+
+    assert client.post(PATH, json=_body()).status_code == 503
 
 
 @pytest.mark.asyncio
@@ -453,9 +611,29 @@ def test_a_part_deleted_while_the_request_wrote_the_notes_takes_the_text_back(st
 async def test_the_worker_takes_back_a_text_only_before_it_was_shown(store, state, recording, taken_back):
     upload = {'id': 'c1', **state, 'external_data': {'from_segments_client_session_id': 'session-1'}}
     store.rows = {'c1': upload, **({'session-1': recording} if recording else {})}
+    # The worker read the row before all this. Only what the row says now decides.
+    read_earlier = {**upload, 'status': 'processing'}
 
-    assert await finalizer._upload_was_deleted('uid1', 'c1', upload) is taken_back
+    assert await finalizer._upload_was_deleted('uid1', 'c1', read_earlier) is taken_back
     assert ('c1' not in store.rows) is taken_back
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('state', 'waits'),
+    [
+        ({}, True),
+        ({'status': 'completed'}, False),
+        ({'deleted': True}, False),
+        ({'finalization_job_id': 'a newer one'}, False),
+        ({'external_data': {}}, False),
+    ],
+)
+async def test_an_upload_whose_save_was_refused_keeps_its_job_while_it_is_unfinished(store, state, waits):
+    external = {'from_segments_client_session_id': 'session-1'}
+    store.rows = {'c1': {'status': 'processing', 'finalization_job_id': 'job', 'external_data': external, **state}}
+
+    assert await finalizer._upload_still_waits('uid1', 'c1', store.rows['c1'], 'job') is waits
 
 
 def test_unkeyed_upload_keeps_one_identity_across_retries(store, client):

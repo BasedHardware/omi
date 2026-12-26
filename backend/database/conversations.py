@@ -2310,7 +2310,7 @@ def persist_processing_result_with_lifecycle(
         except RecordingTextRefused:
             return declined('deleted')
         except RecordingTextUnclear:
-            return declined('recording_text_unclear', transient=True)
+            return declined('recording_text_unclear')
         if handback is not None:
             try:
                 current = HandedBackNotes.from_row(uid, conversation_data['id'], existing)

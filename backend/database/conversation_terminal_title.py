@@ -35,6 +35,8 @@ from database import conversations as conversations_db
 from models.finalization_owner import python_owns_finalization
 from database._client import transaction_body
 from database.conversation_terminal_effects import stage_terminal_title_drop, stage_terminal_visibility_refresh
+from database.conversation_tombstones import TAKEN_BACK
+from database.recording_text_replay import RecordingTextRefused, RecordingTextUnclear, require_upload_storable
 from utils.conversations import terminal_settled
 from utils.conversations.deterministic_minimum import deterministic_minimum_title
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
@@ -369,7 +371,13 @@ def with_terminal_relevance(
         decided_by=decision['decided_by'],
         reason=decision['reason'],
     )
-    return {**base, 'discarded': decision['verdict'] == 'discard', 'relevance_decision': decision}
+    terminal = {**base, 'discarded': decision['verdict'] == 'discard', 'relevance_decision': decision}
+    try:
+        require_upload_storable(conversation_ref._client, uid, conversation, transaction)
+    except (RecordingTextRefused, RecordingTextUnclear):
+        # This write would be the first to show the upload, words its owner removed included.
+        terminal.update({'deleted': True, TAKEN_BACK: True})
+    return terminal
 
 
 def fit_document_limit(

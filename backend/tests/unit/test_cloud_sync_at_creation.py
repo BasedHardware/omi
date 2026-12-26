@@ -55,8 +55,8 @@ def test_an_upload_of_words(monkeypatch, stored, session):
         'create_processing_conversation',
         lambda uid, payload, **_: saved.append(payload) or True,
     )
-    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', lambda *_, **__: None)
-    monkeypatch.setattr(developer, 'take_back_if_refused', lambda *_: None)
+    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', lambda *_, **__: True)
+    monkeypatch.setattr(developer, 'take_back_or_retry', lambda *_: None)
     request = developer.CreateConversationFromTranscriptRequest.model_validate(
         {
             'transcript_segments': [SEGMENT],

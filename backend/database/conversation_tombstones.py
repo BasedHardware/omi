@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
-from typing import Any, Iterator, List, Optional, Tuple
+from typing import Any, Iterator, List, Mapping, Optional, Tuple
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition, InvalidArgument, NotFound
@@ -25,6 +25,8 @@ from database import recording_cuts
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
+# On an upload, and on its marker under a legal hold: the server removed it, not its owner.
+TAKEN_BACK = 'taken_back'
 # What a card's row says about the recordings it was cut from.
 CARD_FIELDS = (
     'finished_at',
@@ -76,6 +78,16 @@ def is_deleted(uid: str, conversation_id: str) -> bool:
         checked,
         serve_allowed=live_privacy_lease.tombstones_serve(),
     )
+
+
+def read_mark(uid: str, conversation_id: str) -> dict | None:
+    mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
+    return (mark.to_dict() or {}) if mark.exists else None
+
+
+def deleted_by_owner(mark: Mapping[str, Any] | None) -> bool:
+    """A merge marks the conversation it absorbed too, and its words live on."""
+    return mark is not None and not any(mark.get(key) for key in ('kept_by_merge', 'sync_merged_into', TAKEN_BACK))
 
 
 @contextmanager
@@ -166,6 +178,7 @@ def accept_deletion(
     legal_hold_deferred: bool = False,
     arm_erasure: bool = True,
     expected_exists: bool = False,
+    taken_back: bool = False,
 ) -> None:
     """Accept a delete without the account gate: hide it now, owe its erasure durably.
 
@@ -185,6 +198,7 @@ def accept_deletion(
     armed, because the runner's erasure is a cascade the user did not ask for.
     ``expected_exists`` ties a prior route observation to this transaction, so
     a concurrent backfill undo cannot turn a stale delete into a successful no-op.
+    ``taken_back`` records that the server removed the row, so no client is told that its owner did.
     """
     from database._client import get_firestore_client
     from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
@@ -239,6 +253,8 @@ def accept_deletion(
         )
         if not tombstone_exists:
             payload = _tombstone_payload(conversation_id, row, sources=seen)
+            if taken_back:
+                payload[TAKEN_BACK] = True
             if legal_hold_deferred:
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
@@ -287,8 +303,7 @@ def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_clien
 
 def marked_by_merge(uid: str, conversation_id: str) -> bool:
     """A merge removed this card with the one that had absorbed it. The owner did not delete it."""
-    mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
-    return bool((mark.to_dict() or {}).get('sync_merged_into'))
+    return bool((read_mark(uid, conversation_id) or {}).get('sync_merged_into'))
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:

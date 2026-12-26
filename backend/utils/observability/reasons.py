@@ -1574,6 +1574,19 @@ class TranscriptRecallMissOutcome(StrEnum):
     FIXED_SENTENCE = 'fixed_sentence'
 
 
+class RecordingTextReason(StrEnum):
+    """``omi_from_segments_text_checks_total{reason}``: why the server can't tell if words were deleted."""
+
+    UNKNOWN = 'unknown'
+    IDENTITY = 'identity'
+    MARKS = 'marks'
+    MERGED_FROM = 'merged_from'
+    MERGED_INTO = 'merged_into'
+    MERGE_LOOP = 'merge_loop'
+    MERGE_DEPTH = 'merge_depth'
+    UNREADABLE = 'unreadable'
+
+
 def exception_class_name(value: object) -> str | None:
     """Extract the exception class from a bare or stage-prefixed chat error."""
     if isinstance(value, str):
