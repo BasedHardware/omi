@@ -22,6 +22,7 @@ import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/devices/watch_account.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/quiet_repeat.dart';
 import 'package:omi/startup_auth.dart';
@@ -550,7 +551,7 @@ class AuthenticationProvider extends BaseProvider {
     if (token != null) {
       User currentUser;
       try {
-        currentUser = FirebaseAuth.instance.currentUser!;
+        currentUser = _auth.currentUser!;
       } catch (e, stackTrace) {
         AppSnackbar.showSnackbarError(
           globalNavigatorKey.currentContext?.l10n.authUnexpectedErrorFirebase ??
@@ -574,6 +575,7 @@ class AuthenticationProvider extends BaseProvider {
       }
       final deletion = await checkAccountDeletion(refresh: true);
       if (_auth.currentUser?.uid != newUid) return;
+      unawaited(shareAccountWithWatch());
       if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
         NotificationService.instance.saveNotificationToken();
         try {
