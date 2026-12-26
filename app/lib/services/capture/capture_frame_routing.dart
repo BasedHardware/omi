@@ -26,7 +26,7 @@ extension _CaptureFrameRouting on CaptureController {
         ((microphone || _recordingDevice?.type == DeviceType.omi || _recordingDevice?.type == DeviceType.openglass) &&
                 codec.isOpusSupported() ||
             // Nothing is sent now, so this copy is the only one.
-            frames.isNotEmpty && KeepOnPhone.on);
+            KeepOnPhone.on);
     if (checkWalSupported != _isWalSupported) {
       setIsWalSupported(checkWalSupported);
     }

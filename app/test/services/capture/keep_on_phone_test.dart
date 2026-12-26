@@ -612,18 +612,26 @@ void main() {
         addTearDown(runner.dispose);
       }
 
-      test('a recording made while it was on becomes text here, and only here', () async {
-        final kept = recording('kept.bin', on.add(const Duration(hours: 1)));
-        await wait([kept]);
-        await runner.run(transcribeNow: true);
+      for (final late in [false, true]) {
+        test('a recording made while it was on${late ? ', here only now,' : ''} becomes text here, and only here',
+            () async {
+          final kept = recording('kept.bin', on.add(const Duration(hours: 1)));
+          if (late) {
+            kept
+              ..onDeviceOnly = false
+              ..capturedOnDeviceOnly = null;
+          }
+          await wait([kept]);
+          await runner.run(transcribeNow: true);
 
-        expect(requests, isEmpty);
-        expect(published.single.id, startsWith('ondevice-'));
-        expect(published.single.transcriptSegments.single.text, 'Kept words.');
-        expect(controller.provenanceFor(published.single.id)?.summary, OnDeviceSummaryOrigin.none);
-        expect(kept.onDeviceConversation?['id'], published.single.id);
-        expect(controller.pendingSeconds, 0);
-      });
+          expect(requests, isEmpty);
+          expect(published.single.id, startsWith('ondevice-'));
+          expect(published.single.transcriptSegments.single.text, 'Kept words.');
+          expect(controller.provenanceFor(published.single.id)?.summary, OnDeviceSummaryOrigin.none);
+          expect(kept.onDeviceConversation?['id'], published.single.id);
+          expect(controller.pendingSeconds, 0);
+        });
+      }
 
       test('one recorded with it off is sent as before', () async {
         await wait([recording('after.bin', off.add(const Duration(hours: 1)))]);
