@@ -44,8 +44,21 @@ func tenantConversation(tx docstore.TenantReadTx, id string) (map[string]any, er
 	if missingConversation(row) {
 		return nil, screenframes.ErrMissing
 	}
+	markers, err := tx.GetMany(deletedConversations, docstore.ConversationMarkerIDs(id, row))
+	if err != nil {
+		return nil, err
+	}
+	for _, marker := range markers {
+		if marker.Exists {
+			return nil, screenframes.ErrMissing
+		}
+	}
 	return row, nil
 }
+
+// deletedConversations holds the markers of deleted conversations. A marker outlives a row that a
+// late writer brings back, so the row alone does not show that the conversation still exists.
+const deletedConversations = "deleted_conversations"
 
 func missingConversation(row map[string]any) bool {
 	return row == nil || (row["deleted"] != nil && row["deleted"] != false)
@@ -147,6 +160,19 @@ func conversation(tx *docstore.Tx, owner, id string) (docstore.Ref, map[string]a
 	}
 	if missingConversation(row) {
 		return ref, nil, screenframes.ErrMissing
+	}
+	for _, key := range docstore.ConversationMarkerIDs(id, row) {
+		marker, err := ownerRef(owner, deletedConversations, key)
+		if err != nil {
+			return ref, nil, err
+		}
+		gone, err := tx.Get(marker, &struct{}{})
+		if err != nil {
+			return ref, nil, err
+		}
+		if gone {
+			return ref, nil, screenframes.ErrMissing
+		}
 	}
 	return ref, row, nil
 }

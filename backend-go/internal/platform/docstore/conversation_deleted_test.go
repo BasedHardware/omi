@@ -1,6 +1,8 @@
 package docstore
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,6 +21,21 @@ func TestConversationTombstoneMarksMergedSources(t *testing.T) {
 		marker := ConversationTombstone("id", tc.row, time.Now())
 		if got := marker["has_merged_sources"] == true; got != tc.want || marker["external_data"] != nil {
 			t.Fatalf("%s: marker %v", tc.name, marker)
+		}
+	}
+}
+
+func TestConversationMarkerIDs(t *testing.T) {
+	for _, tc := range []struct {
+		stored any
+		want   []string
+	}{
+		{nil, []string{"doc"}}, {"doc", []string{"doc"}}, {7, []string{"doc"}}, {"", []string{"doc"}},
+		{"a/b", []string{"doc"}}, {"..", []string{"doc"}}, {"__x__", []string{"doc"}},
+		{strings.Repeat("x", 1501), []string{"doc"}}, {"older", []string{"doc", "older"}},
+	} {
+		if got := ConversationMarkerIDs("doc", map[string]any{"id": tc.stored}); !slices.Equal(got, tc.want) {
+			t.Errorf("%v: %v", tc.stored, got)
 		}
 	}
 }
