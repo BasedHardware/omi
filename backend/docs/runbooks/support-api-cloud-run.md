@@ -37,7 +37,7 @@ with `action_id` and `apply` added.
 | `GET /conversation/{uid}/{conversation_id}?customer_consent=true` | `database.conversations.get_conversation` | Refused with 403 without `customer_consent=true`. Reads and decrypts one conversation; returns metadata, the structured summary and up to 2000 transcript segments. The audit records `conversation show` with the conversation id and `customer_consent: true` |
 | `GET /holds[?all=true]`, `GET /holds/{uid}` | `hold list`, `hold status` | |
 | `POST /holds/{uid}/place` | `hold place` | Body `{"review_by": "YYYY-MM-DD", "apply": false}`; adds protection, so no approval is required. Also sets a GCS temporary hold on the account's batch staging objects (see below) |
-| `POST /holds/{uid}/release` | `hold release` | Body `{"apply": true, "approval_id": "..."}`; clears only the staging holds this hold set |
+| `POST /holds/{uid}/release` | `hold release` | Body `{"apply": true, "approval_id": "..."}`; clears this account’s legal-hold markers in batch staging, temporal sync and all held audio versions, preserving prior holds |
 | `GET /retention/{uid}?conversation=&month=` | `retention check` | One of the two filters is required |
 | `GET /credits/{uid}` | `transcription-credit status` | Needs `OMI_ENV_STAGE=prod` for the parked-batch scan |
 | `POST /credits/{uid}/grant` | `transcription-credit grant` | Body `{"hours"\|"seconds", "expires_days", "allow_partial", "apply", "approval_id"}` |
@@ -118,10 +118,13 @@ operator CLI needs and nothing more:
   `omi-private-cloud-sync`: the held-upload cancel's eraser removes the fenced
   holds' audio under `chunks/{uid}/cap-held/` and the upload's unlinked
   originals from that bucket, and nowhere else.
-- Metadata update (the custom role with only `storage.objects.update`) on
-  `omi-private-cloud-sync`: `hold release` clears this hold's own temporary holds
-  under `chunks/{uid}/cap-held/`. Grant it before anything sets a hold there;
-  without it the release ends with an error and those files stay held.
+- On `omi-private-cloud-sync`, bind the custom role containing only
+  `storage.objects.update` with this IAM condition on the binding:
+  `resource.name.startsWith("projects/_/buckets/omi-private-cloud-sync/objects/chunks/")`.
+  Do not grant unconditional updates on this bucket. The condition covers the
+  chunks prefix. The release command further restricts updates to this account's
+  marked versions under `chunks/{uid}/cap-held/`. Verify the conditional binding
+  before enabling holds there. Without it release fails and files stay held.
 - `roles/iam.serviceAccountTokenCreator` on itself, so DSAR export can sign the
   V4 URL through IAM `signBlob`. No JSON key is ever created.
 - `roles/secretmanager.secretAccessor` on the `ENCRYPTION_SECRET` secret only.

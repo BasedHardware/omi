@@ -183,6 +183,10 @@ def _syncing_local_bucket() -> str:
     return (os.getenv(SYNCING_LOCAL_BUCKET_ENV) or "").strip() or DEFAULT_SYNCING_LOCAL_BUCKET
 
 
+def _held_audio_bucket() -> str:
+    return private_archive_bucket().strip() or "omi-private-cloud-sync"
+
+
 def _held_audio_prefixes(uid: str) -> tuple[str, ...]:
     return (f"chunks/{uid}/cap-held/",)
 
@@ -235,7 +239,7 @@ def _iter_blob_pages(client: Any, bucket: str, prefix: str, *, page_size: int) -
     erases the hidden version later. Those versions count too. Held audio also keeps versions (joining live fragments
     hides them) and no rule erases one, so every version counts.
     """
-    held_audio = bucket == private_archive_bucket()
+    held_audio = bucket == _held_audio_bucket()
     versions = {"versions": True} if held_audio or bucket == _syncing_local_bucket() else {}
     iterator = client.list_blobs(bucket, prefix=prefix, page_size=page_size, **versions)
     pages = getattr(iterator, "pages", None)
@@ -550,7 +554,7 @@ def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
 
 
 def _held_audio_counts(client: Any, uid: str) -> dict[str, Any]:
-    return _scan_bucket_counts(client, uid, private_archive_bucket(), _held_audio_prefixes(uid))
+    return _scan_bucket_counts(client, uid, _held_audio_bucket(), _held_audio_prefixes(uid))
 
 
 def _record_place_bucket_summary(
@@ -812,7 +816,7 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
         "released": 0,
         "failed": 0,
     }
-    held_audio_cleared: dict[str, Any] = {**_empty_bucket_counts(private_archive_bucket()), "released": 0, "failed": 0}
+    held_audio_cleared: dict[str, Any] = {**_empty_bucket_counts(_held_audio_bucket()), "released": 0, "failed": 0}
     bucket_errors: list[str] = []
 
     try:
@@ -847,7 +851,7 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
         _release_bucket_prefixes(
             storage_client,
             args.uid,
-            private_archive_bucket(),
+            _held_audio_bucket(),
             _held_audio_prefixes(args.uid),
             state=held_audio_cleared,
             on_progress=lambda st: _record_release_bucket_summary(record, "held_audio", st),

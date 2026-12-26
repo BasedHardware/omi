@@ -22,14 +22,30 @@ class Blob:
         self.name, self.generation, self.metageneration, self.size = name, generation, 1, 10
         self.time_deleted = 'hidden' if hidden else None
         self.custom_time, self.broken = None, broken
-        self.temporary_hold = bool(uid) or operational
-        self.metadata = legal_hold_markers(uid, '1', holds._now(), prior) if uid else {'kept': 'yes'}
+        self._held = bool(uid) or operational
+        self._metadata = {'kept': 'yes'}
+        if uid:
+            self._metadata.update(legal_hold_markers(uid, '1', holds._now(), prior))
+        self.patches = 0
+        self.reload()
+
+    def reload(self):
+        self.temporary_hold = self._held
+        self.metadata = self._metadata.copy()
 
     def patch(self, if_metageneration_match):
         assert if_metageneration_match == self.metageneration
         if self.broken:
             raise RuntimeError('synthetic')
-        self.metadata = {key: value for key, value in self.metadata.items() if value is not None}
+        for key, value in self.metadata.items():
+            if value is None:
+                self._metadata.pop(key, None)
+            else:
+                self._metadata[key] = value
+        self._held = self.temporary_hold
+        self.metageneration += 1
+        self.patches += 1
+        self.reload()
 
 
 class Storage:
@@ -38,7 +54,10 @@ class Storage:
 
     def list_blobs(self, bucket, *, prefix, page_size, versions=False):
         found = self.blobs if bucket == private_archive_bucket() else []
-        return iter([b for b in found if b.name.startswith(prefix) and (versions or not b.time_deleted)])
+        for blob in found:
+            if blob.name.startswith(prefix) and (versions or not blob.time_deleted):
+                blob.reload()
+                yield blob
 
 
 @pytest.fixture
@@ -83,7 +102,31 @@ def test_release_takes_the_hold_off_current_and_hidden_versions(run):
     assert summary['held_audio_released'] == 3
     for blob in blobs:
         assert blob.temporary_hold is False
+        assert blob.metadata == {'kept': 'yes'}
         assert_no_protected_object_hold(blob)  # An account deletion may erase it now.
+
+
+def test_release_cleans_a_marker_without_a_storage_hold(run):
+    blob = Blob(FOLDER + 'marker.enc', 1, uid=UID, hidden=True)
+    blob._held = False
+    run.state['hold'] = {'active': False}
+    preview, _ = run(holds.release, [blob], apply=False)
+    assert preview['held_audio']['marked_without_hold'] == preview['held_audio']['would_release'] == 1
+    assert blob.patches == 0
+    result, _ = run(holds.release, [blob])
+    assert result['held_audio']['released'] == 1
+    assert blob.patches == 1 and blob.temporary_hold is False
+    assert blob.metadata == {'kept': 'yes'}
+
+
+def test_second_release_fails_without_patching_any_version(run):
+    blobs = files()
+    run(holds.release, blobs)
+    assert [b.patches for b in blobs] == [1, 1, 1]
+    with pytest.raises(holds.HoldCommandError, match='^no active legal hold to release$'):
+        run(holds.release, blobs)
+    assert [b.patches for b in blobs] == [1, 1, 1]
+    assert run.order.count('hold') == 1
 
 
 def test_release_leaves_other_holds_and_other_folders_alone(run):
@@ -103,7 +146,7 @@ def test_a_failed_file_is_reported_and_a_rerun_finishes(run):
     with pytest.raises(holds.HoldCommandError, match='1 held audio object'):
         run(holds.release, blobs)
     assert run.state['hold'] == {'active': False}
-    blobs[2] = Blob(blobs[2].name, 3, uid=UID, hidden=True)
+    blobs[2].broken = False
     result, _ = run(holds.release, blobs)
     assert result['held_audio']['released'] == 1 and blobs[2].temporary_hold is False
 

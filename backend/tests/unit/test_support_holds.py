@@ -625,6 +625,15 @@ def test_staging_bucket_follows_the_runtime_binding(client, monkeypatch):
     }
 
 
+@pytest.mark.parametrize("value", ["", "   "])
+def test_empty_private_sync_bucket_uses_the_default(client, monkeypatch, value):
+    monkeypatch.setenv("BUCKET_PRIVATE_CLOUD_SYNC", value)
+    _run(holds.status, _ctx())
+    assert ("omi-private-cloud-sync", f"chunks/{UID}/cap-held/") in {
+        (bucket, prefix) for bucket, prefix, _ in client.storage.listed
+    }
+
+
 def test_paginated_staging_scan_place_and_release_exceeds_single_page(client, monkeypatch):
     # Default STAGING_SCAN_LIMIT is None (unlimited pagination across multiple pages).
     assert holds.STAGING_SCAN_LIMIT is None

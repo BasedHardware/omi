@@ -70,6 +70,10 @@ flags them as `missing_audit`, and `hold place` on them backfills the fields.
 
 ### Hold release follow-up
 
+- A storage 403 during [live staging cleanup](../listen_pusher_pipeline/changes/2026-12-26-held-audio-cleanup.md)
+  leaves that work pending. After an authorized release, check that the rotating
+  sweep can finish it. If `cleanup_forbidden` persists, check storage permissions
+  and any remaining operational hold. Never delete the files manually.
 - Cascade deletes made while held keep their erasure obligation. The runner
   finishes it `held`, re-checks hourly, and erases after release. Nothing to do.
 - Non-cascade deletes made while held arm no erasure (the runner only performs
