@@ -23,7 +23,6 @@ import calendar
 from datetime import datetime, timezone
 import logging
 import math
-import re
 from typing import Any
 
 from google.cloud import firestore
@@ -34,7 +33,7 @@ from database import batch_pipeline_backfill_usage as backfill_usage, llm_usage,
 from utils import fair_use
 from database._client import get_data_plane_firestore_client
 from utils.batch_pipeline import go_session
-from utils.batch_pipeline.go_uncounted import USAGE_CURSOR
+from utils.batch_pipeline.go_uncounted import PERIOD, USAGE_CURSOR
 
 logger = logging.getLogger(__name__)
 PUBLISHES = Counter(
@@ -46,7 +45,6 @@ PUBLISHED_SECONDS = Counter('omi_go_usage_publish_seconds_total', 'Speech second
 START = 'start'  # beside the per-month cursors: present once the owner's starting point is recorded
 # Live capture plus a full backfill day, every day of the month, twice over. More is a wrong number.
 MAX_MONTH_SECONDS = 4 * 31 * 86400
-_PERIOD = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
 
 
 def _whole(raw) -> int:
@@ -64,7 +62,7 @@ def _readings(reply) -> dict[str, tuple[int, int, int]]:
     reply = reply or {}
     fresh, metered = reply.get('fresh') or {}, reply.get('metered') or {}
     for period, raw in sorted((reply.get('periods') or {}).items()):
-        if not _PERIOD.fullmatch(period) or type(raw) not in (int, float) or not math.isfinite(raw) or raw < 0:
+        if not PERIOD.fullmatch(period) or type(raw) not in (int, float) or not math.isfinite(raw) or raw < 0:
             continue
         if raw > MAX_MONTH_SECONDS:
             PUBLISHES.labels('refused').inc()

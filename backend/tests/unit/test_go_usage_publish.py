@@ -375,6 +375,24 @@ def test_an_owner_go_does_not_answer_for_is_not_nothing(ledger, monkeypatch, sil
         go_uncounted.uncounted('u', client=ledger)
 
 
+@pytest.mark.parametrize('reply', ['waiting', 'usage'])
+@pytest.mark.parametrize(
+    'months',
+    [
+        *({'2026-12': bad} for bad in (-3600, -0.1, float('nan'), float('inf'), True, '90', None, {})),
+        *({bad: 90} for bad in ('2026-13', '2026-1', '2026-12-01', '')),
+        {'2026-11': 90, '2026-12': -1},
+    ],
+    ids=str,
+)
+def test_numbers_that_are_none_are_no_answer(ledger, monkeypatch, reply, months):
+    """A number below zero would be taken off the minutes that are still to be charged."""
+    monkeypatch.setattr(go_usage.go_session, 'waiting', lambda _: months if reply == 'waiting' else {})
+    monkeypatch.setattr(go_usage.go_session, 'usage', lambda _: {'periods': months if reply == 'usage' else {}})
+    with pytest.raises(go_uncounted.UsageUnknown):
+        go_uncounted.uncounted('u', client=ledger)
+
+
 @pytest.mark.parametrize(
     ('reply', 'answer'),
     [

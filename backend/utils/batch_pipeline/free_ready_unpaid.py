@@ -58,6 +58,7 @@ MAX_UNSETTLED = 1500
 MAX_SIBLINGS = 3000
 PAGE_ROWS = 100
 READ_SECONDS = 20  # For the whole read: a commit of this owner waits for it.
+ENDED = ('privacy_blocked', 'provider_superseded')  # The owner deleted it, or another piece has its audio. Final.
 ASK_SECONDS = 60  # One read of an owner a minute, also when it fails.
 KEEP_SECONDS = 120
 RECENT_SECONDS = 72 * 3600  # Later, a piece is charged to the month of its recording (``late_period``).
@@ -182,6 +183,8 @@ def _in_go(owner_id: str, epoch: int) -> dict[str, float] | None:
 
 def comes(owner: dict, row: dict) -> bool:
     """Whether this piece is, or will be, published without a judgement."""
+    if row['state'] in ENDED:
+        return False  # Also when it was let through before it ended.
     if row['state'] in ('committed', PARKED) or row['segment_id'] in granted(owner):
         return True
     asks = (row.get('stt_route') or {}).get('stt_route') == 'provider' and row.get('fresh_capture') is not True

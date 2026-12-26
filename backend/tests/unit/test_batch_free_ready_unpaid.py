@@ -342,6 +342,15 @@ def test_a_piece_let_through_keeps_its_minutes_when_its_audio_goes(asks):
     assert owed(asks) == COMES
 
 
+@pytest.mark.parametrize('state', unpaid.ENDED)
+def test_a_piece_let_through_that_ended_for_good_gives_its_minutes_back(asks, state):
+    admit(asks)
+    let_through_before(asks, None)
+    assert owed(asks) == COMES
+    asks.store.rows['jobs', 'g'].update(state=state, merge_pending=False)
+    assert owed(asks) == {} and unpaid._read(asks.store, OWNER, asks.now).waiting == ()
+
+
 def queued_after_the_release_began(world, row):
     world.store.rows['owners', KEY][checks.FIELD] = {'started_at': row['enqueued_at'] - 60}
 

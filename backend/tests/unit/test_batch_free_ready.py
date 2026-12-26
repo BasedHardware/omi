@@ -38,6 +38,7 @@ EXPIRED = {
     'recovery_state': 'failed_held',
     'dead_letter_reason': 'held_expired',
 }
+DELETED_AUDIO = {**SETTLED, 'recovery': {'refusal': {'reason': 'audio_deleted'}}}
 ROUTES = ['provider', 'parakeet']  # Only a piece of our own recogniser can be parked, and it is not a held one.
 
 
@@ -465,6 +466,26 @@ def test_a_piece_that_can_still_come_back_holds_its_upload(world, back):
     assert world.drain() == [] and world.refusal() == 'free_unfinished'
     world.piece('next', DEC + 5 * 3600, 10, upload='u2')
     assert world.drain() == ([] if back.get('merge_pending') else ['next']) and world.passed() == ['free_unfinished']
+
+
+@pytest.mark.parametrize('ended', [{'state': 'privacy_blocked'}, {'state': 'provider_superseded'}, DELETED_AUDIO])
+def test_a_piece_that_ended_for_good_does_not_hold_the_rest_of_its_upload(world, ended):
+    names = ['a', 'q', 'b']
+    world.piece('a', DEC, 100, siblings=names)
+    world.piece('b', DEC + 100 * MINUTE, 100, siblings=names)
+    world.piece('q', DEC + 9 * 3600, 100, siblings=names)
+    world.store.rows['jobs', 'q'].update({'merge_pending': False, 'duration_seconds': None, **ended})
+    world.used['2026-12'] = 100
+    assert world.drain() == ['a', 'b'] and world.grant() == []
+
+
+def test_a_piece_whose_repair_can_start_again_holds_its_upload(world):
+    """``partial_retired`` is not final: a repair takes such a recording up again."""
+    names = ['a', 'q']
+    world.piece('a', DEC, 10, siblings=names)
+    world.piece('q', DEC + 9 * 3600, 10, siblings=names, state='partial_retired')
+    world.store.rows['jobs', 'q']['merge_pending'] = False
+    assert world.drain() == [] and world.refusal() == 'free_unfinished'
 
 
 @pytest.mark.parametrize(

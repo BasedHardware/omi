@@ -34,7 +34,7 @@ from models.users import Subscription
 from utils.batch_pipeline import free_ready_unpaid as unpaid
 from utils.batch_pipeline.backlog_release_checks import TEMPORARY
 from utils.batch_pipeline.free_ready_unpaid import FIELD, measured, place
-from utils.batch_pipeline.held_terminal import held_without_recovery
+from utils.batch_pipeline.held_terminal import held_without_recovery, refused_for_good
 
 logger = logging.getLogger(__name__)
 FREE_PLAN = 'basic'
@@ -175,8 +175,8 @@ def _recording(
 def _siblings(tx, wanted: set[str], rows: list[dict]) -> tuple[bool, bool]:
     """Whether a piece of these uploads waits further on, and whether one that does not wait can still come.
 
-    By the rule that lets ``prepare_accounting`` charge the upload without it. Pieces parked for the allowance or still
-    in recovery are not ``merge_pending``, but they come back.
+    By the rule that lets ``prepare_accounting`` charge the upload without it, and for pieces that ended for good. Pieces
+    parked for the allowance or still in recovery are not ``merge_pending``, but they come back.
     """
     wanted -= {row['segment_id'] for row in rows}
     unpaid.load(tx, 'jobs', wanted)
@@ -187,7 +187,8 @@ def _siblings(tx, wanted: set[str], rows: list[dict]) -> tuple[bool, bool]:
         if row.get('merge_pending'):
             more = more or place(row) > place(rows[-1])  # One in front of the recording was refused for good.
             continue
-        back = back or not ((held_without_recovery(row) and measured(row)) or tx.get('results', segment))
+        ended = row['state'] in unpaid.ENDED or refused_for_good(row)
+        back = back or not (ended or (held_without_recovery(row) and measured(row)) or tx.get('results', segment))
         wanted.discard(segment)
     return more, back
 

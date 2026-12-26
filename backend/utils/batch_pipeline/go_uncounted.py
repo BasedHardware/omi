@@ -1,14 +1,26 @@
 """What Go can still charge an owner. Apart from ``go_usage``, whose fair-use meter the GPU worker has no packages for."""
 
+import math
+import re
+
 from database._client import get_data_plane_firestore_client
 from utils.batch_pipeline import go_session
 
 USAGE_CURSOR = 'go_usage_cursor'  # Kept by ``go_usage``.
 CAP_HOLDS = 'stt_cap_hold_reservations'  # Kept by ``utils.sync.cap_hold_reservations``.
+PERIOD = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
 
 
 class UsageUnknown(Exception):
-    """Go did not say what it still has to charge: an older workerd, or an owner it erased."""
+    """Go did not say what it still has to charge: an older workerd, an owner it erased, or numbers that are none."""
+
+
+def _checked(months: dict) -> dict[str, float]:
+    """A number below zero, or none, would hide minutes that are still to be charged."""
+    for month, seconds in months.items():
+        if not (PERIOD.fullmatch(month) and type(seconds) in (int, float) and 0 <= seconds < math.inf):
+            raise UsageUnknown
+    return months
 
 
 def uncounted(uid: str, *, client=None) -> dict[str, float]:
@@ -19,9 +31,9 @@ def uncounted(uid: str, *, client=None) -> dict[str, float]:
     months, reply = go_session.waiting(uid), go_session.usage(uid)
     if months is None or reply is None:
         raise UsageUnknown
-    months = dict(months)
+    months, periods = dict(_checked(months)), _checked(reply['periods'])
     cursors = (client or get_data_plane_firestore_client()).collection('users').document(uid).collection(USAGE_CURSOR)
-    for period, settled in reply['periods'].items():
+    for period, settled in periods.items():
         debited = (cursors.document(period).get().to_dict() or {}).get('seconds')
         debited = debited if type(debited) is int else 0
         months[period] = months.get(period, 0.0) + max(0.0, settled - debited)
