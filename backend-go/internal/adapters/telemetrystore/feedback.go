@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // storedFeedback is one feedback_events document (backend/database/feedback.py,
@@ -93,6 +94,9 @@ func conversation(tx *docstore.Tx, owner, id string) (rules.ConversationFacts, e
 	}
 	if err != nil {
 		return rules.ConversationFacts{}, err
+	}
+	if playback.Quarantined(doc) {
+		return rules.ConversationFacts{}, nil
 	}
 	return rules.ConversationFacts{
 		Found: true, Recording: pyvalue.Scalar(doc["recording"]), Deleted: pyvalue.Scalar(doc["deleted"]), Provenance: rules.ProvenanceOf(doc),

@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Perihal: {title}",
     "askAboutThisConversation": "Tanya tentang ini",
     "sendRawAudioToOmi": "Hantar audio mentah ke Omi",
-    "sendRawAudioToOmiDescription": "Matikan untuk menghalang audio mentah daripada dihantar ke Omi. Transkrip dan data yang diperlukan oleh ciri awan mungkin masih dihantar ke Omi.",
+    "sendRawAudioToOmiDescription": "Jika anda mematikan pilihan ini, salinan audio langsung tidak lagi dihantar bersama transkrip daripada penyedia anda. Soalan suara dan ciri lain masih boleh menghantar audio kepada Omi.",
     "findDevice": "Cari",
     "diagnosticsShareFailed": "Tidak dapat berkongsi diagnostik. Sila cuba lagi.",
     "appDisabledTitle": "Apl ini dilumpuhkan dan tidak boleh dipasang.",

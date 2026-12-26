@@ -149,6 +149,19 @@ ESTIMATED_COST_MICRO_USD_TOTAL = Counter(
     [*_SPEND_LABELS, 'rate_card_id'],
 )
 
+SPOKEN_DATE_ATTEMPTS = Counter(
+    'llm_gateway_spoken_task_dates_attempts_total',
+    'Omi-paid spoken date provider attempts recorded in the ledger, by pricing coverage',
+    ['pricing'],
+)
+# Expose both zeroes before the first scrape so increase() sees the first attempt.
+SPOKEN_DATE_ATTEMPTS.labels(pricing='priced')
+SPOKEN_DATE_ATTEMPTS.labels(pricing='unpriced')
+SPOKEN_DATE_COST = Counter(
+    'llm_gateway_spoken_task_dates_cost_micro_usd_total',
+    'Estimated Omi spend on spoken task dates from priced ledger attempts, in micro USD',
+)
+
 MARGIN_ATTEMPTS_TOTAL = Counter(
     'llm_gateway_margin_attempts_total',
     'Omi-paid conversation attempts by completion cohort and rate-card coverage',
@@ -573,6 +586,10 @@ def observe_accounted_spend(event: AccountingEvent) -> None:
         ESTIMATED_COST_MICRO_USD_TOTAL.labels(**labels, rate_card_id=_bounded(event.rate_card_id or 'unknown')).inc(
             max(price, 0)
         )
+    if event.payer == 'omi' and event.feature == 'spoken_task_dates':
+        SPOKEN_DATE_ATTEMPTS.labels(pricing='priced' if price is not None else 'unpriced').inc()
+        if price is not None:
+            SPOKEN_DATE_COST.inc(max(price, 0))
     if event.payer == 'omi' and event.lane_id in margin_attribution.LANES:
         margin = {
             'lane_id': event.lane_id,
