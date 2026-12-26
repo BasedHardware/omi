@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -27,23 +26,26 @@ import (
 )
 
 type providerPage struct {
-	Status int
-	JSON   json.RawMessage
+	Status int             `json:"status"`
+	JSON   json.RawMessage `json:"json"`
 }
 
 type httpCase struct {
-	Name, Method, URL, Mode string
-	Headers                 map[string]string
-	Cache                   map[string]int
-	Expired                 bool
-	Docs                    map[string]map[string]any
-	Pages                   int
-	Want                    struct {
-		Status  int
-		SHA256  string
-		Headers map[string]string
-		JSON    any
-	}
+	Name    string                    `json:"name"`
+	Method  string                    `json:"method"`
+	URL     string                    `json:"url"`
+	Mode    string                    `json:"mode"`
+	Headers map[string]string         `json:"headers"`
+	Cache   map[string]int            `json:"cache"`
+	Expired bool                      `json:"expired"`
+	Docs    map[string]map[string]any `json:"docs"`
+	Pages   int                       `json:"pages"`
+	Want    struct {
+		Status  int               `json:"status"`
+		SHA256  string            `json:"sha256"`
+		Headers map[string]string `json:"headers"`
+		JSON    json.RawMessage   `json:"json"`
+	} `json:"want"`
 }
 
 // TestUpdateHTTPParity compares the bytes on the wire, including the HTTP server's
@@ -55,9 +57,9 @@ func TestUpdateHTTPParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	var recording struct {
-		Values    []json.RawMessage
-		Responses [][]providerPage
-		Cases     []httpCase
+		Values    []json.RawMessage `json:"values"`
+		Responses [][]providerPage  `json:"responses"`
+		Cases     []httpCase        `json:"cases"`
 	}
 	if err = json.Unmarshal(data, &recording); err != nil {
 		t.Fatal(err)
@@ -136,12 +138,16 @@ func TestUpdateHTTPParity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer func() {
+				if err := resp.Body.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if c.Method == "HEAD" {
+			if c.Method == http.MethodHead {
 				t.Logf("%s Go %d %s length=%s cache=%q body=%d Python %d %v", c.URL, resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Length"), resp.Header.Get("Cache-Control"), len(body), c.Want.Status, c.Want.Headers)
 				return
 			}
@@ -154,11 +160,10 @@ func TestUpdateHTTPParity(t *testing.T) {
 				}
 			}
 			if got := fmt.Sprintf("%x", sha256.Sum256(body)); got != c.Want.SHA256 {
-				var decoded any
-				if json.Unmarshal(body, &decoded) == nil && reflect.DeepEqual(decoded, c.Want.JSON) {
+				if sameUpdatesJSON(t, body, c.Want.JSON) {
 					t.Errorf("%s JSON encoding differs, equal values: %s", c.URL, body)
 				} else {
-					t.Errorf("%s body %.350s (%s), want %v (%s)", c.URL, body, got, c.Want.JSON, c.Want.SHA256)
+					t.Errorf("%s body %.350s (%s), want %s (%s)", c.URL, body, got, c.Want.JSON, c.Want.SHA256)
 				}
 			}
 		})
@@ -188,7 +193,7 @@ func providerPages(t *testing.T, fixed clock.Fixed, pages []providerPage) *githu
 		}
 		if i >= len(pages) || r.URL.Query().Get("page") != strconv.Itoa(i+1) || r.Header.Get("Authorization") != "" {
 			t.Errorf("unexpected provider request %s", r.URL)
-			w.WriteHeader(500)
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		page := pages[i]
