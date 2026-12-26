@@ -166,7 +166,7 @@ def test_first_seen_and_created_stamps_are_set_once(store):
     users.set_integration(UID, 'notion', {'b': 2})
     row = store.rows[('users', UID, 'integrations', 'notion')]
     assert (row['a'], row['b'], row['created_at']) == (1, 2, first) and row['updated_at'] > first
-    users.set_task_integration(UID, 'todoist', {'access_token': 's'})
+    users.set_task_integration(UID, 'todoist', {'access_token': 't'})
     assert store.rows[('users', UID, 'task_integrations', 'todoist')]['created_at']
 
 
