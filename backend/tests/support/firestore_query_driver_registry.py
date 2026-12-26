@@ -1019,7 +1019,7 @@ _add(
             'database.action_items.create_action_item',
             'database.action_items.get_action_item_ids',
             'database.action_items.get_active_action_item_by_description',
-            'database.action_items.get_visible_action_item_ids',
+            'database.action_items.get_visible_action_item_refs',
             'database.action_items.iter_all_action_items',
         ),
         reason='page iterator reached by each listed consumer driver',
@@ -1133,7 +1133,7 @@ _add(DriverEntry('database.action_items.get_pending_apple_reminders_sync', base=
 _add(DriverEntry('database.action_items.has_completed_action_item', base={'uid': UID}))
 _add(
     DriverEntry(
-        'database.action_items.get_visible_action_item_ids',
+        'database.action_items.get_visible_action_item_refs',
         base={'uid': UID},
         domains={'completed': [False, True]},
         neutrals={'budget': _BUDGET},
@@ -1346,6 +1346,7 @@ _add(
             'request_id': (None, 'ownership fencing only; does not change query shape'),
             'owner_token': (None, 'ownership fencing only; does not change query shape'),
             'owner_epoch': (None, 'durable ownership fence only; does not change chat-session query shape'),
+            'delivery_key': (None, 'names the stored document only; does not change query shape'),
         },
     )
 )

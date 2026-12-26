@@ -25,7 +25,7 @@ compatibility symbols (e.g. exponents) and case in code-bearing descriptions are
 Nothing fuzzy: no embeddings, no similarity threshold, no cross-conversation lookup. Equal keys
 pair one-to-one, so two identical tasks in one conversation keep two ids; a prior row
 with the same due instant is preferred, then an exported row, then the oldest. A kept
-row lends the new row its document id and its export marker (``CARRIED_FIELDS``);
+row lends the new row its document id, its export marker and its link (``CARRIED_FIELDS``);
 every other field is the new extraction, exactly as before. A reworded task does not
 match and is delivered as new. A prior row nothing matches is deleted, as before, and
 its copy in the task app is left alone, as before.
@@ -54,9 +54,19 @@ from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
+# The link to the copy in the task app. Without it an exported task could never be found there again.
+# The names after the first are written by a newer version; a server that does not know them keeps them too.
+LINK_FIELDS = (
+    'external_task_id',
+    'external_account',
+    'external_edited_at',
+    'external_gone_at',
+    'external_omi_title',
+    'external_seen',
+)
 # The cloud export marker written by task delivery (utils/task_sync.py). Nothing else
 # on the prior row is carried forward; Apple-linked rows are never matched (_apple_linked).
-CARRIED_FIELDS = ('exported', 'export_platform', 'export_date')
+CARRIED_FIELDS = ('exported', 'export_platform', 'export_date', *LINK_FIELDS)
 
 REUSED = 'reused_identity'
 NEW = 'new'
