@@ -274,11 +274,13 @@ def test_a_delete_that_may_be_another_recordings_neither_deletes_nor_returns_the
     assert steps(order) == ['release'] and order.release.call_args.kwargs['hold'] is True and rows == before
 
 
-@pytest.mark.parametrize('case', ['no mark', 'removed by another merge', 'sources of another merge'])
+@pytest.mark.parametrize('case', ['no mark', 'removed by another merge', 'kept by a merge', 'sources of another merge'])
 def test_a_rolled_back_merge_hands_its_sources_back_otherwise(rolled_back, case):
     sources, rows, order, reconcile = rolled_back
     if case == 'removed by another merge':
         rows[MARK] = {'merge_target_job_id': 'job', 'sync_merged_into': 'other-card'}
+    if case == 'kept by a merge':
+        rows[MARK] = {'merge_target_job_id': 'job', 'kept_by_merge': True}
     if case == 'sources of another merge':
         rows[MARK] = {'merge_target_job_id': 'job'}
         sources.update(a={'id': 'a', 'merge_job_id': 'new-job'}, b=None)

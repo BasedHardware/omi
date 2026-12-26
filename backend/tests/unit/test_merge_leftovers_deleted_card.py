@@ -85,11 +85,15 @@ def test_a_mark_that_is_not_proven_to_be_this_cards_keeps_every_copy(everywhere,
     assert everywhere.run() == 'referenced' and left() == before and everywhere.job[jobs.LEFTOVERS] is True
 
 
-@pytest.mark.parametrize('case', ['taken in by another merge', 'listen session', 'route', 'forward link', 'row'])
+@pytest.mark.parametrize(
+    'case', ['taken in by another merge', 'kept by a merge', 'listen session', 'route', 'forward link', 'row']
+)
 def test_the_owners_delete_lifts_no_other_protection(everywhere, case):
     left = late_copy(everywhere)
     if case == 'taken in by another merge':
         everywhere.rows[everywhere.row('deleted_conversations')]['sync_merged_into'] = 'survivor'
+    elif case == 'kept by a merge':
+        everywhere.rows[everywhere.row('deleted_conversations')]['kept_by_merge'] = True
     elif case == 'route':
         everywhere.routes.append({'path': 'raw-live/x'})
     elif case == 'forward link':
