@@ -113,6 +113,7 @@ def test_the_limit_is_72_hours_for_the_sound_and_for_the_minutes(page, hours, ch
         ('no generation', 'no_minutes'),
         ('intake gone', 'admitted_before'),
         ('coordinator gone', 'unproven'),
+        ('coordinator unknown', 'unproven'),
         ('not a partial recording', None),
     ],
 )
@@ -130,11 +131,21 @@ def test_everything_unproven_is_charged_as_before(page, case, why):
         binding = replace(binding, native_record=False)
     elif case == 'coordinator gone':
         del page.rows[JOBS, 'recording']
+    elif case == 'coordinator unknown':  # A purge takes its id from the page.
+        del page.wait['record_partial_parent']
     else:
         binding = replace(binding, partial_record=False)
     accounting = page.store.prepare_accounting(binding, NOW)
     assert accounting['billing_delta'] == 60 and accounting['late_part_seconds'] == 0
     assert accounting['late_part_charged'] == (why and (why, 'plan'))
+
+
+def test_an_allowance_that_cannot_be_read_charges_nothing_yet(page, monkeypatch):
+    monkeypatch.setattr(late_part, 'funded_allowance', Mock(side_effect=RuntimeError('synthetic')))
+    with pytest.raises(RuntimeError, match='synthetic'):
+        page.store.prepare_accounting(page.binding, NOW)
+    monkeypatch.setattr(late_part, 'funded_allowance', Mock(return_value=allowance()))
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 0
 
 
 @pytest.mark.parametrize('known', ['admitted before this rule', 'unknown sound'])
@@ -494,15 +505,73 @@ async def test_new_sound_in_a_plan_from_before_the_rule_is_charged(recording, pl
     assert wait['received_at'] == START
 
 
-async def test_a_failed_listing_does_not_hold_the_page_back(recording, planned_before):
-    listed = await planned_before(START - 240 * HOUR)
-    await wait_hourly(recording, START, 80)
-    now = START + 80 * HOUR
-    await settle(recording, now)
-    listed.side_effect = RuntimeError('synthetic')
+@pytest.fixture
+def second_page_due(recording, planned_before):
+    """Old sound of a proven owner, planned before the rule. Its page would be free, but the listing fails."""
+
+    async def due():
+        listed = await planned_before(START - 240 * HOUR)
+        await wait_hourly(recording, START, 80)
+        now = START + 80 * HOUR
+        await settle(recording, now)
+        works, listed.side_effect = listed.side_effect, RuntimeError('synthetic')
+        return listed, works, now
+
+    return due
+
+
+def admitted(recording):
+    return (INTAKES, 'bp_' + content(recording)) in recording.rows
+
+
+async def test_a_listing_that_fails_once_does_not_charge_the_page(recording, second_page_due):
+    listed, works, now = await second_page_due()
     await recording.audio.drain(now=now)
+    assert not admitted(recording)
+    assert pending(recording.source)['available_at'] == now + 60  # Looked at again in a minute.
+    listed.side_effect = works
+    await recording.audio.drain(now=now + 60)
+    assert charge(recording, now + 120) == (0, 0)
+
+
+async def test_a_listing_that_keeps_failing_holds_the_page_back_for_ten_minutes(recording, second_page_due):
+    _, _, now = await second_page_due()
+    for minute in range(10):
+        await recording.audio.drain(now=now + minute * 60)
+        assert not admitted(recording)
+    await recording.audio.drain(now=now + 600)
     assert recording.rows[INTAKES, 'bp_' + content(recording)]['record_partial_wait']['received_at'] is None
-    assert charge(recording, now + 60) == (30, 30)
+    assert charge(recording, now + 660) == (30, 30)
+
+
+async def test_each_page_has_ten_minutes_of_its_own(recording, planned_before):
+    listed = await planned_before(START - 240 * HOUR)
+    job = pending(recording.source)
+    job['partial_run']['arrival_failed'] = {'page': 0, 'since': START}
+    recording.source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
+    await settle(recording, START + HOUR)
+    listed.side_effect = RuntimeError('synthetic')
+    await recording.audio.drain(now=START + HOUR)
+    assert not admitted(recording)
+    assert pending(recording.source)['partial_run']['arrival_failed'] == {'page': 1, 'since': START + HOUR}
+
+
+async def test_an_upload_while_the_listing_fails_is_planned(recording, second_page_due, monkeypatch):
+    """The look at the listing may not write over a run that an upload has just restarted."""
+    listed, works, now = await second_page_due()
+
+    def fails(*args, **kwargs):
+        wake_partial(recording.source[0], 'synthetic', 'record', now)
+        raise RuntimeError('synthetic')
+
+    listed.side_effect = fails
+    await recording.audio.drain(now=now)
+    run = pending(recording.source)['partial_run']
+    assert run['complete'] and 'arrival_failed' not in run
+    listed.side_effect = works
+    await recording.audio.drain(now=now)
+    await recording.audio.drain(now=now)
+    assert pending(recording.source)['partial_run']['generation'] == 2 and admitted(recording)
 
 
 @pytest.mark.parametrize('parked', [True, False])

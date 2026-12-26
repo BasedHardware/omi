@@ -66,7 +66,6 @@ BASELINE = frozenset(
         'omi_playback_artifacts_total',
         'omi_playback_build_seconds',
         'omi_playback_demand_to_ready_seconds',
-        'omi_record_audio_partial_reruns_total',
         'omi_record_gap_fill_total',
         'omi_record_retained_ack_total',
         'omi_record_seal_age_seconds',

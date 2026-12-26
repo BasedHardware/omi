@@ -123,11 +123,7 @@ async def page_received_at(pending, plan, run, units):
     if 'page_received_at' in plan:
         return plan['page_received_at'][run['page']]
     # Staged before the plan kept the arrival times. The page may have waited for days, so look them up now.
-    try:
-        chunks = await run_blocking(storage_executor, list_sound, pending)
-    except Exception as error:  # A proof that cannot be read must not hold the page back.
-        logger.warning('event=batch_late_part_arrival outcome=unavailable exception_type=%s', type(error).__name__)
-        return None
+    chunks = await run_blocking(storage_executor, list_sound, pending)
     return late_part.newest_received(units, late_part.received_times(chunks))
 
 
@@ -313,6 +309,20 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
         )
         event('completed' if changed else 'state_changed', late=run['generation'] > 1)
         return {'outcome': 'partial'}
+    received_at = None
+    try:
+        received_at = await page_received_at(pending, plan, run, units)
+    except Exception as error:
+        logger.warning('event=batch_late_part_arrival outcome=unavailable exception_type=%s', type(error).__name__)
+        # Without it the page is charged for good, so look again for a while. Then it goes on, held back by no proof.
+        failed = run.get('arrival_failed') or {}
+        if failed.get('page') != run['page']:
+            failed = {'page': run['page'], 'since': now}
+        if now - failed['since'] < config.ARRIVAL_RETRY_SECONDS:
+            again: dict[str, Any] = {**run, 'arrival_failed': failed}
+            changed = await run_blocking(db_executor, update_run, store, pending, barrier, run, again, now=now)
+            event('retry' if changed else 'state_changed', late=run['generation'] > 1)
+            return {'outcome': 'partial'}
     await admit_page(
         store,
         pending,
@@ -324,13 +334,26 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
         units,
         content,
         now,
+        received_at=received_at,
         provider_outbox_factory=provider_outbox_factory,
     )
     return {'outcome': 'partial'}
 
 
 async def admit_page(
-    store, pending, current, barrier, artifacts, plan, run, units, content, now, *, provider_outbox_factory=None
+    store,
+    pending,
+    current,
+    barrier,
+    artifacts,
+    plan,
+    run,
+    units,
+    content,
+    now,
+    *,
+    received_at,
+    provider_outbox_factory=None,
 ):
     uid, cid = pending['owner_id'], pending['conversation_id']
     _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])
@@ -441,7 +464,6 @@ async def admit_page(
         **({'language_receipts': language_receipts} if language_receipts else {}),
         **({'server_batch_only': True} if row.get('server_batch_only') is True else {}),
     }
-    received_at = await page_received_at(pending, plan, run, units)
     intake['record_partial_wait'] = late_part.page_wait(run.get('minutes'), received_at)
     live_receipt_proof = None
     if live_receipt_overlap.enabled() and live_receipt_overlap.live_candidate(row, binding):
