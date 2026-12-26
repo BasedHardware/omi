@@ -2,7 +2,8 @@
 
 When a person deletes a conversation, sound of the same time and device that becomes text later is not shown
 (``backend-go/internal/adapters/batchconv/deleted_speech.go``). ``show`` undoes that for one account and time: it
-writes ``late_sound_shown_at`` on the deletion marks of that time, and then has Go publish the sound again. The deleted
+writes ``late_sound_shown_at`` on the deletion marks of that time, and then has Go publish the sound again and the
+builder plan the recordings of those deletions again (``utils/conversations/v3/deleted_copies.py``). The deleted
 conversation itself does not come back.
 
 An operator runs it when the person asks. A separate policy sets how long hidden words are stored. When the person also
@@ -16,13 +17,15 @@ of the ``backend-sync`` image (``docs/runbooks/support-operator-cli.md``).
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
+from config.recorded_time_tolerances import MAX_EPISODE_SECONDS
 from database import batch_go_privacy, deleted_intervals, hidden_speech_deletions
 from database.account_deletion_marker import account_deletion_blocks_user_work, account_deletion_firestore_client
 from database.support_actions import ActionContext, ActionRecord
 from utils.batch_pipeline import deleted_speech
+from utils.conversations.v3 import triggers
 
 MAX_WINDOW_SECONDS = 24 * 3600
 
@@ -51,6 +54,20 @@ def _moment(value: str) -> float:
     return moment.timestamp()
 
 
+def _recordings(client: Any, uid: str, first: float, last: float, marks: list[dict]) -> list[str]:
+    """The recordings of this time and of all that these marks hid. An opened mark may be left from a failed command."""
+    for mark in marks:
+        start, end = deleted_speech.start_of(mark), deleted_speech.seconds(mark.get('finished_at'))
+        if start is not None:  # A mark without a start hides nothing and is not in the list.
+            first, last = min(first, start), max(last, start + MAX_EPISODE_SECONDS if end is None else end)
+    rows = deleted_intervals.rows_between(
+        client, uid, *(datetime.fromtimestamp(at, timezone.utc) for at in (first, last))
+    )
+    if len(rows) >= deleted_intervals.ROW_PAGE:
+        raise LateSoundError('too many conversations in this time: pass a shorter one')
+    return [row['id'] for row in rows if row.get('recording') and not row.get('deleted')]
+
+
 def show(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     first, last = _moment(args.first), _moment(args.last)
     if not first < last <= first + MAX_WINDOW_SECONDS:
@@ -59,12 +76,17 @@ def show(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> 
     if shows_nothing(client, args.uid):
         # Checked first, or the marks would stay open for sound that comes later.
         raise LateSoundError('This account is being deleted or uses end-to-end encryption: nothing can be shown')
-    marks = [mark['id'] for mark in deleted_speech.marks_near(client, args.uid, first, last)]
+    deletions = deleted_speech.own_deletes(deleted_speech.marks_around(client, args.uid, first, last), first, last)
+    marks = deleted_speech.hiding(deletions, first, last)
     result: dict[str, Any] = {'deletions_to_open': len(marks)}
     if ctx.apply:
         if not hidden_speech_deletions.settle(client, args.uid):
             raise LateSoundError('This person deleted a conversation since, and its hidden words are not erased yet')
-        deleted_intervals.show_late_sound(client, args.uid, marks)
+        recordings = _recordings(client, args.uid, first, last, deletions)
+        deleted_intervals.show_late_sound(client, args.uid, [mark['id'] for mark in marks])
+        for recording_id in recordings:
+            triggers.changed(args.uid, recording_id, source='sweep')
+        result['recordings_planned_again'] = len(recordings)
         result['sessions_to_publish'] = batch_go_privacy.show_late_sound(args.uid, first, last)
     record.summary.update(result)
     return result

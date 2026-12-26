@@ -219,7 +219,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '22143c723bebf6616f12470c92cadc02ab585d4a06c7db168f7b88f7a0235be0',
-    'database.conversations_v3.commit_projection': 'f0b6383865e9f08c2b1e6c1bf5ee272a2fdf352f43ed5de75c41a9efa041d957',
+    'database.conversations_v3.commit_projection': '31bcf46a7417ca8888ac82d678ba04dddf45c6c7b16b17b8f67ce93b8cfe139f',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -1971,6 +1971,12 @@ _add(
 _add(
     DriverEntry(
         'database.deleted_intervals.marks_created_between',
+        base={'uid': UID, 'start': T0, 'end': T1},
+    )
+)
+_add(
+    DriverEntry(
+        'database.deleted_intervals.rows_between',
         base={'uid': UID, 'start': T0, 'end': T1},
     )
 )
@@ -4427,7 +4433,8 @@ for entry in (
         'SCA-2520 prepares claim growth from the fenced source snapshot and writes immutable parts by digest. '
         'Readback compares the staged patch against the same by-ID reread. No new query. '
         'Re-reviewed 2026-12-16: source receipt recordings whose untrusted claims all target quarantined rows '
-        'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query.',
+        'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query. '
+        'Re-reviewed 2026-12-25: a recording with hidden deleted speech says so in the update that is written anyway; no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

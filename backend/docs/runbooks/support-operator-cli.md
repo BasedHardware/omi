@@ -271,6 +271,11 @@ python scripts/support/ops.py --ticket T --actor A --reason R late-sound show UI
   level, and opens no deletion. After such a change run it again. Cloud sync off does not stop it.
 - It brings back only what was hidden. A piece that kept some of its words is not shown twice: the new conversation has
   the others.
+- `recordings_planned_again` counts the recordings of the opened deletions that were planned again. A line hidden in a
+  second recording ([the rule](../listen_pusher_pipeline/deleted-copies.md)) comes back this way, unless its owner
+  deleted the last conversation of that recording since: then it is erased. It makes a conversation of its own, also when
+  it was said in the middle of another one. That other one stays as it is, but whoever it is shared with then sees only
+  its words, without the title and the notes.
 - The builder of conversations still leaves out a line that repeats, word for word, what the person deleted from a
   recording that is still there.
 - The person is not charged for these words again.

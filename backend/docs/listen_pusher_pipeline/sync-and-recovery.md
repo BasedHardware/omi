@@ -800,7 +800,8 @@ authorization.
 Sound can become text long after it was recorded: it waits in a queue, or a phone sends a lost file days later.
 Such an upload names no conversation, so the checks by id do not see that a person deleted it. Go compares its time
 with what the owner deleted when it publishes a session (`backend-go/internal/adapters/batchconv/deleted_speech.go`;
-cases in `tests/fixtures/deleted_speech_cases.json`). The Python engine does not compare it. The reasons are in the
+cases in `tests/fixtures/deleted_speech_cases.json`). The Python engine does not compare it: the builder does, for
+[another recording of a deleted conversation](deleted-copies.md). The reasons are in the
 [change note](changes/2026-12-25-late-sound-of-a-deleted-conversation.md).
 
 A deletion mark (`users/{uid}/deleted_conversations/{id}`) keeps `started_at`, `finished_at` and
@@ -857,7 +858,8 @@ deletes conversations has this code: an earlier one does not give that command.
 is repeated until workerd has it. It names the conversation, the conversations that were merged into it, also those that
 its sources had taken in before (`absorbed_source_ids` of a manual merge), and a v3 recording of which no conversation is
 left. While a manual merge still holds a source, the command waits: the source goes with the merged conversation, or comes
-back. A recording that a backfill converted can come back by the backfill's undo until a person deletes one of its cards.
+back. A merge that failed for good keeps it waiting until it is repaired.
+A recording that a backfill converted can come back by the backfill's undo until a person deletes one of its cards.
 From then on none of the words hidden from these is brought back, also when they are hidden only later
 (`hidden_speech_deletions`), and workerd erases them. A legal hold puts the erasure off. Nothing else counts as the
 person's deletion: not a purge notice, not the mark that a merge or a clean-up writes, and not a row that is gone. Until

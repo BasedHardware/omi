@@ -447,6 +447,8 @@ def test_background_audio_purge_defers_busy_gate(error, revision):
 
 def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch):
     tombstones.record_deletion('u', 'c')
+    # A recording whose speech is only hidden, because its owner deleted it in another recording.
+    store.rows['users/u/conversations/copy'] = {'recording': True, 'v3_hides_speech': True, 'claims': []}
     data_plane = Store()
     store.rows['users/u/conversations/c/pipeline_ledger/live_archive_repair'] = {'payload': b'private'}
     store.rows['users/u/fcm_tokens/ios_device'] = {'token': 't', 'created_at': datetime.now(timezone.utc)}

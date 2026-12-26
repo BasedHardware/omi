@@ -15,6 +15,7 @@ from database.go_conversation_purge import stored_cloud_sync
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.conversations.v3 import (
+    deleted_copies,
     late_sync,
     metrics,
     policy,
@@ -882,6 +883,7 @@ def build(
         owned = [line for line in lines if line['conversation_id'] == rid]
         left, right = min(l['start'] for l in owned), max(l['end'] for l in owned)
         occupied = published.get(rid, {})
+        unheard = deleted_copies.unheard(recording, [(line['start'], line['end']) for line in owned])
         held = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] == cid]
         if (retained or window.get('_held_provisional')) and held:
             spans = sorted(set(held))
@@ -890,9 +892,10 @@ def build(
                 # never speech another conversation claims.
                 others = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] != cid]
                 others.extend((allocated or {}).get(rid, ()))
+                others.extend(unheard)
                 spans = sorted({*spans, *_unowned_spans(left, right, [*others, *spans])})
         else:
-            blocked_claims = [*occupied.get('claims', ()), *(allocated or {}).get(rid, ())]
+            blocked_claims = [*occupied.get('claims', ()), *(allocated or {}).get(rid, ()), *unheard]
             spans = list(_unowned_spans(left, right, blocked_claims))
             if left == right and not any(a <= left < b for a, b in blocked_claims):
                 spans = [(left, right)]

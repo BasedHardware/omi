@@ -27,7 +27,7 @@ from database.conversations_v3_undo_removals import removal_ref
 from database.home_feed_fields import COMMIT_STAMPED_FIELDS
 from database.recurring_voice_privacy import filter_processing_write
 from database.transcript_pointer import MultipartTranscriptUnreadable, TranscriptBlobAbsent, TranscriptShredded
-from utils.conversations.v3 import Conflict, policy
+from utils.conversations.v3 import Conflict, deleted_copies, policy
 
 # Documents (sources and rows) one partition's started_at read may return; more blocks the partition.
 REDERIVE_LIVE_LIMIT = 256
@@ -236,6 +236,13 @@ def load_live_rederive(uid, *, since, until, run_id, firestore_client=None):
                 recordings.pop(rid)
                 blocked.add(rid)
                 count('sources_blocked_open_window')
+
+    # Its deleted speech stays hidden, and only the live builder writes that a recording hides some.
+    deleted_copies.find(client, uid, recordings.values())
+    for rid in [rid for rid, row in recordings.items() if deleted_copies.hides_speech(row)]:
+        recordings.pop(rid)
+        blocked.add(rid)
+        count('sources_blocked_hidden_speech')
 
     existing = {}
     for cid, snapshot in rows.items():

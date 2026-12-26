@@ -9,7 +9,32 @@ from typing import Any
 from google.cloud.firestore_v1 import FieldFilter
 
 MARK_PAGE = 500
-MARK_FIELDS = ['created_at', 'started_at', 'finished_at', 'client_session_id', 'late_sound_shown_at']
+ROW_PAGE = 256
+MARK_FIELDS = [
+    'created_at',
+    'started_at',
+    'finished_at',
+    'deleted_at',
+    'client_device_id',
+    'client_session_id',
+    'has_merged_sources',
+    'legal_hold_deferred',
+    'late_sound_shown_at',
+]
+ROW_FIELDS = [
+    'started_at',
+    'finished_at',
+    'client_device_id',
+    'source',
+    'capture_time_trust',
+    'deleted',
+    'discarded',
+    'sync_merged_into',
+    'recording',
+    'deleted_spans',
+    'claims',
+    'v3_recording_ids',
+]
 
 
 def marks_created_between(client: Any, uid: str, start: datetime, end: datetime) -> list[dict]:
@@ -23,6 +48,21 @@ def marks_created_between(client: Any, uid: str, start: datetime, end: datetime)
         .order_by('created_at', direction='DESCENDING')
         .select(MARK_FIELDS)
         .limit(MARK_PAGE)
+    )
+    return [dict(doc.to_dict() or {}, id=doc.id) for doc in query.stream()]
+
+
+def rows_between(client: Any, uid: str, start: datetime, end: datetime) -> list[dict]:
+    """The owner's conversations and recordings whose span meets ``[start, end]``."""
+    query = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .where(filter=FieldFilter('finished_at', '>=', start))
+        .where(filter=FieldFilter('started_at', '<=', end))
+        .order_by('created_at', direction='DESCENDING')
+        .select(ROW_FIELDS)
+        .limit(ROW_PAGE)
     )
     return [dict(doc.to_dict() or {}, id=doc.id) for doc in query.stream()]
 

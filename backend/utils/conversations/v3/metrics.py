@@ -102,6 +102,10 @@ STAGE_HANDOFFS = Counter(
 WINDOW_CAP_CUTS = Counter(
     'omi_conversations_v3_window_cap_cuts_total', 'Cap boundaries that created a successor in a live projection'
 )
+DELETED_COPIES = Counter(
+    'omi_conversations_v3_deleted_copies_total',
+    'Loaded recordings whose unshown lines meet a deleted conversation of the same sound, once per load',
+)
 ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows adopted as a replanned prior')
 QUARANTINED_PENDING = Counter(
     'omi_conversations_v3_quarantined_pending_total',

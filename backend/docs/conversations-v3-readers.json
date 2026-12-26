@@ -173,7 +173,7 @@
   },
   "backend/database/deleted_intervals.py:collection": {
     "policy": "both",
-    "reason": "Deletion marks only, to show late sound of a deleted conversation again on request; no content is read, and all lookups remain scoped to their owner."
+    "reason": "Deletion marks, conversation and recording times only, to keep words of a deleted conversation out of new ones and to show them again on request; no content is read, and all lookups remain scoped to their owner."
   },
   "backend/database/finalization_tasks.py:collection": {
     "policy": "storage",

@@ -37,11 +37,12 @@ func claimWindow(claim map[string]any) (window, error) {
 type claims struct {
 	allowed   []window                    // the card's own time, and its owner's live neighbours'
 	removed   []window                    // deleted time
-	reach     []window                    // per recording, from its first claim of the card to its last
+	reach     []window                    // per recording, from its first claim of the card to its last, or each claim
 	others    map[string][]map[string]any // other cards' claims, by card
 	elsewhere []map[string]any            // other live cards' claims without readable bounds
 	withheld  bool                        // a recording may no longer be shown
 	uncertain bool                        // a recording is gone, or does not name the card
+	pauses    bool                        // a recording hides deleted speech that the card never had: its holes are pauses
 }
 
 // add reads one resolved recording: nil fields are a recording that is gone.
