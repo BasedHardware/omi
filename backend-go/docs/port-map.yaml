@@ -407,7 +407,7 @@ updates:
   - backend/database/desktop_previews.py
   - backend/database/desktop_update_channels.py
   - backend/routers/updates.py
-  - backend/utils/desktop_update_resolver.py
+  - backend/database/desktop_update_cache.py
   - backend/utils/github_releases.py
   - backend/utils/maintenance_notice.py
 apps-catalog:

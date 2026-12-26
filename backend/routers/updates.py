@@ -20,8 +20,7 @@ from database.desktop_update_channels import (
 from database.desktop_beta_breakglass import emergency_rollout_beta, rollback_beta
 from utils.admin_key import has_valid_admin_key
 from database.redis_db import delete_generic_cache
-from database.desktop_update_cache import BetaCacheUnavailable
-from utils.desktop_update_resolver import live_cache_key, publish_beta_pointer_release
+from database.desktop_update_cache import BetaCacheUnavailable, live_cache_key, publish_beta_pointer_release
 from utils.executors import db_executor, run_blocking
 from utils.beta_candidate_evidence import BetaCandidateAdmissionError
 from utils.beta_breakglass_evidence import build_emergency_beta_manifest, build_signed_beta_manifest
