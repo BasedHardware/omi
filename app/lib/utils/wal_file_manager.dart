@@ -153,10 +153,23 @@ class WalFileManager {
   @visibleForTesting
   static PersistentIsolate get sqliteReaderForTesting => _sqliteReader;
 
+  // Scope the final clock check to this ledger's asynchronous sweep. A purge
+  // from another caller, even on the same writer, has no retention deadline.
+  static final _retentionClock = Object();
+
+  static Future<int> duringRetention(Future<int> Function() sweep, {required bool Function() clockValid}) =>
+      runZoned(sweep, zoneValues: {_retentionClock: clockValid});
+
   /// The single entry point to the SQLite workers: [op] on [path] with plain-data
   /// [arguments] (see [WalSqliteOp]).
-  static Future<T> _sqliteIsolate<T>(WalSqliteOp op, String path, [List<Object?> arguments = const []]) =>
-      (op.readOnly ? _sqliteReader : _sqliteWorker).request<T>([op.index, path, ...arguments]);
+  static Future<T> _sqliteIsolate<T>(WalSqliteOp op, String path, [List<Object?> arguments = const []]) {
+    final message = [op.index, path, ...arguments];
+    final valid = op == WalSqliteOp.cleanupBatch ? Zone.current[_retentionClock] : null;
+    if (valid is bool Function()) {
+      return _sqliteWorker.request<T>(message, guard: (allowed: valid, otherwise: null as T));
+    }
+    return (op.readOnly ? _sqliteReader : _sqliteWorker).request<T>(message);
+  }
 
   static Future<bool> _projectFromWorkerLocked() async {
     final worker = _projectionSource;

@@ -192,7 +192,7 @@ extension _WalCleanup on LocalWalSyncImpl {
               fileKey,
               wal.liveFileWriteId,
               authorized,
-              if (!purge && !wal.playbackCopy) wal.custodyDigest
+              if (!purge && !wal.playbackCopy) ...[wal.custodyDigest, DateTime.now().microsecondsSinceEpoch]
             ]);
             counts[fileKey] = refs;
           }

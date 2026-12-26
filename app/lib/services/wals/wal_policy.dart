@@ -77,7 +77,47 @@ extension FreeDiskProbeTesting on LocalWalSyncImpl {
 }
 
 extension _WalStorageAdmission on LocalWalSyncImpl {
+  bool _stillRecording(({WeakReference<Wal> row, int bytes})? pending) {
+    final row = pending?.row.target;
+    return row != null &&
+        pending == _refusedRecordingWrite &&
+        !_stopIngressClosed &&
+        row.device == _deviceId &&
+        row.ownerUid == SharedPreferencesUtil().uid &&
+        row.data.isNotEmpty &&
+        _isTrackedWal(row);
+  }
+
+  int _recordingDeficit(int? free) {
+    final pending = _refusedRecordingWrite;
+    if (free == null || !_stillRecording(pending)) return 0;
+    return minFreeDiskReserveBytes + pending!.bytes - free;
+  }
+
+  // A cap, a low-space observation or a transfer reservation alone cannot
+  // shorten retention. Count regular expirations before spending any more.
+  Future<void> _limitEarlyRemoval(List<Wal> copies, bool Function(Wal) early, int generation) async {
+    if (!copies.any(early)) return;
+    if (!_stillRecording(_refusedRecordingWrite)) {
+      copies.removeWhere(early);
+      return;
+    }
+    final sizes = await _probeCopies(copies, generation);
+    var needed = _recordingDeficit(await _freeDiskBytes());
+    for (final wal in copies) {
+      if (!early(wal)) needed -= sizes[wal] ?? 0;
+    }
+    copies.removeWhere((wal) {
+      if (!early(wal)) return false;
+      final size = sizes[wal] ?? 0;
+      if (size <= 0 || needed <= 0) return true;
+      needed -= size;
+      return false;
+    });
+  }
+
   Future<bool> _checkStorageAdmissionLocked({
+    Wal? recording,
     required int bytes,
     required int admittedGeneration,
     required bool failClosedOnUnknownSpace,
@@ -89,7 +129,17 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
     var unknownSpaceDiagnostic = false;
     final free = await _freeDiskBytes();
     if (!_isCurrent(admittedGeneration)) return false;
-    _maybeFreeRetainedAudio(free);
+    final blocked = recording != null &&
+        recording.device == _deviceId &&
+        recording.ownerUid == SharedPreferencesUtil().uid &&
+        free != null &&
+        free < minFreeDiskReserveBytes + bytes;
+    if (blocked) {
+      _refusedRecordingWrite = (row: WeakReference(recording), bytes: bytes);
+    } else if (recording != null) {
+      _refusedRecordingWrite = null;
+    }
+    _maybeFreeRetainedAudio(free, recordingBlocked: blocked);
     if (free == null) {
       if (failClosedOnUnknownSpace) {
         blockReason = 'disk_space_unknown';

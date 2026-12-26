@@ -291,7 +291,7 @@ void main() {
           expect(await clean(), [true, false], reason: '$day');
         }
         free = LocalAudioRetention.uploadWindowFloorBytes - 1;
-        expect(await clean(), [false, false]);
+        expect(await clean(), [true, false], reason: 'no recording is blocked');
         free = 50 * 1024 * _mb;
         now = DateTime.utc(2027, 1, 31);
         expect(await clean(), [false, false]);
@@ -325,34 +325,29 @@ void main() {
       SharedPreferencesUtil().localAudioRetention = setting;
       now = DateTime.utc(2027, 1, 20);
       const floor = LocalAudioRetention.uploadWindowFloorBytes;
-      for (final (space, stays) in [
-        (1024 * _mb, true),
-        (floor, true),
-        (null, true),
-        (floor - 1, false),
-        (400 * _mb, false),
-      ]) {
+      for (final space in [1024 * _mb, floor, null, floor - 1, 400 * _mb]) {
         free = space;
-        expect(await cleanUp([_sent(recorded, uploaded), before()]), [stays, false], reason: '$space bytes free');
+        expect(await cleanUp([_sent(recorded, uploaded), before()]), [true, false],
+            reason: '$space bytes free without a blocked recording');
       }
     });
   }
 
-  test('1 GB free: recent recordings from after the window are freed too, the window stays', () async {
+  test('1 GB free without a blocked recording keeps both recent and protected copies', () async {
     free = 1024 * _mb;
     final recent = _sent(DateTime.utc(2026, 12, 24), DateTime.utc(2026, 12, 24, 1));
-    expect(await cleanUp([_sent(recorded, uploaded), recent]), [true, false]);
+    expect(await cleanUp([_sent(recorded, uploaded), recent]), [true, true]);
   });
 
   test('the window is released before the phone refuses new recordings', () {
     expect(LocalAudioRetention.uploadWindowFloorBytes, greaterThan(minFreeDiskReserveBytes));
   });
 
-  test('over the 2 GB cap the other recordings go and the window stays', () async {
+  test('the 2 GB cap alone cannot shorten retention', () async {
     Wal recent(int hour) =>
         _sent(DateTime.utc(2026, 12, 24, hour), DateTime.utc(2026, 12, 24, hour, 30), bytes: 900 * _mb);
     final kept = [for (var i = 0; i < 3; i++) _sent(recorded, uploaded, bytes: 900 * _mb)];
-    expect(await cleanUp([...kept, recent(1), recent(2), recent(3)]), [true, true, true, false, true, true]);
+    expect(await cleanUp([...kept, recent(1), recent(2), recent(3)]), everyElement(isTrue));
     expect(
         await cleanUp([for (var i = 0; i < 3; i++) _sent(recorded, uploaded, bytes: 900 * _mb)]), everyElement(isTrue));
   });
@@ -429,7 +424,7 @@ void main() {
   ]) {
     test('$name clean-up: audio without proof of the sound is never freed', () async {
       SharedPreferencesUtil().localAudioRetention = setting ?? '';
-      if (setting == null) SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      if (setting == null) SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       now = DateTime.utc(2027, 4, 1);
       // Past the age, past 60 days, over the 2 GB cap, and down to a full phone.
       for (final space in [50 * 1024 * _mb, 1024 * _mb, floor, floor - 1, 0, null]) {
