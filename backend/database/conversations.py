@@ -5026,6 +5026,23 @@ def upload_transcript_words(segments) -> tuple[str, ...]:
     return tuple(' '.join(text or '' for text in texts).split())
 
 
+def _matches_reserved_upload(transaction, uid, conversation_id, current, upload_words):
+    """Check the source in the status transaction without writing its transcript."""
+    session = (current.get('external_data') or {}).get('from_segments_client_session_id')
+    if not session or current.get('sync_merged_into'):
+        return False
+    try:
+        require_active_account(transaction, db, uid)
+        for identity in (conversation_id, session):
+            require_conversation_not_tombstoned(transaction, db, uid, identity)
+    except ConversationEffectFenced:
+        return False
+    segments = decode_transcript_segments_verified(
+        uid, current.get('transcript_segments'), bool(current.get('transcript_segments_compressed'))
+    )
+    return bool(upload_words) and upload_words == upload_transcript_words(segments)
+
+
 def claim_conversation_status(
     uid: str,
     conversation_id: str,
@@ -5058,21 +5075,10 @@ def claim_conversation_status(
             return False
         if expected_updated_at is not None and firestore_revision_datetime(snapshot.update_time) != expected_updated_at:
             return False
-        if upload_words is not None:
-            session = (current.get('external_data') or {}).get('from_segments_client_session_id')
-            if not session or current.get('sync_merged_into'):
-                return False
-            try:
-                require_active_account(transaction, db, uid)
-                for identity in (conversation_id, session):
-                    require_conversation_not_tombstoned(transaction, db, uid, identity)
-            except ConversationEffectFenced:
-                return False
-            segments = decode_transcript_segments_verified(
-                uid, current.get('transcript_segments'), bool(current.get('transcript_segments_compressed'))
-            )
-            if not upload_words or upload_words != upload_transcript_words(segments):
-                return False
+        if upload_words is not None and not _matches_reserved_upload(
+            transaction, uid, conversation_id, current, upload_words
+        ):
+            return False
         bound_updates = None
         if extra_updates:
             # Digest check against THIS snapshot, after the CAS guards and before
