@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -148,6 +149,13 @@ func TestRowsOfOneTableAreLockedInOrder(t *testing.T) {
 			}
 			return closeSession(ctx, tx, session.Session{UID: "owner", ID: id}, session.ClosedError{BlockedRetries: all[:3], Keys: all[3:]})
 		}, "UPDATE session_chunks SET metadata=COALESCE(metadata,'{}'::jsonb)||'{\"phone_retry\":true}'"},
+		"claimed chunks that go back": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, keys []string) error {
+			tag, err := tx.Exec(ctx, holdGPUSQL, "owner", keys, slices.Repeat([]string{"1"}, len(keys)), 0)
+			if err == nil && tag.RowsAffected() != int64(len(keys)) {
+				err = fmt.Errorf("%d of %d chunks went back", tag.RowsAffected(), len(keys))
+			}
+			return err
+		}, "UPDATE session_chunks SET route='gpu',state='reserved',attempts=1,reservation='1',reserved_at=now(),lease_until=now()+interval '1 minute'"},
 		"chunks of a save": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, keys []string) error {
 			return lockChunks(ctx, tx, "owner", chunkKeys(map[string][]string{"saved": keys[:3], "failed": keys[3:]}))
 		}, ""},
