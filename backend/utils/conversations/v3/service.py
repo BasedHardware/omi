@@ -63,6 +63,7 @@ from utils.conversations.v3.triggers import enqueue, changed, enqueue_memory
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
 from database.account_deletion_marker import get_user_deletion_wipe_status
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations_v3_row_codec import ESTIMATE_MARK
 from database import (
     batch_go_privacy,
@@ -2928,12 +2929,13 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 decline = fence.persistence_declined()
         except (
             pass_budget.PassBudgetSpent,
+            ConversationMarkersUnavailable,
             models.BackfillNotesDeletionBlocked,
             models.BackfillNotesAdmissionTimeout,
         ) as error:
             if backfill_prior is not None:
                 writers.park_backfill_processing(uid, row['id'], token, backfill_prior)
-            elif isinstance(error, pass_budget.PassBudgetSpent):
+            elif isinstance(error, (pass_budget.PassBudgetSpent, ConversationMarkersUnavailable)):
                 writers.refund_processing_attempt(uid, row, token)
             raise
         if decline is not None:

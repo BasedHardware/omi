@@ -384,7 +384,9 @@ def test_truncated_list_does_not_heal_locked_rows(monkeypatch, wall_budget):
 
     with _http_client() as client:
         large = client.get('/v1/conversations?offset=4')
-    assert large.status_code == 503
+    assert large.status_code == 429
+    assert large.headers['Retry-After'] == '2'
+    assert 'X-Omi-Next-Cursor' not in large.headers
     assert not updated
 
 

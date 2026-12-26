@@ -1140,7 +1140,8 @@ def build(
             'title': title or '',
             # A manual Finish publishes its name before notes. The outline's one-line
             # topic is not the summary the user is waiting for.
-            'overview': (
+            'overview': prior.get('user_overview')
+            or (
                 ''
                 if manual_end
                 and not (
@@ -1176,10 +1177,9 @@ def build(
     # Stored sections have no line anchors. Keep the original metadata only on its own card.
     reused_outline = window.get('_deferred_outline_owner') == cid
     if not prior.get('summary_covers_through') and not reused_outline:
-        row['structured']['sections'] = [
-            {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
-            for s in section_clip.own(window.get('sections'), lines)
-        ]
+        # The user's own summary stands alone: shared pages show sections first.
+        own = [] if prior.get('user_overview') else section_clip.own(window.get('sections'), lines)
+        row['structured']['sections'] = [{'heading': str(s.get('title') or '')[:120], 'body_markdown': ''} for s in own]
         row['structured']['participants'] = [
             {'name': name, 'source': 'transcript'} for name in window.get('people') or []
         ]

@@ -2003,10 +2003,12 @@ jobs:
         run: |
           set -euo pipefail
           values=(-f "$CHART/values-prod.yaml")
+          CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
           # SERVING_REVISION picks what a later install restores, so a worker revision is deployed only once it is ready.
           [[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m)
           [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
           helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" \
+            --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
             "${values[@]}" --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=false --no-hooks
 
       - name: Roll back to requested revision
@@ -2293,7 +2295,9 @@ jobs:
           fi
           helm template "$RELEASE" "$CHART" -n "$NAMESPACE" "${values[@]}" --show-only templates/deployment.yaml |
             "${k[@]}" create --dry-run=client -f - -o json | check_isolation before
+          CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
           helm upgrade "$RELEASE" "$CHART" "${install[@]}" -n "$NAMESPACE" --reset-values "${values[@]}" \
+            --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
             --wait --timeout 10m
           "${k[@]}" rollout status "deployment/$RELEASE" --timeout=10m
           if [[ "$MODE" == pushd-mirror ]]; then
@@ -2642,7 +2646,9 @@ jobs:
         run: |
           set -euo pipefail
           # canary.weight and trafficEnabled are pinned here, after values-prod.yaml, on purpose.
+          CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
           helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" \
+            --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
             -f "$CHART/values-prod.yaml" --set-string "image.digest=$APID_DIGEST" \
             --set canary.weight=0 --set trafficEnabled=false \
             --rollback-on-failure --wait --timeout 5m

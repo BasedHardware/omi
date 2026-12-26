@@ -18389,4 +18389,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Wir erinnern dich, bevor deine Testphase endet.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi fragen (einzelnes Tippen deaktiviert)';
 }
