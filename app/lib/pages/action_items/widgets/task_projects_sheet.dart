@@ -2,6 +2,7 @@
 // New projects start with one real task and retain that task across a failed project write.
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/api/task_projects.dart';
@@ -327,6 +328,7 @@ class _ProjectEditor extends StatefulWidget {
 class _ProjectEditorState extends State<_ProjectEditor> {
   late final name = TextEditingController(text: widget.rename?.ref.name ?? '');
   final description = TextEditingController();
+  final _createKey = const Uuid().v4();
   ActionItemWithMetadata? chosen;
   ActionItemWithMetadata? saved;
   bool saving = false;
@@ -382,7 +384,11 @@ class _ProjectEditorState extends State<_ProjectEditor> {
         error = l.taskProjectError;
         return;
       }
-      final task = widget.anchor ?? chosen ?? saved ?? (saved = await provider.createActionItem(description: taskText));
+      final task = widget.anchor ??
+          chosen ??
+          saved ??
+          (saved = await provider.createActionItem(
+              description: taskText, idempotencyKey: const Uuid().v5(_createKey, taskText)));
       if (!current()) return;
       if (task == null) {
         error = l.failedToCreateActionItem;

@@ -36,10 +36,15 @@ type sessionGPU struct {
 	shutdownCall time.Duration
 }
 
+const serverTextCheckTimeout = 5 * time.Second
+
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
 	packed, err := s.store.ClaimGPU(ctx, request.Limit, request.BackfillSlots, request.MaxItemSeconds+0.5/16000, s.lease, s.attemptCap())
-	if err != nil {
+	if err != nil || len(packed) == 0 {
 		return nil, err
+	}
+	if waiting, checkErr := s.waitsForServerText(ctx, packed); waiting || checkErr != nil {
+		return nil, checkErr
 	}
 	leases := make([]batchLeaseWire, 0, len(packed))
 	for _, held := range packed {
@@ -48,12 +53,8 @@ func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batc
 		if err := json.Unmarshal(chunk.Metadata, &meta); err != nil {
 			return nil, err
 		}
-		checkErr := s.checkJournalLease(ctx, held, meta)
-		if errors.Is(checkErr, session.ErrDeleted) {
-			continue
-		}
-		if checkErr != nil {
-			return nil, checkErr
+		if meta.JournalGeneration != nil {
+			return nil, session.ErrInvalid
 		}
 		if meta.EngineEpoch < 1 {
 			meta.EngineEpoch = 1
@@ -234,11 +235,8 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 	if len(chunk.Metadata) > 0 && json.Unmarshal(chunk.Metadata, &meta) != nil {
 		return false, session.ErrInvalid
 	}
-	if err = s.store.JournalOpen(ctx, a, meta.JournalGeneration); err != nil {
-		if errors.Is(err, session.ErrDeleted) {
-			return false, nil
-		}
-		return false, err
+	if meta.JournalGeneration != nil {
+		return false, session.ErrInvalid
 	}
 	duration := chunk.CaptureEnd - chunk.CaptureStart
 	if speech != nil && !(*speech >= 0 && *speech <= duration+0.1) {
@@ -279,16 +277,10 @@ func (s sessionGPU) deadLetter(ctx context.Context, a queue.Admitting, key sessi
 
 // releaseStaged decides what happens to a settled chunk's source audio. It is the
 // only server copy, so it stays until the staging lifecycle or a privacy purge
-// removes it. A revoked journal still loses it at once.
+// removes it.
 func (s sessionGPU) releaseStaged(ctx context.Context, a queue.Admitting, c session.Chunk) error {
 	if s.store.KeepStagedAudio {
-		var meta session.Metadata
-		if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
-			return session.ErrInvalid
-		}
-		if err := s.store.JournalOpen(ctx, a, meta.JournalGeneration); !errors.Is(err, session.ErrDeleted) {
-			return err
-		}
+		return nil
 	}
 	return s.objects.Delete(ctx, a, c.Key, c.Object)
 }
@@ -326,11 +318,8 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if len(chunk.Metadata) > 0 && json.Unmarshal(chunk.Metadata, &meta) != nil {
 		return session.ErrInvalid
 	}
-	if err = s.store.JournalOpen(ctx, a, meta.JournalGeneration); err != nil {
-		if errors.Is(err, session.ErrDeleted) {
-			return s.fail(ctx, a, key, token, true, nil, receipt)
-		}
-		return err
+	if meta.JournalGeneration != nil {
+		return session.ErrInvalid
 	}
 	unit := sessionUnit(chunk, report.Lease.Key, session.Metadata{})
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(chunk.Object.URI)))
@@ -423,18 +412,20 @@ func (s sessionGPU) attemptCap() int {
 	return sessionstore.DefaultMaxAttempts
 }
 
-func (s sessionGPU) checkJournalLease(ctx context.Context, held sessionstore.Lease, meta session.Metadata) error {
-	if meta.JournalGeneration == nil {
-		return nil
-	}
-	return s.queue.Tenant(ctx, held.Chunk.UID, func(sc *queue.Scope) error {
+// waitsForServerText puts a claim back when its owner's sound may not be recognised.
+// A claim holds one session, so all of its leases have one owner. The claim is already saved, so the
+// worker giving up on this pull must not end the check: the chunks would stay reserved with nobody on them.
+func (s sessionGPU) waitsForServerText(ctx context.Context, packed []sessionstore.Lease) (waits bool, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), serverTextCheckTimeout)
+	defer cancel()
+	err = s.queue.Tenant(ctx, packed[0].Chunk.UID, func(sc *queue.Scope) error {
 		a := sc.Admitting()
-		err := s.store.JournalOpen(ctx, a, meta.JournalGeneration)
-		if errors.Is(err, session.ErrDeleted) {
-			if _, failErr := s.store.FailGPU(ctx, a, held.Chunk.Key, held.Reservation(), s.attemptCap(), true); failErr != nil {
-				return failErr
-			}
+		cause := s.store.CheckServerText(ctx, a, "gpu")
+		if cause == nil {
+			return nil
 		}
-		return err
+		waits = true
+		return s.store.HoldGPU(ctx, a, packed, cause)
 	})
+	return waits, err
 }

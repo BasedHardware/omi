@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"log/slog"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
@@ -19,7 +21,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrationsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/phonecallstore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/pilotstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pipelinehttpstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
@@ -44,7 +45,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/memories"
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
-	"github.com/BasedHardware/omi/backend-go/internal/api/pilot"
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
@@ -169,7 +169,11 @@ func (b *batch) conversations() (apix.Unit, error) {
 	}
 	list := b.conversationList
 	if b.flags != nil {
-		list.ExperimentEnabled = syncreceipts.Gate{Snapshot: b.flags.Snapshot}.Enabled
+		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
+		list.ExperimentEnabled = gate.Enabled
+		list.FreeHistory = func(ctx context.Context, call apix.Call) (string, bool) {
+			return gate.FreshPayload(ctx, call, historygate.Key, historygate.MaxFlagAge)
+		}
 	}
 	list.Redis = homemode.RedisExists(b.redis)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
@@ -242,10 +246,6 @@ func (b *batch) userAudio() (apix.Unit, error) {
 
 func (b *batch) users() (apix.Unit, error) {
 	return users.Unit(users.Ports{Store: userstore.New(b.docs, b.redis, "1", slog.Default()), Clock: clock.System{}}), nil
-}
-
-func (b *batch) pilot() (apix.Unit, error) {
-	return pilot.Unit(pilotstore.New(b.docs, b.redis, clock.System{})), nil
 }
 
 func (b *batch) notifications() (apix.Unit, error) {

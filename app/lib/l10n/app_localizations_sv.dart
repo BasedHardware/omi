@@ -38,7 +38,8 @@ class AppLocalizationsSv extends AppLocalizations {
       'Kopior i molnet tas bort från ditt konto och alla synkroniserade enheter. Raderingen är permanent när tiden för att ångra har gått ut.';
 
   @override
-  String get deleteConversationMessage => 'Detta kommer också att radera tillhörande minnen, uppgifter och ljudfiler.';
+  String get deleteConversationMessage =>
+      'Tillhörande uppgifter, ljudinspelningar och minnen raderas också. Minnen som du har skrivit eller redigerat finns kvar.';
 
   @override
   String get confirm => 'Bekräfta';
@@ -10036,7 +10037,8 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Detta raderar även deras minnen, uppgifter och ljudfiler.';
+  String get deleteConversationsMessage =>
+      'Tillhörande uppgifter, ljudinspelningar och minnen raderas också. Minnen som du har skrivit eller redigerat finns kvar.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14214,25 +14216,16 @@ class AppLocalizationsSv extends AppLocalizations {
   String get processingPaused => 'Bearbetningen är pausad. Du har nått månadens gräns.';
 
   @override
-  String get processingStored =>
-      'Dina inspelningar och transkriptioner är sparade. Väntande inspelningar väntar tills du väljer att bearbeta dem.';
+  String get processingStored => 'Dina inspelningar är sparade för senare.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration väntar · Bearbetning nu använder cirka $percent% av denna månad';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Cirka $hours timmars bearbetning · $percent% av månadens kvot.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent % av den här månadens tid.';
   }
 
   @override
   String get processingNewestFirst =>
       'Vi bearbetar de senaste inspelningarna först, så långt kvoten räcker. Resten fortsätter att vänta.';
-
-  @override
-  String get processingAction => 'Bearbeta väntande inspelningar';
 
   @override
   String get processingProgress => 'Bearbetar dina väntande inspelningar…';
@@ -18263,6 +18256,103 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Fråga Omi (enkeltryck inaktiverat)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Sammanfattningen har ändrats, så din redigering sparades inte. Dubbeltryck på sammanfattningen för att se din text.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Ditt val är sparat, men $appName får inte dina uppgifter än.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName har inte bekräftat att uppdateringen är klar. Vänta en stund och försök igen för att kontrollera versionen.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi är fortfarande pausad';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Det här telefonnumret ser inte rätt ut. Kontrollera det eller lägg till landskoden.';
+
+  @override
+  String get planChangedNowMessage => 'Ditt nya abonnemang är nu aktivt.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Din kostnadsfria provperiod fortsätter. Ditt nya abonnemang börjar när den slutar.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Ändringen är schemalagd! Ditt årsabonnemang gäller till slutet av faktureringsperioden och övergår sedan automatiskt till ett månadsabonnemang.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Den här raden ändrades medan du redigerade. Öppna den igen för att korrigera den.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Din app är klar, men ikonen kunde inte skapas. Skicka prompten igen för att försöka skapa bara ikonen på nytt.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Kunde inte transkribera';
+
+  @override
+  String get tasksLoadFailed => 'Det gick inte att läsa in dina uppgifter.';
+
+  @override
+  String get couldNotLoadTask => 'Det gick inte att läsa in den här uppgiften';
+
+  @override
+  String get homeLockedProcess => 'Tryck för att bearbeta';
+
+  @override
+  String get processingLimitReached => 'Månadsgränsen är nådd';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Bearbeta $count inspelningar?',
+      one: 'Bearbeta $count inspelning?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ungefär $count minuter',
+      one: 'Ungefär $count minut',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ungefär $hours timmar',
+      one: 'Ungefär $hours timme',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Väntar på ljud';
 
   @override
   String get pendantButtonTitle => 'Pendant-knappen';

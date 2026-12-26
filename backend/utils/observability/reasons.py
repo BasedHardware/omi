@@ -499,6 +499,21 @@ class HeldRecoverySkipOutcome(StrEnum):
     NOT_PAID = 'not_paid'
 
 
+class HeldLiveGapOutcome(StrEnum):
+    """Whether the live lane that owns a refused held file already stored the same minutes."""
+
+    UNKNOWN = 'unknown'
+    COVERED = 'covered'
+    PARTLY = 'partly'
+    # Under 20% of the file: nobody has these words.
+    MISSING = 'missing'
+    NOT_CLOSED = 'not_closed'
+    GONE = 'gone'
+    ON_HOLD = 'on_hold'
+    # A partial or discarded recording, no stored-audio spans, or a failed read.
+    UNPROVEN = 'unproven'
+
+
 class TemporaryFileReason(StrEnum):
     """One attempt to protect or erase a chat voice message or an import archive that did not go the normal way."""
 
@@ -635,6 +650,7 @@ class AdmissionHoldReason(StrEnum):
     BUDGET_EXHAUSTED = 'budget_exhausted'
     ALLOWANCE_UNAVAILABLE = 'allowance_unavailable'
     ACCESS_DENIED = 'access_denied'
+    SERVER_TEXT_OFF = 'server_text_off'
     # The upload intake is gone and the unit has no positive duration of its own: nothing can price it.
     INTAKE_MISSING = 'intake_missing'
 

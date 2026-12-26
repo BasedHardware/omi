@@ -11,7 +11,6 @@
 tests/unit/test_goals_sort_missing_created_at.py
 tests/unit/test_goals_id_fallback.py
 tests/unit/test_review_queue_cascade_purge.py
-tests/unit/test_firmware_pagination.py
 tests/unit/test_folder_name_enrichment.py
 tests/unit/test_staged_tasks_dedup.py
 tests/unit/test_delete_account_stripe_cancel.py

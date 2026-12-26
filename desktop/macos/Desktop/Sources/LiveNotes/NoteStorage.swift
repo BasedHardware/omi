@@ -106,6 +106,22 @@ actor NoteStorage {
     }
   }
 
+  /// Notes typed by the user, not generated, while `conversationID` was recording here.
+  func getTypedNotes(conversationID: String) async throws -> [LiveNoteRecord] {
+    let db = try await ensureInitialized()
+
+    return try await db.read { database in
+      try LiveNoteRecord
+        .filter(Column("isAiGenerated") == false)
+        .filter(
+          sql: "sessionId IN (SELECT id FROM transcription_sessions WHERE backendId = ?)",
+          arguments: [conversationID]
+        )
+        .order(Column("timestamp").asc)
+        .fetchAll(database)
+    }
+  }
+
   /// Get note count for a session
   func getNoteCount(sessionId: Int64) async throws -> Int {
     let db = try await ensureInitialized()

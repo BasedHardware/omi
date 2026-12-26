@@ -47,6 +47,22 @@ func TestMCPRPCTailAccess(t *testing.T) {
 	checkMCPView(t, f.call(f.key, "get_x_posts", "{}"), []string{"authorization_denied"}, []string{"moon"})
 }
 
+// An owner whose newest open rows are mostly deleted makes one search read the whole open
+// bucket, then the scan for old rows, then the completed rows: 2,932 documents here.
+func TestMCPTaskSearchReadsThreeThousandRows(t *testing.T) {
+	f := newRPC(t)
+	now := time.Now().UTC()
+	f.writeMany(3000, func(i int) (string, rpcDoc) {
+		open := i < 2800
+		return fmt.Sprintf("users/%s/action_items/%04d", f.uid, i), rpcDoc{
+			"description": fmt.Sprintf("row %04d", i), "created_at": now.Add(-time.Duration(i+1) * time.Minute),
+			"completed": !open, "deleted": open && i > 0,
+		}
+	})
+	out := f.call(f.key, "search_action_items", `{"query":"0000 2800"}`)
+	checkMCPView(t, out, []string{"row 0000", "row 2800"}, []string{"row 0001", "read budget", "isError"})
+}
+
 func TestMCPRPCRecapGrant(t *testing.T) {
 	f := newRPC(t)
 	root := "users/" + f.uid + "/"

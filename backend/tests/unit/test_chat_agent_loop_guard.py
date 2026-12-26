@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from utils.retrieval.safety import AgentSafetyGuard, CollectedContextReady, SafetyGuardError
+from utils.retrieval.safety import AgentSafetyGuard, CollectedContextReady, SafetyGuardError, ToolLimitReached
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -24,8 +24,10 @@ def agentic_module():
 class _FakeChatModel:
     def __init__(self, scripts):
         self.scripts = iter(scripts)
+        self.bound = []
 
     def bind(self, **kwargs):
+        self.bound.append(kwargs)
         return self
 
     async def astream(self, messages):
@@ -66,6 +68,13 @@ class TestSearchConversationsLoopGuard:
         collected = [{'id': 'conv-1', 'title': 'Dinner'}]
         with pytest.raises(CollectedContextReady):
             guard.validate_tool_call('search_conversations', dict(params), collected_results=collected)
+
+    def test_the_call_after_the_limit_is_refused(self):
+        guard = AgentSafetyGuard(max_tool_calls=2)
+        guard.validate_tool_call('search_conversations', _search_params('one'))
+        guard.validate_tool_call('search_conversations', _search_params('two'))
+        with pytest.raises(ToolLimitReached):
+            guard.validate_tool_call('search_conversations', _search_params('three'))
 
 
 @pytest.mark.asyncio
@@ -200,3 +209,44 @@ async def test_managed_loop_runs_two_tool_calls_without_serial_wait():
     assert set(started) == {'lookup_a', 'lookup_b'}
     assert safety_guard.tool_call_count == 2
     assert 'both done' in ''.join(full_response)
+
+
+def _lookup_chunk(query: str):
+    call = {'index': 0, 'id': f'call_{query}', 'name': 'lookup', 'args': '{"query": "%s"}' % query}
+    return SimpleNamespace(content='', tool_call_chunks=[call])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('last_turn_answers', [True, False])
+async def test_the_tool_limit_ends_in_an_answer_from_what_was_found(last_turn_answers):
+    """The person got a fixed English "ask a simpler question" here, whatever they had asked and in any language."""
+    from utils.retrieval import agentic as agentic_mod
+
+    answer = 'La cita es el martes. No encontré la hora.'
+    last_turn = [SimpleNamespace(content=answer, tool_call_chunks=[])] if last_turn_answers else [_lookup_chunk('x')]
+    model = _FakeChatModel([*([_lookup_chunk(str(n))] for n in range(4)), last_turn])
+    execute = AsyncMock(return_value='found')
+    full_response: list[str] = []
+    with patch.object(agentic_mod, 'get_llm', return_value=model), patch.object(
+        agentic_mod, '_execute_tool', new=execute
+    ), patch.object(agentic_mod, 'handle_llm_error_async', new=AsyncMock()):
+        result = await asyncio.wait_for(
+            agentic_mod._run_openai_agent_stream(
+                'SYSTEM',
+                [{'role': 'user', 'content': '¿Cuándo es la cita?'}],
+                [],
+                {'lookup': MagicMock()},
+                agentic_mod.AsyncStreamingCallback(),
+                full_response,
+                AgentSafetyGuard(max_tool_calls=3),
+                {},
+            ),
+            timeout=5.0,
+        )
+
+    assert execute.await_count == 3
+    assert [bound['tool_choice'] for bound in model.bound] == ['auto', 'none']
+    if last_turn_answers:
+        assert (result, ''.join(full_response)) == (None, answer)
+    else:
+        assert (result, ''.join(full_response)) == ('empty_answer', agentic_mod.AGENT_EMPTY_ANSWER_MESSAGE)

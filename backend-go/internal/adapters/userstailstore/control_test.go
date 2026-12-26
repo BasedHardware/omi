@@ -123,4 +123,5 @@ func TestValidation(t *testing.T) {
 	h.check(t, "GET onboarding", "", 401, "", "Authorization", "")
 	h.check(t, "POST me/byok-active", `{"fingerprints":{"deepgram":"x"}}`, 400, "At least one")
 	h.check(t, "POST migration/requests", `{"target_level":"standard"}`, 400, "Invalid target_level")
+	h.check(t, "POST migration/requests", `{"target_level":"standard","type":"memory","id":"m"}`, 400, "Invalid target_level")
 }

@@ -15,6 +15,7 @@ from utils.executors import critical_executor, db_executor, run_blocking
 from utils.other.endpoints import enforce_account_deletion_http_access
 from utils.http_client import safe_request_target, get_auth_client, get_pinned_delivery_client, UnsafeWebhookURLError
 from utils.plugin_transport import plugin_transport, replace_query_params
+from utils.request_validation import is_web_url
 from database.redis_db import enable_app
 from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
 from models.app import App as AppModel, ActionType
@@ -66,7 +67,7 @@ def oauth_authorize(
     if not app.external_integration:
         raise HTTPException(status_code=400, detail="App does not support external integration")
 
-    if not app.external_integration.app_home_url:
+    if not is_web_url(app.external_integration.app_home_url):
         raise HTTPException(status_code=400, detail="App home URL not configured for this app.")
 
     # Prepare permission strings
@@ -196,7 +197,7 @@ async def oauth_token(
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
-    if not app.external_integration or not app.external_integration.app_home_url:
+    if not app.external_integration or not is_web_url(app.external_integration.app_home_url):
         raise HTTPException(status_code=400, detail="App not configured for OAuth or app home URL not set")
 
     try:

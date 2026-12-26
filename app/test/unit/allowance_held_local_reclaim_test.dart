@@ -16,6 +16,8 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/services/experiments/phone_first_gate.dart';
@@ -41,6 +43,17 @@ class _Listener implements IWalSyncListener {
   void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
 }
 
+class _Auth implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot? currentUser = const AuthUserSnapshot(uid: 'owner-a');
+
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+
+  @override
+  Future<void> signOut() async {}
+}
+
 class _MemoryCancelStore implements WalServerCancelStore {
   List<WalServerCancelTombstone> items = [];
 
@@ -57,6 +70,7 @@ class _MemoryCancelStore implements WalServerCancelStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
+  late _Auth auth;
   final now = DateTime.utc(2026, 12, 13, 4);
   final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
 
@@ -65,6 +79,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     SharedPreferencesUtil().uid = 'owner-a';
+    AuthService.installLocalHarnessTokenGateway(auth = _Auth());
+    AuthService.instance.markAuthenticatedUser('owner-a');
     OnDeviceRunnerGate.debugForce = true;
     PhoneFirstGate.debugForce = true;
     PhoneFirst.debugReset();
@@ -203,6 +219,84 @@ void main() {
     expect(cancelledJobs, isEmpty);
     await sync.stop();
   });
+
+  test('reclaims a hold the server reports by its reason alone, with no retry time', () async {
+    final bytes = writePcmWal('held.bin').readAsBytesSync();
+    writePcmWal('transcribing.bin');
+    final held = heldUploadedWal('held.bin', jobId: 'bp_held')
+      ..allowanceHeldUntil = 0
+      ..allowanceHeld = true;
+    final transcribing = heldUploadedWal('transcribing.bin', jobId: 'bp_busy', start: nowSeconds - 1800)
+      ..allowanceHeldUntil = 0;
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [held, transcribing];
+
+    expect(await sync.reclaimAllowanceHeldForOnDevice(), 1);
+    expect((held.status, held.onDeviceOnly, held.keptForAllowance), (WalStatus.miss, true, true));
+    expect((held.allowanceHeldByServer, held.reclaimedServerJobId), (false, 'bp_held'));
+    expect(File('${dir.path}/held.bin').readAsBytesSync(), bytes);
+    expect((transcribing.status, transcribing.jobId), (WalStatus.uploaded, 'bp_busy'));
+  });
+
+  test('after a reload takes only rows whose recorded owner is the signed-in account', () async {
+    final owners = <String, String?>{'mine': 'owner-a', 'none': null, 'shared': 'legacy', 'foreign': 'owner-b'};
+    final rows = <String, Wal>{};
+    var start = nowSeconds - 7200;
+    for (final MapEntry(key: kind, value: owner) in owners.entries) {
+      writePcmWal('$kind.bin');
+      rows[kind] = heldUploadedWal('$kind.bin', jobId: 'bp_$kind', start: start += 600)
+        ..ownerUid = owner
+        ..allowanceHeldUntil = 0
+        ..allowanceHeld = true;
+    }
+    expect(await WalFileManager.saveWals(rows.values.toList()), isTrue);
+
+    Future<Map<String, Wal>> stored() async =>
+        {for (final wal in await WalFileManager.loadWals()) wal.filePath!.split('/').last.split('.').first: wal};
+    final before = await stored();
+    expect({for (final row in before.entries) row.key: row.value.ownerUid}, owners);
+
+    final sync = LocalWalSyncImpl(_Listener(), now: () => now);
+    await sync.loadForOnDeviceWorker();
+    expect(await sync.reclaimAllowanceHeldForOnDevice(), 1);
+    await sync.stop();
+
+    final after = await stored();
+    expect(after.keys.toSet(), owners.keys.toSet());
+    expect((after['mine']!.status, after['mine']!.reclaimedServerJobId), (WalStatus.miss, 'bp_mine'));
+    for (final kind in ['none', 'shared', 'foreign']) {
+      expect(after[kind]!.toJson(), before[kind]!.toJson(), reason: kind);
+      expect((after[kind]!.status, after[kind]!.jobId), (WalStatus.uploaded, 'bp_$kind'));
+      expect(File('${dir.path}/$kind.bin').existsSync(), isTrue);
+    }
+  });
+
+  for (final (name, unsettle) in <(String, void Function())>[
+    ('nobody is signed in', () => SharedPreferencesUtil().uid = ''),
+    ('only the remembered account is left', () => AuthService.instance.handleAuthUserChanged(null)),
+    (
+      'another account signed in and is not remembered yet',
+      () {
+        auth.currentUser = const AuthUserSnapshot(uid: 'owner-b');
+        AuthService.instance.handleAuthUserChanged('owner-b');
+      }
+    ),
+  ]) {
+    test('leaves held audio for the next pass when $name', () async {
+      final mine = heldUploadedWal('mine.bin', jobId: 'bp_mine');
+      final shared = heldUploadedWal('shared.bin', jobId: 'bp_shared', ownerUid: 'legacy', start: nowSeconds - 1800);
+      final before = [mine.toJson(), shared.toJson()];
+      final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [mine, shared];
+      unsettle();
+      expect(await sync.reclaimAllowanceHeldForOnDevice(), 0);
+      expect([mine.toJson(), shared.toJson()], before);
+
+      SharedPreferencesUtil().uid = 'owner-a';
+      auth.currentUser = const AuthUserSnapshot(uid: 'owner-a');
+      AuthService.instance.handleAuthUserChanged('owner-a');
+      expect(await sync.reclaimAllowanceHeldForOnDevice(), 1);
+      expect((mine.status, shared.status), (WalStatus.miss, WalStatus.uploaded));
+    });
+  }
 
   test('server job is cancelled ONLY after ALL sibling WALs sharing that bp job commit confirmed transcripts',
       () async {

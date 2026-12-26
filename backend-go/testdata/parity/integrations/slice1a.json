@@ -188,6 +188,29 @@
     "reads": 3
   },
   {
+    "id": "onboarding_signed_in_again",
+    "method": "GET",
+    "path": "/v1/calendar/onboarding/status",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/google_calendar": {
+        "connected": true,
+        "access_token": "test-token",
+        "reauth_required": true,
+        "reauth_reason": "invalid_grant"
+      }
+    },
+    "status": 200,
+    "response": {
+      "connected": true,
+      "onboarding_completed": true,
+      "needs_reconnect": false,
+      "reauth_reason": null,
+      "state": "connected"
+    },
+    "reads": 3
+  },
+  {
     "id": "x_disconnected",
     "method": "GET",
     "path": "/v1/x/connection-status",

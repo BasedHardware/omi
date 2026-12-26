@@ -37,7 +37,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get conversationDeleteCloudWarning => '클라우드 사본이 계정과 동기화된 모든 기기에서 삭제됩니다. 실행 취소 시간이 지나면 영구 삭제됩니다.';
 
   @override
-  String get deleteConversationMessage => '관련된 기억, 작업 및 오디오 파일도 삭제됩니다.';
+  String get deleteConversationMessage => '관련 작업, 오디오, 기억도 삭제됩니다. 직접 작성하거나 수정한 기억은 남습니다.';
 
   @override
   String get confirm => '확인';
@@ -9874,7 +9874,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => '해당 기억, 작업 및 오디오 파일도 삭제됩니다.';
+  String get deleteConversationsMessage => '관련 작업, 오디오, 기억도 삭제됩니다. 직접 작성하거나 수정한 기억은 남습니다.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14002,23 +14002,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get processingPaused => '처리가 일시 중지되었습니다. 이번 달 한도에 도달했습니다.';
 
   @override
-  String get processingStored => '녹음과 전사 내용이 저장되었습니다. 대기 중인 녹음은 처리를 선택할 때까지 대기합니다.';
+  String get processingStored => '녹음은 나중을 위해 저장됩니다.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration 대기 중 · 지금 처리하면 이번 달 할당량의 약 $percent%를 사용합니다';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return '약 $hours시간의 처리 · 이번 달 할당량의 $percent%.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, 이번 달 시간의 $percent%.';
   }
 
   @override
   String get processingNewestFirst => '남은 할당량에 맞춰 최신 녹음부터 처리합니다. 나머지는 대기 상태로 남습니다.';
-
-  @override
-  String get processingAction => '대기 중인 녹음 처리';
 
   @override
   String get processingProgress => '대기 중인 녹음을 처리하는 중…';
@@ -17975,6 +17967,97 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Omi에게 질문 (한 번 탭 비활성화)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged => '요약이 변경되어 수정 내용이 저장되지 않았습니다. 요약을 두 번 탭하면 작성한 텍스트를 볼 수 있습니다.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return '선택 사항이 저장되었지만 $appName에서 아직 작업을 받지 못하고 있습니다.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName에서 업데이트 완료를 확인해 주지 않았습니다. 잠시 기다린 후 다시 시도하여 버전을 확인하세요.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi가 아직 일시정지 상태예요';
+
+  @override
+  String get phoneCallNumberInvalid => '전화번호가 올바르지 않은 것 같습니다. 번호를 확인하거나 국가 코드를 추가해 주세요.';
+
+  @override
+  String get planChangedNowMessage => '새 플랜이 바로 적용되었습니다.';
+
+  @override
+  String get planChangedAfterTrialMessage => '무료 체험은 계속됩니다. 체험이 끝나면 새 플랜이 시작됩니다.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage => '변경이 예약되었습니다! 연간 플랜은 결제 주기가 끝날 때까지 유지되며, 이후 자동으로 월간 플랜으로 전환됩니다.';
+
+  @override
+  String get transcriptLineChanged => '편집하는 동안 이 줄이 변경되었습니다. 다시 열어 수정해 주세요.';
+
+  @override
+  String get aiGenIconFailedSendAgain => '앱이 준비되었지만 아이콘 생성에 실패했습니다. 프롬프트를 다시 보내면 아이콘만 다시 시도합니다.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => '텍스트 변환 실패';
+
+  @override
+  String get tasksLoadFailed => '작업을 불러오지 못했습니다.';
+
+  @override
+  String get couldNotLoadTask => '이 작업을 불러올 수 없습니다';
+
+  @override
+  String get homeLockedProcess => '탭하여 처리';
+
+  @override
+  String get processingLimitReached => '이번 달 한도 도달';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개를 처리할까요?',
+      one: '녹음 $count개를 처리할까요?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '약 $count분',
+      one: '약 $count분',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '약 $hours시간',
+      one: '약 $hours시간',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => '소리 대기 중';
 
   @override
   String get pendantButtonTitle => '펜던트 버튼';

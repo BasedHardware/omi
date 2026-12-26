@@ -419,6 +419,13 @@ def get_profile_audio_if_exists(uid: str, download: bool = True) -> Optional[str
     return None
 
 
+def get_profile_audio_bytes(uid: str) -> Optional[bytes]:
+    try:
+        return download_speech_profile_bytes(f'{uid}/speech_profile.wav')
+    except BlobNotFound:
+        return None
+
+
 def delete_additional_profile_audio(uid: str, file_name: str) -> None:
     bucket = _get_speech_profiles_bucket()
     if bucket is None:
@@ -2512,7 +2519,8 @@ def _get_signed_url(blob: Any, minutes: int) -> str:
     cache_key = (
         f'{bucket_name}/{blob.name}' if bucket_name and bucket_name == os.getenv('BUCKET_AUDIO_DERIVED') else blob.name
     )
-    if cached := get_cached_signed_url(cache_key):
+    # A link with little life left would stop in the middle of playback, so sign a new one.
+    if (cached := get_cached_signed_url(cache_key)) and get_cached_signed_url_ttl(cache_key) >= minutes * 60 // 4:
         return cached
 
     signer = iam_signing_kwargs(getattr(blob, "client", None))

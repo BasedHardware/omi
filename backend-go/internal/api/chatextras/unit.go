@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"time"
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -54,11 +55,16 @@ func Unit(p Ports) apix.Unit {
 	add := func(method, path string, size int64, effect apix.Effect, h apix.HandlerFunc) {
 		auth := []apix.AuthClass{apix.AuthFirebaseUser}
 		var headers []string
+		rate := apix.NoRateLimit()
 		switch path {
 		case "/v1/chat/materialize-prompts", "/v2/chat/materialize-prompts", "/v2/files/video", "/v1/screen-task/admission":
 			auth = append(auth, apix.AuthAdminKeyUID)
 		}
 		switch path {
+		case "/v2/realtime/session":
+			rate = apix.RateLimit{
+				Name: "realtime:session", Subject: apix.SubjectUID, Max: 360, Window: time.Hour, Outage: apix.OutageRefuse,
+			}
 		case "/v2/files/video":
 			headers = []string{"Content-Type"}
 		case "/v1/screen-task/gate", "/v1/screen-task/admission":
@@ -68,7 +74,7 @@ func Unit(p Ports) apix.Unit {
 		}
 		u.Routes = append(u.Routes, apix.Route{Method: method, Pattern: path, Handle: h, Policy: apix.Policy{
 			Headers: headers, Auth: auth, Deletion: apix.GateEnforced, Effect: effect,
-			Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainChat, Timeout: apix.TimeoutDefault, RateLimit: apix.NoRateLimit(), MaxBodyBytes: size}})
+			Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainChat, Timeout: apix.TimeoutDefault, RateLimit: rate, MaxBodyBytes: size}})
 	}
 	const read = apix.EffectPureRead
 	const write = apix.EffectMutation

@@ -39,6 +39,7 @@ class OmiBackgroundAudioStreamerTest {
     private class Socket(private val request: Request, val listener: WebSocketListener) : WebSocket {
         val frames = mutableListOf<ByteString>()
         var closed = false
+        var opened = false
         var accept = true
         override fun request() = request
         override fun queueSize() = 0L
@@ -46,8 +47,9 @@ class OmiBackgroundAudioStreamerTest {
         override fun send(bytes: ByteString): Boolean { if (accept) frames.add(bytes); return accept }
         override fun close(code: Int, reason: String?): Boolean { closed = true; return true }
         override fun cancel() { closed = true }
-        fun open() = listener.onOpen(this, Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+        fun open() = opened().onOpen(this, Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
             .code(101).message("Switching Protocols").build())
+        private fun opened() = listener.also { opened = true }
         fun refuse(code: Int) = listener.onFailure(this, IllegalStateException("refused"),
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("refused").build())
         fun values() = frames.map { it[0].toInt() }
@@ -214,6 +216,120 @@ class OmiBackgroundAudioStreamerTest {
         assertEquals(2, h.sockets.size)
         h.sockets.last().open()
         assertEquals(listOf(1, 2), h.sockets.last().values())
+    }
+
+    @Test fun `a pendant that returns after the engine died is heard and handed back`() {
+        val h = Harness()
+        // What a link drop leaves behind when the engine dies before the pendant is back.
+        h.prefs.values["nativeBleStreamingEnabled"] = false
+        h.prefs.values["backgroundModeEnabled"] = true
+        h.prefs.values["nativeBleStreamConfig"] = """{"uid":"account-a","deviceId":"device","serviceUuid":"service","characteristicUuid":"audio","deviceType":"omi"}"""
+        assertNull(h.streamer.configuredAudioTargetFor("device"))
+
+        UnattendedCapture(h.prefs, { h.foreground }, { null }) { h.prefs.values["nativeBleStreamingEnabled"] = it }
+            .reconcile(deliverable = true)
+        assertEquals("service" to "audio", h.streamer.configuredAudioTargetFor("device"))
+        h.frame(7)
+        h.sockets.single().open()
+        assertEquals(listOf(7), h.sockets.single().values())
+
+        h.foreground = true
+        h.frame(8)
+        assertEquals("Native keeps the audio until Dart is ready", listOf(7, 8), h.sockets.single().values())
+        h.prefs.values["nativeBleForegroundReady"] = true
+        h.frame(9)
+        assertTrue(h.sockets.single().closed)
+        assertEquals(listOf(7, 8), h.sockets.single().values())
+    }
+
+    /** Speech: a frame every 100 ms. Returns how often the audio was reported as undeliverable. */
+    private fun Harness.speak(seconds: Int, afterFrame: () -> Unit = {}): Int {
+        var reports = 0
+        repeat(seconds * 10) {
+            time += 100
+            frame()
+            afterFrame()
+            if (streamer.undeliverable()) reports++
+        }
+        return reports
+    }
+
+    @Test fun `audio that no socket takes is reported after every 30 seconds of it`() {
+        val h = Harness()
+        assertFalse("Nothing waits yet", h.streamer.undeliverable())
+        assertEquals(0, h.speak(28))
+        assertEquals(1, h.speak(3))
+        assertEquals(1, h.speak(30))
+        h.sockets.single().open()
+        assertEquals("An open socket takes the audio", 0, h.speak(60))
+    }
+
+    @Test fun `short sentences in a quiet room add up`() {
+        // Firmware 3.0.23 and newer sends nothing while the room is quiet.
+        val h = Harness()
+        val reports = (1..6).sumOf { h.speak(15).also { _ -> h.time += 30_000 } }
+        assertTrue("90 seconds of speech, got $reports reports", reports in 2..3)
+    }
+
+    @Test fun `a server that closes each socket again takes nothing`() {
+        for (closesAfterMs in listOf(0L, 12_000L, 40_000L)) {
+            val h = Harness()
+            var openedAt = 0L
+            val reports = h.speak(90) {
+                val socket = h.sockets.last()
+                if (socket.closed) return@speak
+                if (!socket.opened) { socket.open(); openedAt = h.time }
+                if (h.time - openedAt >= closesAfterMs) { socket.closeCleanly(1011); socket.closed = true }
+            }
+            assertTrue("closed after $closesAfterMs ms: $reports reports", reports in 1..3)
+            if (closesAfterMs == 0L) assertTrue("Refusals keep the 3 second backoff", h.sockets.size in 25..32)
+        }
+    }
+
+    @Test fun `a socket that stayed open starts the count again and is replaced at once`() {
+        val h = Harness()
+        h.speak(25)
+        h.sockets.single().open()
+        h.speak(46)
+        // A frame between the server's close and its confirmation finds no taker.
+        h.sockets.single().accept = false
+        h.frame()
+        h.sockets.single().closeCleanly(1000)
+        h.frame()
+        assertEquals("No backoff after a socket that had stayed open", 2, h.sockets.size)
+        assertEquals(0, h.speak(25))
+        h.streamer.stop("disabled")
+        assertEquals("A new start counts from its own first frame", 0, h.speak(25))
+    }
+
+    @Test fun `quiet time after a socket opened counts as open time`() {
+        val h = Harness()
+        h.speak(25)
+        h.sockets.single().open()
+        h.time += 600_000
+        h.sockets.single().closeCleanly(1000)
+        assertEquals(0, h.speak(25))
+    }
+
+    @Test fun `a clock set back neither stops the report nor makes an old socket look new`() {
+        val refused = Harness().apply { time = 10_000_000 }
+        refused.speak(10)
+        refused.time -= 3_600_000
+        assertEquals(1, refused.speak(25))
+        refused.sockets.single().refuse(500)
+        refused.time -= 3_600_000
+        refused.frame()
+        assertEquals("The next socket does not wait for the clock", 2, refused.sockets.size)
+
+        val healthy = Harness().apply { time = 10_000_000 }
+        healthy.speak(1)
+        healthy.sockets.single().open()
+        healthy.speak(46)
+        healthy.time -= 3_600_000
+        healthy.speak(40)
+        healthy.sockets.single().closeCleanly(1000)
+        healthy.frame()
+        assertFalse(healthy.streamer.undeliverable())
     }
 
     @Test fun `policy revoked before onOpen cannot drain queued audio`() {

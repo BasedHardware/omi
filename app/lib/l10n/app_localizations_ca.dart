@@ -38,7 +38,8 @@ class AppLocalizationsCa extends AppLocalizations {
       'Les còpies al núvol se suprimeixen del teu compte i de tots els dispositius sincronitzats. La supressió és permanent quan s’acaba el temps per desfer-la.';
 
   @override
-  String get deleteConversationMessage => 'Això també eliminarà els records, tasques i fitxers d\'àudio associats.';
+  String get deleteConversationMessage =>
+      'També se suprimeixen les tasques, l’àudio i els records associats. Es conserven els records que has escrit o editat.';
 
   @override
   String get confirm => 'Confirmar';
@@ -10085,7 +10086,8 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'També s\'eliminaran els seus records, tasques i fitxers d\'àudio.';
+  String get deleteConversationsMessage =>
+      'També se suprimeixen les tasques, l’àudio i els records associats. Es conserven els records que has escrit o editat.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14273,25 +14275,16 @@ class AppLocalizationsCa extends AppLocalizations {
   String get processingPaused => 'Processament en pausa. Has arribat al límit d\'aquest mes.';
 
   @override
-  String get processingStored =>
-      'Les gravacions i transcripcions estan desades. Les gravacions pendents esperaran fins que decideixis processar-les.';
+  String get processingStored => 'Les vostres gravacions estan desades per a més tard.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration en espera · Processar ara fa servir aproximadament el $percent% d\'aquest mes';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Unes $hours hores de processament · $percent% de la quota d\'aquest mes.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent % del temps d\'aquest mes.';
   }
 
   @override
   String get processingNewestFirst =>
       'Processarem primer les gravacions més recents fins on arribi la quota. La resta continuarà en espera.';
-
-  @override
-  String get processingAction => 'Processa les gravacions pendents';
 
   @override
   String get processingProgress => 'S\'estan processant les gravacions pendents…';
@@ -18348,6 +18341,101 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Pregunta a Omi (toc únic desactivat)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'El resum ha canviat i la teva edició no s\'ha desat. Toca dues vegades el resum per veure el teu text.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'La teva elecció s\'ha desat, però $appName encara no rep les teves tasques.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName no ha confirmat que l\'actualització hagi acabat. Espera un moment i torna-ho a provar per comprovar-ne la versió.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi encara està en pausa';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Aquest número de telèfon no sembla correcte. Comproveu-lo o afegiu-hi el codi del país.';
+
+  @override
+  String get planChangedNowMessage => 'El vostre nou pla ja està actiu.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'La vostra prova gratuïta continua. El pla nou començarà quan acabi.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Canvi programat! El vostre pla anual continua fins al final del període de facturació i després canvia automàticament a mensual.';
+
+  @override
+  String get transcriptLineChanged => 'Aquesta línia ha canviat mentre l\'editàveu. Torneu-la a obrir per corregir-la.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'La vostra app ja és a punt, però no s\'ha pogut crear la icona. Envieu la indicació de nou per reintentar només la icona.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'No s\'ha pogut transcriure';
+
+  @override
+  String get tasksLoadFailed => 'No s\'han pogut carregar les tasques.';
+
+  @override
+  String get couldNotLoadTask => 'No s\'ha pogut carregar aquesta tasca';
+
+  @override
+  String get homeLockedProcess => 'Toqueu per processar';
+
+  @override
+  String get processingLimitReached => 'Límit mensual assolit';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Voleu processar $count gravacions?',
+      one: 'Voleu processar $count gravació?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aproximadament $count minuts',
+      one: 'Aproximadament $count minut',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aproximadament $hours hores',
+      one: 'Aproximadament $hours hora',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Esperant el so';
 
   @override
   String get pendantButtonTitle => 'Botó del penjoll';

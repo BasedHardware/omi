@@ -33,6 +33,10 @@ JAPANESE_PROFILE = [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}]
 def ordinary_intake_for_synthetic_audio(monkeypatch):
     # These fixtures use silent audio to exercise ordinary STT admission.
     monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+    # The language probe takes the speech in a unit, so the speech check has to hear these clips as spoken.
+    from utils.stt import local_vad
+
+    monkeypatch.setattr(local_vad, 'offline_pcm_speech_segments', lambda pcm: [{'start': 0, 'end': len(pcm) / 32000}])
 
 
 @pytest.fixture

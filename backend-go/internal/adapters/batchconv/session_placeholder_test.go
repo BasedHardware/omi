@@ -146,3 +146,36 @@ func TestDiscardEmptyRemovesAPlaceholderTheSweepClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestLaterWordsKeepFirstArrival(t *testing.T) {
+	b := openV3(t)
+	b.row.Metadata.V3 = false
+	b.initialize(t)
+	before := b.fields(t, b.row.ConversationID)["arrival_at"]
+	one := b.words(t, 100, "first", 1, nil)
+	b.publish(t, 1, 300, one)
+	b.row.CaptureEnd = 103
+	got := b.publish(t, 2, 400, one, b.words(t, 102, "late", 2, nil))
+	if before == nil || got["arrival_at"] != before {
+		t.Fatalf("arrival moved from %v to %v", before, got["arrival_at"])
+	}
+}
+
+func TestLateWordsInvalidateHomeTranscript(t *testing.T) {
+	b := openV3(t)
+	b.row.Metadata.V3 = false
+	b.initialize(t)
+	one := b.words(t, 100, "first", 1, nil)
+	stored := b.publish(t, 1, 300, one)
+	stored["home_source_version"] = "before"
+	stored["home_list_transcript_source_version"] = "before"
+	stored["home_list_transcript"] = "old evidence"
+	b.set(t, b.row.ConversationID, stored)
+	b.row.CaptureEnd = 103
+	got := b.publish(t, 2, 400, one, b.words(t, 102, "late", 2, nil))
+	for _, key := range []string{"home_list_transcript", "home_list_transcript_source_version"} {
+		if _, exists := got[key]; exists {
+			t.Errorf("Home still has %s", key)
+		}
+	}
+}

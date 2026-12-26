@@ -58,16 +58,17 @@ async def test_create_task_todoist_success(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_create_task_todoist_api_error_marks_disconnected():
+@pytest.mark.parametrize("app_key", ["todoist", "clickup"])
+async def test_create_task_refused_token_marks_disconnected(app_key):
     client = AsyncMock(spec=httpx.AsyncClient)
     client.post.return_value = _mock_response(401, text="Unauthorized")
 
-    integration = {"connected": True, "access_token": "expired-token"}
+    integration = {"connected": True, "access_token": "expired-token", "list_id": "list-1"}
 
     with patch.object(ops, "run_blocking", new=AsyncMock()) as mock_run_blocking:
         result = await ops.create_task_internal(
             uid="uid-2",
-            app_key="todoist",
+            app_key=app_key,
             integration=integration,
             title="Stale task",
             client=client,
@@ -76,8 +77,57 @@ async def test_create_task_todoist_api_error_marks_disconnected():
     assert result["success"] is False
     assert result["error_code"] == "api_error"
     mock_run_blocking.assert_awaited_once()
-    saved = mock_run_blocking.call_args[0][4]
-    assert saved["connected"] is False
+    assert mock_run_blocking.call_args[0][4:] == (integration, {"connected": False})
+
+
+@pytest.mark.asyncio
+async def test_a_refused_sign_in_with_no_refresh_token_marks_disconnected():
+    client = AsyncMock(spec=httpx.AsyncClient)
+    client.post.return_value = _mock_response(401)
+    integration = {
+        "connected": True,
+        "access_token": "revoked",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "workspace_gid": "w1",
+    }
+
+    with patch.object(ops, "run_blocking", new=AsyncMock()) as mock_run_blocking:
+        result = await ops.create_task_internal("uid-1", "asana", integration, "Call back", client=client)
+
+    assert result["error_code"] == "token_refresh_failed"
+    mock_run_blocking.assert_awaited_once()
+    assert mock_run_blocking.call_args[0][3:] == ("asana", integration, {"connected": False})
+
+
+@pytest.mark.asyncio
+async def test_a_refreshed_token_that_is_still_refused_marks_disconnected(monkeypatch):
+    client = AsyncMock(spec=httpx.AsyncClient)
+    client.post.return_value = _mock_response(401)
+    monkeypatch.setattr(ops, "refresh_oauth_token", AsyncMock(return_value={"access_token": "fresh"}))
+
+    with patch.object(ops, "run_blocking", new=AsyncMock()) as mock_run_blocking:
+        result = await ops.create_task_internal(
+            "uid-1", "asana", {"connected": True, "access_token": "old", "workspace_gid": "w1"}, "Call", client=client
+        )
+
+    assert result["status_code"] == 401
+    assert client.post.await_count == 2
+    mock_run_blocking.assert_awaited_once()
+    assert mock_run_blocking.call_args[0][3:] == ("asana", {"access_token": "fresh"}, {"connected": False})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 429, 500])
+async def test_other_provider_errors_keep_the_sign_in(status):
+    client = AsyncMock(spec=httpx.AsyncClient)
+    client.post.return_value = _mock_response(status)
+
+    with patch.object(ops, "run_blocking", new=AsyncMock()) as mock_run_blocking:
+        await ops.create_task_internal(
+            "uid-1", "clickup", {"connected": True, "access_token": "t", "list_id": "l1"}, "Call", client=client
+        )
+
+    mock_run_blocking.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -111,9 +161,12 @@ async def test_asana_retry_reuses_injected_client_for_refresh_and_retry():
         "workspace_gid": "workspace-1",
     }
 
+    async def save(_executor, _function, _uid, _app_key, started, update):
+        return {**started, **update}
+
     with (
         patch.dict(os.environ, {"ASANA_CLIENT_ID": "client-id", "ASANA_CLIENT_SECRET": "client-secret"}),
-        patch.object(ops, "run_blocking", new=AsyncMock()) as mock_run_blocking,
+        patch.object(ops, "run_blocking", new=AsyncMock(side_effect=save)) as mock_run_blocking,
         patch.object(ops, "get_http_client", side_effect=AssertionError("must reuse injected client")),
     ):
         result = await ops.create_task_internal(

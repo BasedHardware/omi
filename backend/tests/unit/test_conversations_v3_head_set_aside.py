@@ -521,6 +521,81 @@ async def test_a_head_is_never_named_beside_an_open_window(monkeypatch, minute, 
     assert service._quarantine_park(error, None, UnlockedPage()) == {}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('minute', [0, 1])
+@pytest.mark.parametrize('heavy', [False, True])
+async def test_a_window_closed_since_the_last_commit_does_not_hide_the_head(monkeypatch, minute, heavy):
+    """A parked owner commits nothing, so its lease still points at the window that was open when it parked."""
+    rows = {}
+    heavy_head(rows)
+    open_window(rows, heavy=heavy)
+    rows[C + 'do']['status'] = 'completed'
+    rows[LEASE]['v3_blocked_count'] = 1
+    error = await overflow(monkeypatch, rows, minute)
+    assert error.head == 'a'
+
+
+@pytest.mark.parametrize(
+    'parked, owed, loaded',
+    [(1, False, {'dc'}), (1, True, {'dc', 'do'}), (0, False, {'dc', 'do'})],
+)
+def test_a_parked_owners_closed_window_is_loaded_only_for_a_recording_that_still_owes_it(
+    monkeypatch, parked, owed, loaded
+):
+    rows = {}
+    healthy(rows)
+    open_window(rows, heavy=False)
+    rows[C + 'do']['status'] = 'completed'
+    rows[C + 'o'].update(v3_pending=owed, v3_pending_since=AT)
+    rows[LEASE]['v3_blocked_count'] = parked
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+    page = UnlockedPage()
+    _, existing, _ = store.load('u', firestore_client=MemoryQuery(rows), unlocked_page=page)
+    assert set(existing) == loaded
+    assert page.closed_window == ('do' if parked else None)
+    assert page.independent == (frozenset() if parked else {'do', 'o'})
+
+
+@pytest.mark.parametrize(
+    'error',
+    [store.TranscriptBlobAbsent, store.MultipartTranscriptUnreadable, store.TranscriptSegmentsDecodeError],
+)
+@pytest.mark.parametrize(
+    'window, parked, refusal',
+    [
+        ({'status': 'in_progress'}, 1, 'itself'),
+        # Provisional: this pass may still move its edges.
+        ({'status': 'completed', 'v3_unlocked': True}, 1, 'itself'),
+        # Its admission can still be rolled back to an open window.
+        ({'status': 'processing'}, 1, 'itself'),
+        # A commit made for an opened card ends the park and keeps the pointer. This refusal parks the owner again.
+        ({'status': 'completed'}, 0, Conflict),
+        ({'status': 'completed'}, 1, None),
+    ],
+)
+def test_an_unreadable_window_stops_the_pass_only_while_it_can_change(monkeypatch, window, parked, refusal, error):
+    rows = {}
+    healthy(rows)
+    open_window(rows, heavy=False)
+    rows[C + 'do'].update(window)
+    rows[LEASE]['v3_blocked_count'] = parked
+    decode = store.decode_row
+
+    def unreadable(uid, snapshot, **options):
+        if snapshot.id == 'do':
+            raise error('synthetic unavailable text')
+        return decode(uid, snapshot, **options)
+
+    monkeypatch.setattr(store, 'decode_row', unreadable)
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+    if refusal:
+        with pytest.raises(error if refusal == 'itself' else refusal):
+            store.load('u', firestore_client=MemoryQuery(rows))
+    else:
+        recordings, existing, _ = store.load('u', firestore_client=MemoryQuery(rows))
+        assert 'c' in recordings and set(existing) == {'dc'}
+
+
 def test_a_head_is_named_only_when_the_other_lane_loaded_nothing():
     assert service._pinned(Conflict(BUDGET), 'a', True).head == 'a'
     assert service._pinned(Conflict(BUDGET), 'a', False).head is None
@@ -634,6 +709,39 @@ def frozen(owner, monkeypatch):
 
     owner.run = passes
     return owner
+
+
+@pytest.mark.asyncio
+async def test_the_first_commit_of_a_parked_owner_drops_the_pointer_to_a_closed_window(
+    frozen, switched_on, monkeypatch
+):
+    """Kept, it would be loaded again once that commit ends the park, and park the owner after every commit."""
+    rows = frozen.rows
+    for key in [key for key in rows if key.startswith(C + 'a')]:
+        del rows[key]
+    open_window(rows, heavy=True)  # Its own closure is over the limit: loaded, it parks the owner.
+    rows[C + 'do']['status'] = 'completed'
+    rows[LEASE]['v3_blocked_count'] = 1
+    healthy(rows, 'e', hours=20)
+    del rows[C + 'de']
+    rows[C + 'e']['claims'] = []
+    monkeypatch.setattr(store, 'encrypt', lambda value, uid: value)
+    monkeypatch.setattr(store, 'decrypt', lambda value, uid: value)
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', lambda row, *a, **kw: deepcopy(row))
+    monkeypatch.setattr(
+        store,
+        'decode_row',
+        lambda uid, snap: {**snap.to_dict(), '_v3_revision': snap.update_time} if snap.exists else None,
+    )
+
+    def commit(uid, token, recordings, existing, planned, cache, **kw):
+        return store.commit_projection(
+            uid, token, recordings, existing, planned, cache, firestore_client=frozen.strict, **kw
+        )
+
+    monkeypatch.setattr(service, '_commit', commit)
+    assert await service.reconcile('u') == 'committed'
+    assert rows[LEASE]['v3_blocked_count'] == 0 and rows[LEASE]['open_id'] is None
 
 
 @pytest.mark.asyncio

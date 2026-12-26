@@ -299,14 +299,16 @@ enum ConferencingApps {
     else {
       return false
     }
-    for window in windows {
-      let owner = window[kCGWindowOwnerName as String] as? String
-      let title = window[kCGWindowName as String] as? String
-      if isShareIndicatorWindow(ownerName: owner, title: title) {
-        return true
-      }
+    return hasShareIndicator(in: windows)
+  }
+
+  /// The same rule over a window list the caller already has.
+  static func hasShareIndicator(in windows: [[String: Any]]) -> Bool {
+    windows.contains { window in
+      isShareIndicatorWindow(
+        ownerName: window[kCGWindowOwnerName as String] as? String,
+        title: window[kCGWindowName as String] as? String)
     }
-    return false
   }
 
   /// One CoreAudio pass plus, only when `browserTitles` asks for them, one
