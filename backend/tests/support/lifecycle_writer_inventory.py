@@ -1,6 +1,10 @@
 """Reviewed payload sites, including values/keys and duplicate sites. Never refresh in a test."""
 
 FIELD_SITES = {
+    # HTTP 409 response for a partial replay, never persisted as lifecycle state.
+    'utils/batch_pipeline/pendant_journal_gaps.py': [
+        ('_lookup', 'status', "'partial'", ('events', 'status')),
+    ],
     'scripts/repair_live_archive.py': [
         (
             'Recording.repair',
