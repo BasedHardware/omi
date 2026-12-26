@@ -59,26 +59,35 @@ def test_the_deleted_cards_own_erasure_takes_every_copy_and_the_job_ends(everywh
     assert everywhere.run() == 'done' and jobs.LEFTOVERS not in everywhere.job
 
 
-OWNERS = {'conversation_id': 'merged', 'has_merged_sources': True}
+def late_copy(cleanup, decided=True):
+    """The erasure of the deleted card ran, and then a slow write landed under its ID.
 
-
-def late_copy(cleanup, mark):
-    """The erasure of the deleted card ran, and then a slow write landed under its ID."""
-    cleanup.rows[cleanup.row('deleted_conversations')] = dict(mark)
+    The mark has no job ID, as when the ID was deleted before the card was saved. A person then decided whose it was.
+    """
+    cleanup.rows[cleanup.row('deleted_conversations')] = {'conversation_id': 'merged', 'has_merged_sources': True}
+    if decided is not None:
+        cleanup.job[jobs.CARD_DELETED] = decided
     storage.delete_privacy_conversation_audio(UID, cleanup.stopped.target)
     assert cleanup.store() >= 14
     return lambda: len(merge_leftovers.listed(UID, cleanup.stopped.target))
 
 
 def test_a_copy_that_lands_after_the_owners_erasure_is_removed_and_the_job_ends(everywhere):
-    left = late_copy(everywhere, OWNERS)
+    left = late_copy(everywhere)
     assert everywhere.run() == 'done' and left() == 0
     assert jobs.LEFTOVERS not in everywhere.job and everywhere.run(timedelta(days=1)) == 'not_due'
 
 
+@pytest.mark.parametrize('decided', [None, False], ids=['not decided', "another recording's"])
+def test_a_mark_that_is_not_proven_to_be_this_cards_keeps_every_copy(everywhere, decided):
+    left = late_copy(everywhere, decided)
+    before = left()
+    assert everywhere.run() == 'referenced' and left() == before and everywhere.job[jobs.LEFTOVERS] is True
+
+
 @pytest.mark.parametrize('case', ['taken in by another merge', 'listen session', 'route', 'forward link', 'row'])
 def test_the_owners_delete_lifts_no_other_protection(everywhere, case):
-    left = late_copy(everywhere, OWNERS)
+    left = late_copy(everywhere)
     if case == 'taken in by another merge':
         everywhere.rows[everywhere.row('deleted_conversations')]['sync_merged_into'] = 'survivor'
     elif case == 'route':
@@ -96,7 +105,7 @@ def test_the_owners_delete_lifts_no_other_protection(everywhere, case):
 
 
 def test_a_hold_on_the_deleted_card_still_waits(everywhere):
-    left = late_copy(everywhere, OWNERS)
+    left = late_copy(everywhere)
     before = left()
     legal_holds.place_legal_hold(UID, issuer='admin', firestore_client=everywhere.stopped.rows)
     assert everywhere.run() == 'held' and left() == before and everywhere.job[jobs.LEFTOVERS] is True

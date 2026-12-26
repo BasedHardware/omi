@@ -10,15 +10,17 @@ Now the rolled-back job stays owed (`leftovers_owed`, no `expires_at`), and the 
 1. It starts 30 minutes after the rollback. A stopped worker's task ends after 25.
 2. It lists the exact versions under the merged ID in `chunks/`, `raw-live/` and `audio-outbox/`, and in the playback
    folders `audio/`, `merged/` and `playback/`.
-3. Then it checks what names that ID: a recording, a listen session, the marker of another merge that took the card in,
-   an original's forward link or a regional route. Any of them keeps every copy. Listen saves its session or its row
-   before it stores sound, so sound that was in the list always has one of them. Only a recording ends the job, because
-   export and deletion find sound under it. Anything else is asked again the next day.
-   The owner's own delete of that ID doesn't keep copies. An earlier version of this change let it, and then a copy that
-   landed after the card's erasure was kept for good: the marker never goes away, and the later erasures take only
-   `chunks/`. Such a delete can't be undone: nothing clears the flag or removes the marker, except the wipe of the whole
-   account. "Undo" in the app comes before the request, and "restore" is for discarded recordings only. The card's own
-   erasure takes the same sound at once, so nothing is deleted here that the owner hadn't already deleted.
+3. Then it checks what names that ID: a recording, a listen session, a deletion marker, an original's forward link or a
+   regional route. Any of them keeps every copy. Listen saves its session or its row before it stores sound, so sound
+   that was in the list always has one of them. Only a recording ends the job, because export and deletion find sound
+   under it. Anything else is asked again the next day.
+   One marker keeps nothing: that of the owner's delete of this merge's own card, once the job says so
+   (`card_deleted_by_owner` is `true`) and no other merge took the card in. An earlier version of this change kept copies
+   for it too. A copy that landed after the card's erasure then stayed for good, because the marker never goes away and
+   the later erasures take only `chunks/`. Such a delete can't be undone: nothing clears the flag or removes the marker,
+   except the wipe of the whole account. "Undo" in the app comes before the request, and "restore" is for discarded
+   recordings only. The card's own erasure takes the same sound at once, so nothing is deleted here that the owner hadn't
+   already deleted.
 4. It deletes only the listed versions, and never one stored before the job was admitted.
 
 A merge copies framed audio to private storage and reserves no route for it, so those copies are removed like the others.
