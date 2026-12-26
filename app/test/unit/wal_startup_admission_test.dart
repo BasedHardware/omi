@@ -205,19 +205,23 @@ void main() {
     old.storage = WalStorage.flashPage;
     old.status = WalStatus.synced;
     old.syncedAt = 1;
+    old.audioEvidence = WalAudioEvidence.serverAudio;
     await WalFileManager.saveWals([old]);
     SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     final timers = <_TestTimer>[];
     var saves = 0;
     late LocalWalSyncImpl sync;
-    sync = LocalWalSyncImpl(_Listener(), periodic: (_, callback) {
-      final timer = _TestTimer(callback);
-      timers.add(timer);
-      return timer;
-    }, persistWals: (rows) async {
-      if (++saves == 1) sync.start(); // Re-enter after admission, before the startup tail finishes.
-      await WalFileManager.saveWals(rows);
-    });
+    sync = LocalWalSyncImpl(_Listener(),
+        freeDiskBytes: () async => 600 << 20,
+        periodic: (_, callback) {
+          final timer = _TestTimer(callback);
+          timers.add(timer);
+          return timer;
+        },
+        persistWals: (rows) async {
+          if (++saves == 1) sync.start(); // Re-enter after admission, before the startup tail finishes.
+          await WalFileManager.saveWals(rows);
+        });
     addTearDown(() {
       for (final timer in timers) {
         timer.cancel();

@@ -102,6 +102,13 @@ void main() {
     }
   }
 
+  Future<void> seedUploads(List<Wal> rows, {bool files = false}) async {
+    for (final row in rows) {
+      row.audioEvidence = WalAudioEvidence.serverAudio;
+    }
+    await seed(rows, files: files);
+  }
+
   Future<LocalWalSyncImpl> startLedger(
       {Future<bool?> Function()? existingRetentionOff, int freeBytes = 64 << 30}) async {
     final sync = LocalWalSyncImpl(_Listener(),
@@ -385,8 +392,8 @@ void main() {
             ..['timer_start'] = now - 86400 * 20 + i * 60
             ..['synced_at'] = now - 86400 * 19 + i),
       ];
-      await seed(rows, files: true);
-      final sync = await startLedger();
+      await seedUploads(rows, files: true);
+      final sync = await startLedger(freeBytes: 600 << 20);
       final pager = SyncedHistoryPager(() {})..observe(sync);
       sync.didChangeAppLifecycleState(AppLifecycleState.paused);
       await pumpEventQueue(times: 20);
@@ -524,8 +531,8 @@ void main() {
             ..['timer_start'] = now - 86400 * 40 + i * 60
             ..['synced_at'] = now - 86400 + i), // confirmed yesterday: kept
       ];
-      await seed(rows, files: true);
-      final sync = await startLedger();
+      await seedUploads(rows, files: true);
+      final sync = await startLedger(freeBytes: 600 << 20);
       await sync.applySyncedCopyRetention();
       expect(rows.take(30).any(stored), isFalse);
       expect(rows.take(30).any(onDisk), isFalse);
@@ -746,9 +753,9 @@ void main() {
           for (var i = 0; i < 12; i++)
             at(_row(10 + i, owner: 'owner-b'), start: now - 86400 + i * 60, synced: now - 600),
         ];
-        await seed([a, b, ...recent], files: true);
+        await seedUploads([a, b, ...recent], files: true);
         // Existing-install retention off: the legacy 30-day sweep runs.
-        final sync = await startLedger(existingRetentionOff: () async => true);
+        final sync = await startLedger(freeBytes: 600 << 20, existingRetentionOff: () async => true);
         expect(sync.testWals.any((w) => w.filePath == shared), isFalse, reason: 'A and B start cold');
 
         Future<void>? readIn;
@@ -786,8 +793,8 @@ void main() {
       final recent = [
         for (var i = 0; i < 12; i++) at(_row(50 + i), start: now - 86400 + i * 60, synced: now - 600),
       ];
-      await seed([...expired, ...recent], files: true);
-      final sync = await startLedger(existingRetentionOff: () async => true);
+      await seedUploads([...expired, ...recent], files: true);
+      final sync = await startLedger(freeBytes: 600 << 20, existingRetentionOff: () async => true);
       var reads = 0;
       WalFileManager.afterColdReferenceRead = () async {
         if (++reads > 1) throw const FileSystemException('cold read failed');
@@ -1092,20 +1099,22 @@ void main() {
 
     test('a hydrate racing a reclaim never adopts or writes back a reclaimed file_path', () async {
       final rows = [for (var i = 0; i < 60; i++) _row(i)];
-      await seed(rows, files: true);
+      await seedUploads(rows, files: true);
       var enabled = false, reads = 0;
       late final LocalWalSyncImpl sync;
       Future<void>? hydrate;
       List<Wal>? adopted; // what the ledger holds the moment the hydrate returns (before any evict)
-      sync = await startLedger(existingRetentionOff: () async {
-        // The second unlink batch: the first batch's files are gone, their rows not yet committed.
-        if (enabled && ++reads == 3) {
-          hydrate = sync
-              .prepareStorageClear(StorageClearScope.uploaded)
-              .then((_) => adopted = [...sync.testWals, ...sync.testForeignWals, ...sync.testRetiredWals]);
-        }
-        return !enabled;
-      });
+      sync = await startLedger(
+          freeBytes: 600 << 20,
+          existingRetentionOff: () async {
+            // The second unlink batch: the first batch's files are gone, their rows not yet committed.
+            if (enabled && ++reads == 3) {
+              hydrate = sync
+                  .prepareStorageClear(StorageClearScope.uploaded)
+                  .then((_) => adopted = [...sync.testWals, ...sync.testForeignWals, ...sync.testRetiredWals]);
+            }
+            return !enabled;
+          });
       expect(sync.testWals, hasLength(10));
       enabled = true;
       final removed = await sync.applySyncedCopyRetention();
@@ -1131,9 +1140,9 @@ void main() {
 
     test('a reclaimed cold row reads back reclaimed and counts as no reference', () async {
       final rows = [for (var i = 0; i < 30; i++) _row(i)];
-      await seed(rows, files: true);
+      await seedUploads(rows, files: true);
       var enabled = false;
-      final sync = await startLedger(existingRetentionOff: () async => !enabled);
+      final sync = await startLedger(freeBytes: 600 << 20, existingRetentionOff: () async => !enabled);
       enabled = true;
       expect(await sync.applySyncedCopyRetention(), rows.length);
       final cold = (await WalFileManager.readColdRows(const WalColdQuery())).rows.map((r) => r.$2).toList();
