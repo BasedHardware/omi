@@ -35,6 +35,10 @@ firestore_collections:
   account_deletions: {"retention_class": "internal_ttl:90d", "notes": "Account deletion orchestration receipts", "owner": "code"}
   go_session_erase_gates: {"retention_class": "internal_ttl:1d", "notes": "Go session erase gate: deleted on release; expires after 20 s and the next cleanup of the owner replaces and deletes a leftover", "owner": "code"}
   session_audio_purge_jobs: {"retention_class": "internal_ttl:2d", "notes": "Erasures a delete, a manual merge or a playable-audio save owes for audio that lands late. Holds a plain uid and conversation ids. No TTL policy: the save or its runner deletes the row, within about 25 hours, or later under a legal hold or failures. Rows outlive an account wipe until drained, because a write can land after it", "owner": "code"}
+  sync_archive_links: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_dev: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_local: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_offline: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
   import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state", "owner": "field:uid"}
   conversation_search_index_jobs: {"retention_class": "user_data", "owner": "field:uid", "notes": "Pending search-index retries: account and conversation ids, no content. The worker deletes a row once the index confirms it"}
@@ -151,6 +155,8 @@ firestore_collections:
   x_connector_users: {"retention_class": "user_data", "owner": "doc_id"}
 
 gcs_prefixes:
+  raw-mobile-batch/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
+  raw-sync/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
   merged/: {"retention_class": "internal_ttl:3d", "notes": "Derived merged audio cache (prod.json Delete 3d)"}
   playback/: {"retention_class": "internal_ttl:30d", "notes": "Derived playback audio cache (prod.json Delete 30d)"}
   chunks/: {"retention_class": "coldline:30d", "notes": "Capture audio chunks (Coldline 30d; retained until user erasure)"}

@@ -49,6 +49,7 @@ from utils.executors import db_executor, run_blocking, start_background_task, sy
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from config.batch_pipeline_leader import UPLOAD_COALESCING_SCAN, UPLOAD_COALESCING_SCAN_TTL
 from utils.batch_pipeline.leader import (
+    ARCHIVE_FOLLOWUP,
     ARTIFACT_CLEANUP,
     QUEUE_METRICS,
     SERVING_LEGACY_METRICS,
@@ -67,6 +68,7 @@ from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds
 from utils.batch_pipeline.allowance_grace import AutoGrace
 from utils.batch_pipeline.retention import CLEANUP_LEASE_TTL_SECONDS, CLEANUP_TICK_SECONDS, cleanup_completed_artifacts
 from utils.sync.stage import current_stage
+from utils.batch_pipeline import archive_followup
 from utils.sync import reprocess
 
 HELD_PARTIAL_INTERVAL_SECONDS = 300
@@ -957,6 +959,37 @@ async def _supervise_held_dead_letters(stop):
             pass
 
 
+async def _supervise_archive_followup(stop):
+    try:
+        leader = None
+        while not stop.is_set():
+            delay = 2
+            try:
+                if archive_followup.links.enabled():
+                    if leader is None:
+                        service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                        leader = LeaderLease(service.store, ARCHIVE_FOLLOWUP, ttl_seconds=30)
+                    if leader.seconds_left() > 10 or await run_blocking(sync_executor, leader.acquire):
+                        if await archive_followup.sweep(leader):
+                            delay = 0.1
+                    else:
+                        archive_followup.clear_report()
+                        delay = 10
+                else:
+                    archive_followup.clear_report()
+            except Exception as error:
+                archive_followup.clear_report()
+                logging.getLogger(__name__).warning(
+                    'event=archive_followup outcome=sweep_failed exception_type=%s', type(error).__name__
+                )
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=delay)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        archive_followup.clear_report()
+
+
 def start_serving_from_env():
     """Start projection consumers on the processes that own projection policy."""
     serving_enabled = os.getenv('BATCH_PIPELINE_SERVING_ENABLED', 'false').strip().lower() == 'true'
@@ -1110,6 +1143,7 @@ def start_serving_from_env():
                 dispatch_fresh_recovery(),
                 _supervise_held_dead_letters(stop),
                 _supervise_artifact_cleanup(stop),
+                _supervise_archive_followup(stop),
                 drain_upload_holds(),
                 _supervise_fresh_guard(stop),
                 _supervise_followup_recent(stop),
@@ -1122,7 +1156,7 @@ def start_serving_from_env():
             set_recurring_sweep(None)
 
     async def serving_off_loops():
-        await asyncio.gather(drain(), _supervise_artifact_cleanup(stop))
+        await asyncio.gather(drain(), _supervise_artifact_cleanup(stop), _supervise_archive_followup(stop))
 
     main = run() if serving_enabled else serving_off_loops()
     return stop, start_background_task(main, name='batch_pipeline_serving')

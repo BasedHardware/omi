@@ -46,7 +46,7 @@ from config.batch_pipeline_coverage_wait import (
 )
 from config.batch_pipeline_language import admission_language_exclusion_enabled, batch_admission_language
 from database import record_wal_duplicate as duplicate_ledger
-from database import recording_sessions
+from database import archive_links, recording_sessions
 from database._client import is_retryable_firestore_transaction_error
 from database.conversations import claim_record_lane_owner
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
@@ -1604,7 +1604,7 @@ async def _answer_registered_upload(
             return start_response(held)
 
     if before_coverage is not None:
-        await before_coverage()
+        await before_coverage(hint_cid=conversation_id)
     from utils.batch_pipeline.record_lease_append import rearm_partial, retain_upload
 
     coverage_key = identity = None
@@ -1658,6 +1658,13 @@ async def _answer_registered_upload(
                 store=store,
             )
             if acked:
+                if before_coverage is not None:
+
+                    def acknowledge():
+                        if archive_links.enabled():
+                            store.run(lambda tx: archive_links.covered(tx, uid, content_id, [conversation_id]))
+
+                    await run_blocking(db_executor, acknowledge)
                 return covered_response()
         if expired:
             owner = (uid, conversation_id, source, client_device_id)
