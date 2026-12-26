@@ -1847,6 +1847,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `DAILY_SUMMARY_PAGED_COHORTS_ENABLED` — Default on; the daily-recap tick reads each cohort partition one 200-recipient page at a time from its saved uid frontier, keeps 8 recaps in flight without a batch barrier and shares dispatches round-robin across due cohorts (fail: open)
 - `DEEPGRAM_SELF_HOSTED_ENABLED` — Retired 2026-08-27 with the rest of Deepgram; env removed from all charts and forbidden_env on every Cloud Run owner (fail: closed)
 - `DESKTOP_LOOP_WATCHDOG_ENABLED` — Desktop event-loop stall warning and liveness signal; default on, false disables both (fail: open)
+- `DESKTOP_UPDATE_POINTERS_MODE` — Fall back to legacy desktop update pointers (fail: open)
 - `DIARIZATION_V2_ENABLED` — Enable the separate batch-only diarizer app; default false; startup loads models before readiness (fail: closed)
 - `DIRECTORY_ROUTING_NEW_OWNER_PERCENT` — Default 0; env fallback for new-owner-cell1 runtime percent; enrollment only (fail: closed)
 - `DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED` — Allow display-only live words for admitted mobile batch recordings without a phone speech engine (fail: open)
