@@ -174,3 +174,18 @@ def test_chat_scope_blocked_returns_clean_error(mt):
             config=_CONFIG,
         )
     assert result == "Error: Chat is scoped to a single conversation."
+
+
+def test_invalid_date_format_omits_raw_value_error_text(mt):
+    with patch.object(mt, "apply_chat_scope_dates", side_effect=lambda _cfg, s, e: (s, e, None)):
+        start_res = mt.get_memories_tool.func(start_date="not-a-date", config=_CONFIG)
+        end_res = mt.get_memories_tool.func(end_date="not-a-date", config=_CONFIG)
+
+    assert start_res == (
+        "Error: Invalid start_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: not-a-date"
+    )
+    assert "Invalid isoformat string" not in start_res
+    assert end_res == (
+        "Error: Invalid end_date format. Expected YYYY-MM-DDTHH:MM:SS+HH:MM in user's timezone: not-a-date"
+    )
+    assert "Invalid isoformat string" not in end_res
