@@ -227,7 +227,7 @@ def read(
         return None, 'recent'  # A release does no model work, so this waits until the age rule covers it.
     if not paid_owner(job.get('owner_id', '')):
         try:
-            reason = 'unpaid' if owner is None else free_ready.refusal(tx, owner, job, observed_at)
+            reason = 'unpaid' if owner is None else free_ready.refusal(tx, owner, job, observed_at, store)
         except Aborted:
             raise
         except Exception as error:

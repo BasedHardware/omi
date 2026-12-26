@@ -24,6 +24,8 @@ def at(text):
 
 NOW = at('2026-12-20T12:00')
 DEC = at('2026-12-10T12:00')
+PARKED = {'state': 'allowance_held', 'merge_pending': False}
+SETTLED = {'state': 'quarantined', 'merge_pending': False, 'recovery_state': 'failed_held'}
 
 
 class World:
@@ -101,7 +103,8 @@ class World:
         )
 
     def drain(self):
-        """Commit until nothing more goes; the names in order."""
+        """Commit until nothing more goes, a minute after the last attempt; the names in order."""
+        free_ready._retry.clear()
         self.open()
         names = []
         while entry := OrderedMerge(self.store, catch_up_depth=0).commit_next(OWNER, self.now):
@@ -120,6 +123,7 @@ class World:
 def world(monkeypatch):
     gate.paid_owner.cache_clear()
     free_ready._refused.clear()
+    free_ready._retry.clear()
     monkeypatch.setattr(
         rollout_cohorts,
         '_membership_resolver',
@@ -128,6 +132,7 @@ def world(monkeypatch):
     yield World(monkeypatch)
     gate.paid_owner.cache_clear()
     free_ready._refused.clear()
+    free_ready._retry.clear()
 
 
 def test_off_a_free_owner_stays_held(world, monkeypatch):
@@ -245,6 +250,28 @@ def test_an_unfinished_piece_holds_its_recording(world, state):
     assert world.drain() == [] and world.refusal() == 'free_unfinished'
 
 
+@pytest.mark.parametrize('back', [PARKED, {**SETTLED, 'recovery_state': 'held'}])
+def test_a_piece_that_can_still_come_back_holds_its_upload(world, back):
+    """It is not pending, and it would later appear past the limit because the grant covers it."""
+    names = ['a', 'q', 'b']
+    world.piece('a', DEC, 100, siblings=names)
+    world.piece('q', DEC + 100 * MINUTE, 150, siblings=names)
+    world.piece('b', DEC + 250 * MINUTE, 100, siblings=names)
+    world.store.rows['jobs', 'q'].update(back)
+    world.used['2026-12'] = 100
+    assert world.drain() == [] and world.refusal() == 'free_unfinished'
+
+
+@pytest.mark.parametrize(('capture', 'released'), [(-4, []), (10, []), (24, []), (-900, ['a', 'b']), (26, ['a', 'b'])])
+def test_a_parked_piece_of_another_upload_holds_the_recording_it_belongs_to(world, capture, released):
+    world.piece('a', DEC, 10, siblings=['a', 'b'])
+    world.piece('b', DEC + 10 * MINUTE, 10, siblings=['a', 'b'])
+    world.piece('q', DEC + capture * MINUTE, 1, upload='u2')
+    world.store.rows['jobs', 'q'].update(PARKED)
+    world.put('allowance_holds', owner_key(OWNER), {'held_count': 1})
+    assert world.drain() == released
+
+
 def test_nothing_is_released_behind_an_unfinished_earlier_piece(world):
     world.piece('start', DEC - 3600, 10, upload='u0', state='provider_pending')
     world.piece('a', DEC, 10)
@@ -265,8 +292,8 @@ def test_a_published_piece_of_the_upload_that_is_not_charged_counts(world):
     world.piece('a', DEC, 100, siblings=['a', 'done', 'dead'])
     world.piece('done', DEC - 5 * 3600, 150, siblings=['a', 'done', 'dead'])
     world.piece('dead', DEC - 9 * 3600, 150, siblings=['a', 'done', 'dead'])
-    for name in ('done', 'dead'):
-        world.store.rows['jobs', name]['merge_pending'] = False
+    world.store.rows['jobs', 'done']['merge_pending'] = False
+    world.store.rows['jobs', 'dead'].update(SETTLED)
     world.put('results', 'done', {'projection_state': 'ready'})
     world.used['2026-12'] = 51
     assert world.drain() == [] and world.refusal() == 'free_minutes'
@@ -321,6 +348,25 @@ def test_a_piece_that_comes_in_front_later_does_not_stop_a_begun_recording(world
     assert world.drain() == []
     world.ledgers['u1'] = {'status': 'completed'}
     assert world.drain() == (['early'] if state == 'result_ready' else [])
+
+
+def test_a_begun_recording_the_release_refuses_gives_way_to_what_is_in_front(world):
+    world.piece('a', DEC, 10, siblings=['a', 'b'])
+    world.piece('b', DEC + 11 * MINUTE, 10, siblings=['a', 'b'])
+    world.open()
+    merge = OrderedMerge(world.store, catch_up_depth=0)
+    assert merge.commit_next(OWNER, world.now)['segment_id'] == 'a'
+    world.piece('early', DEC - 3600, 10, upload='u0', state='provider_pending')
+    key = owner_key(OWNER)
+
+    def head():
+        return world.store.run(lambda tx: free_ready.first_pending(tx, tx.get('owners', key), key, lambda _: True))
+
+    assert head()['segment_id'] == 'b'
+    world.store.rows['backlog_release', 'gate'].update(schema_version=2, mode='allowlist_only', owner_keys=[])
+    assert merge.commit_next(OWNER, world.now) is None and world.refusal() == 'allowlist'
+    assert head()['segment_id'] == 'early'
+    assert world.drain() == ['b']
 
 
 def test_a_begun_recording_is_finished_after_the_cohort_or_the_minutes_end(world, monkeypatch):

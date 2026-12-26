@@ -8,7 +8,8 @@ list, its rate, the age rule and the privacy fence still decide.
 **Rules** (`utils/batch_pipeline/free_ready.py`, inside merge's commit transaction):
 
 - The unit is a recording: pending pieces up to the pause that ends a conversation on Home, closed over whole uploads,
-  because an upload is charged as one. One unfinished piece, or more than 300 pieces, holds all of it.
+  because an upload is charged as one. One unfinished piece holds all of it, also one that is parked for the allowance or
+  can still recover from quarantine. So do more than 100 pieces: they are read while the gate document is locked.
 - Each piece counts in the month `prepare_accounting` charges: the month chosen at upload, else the month of the
   recording. A recording over midnight of the month must fit both. A piece received less than 72 hours ago must fit
   this month and its own, since the charge can move while it waits.
@@ -16,18 +17,21 @@ list, its rate, the age rule and the privacy fence still decide.
 - One recording at a time. `owners.free_ready` keeps the grant (time, first and last piece, uploads); the next recording is
   judged when every upload of the last is charged (`usage_committed_at` after the grant, or completed). An upload whose
   conversation was deleted or whose record expired is never charged and is not waited for; for the rest the wait ends
-  a day after the last piece was published.
+  a day after the last piece was published. A charge that is later than that is missing from the next comparison.
 - A recording that began to appear is finished. Its pieces go before a held or unfinished one that comes in front of
-  them later, also when other uploads used the minutes meanwhile or the account left the cohort.
+  them later, also when other uploads used the minutes meanwhile or the account left the cohort. When the release refuses
+  such a piece, what is in front of it gets its ordinary turn for a minute.
 - No paid plan or trial stored, cloud storage not switched off, our own recognition in use. An unreadable record holds.
 - Recordings go in order: what waits behind one that does not fit, or is unfinished, waits too.
 
 Nothing is recognised again and nothing is sent out. A released piece is marked as backlog like a paid one: no push,
 no live fair use.
 
-**Known limit.** A new upload that is already in recognition is admitted from the counter alone, as before
-([allowance checks](../entitlement-and-caps.md)). Next to a release it can still end past the limit, at most by the
-length of what is in recognition at that moment.
+**Known limits.** A new upload that is already in recognition is admitted from the counter alone, as before
+([allowance checks](../entitlement-and-caps.md)). Next to a release it can still end past the limit, by the length of
+what is in recognition and what was released but not charged at that moment. A piece that an operator runs again inside
+a recording shown already is not judged again. A quarantined piece of another upload inside the recording is not seen:
+check for one before adding an account.
 
 **Refusals** in `omi_batch_pipeline_backlog_refused_total{reason}`: `free_minutes` (does not fit),
 `free_unfinished` (a piece is missing or the recording is too long), `free_uncharged` (waits for the last charge).
