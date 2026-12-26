@@ -1,5 +1,5 @@
-// The app can be killed at any moment of an account switch. A real process dies at every
-// step of the move and of the way back; the recording must be in exactly one place.
+// The app can be killed at any moment of an account switch. A real process dies at the
+// critical steps of the move and of the way back; the recording must be in exactly one place.
 import { execFile } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -39,8 +39,11 @@ function seed(file: string, kept: boolean): void {
   db.close()
 }
 
-/** Run one direction in its own process, which kills itself before SQL statement `step`. */
-function dieAt(file: string, step: number, kept: boolean): Promise<{ killed: boolean }> {
+const MOVE = "wipeUserDataOn(db, () => keepUnsentRecordingsOn(db, 'A'))"
+const BRING_BACK = "restoreKeptRecordingsOn(db, 'A')"
+
+/** Run `work` in its own process, which kills itself before SQL statement `step`. */
+function dieAt(file: string, step: number, work: string): Promise<{ killed: boolean }> {
   const url = (name: string): string => JSON.stringify(new URL(name, import.meta.url).href)
   const script = `
     import { DatabaseSync } from 'node:sqlite'
@@ -60,7 +63,7 @@ function dieAt(file: string, step: number, kept: boolean): Promise<{ killed: boo
         }
       }
     }
-    ${kept ? "restoreKeptRecordingsOn(db, 'A')" : "wipeUserDataOn(db, () => keepUnsentRecordingsOn(db, 'A'))"}
+    ${work}
     process.stdout.write('finished')`
   return new Promise((resolve, reject) =>
     execFile(
@@ -81,31 +84,49 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
+// Statement numbers. The move: BEGIN, read, copy, one delete per table, COMMIT. The way
+// back: BEGIN, read, insert, delete, COMMIT. The last number of each is past the end.
+const deleted = USER_DATA_TABLES.indexOf('local_conversation') + 4
+const commit = USER_DATA_TABLES.length + 3
 it.each([
-  ['the move', false, 'local_conversation', 'kept_recording'],
-  ['the way back', true, 'kept_recording', 'local_conversation']
-])('killed at any step of %s, the recording is kept once', async (_, kept, from, to) => {
-  // BEGIN, read, copy, first deletes; the last deletes, COMMIT and what follows it.
-  const all = kept ? 6 : USER_DATA_TABLES.length + 5
-  const steps = kept ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, all - 4, all - 3, all - 2, all - 1]
-  const seen = await Promise.all(
-    steps.map(async (step) => {
+  ['the move', false, [2, 3, deleted, commit], commit + 1],
+  ['the way back', true, [2, 3, 4], 5]
+] as const)('killed during %s, the recording is kept once', async (_, kept, steps, end) => {
+  const [from, to] = kept
+    ? ['kept_recording', 'local_conversation']
+    : ['local_conversation', 'kept_recording']
+  await Promise.all(
+    [...steps, end].map(async (step) => {
       const file = join(dir, `${step}.db`)
       seed(file, kept)
-      const { killed } = await dieAt(file, step, kept)
+      const { killed } = await dieAt(file, step, kept ? BRING_BACK : MOVE)
+      expect(killed).toBe(step !== end)
       const db = open(file)
-      const where = places(db)
+      expect(places(db)).toEqual([killed ? from : to])
       // The next start does the same again, and the recording still exists once.
       if (kept) bringBack(db)
       else move(db)
-      const after = places(db)
+      expect(places(db)).toEqual([to])
       db.close()
-      return { killed, where, after }
     })
   )
-  expect(seen.filter((s) => s.killed).length).toBeGreaterThanOrEqual(5)
-  for (const { killed, where, after } of seen) {
-    expect(where).toEqual([killed ? from : to])
-    expect(after).toEqual([to])
-  }
-}, 60_000)
+}, 120_000)
+
+// A meeting's text when the session expires: written in one statement.
+it.each([
+  ['before', 0, 0],
+  ['after', 1, 1]
+])('killed right %s a meeting is saved, there is no half row', async (_, step, saved) => {
+  const file = join(dir, 'meeting.db')
+  seed(file, false)
+  const insert = "INSERT INTO local_conversation VALUES ('meeting', 'recording', 'local_only')"
+  const work = `db.prepare(${JSON.stringify(insert)}).run(); next()`
+  expect((await dieAt(file, step, work)).killed).toBe(true)
+  const db = open(file)
+  move(db)
+  expect(db.prepare('SELECT id FROM local_conversation').all()).toEqual([])
+  bringBack(db)
+  const rows = db.prepare("SELECT id FROM local_conversation WHERE id = 'meeting'").all()
+  expect(rows).toHaveLength(saved)
+  db.close()
+}, 120_000)

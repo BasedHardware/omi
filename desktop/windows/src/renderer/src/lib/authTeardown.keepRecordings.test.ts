@@ -104,6 +104,8 @@ it('keeps unsent recordings for their owner and shows them to nobody else', asyn
   await session(null)
   await session('B')
   expect(rows()).toEqual([])
+  // When it was moved, for a later time limit.
+  expect(rows('kept_recording').every((r) => Date.now() - Number(r.kept_at) < 60_000)).toBe(true)
   record('of-b', 'pending')
   await session(null)
   await session('C')

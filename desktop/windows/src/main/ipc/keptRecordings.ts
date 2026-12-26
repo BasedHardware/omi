@@ -10,6 +10,7 @@ export const KEPT_RECORDING_SCHEMA = `
     owner TEXT NOT NULL,
     id TEXT NOT NULL,
     data TEXT NOT NULL,
+    kept_at INTEGER NOT NULL,
     PRIMARY KEY (owner, id)
   );
 `
@@ -29,8 +30,10 @@ export function keepUnsentRecordingsOn(d: KeptRecordingsDb, owner: string): void
   const rows = d
     .prepare("SELECT * FROM local_conversation WHERE kind <> 'chat' AND sync_state IS NOT 'done'")
     .all() as { id: string }[]
-  const keep = d.prepare('INSERT OR REPLACE INTO kept_recording (owner, id, data) VALUES (?, ?, ?)')
-  for (const row of rows) keep.run(owner, row.id, JSON.stringify(row))
+  const keep = d.prepare(
+    'INSERT OR REPLACE INTO kept_recording (owner, id, data, kept_at) VALUES (?, ?, ?, ?)'
+  )
+  for (const row of rows) keep.run(owner, row.id, JSON.stringify(row), Date.now())
 }
 
 /** Give `owner` their recordings back. All or none. */
