@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   toast: { visible: false, listener: null as null | ((payload: unknown) => void) },
   captureEvent: null as null | ((e: unknown) => void),
   speak: [] as ((line: TranscriptLine) => void)[],
+  connecting: null as null | Promise<void>,
   auth: { currentUser: { uid: 'a' } as { uid: string } | null },
   signedOut: new Set<(user: null) => void>()
 }))
@@ -81,6 +82,7 @@ vi.mock('../lib/transcriptionClient', () => ({
   LISTEN_TRANSPORT_ERROR: 'transport',
   startTranscription: async (source: string, on: { onLine: (line: TranscriptLine) => void }) => {
     if (source === 'system') h.speak.push(on.onLine)
+    await h.connecting
     return { stop: () => {}, reconnect: () => {} }
   }
 }))
@@ -98,6 +100,12 @@ import {
   stopMeetingMonitor
 } from '../../../main/meeting/meetingMonitor'
 import { hideInsightToast } from '../../../main/insight/toastWindow'
+import {
+  getLocalDataId,
+  handLocalDataTo,
+  startNewLocalData,
+  takesRecording
+} from '../../../main/rewind/rewindAccount'
 import { InsightToast } from '../components/insight/InsightToast'
 import { MeetingSessionHost } from './MeetingSessionHost'
 
@@ -139,7 +147,10 @@ beforeEach(async () => {
   db = new DatabaseSync(':memory:')
   db.exec('CREATE TABLE local_conversation (id TEXT, transcript TEXT)')
   h.auth.currentUser = { uid: 'a' }
+  startNewLocalData()
+  handLocalDataTo('a')
   h.speak = []
+  h.connecting = null
   commands = []
   release = null
   const hosts = new Set<(c: CaptureCommand) => void>()
@@ -151,9 +162,10 @@ beforeEach(async () => {
         hosts.add(fn)
         return () => hosts.delete(fn)
       },
-      localDataId: async () => 0,
-      insertLocalConversation: async (c: LocalConversation) => {
+      localDataId: async () => getLocalDataId(),
+      insertLocalConversation: async (c: LocalConversation, startedIn: number, owner: string) => {
         if (release) await new Promise<void>((r) => (release = r))
+        if (!takesRecording(startedIn, owner)) return
         db.prepare('INSERT INTO local_conversation VALUES (?, ?)').run(c.id, c.transcript)
       },
       notifyConversationsChanged: vi.fn(),
@@ -314,5 +326,160 @@ describe('a meeting whose text cannot be saved', () => {
     await act(async () => hideInsightToast())
     await pass(60_000)
     expect(card()).toBeNull()
+  })
+})
+
+describe('the notices of a session that is over', () => {
+  const STOPPED = 'Capture stopped — Zoom'
+  const LOST = "Capture couldn't be saved — Zoom"
+  const expire = async (): Promise<void> => {
+    h.auth.currentUser = null
+    await act(async () => [...h.signedOut].forEach((fn) => fn(null)))
+    await pass(100)
+  }
+  const next = async (uid: string): Promise<void> => {
+    h.auth.currentUser = { uid }
+    await act(async () => startNewLocalData())
+    await act(async () => handLocalDataTo(uid))
+  }
+
+  const nothingComes = async (): Promise<void> => {
+    for (let s = 0; s < 45; s++) {
+      expect(card()).toBeNull()
+      await pass(1_000)
+    }
+  }
+
+  it('go with a clearing: the one on screen and the one that waits', async () => {
+    await join('Zoom')
+    talk()
+    fillDisk()
+    await expire()
+    expect(card()).toBe(STOPPED)
+    await act(async () => startNewLocalData())
+    expect(card()).toBeNull()
+    await act(async () => handLocalDataTo('b'))
+    await nothingComes()
+  })
+
+  it('go with a clearing when the lost text is already on screen', async () => {
+    await join('Zoom')
+    talk()
+    fillDisk()
+    await leave()
+    expect(card()).toBe(LOST)
+    await next('b')
+    await nothingComes()
+  })
+
+  it('do not come when the save fails after the clearing', async () => {
+    await join('Zoom')
+    talk()
+    fillDisk()
+    release = () => {}
+    await leave()
+    await next('b')
+    await act(async () => release!())
+    await nothingComes()
+  })
+
+  it('stay for the same account when it signs in again', async () => {
+    await join('Zoom')
+    talk()
+    fillDisk()
+    await expire()
+    h.auth.currentUser = { uid: 'a' }
+    await act(async () => handLocalDataTo('a'))
+    expect(card()).toBe(STOPPED)
+    await pass(31_000)
+    expect(card()).toBe(LOST)
+  })
+
+  it('a running capture ends with a clearing, without a notice', async () => {
+    await join('Zoom')
+    talk()
+    await act(async () => startNewLocalData())
+    expect(meetingDebug().capturing()).toBe(false)
+    expect(commands.at(-1)!.type).toBe('meeting-capture-stop')
+    await nothingComes()
+    expect(rows()).toBe(0)
+  })
+
+  it('a capture that began after the clearing ends once the data has another owner', async () => {
+    await act(async () => startNewLocalData())
+    await join('Zoom')
+    talk()
+    expect(card()).toBe('Omi is capturing — Zoom')
+    await act(async () => handLocalDataTo('b'))
+    expect(card()).toBeNull()
+    expect(meetingDebug().capturing()).toBe(false)
+    await nothingComes()
+    expect(rows()).toBe(0)
+  })
+
+  it('and so does its notice when it had stopped before', async () => {
+    await act(async () => startNewLocalData())
+    await join('Zoom')
+    await expire()
+    expect(card()).toBe(STOPPED)
+    await act(async () => handLocalDataTo('b'))
+    await nothingComes()
+  })
+
+  it('and also when its first report comes only then', async () => {
+    let connected = (): void => {}
+    h.connecting = new Promise((r) => (connected = r))
+    await act(async () => startNewLocalData())
+    await join('Zoom')
+    await act(async () => handLocalDataTo('b'))
+    expect(meetingDebug().capturing()).toBe(true)
+    await act(async () => connected())
+    await pass(100)
+    expect(meetingDebug().capturing()).toBe(false)
+    await nothingComes()
+  })
+
+  it('a report that names no account shows no lost text', async () => {
+    h.auth.currentUser = null
+    h.connecting = new Promise(() => {})
+    await join('Zoom')
+    const { meetingId, attemptId } = commands.at(-1) as Extract<
+      CaptureCommand,
+      { type: 'meeting-capture-start' }
+    >
+    await leave()
+    const type = 'meeting-capture-status'
+    await act(async () =>
+      h.captureEvent!({ type, meetingId, attemptId, status: 'save-error', message: 'x' })
+    )
+    await nothingComes()
+  })
+
+  it('a text lost before the account was known is told once it is', async () => {
+    await act(async () => startNewLocalData())
+    await join('Zoom')
+    talk()
+    await leave()
+    expect(card()).toBeNull()
+    await act(async () => handLocalDataTo('a'))
+    expect(card()).toBe(LOST)
+  })
+
+  it('and never when it turns out to be another one', async () => {
+    await act(async () => startNewLocalData())
+    await join('Zoom')
+    talk()
+    await leave()
+    await act(async () => handLocalDataTo('b'))
+    await nothingComes()
+  })
+
+  it('the question about a meeting that is still running stays', async () => {
+    meetingDebug().override({ debounceMs: 0, endGraceMs: 0, mode: 'ask' })
+    await join('Zoom')
+    const asked = card()
+    expect(asked).toContain('Zoom')
+    await next('b')
+    expect(card()).toBe(asked)
   })
 })

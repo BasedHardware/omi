@@ -328,20 +328,27 @@ describe('what the others said when the session expires', () => {
     expect(saved).toEqual([])
   })
 
-  it('a normal end is saved as before when the local data has no name', async () => {
-    localDataId.mockRejectedValueOnce(new Error('gone'))
+  it.each([
+    [
+      'the local data has no name',
+      (): void => void localDataId.mockRejectedValueOnce(new Error('gone'))
+    ],
+    ['the account is not open yet', (): void => startNewLocalData()]
+  ])('a normal end is reported, not saved, when %s', async (_, before) => {
+    before()
     const { session } = await started()
     say('first')
-    await session.stop()
-    expect(saved).toHaveLength(1)
+    await expect(session.stop()).rejects.toThrow()
+    expect(saved).toEqual([])
   })
 
-  it('a normal end is saved as before while the account is not open yet', async () => {
+  it('a meeting that began after a clearing is not saved once the data has another owner', async () => {
     startNewLocalData()
     const { session } = await started()
     say('first')
-    await session.stop()
-    expect(saved).toHaveLength(1)
+    handLocalDataTo('b')
+    await expect(session.stop()).rejects.toThrow('not ready')
+    expect(saved).toEqual([])
   })
 
   it('a normal end is not saved into local data that was cleared meanwhile', async () => {

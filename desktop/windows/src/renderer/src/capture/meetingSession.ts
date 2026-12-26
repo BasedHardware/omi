@@ -85,12 +85,12 @@ export async function startMeetingSession(args: {
   const startedBy = auth.currentUser?.uid ?? null
   const sameOwner = captureOwner()
   // The system lane's text exists only here, so an expired session saves it too. The main
-  // process then decides: it takes the text only into the local data the meeting started in.
+  // process decides: it takes the text only into the local data the meeting started in, and
+  // only while that is known to be this account's.
   const localDataId = window.omi.localDataId?.().catch(() => undefined)
   const store = async (): Promise<void> => {
     const transcript = formatMeetingTranscript(systemLines)
-    const mine = sameOwner()
-    if (!transcript || (!mine && auth.currentUser)) return
+    if (!transcript || (!sameOwner() && auth.currentUser)) return
     const conversation = {
       id: `local-${crypto.randomUUID()}`,
       startedAt,
@@ -99,9 +99,8 @@ export async function startMeetingSession(args: {
       createdAt: Date.now()
     }
     const startedIn = await localDataId
-    if (mine) await window.omi.insertLocalConversation(conversation, startedIn)
-    else if (startedIn === undefined || !startedBy) throw new Error('its account is not known')
-    else await window.omi.insertLocalConversation(conversation, startedIn, startedBy)
+    if (startedIn === undefined || !startedBy) throw new Error('its account is not known')
+    await window.omi.insertLocalConversation(conversation, startedIn, startedBy)
     window.omi.notifyConversationsChanged()
   }
   // One save per meeting. Stop waits for one that an expired session has begun.

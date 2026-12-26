@@ -76,8 +76,10 @@ export function registerRewindAccountHandlers(
   )
   // The signed-in account, sent by the main window once its local data is ready.
   ipcMain.handle('rewind:setAccount', async (e, uid: string | null) => {
+    if (e.sender !== mainContents()) return
     if (!uid) return setRewindAccount(null)
-    if (e.sender !== mainContents() || uid === getRewindAccount()) return
+    if (uid === getRewindAccount()) return
+    setRewindAccount(null)
     handLocalDataTo(uid)
     await openAccount(uid)
   })

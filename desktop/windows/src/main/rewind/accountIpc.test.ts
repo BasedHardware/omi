@@ -27,7 +27,12 @@ vi.mock('./eraseHistory', () => ({ finishErase: h.finishErase }))
 vi.mock('./heldFile', () => ({ reason: (e: { code?: string }) => e.code ?? 'Error' }))
 
 import { registerRewindAccountHandlers } from './accountIpc'
-import { getRewindAccount, setRewindAccount } from './rewindAccount'
+import {
+  getRewindAccount,
+  onLocalDataChange,
+  setRewindAccount,
+  startNewLocalData
+} from './rewindAccount'
 
 const setAccount = (uid: string | null, sender: object = h.main): Promise<void> =>
   h.handlers.get('rewind:setAccount')!({ sender }, uid)
@@ -40,6 +45,7 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   h.finishErase.mockResolvedValue(false)
   setRewindAccount(null)
+  startNewLocalData()
   registerRewindAccountHandlers(() => h.main as never, h.insert)
 })
 afterEach(() => vi.useRealTimers())
@@ -90,6 +96,20 @@ describe('opening an account', () => {
   it('is for the main window only', async () => {
     await setAccount('a', {})
     expect(getRewindAccount()).toBeNull()
+    await setAccount('a')
+    await setAccount(null, {})
+    expect(getRewindAccount()).toBe('a')
+  })
+
+  it('needs a clearing before another one, and closes the first', async () => {
+    await setAccount('a')
+    await expect(setAccount('b')).rejects.toThrow('not cleared')
+    expect(getRewindAccount()).toBeNull()
+    await setAccount('a')
+    expect(getRewindAccount()).toBe('a')
+    await wipe('a')
+    await setAccount('b')
+    expect(getRewindAccount()).toBe('b')
   })
 })
 
@@ -152,6 +172,9 @@ describe('local data a recording belongs to', () => {
     await expect(save(id, 'a')).rejects.toThrow('not ready')
     await setAccount('a', {})
     await expect(save(id, 'a')).rejects.toThrow('not ready')
+    for (const nobody of [null, '']) {
+      await expect(save(id, nobody as string)).rejects.toThrow('not ready')
+    }
     await setAccount('b')
     await setAccount(null)
     await expect(save(id, 'a')).rejects.toThrow('not ready')
@@ -161,24 +184,38 @@ describe('local data a recording belongs to', () => {
   it('is another one from the start of a clearing on, also when that fails', async () => {
     await setAccount('a')
     const id = await localDataId()
-    const saveBoth = async (): Promise<void> => {
-      await save(id)
+    const saveOld = async (): Promise<void> => {
       await save(id, 'a')
       expect(h.insert).not.toHaveBeenCalled()
     }
     h.clearAccountData.mockImplementationOnce(async () => {
-      await saveBoth()
+      await saveOld()
       throw new Error('in use')
     })
     await expect(wipe('a')).rejects.toThrow()
     vi.setSystemTime(0)
-    await saveBoth()
+    await saveOld()
     await setAccount('a')
-    await saveBoth()
-    await setAccount('b')
-    await saveBoth()
-    await save(await localDataId())
+    await saveOld()
+    await save(await localDataId(), 'a')
     expect(h.insert).toHaveBeenCalledOnce()
+  })
+
+  it('takes it only when both its local data and its account are named', async () => {
+    await setAccount('a')
+    await expect(save(await localDataId())).rejects.toThrow('not ready')
+    await expect(save(undefined, 'a')).rejects.toThrow('not ready')
+    await expect(save(null as never, 'a')).rejects.toThrow('not ready')
+    expect(h.insert).not.toHaveBeenCalled()
+  })
+
+  it('is cleared even when a listener fails', async () => {
+    const off = onLocalDataChange(() => {
+      throw new Error('card')
+    })
+    await wipe('a')
+    off()
+    expect(h.clearAccountData).toHaveBeenCalledOnce()
   })
 
   it('changes nothing for a save that names none', async () => {

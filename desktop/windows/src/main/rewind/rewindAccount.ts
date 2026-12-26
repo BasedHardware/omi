@@ -41,25 +41,54 @@ export function getRewindAccountEpoch(): number {
 let localData = 0
 let localDataOwner: string | null = null
 
+const localDataListeners = new Set<() => void>()
+
+/** Told when local data starts anew and when it is handed over. Not when a session expires. */
+export function onLocalDataChange(fn: () => void): () => void {
+  localDataListeners.add(fn)
+  return () => void localDataListeners.delete(fn)
+}
+
+function localDataChanged(): void {
+  for (const fn of localDataListeners) {
+    try {
+      fn()
+    } catch (e) {
+      console.warn('[rewind] local data listener failed:', (e as Error).message)
+    }
+  }
+}
+
 /** An account change starts now. What was recorded before it can no longer be saved. */
 export function startNewLocalData(): void {
   localData += 1
   localDataOwner = null
+  localDataChanged()
 }
 
+/** Throws when it still is another account's: that needs a clearing first. */
 export function handLocalDataTo(uid: string): void {
+  if (uid === localDataOwner) return
+  if (localDataOwner !== null) throw new Error('the local data was not cleared')
   localDataOwner = uid
+  localDataChanged()
 }
 
 export function getLocalDataId(): number {
   return localData
 }
 
-/** Whether a recording that started in this local data can still be saved. `owner` is given when
- *  nobody is signed in any more: throws unless the local data is known to be that account's. */
+export function getLocalDataOwner(): string | null {
+  return localDataOwner
+}
+
+/** Whether a recording that started in this local data can still be saved. One that names its
+ *  local data or its account has to name both: throws unless the data is known to be that
+ *  account's. */
 export function takesRecording(startedIn?: number, owner?: string): boolean {
-  if (startedIn !== undefined && startedIn !== localData) return false
-  if (owner !== undefined && owner !== localDataOwner) {
+  if (startedIn === undefined && owner === undefined) return true
+  if (typeof startedIn === 'number' && startedIn !== localData) return false
+  if (typeof startedIn !== 'number' || !owner || owner !== localDataOwner) {
     throw new Error('the local data of this account was not ready')
   }
   return true
