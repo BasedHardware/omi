@@ -2,12 +2,14 @@ from utils.generated_compute import require_generated_compute, generated_compute
 import base64
 from io import BytesIO
 import logging
+import math
 import mimetypes
 import re
+import time
 import uuid
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Dict, List, Mapping, NoReturn, Optional, Protocol, Sequence, Tuple, Union, cast
+from typing import Any, Callable, Dict, List, Mapping, NoReturn, Optional, Protocol, Sequence, Tuple, Union, cast
 
 import openai
 from openai import AsyncOpenAI
@@ -19,6 +21,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
 import database.chat as chat_db
+import database.users as users_db
 from database import legal_holds
 from models.chat import ChatFileVideo, ChatSession, FileChat, chat_file_is_document
 from utils import encryption
@@ -132,6 +135,53 @@ def _openai_file_ids(files_data: List[Dict[str, Any]]) -> List[str]:
         if isinstance(strip_file_id, str) and strip_file_id:
             ids.append(strip_file_id)
     return ids
+
+
+def delete_session_files(uid: str, chat_session_id: str) -> None:
+    """Delete the attachments of a chat the person clears or deletes, or keep them all under a legal hold.
+
+    A row is the only record of its provider file, so it stays until that file is gone and the
+    account wipe tries it again. The text we read from the file goes at once, and the chat's link to it.
+    """
+    file_ids = list((chat_db.get_chat_session_by_id(uid, chat_session_id) or {}).get('file_ids') or [])
+    # get_chat_files with no ids answers with every file the account owns.
+    if not file_ids:
+        return
+    try:
+        legal_holds.assert_account_deletion_permitted(uid)
+    except legal_holds.LegalHoldActive:
+        # The chat still disappears for the user; the files stay until the account is erased.
+        logger.info('chat files kept under a legal hold count=%d', len(file_ids))
+        return
+    files = chat_db.get_chat_files(uid, file_ids)
+    # The text goes before the link, because a repeated delete finds the files by that link.
+    chat_db.remove_file_text(uid, files)
+    chat_db.remove_files_from_chat_session(uid, chat_session_id, file_ids)
+    left = set(FileChatTool.cleanup(_openai_file_ids(files)))
+    chat_db.delete_multi_files(uid, [row for row in files if not left.intersection(_openai_file_ids([row]))])
+
+
+# The wipe task's dispatch deadline is 1500 s (cloud_tasks.DISPATCH_DEADLINE_SECONDS).
+_ACCOUNT_WIPE_BUDGET_SECONDS = 600.0
+# Well inside the wipe's 180 s claim, with room for one slow delete.
+_CLAIM_RENEW_SECONDS = 30.0
+
+
+def delete_all_chat_files(uid: str, *, keep_claim: Callable[[], None]) -> int:
+    """Account wipe step. Returns how many files are still at the provider.
+
+    Their ids move to the deletion record, because the rest of the wipe removes the
+    rows. The wipe is not complete until that list is empty, and each retry works on it.
+    An attempt spends a bounded time here, so the rest of the wipe fits its task deadline.
+    ``keep_claim`` renews the wipe's claim on the way; what it raises ends the step, and
+    the ids are still on the rows or the record.
+    """
+    pending = users_db.get_pending_chat_provider_files(uid)
+    file_ids = list(dict.fromkeys([*pending, *_openai_file_ids(chat_db.get_chat_files(uid))]))
+    left = FileChatTool.cleanup(file_ids, budget_seconds=_ACCOUNT_WIPE_BUDGET_SECONDS, keep_claim=keep_claim)
+    if left != pending:
+        users_db.set_pending_chat_provider_files(uid, left)
+    return len(left)
 
 
 _async_openai: AsyncOpenAI | None = None
@@ -684,36 +734,37 @@ class FileChatTool:
             window[1],
         )
 
-    def cleanup(self) -> None:
-        """Cleanup chat session files on OpenAI. Thread/assistant deletes are gone with Assistants."""
-        logger.info("start cleanup chat with file")
-        # Only this session's files: get_chat_files with no ids answers with every
-        # file the account owns, so clearing one chat wiped attachments from the rest.
-        file_ids = list(self.chat_session.file_ids or [])
-        if not file_ids:
-            return
-        try:
-            legal_holds.assert_account_deletion_permitted(self.uid)
-        except legal_holds.LegalHoldActive:
-            # The chat still disappears for the user; the files stay until the account is erased.
-            logger.info('chat files kept under a legal hold count=%d', len(file_ids))
-            return
-        files = chat_db.get_chat_files(self.uid, file_ids)
-        if files:
-            # Delete OpenAI objects from raw docs first — do not gate on FileChat validation,
-            # or a malformed doc with openai_file_id leaks after Firestore delete (#9608 follow-up).
-            for openai_file_id in _openai_file_ids(files):
-                try:
-                    openai.files.delete(openai_file_id, timeout=30.0)
-                except Exception as error:
-                    logger.error('file chat file deletion failed error_type=%s', type(error).__name__)
-            chat_db.delete_multi_files(self.uid, files)
+    @staticmethod
+    def cleanup(
+        file_ids: Sequence[str], budget_seconds: float = math.inf, keep_claim: Callable[[], None] | None = None
+    ) -> List[str]:
+        """Delete files at OpenAI and return the ids still there. A file it no longer has counts as deleted.
 
-
-def delete_session_files(uid: str, chat_session_id: str) -> None:
-    """Remove a chat's stored files, and the document text kept with them, before the chat goes."""
-    try:
-        tool = FileChatTool(uid, chat_session_id)
-    except ValueError:
-        return  # no such session
-    tool.cleanup()
+        A refusal is about one file. Any other failure (no key, no connection, an outage)
+        would meet every file, so the rest wait for the next attempt instead of timing out in turn.
+        So do the files not reached within ``budget_seconds``.
+        """
+        left: List[str] = []
+        started_at = renewed_at = time.monotonic()
+        for position, file_id in enumerate(file_ids):
+            now = time.monotonic()
+            if now - started_at >= budget_seconds:
+                return left + list(file_ids[position:])
+            if keep_claim is not None and now - renewed_at >= _CLAIM_RENEW_SECONDS:
+                keep_claim()
+                renewed_at = now
+            try:
+                openai.files.delete(file_id, timeout=30.0)
+            except openai.NotFoundError:
+                continue
+            except Exception as error:
+                left.append(file_id)
+                logger.error(
+                    'file chat file deletion failed error_type=%s provider_key=%s',
+                    type(error).__name__,
+                    # The client raises the bare base class only when it has no key.
+                    'missing' if type(error) is openai.OpenAIError else 'set',
+                )
+                if not isinstance(error, (openai.BadRequestError, openai.PermissionDeniedError)):
+                    return left + list(file_ids[position + 1 :])
+        return left

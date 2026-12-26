@@ -92,7 +92,13 @@ def names(uid: str, conversation_id: str, timestamp: float, level: str) -> tuple
 
 
 def store(
-    uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str, on_created: Callable[[Any], None]
+    uid: str,
+    conversation_id: str,
+    timestamp: float,
+    pcm: bytes,
+    level: str,
+    on_created: Callable[[Any], None],
+    most_beside: int = BESIDE,
 ) -> str:
     """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted.
 
@@ -111,7 +117,7 @@ def store(
             if f'{timestamp + offset / 16000 + beside / 1000:.3f}' != f'{at:.3f}':
                 continue
             result = 'conflict'  # Under a millisecond further on is the same name: the object would prove itself twice.
-        if result != 'conflict' or beside == BESIDE:
+        if result != 'conflict' or beside == most_beside:
             return result
         beside += 1
 

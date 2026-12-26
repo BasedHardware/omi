@@ -777,6 +777,9 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         # Server-owned app projection from current batch-job evidence, never
         # stored or accepted from clients. Not a client-processing field.
         'transcription_admission',
+        # Read answer of the free-history rule (utils/conversations/history_gate.py): why the
+        # row is locked. Never stored or client-authored; clients word the lock with it.
+        'lock_reason',
         # Recordings and conversations (v3): written only by the server-side builder,
         # planner and processing settle (utils/conversations/v3/), never client-authored.
         # NOT projection-family: clients need them (Home visibility and tile state).

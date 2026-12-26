@@ -613,6 +613,7 @@ FIELD_SITES = {
             'status',
             "status; literal aliases=[('status', ('processing',))]",
             (
+                'created_at',
                 'detail_id',
                 'emoji',
                 'finished_at',

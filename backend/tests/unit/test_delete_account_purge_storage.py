@@ -69,6 +69,7 @@ def users_service():
         "utils.observability.fallback": AutoMockModule("utils.observability.fallback"),
         "utils.integration_telemetry": AutoMockModule("utils.integration_telemetry"),
         "utils.other": _pkg("utils.other"),
+        "utils.other.chat_file": AutoMockModule("utils.other.chat_file"),
         "utils.other.endpoints": AutoMockModule("utils.other.endpoints"),
         "utils.other.lake_wipe": AutoMockModule("utils.other.lake_wipe"),
         "utils.other.storage": AutoMockModule("utils.other.storage"),
