@@ -87,6 +87,18 @@ and clears the boolean.
 A crashed worker or failed acknowledgement can leave the boolean true; clients must not infer
 settlement from elapsed time. See the [rollout and verification note](changes/2026-12-10-import-cancellation-settlement.md).
 
+## Archive result metadata
+
+`SYNC_ARCHIVE_FOLLOWUP_ENABLED` defaults on. Registration precedes the private upload. The phone's
+`conversation_id` is a hint. Only the matching completed server job can confirm a recording alias.
+Projection records pending deliveries in `sync_archive_links` with its result. Joined member receipts
+retain `archive_total_segments` for job-wide silence counters when speech could not be recovered.
+The worker follows redirects and writes `final_conversation_ids` as a JSON array. An empty array means
+confirmed empty output. Missing evidence stays pending. `final_conversation_ids_uncertain` distinguishes
+shared or uncertain attribution, legacy results and incomplete output. Retries recheck owner authority,
+generation and metageneration. Turning the switch off pauses registration, result bookkeeping and delivery
+while preserving existing rows for replay.
+
 ## Signed phone original retention
 
 [Signed](changes/2026-12-22-signed-phone-original.md) and [prior Python](changes/2026-12-23-python-record-owner.md) retention default off.
