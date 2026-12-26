@@ -18,5 +18,5 @@ defaults to empty, so nothing changes until an owner is listed. The rules per pa
 - Limit: the apps have no message for this state. They show a paused upload or "Transcribing…".
 - Limit: a piece already in the Go queue keeps its staged copy for 14 days after its upload.
 
-Checks: `tests/unit/test_server_text_off.py`, and in `backend-go` `cmd/workerd/session_server_text_test.go` and
+Checks: `tests/unit/test_server_text_{off,senders}.py`, and in `backend-go` `cmd/workerd/session_server_text_test.go` and
 `internal/platform/docstore/server_text_test.go`.
