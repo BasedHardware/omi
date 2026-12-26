@@ -13,6 +13,7 @@ from database import conversations, review_changes, review_store, review_transcr
 from database.legal_holds import DestructiveOperationInProgress
 from models.agent_tools import VerificationBatch
 from models.review import AgentProposalItem
+from tests.unit.fixtures.search_index_rows import owed
 from tests.unit.test_dream_cleanup_edits import store, records, edit, UID
 from tests.unit.test_agent_transcript_overlay import setup, correction, gain_earlier_speech
 from tests.unit.test_dream_session import session, call, turn
@@ -524,4 +525,5 @@ def test_merge_without_overlay_still_seals_source_against_late_corrections(store
     store.rows[('users', UID, 'conversations', 'merged')] = {**deepcopy(original), 'id': 'merged'}
     monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
     assert transfer(UID, ['one'], 'merged', firestore_client=store)
+    assert owed(store.rows) == ['merged', 'one']
     assert review_transcript_changes.edit_user_segment(UID, 'one', 'segment-one', 'A stale source write.') == 'conflict'

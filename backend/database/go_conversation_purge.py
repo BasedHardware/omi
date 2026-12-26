@@ -7,6 +7,7 @@ from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
 from config.go_batch import workerd_url
+from database import search_index_retry
 
 GO_SESSION_BINDING = 'sync_batch_session_id'
 MAX_MERGE_HOPS = 16
@@ -153,6 +154,7 @@ def delete_document(
             # The same list as a delete of this row by its owner, which shares the obligation's id.
             covered = covered_by_delete(transaction, client, uid, conversation_id)
             schedule(transaction, client, uid, row.get('sync_merged_from') or [], conversation_id, covered)
+        search_index_retry.arm(transaction, client, uid, [conversation_id, *([merged_into] if merged_into else [])])
         if survivor is not None:
             # The shape of the redirects that automatic merges keep, so their readers follow it.
             redirect = {field: row[field] for field in REDIRECT_FIELDS if row.get(field) is not None}

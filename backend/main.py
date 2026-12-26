@@ -93,6 +93,7 @@ from database.durable_queue_age import publish_all_queue_oldest_ready_ages
 from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
 from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
 from services.users.account_deletion import reconcile_pending_deletion_wipes
+from utils.conversations import search_index_retry
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
 from utils.other.storage import reconcile_audio_purges
 from utils.other.account_gate_app import register_account_gate_handlers
@@ -418,6 +419,10 @@ def _reconcile_batch_erasure():
         reconcile()
     except Exception as error:
         logger.warning("Go conversation purge reconciliation failed (%s)", type(error).__name__)
+    try:
+        search_index_retry.reconcile()
+    except Exception as error:
+        logger.warning("Search index retry failed (%s)", type(error).__name__)
     return result
 
 

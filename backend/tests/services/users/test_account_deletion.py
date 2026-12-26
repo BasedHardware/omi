@@ -1641,6 +1641,35 @@ def _stub_wipe_steps_after_billing(monkeypatch):
     monkeypatch.setattr(account_deletion.time, 'sleep', lambda *_: None)
 
 
+@pytest.mark.parametrize('index', ['down', 'not configured', 'answers'])
+def test_background_wipe_completes_only_after_the_real_search_index_purge(monkeypatch, index):
+    from utils.conversations import typesense_index
+
+    purge = account_deletion.purge_user_conversation_index
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', purge)
+    monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', MagicMock(return_value=None))
+    delete = MagicMock(return_value={'num_deleted': 2})
+    if index == 'not configured':
+        monkeypatch.delenv('TYPESENSE_HOST', raising=False)
+        monkeypatch.delenv('TYPESENSE_API_KEY', raising=False)
+    else:
+        monkeypatch.setenv('TYPESENSE_HOST', 'localhost')
+        monkeypatch.setenv('TYPESENSE_API_KEY', 'synthetic')
+        conversations = SimpleNamespace(documents=SimpleNamespace(delete=delete))
+        monkeypatch.setattr(
+            typesense_index, '_typesense_client', lambda: SimpleNamespace(collections={'conversations': conversations})
+        )
+    if index == 'down':
+        delete.side_effect = ConnectionError('refused')
+
+    assert account_deletion.background_wipe_user_data('uid1') is (index == 'answers')
+
+    completed = account_deletion.users_db.mark_user_deletion_wipe_completed.call_count
+    failed = account_deletion.users_db.mark_user_deletion_wipe_failed.call_count
+    assert (completed, failed) == ((1, 0) if index == 'answers' else (0, 1))
+
+
 def test_background_wipe_proceeds_when_subscription_is_already_canceled(monkeypatch):
     """#11289: Stripe rejects cancel_at_period_end on a canceled subscription.
 

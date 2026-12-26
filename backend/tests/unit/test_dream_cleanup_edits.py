@@ -10,6 +10,7 @@ from database import memory_ledger, review_changes, review_store, task_intellige
 from database.legal_holds import DestructiveOperationInProgress
 from models.agent_tools import HarnessEdit, Search, tool_schemas
 from tests.support.dream_firestore import DreamFirestore
+from tests.unit.fixtures.search_index_rows import owed
 from utils.agent_capabilities import tools as dream_tools
 from utils.agent_capabilities import cleanup_edits as dream_cleanup_edits
 
@@ -105,6 +106,8 @@ def test_each_cleanup_applies_and_exactly_restores_missing_fields_on_undo_and_re
     assert dream_tools.apply_edit(UID, operation, seen, expected_records=fences) == 'applied'
     assert store.rows.get(generation) == ({'generation': 1} if is_people else None)
     path = ('users', UID, *operation.target.split('/'))
+    merged = ['one'] if operation.kind == 'merge_conversations' else []
+    assert owed(store.rows) == merged
     after = deepcopy(store.rows[path])
     journal = next(
         review_store.decode_doc(UID, row) for key, row in store.rows.items() if key[2:3] == ('review_changes',)
@@ -112,7 +115,10 @@ def test_each_cleanup_applies_and_exactly_restores_missing_fields_on_undo_and_re
     change = journal['change']
     assert change['edit_kind'] == operation.kind and change['before']
     assert change['context']['segments'][0]['text'] == SPEECH
+    for row in [key for key in store.rows if key[0] == 'conversation_batch_purge_jobs']:
+        del store.rows[row]
     review_changes.set_undone(UID, change['change_id'], True)
+    assert owed(store.rows) == merged
     assert store.rows.get(generation) == ({'generation': 2} if is_people else None)
     assert store.rows[path] == original
     assert not review_changes.agent_change_allowed(UID, dream_tools.edit_key(operation, seen))

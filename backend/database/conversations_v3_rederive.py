@@ -18,7 +18,7 @@ from database import conversations_v3 as store
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database import conversations_v3_backfill_runs as runs
 from database import conversations_v3_leases as leases
-from database import home_visibility_index
+from database import home_visibility_index, search_index_retry
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.conversations import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION, has_created_calendar_events
@@ -417,7 +417,8 @@ def undo_group_fits(entries):
     sources.update(rid for e in entries for rid in e.get('sources') or [])
     size = sum(stored_bytes(e.get('raw') or {}) + stored_bytes(e.get('claims') or []) for e in entries)
     size += len(sources) * SOURCE_CLAIMS_BYTES
-    writes = len(entries) + len(sources) + sum(bool(entry.get('created')) for entry in entries)
+    # Each entry writes its row and its search-index retry, and a created one its removal marker.
+    writes = 2 * len(entries) + len(sources) + sum(bool(entry.get('created')) for entry in entries)
     return writes < store.BATCH_MAX_WRITES and size <= UNDO_GROUP_BYTES
 
 
@@ -566,6 +567,8 @@ def undo_live_rederive(uid, held_leases, run_id, entries, *, firestore_client=No
         for cid in created:
             # Commit the fence before erasure, including resumed undos for an already-hidden row.
             tx.set(removal_ref(user, cid), {'removed_by_undo': True})
+        # The rows this run retired are alive again, and the ones it made are gone.
+        search_index_retry.arm(tx, client, uid, sorted(ours))
         for entry in entries:
             if entry['id'] not in ours:
                 continue

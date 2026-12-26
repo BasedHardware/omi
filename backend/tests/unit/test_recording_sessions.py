@@ -81,6 +81,9 @@ class _Transaction:
             raise RuntimeError('already exists')
         self.firestore.documents[document.path] = copy.deepcopy(data)
 
+    def set(self, document: _DocumentRef, data: dict[str, Any]) -> None:
+        self.firestore.documents[document.path] = copy.deepcopy(data)
+
     def update(self, document: _DocumentRef, updates: dict[str, Any]) -> None:
         self.firestore.documents[document.path].update(copy.deepcopy(updates))
 

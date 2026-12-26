@@ -24,6 +24,7 @@ from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import backfill, outline, service
+from tests.unit.fixtures.search_index_rows import owed
 from tests.unit.test_conversations_v3_review import AT, builder  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import R, strict  # noqa: F401
 from tests.unit.fixtures.card_cut import cut_card
@@ -631,6 +632,7 @@ def test_conversion_keeps_legacy_notes_and_undo_restores_the_donor_exactly(stric
     )
     assert stored(strict.rows[R]) == {**LEGACY_DONOR, 'home_list_visible': True}
     assert COPY not in strict.rows
+    assert COPY[-1] in owed(strict.rows)
     # No tombstone: the window can be derived again later.
     assert ('users', 'synthetic', 'deleted_conversations', 'c0') not in strict.rows
 
@@ -1647,11 +1649,13 @@ async def test_slow_notes_admission_spends_one_backfill_retry(direct, strict, mo
 
 
 def test_an_oversized_undo_group_is_refused_whole(strict):
-    # Reads per copy are three (row, tombstone, notes lease): 167 copies plus 2 exceed 500.
-    with pytest.raises(store.Conflict, match='undo_group_too_large'):
-        store.undo_backfill_group(
-            'synthetic', 'token', [], [f'c{i}' for i in range(167)], run_id=RUN, firestore_client=strict
-        )
+    # Each copy costs four: its row, tombstone, notes lease and search-index retry. 125 copies plus 2 exceed 500.
+    for copies, refused in ((124, False), (125, True)):
+        with pytest.raises(store.Conflict) as caught:
+            store.undo_backfill_group(
+                'synthetic', 'stale-token', [], [f'c{i}' for i in range(copies)], run_id=RUN, firestore_client=strict
+            )
+        assert ('undo_group_too_large' in str(caught.value)) is refused
 
 
 @pytest.mark.asyncio

@@ -21,7 +21,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import home_visibility_index
+from database import home_visibility_index, search_index_retry
 from database import capture_end as capture_end_store
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
@@ -1286,7 +1286,7 @@ def _committable_rows(sources):
 
     partition_rows gives each batch BATCH_MAX_WRITES - fixed_writes rows, and fixed_writes is at least one write per
     loaded source plus the lease. A loaded row takes a batch slot whether or not its write is skipped.
-    This is an upper bound only. The rest of fixed_writes (removals, absorption redirects of up to 16 writes, retire,
+    This is an upper bound only. The rest of fixed_writes (removals, absorption redirects of up to 22 writes, retire,
     retired, settle) and the byte and pointer splits on prepared rows are not known at load time, so such a closure
     can still need more batches. commit_projection's LockedBatchCap stays the backstop and parks it before any
     transaction.
@@ -2472,7 +2472,8 @@ def commit_projection(
     deferred_wakes = preview_wakes(rows, recordings, now=datetime.now(timezone.utc)) if key == 'builder' else {}
     # One merge per pass, with all donor redirects in the survivor's batch.
     all_absorbed = [cid for row in rows for cid in row.get('_v3_absorbed', ())]
-    absorption_writes = 2 * len(all_absorbed)  # Redirect and task-link marker per donor.
+    # Redirect, task-link marker and search-index retry per donor, and one retry per survivor.
+    absorption_writes = 3 * len(all_absorbed) + sum(bool(row.get('_v3_absorbed')) for row in rows)
     if all_absorbed:
         if len(recordings) + absorption_writes + 2 > BATCH_MAX_WRITES:
             raise Conflict('request_too_large')
@@ -2860,6 +2861,8 @@ def commit_projection(
             written.add(cid)
         for part in removed_parts:
             tx.delete(part)
+        merged = {**absorbed, **({cid: patches[cid]['sync_merged_into'] for cid in retired} if final else {})}
+        search_index_retry.arm(tx, client, uid, [*merged, *merged.values(), *(sorted(deleting) if final else ())])
         if final:
             for cid, patch in settle.items():
                 tx.update(coll.document(cid), home_visibility_index.stamp(patch, observed[cid]))
@@ -3028,7 +3031,8 @@ def commit_projection(
 
     fixed = fixed_write_bytes(recordings, rows, encrypted_cache)
     fixed += _encoded_bytes(settle) if settle else 0
-    fixed_writes = len(recordings) + 2 * len(remove) + absorption_writes + len(retire) + len(retired) + len(settle) + 1
+    fixed_writes = len(recordings) + 3 * len(remove) + absorption_writes + len(retire) + len(settle) + 1
+    fixed_writes += 2 * len(retired) + len({retire[cid]['sync_merged_into'] for cid in retired})
     fixed_writes += len(fresh_holds)
 
     def partition(prepared_rows):
@@ -3246,7 +3250,7 @@ BACKFILL_SOURCES = frozenset({'omi', 'phone'})
 # Metadata page for planning an owner's window; a larger window is refused, never truncated.
 BACKFILL_WINDOW_MAX = 10000
 # Documents one undo transaction reads: the lease and run, each donor, and per copy the row, its
-# tombstone and its notes lease. Kept within Firestore's 500 per-transaction bound.
+# tombstone, its notes lease and the search-index retry it writes. Kept within Firestore's 500 per-transaction bound.
 UNDO_GROUP_MAX = 500
 
 
@@ -3508,7 +3512,7 @@ def undo_backfill_group(uid, token, donor_ids, row_ids, *, run_id, firestore_cli
     (outcome, donors restored or kept, rows removed). The run ledger's undo progress
     (totals and removed copy ids) is written in the same transaction, so a crash never loses it.
     """
-    if 2 + len(donor_ids) + 3 * len(row_ids) > UNDO_GROUP_MAX:
+    if 2 + len(donor_ids) + 4 * len(row_ids) > UNDO_GROUP_MAX:
         # Partitions cap loaded documents (LIMIT), so a group stays far below the transaction write
         # limit; anything larger is refused whole rather than undone across transactions.
         raise Conflict('undo_group_too_large')
@@ -3572,7 +3576,7 @@ def undo_backfill_group(uid, token, donor_ids, row_ids, *, run_id, firestore_cli
             tx,
             coll,
             removable,
-            limit=max(0, UNDO_GROUP_MAX - 2 - len(donor_ids) - 3 * len(row_ids)),
+            limit=max(0, UNDO_GROUP_MAX - 2 - len(donor_ids) - 4 * len(row_ids)),
         )
         for cid, row in converted:
             prior = row.get('v3_backfill_prior')
@@ -3588,6 +3592,7 @@ def undo_backfill_group(uid, token, donor_ids, row_ids, *, run_id, firestore_cli
         for cid, _ in removable:
             tx.delete(coll.document(cid))
             removed.append(cid)
+        search_index_retry.arm(tx, client, uid, removed)
         if run.exists:
             progress = (run.to_dict() or {}).get('undo_progress') or {}
             tx.update(
@@ -3803,6 +3808,13 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
         now = datetime.now(timezone.utc)
+        # Only for the marks written here: whoever wrote an earlier mark owed the entry then.
+        search_index_retry.arm(
+            tx,
+            client,
+            uid,
+            [*(() if intent.exists else (rid,)), *(donor for donor in donors if not donor_intents[donor])],
+        )
         if not intent.exists:
             tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
         for donor in donors:

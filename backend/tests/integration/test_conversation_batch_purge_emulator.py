@@ -928,6 +928,15 @@ def _late_writes(plane, cids, *, others):
         _seed_batch(plane, cid, mine=0, others=1)
 
 
+def _purge_rows(plane):
+    """The purge jobs. The collection also holds the search index retries (search_index_retry.py)."""
+    from database import conversation_batch_purge_jobs as jobs
+    from database import search_index_retry
+
+    rows = plane.client.collection(jobs.COLLECTION).stream()
+    return [row for row in rows if search_index_retry.DUE_FIELD not in row.to_dict()]
+
+
 def test_delayed_pass_erases_a_day_of_late_writes_in_one_owner_traversal(plane, route, monkeypatch):
     from database import conversation_batch_purge_jobs as jobs
     from database import privacy_check_metrics
@@ -937,7 +946,7 @@ def test_delayed_pass_erases_a_day_of_late_writes_in_one_owner_traversal(plane, 
         _delete(plane, route, cid)
     for immediate, generation in _reconcile(monkeypatch):
         assert _quick(immediate, generation) == 'purged'
-    delayed = list(plane.client.collection(jobs.COLLECTION).stream())
+    delayed = _purge_rows(plane)
     assert len(delayed) == 3 and all(row.get('post_window') is True for row in delayed)
     assert len({row.get('post_window_due_at').timestamp() % 86400 for row in delayed}) == 1, 'one owner, one slot'
     assert _reconcile(monkeypatch) == []
@@ -953,7 +962,7 @@ def test_delayed_pass_erases_a_day_of_late_writes_in_one_owner_traversal(plane, 
     assert _quick(leader, generation) == 'purged'
     assert [_results_left(plane, cid) for cid in cids] == [0, 0, 0]
     assert _results_left(plane, 'other-0') == 1 and unrelated.get().exists
-    assert list(plane.client.collection(jobs.COLLECTION).stream()) == []
+    assert _purge_rows(plane) == []
     assert completed._value.get() == before + 1
 
 
@@ -982,7 +991,7 @@ def test_delayed_pass_notifies_every_member_and_keeps_all_jobs_if_the_last_notic
     with pytest.raises(RuntimeError, match='notice unavailable'):
         _quick(leader, generation)
     assert sorted(sent) == cids
-    assert len(list(plane.client.collection(jobs.COLLECTION).stream())) == 3
+    assert len(_purge_rows(plane)) == 3
 
     fail[0] = False
     sent.clear()
@@ -990,7 +999,7 @@ def test_delayed_pass_notifies_every_member_and_keeps_all_jobs_if_the_last_notic
     for job, generation in _reconcile(monkeypatch):
         assert _quick(job, generation) == 'purged'
     assert sorted(sent) == cids
-    assert list(plane.client.collection(jobs.COLLECTION).stream()) == []
+    assert _purge_rows(plane) == []
 
 
 def test_delayed_pass_keeps_every_member_under_a_legal_hold(plane, route, monkeypatch):
@@ -1009,7 +1018,7 @@ def test_delayed_pass_keeps_every_member_under_a_legal_hold(plane, route, monkey
     [(leader, generation)] = _reconcile(monkeypatch)
     assert _quick(leader, generation) == 'held'
     assert [_results_left(plane, cid) for cid in cids] == [1, 1]
-    assert len(list(plane.client.collection(jobs.COLLECTION).stream())) == 2
+    assert len(_purge_rows(plane)) == 2
 
 
 def test_delayed_pass_keeps_a_member_deleted_again_while_it_ran(plane, route, monkeypatch):
@@ -1023,7 +1032,7 @@ def test_delayed_pass_keeps_a_member_deleted_again_while_it_ran(plane, route, mo
     now = datetime.now(timezone.utc) + timedelta(days=2)
     monkeypatch.setattr(jobs, '_now', lambda: now)
     [(leader, generation)] = _reconcile(monkeypatch)
-    [follower] = [row for row in plane.client.collection(jobs.COLLECTION).stream() if row.id != leader]
+    [follower] = [row for row in _purge_rows(plane) if row.id != leader]
     real = jobs.finish_run
 
     def rearm_then_finish(*args, **kwargs):
@@ -1032,7 +1041,7 @@ def test_delayed_pass_keeps_a_member_deleted_again_while_it_ran(plane, route, mo
 
     monkeypatch.setattr(jobs, 'finish_run', rearm_then_finish)
     assert _quick(leader, generation) == 'purged'
-    [left] = plane.client.collection(jobs.COLLECTION).stream()
+    [left] = _purge_rows(plane)
     assert left.id == follower.id and left.get('post_window_due_at') <= now
 
 
