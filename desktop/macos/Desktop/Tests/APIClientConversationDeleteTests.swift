@@ -163,6 +163,20 @@ final class APIClientConversationDeleteTests: XCTestCase {
     XCTAssertEqual(ConversationDeleteStatusStub.observed.count, 1)
   }
 
+  func testOnlyADeletedConversationIsReported() async throws {
+    let client = await makeClient()
+    let reports = DeleteReports()
+    for (statuses, expected) in [([204], 1), ([404], 1), ([409, 204], 1), ([409], 0), ([500], 0)] {
+      ConversationDeleteStatusStub.statuses = statuses
+      let clock = DeleteTestClock()
+      let before = await reports.count
+      _ = try? await client.deleteConversation(
+        id: "c", now: { clock.now }, wait: { clock.advance($0) }, onDeleted: { await reports.add() })
+      let after = await reports.count
+      XCTAssertEqual(after - before, expected, "\(statuses)")
+    }
+  }
+
   func testRetryAfterDateAndClamping() throws {
     let now = Date(timeIntervalSince1970: 0)
     let cases: [(String, TimeInterval)] = [
@@ -176,6 +190,11 @@ final class APIClientConversationDeleteTests: XCTestCase {
       XCTAssertEqual(APIClient.conversationDeleteRetryDelay(response, now: now), expected)
     }
   }
+}
+
+private actor DeleteReports {
+  private(set) var count = 0
+  func add() { count += 1 }
 }
 
 private final class DeleteTestClock: @unchecked Sendable {

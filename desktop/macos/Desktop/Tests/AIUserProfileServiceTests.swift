@@ -69,20 +69,66 @@ final class AIUserProfileServiceTests: XCTestCase {
     let service = AIUserProfileService(client: backend.client, localHistory: .inert, now: clock.now)
 
     let initial = await service.getLatestProfile()
+    backend.setProfile("second")
+    clock.advance(AIUserProfileService.cacheTTL - 1)
     let cachedRead = await service.getLatestProfile()
     XCTAssertEqual(initial?.profileText, "first")
     XCTAssertEqual(cachedRead?.profileText, "first")
     XCTAssertEqual(backend.fetchCount, 1)
 
-    backend.setProfile("second")
+    clock.advance(2)
+    let confirmed = await service.getLatestProfile()
+    XCTAssertEqual(confirmed?.profileText, "second")
+    XCTAssertEqual(backend.fetchCount, 2)
+  }
+
+  func testAnAgedCacheIsNotUsedWithoutAnAnswer() async {
+    let backend = FakeBackend(profile: "first")
+    let clock = TestClock()
+    let service = AIUserProfileService(client: backend.client, localHistory: .inert, now: clock.now)
+    _ = await service.getLatestProfile()
+
+    backend.failFetches = true
     clock.advance(AIUserProfileService.cacheTTL + 1)
-    // A stale cache answers immediately and revalidates in the background.
-    let staleRead = await service.getLatestProfile()
-    XCTAssertEqual(staleRead?.profileText, "first")
-    let revalidated = await service.fetchProfile()
-    XCTAssertEqual(revalidated?.profileText, "second")
-    let afterRevalidation = await service.getLatestProfile()
-    XCTAssertEqual(afterRevalidation?.profileText, "second")
+    let unanswered = await service.getLatestProfile()
+    let backedOff = await service.getLatestProfile()
+    XCTAssertNil(unanswered)
+    XCTAssertNil(backedOff)
+    XCTAssertEqual(backend.fetchCount, 2)
+  }
+
+  func testADeletedConversationEndsTheCachedProfileAtOnce() async {
+    let backend = FakeBackend(profile: "before")
+    let service = AIUserProfileService(client: backend.client, localHistory: .inert, now: TestClock().now)
+    _ = await service.getLatestProfile()
+
+    backend.setProfile(nil)
+    await service.conversationDeleted()
+    let afterDeletion = await service.getLatestProfile()
+    XCTAssertNil(afterDeletion)
+    XCTAssertEqual(backend.fetchCount, 2)
+  }
+
+  func testAReadFromBeforeADeletionIsNotKept() async {
+    let backend = FakeBackend(profile: "before")
+    let started = Gate()
+    let release = Gate()
+    backend.beforeFetch = {
+      started.open()
+      await release.wait()
+    }
+    let service = AIUserProfileService(client: backend.client, localHistory: .inert, now: TestClock().now)
+
+    let pending = Task { await service.getLatestProfile() }
+    await started.wait()
+    await service.conversationDeleted()
+    release.open()
+    let late = await pending.value
+    XCTAssertNil(late)
+
+    backend.setProfile("after")
+    let next = await service.getLatestProfile()
+    XCTAssertEqual(next?.profileText, "after")
   }
 
   func testFailedReadBacksOffInsteadOfRetryingEveryPrompt() async {
