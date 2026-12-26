@@ -686,7 +686,7 @@ def record_blocked(
     stopped_since = None
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
-    talk = frozenset(group) if due and reason == 'target_deleted' else frozenset()
+    talk = frozenset(group) if due else frozenset()
     extend = bool(talk) or (due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid))
     revisions = {} if reason == 'v3_derived_budget' or extend else None
     if due:
@@ -940,8 +940,11 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
             if other is None and not terminal_recording(doc.to_dict() or {}):
                 complete = False
             # A terminal or unreadable peer is never placed; one that becomes readable is checked when loaded.
-            meets = other is not None and (doc.id in talk or _spans_meet(span, other))
-            if meets and not terminal_recording(doc.to_dict() or {}):
+            if (
+                other is not None
+                and not terminal_recording(doc.to_dict() or {})
+                and (doc.id in talk or _spans_meet(span, other))
+            ):
                 if truncated or other[1] == FOREVER:
                     return 'overlap', pended, ()
                 overlaps.append(doc.id)

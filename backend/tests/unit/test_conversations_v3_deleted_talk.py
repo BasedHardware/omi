@@ -9,6 +9,7 @@ import pytest
 from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_derived_budget import claim, derived
 from tests.unit.test_conversations_v3_head_set_aside import (  # noqa: F401 -- fixtures
+    BUDGET,
     DELETED,
     LIST,
     PASSES,
@@ -235,8 +236,53 @@ async def test_a_late_recording_beside_the_talk_gets_a_card_without_the_deleted_
     assert WORDS['e'] in shown and not any(WORDS[rid] in shown for rid in 'ab')
 
 
-async def test_a_recording_that_the_talk_shares_with_another_one_brings_that_one_along(real, monkeypatch):
+async def test_the_talk_is_held_from_its_first_recording_on_whatever_the_ids_are(real):
+    del real.rows[C + 'a']
+    recording(real.rows, 'z', 0, [(0, WORDS['a'])])
+    recording(real.rows, 'b', 30)
+    delete_conversation(real.rows)
+    assert (await refused_run(real))[LIST] == ['z', 'b'] and real.refusals[-1][3] == ('z', 'b')
+    assert await service.reconcile('u') == 'committed' and cards(real.rows) == [('c',)]
+
+
+async def also_held(real):
+    """The deleted talk of a and b is held, and so is g of twelve hours later, for its size."""
+    recording(real.rows, 'b', 30)
+    delete_conversation(real.rows)
+    held = await refused_run(real)
+    recording(real.rows, 'g', 12 * 3600, [(0, 'the bicycle needs new brakes and a second light')])
+    held[LIST], held[WHY] = [*held[LIST], 'g'], {**held[WHY], 'g': BUDGET}
+    held[store.SIZE_QUARANTINE_AT_FIELD] = {**held[store.SIZE_QUARANTINE_AT_FIELD], 'g': datetime.now(timezone.utc)}
+    return held
+
+
+async def test_a_recording_that_meets_another_held_one_does_not_bring_the_deleted_talk_back(real):
+    held = await also_held(real)
+    recording(real.rows, 'e', 12 * 3600 + 5, v3_pending_since=datetime.now(timezone.utc))
+    await real.run(3)
+    assert cards(real.rows) == [('c',), ('g', 'e')] and owed(real.rows) == {'a', 'b'}
+    assert held[WHY]['a'] == held[WHY]['b'] == DELETED
+
+
+async def test_a_recording_that_meets_the_deleted_talk_does_not_bring_other_held_ones_back(real):
+    held = await also_held(real)
+    recording(real.rows, 'e', 35, v3_pending_since=datetime.now(timezone.utc))
+    await real.run(3)
+    assert held[WHY] == {'a': store.PULLED_BACK, 'b': store.PULLED_BACK, 'g': BUDGET} and 'g' in owed(real.rows)
+
+
+@pytest.mark.parametrize('case', ['a card the owner has', 'a neighbour'])
+def test_a_deleted_id_that_is_not_the_plan_s_own_names_no_group(case):
+    row = {**derived('dead', AT, 5, ['a', 'b']), 'started_at': AT}
+    rows, existing = ([row], {'dead': row}) if case == 'a card the owner has' else ([], {})
+    assert store._deleted_group({'dead'}, rows, existing, {}) == ()
+    assert set(store._deleted_group({'dead'}, [row], {}, {})) == {'a', 'b'}
+
+
+@pytest.mark.parametrize('writes', [store.BATCH_MAX_WRITES, 5], ids=['one batch', 'a batch for each card'])
+async def test_a_recording_that_the_talk_shares_with_another_one_brings_that_one_along(real, monkeypatch, writes):
     """b holds the end of the deleted talk and the start of the next, which d goes on with."""
+    monkeypatch.setattr(store, 'BATCH_MAX_WRITES', writes)
     WORDS_D = 'and that is how the holiday plan for the lake came about'
     recording(real.rows, 'b', 30, [(0, WORDS['b']), (3000, WORDS['e'])])
     recording(real.rows, 'd', 3100, [(0, WORDS_D)])
