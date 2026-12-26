@@ -11,6 +11,7 @@ from typing import Any
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from database import legal_holds
 from database.account_deletion_marker import account_deletion_document
 from models.pre_pairing_quarantine import (
     QUARANTINE_FIELD,
@@ -31,6 +32,7 @@ _FIELDS = [
     *_MARKS,
     *_SINCE,
     'home_hidden_reason',
+    'pairing_review',
     QUARANTINE_HOLD_FIELD,
     'deleted',
     'discarded',
@@ -76,16 +78,35 @@ def waiting(client: Any, account: Any) -> dict[str, Any]:
     kept = [row for rid, row in marked.items() if rid not in gone]
     stored = [row for row in kept if not (row.get('v3_audio_erased') or row.get('v3_audio_purge_pending'))]
     waits = [row for row in stored if not row.get('discarded')]
+    early = [row for row in waits if is_pre_pairing_quarantined(row)]
+    unconfirmed = [row for row in waits if not is_pre_pairing_quarantined(row)]
+    on_hold = sum(row.get(QUARANTINE_HOLD_FIELD) is True for row in waits)
+    hold = legal_holds.read_legal_hold(account.id, firestore_client=client)
+    deletion = account_deletion_document(account.id, firestore_client=client).get().exists
+    # The approved reply says that an owner's recording appears by itself. An early one only appears when Support
+    # opens it.
+    stops = {
+        'nothing is waiting': not waits,
+        'account deletion is pending': deletion,
+        'a legal hold exists': bool(on_hold or (hold and hold.get('active') is True)),
+        'the sound of a recording is erased': len(kept) > len(stored),
+        'a recording is from before the first pairing': bool(early),
+    }
     return {
+        'customer_reply': {
+            'may_be_sent': not any(stops.values()),
+            'because': [reason for reason, stop in stops.items() if stop],
+        },
         'waiting': {
             **_summary(waits),
             'reasons': {
-                BEFORE_PAIRING: _summary(row for row in waits if is_pre_pairing_quarantined(row)),
-                NOT_CONFIRMED: _summary(row for row in waits if not is_pre_pairing_quarantined(row)),
+                BEFORE_PAIRING: _summary(early),
+                NOT_CONFIRMED: _summary(unconfirmed),
             },
-            'on_hold': sum(row.get(QUARANTINE_HOLD_FIELD) is True for row in waits),
+            'due_for_manual_review': sum(row.get('pairing_review') is True for row in unconfirmed),
+            'on_hold': on_hold,
         },
         'without_speech': len(stored) - len(waits),
         'erased': len(kept) - len(stored),
-        'account_deletion_pending': account_deletion_document(account.id, firestore_client=client).get().exists,
+        'account_deletion_pending': deletion,
     }

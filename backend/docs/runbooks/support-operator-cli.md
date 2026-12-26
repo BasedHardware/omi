@@ -299,6 +299,7 @@ recording id. With made-up data:
 {
   "closed": {"conversations": 0, "source_recordings": 1},
   "opened": {"conversations": 0, "source_recordings": 0},
+  "customer_reply": {"may_be_sent": false, "because": ["a recording is from before the first pairing"]},
   "waiting": {
     "recordings": 3,
     "since": "2026-12-28",
@@ -306,6 +307,7 @@ recording id. With made-up data:
       "from_before_first_pairing": {"recordings": 1, "since": "2026-12-29"},
       "owner_not_confirmed_yet": {"recordings": 2, "since": "2026-12-28"}
     },
+    "due_for_manual_review": 0,
     "on_hold": 0
   },
   "without_speech": 0,
@@ -316,8 +318,9 @@ recording id. With made-up data:
 
 - `since` is the day the server received the oldest of them, in UTC, or `null` when that was not stored.
 - A recording that its owner deleted is not counted. One without speech or whose sound is erased is counted apart.
-- Tell the customer that a recording is waiting only when `recordings` is above 0, `erased` is 0 and no deletion is
-  pending. Use the approved reply from the private support notes.
+- `due_for_manual_review` counts the recordings that the automatic check left open for a day. Nothing is stored about
+  the day a person looks at them.
+- `customer_reply` says whether the approved reply from the private support notes may be sent, and if not, why.
 
 - There is no way to open a whole account. Everything that is not on the list stays closed, and later recordings are
   judged by their date as before.
