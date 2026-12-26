@@ -1,5 +1,5 @@
 // Owns one rule: an accepted deletion is finished on the phone for the account that asked, also when its page is gone,
-// and the page does nothing for an account that has signed in since.
+// and neither does anything for an account that has signed in since, also when it is the same one again.
 
 import 'dart:async';
 import 'dart:io';
@@ -17,6 +17,7 @@ import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/auth/finish_account_deletion.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -69,10 +70,51 @@ void main() {
     }
   }
 
+  testWidgets('a restore ends an earlier request to delete, in the same sign-in', (tester) async {
+    final calls = <String>[];
+    final asked = accountToDelete();
+    await tester.pumpWidget(deletionTestHost(RestoreAccount(
+      status: const AccountDeletionStatus(pendingDeletion: true),
+      restore: () async => const ApiSuccess(true),
+      onRestored: () => calls.add('restored'),
+      onFinished: () => calls.add('finished'),
+    )));
+    final page = tester.element(find.byType(RestoreAccount));
+    await tester.tap(find.byKey(const Key('restore_my_account')));
+    await tester.pumpAndSettle();
+    expect(calls, ['restored']);
+
+    await clearFinishedDeletion(page, asked);
+    expect(await readDeletedAccountUids(), isEmpty);
+    expect([session.uid, SharedPreferencesUtil().uid], ['owner', 'owner']);
+  });
+
+  for (final next in ['next', 'owner']) {
+    testWidgets('restoring, answered after $next signed in: the page restarts nothing', (tester) async {
+      final answer = Completer<ApiResult<bool>>();
+      final calls = <String>[];
+      await tester.pumpWidget(deletionTestHost(RestoreAccount(
+        status: const AccountDeletionStatus(pendingDeletion: true),
+        restore: () => answer.future,
+        onRestored: () => calls.add('restored'),
+        onFinished: () => calls.add('finished'),
+      )));
+      await tester.tap(find.byKey(const Key('restore_my_account')));
+      await tester.pump();
+      signIn(next);
+      final asked = accountToDelete();
+      answer.complete(const ApiSuccess(true));
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      expect(accountToDeleteReplaced(asked), isFalse, reason: 'what the new sign-in asks for still counts');
+    });
+  }
+
   const failed = 'Could not delete your account. Please try again.';
   for (final gone in [false, true]) {
-    for (final next in ['next', if (gone) null]) {
+    for (final next in ['next', 'owner', if (gone) null]) {
       final when = '${gone ? 'with its page gone' : 'on its page'} and ${next ?? 'nobody'} signed in';
+      final erased = next == 'owner' ? isEmpty : ['owner'];
 
       for (final accepted in [true, false]) {
         testWidgets('finishing now, ${accepted ? 'accepted' : 'refused'} $when', (tester) async {
@@ -97,7 +139,7 @@ void main() {
           answer.complete(ApiSuccess(accepted));
           await tester.pump();
           await tester.pump(const Duration(seconds: 1));
-          expect(await readDeletedAccountUids(), accepted ? ['owner'] : isEmpty);
+          expect(await readDeletedAccountUids(), accepted ? erased : isEmpty);
           expect([session.uid, SharedPreferencesUtil().uid], [next, next ?? '']);
           expect(calls, isEmpty);
           expect(find.text(failed, skipOffstage: false), findsNothing);
@@ -133,7 +175,7 @@ void main() {
           await until(tester, () async => accepted && (await readDeletedAccountUids()).isNotEmpty, tries: 50);
           await tester.pump();
           await tester.pump(const Duration(seconds: 1));
-          expect(await readDeletedAccountUids(), accepted ? ['owner'] : isEmpty);
+          expect(await readDeletedAccountUids(), accepted ? erased : isEmpty);
           expect([session.uid, SharedPreferencesUtil().uid], [next, next ?? '']);
           expect(find.byType(AppShell, skipOffstage: false), findsNothing);
           expect(find.text(failed, skipOffstage: false), findsNothing);

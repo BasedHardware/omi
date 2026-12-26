@@ -5,9 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/startup/launch_shell.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/auth/finish_account_deletion.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 
 class RestoreAccount extends StatefulWidget {
   const RestoreAccount({
@@ -17,6 +21,7 @@ class RestoreAccount extends StatefulWidget {
     required this.onFinished,
     this.restore,
     this.finish,
+    this.phone,
   });
 
   final AccountDeletionStatus status;
@@ -24,6 +29,8 @@ class RestoreAccount extends StatefulWidget {
   final VoidCallback onFinished;
   final Future<ApiResult<bool>> Function()? restore;
   final Future<ApiResult<bool>> Function()? finish;
+  @visibleForTesting
+  final LocalWalSync? phone;
 
   @override
   State<RestoreAccount> createState() => _RestoreAccountState();
@@ -41,21 +48,28 @@ class _RestoreAccountState extends State<RestoreAccount> {
       _restoring = restoring;
     });
     final page = context;
-    var uid = '';
+    AccountToDelete asked = (uid: '', signIn: 0);
     // The page speaks only to the account that asked, and that one can be gone when the answer comes.
-    bool stillHere() => mounted && !accountToDeleteReplaced(uid);
+    bool stillHere() => mounted && !accountToDeleteReplaced(asked);
     try {
-      uid = accountToDelete();
+      asked = accountToDelete();
+      // From here the server's word decides about recordings, also if the app closes before it has used the answer.
+      if (restoring) await endUnfinishedDeletion(asked.uid);
       final result = restoring
           ? await (widget.restore ?? const AccountDeletionApi().restore)()
           : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
       if (result case ApiSuccess<bool>(data: true)) {
         if (restoring) {
-          if (mounted) widget.onRestored();
+          // An answer to an earlier sign-in must not end what the current one has asked for.
+          if (accountToDelete() != asked) return;
+          AuthService.instance.accountReturned(asked.uid);
+          final restored = accountToDelete();
+          await settleDeletedAccount(asked.uid, AccountStanding.active, phone: widget.phone);
+          if (mounted && accountToDelete() == restored) widget.onRestored();
         } else {
           // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
           // ignore: use_build_context_synchronously
-          await clearFinishedDeletion(page, uid);
+          await clearFinishedDeletion(page, asked);
           if (stillHere()) widget.onFinished();
         }
       } else if (mounted && stillHere()) {

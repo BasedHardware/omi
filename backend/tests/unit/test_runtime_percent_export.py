@@ -20,6 +20,8 @@ from config.policy import resolve_batch_policy
 from database import rollout_cohorts as store
 from utils.rollout import runtime_percent as rp
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 BACKEND = Path(__file__).resolve().parents[2]
 
 
@@ -267,7 +269,7 @@ def test_consumer_entrypoints_bind_runtime_exporter(path):
 
 @pytest.mark.parametrize('config_name', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'])
 def test_cloud_run_scrape_keeps_every_runtime_family(config_name):
-    config = yaml.safe_load((BACKEND / 'deploy' / config_name).read_text())
+    config = load_cloud_run_gmp(BACKEND / 'deploy' / config_name)
     endpoint = config['spec']['endpoints'][0]
     assert endpoint['port'] == 9090 and endpoint['path'] == '/metrics'
     for name in ('omi_runtime_percent', 'omi_runtime_percent_source', 'omi_runtime_percent_read_error_seconds'):

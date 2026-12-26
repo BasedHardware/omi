@@ -7,12 +7,14 @@ no error, which is how the first release of this counter went dark.
 import re
 from pathlib import Path
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 BACKEND = Path(__file__).resolve().parents[2]
 
 
 def test_relevance_counter_name_matches_the_sidecar_keep_rule():
-    sidecar = (BACKEND / 'deploy' / 'cloud_run_gmp_sidecar.yaml').read_text(encoding='utf-8')
-    keep = re.search(r'action: keep.*?regex: (\S+)', sidecar, re.S).group(1)
+    config = load_cloud_run_gmp(BACKEND / 'deploy' / 'cloud_run_gmp_sidecar.yaml')
+    keep = config['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     metrics_source = (BACKEND / 'utils' / 'metrics.py').read_text(encoding='utf-8')
     # Skip comment-only lines between "Counter(" and the name literal with a linear
     # scan; a regex like (?:\s*#[^\n]*)*\s* is flagged by CodeQL (py/redos) because

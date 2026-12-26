@@ -104,6 +104,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	store.Copies = objects
+	store.RegisterFinalTry(registry)
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	sampler, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
 	if err != nil {
@@ -252,6 +253,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
+	store.SecondError = cfg.session.chunkRecovery.on()
 	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
@@ -367,6 +369,20 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	var group sync.WaitGroup
 	s.startVendors(ctx, &group)
+	if s.chunkRecovery.on() && len(s.vendors) > 0 {
+		group.Go(func() {
+			l := &leader{dsn: s.ages.leader.dsn, secondError: true}
+			defer l.Close(ctx)
+			s.tick(ctx, logger, "second_error", time.Minute, func(ctx context.Context) error {
+				pass, cancel := context.WithTimeout(ctx, 50*time.Second)
+				defer cancel()
+				if !l.Acquire(pass) {
+					return nil
+				}
+				return s.store.RetrySecondErrors(pass, l.conn)
+			})
+		})
+	}
 	if s.chunkRecovery.on() {
 		group.Go(func() { s.recoverChunks(ctx, logger) })
 	}

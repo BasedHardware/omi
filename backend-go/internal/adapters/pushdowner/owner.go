@@ -85,7 +85,7 @@ func ownerFrom(exists bool, fields map[string]any) Owner {
 		return owner
 	}
 	if value, ok := fields["private_cloud_sync_enabled"]; ok {
-		owner.PrivateCloudSync = pyvalue.Truthy(value)
+		owner.PrivateCloudSync = value == true
 	}
 	if value, ok := fields["data_protection_level"]; ok {
 		level, isString := value.(string)
