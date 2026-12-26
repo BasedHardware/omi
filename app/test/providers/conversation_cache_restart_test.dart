@@ -9,12 +9,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/utils/conversation_cache_encode.dart';
+
+class _AuthStub implements AuthService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 const _rows = 'flutter.cachedConversations';
 const _owner = 'flutter.cachedConversationsOwner';
@@ -73,6 +81,115 @@ void main() {
       dailySummariesChecker: () async => false)
     ..conversations = [old, keep]
     ..groupConversationsByDate();
+
+  test('Undo keeps the server row when another delete interrupts the background save', () async {
+    final entered = Completer<void>(), reply = Completer<bool>();
+    final others = [for (var i = 0; i < 30; i++) _row('item$i')];
+    final server = _row('old', 23);
+    final page = [server, keep, ...others, _row('fresh')];
+    await prefs.cacheConversations([old, keep, ...others]);
+    final sends = <String>[];
+    final home = ConversationProvider(
+      isSignedIn: () => true,
+      conversationListFetcher: () async => (items: page, ok: true),
+      dailySummariesChecker: () async => false,
+    )
+      ..conversations = [old, keep, ...others]
+      ..conversationDeleteFetcherOverride = (id) {
+        sends.add(id);
+        entered.complete();
+        return reply.future;
+      };
+    addTearDown(home.dispose);
+    await home.deleteConversationLocally(keep);
+    final deleting = home.deleteConversationOnServer(keep.id);
+    await entered.future;
+    await home.deleteConversationLocally(old);
+    final revision = prefs.cachedConversationsRevision;
+    expect(await home.fetchConversations(), isTrue);
+    for (var i = 0; i < 30 && revision == prefs.cachedConversationsRevision; i++) {
+      await Future<void>.value();
+    }
+    expect(prefs.cachedConversationsRevision, isNot(revision));
+    expect(home.conversations.map((r) => r.id), isNot(contains(old.id)));
+    reply.complete(true);
+    await deleting;
+    await home.undoDeletedConversation(old);
+    expect(sends, [keep.id]);
+    expect(prefs.cachedConversations.first.createdAt.toUtc(), server.createdAt);
+    final saved = await disk.getAll();
+    for (var boot = 0; boot < 2; boot++) {
+      expect(await _restart(saved), unorderedEquals(['old', 'fresh', ...others.map((r) => r.id)]));
+    }
+  });
+
+  for (final detail in [404, 402, 200, 503]) {
+    test('a lost DELETE reply uses one fresh detail read before restart (GET $detail)', () async {
+      Env.overrideApiBaseUrl('https://example.test/');
+      addTearDown(Env.clearApiBaseUrlOverride);
+      final calls = <String>[];
+      final home = provider()
+        ..conversationDeleteFetcherOverride = (id) => deleteConversationServer(id,
+            execution: ApiExecutionSeams(
+                auth: _AuthStub(),
+                headers: (req) async => req.headers,
+                transport: (req) async {
+                  calls.add('${req.method} ${Uri.parse(req.url).path}');
+                  if (req.method == 'DELETE') throw TimeoutException('reply lost');
+                  return http.Response('{}', detail);
+                }));
+      await home.deleteConversationLocally(old);
+      await home.deleteConversationOnServer(old.id);
+      expect(calls, ['DELETE /v1/conversations/old', 'GET /v1/conversations/old']);
+      final expected = unorderedEquals([if (detail != 404) 'old', 'keep']);
+      expect(home.conversations.map((r) => r.id), expected);
+      home.dispose();
+      expect(await _restart(await disk.getAll()), expected);
+    });
+  }
+
+  test('a queued delete cannot leave the original account session', () async {
+    final entered = Completer<void>(), reply = Completer<bool>();
+    final sends = <String>[];
+    final home = provider()
+      ..conversationDeleteFetcherOverride = (id) {
+        sends.add(id);
+        if (id == old.id) entered.complete();
+        return reply.future;
+      };
+    addTearDown(home.dispose);
+    await home.deleteConversationLocally(old);
+    final first = home.deleteConversationOnServer(old.id);
+    await entered.future;
+    await home.deleteConversationLocally(keep);
+    final second = home.deleteConversationOnServer(keep.id);
+    await prefs.saveString('uid', 'B');
+    await prefs.saveString('uid', 'A');
+    reply.complete(false);
+    await Future.wait([first, second]);
+    expect(sends, [old.id]);
+  });
+
+  test('Undo cannot add the previous account’s row to Home', () async {
+    final home = provider();
+    addTearDown(home.dispose);
+    await home.deleteConversationLocally(old);
+    await prefs.saveString('uid', 'B');
+    await home.undoDeletedConversation(old);
+    expect(home.conversations.map((row) => row.id), [keep.id]);
+  });
+
+  test('a same-owner save needs no second owner write', () async {
+    disk.reject.add(_owner);
+    expect(await prefs.cacheConversations([keep]), isTrue);
+    expect(await _restart(await disk.getAll()), [keep.id]);
+  });
+
+  test('an accepted save releases the optimistic copy and reads directly from the plugin', () async {
+    final plugin = await SharedPreferences.getInstance();
+    expect(await prefs.cacheConversations([keep]), isTrue);
+    expect(prefs.getStringList('cachedConversations'), same(plugin.get('cachedConversations')));
+  });
 
   for (final fromDay in [false, true]) {
     test('a lost reply cannot write a swipe over the refreshed list, Day and Home: $fromDay', () async {

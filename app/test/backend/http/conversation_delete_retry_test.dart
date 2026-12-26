@@ -100,6 +100,30 @@ void main() {
     expect(result, isFalse);
   });
 
+  for (final phase in ['DELETE', 'GET']) {
+    test('a session round trip during $phase invalidates lost reply verification', () async {
+      SharedPreferences.setMockInitialValues({'uid': 'A'});
+      await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+      Env.overrideApiBaseUrl('https://example.test/');
+      addTearDown(Env.clearApiBaseUrlOverride);
+      final sent = <String>[];
+      final result = await deleteConversationServer('c1',
+          execution: ApiExecutionSeams(
+              auth: _AuthStub(),
+              headers: (req) async => req.headers,
+              transport: (req) async {
+                sent.add(req.method);
+                if (req.method == phase) {
+                  await SharedPreferencesUtil().saveString('uid', 'B');
+                  await SharedPreferencesUtil().saveString('uid', 'A');
+                }
+                return http.Response('', req.method == 'DELETE' ? 503 : 404);
+              }));
+      expect(sent, ['DELETE', if (phase == 'GET') 'GET']);
+      expect(result, isFalse);
+    });
+  }
+
   test('a gate that stays busy gives up at the budget with bounded attempts', () async {
     expect(await delete((_) => busy('2')), isFalse);
     expect(waits, everyElement(const Duration(seconds: 2)));

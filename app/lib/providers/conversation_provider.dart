@@ -1239,6 +1239,18 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       } else if (!hasActiveHomeFilter) {
         // The cache stands for the whole list: never save a folder, starred or one-day view as it.
         final cacheRows = List<ServerConversation>.of(conversations);
+        // A retry can outlive another swipe's Undo window. Keep the page's version
+        // separate from the display copy, and never include a delete already sent.
+        final undoable = <String, ServerConversation>{
+          if (_pendingDeletes.isNotEmpty)
+            for (final row in result.items)
+              if (isDeletePending(row.id) &&
+                  !row.deleted &&
+                  !row.isMergedDonor &&
+                  _isHomeListRow(row) &&
+                  !currentlyProcessingIds.contains(row.id))
+                row.id: _withHomeProcessingProjection(row),
+        };
         final owner = SharedPreferencesUtil().uid;
         unawaited(_queueConversationPersistence(() async {
           if (generation != _sessionGeneration ||
@@ -1247,8 +1259,11 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
               SharedPreferencesUtil().uid != owner) {
             return;
           }
-          await SharedPreferencesUtil()
-              .cacheConversations(cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList());
+          bool retained(ServerConversation row) => !_mergedAwayConversationIds.contains(row.id);
+          await SharedPreferencesUtil().cacheConversations(
+            cacheRows.where(retained).toList(),
+            undoableRows: undoable.values.where(retained).toList(),
+          );
         }).catchError((Object e) {
           Logger.debug('ConversationProvider: caching conversations failed: $e');
         }));

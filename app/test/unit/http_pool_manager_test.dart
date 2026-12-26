@@ -29,11 +29,16 @@ class _FakeHttpClient implements HttpClient {
 
   int get openCount => opens.length;
 
-  void reset() => opens.clear();
+  final methods = <String>[];
+  void reset() {
+    opens.clear();
+    methods.clear();
+  }
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) {
     final completer = Completer<HttpClientRequest>();
+    methods.add(method);
     opens.add(completer);
     return completer.future;
   }
@@ -239,8 +244,10 @@ void main() {
       clock.flushMicrotasks();
       client.opens.single.complete(_FakeRequest(_FakeResponse(503, '{}')));
       clock.elapse(const Duration(seconds: 2));
-      expect(client.openCount, 1);
-      expect(deleted, isFalse);
+      expect(client.methods, ['DELETE', 'GET']);
+      client.opens.last.complete(_FakeRequest(_FakeResponse(404, '{}')));
+      clock.flushMicrotasks();
+      expect(deleted, isTrue);
     });
   });
 

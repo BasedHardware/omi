@@ -1656,13 +1656,23 @@ class SharedPreferencesUtil {
   /// Same as the [cachedConversations] setter, but encodes a large list off the
   /// UI isolate. Rows are stored as Home draws them, without transcripts.
   /// Retry without rows deleted during the save. A newer list or session supersedes this one.
-  Future<bool> cacheConversations(List<ServerConversation> value) async {
+  Future<bool> cacheConversations(
+    List<ServerConversation> value, {
+    List<ServerConversation> undoableRows = const [],
+  }) async {
     final rows = List<ServerConversation>.of(value);
     final save = ++_cachedConversationsSave;
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
     bool wanted() => save == _cachedConversationsSave && session == _conversationCacheReadSession && uid == ownerUid;
-    while (wanted()) {
+    for (var attempt = 0; wanted(); attempt++) {
+      // Only the retry replaces a save interrupted by a confirmed delete.
+      // Recover rows hidden for Undo once, then filter all confirmations on every pass.
+      if (attempt == 1 && undoableRows.isNotEmpty) {
+        rows
+          ..addAll(undoableRows)
+          ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      }
       final generation = ++_cachedConversationsGeneration;
       bool current() => generation == _cachedConversationsGeneration && wanted();
       final encoded = await encodeConversationCacheOffUi(
