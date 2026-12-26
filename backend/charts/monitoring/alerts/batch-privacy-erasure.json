@@ -138,7 +138,7 @@
     "keep_firing_for": "0s",
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "summary": "At least one delayed batch erasure intent or receipt has an unresolved dead letter.",
+      "summary": "Retained erasure stock includes pending custody reviews. Replay on gmp-cloud-run with project_id and run scripts.batch_privacy_stock_review to verify dispositions.",
       "user_impact": "An artifact affected by a privacy change may remain stored until the erasure obligation is resolved.",
       "scope": "Agent tier. Production aggregate of retained intent and receipt dead letters. Selects the newest paired stock observation younger than 15 minutes across publishers.",
       "verification": "In Grafana Explore, compare aggregate stock and observation age on gmp-cloud-run.",
