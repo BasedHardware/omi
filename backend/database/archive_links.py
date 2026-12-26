@@ -5,7 +5,6 @@ import json
 import time
 
 from google.cloud import firestore
-from google.cloud.firestore_v1.transforms import Minimum
 from google.api_core.exceptions import AlreadyExists, NotFound
 from google.api_core.retry import Retry
 
@@ -63,7 +62,7 @@ def register(uid, content, path, hint, *, firestore_client=None):
         # Replays cannot discard a terminal result or reset the oldest age.
         try:
             patch = {k: v for k, v in fields.items() if k != 'state'}
-            patch['due'] = Minimum(fields['due'])
+            patch['due'] = firestore.Minimum(fields['due'])
             ref.update(patch, timeout=5, retry=_REGISTER_RETRY)
         except NotFound:
             # Delivery retired it between create and update. A concurrent

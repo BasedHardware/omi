@@ -151,7 +151,7 @@ def test_multipart_retirement(uploaded, outcome):
 
 def test_wait_report_counts_rows_and_file_references(monkeypatch):
     work = Mock()
-    projected = work.where.return_value.select.return_value
+    projected = work.order_by.return_value.limit.return_value.select.return_value
     projected.stream.return_value = [
         Mock(to_dict=Mock(return_value={'wait_reason': reason, 'since': since, 'paths': paths}))
         for reason, since, paths in [
@@ -194,7 +194,7 @@ def test_repeat_registration_can_only_advance_due(monkeypatch):
     monkeypatch.setattr(links, 'pending', lambda *_: ref)
     links.register('owner', 'content', 'synthetic', None, firestore_client=Mock())
     patch = ref.update.call_args.args[0]
-    assert isinstance(patch['due'], links.Minimum)
+    assert isinstance(patch['due'], links.firestore.Minimum)
     assert 'state' not in patch
 
 
@@ -206,10 +206,11 @@ def test_one_outcome_for_mixed_upload(uploaded):
     row['paths'].append(blob.name + '-gone')
     metric = follow.OUTCOMES.labels('linked_incomplete')
     before = metric._value.get()
-    for index in range(2):
+    # A removed path restarts delivery at offset zero. Replaying the
+    # already patched sibling must not produce another outcome.
+    for index in range(3):
         assert metric._value.get() == before
-        if index:
-            blob.reload.side_effect = NotFound('gone')
+        blob.reload.side_effect = NotFound('gone') if index == 1 else None
         snap = ref.get()
         snap.reference = ref
         follow.deliver(db, Mock(blob=Mock(return_value=blob)), snap)

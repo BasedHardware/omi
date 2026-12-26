@@ -309,10 +309,16 @@ REASON_AGE = Gauge('omi_sync_archive_waiting_oldest_seconds', 'Oldest waiting up
 
 def waiting_report(work, now):
     totals = {reason: [0, 0, 0] for reason in links.WAIT_REASONS}
-    waiting = work.where(filter=FieldFilter('state', '==', 'waiting'))
+    # Same sparse index as the oldest-age report. Bound this diagnostic
+    # projection to 7.2M daily reads at a ten-minute cadence, never publish a partial count.
+    waiting = work.order_by('waiting_since').limit(50_001)
     # Rebundling can put the same original on multiple upload rows.
     latest = {}
-    for snap in waiting.select(['wait_reason', 'since', 'registered', 'paths']).stream(timeout=5, retry=None):
+    rows = waiting.select(['wait_reason', 'since', 'registered', 'paths']).stream(timeout=5, retry=None)
+    for index, snap in enumerate(rows):
+        if index == 50_000:
+            logger.warning('event=archive_followup outcome=reason_report_overflow')
+            return None
         row = snap.to_dict()
         reason = row.get('wait_reason')
         reason = reason if reason in links.WAIT_REASONS else 'other'
@@ -347,6 +353,9 @@ def report(work, now):
 
 
 def publish_report(rows, reasons=None):
+    if reasons is None:
+        for gauge in (REASON_ROWS, REASON_FILES, REASON_AGE):
+            gauge.clear()
     for reason, (uploads, files, age) in (reasons or {}).items():
         REASON_ROWS.labels(reason).set(uploads)
         REASON_FILES.labels(reason).set(files)
