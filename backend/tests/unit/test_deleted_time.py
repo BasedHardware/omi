@@ -516,10 +516,16 @@ class Operator:
 
     def run(self, action: str, *flags: str, uid: str = UID, ticket: str = '1234', actor: str = 'support') -> Any:
         argv = ['--ticket', ticket, '--actor', actor, '--reason', 'asked in writing', '--agent', 'vm']
+        if action == 'set' and '--apply' in flags and '--revision' not in flags:
+            flags = (*flags, '--revision', str(self.revision))
         assert ops.main([*argv, 'deleted-time', action, uid, *flags], firestore_client=self.audit) == 0
         printed = self._capsys.readouterr().out
         assert uid not in printed
         return json.loads(printed)
+
+    @property
+    def revision(self) -> int:
+        return (self.store.rows.get(PLACE) or {'revision': 0})['revision']
 
     @property
     def spans(self) -> list[dict]:
@@ -561,6 +567,7 @@ def test_show_and_set_say_the_switch_and_what_else_waits(operator):
     border = operator.run('set', *EVERYTHING)['after']
     assert border['switch'] == 'on' and len(border['notes']) == 4
     assert '10 minutes ago, and 5 minutes' in border['notes'][-1] and 'erase_nothing_before' not in nothing
+    assert 'A person must also look' in border['notes'][-1]
     assert datetime.fromisoformat(border['erase_nothing_before']) == NOW + timedelta(minutes=5)
     just_now = operator.run('set', '--everything', '--before', NOW.isoformat())['after']
     assert datetime.fromisoformat(just_now['erase_nothing_before']) == NOW + timedelta(minutes=10)
@@ -595,6 +602,26 @@ def test_set_must_say_a_period_or_everything(operator, flags):
 def test_a_time_without_a_zone_is_refused(operator):
     with pytest.raises(SystemExit):
         operator.run('set', '--everything', '--before', '2026-12-25T10:00', '--apply')
+
+
+def test_set_needs_the_state_somebody_looked_at(operator):
+    looked = operator.run('set', *EVERYTHING)
+    assert looked['dry_run'] is True and looked['before']['revision'] == 0
+    # Somebody else sets a period in between: whoever looked before it has not seen what the two hold together.
+    operator.run('set', *PERIOD, '--revision', '0', '--apply')
+    with pytest.raises(command.DeletedTimeCommandError, match='changed since you looked'):
+        operator.run('set', *EVERYTHING, '--revision', '0', '--apply')
+    assert len(operator.spans) == 1 and operator.revision == 1
+    seen = operator.run('set', *EVERYTHING)['before']['revision']
+    operator.run('set', *EVERYTHING, '--revision', str(seen), '--apply')
+    assert len(operator.spans) == 2 and operator.revision == 2
+
+
+def test_nothing_is_set_by_somebody_who_did_not_look(operator):
+    argv = ['--ticket', '1234', '--actor', 'support', '--reason', 'asked in writing', '--agent', 'vm']
+    with pytest.raises(command.DeletedTimeCommandError, match='look first'):
+        ops.main([*argv, 'deleted-time', 'set', UID, *EVERYTHING, '--apply'], firestore_client=operator.audit)
+    assert operator.spans == []
 
 
 def test_lift_needs_the_state_somebody_looked_at(operator):

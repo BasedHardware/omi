@@ -57,8 +57,8 @@ _EVERY_SERVER_KNOWS = timedelta(minutes=5)
 _WAIT_NOTE = (
     f'erase nothing before the time under erase_nothing_before: the deleted time must have ended '
     f'{_LIVE_IS_LATE.seconds // 60} minutes ago, and {_EVERY_SERVER_KNOWS.seconds // 60} minutes must have passed '
-    'since it was set; look also at what is dated in the 10 minutes after the deleted time: a desktop app that lost its '
-    'connection sends old live sound late, and it is dated as it arrives'
+    'since it was set. A person must also look at what is dated in the 10 minutes after the deleted time before anything '
+    'is erased: a desktop app that lost its connection sends old live sound late, and it is dated as it arrives'
 )
 
 
@@ -112,7 +112,7 @@ def show(args: argparse.Namespace, _ctx: ActionContext, record: ActionRecord) ->
 
 
 def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
-    given = {'start': args.start, 'end': args.end, 'everything': args.everything}
+    given = {'start': args.start, 'end': args.end, 'everything': args.everything, 'revision': args.revision}
     who = {'case': ctx.ticket.strip(), 'set_by': ctx.actor.strip()}
     return _change(ctx, record, deleted_time_changes.set_span, uid=args.uid, **given, **who)
 
@@ -161,6 +161,7 @@ def register(groups: Any) -> None:
     what.add_argument('--everything', action='store_true', help='everything recorded before --before')
     what.add_argument('--from', dest='start', type=_time, help='the start of the deleted period')
     set_parser.add_argument('--before', dest='end', type=_time, required=True, help='when the deleted time ends')
+    set_parser.add_argument('--revision', type=int, help='for --apply: as the run without it prints under "before"')
     set_parser.set_defaults(handler=place)
 
     lift_parser = actions.add_parser('lift', help='take one back: sound of that time is accepted again')

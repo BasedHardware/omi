@@ -33,11 +33,12 @@ def set_span(
     everything: bool = False,
     case: str,
     set_by: str,
+    revision: int | None = None,
     now: datetime | None = None,
     apply: bool,
     client: Any = None,
 ) -> dict[str, Any]:
-    """Add one span."""
+    """Add one span to the state somebody looked at."""
     now = now or datetime.now(timezone.utc)
     if end.tzinfo is None or (start is not None and start.tzinfo is None):
         raise DeletedTimeRefused('times need a time zone')
@@ -56,7 +57,7 @@ def set_span(
             raise DeletedTimeRefused('too many spans on this account')
         return [*rows, row]
 
-    return _change(uid, change, now, apply, client)
+    return _change(uid, change, now, apply, client, revision=revision)
 
 
 def lift_span(
@@ -110,10 +111,12 @@ def _change(
     apply: bool,
     client: Any,
     *,
-    revision: int | None = None,
+    revision: int | None,
 ) -> dict[str, Any]:
     if apply and mode() is not Mode.ON:
         raise DeletedTimeRefused('DELETED_TIME_ENABLED is off here: nothing is written')
+    if apply and revision is None:
+        raise DeletedTimeRefused('look first: run it without --apply, then name the revision under "before"')
     client = client if client is not None else get_firestore_client()
     ref = reference(client, uid)
     user = client.collection('users').document(uid)
