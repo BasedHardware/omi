@@ -295,3 +295,40 @@ func TestALastTryDoesNotReopenWhatIsOver(t *testing.T) {
 		})
 	}
 }
+
+// The worker keeps what the GPU left for a second transcriber, and a recording has no phone that sends it again.
+func TestALastTryOfOtherAudioHasNoDeadline(t *testing.T) {
+	expire := "UPDATE session_chunks SET lease_until=now()-interval '1 second' WHERE state='reserved'"
+	ended := func(f *resendFixture, route session.Route) {
+		f.t.Helper()
+		f.want(session.Failed, route)
+		var open int
+		if err := f.pool.QueryRow(f.t.Context(), "SELECT count(allowance_deadline) FROM session_chunks").Scan(&open); err != nil || open != 0 {
+			f.t.Fatalf("%d chunks look like a hold that ran out: %v", open, err)
+		}
+	}
+	t.Run("the GPU", func(t *testing.T) {
+		f := newResendFixture(t)
+		f.mustSend(600, clipAt(handoverKeyStart))
+		for want := sessionstore.DefaultMaxAttempts; want >= 0; want-- {
+			leases, err := f.gpu.store.ClaimGPU(t.Context(), 1, 1, 7200, time.Minute, sessionstore.DefaultMaxAttempts)
+			if err != nil || len(leases) != min(want, 1) {
+				t.Fatalf("GPU claim: %v %v", leases, err)
+			}
+			f.exec(expire)
+		}
+		ended(f, session.GPU)
+	})
+	t.Run("a recording", func(t *testing.T) {
+		f := newResendFixture(t)
+		f.mustSend(600, clipAt(handoverKeyStart))
+		f.failGPU(nil)
+		f.lastVendorClaim()
+		f.exec("UPDATE session_chunks SET kind='native_record'")
+		f.exec(expire)
+		if _, err := f.gpu.claimVendor(t.Context(), session.Modulate); err != nil {
+			t.Fatal(err)
+		}
+		ended(f, session.Modulate)
+	})
+}

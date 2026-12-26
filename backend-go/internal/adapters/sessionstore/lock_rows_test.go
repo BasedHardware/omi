@@ -133,7 +133,22 @@ func TestRowsOfOneTableAreLockedInOrder(t *testing.T) {
 		"held chunks of a release": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, _ []string) error {
 			return lockHeld(ctx, tx, "owner")
 		}, "UPDATE session_chunks SET ready_at='infinity',allowance_deadline=now()+interval '1 day'"},
-		"chunks of a closing session or a save": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, keys []string) error {
+		"held chunks the owner releases": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, _ []string) error {
+			_, _, err := releaseChosen(ctx, tx, "owner", "choice", AudioPlan{Plan: "paid", PaidUntil: claimNow.Add(time.Hour).Unix(), Now: claimNow}, 0, 0)
+			return err
+		}, "UPDATE session_chunks SET ready_at='infinity',allowance_deadline=now()+interval '1 day'"},
+		"chunks of a closing session": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, keys []string) error {
+			var id string
+			if err := tx.QueryRow(ctx, "SELECT session_id FROM sessions").Scan(&id); err != nil {
+				return err
+			}
+			var all []session.IdempotencyKey
+			for _, key := range keys {
+				all = append(all, session.IdempotencyKey(key))
+			}
+			return closeSession(ctx, tx, session.Session{UID: "owner", ID: id}, session.ClosedError{BlockedRetries: all[:3], Keys: all[3:]})
+		}, "UPDATE session_chunks SET metadata=COALESCE(metadata,'{}'::jsonb)||'{\"phone_retry\":true}'"},
+		"chunks of a save": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, keys []string) error {
 			return lockChunks(ctx, tx, "owner", chunkKeys(map[string][]string{"saved": keys[:3], "failed": keys[3:]}))
 		}, ""},
 		"chunks a month is corrected for": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, _ []string) error {
