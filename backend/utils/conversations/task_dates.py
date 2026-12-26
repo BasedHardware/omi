@@ -19,6 +19,8 @@ from typing import Any, Callable, Mapping, Sequence
 import unicodedata
 from zoneinfo import ZoneInfo
 
+import regex
+
 from config.action_item_reminder_policy import action_item_reminder_lifecycle_allows_delivery
 from config.refactor_modes import default_on
 from database import action_items as action_items_db, notifications as notification_db
@@ -77,7 +79,7 @@ _NEXT_WEEK = (
     r'settimana prossima|prossima settimana|volgende week|следующ\w+ недел\w|下下?[個个]?(?:星期|[周週])|来週|다음 ?주)'
 )
 _NEXT = r'(?:next|last|pr[óo]xim[oa]|prochaine?|prossim[oa]|nächste[nrs]?|volgende|следующ\w+|अगले)'
-# Words inside the quote that move its weekday, so that an answer with the weekday alone is wrong.
+# Words that move the quoted weekday, so that an answer with the weekday alone is wrong.
 _MOVED = re.compile(rf'{_NEXT_WEEK}|{_NEXT}\b|\bweeks? from\b|day week\b|\ben (?:huit|quinze)\b|через')
 _WEEK_FROM = re.compile(r'\bweeks? from\b')  # "a week from tomorrow" is none of the days an answer can name
 
@@ -157,13 +159,17 @@ def ask_then(uid: str, conversation: Any, tasks: Tasks, deliver: Callable[[Tasks
             outcome='degraded',
         )
         return deliver(tasks, set())
-    dated: set[str] = set()
+    dated: dict[str, datetime] = {}
     try:
         dated = give(uid, conversation, tasks)
         tasks = undelivered(action_items_db.get_action_items_by_ids(uid, [task['id'] for task in tasks]))
+    except Exception:
+        # A task app may mark this export final even when the reload failed.
+        tasks = [{**row, 'due_at': dated[row['id']]} if row['id'] in dated else row for row in tasks]
+        raise
     finally:
         try:
-            deliver(tasks, dated)
+            deliver(tasks, set(dated))
         finally:
             _room.release()
 
@@ -187,16 +193,17 @@ def undelivered(rows: Tasks) -> list[dict[str, Any]]:
     ]
 
 
-def give(uid: str, conversation: Any, tasks: Tasks) -> set[str]:
-    """Ask once about tasks that were just saved, save the dates, and return the ids that got one. Never raises."""
+def give(uid: str, conversation: Any, tasks: Tasks) -> dict[str, datetime]:
+    """Ask once about tasks that were just saved, and return only the dates committed. Never raises."""
+    saved: dict[str, datetime] = {}
     try:
         candidates = undated(conversation, tasks)
         if not candidates or not (spoken := turns(conversation, uid)):
-            return set()
+            return {}
         kept = _save(uid, conversation.id, [task for task, _ in candidates], {})
         asked = [(task, cited) for task, cited in candidates if task['id'] in kept]
         if not asked or not default_on(KILL_SWITCH_ENV):
-            return set()
+            return {}
         rows = conversation.transcript_segments
         with track_usage(uid, 'spoken_task_dates'):
             model = get_llm('conv_action_items', request_timeout=15, max_retries=0)
@@ -217,11 +224,13 @@ def give(uid: str, conversation: Any, tasks: Tasks) -> set[str]:
             if len(found) == 1 and (due := found.pop()):
                 dates[task['id']] = due
         if not dates:
-            return set()
-        return _save(uid, conversation.id, [task for task, _ in asked if task['id'] in dates], dates)
+            return {}
+        written = _save(uid, conversation.id, [task for task, _ in asked if task['id'] in dates], dates)
+        saved = {key: dates[key] for key in written}
+        bump_action_items_list_version(uid)
     except Exception as error:
         logger.warning('event=spoken_task_dates outcome=failed exception_type=%s', type(error).__name__)
-        return set()
+    return saved
 
 
 def _save(uid: str, conversation_id: str, tasks: Tasks, dates: Mapping[str, datetime]) -> set[str]:
@@ -259,23 +268,37 @@ def _save(uid: str, conversation_id: str, tasks: Tasks, dates: Mapping[str, date
             tx.action_items.stage_write('update', task_id, {'due_at': dates[task_id], 'due_confidence': 1.0, **stamp})
         return same
 
-    same = store.run(write)
-    if dates:
-        bump_action_items_list_version(uid)
-    return same
+    return store.run(write)
 
 
 def due_at(due: Mapping[str, Any], cited: Sequence[Turn], now: datetime) -> datetime | None:
     words = str(due.get('words') or '')
     day, number, hour = (str(due.get(k) or '').strip().lower().replace('_', ' ') for k in ('day', 'date', 'time'))
+    # Check the quoted text and nearby digits and modifiers. We still rely on the model to interpret
+    # spelled-out hours and translate day words.
     quote = _plain(words)
-    said = [turn for turn in cited if quote and quote in _plain(turn[0])]
-    found = {_moment(words, day, number, hour, turn, now) for turn in said}
+    if not any(char.isalnum() for char in quote):
+        return None
+    # Unicode word boundaries allow a date inside unspaced Chinese or Japanese text.
+    pattern = regex.compile(r'\b' + regex.escape(quote) + r'\b', regex.WORD)
+    found: set[datetime | None] = set()
+    for turn in cited:
+        text = _plain(turn[0])
+        for match in pattern.finditer(text, overlapped=True):
+            # Look far enough for "a week from Friday" or "Friday, the 20th", within this sentence.
+            before = re.split(r'[.!?。！？]', text[max(0, match.start() - 24) : match.start()])[-1]
+            after = re.split(r'[.!?。！？]', text[match.end() : match.end() + 24])[0]
+            if re.search(r'\d', before + after):
+                return None
+            # Keep "Friday, next week" but stop at a new clause in "by Friday, next week I'm away".
+            if not _MOVED.fullmatch(after.strip(' ,')):
+                after = after.split(',', 1)[0]
+            found.add(_moment(before + quote + after, day, number, hour, turn, now))
     return found.pop() if len(found) == 1 else None
 
 
 def _plain(text: str) -> str:
-    return ''.join(char for char in unicodedata.normalize('NFKC', text).casefold() if char.isalnum())
+    return ' '.join(unicodedata.normalize('NFKC', text).casefold().split())
 
 
 def _moment(words: str, day: str, number: str, hour: str, turn: Turn, now: datetime) -> datetime | None:

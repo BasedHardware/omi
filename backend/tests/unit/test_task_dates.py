@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import fakeredis
 import pytest
 
-from database import _client, action_item_versions, redis_db
+from database import _client, action_item_versions, action_items_cache
 from database.action_item_refresh_policy import protected_donor
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from models.structured import ActionItem
@@ -112,7 +112,8 @@ def world(no_deleted_conversations, monkeypatch):
     redis = fakeredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr(StrictFirestoreSnapshot, 'create_time', CREATED, raising=False)
     monkeypatch.setattr(action_item_versions, '_redis', lambda: redis)
-    monkeypatch.setattr(redis_db, 'create_bounded_redis_client', lambda _timeout: redis)
+    world.cache_client = Mock(return_value=redis)
+    monkeypatch.setattr(action_items_cache, '_redis', world.cache_client)
     monkeypatch.setattr(task_dates, 'get_llm', Mock(return_value=Model()))
     monkeypatch.setattr(task_dates, '_room', threading.BoundedSemaphore(task_dates.ROOM))
     return world
@@ -126,6 +127,39 @@ def test_the_words_give_the_date(case):
     assert (due and due.astimezone(zone).strftime('%Y-%m-%dT%H:%M')) == case['due']
 
 
+@pytest.mark.parametrize(
+    'text',
+    [
+        "I'll call her Friday the 20th.",
+        "I'll call her Friday, the 20th.",
+        "I'll call her Friday next week.",
+        "I'll call her Friday, next week.",
+        "I'll call her a week from Friday.",
+        "I'll call her next Friday.",
+        "I'll call her Friday week.",
+        "I'll call her on Fridays.",
+        "Friday sounds good. I'll call her Friday the 20th.",
+    ],
+)
+def test_a_partial_quote_cannot_choose_the_nearest_friday(text):
+    said = datetime(2026, 11, 12, 10, tzinfo=timezone.utc)
+    assert task_dates.due_at({'words': 'Friday', 'day': 'friday'}, [(text, said, said)], said) is None
+
+
+@pytest.mark.parametrize(
+    'text,words',
+    [
+        ('我星期五打給她。', '星期五'),
+        ('I have 20 copies ready for the meeting and will call her Friday.', 'Friday'),
+        ("The number is 20. I'll call Friday.", 'Friday'),
+    ],
+)
+def test_a_whole_quote_can_still_name_friday(text, words):
+    said = datetime(2026, 11, 12, 10, tzinfo=timezone.utc)
+    due = task_dates.due_at({'words': words, 'day': 'friday'}, [(text, said, said)], said)
+    assert due == datetime(2026, 11, 13, 9, tzinfo=timezone.utc)
+
+
 def test_dates_use_the_task_route_with_separate_spend_attribution(world):
     headers = []
     answer = world.answer
@@ -135,13 +169,13 @@ def test_dates_use_the_task_route_with_separate_spend_attribution(world):
         return answer
 
     world.answer = reply
-    assert task_dates.give('u', conversation(), world.saved(task())) == {'t1'}
+    assert task_dates.give('u', conversation(), world.saved(task())) == {'t1': THE_DAY}
     task_dates.get_llm.assert_called_once_with('conv_action_items', request_timeout=15, max_retries=0)
     assert headers[0][LLM_GATEWAY_USAGE_FEATURE_HEADER] == 'spoken_task_dates'
 
 
 def test_the_question_holds_the_cited_turns_only(world):
-    assert task_dates.give('u', conversation(), world.saved(task())) == {'t1'}
+    assert task_dates.give('u', conversation(), world.saved(task())) == {'t1': THE_DAY}
     assert world.asked == ["Turns:\n3. Owner: I'll call her the day after tomorrow.\n\nTask 1 (turn 3): Call Ana"]
     assert world.tasks['t1']['due_at'] == THE_DAY and world.tasks['t1']['due_confidence'] == 1.0
 
@@ -178,7 +212,7 @@ def test_a_long_turn_is_cut(world):
     ids=['has a date', 'done', 'no turn', 'unknown turn'],
 )
 def test_nothing_to_ask(world, row):
-    assert task_dates.give('u', conversation(), world.saved(row)) == set() and world.asked == []
+    assert task_dates.give('u', conversation(), world.saved(row)) == {} and world.asked == []
 
 
 MERGED = {'merge_metadata': {'source_details': [{'started_at': '2026-11-04T15:20:00+00:00'}, {'started_at': None}]}}
@@ -197,7 +231,7 @@ MERGED = {'merge_metadata': {'source_details': [{'started_at': '2026-11-04T15:20
 )
 def test_no_question_without_a_real_clock(world, zone, changes):
     world.rows[USER]['time_zone'] = zone
-    assert task_dates.give('u', conversation(**changes), world.saved(task())) == set() and world.asked == []
+    assert task_dates.give('u', conversation(**changes), world.saved(task())) == {} and world.asked == []
 
 
 @pytest.mark.parametrize(
@@ -206,7 +240,7 @@ def test_no_question_without_a_real_clock(world, zone, changes):
     ids=['unplaced', 'ID used twice'],
 )
 def test_no_date_from_a_turn_without_a_moment(world, rows):
-    assert task_dates.give('u', conversation(*rows), world.saved(task())) == set()
+    assert task_dates.give('u', conversation(*rows), world.saved(task())) == {}
 
 
 def test_tomorrow_is_counted_where_the_recording_was_made(world):
@@ -215,8 +249,9 @@ def test_tomorrow_is_counted_where_the_recording_was_made(world):
     world.answer = json.dumps({'due': [{'task': 1, 'words': 'tomorrow', 'day': 'tomorrow'}]})
     for place, day in (('America/Los_Angeles', 8), ('Nowhere/Here', 9), (None, 9)):
         there = conversation(segment(2, 'I\'ll call her tomorrow.'), started_at=said, capture_timezone=place)
-        assert task_dates.give('u', there, world.saved(task())) == {'t1'}
+        saved = task_dates.give('u', there, world.saved(task()))
         zone = ZoneInfo('America/Los_Angeles' if day == 8 else 'Europe/London')
+        assert saved == {'t1': world.tasks['t1']['due_at']}
         assert world.tasks['t1']['due_at'] == datetime(2030, 1, day, 9, tzinfo=zone)
 
 
@@ -245,14 +280,14 @@ def test_a_turn_counts_from_its_own_moment(world):
 )
 def test_a_bad_answer_is_no_date(world, answer):
     world.answer = answer
-    assert task_dates.give('u', conversation(), world.saved(task())) == set()
+    assert task_dates.give('u', conversation(), world.saved(task())) == {}
     assert len(world.asked) == 1 and world.tasks['t1']['due_at'] is None
 
 
 def test_words_of_the_turn_before_are_not_this_tasks(world):
     asked = segment(1, 'Move your bike before the day after tomorrow.')
     here = conversation(asked, segment(2, "I'll move it this afternoon."))
-    assert task_dates.give('u', here, world.saved(task())) == set() and len(world.asked) == 1
+    assert task_dates.give('u', here, world.saved(task())) == {} and len(world.asked) == 1
 
 
 def test_a_weekday_beside_next_week_gives_no_date(world):
@@ -261,7 +296,7 @@ def test_a_weekday_beside_next_week_gives_no_date(world):
     said = segment(2, f"I'll come {day} then.")
     assert task_dates.give('u', conversation(said), world.saved(task()))
     before = segment(1, 'What about next week?')
-    assert task_dates.give('u', conversation(before, said), world.saved(task())) == set()
+    assert task_dates.give('u', conversation(before, said), world.saved(task())) == {}
 
 
 @pytest.mark.parametrize(
@@ -284,7 +319,7 @@ def test_what_a_person_did_meanwhile_stands(world, meanwhile):
         return json.dumps({'due': [ANSWER]})
 
     world.answer = answer
-    assert task_dates.give('u', conversation(), rows) == set()
+    assert task_dates.give('u', conversation(), rows) == {}
     assert world.tasks.get('t1', {}).get('due_at') == (meanwhile or {}).get('due_at')
 
 
@@ -303,13 +338,13 @@ def test_a_conversation_that_is_gone_gives_no_date(world, source, when):
     world.answer = go
     if when == 'before':
         go()
-    assert task_dates.give('u', conversation(), world.saved(task())) == set() and world.tasks['t1']['due_at'] is None
+    assert task_dates.give('u', conversation(), world.saved(task())) == {} and world.tasks['t1']['due_at'] is None
     assert len(world.asked) == (when == 'during')
 
 
 def test_a_task_edited_before_the_question_is_not_asked_about(world):
     edited = task(updated_at=CREATED + timedelta(seconds=1))
-    assert task_dates.give('u', conversation(), world.saved(edited)) == set() and world.asked == []
+    assert task_dates.give('u', conversation(), world.saved(edited)) == {} and world.asked == []
 
 
 def test_the_switch(world, monkeypatch):
@@ -318,8 +353,8 @@ def test_the_switch(world, monkeypatch):
         return json.dumps({'due': [ANSWER]})
 
     world.answer = answer
-    assert task_dates.give('u', conversation(), world.saved(task())) == set()  # an answer that is already on its way
-    assert task_dates.give('u', conversation(), world.saved(task())) == set()
+    assert task_dates.give('u', conversation(), world.saved(task())) == {}  # an answer that is already on its way
+    assert task_dates.give('u', conversation(), world.saved(task())) == {}
     assert len(world.asked) == 1
 
 
@@ -428,12 +463,20 @@ def test_without_room_the_tasks_are_exported_at_once(written):
     assert len(written.asked) == 1
 
 
-def test_tasks_that_cannot_be_read_again_are_exported_as_written(written):
+@pytest.mark.parametrize('fail_bump,fail_reload', [(False, True), (True, False), (True, True)])
+def test_failures_after_commit_still_export_the_date_once(written, fail_bump, fail_reload):
     written.write()
-    written.fail_batch = True
-    with pytest.raises(TimeoutError):
+    if fail_bump:
+        written.cache_client.side_effect = RuntimeError
+    if fail_reload:
+        written.fail_batch = True
+        with pytest.raises(TimeoutError):
+            written.run()
+    else:
         written.run()
-    assert written.log == [('export', [('t1', None)])]
+    written.cache_client.assert_called_once()
+    assert written.tasks['t1']['due_at'] == THE_DAY
+    assert written.log == [('export', [('t1', THE_DAY)]), ('reminder', 't1', THE_DAY.isoformat())]
 
 
 def test_a_shutdown_during_the_question_loses_no_export(written, monkeypatch):
