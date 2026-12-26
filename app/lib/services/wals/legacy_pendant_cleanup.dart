@@ -11,11 +11,11 @@ Future<void> eraseLegacyPendantRecordings(String owner) async {
   final support = await getApplicationSupportDirectory();
   final directory = Platform.isIOS ? '${support.path}/pendant-journal' : support.path;
   final file = File('$directory/omi-pendant-v1.sqlite');
-  if (!file.existsSync()) return;
+  if (!await file.exists()) return;
   await Isolate.run(() => _erase(file, owner));
 }
 
-void _erase(File file, String owner) {
+Future<void> _erase(File file, String owner) async {
   // Never recreate the retired database if another erasure already removed it.
   final db = sqlite3.open(file.path, mode: OpenMode.readWrite);
   try {
@@ -46,6 +46,6 @@ void _erase(File file, String owner) {
   }
   for (final suffix in ['-wal', '-shm', '']) {
     final target = File('${file.path}$suffix');
-    if (target.existsSync()) target.deleteSync();
+    if (await target.exists()) await target.delete();
   }
 }
