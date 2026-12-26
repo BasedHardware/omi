@@ -843,6 +843,10 @@
     "policy": "both",
     "reason": "Explicit capture, audio, recording, sync or finalization metadata exception; recording processing has a no-model exit."
   },
+  "backend/utils/conversations/finalizer.py:get_conversation_raw_snapshot": {
+    "policy": "storage",
+    "reason": "The job reads only the status, delete mark and job id of the row it was given, to run again when a save was declined."
+  },
   "backend/utils/conversations/historical_summary.py:get_conversation": {
     "policy": "conversations",
     "reason": "Owner open-time summary: validated by-id read that refuses soft-deleted rows and recordings before any generation."
