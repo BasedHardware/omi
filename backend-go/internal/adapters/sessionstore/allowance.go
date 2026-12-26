@@ -35,11 +35,12 @@ const visibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
  AND (p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))
  OR (p.conversation_id='' AND p.finished_at IS NULL)))`
 
-const heldAudioSQL = `WITH recordings AS (
+const heldAudioSQL = `WITH ` + ownerSeal + `, recordings AS (
  SELECT c.session_id, min(c.capture_start_s) AS started,
  sum(c.capture_end_s-c.capture_start_s) AS duration
  FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
- WHERE c.uid=$1 AND ` + heldChunk + ` AND ` + visibleSession + `
+ WHERE c.uid=$1 AND ((` + heldChunk + ` AND ` + visibleSession + `)
+ OR (` + reviewableExpired + ` AND (` + erasedTime + ` OR ` + barredAt + ` IS NOT NULL)))
  GROUP BY c.session_id)
  SELECT session_id,floor(started)::bigint,ceil(duration)::bigint,
  count(*) OVER(),ceil(sum(duration) OVER())::bigint FROM recordings
@@ -73,6 +74,8 @@ type AudioPlan struct {
 	PaidUntil int64
 	NewFree   bool
 	Now       time.Time
+	// StorageOff is an owner who does not let us store their audio now.
+	StorageOff bool
 	// Claim is the edge's allowance decision for this upload. See bindClaim.
 	Claim *session.AllowanceClaim
 }

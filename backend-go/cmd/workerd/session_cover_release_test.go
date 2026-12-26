@@ -24,8 +24,8 @@ import (
 // everyCopy is a bucket that still has every staged copy.
 type everyCopy struct{}
 
-func (everyCopy) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]bool, error) {
-	return slices.Repeat([]bool{true}, len(chunks)), nil
+func (everyCopy) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]session.StoredCopy, error) {
+	return slices.Repeat([]session.StoredCopy{{Found: true}}, len(chunks)), nil
 }
 
 // A device upload is held for days without cover, then released by a paid save.
@@ -115,9 +115,43 @@ func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
 	}
 }
 
+// The owner switched cloud sync off while the upload waited for minutes, and then paid. Its words are
+// published and its audio goes, as for any upload accepted before the switch.
+func TestAPaymentAfterCloudSyncOffPublishesHeldAudioThenErasesIt(t *testing.T) {
+	f, wire := closedUpload(t, false)
+	now := time.Now()
+	f.store.Plans = &sessionstore.PlanReader{Docs: f.db.Store, Clock: clock.Fixed{T: now}}
+	f.store.Copies = everyCopy{}
+	if code := f.post(f.uid, wire); code != http.StatusOK {
+		t.Fatalf("admit = %d", code)
+	}
+	if err := f.pool.QueryRow(t.Context(), `SELECT session_id FROM session_chunks WHERE state='pending' AND allowance_deadline IS NOT NULL`).Scan(&f.sid); err != nil {
+		t.Fatalf("the upload was not held: %v", err)
+	}
+	f.cloudSync(false, "1")
+	claim := session.AllowanceClaim{Funded: true, Period: now.UTC().Format("2006-01")}
+	if got, err := f.store.ReleaseOlder(t.Context(), f.uid, "older", &claim, false); err != nil || got != (sessionstore.PaidRelease{State: "none", StorageOff: true}) {
+		t.Fatalf("older = %+v %v", got, err)
+	}
+	if got, err := f.store.ReleasePaid(t.Context(), f.uid, "payment", &claim, false); err != nil || got != (sessionstore.PaidRelease{State: "processing", Chunks: 1, Seconds: 6}) {
+		t.Fatalf("payment = %+v %v", got, err)
+	}
+	f.settle()
+	f.publishTwice()
+	for range 2 {
+		if err := f.purgePass(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if words, audio := f.words(f.sid), f.audioLeft(); words != 1 || audio != 0 {
+		t.Fatalf("published %d chunks, kept the audio of %d", words, audio)
+	}
+}
+
 // The route asks the bucket itself. An outage is a 503 that the caller retries, and a missing copy is not.
+// A sealed epoch stays closed even when Go continued it.
 func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
-	for _, deleted := range []bool{false, true} {
+	for name, deleted := range map[string]bool{"stored": false, "deleted": true, "older": false, "barred": false} {
 		k := newKeptAudio(t, true)
 		now := time.Now()
 		db := docstoretest.Open(t)
@@ -132,26 +166,54 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 		if leases, err := k.gpu.store.Claim(t.Context(), session.GPU, 1, 7200, time.Minute); err != nil || len(leases) != 0 {
 			t.Fatalf("expired hold was claimed: %+v %v", leases, err)
 		}
+		body := `{"key":"cover-release:a"}`
 		release := func() (int, string) {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPaidRelease, strings.NewReader(`{"key":"cover-release:a"}`))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPaidRelease, strings.NewReader(body))
 			sessionHTTP{queue: k.gpu.queue, store: k.gpu.store}.paidRelease(w, r,
 				sessionOwnerProof{uid: "owner", allowance: &session.AllowanceClaim{Funded: true, Period: now.UTC().Format("2006-01")}})
 			return w.Code, w.Body.String()
 		}
+		if name == "older" {
+			if _, err := k.pool.Exec(t.Context(), `INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',1);
+				INSERT INTO session_external_receipts(uid,content_id,epoch,handle,committed,keys) VALUES ('owner',repeat('a',64),2,'handle',true,ARRAY['key'])`); err != nil {
+				t.Fatal(err)
+			}
+			if code, got := release(); code != http.StatusOK || !strings.Contains(got, `"state":"none"`) {
+				t.Fatalf("not asked for = %d %s", code, got)
+			}
+			k.want(session.Failed, session.GPU)
+			continue
+		}
 		k.bucket.down = true
-		if code, body := release(); code != http.StatusServiceUnavailable {
-			t.Fatalf("storage outage = %d %s", code, body)
+		if code, reply := release(); code != http.StatusServiceUnavailable {
+			t.Fatalf("storage outage = %d %s", code, reply)
 		}
 		k.want(session.Failed, session.GPU)
 		k.bucket.down = false
+		if name == "barred" {
+			k.bucket.barred = true
+			for _, key := range []string{"payment", "again"} {
+				body = `{"key":"` + key + `"}`
+				code, got := release()
+				var receipt map[string]any
+				if code != http.StatusOK || json.Unmarshal([]byte(got), &receipt) != nil ||
+					receipt["state"] != "capped" || receipt["still_held"] != 1.0 || receipt["barred"] != 1.0 ||
+					receipt["closed"] != 0.0 || receipt["unsealed"] != 0.0 || receipt["retry_comparison"] != false {
+					t.Fatalf("barred = %d %s", code, got)
+				}
+				k.want(session.Failed, session.GPU)
+			}
+			k.bucket.barred = false
+			body = `{"key":"clear"}`
+		}
 		state, answer := session.Pending, `"reopened":1`
 		if deleted {
 			delete(k.bucket.objects, k.prefix+"audio")
-			state, answer = session.Failed, `"state":"none"`
+			state, answer = session.Failed, `"closed":1`
 		}
-		if code, body := release(); code != http.StatusOK || !strings.Contains(body, answer) {
-			t.Fatalf("deleted %t: %d %s", deleted, code, body)
+		if code, reply := release(); code != http.StatusOK || !strings.Contains(reply, answer) || !strings.Contains(reply, `"not_considered":0`) || strings.Contains(reply, "unproven") {
+			t.Fatalf("%s: %d %s", name, code, reply)
 		}
 		k.want(state, session.GPU)
 	}
@@ -211,7 +273,7 @@ func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		var reply map[string]any
-		if w.Code == http.StatusOK {
+		if w.Code == http.StatusOK || w.Code == http.StatusUnprocessableEntity {
 			if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
 				t.Fatal(err)
 			}
@@ -245,22 +307,100 @@ func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
 	}
 	owner := base64.RawURLEncoding.EncodeToString([]byte("promo")) + ":" + strconv.FormatInt(now.Unix()+30, 10)
 	claim := "funded:" + now.UTC().Format("2006-01")
-	release := func(route string) map[string]any {
+	release := func(route, body string) (int, map[string]any) {
 		t.Helper()
-		code, reply := send(sessionPaidRelease, `{"key":"cover-release:a"}`, map[string]string{
+		return send(sessionPaidRelease, body, map[string]string{
 			"X-Omi-Session-Owner":  owner + "." + sign("POST\n"+sessionPaidRelease+"\n"+owner),
 			sessionAllowanceHeader: claim + "." + sign("allowance\nPOST\n"+route+"\n"+owner+"\n"+claim),
 		})
-		if code != http.StatusOK {
-			t.Fatalf("release = %d", code)
-		}
-		return reply
 	}
+	const ordinary = `{"key":"cover-release:a"}`
 	// Workerd's own plan read knows no promotion. Only the edge's decision for this route covers the owner.
-	if got := release(sessionAdmissionPath); got["state"] != "unpaid" {
-		t.Fatalf("a decision signed for another route = %v", got)
+	if code, got := release(sessionAdmissionPath, ordinary); code != http.StatusOK || got["state"] != "unpaid" {
+		t.Fatalf("a decision signed for another route = %d %v", code, got)
 	}
-	if got := release(sessionPaidRelease); got["state"] != "processing" || got["chunks"] != 1.0 || got["reopened"] != 0.0 {
-		t.Fatalf("covered = %v", got)
+	for _, body := range []string{`{"key":"cover-release:a","older":true,"dry_run":true}`, `{"key":"cover-release:a","older":true}`} {
+		code, got := release(sessionPaidRelease, body)
+		if code != http.StatusUnprocessableEntity || got["version"] != float64(batchComputeVersion) || got["error"] != "older audio releases are disabled" {
+			t.Fatalf("older release = %d %v", code, got)
+		}
 	}
+	for _, body := range []string{
+		`{"key":"cover-release:a","older":null}`,
+		`{"key":"cover-release:a","OLDer":null}`,
+		`{"key":"cover-release:a","older":false}`,
+		`{"key":"cover-release:a","older":"true"}`,
+		`{"key":"cover-release:a","older":true,"Older":false}`,
+		`{"key":"cover-release:a","OLDER":false,"older":false}`,
+		`{"key":"cover-release:a","older":true,"older":null}`,
+	} {
+		if code, _ := release(sessionPaidRelease, body); code != http.StatusUnprocessableEntity {
+			t.Fatalf("invalid older field = %d", code)
+		}
+	}
+	// An ordinary payment still releases the chunk. No rejection consumed its key.
+	code, got := release(sessionPaidRelease, ordinary)
+	if code != http.StatusOK || got["state"] != "processing" || got["chunks"] != 1.0 || got["seconds"] != 8.0 || got["reopened"] != 0.0 {
+		t.Fatalf("ordinary payment = %d %v", code, got)
+	}
+}
+
+// Go joined one file to a live recording, so the deletion of that recording has a time, but only that
+// file's. Another file of the recording, an hour later and without its name, stays closed too.
+func TestOlderAudioOfADeletedRecordingThatGoJoinedStaysClosed(t *testing.T) {
+	k := newKeptAudio(t, true)
+	db := docstoretest.Open(t)
+	if _, err := db.Raw.Collection("users").Doc("owner").Set(t.Context(), map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	k.gpu.store.Plans = &sessionstore.PlanReader{Docs: db.Store, Clock: clock.System{}}
+	k.gpu.store.Copies = k.gpu.objects
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := k.pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("UPDATE session_chunks SET allowance_deadline=now()-interval '1 hour'")
+	if leases, err := k.gpu.store.Claim(t.Context(), session.GPU, 1, 7200, time.Minute); err != nil || len(leases) != 0 {
+		t.Fatalf("expired hold was claimed: %+v %v", leases, err)
+	}
+	start := float64(handoverKeyStart) - 3600
+	k.tenant(func(a queue.Admitting) error {
+		_, _, err := k.gpu.store.Admit(t.Context(), a, session.Chunk{UID: "owner", Key: session.Key("owner", start, sha256.Sum256([]byte("gap"))),
+			CaptureStart: start, CaptureEnd: start + 40, State: session.Pending, Route: session.GPU,
+			Object: session.ObjectRef{URI: "gs://fixture/gap", Generation: 1}, Metadata: json.RawMessage(`{"engine_epoch":1,"conversation_id":"live"}`)})
+		return err
+	})
+	exec(`UPDATE session_chunks SET state='complete',settled_at=now(),allowance_deadline=NULL WHERE capture_start_s=$1`, start)
+	exec(`UPDATE sessions SET conversation_id='live',flushed=1,revision=1,dirty_since=NULL WHERE target_conversation_id='live'`)
+	exec(`INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',1)`)
+	exec(`INSERT INTO session_external_receipts(uid,content_id,epoch,handle,committed,keys) VALUES ('owner',repeat('a',64),2,'handle',true,ARRAY['key'])`)
+	older := func(key string, dryRun bool) sessionstore.PaidRelease {
+		t.Helper()
+		got, err := k.gpu.store.ReleaseOlder(t.Context(), "owner", key, &session.AllowanceClaim{Funded: true}, dryRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := older("before", true); got.Reopened != 1 {
+		t.Fatalf("before the deletion = %+v", got)
+	}
+	if err := k.privacy.EnqueueConversation(t.Context(), "owner", "live"); err != nil {
+		t.Fatal(err)
+	}
+	k.purge()
+	var partial bool
+	if err := k.pool.QueryRow(t.Context(), `SELECT capture_start_s=$1 AND capture_end_s=$1+40 AND finished_at IS NOT NULL
+		FROM session_privacy_purges WHERE uid='owner' AND conversation_id='live'`, start).Scan(&partial); err != nil || !partial {
+		t.Fatalf("the deletion does not have the joined file's time: %v", err)
+	}
+	if got := older("dry", true); got.Chunks != 0 || got.AfterDeletion != 1 {
+		t.Fatalf("dry run = %+v", got)
+	}
+	if got := older("one", false); got != (sessionstore.PaidRelease{State: "none"}) {
+		t.Fatalf("release = %+v", got)
+	}
+	k.want(session.Failed, session.GPU)
 }

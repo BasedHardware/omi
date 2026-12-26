@@ -124,7 +124,7 @@ func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	return s.recordedSeconds(ctx, a, nil, due...)
+	return s.recordedHeld(ctx, a, due...)
 }
 
 // While due, edge allowance minus Go reservations is exactly as for a file

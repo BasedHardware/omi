@@ -30,6 +30,7 @@ func TestRestageReplacesOnlyTheEndedCopy(t *testing.T) {
 		precond   string
 		wantError bool
 	}{
+		"held without a generation":     {current: -1, held: true, precond: "0", wantError: true},
 		"ended copy":                    {current: 41, want: 99, precond: "41"},
 		"ended copy under a hold":       {current: 41, held: true, want: 41},
 		"ended copy, event-based hold":  {current: 41, held: true, event: true, want: 41},
@@ -84,7 +85,7 @@ func TestRestageReplacesOnlyTheEndedCopy(t *testing.T) {
 			store := SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev", Codec: crypt.New(strings.Repeat("a", 32))}
 			key := session.OriginalKey("content", 1)
 			ref, reused, err := store.Restage(t.Context(), queuetest.Admitting(t, "owner"), key, session.ObjectRef{Generation: 41}, []byte("audio"))
-			if (err != nil) != tc.wantError || ref.Generation != tc.want || reused != held || precond != tc.precond {
+			if (err != nil) != tc.wantError || ref.Generation != tc.want || reused != (held && !tc.wantError) || precond != tc.precond {
 				t.Fatalf("generation %d with precondition %q: %v", ref.Generation, precond, err)
 			}
 		})

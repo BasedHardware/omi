@@ -386,13 +386,32 @@ not prove a transcript reached a conversation.
 proof. Python calls it for an owner whose transcription is covered and signs the allowance decision in
 `X-Omi-Allowance`. With it, `sessionstore.ReleasePaid` releases held and expired chunks up to that
 allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
-An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
-copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
-The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
+An owner who has switched cloud sync off since still gets this audio transcribed, as any audio accepted before.
+Requests containing `older` (even false or null) return 422 (`older audio releases are disabled`), including
+signed requests and dry runs. The refusal releases no audio and leaves the key available for an ordinary
+payment. Duplicate spellings of this field also return 422. Payments and scheduled reviews omit it.
+
+An expired chunk needs the exact stored copy named by its row. Copies past the bucket age limit and
+chunks of sealed epochs with no unsettled work stay closed. An event hold, another temporary hold, or
+a legal or `mux-keep` mark also keeps the copy closed. A missing copy counts as `gone`. A storage error
+returns 503 so the caller can retry.
+
+A named upload uses its own target. Unnamed expired uploads near a recording removal
+wait in the held backlog for review while the copy remains eligible. Overlap with
+another upload alone does not prove the words were recorded. Release both files whole.
+The look-ups run before the release takes a lock, 512 at a time up to the first that finds a copy, recent copies first,
+and at most 2,048 a call. Missing generations can be skipped on the next scan. Barred
+copies stay held and rotate behind unchecked copies, oldest check first. When the scan
+runs out of room before finding any readable copy, `retry_comparison` asks the caller
+to retry with a fresh key if any unchecked copies remain.
+`still_held` includes `over_limit`, barred copies and time matches awaiting review.
+`closed` includes missing generations, earlier repeats and expired files outside the
+ordinary window. These counts describe this payment, not an inventory of stored objects.
+Every chunk a release may reopen is compared first, held or expired:
 A chunk is not released when a live recording already has the words of more than 2 s or a tenth of it: the app
 streamed that audio live and sent it again as a file, and transcribing it would write the words twice. One with more
 than 10 s that no recording has, or with more new than repeated audio, is released whole, so that this audio never waits for
-the bucket to delete it. The rest is set aside: `failed`, with the repeated seconds in `metadata.already_recorded`, its stored copy untouched. Its upload still
+the bucket to delete it. The rest is set aside: `failed`, with the repeated seconds in `metadata.already_recorded`, its stored copy untouched: it can be given back only as long as the bucket keeps that copy. Its upload still
 answers `processing` with `batch_unit_held`, so the phone keeps its copy, does not send it again and does not show it as waiting for minutes, and no release takes it. Next to a chunk that does wait for minutes the upload answers `allowance_held`. Next to a
 chunk that failed it reads as failed too, because the phone sends an upload again only once it is over.
 A recording proves words only when every unit of its last seal landed with words (`capture_end.units_landed`, no
@@ -400,13 +419,13 @@ A recording proves words only when every unit of its last seal landed with words
 `retained_without_transcription_at`), and only for its exact `chunk_spans`: stored audio can still wait for allowance. It
 proves them only for audio of the same `source` and iPhone (`client_device_id`): two phones can record the same minutes in
 different rooms. An Android ID is a hash of the firmware label and phones of one model can share it, so Android audio is not
-compared, nor is a chunk whose capture time is a guess or whose phone is unknown. One call makes 40 queries and reads 800 conversations, and always settles the oldest chunk; later ones are `over_limit`. The
+compared, nor is a chunk whose capture time is a guess or whose phone is unknown. One call makes 40 queries and reads 800 conversations, and can use a partial read for the first ordinary chunk. Unchecked older chunks count as `over_limit`. The
 log has the count, the repeated seconds and `left_seconds`, the audio in those chunks that no recording has. To give
 one back on request, set its `already_recorded` to `0`: the next release takes it without comparing.
 The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
-The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded"}`, 410 for an erased owner
+The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded","unsealed","not_considered","still_held","barred","closed","retry_comparison"}`, 410 for an erased owner
 or one being deleted (final: Python stops retrying) and 503 for a store or storage error. `omi_go_batch_paid_release_total{state}` counts the answers.
 `"dry_run": true` answers the same, rolls the release back and is not counted.
 
@@ -416,6 +435,14 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 | Covered: expired audio reopens once; racing calls charge once; a finite allowance releases oldest first within its limit; every fence holds | `TestCoveredReleaseReopensExpiredAudioOnce`, `TestConcurrentCoveredReleasesChargeOnce`, `TestFiniteCoverReleasesOldestFirstWithinTheLimit`, `TestAudioStaysClosedBehindEveryFence` |
 | Expired audio needs its exact stored copy, read again under the lock; a storage error commits nothing and the same key succeeds later | `TestPaidReleaseReopensOnlyAudioTheBucketStillHas`; `TestExpiredAudioWithoutItsCopyStaysClosed`, `TestStorageFailureLeavesTheReleaseToRetry`, `TestExpiredAudioIsCheckedAgainUnderTheLock` and `TestExpiredCopyLookupsAreBoundedPerCall` in sessionstore |
 | Audio whose words a live recording already has is set aside, not released or charged; a gap, more than 10 s of new audio, more new than repeated audio, another phone or source, an Android or unknown phone, a recording whose words are not all proven and a guessed time are not repeats | `TestReleaseSetsAsideOnlyAudioAConversationHolds`, `TestAudioOfAnUnknownTimeOrPhoneIsNotCompared`, `TestAFileWithMoreNewThanRepeatedAudioIsReleased` in sessionstore |
+| Expired audio of an epoch Go continued, or under a hold, is compared before it is reopened: a repeat is set aside once and can be given back, one with more than 10 s of new audio is released; overlapping uploads alone are released whole | `TestReopenedAudioThatIsAlreadyRecordedIsSetAside`, `TestReopenedAudioWithMoreThanTenNewSecondsIsReleased`, `TestPaymentKeepsNewSpeechAcrossOverlappingUploads`, `TestAudioSentAgainAndAlreadyRecordedIsSetAside`, `TestARepeatWithoutItsCopyIsNotSetAside` in sessionstore |
+| Requests for older audio return 422. The same key still works for an ordinary paid release. | `TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity` |
+| The store requires a complete comparison for older audio, including the first chunk | `TestOlderAudioWaitsForACompleteComparison` in sessionstore |
+| Store rules for older audio (disabled at the route) check receipts, recording state and capture time | `TestOlderAudioWaitsForACallThatAsks`, `TestOlderAudioThatAnUnsealedConversationStoresStaysClosed`, `TestUnfinishedWorkDoesNotOpenAnOldCopyWithoutReceipts`, `TestOlderAudioStaysClosedAfterADeletionOfUnknownTime`, `TestOlderAudioOfADeletedIPhoneRecordingStaysClosed`, `TestADeletedRecordingOfGoClosesItsOwnTimeOnly` in sessionstore, `TestOlderAudioOfADeletedRecordingThatGoJoinedStaysClosed`, `TestPaidReleaseReopensOnlyAudioTheBucketStillHas` |
+| In the store, only our own hold opens an old copy, and any other hold keeps a copy closed; a second release opens nothing that the first kept closed; another phone's audio is not a repeat | `TestStoredFindsOnlyTheExactGeneration` in batchobjects, `TestACopyUnderAnotherHoldStaysClosed`, `TestASecondReleaseOpensNothingTheFirstKeptClosed`, `TestReopenedAudioKeepsAnUnfinishedEpochOpen`, `TestAnotherPhonesAudioDoesNotCloseAnExpiredChunk` in sessionstore |
+| The store checks cloud sync for older audio even after a missed notice. Ordinary releases continue. | `TestAReleaseOfOlderAudioReadsTheStorageSetting`, `TestAPaymentReleasesHeldAudioAfterStorageWasSwitchedOff` in sessionstore, `TestAPaymentAfterCloudSyncOffPublishesHeldAudioThenErasesIt` in workerd, `TestRefreshFindsLostRefusalForRetainedAudio` in sessionprivacy |
+| Audio released again after its copy was gone is charged for its speech only, and its minutes are given back once | `TestAudioReleasedAgainAfterItsCopyWasGoneIsSettledAgain`, `TestAnUnlimitedReleaseGivesNoMinutesBackTwice` in sessionstore |
+| Missing copies and a large owner cost a call a bounded number of look-ups and queries, and the next call goes on behind them | `TestMissingCopiesHoldUpAReleaseForOneCallOnly`, `TestAReleaseOfALargeOwnerIsBounded` in sessionstore |
 | The comparison is bounded per call and never blocks the owner's later audio | `TestRecordedLookupIsBoundedPerCall`, `TestRecordedQueriesAreBoundedPerCall`, `TestACrowdedHalfDayDoesNotBlockTheRelease` in sessionstore |
 | Set-aside audio stays closed and held on the phone until an operator clears it, and does not keep the phone from resending a failed neighbour | `TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt` in sessionstore, `TestAPhoneKeepsAudioThatWasAlreadyRecorded`, `TestARepeatedClipDoesNotKeepAPhoneFromResendingItsNeighbour` |
 

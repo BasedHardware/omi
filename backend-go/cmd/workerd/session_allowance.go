@@ -72,18 +72,26 @@ func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 // what covers it. The signed allowance decision says how much; without one workerd
 // reads the plan itself. The key makes a retry return the first call's state
 // without releasing anything again. A dry run answers the same and writes nothing,
-// so an operator can see what a release would do.
+// so an operator can see what a release would do. Older recovery is disabled.
 func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
 	uid := proof.uid
 	var request struct {
-		Key    string `json:"key"`
-		DryRun bool   `json:"dry_run"`
+		Key    string          `json:"key"`
+		DryRun bool            `json:"dry_run"`
+		Older  json.RawMessage `json:"older"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
 		request.Key == "" || len(request.Key) > 256 {
 		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	// Main accepts only omission. RawMessage preserves even an explicit null.
+	if len(request.Older) != 0 {
+		writeBatchCompute(w, http.StatusUnprocessableEntity, map[string]any{
+			"version": batchComputeVersion, "error": "older audio releases are disabled",
+		})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -102,12 +110,20 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 		}
 		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
 			"chunks", release.Chunks, "seconds", release.Seconds, "reopened", release.Reopened, "over_limit", release.OverLimit,
-			"gone", release.Gone, "already_recorded", release.Recorded, "already_recorded_seconds", release.RecordedSeconds,
+			"gone", release.Gone, "not_considered", release.NotConsidered,
+			"unsealed", release.Unsealed, "unproven", release.Unproven, "after_deletion", release.AfterDeletion,
+			"storage_off", release.StorageOff, "barred", release.Barred, "deferred", release.Deferred, "closed", release.Closed,
+			"already_recorded", release.Recorded, "already_recorded_seconds", release.RecordedSeconds,
 			"left_seconds", release.LeftSeconds, "dry_run", request.DryRun)
-		writeBatchCompute(w, http.StatusOK, map[string]any{
+		answer := map[string]any{
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
 			"reopened": release.Reopened, "over_limit": release.OverLimit, "already_recorded": release.Recorded,
-		})
+			"unsealed": release.Unsealed, "not_considered": release.NotConsidered,
+			"still_held": release.OverLimit + release.Barred + release.Deferred,
+			"barred":     release.Barred, "closed": release.Gone + release.Closed + release.Recorded,
+			"retry_comparison": release.Retry,
+		}
+		writeBatchCompute(w, http.StatusOK, answer)
 	}
 }
 

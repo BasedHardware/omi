@@ -50,13 +50,20 @@ const (
 	// Audio that no conversation has must not wait for long: the bucket deletes it. A chunk
 	// with more of it than this, or than of the repeat, is released whole.
 	newSeconds = 10.0
+	// inUnsealed is the answer for older audio that a conversation stores without proof of its
+	// words. It stays closed as it is, so a later release sees when that recording is done.
+	inUnsealed = -1.0
 )
 
 type span struct{ start, end float64 }
 
 // capture is what recorded the audio. Two phones of one account can record the same minutes in
 // different rooms, so only audio of the same device can be a repeat, as assignSamePartition has it.
-type capture struct{ source, device string }
+// unsealed is all audio that the owner's conversations store, with or without its words.
+type capture struct {
+	source, device string
+	unsealed       bool
+}
 
 // coveredChunk is a held or expired chunk a release may return to work.
 type coveredChunk struct {
@@ -69,19 +76,32 @@ type coveredChunk struct {
 	// phone, which cannot show a repeat, for one that is no phone upload and for one an operator cleared.
 	dated bool
 	due   bool // A truncated lookup must not make a pending charge final.
+	// older is an expired chunk that only a call that asks for older audio opens.
+	older bool
 }
 
 func (c coveredChunk) seconds() float64 { return c.at.end - c.at.start }
 
 func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
-	return c, row.Scan(&c.key, &c.expired, &c.at.start, &c.at.end, &c.generation, &c.by.source, &c.by.device, &c.dated)
+	return c, row.Scan(&c.key, &c.expired, &c.at.start, &c.at.end, &c.generation, &c.by.source, &c.by.device, &c.dated, &c.older)
 }
 
 // recordedSeconds looks up how many seconds of each chunk a release may return are
 // already in the owner's conversations: zero when too few to matter, absent when not
-// looked up. It runs before the release takes a lock.
-func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies map[stagedCopy]bool, due ...dueFile) (map[session.IdempotencyKey]float64, error) {
-	rows, err := s.pool.Query(ctx, coveredSQL, a.Tenant())
+// looked up, inUnsealed when stored without its words. expired are the expired chunks to look at.
+// It runs before the release takes a lock.
+func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, expired []string) (map[session.IdempotencyKey]float64, error) {
+	return s.recordedOf(ctx, a, expired, false)
+}
+
+// recordedHeld is recordedSeconds for the held chunks and the files whose charge is due, when no call
+// asked for a release. It takes the owner's one lookup of the minute (takeRecordingRead).
+func (s *Store) recordedHeld(ctx context.Context, a queue.Admitting, due ...dueFile) (map[session.IdempotencyKey]float64, error) {
+	return s.recordedOf(ctx, a, nil, true, due...)
+}
+
+func (s *Store) recordedOf(ctx context.Context, a queue.Admitting, expired []string, automatic bool, due ...dueFile) (map[session.IdempotencyKey]float64, error) {
+	rows, err := s.pool.Query(ctx, coveredSQL, a.Tenant(), expired, true)
 	if err != nil {
 		return nil, err
 	}
@@ -94,18 +114,18 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 	for _, d := range due {
 		chunks = append(chunks, d.coveredChunk)
 	}
-	return s.compareRecordings(ctx, a, chunks, copies)
+	return s.compareRecordings(ctx, a, chunks, automatic)
 }
 
-func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks []coveredChunk, copies map[stagedCopy]bool) (map[session.IdempotencyKey]float64, error) {
+func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks []coveredChunk, automatic bool) (map[session.IdempotencyKey]float64, error) {
 	// Recordings can be months apart, so read only around the chunks, oldest first.
 	var around []span
 	for _, c := range chunks {
-		if c.dated && (!c.expired || copies[stagedCopy{c.key, c.generation}]) {
+		if c.dated {
 			around = append(around, span{c.at.start - longestRecording, c.at.end})
 		}
 	}
-	audio, through, err := s.readRecordings(ctx, a, around, copies == nil)
+	audio, through, err := s.readRecordings(ctx, a, around, automatic)
 	if err != nil {
 		return nil, err
 	}
@@ -113,19 +133,20 @@ func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks
 	compared := false
 	for _, c := range chunks {
 		switch {
-		case c.expired && !copies[stagedCopy{c.key, c.generation}]:
 		case !c.dated:
 			out[c.key] = 0
-		// The oldest goes by what was read, or one crowded half day would block the rest.
-		case c.at.end <= through || (!compared && !c.due):
+		// Only ordinary audio can proceed on a partial read of the oldest window.
+		case c.at.end <= through || (!compared && !c.due && !c.older):
 			out[c.key], compared = repeated(c.at, audio[c.by]), true
+			if stored := (capture{c.by.source, c.by.device, true}); c.older && out[c.key] == 0 && repeated(c.at, audio[stored]) > 0 {
+				out[c.key] = inUnsealed
+			}
 		}
 	}
 	return out, nil
 }
 
-// Only automatic releases and usage share the limit. An explicit covered
-// release supplies its own checked copies, even when empty.
+// Only automatic releases and usage share the limit, not a release that a call asked for.
 func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []span, automatic bool) (map[capture][]span, float64, error) {
 	if len(around) == 0 {
 		return map[capture][]span{}, 0, nil
@@ -156,7 +177,7 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 				Fields: []string{"started_at", "source", "client_device_id", "has_content", "record_sealed_at", "record_units_landed_seal_at",
 					"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
 					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
-					"retained_without_transcription_at"},
+					"retained_without_transcription_at", "deleted", "discarded", "status"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
 			}, func(row docstore.ScanRow) (bool, error) {
@@ -166,6 +187,10 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 				}
 				by, spans := conversationAudio(row)
 				audio[by] = append(audio[by], spans...)
+				if !by.unsealed {
+					by.unsealed = true
+					audio[by] = append(audio[by], spans...)
+				}
 				return false, nil
 			}); err != nil || reads > recordedReads {
 				return err
@@ -186,11 +211,16 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 // that no audio came after that seal, as seal_barrier does. A row that is kept without its words
 // takes late audio without reopening, so its seal proves nothing. A merged survivor, as _merged in
 // go_session_audio.py reads it, also lists audio of others that its own proof says nothing about.
+//
+// A recording that was never sealed is unsealed audio, unless the app hides it as discarded or
+// failed. One that its owner deleted counts, so that its file does not bring it back.
 func conversationAudio(row docstore.ScanRow) (by capture, spans []span) {
 	f := row.Fields
 	sealed, _ := epoch(f["record_sealed_at"])
 	landed, _ := epoch(f["record_units_landed_seal_at"])
-	if sealed <= 0 || landed != sealed || f["has_content"] != true {
+	unsealed := sealed <= 0
+	if unsealed && f["deleted"] != true && (f["discarded"] == true || f["status"] == "failed") ||
+		!unsealed && (landed != sealed || f["has_content"] != true) {
 		return capture{}, nil
 	}
 	donors, list := f["sync_merged_from"].([]any)
@@ -198,8 +228,8 @@ func conversationAudio(row docstore.ScanRow) (by capture, spans []span) {
 		return capture{}, nil
 	}
 	_, retained := f["retained_without_transcription_at"]
-	if f["record_audio_closed"] != true || f["record_upload_failed"] == true || f["record_audio_partial"] == true ||
-		len(as[map[string]any](f["record_upload_sessions"])) > 0 || f["record_transcription_empty"] != nil || retained {
+	if !unsealed && (f["record_audio_closed"] != true || f["record_upload_failed"] == true || f["record_audio_partial"] == true ||
+		len(as[map[string]any](f["record_upload_sessions"])) > 0 || f["record_transcription_empty"] != nil || retained) {
 		return capture{}, nil
 	}
 	for _, file := range as[[]any](f["audio_files"]) {
@@ -212,7 +242,7 @@ func conversationAudio(row docstore.ScanRow) (by capture, spans []span) {
 			}
 		}
 	}
-	return capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"])}, spans
+	return capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"]), unsealed}, spans
 }
 
 // as reads a stored field. One of another type reads as missing.

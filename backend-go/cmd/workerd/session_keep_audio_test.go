@@ -33,6 +33,7 @@ type keptBucket struct {
 	mu      sync.Mutex
 	objects map[string]string
 	down    bool
+	barred  bool
 }
 
 func (b *keptBucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +61,7 @@ func (b *keptBucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && r.URL.Query().Get("alt") != "media":
 		w.Header().Set("Content-Type", "application/json")
-		if _, err := io.WriteString(w, `{"generation":"7"}`); err != nil {
+		if err := json.NewEncoder(w).Encode(map[string]any{"generation": "7", "eventBasedHold": b.barred}); err != nil {
 			panic(err)
 		}
 	case r.Method == http.MethodGet:
