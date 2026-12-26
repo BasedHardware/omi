@@ -138,7 +138,7 @@ class Upload:
         ``byok`` signs BYOK funding into every request's owner proof; workerd
         stamps it on each chunk (#27933). No key is sent.
 
-        ``grant`` is ``('funded' | seconds, 'YYYY-MM')``: the edge's one allowance
+        ``grant`` is ``('funded' | 'recording' | seconds, 'YYYY-MM')``: the edge's one allowance
         decision. Workerd admits what it allows instead of reading the plan again; it
         is signed in its own header and ignored by an older workerd.
         """

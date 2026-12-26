@@ -160,6 +160,9 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		s.ObserveCompleted("silent", out.silent)
 	}
 	s.observeAdmissions(out, err)
+	if err == nil && out.inserted && plan != nil && plan.metered() {
+		s.releaseSettled(ctx, a, plan.claimPeriod())
+	}
 	return out.chunks, out.inserted && err == nil, err
 }
 
@@ -277,7 +280,7 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
-	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {
+	if err := stampAdmission(ctx, tx, uid, details.Kind, pending, plan); err != nil {
 		return out, err
 	}
 	if details.Kind == session.ExternalUpload {
