@@ -34,6 +34,19 @@ def initial_persona_chat_message(uid: str, app: Optional[App] = None, messages: 
         return _content_str(get_llm(feature, streaming=True).invoke(chat_messages))
 
 
+def answer_persona_question_stream(uid: str, app: App, messages: List[Message], callbacks: List[Any]) -> str:
+    logger.info("answer_persona_question_stream")
+    chat_messages: List[BaseMessage] = [SystemMessage(content=app.persona_prompt)]
+    for msg in messages:
+        if msg.sender == MessageSender.ai:
+            chat_messages.append(AIMessage(content=msg.text))
+        else:
+            chat_messages.append(HumanMessage(content=msg.text))
+    feature = 'persona_chat_premium' if app.is_influencer else 'persona_chat'
+    with track_usage(uid, Features.PERSONA):
+        return _content_str(get_llm(feature, streaming=True).invoke(chat_messages, {'callbacks': callbacks}))
+
+
 def condense_memories(memories: List[str], name: str) -> str:
     combined_memories = "\n".join(memories)
     prompt = f"""
