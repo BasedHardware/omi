@@ -190,15 +190,15 @@ export function Memories(): React.JSX.Element {
   const [deleting, setDeleting] = useState(false)
   const [tally, setTally] = useState({ deleted: 0, failed: 0, changed: 0 })
   const stopRef = useRef({ stop: false }).current
-  // Leaving the page, also by signing out, ends a run: its Stop button is gone too, and
-  // the next request would go to whoever is signed in by then.
-  const pageGone = useRef(false)
-  useEffect(() => {
-    pageGone.current = false
-    return () => {
-      pageGone.current = true
-    }
-  }, [])
+  // Leaving the page ends a run, because its Stop button is out of sight then. Other tabs
+  // only hide this page, so the route counts too. Set until the next confirmed run.
+  const leftPage = useRef(false)
+  useEffect(
+    () => () => {
+      leftPage.current = true
+    },
+    [pathname]
+  )
 
   const closeCompose = (): void => {
     setComposing(false)
@@ -365,12 +365,14 @@ export function Memories(): React.JSX.Element {
     if (selected.size === 0 || deleting) return
     if (
       !window.confirm(
-        `Delete ${selected.size} selected memories? Any whose text changed on another device since this list was loaded will stay. You can stop at any time, and leaving this page stops it too. This cannot be undone.`
+        `Delete ${selected.size} selected memories? Each one is looked up again first and stays if its text has changed by then. A change made at the same moment can be missed. You can stop at any time, and leaving this page stops it too. This cannot be undone.`
       )
     )
       return
     setDeleting(true)
     stopRef.stop = false
+    leftPage.current = false
+    const owner = auth.currentUser?.uid
     setTally({ deleted: 0, failed: 0, changed: 0 })
     const picked = manageSource.filter((m) => selected.has(m.id))
     const res = await deleteMemoriesPaced(
@@ -386,7 +388,7 @@ export function Memories(): React.JSX.Element {
           return n
         })
       },
-      () => stopRef.stop || pageGone.current
+      () => stopRef.stop || leftPage.current || auth.currentUser?.uid !== owner
     )
     setDeleting(false)
     const untouched = picked.length - res.deleted - res.failed - res.changed
@@ -394,7 +396,7 @@ export function Memories(): React.JSX.Element {
       res.failed && `${res.failed} failed.`,
       res.changed && `${res.changed} had changed or were already gone.`,
       untouched &&
-        `${untouched} not tried${stopRef.stop ? ', you stopped' : pageGone.current ? ', you left the page' : ''}.`,
+        `${untouched} not tried${stopRef.stop ? ', you stopped' : leftPage.current ? ', you left the page' : ''}.`,
       res.firstError && `Reason: ${res.firstError}`
     ]
       .filter(Boolean)

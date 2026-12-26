@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { omiApi } from '../lib/apiClient'
+import { auth } from '../lib/firebase'
 import {
   canonicalLifecycleFromResponse,
   fetchAllMemoriesPaged,
@@ -178,8 +179,11 @@ export function useMemories(): {
     publish(
       prev.filter((m) => m.id !== id),
       )
+    // The same text has the same id in two accounts: a retry must not reach the next one.
+    const owner = auth.currentUser?.uid
+    const options = { __canSend: () => auth.currentUser?.uid === owner }
     try {
-      await omiApi.delete(`/v3/memories/${id}`)
+      await omiApi.delete(`/v3/memories/${id}`, options as object)
     } catch (e) {
       // Same-account revert only — see patchMemoryOptimistic.
       if (getCacheUid() === originUid) publish(prev)

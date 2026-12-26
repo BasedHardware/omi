@@ -21,6 +21,9 @@ vi.mock('../lib/apiClient', () => ({
   }
 }))
 
+const auth = vi.hoisted(() => ({ currentUser: null as { uid: string } | null }))
+vi.mock('../lib/firebase', () => ({ auth }))
+
 import { useMemories, type Memory } from './useMemories'
 
 const memory = (id: string, content: string, visibility?: string): unknown => ({
@@ -300,7 +303,7 @@ describe('useMemories — pagination and delete', () => {
     await act(async () => {
       await result.current.deleteMemory('m1')
     })
-    expect(omiApiDelete).toHaveBeenCalledWith('/v3/memories/m1')
+    expect(omiApiDelete).toHaveBeenCalledWith('/v3/memories/m1', expect.anything())
     expect(result.current.memories.some((m) => m.id === 'm1')).toBe(false)
 
     omiApiDelete.mockRejectedValueOnce(new Error('offline'))
@@ -311,6 +314,20 @@ describe('useMemories — pagination and delete', () => {
     ).rejects.toThrow('offline')
     // The failed delete is walked back — the row is still present.
     expect(result.current.memories.some((m) => m.id === 'm0')).toBe(true)
+  })
+
+  it('deleteMemory is only sent, and sent again, for the account that asked', async () => {
+    auth.currentUser = { uid: 'A' }
+    const { result } = renderHook(() => useMemories())
+    await act(async () => {
+      await result.current.deleteMemory('m1')
+    })
+    const { __canSend } = omiApiDelete.mock.calls[0][1] as { __canSend: () => boolean }
+    expect(__canSend()).toBe(true)
+    auth.currentUser = null
+    expect(__canSend()).toBe(false)
+    auth.currentUser = { uid: 'B' }
+    expect(__canSend()).toBe(false)
   })
 
 })

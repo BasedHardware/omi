@@ -1,6 +1,6 @@
 {
   "changes": [
     "Removed the clean-up of old app and file notes: it picked by wording and could pick real memories. You can still select and delete memories yourself on the Memories page.",
-    "\"Delete selected\" on the Memories page looks at each memory again right before deleting it and leaves it if its text changed on another device. Leaving the page or signing out ends the run."
+    "\"Delete selected\" on the Memories page looks each memory up again before deleting it and leaves it if its text has changed by then. Leaving the page or signing out ends the run."
   ]
 }
