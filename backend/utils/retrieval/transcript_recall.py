@@ -12,6 +12,7 @@ from prometheus_client import Counter
 from database.conversation_sources import memory_conversation_ids, removed_text_risk
 from utils.executors import db_executor, run_blocking
 from utils.observability.fallback import record_fallback
+from utils.observability.reasons import ReasonFamily, TranscriptRecallMissOutcome, reason_label
 from utils.retrieval.safety import provider_fallback_reason
 from utils.retrieval.turn_refs import TurnRefs, register_record_ref
 
@@ -159,7 +160,10 @@ async def not_found_answer(model: Any, configurable: dict[str, Any], content_tex
             reply = ''.join(parts).strip()
             numbers = set(re.findall(r'\d+', reply))
             if reply and len(reply) <= NOT_FOUND_MAX_CHARS and numbers <= set(re.findall(r'\d+', question)):
-                TRANSCRIPT_RECALL_MISS_TOTAL.labels(outcome=begin_transcript_recall(configurable).withheld).inc()
+                withheld = begin_transcript_recall(configurable).withheld
+                TRANSCRIPT_RECALL_MISS_TOTAL.labels(
+                    outcome=reason_label(ReasonFamily.CHAT_TRANSCRIPT_RECALL, withheld, TranscriptRecallMissOutcome)
+                ).inc()
                 return reply
         except Exception as error:
             reason = provider_fallback_reason(error)
