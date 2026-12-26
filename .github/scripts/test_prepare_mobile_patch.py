@@ -211,6 +211,7 @@ class CandidateTest(unittest.TestCase):
         records = (
             "app/contracts/battery/lint-allowlist.json",
             "backend/docs/feature-flag-registry.md",
+            "config/feature-flag-settlements.json",
             "config/feature-flags.yaml",
             "web/admin/docs/posthog-events.md",
         )
@@ -230,6 +231,7 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual(git("diff", "--name-only", base, tree, "--", "app", *records), b"app/lib/flagged.dart\n")
         for lookalike in (
             "config/feature-flags.yml",
+            "config/feature-flag-settlements.yaml",
             "config/other.yaml",
             "app/config/feature-flags.yaml",
             "app/contracts/battery/other.json",

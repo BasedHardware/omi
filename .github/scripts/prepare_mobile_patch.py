@@ -42,6 +42,7 @@ RECORDS = (
     CUSTODY_DOC,
     "app/contracts/battery/lint-allowlist.json",
     "backend/docs/feature-flag-registry.md",
+    "config/feature-flag-settlements.json",
     "config/feature-flags.yaml",
     "web/admin/docs/posthog-events.md",
 )
