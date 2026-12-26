@@ -21,9 +21,6 @@ cloud_run:
       HTTP_POST_TIMEOUT: '600'
       LANGCHAIN_TRACING_V2: 'false'
       LANGSMITH_TRACING: 'false'
-      MEMORY_MODE: 'false'
-      OMI_LANGSMITH_AGENTIC_PROMPT_NAME: agentic-chat-main
-      OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: '3600'
       TYPESENSE_HOST_PORT: '443'
   backend-sync-staging:
     memory: 6Gi
@@ -38,7 +35,6 @@ cloud_run:
       HTTP_POST_TIMEOUT: '600'
       HTTP_SYNC_JOBS_RUN_TIMEOUT: '1500'
       LANGCHAIN_TRACING_V2: 'false'
-      MEMORY_MODE: 'off'
     # Replica counts are on contract (i)'s staging allowlist: lane 2's deploy.sh sizes staging.
     max_instances: 20
   backend-sync-backfill-staging:
@@ -59,7 +55,6 @@ cloud_run:
       LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED: 'true'
       LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED: 'true'
       MEETING_NOTES_EVIDENCE_WAIT_SECONDS: '25'
-      MEMORY_MODE: 'off'
       TYPESENSE_HOST_PORT: '443'
     max_instances: {owner: none, floor: 8, ceiling: 40}
   backend-integration-staging:
@@ -81,7 +76,6 @@ cloud_run:
       HTTP_DEFAULT_TIMEOUT: '600'
       HTTP_GET_TIMEOUT: '30'
       LANGCHAIN_TRACING_V2: 'false'
-      MEMORY_MODE: 'off'
       TYPESENSE_HOST_PORT: '443'
 
 cloud_tasks:

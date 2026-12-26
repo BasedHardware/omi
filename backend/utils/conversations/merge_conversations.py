@@ -16,6 +16,7 @@ from config.record_wal_storage import canonical_regional_bucket
 
 import copy
 import functools
+import json
 import random
 import time
 import uuid
@@ -57,6 +58,8 @@ from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled, is_conversation_batch_purge_dispatch_configured
+from utils.other.audio_framed_projection import upload_projection
+from utils.other.audio_outbox import AudioReceipt, copy_framed_capture
 from utils.other.storage import (
     compute_audio_files_fingerprint,
     delete_conversation_audio_files,
@@ -222,6 +225,13 @@ def validate_merge_compatibility(
 
     warning_msg = "; ".join(warnings) if warnings else None
     return True, None, warning_msg
+
+
+def _earlier_sources(conversations: List[Dict]) -> List[str]:
+    """What the sources were themselves merged from. Their rows go, and a later deletion must still find the result."""
+    merges = [(conv.get('external_data') or {}).get('merge_metadata') or {} for conv in conversations]
+    keys = ('source_conversation_ids', 'earlier_source_ids')
+    return sorted({cid for merge in merges for key in keys for cid in merge.get(key) or []})
 
 
 def perform_merge_async(
@@ -399,6 +409,7 @@ def perform_merge_async(
         merge_metadata = {
             "merged_at": datetime.now(timezone.utc).isoformat(),
             "source_conversation_ids": conversation_ids,
+            "earlier_source_ids": _earlier_sources(sorted_convs),
             "source_details": [
                 {
                     "id": c["id"],
@@ -512,6 +523,14 @@ def perform_merge_async(
         ):
             # Undo receipts now name the merged record. Recovery must retain it.
             failure_phase = MergeFailurePhase.SOURCE_DELETION_STARTED
+
+        # Before the held effects write its tasks, so that they repeat none of the owner's. Twice: a source can hold
+        # a task equal to one that only a later source brings.
+        for conv in sorted_convs * 2:
+            try:
+                _keep_touched_tasks(uid, conv['id'], new_conversation_id)
+            except Exception as e:  # Removing the source below does it again, and stops if it can't.
+                logger.error(f"Error keeping touched tasks of {conv['id']}: {e}")
 
         # transfer() returns only once committed, so failure handling now keeps the merged
         # record; had it raised, the rollback would have deleted it. Announce it only now.
@@ -783,19 +802,11 @@ def _copy_audio_chunks_for_merge(
     deletion_attempt: Optional[int] = None,
 ) -> List[AudioFile]:
     """
-    Copy audio chunks from all source conversations to new conversation.
+    Copy source audio and build AudioFile records under the merged conversation.
 
-    Audio chunks are stored in GCS at:
-        chunks/{uid}/{conversation_id}/{timestamp}.bin  (or .enc for encrypted)
-        chunks/{uid}/{conversation_id}/{first_ts}-{last_ts}.batch.bin  (batch blobs)
-
-    The filenames contain absolute Unix timestamps (when chunk was recorded).
-    We preserve original filenames to maintain both single-chunk and batch blob naming.
-
-    Strategy:
-    - Copy all chunks from all conversations to new conversation path
-    - Preserve original filenames (handles single and batch blobs)
-    - Create AudioFile records from the copied chunks
+    Single and batch filenames preserve absolute Unix timestamps. Framed batches
+    also need a new receipt because their playback times come from the manifest
+    that will be deleted with the source.
 
     Args:
         uid: User ID
@@ -807,6 +818,7 @@ def _copy_audio_chunks_for_merge(
         deletion_attempt: Set, to the attempt number, when the caller deletes the sources next.
             Every source is then listed before anything is copied, and stored audio the listing
             skipped must be covered by another copy or the merge stops with its sources intact.
+            Audio that only its time covers is stored under the new conversation as well.
 
     Returns:
         List of AudioFile objects
@@ -839,14 +851,15 @@ def _copy_audio_chunks_for_merge(
         # into _handle_merge_failure, which runs before any source is deleted. For the same reason a
         # failed raw-archive listing raises rather than returning only the legacy chunks.
         identity = {'source_identity': True} if skip_existing else {}
-        return list_audio_chunks(uid, conv_id, require_archive=True, **identity, **collect)
+        return list_audio_chunks(uid, conv_id, require_archive=True, source_metadata=True, **identity, **collect)
 
     checked: List[Tuple[List[Dict], List[Dict]]] = []
+    carried: List[List[Dict]] = []
     if deletion_attempt is not None:
         for conv in conversations:
             skipped: List[Dict] = []
             checked.append((listing(conv["id"], skipped=skipped), skipped))
-        require_skipped_audio_covered(
+        carried = require_skipped_audio_covered(
             checked,
             attempt=deletion_attempt,
             read_chunk=lambda chunk: stored_chunk_pcm(
@@ -854,6 +867,7 @@ def _copy_audio_chunks_for_merge(
             ),
         )
 
+    copied_projections: Dict[Tuple[str, str], AudioReceipt] = {}
     for index, conv in enumerate(conversations):
         conv_id = conv["id"]
         for chunk in checked[index][0] if checked else listing(conv_id):
@@ -874,12 +888,33 @@ def _copy_audio_chunks_for_merge(
             if name not in buckets:
                 buckets[name] = _get_storage_client().bucket(name)
             target = buckets[name]
+            if 'framed_receipt' in chunk.get('metadata', {}):
+                # One projection can have several disjoint spans. Copy its complete window only once.
+                key = (name, chunk['path'])
+                if key not in copied_projections:
+                    copied_projections[key] = _merge_framed_projection(uid, new_conversation_id, target, bucket, chunk)
+                continue
             source_blob = target.blob(chunk["path"])
             if not skip_existing:
                 _copy_chunk_with_backoff(uid, target, source_blob, new_path, source_generation=chunk.get('generation'))
             else:
                 identity = _copied_source_identity(chunk)
                 _copy_bridge_chunk(uid, target, source_blob, new_path, identity, existing_in(name).get(new_path))
+
+    # Audio the listing left out. No playback reader finds these copies.
+    if checked:
+        from utils.conversations.merge_carried_audio import carry_audio
+
+        unlisted = [item for items in carried for item in items]
+        private = _get_storage_client().bucket(private_cloud_sync_bucket)
+        carry_audio(
+            uid,
+            new_conversation_id,
+            unlisted,
+            [conv["id"] for conv in conversations],
+            private,
+            copied_projections.values(),
+        )
 
     # Create AudioFile records from copied chunks
     files: List[AudioFile] = []
@@ -895,6 +930,26 @@ def _copy_audio_chunks_for_merge(
         if strict and not files:
             raise RuntimeError('merge copied audio but produced no playable AudioFile')
     return files
+
+
+def _merge_framed_projection(uid: str, target_id: str, bucket: Any, private_bucket: Any, chunk: Dict) -> AudioReceipt:
+    """Return the source pins only after both the target capture and its projection have committed."""
+    pcm = stored_chunk_pcm(bucket, uid, chunk)
+    if pcm is None:
+        raise ValueError('unreadable framed projection')
+    source = AudioReceipt(**json.loads(chunk['metadata']['framed_receipt']))
+    receipt = copy_framed_capture(uid, source, target_id)
+    upload_projection(
+        bucket,
+        private_bucket,
+        uid,
+        target_id,
+        [{'data': pcm, 'custody_receipt': receipt.to_dict()}],
+        'enhanced' if chunk['path'].endswith('.enc') else 'standard',
+        receipt.sample_rate,
+        owner_storage_write_gate,
+    )
+    return source
 
 
 def _merge_regional_raw_chunk(uid: str, source_id: str, target_id: str, chunk: Dict) -> None:
@@ -1095,11 +1150,28 @@ def _cancel_open_dated_task_reminders(uid: str, items: List[Dict]) -> None:
             )
 
 
-def _delete_conversation_tasks(uid: str, conversation_id: str) -> None:
-    """Delete a conversation's tasks with their reminders and vectors. Raises only if a task may still be there."""
+def _keep_touched_tasks(uid: str, source_id: str, target_id: str, *, removing: bool = False) -> List[Dict]:
+    """Give the tasks its owner touched to the merged conversation. Returns the source's other tasks."""
+    from utils.conversations.action_item_refresh import carry_touched
+
+    copies, rest = carry_touched(uid, source_id, target_id, removing=removing)
+    _forget_deleted_tasks(uid, target_id, copies)
+    return rest
+
+
+def _delete_conversation_tasks(uid: str, conversation_id: str, merged_into: Optional[str] = None) -> None:
+    """Delete a conversation's tasks with their reminders and vectors. Raises only if a task may still be there.
+
+    A merge source first gives the tasks its owner touched to the merged conversation.
+    """
     # Import here to avoid circular imports
     import database.action_items as action_items_db
 
+    if merged_into:
+        _forget_deleted_tasks(
+            uid, conversation_id, _keep_touched_tasks(uid, conversation_id, merged_into, removing=True)
+        )
+        return
     # Read them first: a deleted row can still own a client-scheduled reminder, and the client only cancels
     # it on the deletion data message (#5085), so the merge has to send one per open dated task, like the
     # conversation delete path does.
@@ -1200,7 +1272,13 @@ def delete_conversation_with_sync_sources(
     row = (
         conversation_row
         if conversation_row is not None
-        else read_product_conversation(conversations_db.get_conversation, uid, conversation_id) or {}
+        else read_product_conversation(
+            # A merged source was copied already, and an interrupted delete can have taken its transcript.
+            conversations_db.get_conversation_raw_snapshot if merged_into else conversations_db.get_conversation,
+            uid,
+            conversation_id,
+        )
+        or {}
     )
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
@@ -1211,7 +1289,9 @@ def delete_conversation_with_sync_sources(
             # prefix is removed. Leave the cascade retryable on write failure.
             # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
             if not (merged_into and _go_bound(uid, source_id)):
-                conversation_tombstones.record_deletion(uid, source_id)
+                conversation_tombstones.record_deletion(
+                    uid, source_id, **({'kept_by_merge': True} if merged_into else {})
+                )
             _delete_conversation_and_related_data(
                 uid,
                 source_id,
@@ -1297,10 +1377,10 @@ def _delete_conversation_and_related_data(
         raise
 
     try:
-        _delete_conversation_tasks(uid, conversation_id)
+        _delete_conversation_tasks(uid, conversation_id, merged_into)
     except Exception as e:
         logger.error(f"Error deleting action items for {conversation_id}: {e}")
-        if retain_capture:
+        if retain_capture or merged_into:
             raise
 
     if retain_capture:

@@ -39,12 +39,20 @@ extension AppState {
     await conversationRepository.loadMore()
   }
 
+  /// Say that a change was not saved. A cancelled one was replaced by a newer action or account.
+  private func noticeFailedChange(_ message: String, _ error: Error) {
+    guard !(error is CancellationError) else { return }
+    OmiToastCenter.shared.notice(message, systemImage: "exclamationmark.triangle")
+  }
+
   /// Optimistically update star state, then settle from the canonical mutation response.
   func setConversationStarred(_ conversationId: String, starred: Bool) async {
     do {
       try await conversationRepository.setStarred(id: conversationId, starred: starred)
+      conversationChanged.send((id: conversationId, deleted: false))
     } catch {
       logError("Conversations: Failed to update starred state", error: error)
+      noticeFailedChange("Couldn't change the star. Try again.", error)
     }
   }
 
@@ -132,39 +140,48 @@ extension AppState {
       return folder
     } catch {
       logError("Folders: Failed to create folder", error: error)
+      if generation == ownerScopeGeneration { noticeFailedChange("Couldn't create the folder. Try again.", error) }
       return nil
     }
   }
 
   /// Delete a folder
-  func deleteFolder(_ folderId: String, moveToFolderId: String? = nil) async {
+  @discardableResult
+  func deleteFolder(_ folderId: String, moveToFolderId: String? = nil) async -> Bool {
     let generation = ownerScopeGeneration
     do {
       try await APIClient.shared.deleteFolder(id: folderId, moveToFolderId: moveToFolderId)
-      guard generation == ownerScopeGeneration else { return }
+      guard generation == ownerScopeGeneration else { return false }
       folders.removeAll { $0.id == folderId }
       if selectedFolderId == folderId {
         selectedFolderId = nil
       }
       log("Folders: Deleted folder \(folderId)")
+      return true
     } catch {
       logError("Folders: Failed to delete folder", error: error)
+      if generation == ownerScopeGeneration { noticeFailedChange("Couldn't delete the folder. Try again.", error) }
+      return false
     }
   }
 
   /// Update a folder
-  func updateFolder(_ folderId: String, name: String?, description: String?, color: String?) async {
+  @discardableResult
+  func updateFolder(_ folderId: String, name: String?, description: String?, color: String?) async -> Bool {
     let generation = ownerScopeGeneration
     do {
       let updated = try await APIClient.shared.updateFolder(
         id: folderId, name: name, description: description, color: color)
-      guard generation == ownerScopeGeneration else { return }
+      guard generation == ownerScopeGeneration else { return false }
       if let index = folders.firstIndex(where: { $0.id == folderId }) {
         folders[index] = updated
       }
       log("Folders: Updated folder \(folderId)")
+      return true
     } catch {
       logError("Folders: Failed to update folder", error: error)
+      if generation == ownerScopeGeneration { noticeFailedChange("Couldn't change the folder. Try again.", error) }
+      return false
     }
   }
 
@@ -172,18 +189,25 @@ extension AppState {
   func moveConversationToFolder(_ conversationId: String, folderId: String?) async {
     do {
       try await conversationRepository.moveToFolder(id: conversationId, folderId: folderId)
+      conversationChanged.send((id: conversationId, deleted: false))
       log("Folders: Moved conversation \(conversationId) to folder \(folderId ?? "none")")
     } catch {
       logError("Folders: Failed to move conversation to folder", error: error)
+      noticeFailedChange("Couldn't move the conversation. Try again.", error)
     }
   }
 
   /// Optimistically update title, then settle from the canonical mutation response.
-  func updateConversationTitle(_ conversationId: String, title: String) async {
+  @discardableResult
+  func updateConversationTitle(_ conversationId: String, title: String) async -> Bool {
     do {
       try await conversationRepository.updateTitle(id: conversationId, title: title)
+      conversationChanged.send((id: conversationId, deleted: false))
+      return true
     } catch {
       logError("Conversations: Failed to update title", error: error)
+      noticeFailedChange("Couldn't rename the conversation. Try again.", error)
+      return false
     }
   }
 
@@ -232,7 +256,14 @@ extension AppState {
   func deleteConversation(_ conversationId: String) async -> ConversationDeleteOutcome {
     do {
       let outcome = try await conversationRepository.delete(id: conversationId)
-      if outcome.succeeded { HomeFailurePlacementStore.shared.forget(conversationId) }
+      if outcome.succeeded {
+        HomeFailurePlacementStore.shared.forget(conversationId)
+        // The server removes this conversation's memories with it.
+        NotificationCenter.default.post(
+          name: .conversationDeleted, object: nil,
+          userInfo: ["conversationId": conversationId, "localOnly": true])
+        conversationChanged.send((id: conversationId, deleted: true))
+      }
       return outcome
     } catch {
       logError("Conversations: Failed to delete conversation", error: error)
@@ -402,6 +433,15 @@ extension AppState {
     return updated
   }
 
+  /// Give segments shown under a placeholder person the id the server created for them.
+  static func replacingSpeaker(
+    _ placeholderId: String, with personId: String, in conversation: ServerConversation
+  ) -> ServerConversation {
+    let targets = conversation.transcriptSegments.filter { $0.personId == placeholderId }.map(\.id)
+    guard !targets.isEmpty else { return conversation }
+    return assigningSpeaker(conversation, targets: targets, personId: personId, isUser: false)
+  }
+
   /// The local SQLite cache survives restarts and carries assignments for pending sessions.
   /// - Returns: whether the SQLite write actually updated at least one segment.
   ///   False means nothing durable holds the assignment (no local session, no
@@ -488,6 +528,8 @@ extension AppState {
       backendConversationId: currentBackendConversationId ?? pendingBackendConversationId,
       sessionId: currentSessionId
     )
+    let owner = RecordingOwnerScope.binding
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     let ownerGeneration = ownerScopeGeneration
     let generation = recordingGeneration
     let useLocalSTT = sttSession.useLocalSTT
@@ -506,16 +548,21 @@ extension AppState {
       context: context,
       isCurrent: isCurrent,
       persistBackend: { backendId in
-        let updated = try await APIClient.shared.assignConversationSpeaker(
-          conversationId: backendId, speakerId: speakerId, personId: personId)
+        guard let session else { throw APIError.unauthorized }
+        let updated = try await RecordingOwnerScope.$authorization.withValue(session) {
+          try await APIClient.shared.assignConversationSpeaker(
+            conversationId: backendId, speakerId: speakerId, personId: personId)
+        }
         guard updated.id == backendId else { throw APIError.invalidResponse }
         return updated.transcriptSegments
           .filter { $0.speakerId == speakerId && $0.personId == personId && !$0.isUser }
           .compactMap(\.id)
       },
       persistLocal: { sessionId in
-        try await TranscriptionStorage.shared.updateLiveSpeakerAssignment(
-          sessionId: sessionId, speakerId: speakerId, personId: personId)
+        try await RecordingOwnerScope.$ownerID.withValue(owner) {
+          try await TranscriptionStorage.shared.updateLiveSpeakerAssignment(
+            sessionId: sessionId, speakerId: speakerId, personId: personId)
+        }
       },
       flushPendingWrites: { await flushTranscriptPersistence() },
       notifySocket: { [weak self] segmentIds in

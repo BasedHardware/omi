@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-connect-apple-watch.png",
+      "platform": "mobile-ios",
+      "description": "Connect page on iOS 18+ with a paired Watch: the Connect Apple Watch row under Add Device. Rendered by a widget test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-connect-apple-watch-install.png",
+      "platform": "mobile-ios",
+      "description": "Install prompt after tapping the row when Omi is not on the Watch. Rendered by a widget test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

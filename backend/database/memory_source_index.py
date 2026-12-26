@@ -179,7 +179,7 @@ def store(uid: str, observed: Snapshot, conversation_ids: Iterable[str], *, fire
 
 
 def _conversation_sources(record: Any) -> Iterator[str]:
-    """Every conversation id ``_names`` can match for this historical record."""
+    """Every conversation id ``names`` can match for this historical record."""
     if isinstance(record.memory.conversation_id, str):
         yield record.memory.conversation_id
     for evidence in record.memory.evidence:
@@ -187,7 +187,8 @@ def _conversation_sources(record: Any) -> Iterator[str]:
             yield evidence.source_id
 
 
-def _names(record: Any, conversation_id: str) -> bool:
+def names(record: Any, conversation_id: str) -> bool:
+    """Whether this live historical record cites the conversation."""
     return record.memory.conversation_id == conversation_id or any(
         evidence.source_type == "conversation" and evidence.source_id == conversation_id
         for evidence in record.memory.evidence
@@ -234,4 +235,4 @@ def retraction_historical_ids(
         )
     EVENTS.labels(event='retraction_scan', outcome=outcome).inc()
     logger.info('event=memory_retraction_historical_scan outcome=%s uid=%s rows=%d', outcome, uid, len(records))
-    return [record.memory.id for record in records if _names(record, conversation_id)]
+    return [record.memory.id for record in records if names(record, conversation_id)]

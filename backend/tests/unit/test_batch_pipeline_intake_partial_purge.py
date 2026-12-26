@@ -83,6 +83,7 @@ PER_UNIT_FIELDS = {
     'record_partial_parent',
 }
 UPLOAD_FIELDS = {
+    'archive_cut',
     'owner_id',
     'owner_key',
     'content_id',
@@ -98,6 +99,7 @@ UPLOAD_FIELDS = {
     'record_partial_page',
     'record_partial_content',
     'server_batch_only',
+    'held_accepted_at',  # When the whole held upload was accepted, not a unit's own time.
 }
 WRITERS = ('utils/batch_pipeline/intake.py', 'utils/batch_pipeline/record_partial.py', 'utils/batch_pipeline/live.py')
 

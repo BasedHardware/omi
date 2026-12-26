@@ -634,11 +634,15 @@ Respond with ONLY valid JSON. Do not include any other text or comments."""
                 response = response[4:]
         response = response.strip()
 
-        # Try to repair common JSON issues from LLM
-        response = re.sub(r':\s*\\"([^"]*)\\"', r': "\1"', response)
-        response = response.replace('\\"', '"')
+        try:
+            payload = json.loads(response)
+        except json.JSONDecodeError:
+            # Try to repair common JSON issues from LLM. Only then: this breaks a correctly escaped quote.
+            response = re.sub(r':\s*\\"([^"]*)\\"', r': "\1"', response)
+            response = response.replace('\\"', '"')
+            payload = json.loads(response)
 
-        summary_data = DailySummaryPayload.model_validate(json.loads(response))
+        summary_data = DailySummaryPayload.model_validate(payload)
 
         # Helper to map conversation number to ID
         def get_convo_id(num: Any):

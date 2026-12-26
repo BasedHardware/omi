@@ -19,6 +19,18 @@ checks:
     triggers: ["scripts/check_backend_test_imports_prod.py", "scripts/test_check_backend_test_imports_prod.py", "scripts/backend_test_imports_prod_baseline.txt", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Verify the import check against a copied endpoint and real backend tests"
+  - id: real-clock-budget
+    command: ["python3", "backend/scripts/check_real_clock_budget.py", "--changed-files", "{changed_files}"]
+    triggers: ["backend/tests/**/*.py", "backend/scripts/check_real_clock_budget.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.11
+    reason: "SCA-9202: #30441 gave production code a sub-0.5 s real-clock budget and learned it only when the merge queue ejected it; scans the changed test files only (measured in CI: 0.10s Hygiene job 160524147855, 0.11s Stage 1 job 160524155078)"
+  - id: real-clock-budget-tree
+    command: ["python3", "backend/scripts/check_real_clock_budget.py"]
+    triggers: ["backend/tests/unit/real_clock_budget_allowlist.txt", "backend/scripts/check_real_clock_budget.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9202: an allowlist or scanner edit can change the verdict of any backend test file, so scan them all"
   - id: pr-branch-owner-guard-tests
     command: ["python3", "scripts/test_check_pr_branch_owner.py"]
     triggers: ["scripts/check_pr_branch_owner.py", "scripts/test_check_pr_branch_owner.py", "scripts/pre-push-singleflight", "scripts/install-git-hooks.sh", ".githooks/pre-push", ".github/checks-manifest.yaml"]
@@ -70,6 +82,11 @@ checks:
     triggers: [".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
     lanes: ["local", "ci"]
     reason: "SCA-2149: image.digest-only Helm overrides would activate 28 levers over the approved live empty map; execute the guarded image-only primitive against private-runtime and drift fixtures"
+  - id: record-seal-plan-tests
+    command: ["python3", ".github/scripts/test_record_seal_plan.py"]
+    triggers: [".github/scripts/record_seal_plan.py", ".github/scripts/test_record_seal_plan.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/scripts/admit_producer_proof.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-11128: enforce dry-run-only admission and reviewed worker template bindings"
   - id: worker-env-only-tests
     command: ["python3", ".github/scripts/test_worker_env_only.py"]
     triggers: [".github/scripts/worker_env_only.py", ".github/scripts/worker_env_fixture_inverse.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
@@ -306,7 +323,7 @@ checks:
     reason: "Registry extraction, uniqueness, date warnings, retirement and rendered-doc drift must remain covered by hermetic fixtures"
   - id: posthog-flag-sync-fixtures
     command: ["python3", "scripts/test_posthog_flag_sync.py"]
-    triggers: ["config/feature-flags.yaml", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", ".github/checks-manifest.yaml"]
+    triggers: ["config/feature-flags.yaml", "backend/config/refused_flag_rules.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PostHog sync remains read-only by default and creation may only arm a missing kill switch at zero percent"
   - id: openfoodfacts-robustness-and-coercion-tests
@@ -394,6 +411,11 @@ checks:
     triggers: ["plugins/omi-plugin-sdk/**", "plugins/main.py", "plugins/scripts/check_plugin_boundaries.py", "plugins/test_plugin_boundaries.py"]
     lanes: ["local", "ci"]
     reason: "omi-plugin-sdk stays models-only (its FastAPI helpers were removed July 2026) and the legacy plugins/main.py route surface stays frozen"
+  - id: plugin-log-content
+    command: ["python3", "plugins/test_log_line_contents.py"]
+    triggers: ["plugins/**/*.py", "web/personas-open-source/src/app/api/store-facts/route.ts"]
+    lanes: ["local", "ci"]
+    reason: "plugin log lines carry ids, counts and lengths"
   - id: whoop-measurements-tests
     command: ["python3", "plugins/omi-whoop-app/test_main.py"]
     triggers: ["plugins/omi-whoop-app/**"]
@@ -1819,7 +1841,7 @@ checks:
     reason: "Play flipped changesNotSentForReview five times by 2026-11-21; android-internal-auto publishes without it and retries held only on Play's held instruction, recording the mode for the dispatcher"
   - id: android-resign-contract
     command: ["python3", ".github/scripts/test_resign_codemagic_bundle.py"]
-    triggers: [".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/workflows/android_resign_upload.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/scripts/codemagic_cli_requirements.txt", ".github/workflows/android_resign_upload.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the re-sign run holds the Play upload key in a public repository, so its main-only start, off-by-default upload, content comparison, full fingerprint check and key cleanup must stay pinned"
   - id: android-upload-key-copy-contract

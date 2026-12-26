@@ -10,7 +10,7 @@ import time
 from collections import Counter as Tally
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
@@ -34,6 +34,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_wr
 from database.batch_pipeline_store import FirestoreStore
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database.record_projection_rebuild import go_only as _go_only
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.batch_pipeline import go_session, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.contracts import Priority, WorkItem
@@ -61,7 +62,7 @@ SESSIONS = Counter(
 LISTINGS = Counter(
     'omi_go_session_audio_listings_total', 'Bucket listings made by Go Batch playable audio saves (class A operations)'
 )
-# What workerd records for a piece. ``conflict``: its name holds other or unidentified audio, which is left alone.
+# What workerd records for a piece. ``conflict``: no free name within 5 ms; stored audio is left alone.
 # ``no_retained_text``: the conversation holds none of its words now. Both stay owed and are looked at again
 # whenever their session is saved. ``staged_missing`` is final: there is nothing left to save from.
 STATE = {'stored': 'saved', 'present': 'saved'}
@@ -73,12 +74,13 @@ SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'sta
 # ``handed_back``: the saver stored the pieces, and Cloud Run is asked to list them with the conversation's raw audio.
 OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
-# ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played.
+# ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played. Also one
+# that is hidden as from before pairing (``before_pairing``): a hidden recording is not saved.
 # ``unlisted_card``: a manual merge made the target a v3 card without a recording, and nothing lists audio saved there
 # after the merge: ``persist_sync_playback`` skips cards, and the pieces a merge copied name files fixed at the merge.
 # Unlike the others these two are looked at again whenever the session is saved.
 REFUSED = ('gone', 'sync_off', 'row_sync_off', 'unlisted_card', 'unsupported_protection')
-# Why a row's own off was kept: ``_kept_off`` and ``_correct``.
+# Why a row's own off was kept: ``_kept_off`` and ``_correct``. ``before_pairing`` is hidden, whatever its flag says.
 ROW_SYNC_OFF = (
     'joined',
     'merged',
@@ -89,6 +91,7 @@ ROW_SYNC_OFF = (
     'unattributed',
     'unproven',
     'disabled',
+    'before_pairing',
 )
 CORRECT_ENV = 'GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED'
 UNIT = 'final:batch:'  # Before a piece's key on its lines. Python batch uses it for its own units too.
@@ -160,6 +163,12 @@ def _target(client, uid, session, conversation_id) -> tuple[str, str, dict | Non
     return 'unresolved', conversation_id, None
 
 
+def in_place(uid: str, session: str, conversation_id: str) -> bool:
+    """Whether the session's own conversation is there: not deleted, and not merged into another."""
+    state, target, _ = _target(get_firestore_client(), uid, session, conversation_id)
+    return state in ('live', 'merging') and target == conversation_id
+
+
 def _live(conversation_id, row) -> tuple[str, str, dict]:
     merging = row.get('status') == 'merging' or row.get('merge_job_id')
     return ('merging' if merging else 'live'), conversation_id, row
@@ -187,7 +196,7 @@ def _merged(row) -> bool:
 def _kept_off(uid, session, conversation_id, row, keys) -> str | None:
     """Why the row's own off stays, or None when only an earlier summary's default can have written it.
 
-    Go refuses to create a row while its owner's sync is off, and a session's piece keys name nobody else's speech.
+    Go takes audio only while its owner's sync is on, and a session's piece keys name nobody else's speech.
     """
     if conversation_id != session:
         return 'joined'
@@ -287,7 +296,7 @@ def _parts(retained, segments: int) -> list[tuple[float, float]] | None:
     return [(s['start'], s['end']) for s in retained if s['end'] > s['start']]
 
 
-def _save_piece(save: '_Save', piece: dict) -> str:
+def _save_piece(save: 'Save', piece: dict) -> str:
     """What happened to one piece: a member of ``SETTLED``, ``failed`` or a refusal by the owner."""
     start, end, key = piece['capture_start'], piece['capture_end'], piece['key']
     if not piece['segments']:
@@ -310,7 +319,7 @@ def _save_piece(save: '_Save', piece: dict) -> str:
         return _would_store(save, item, parts, end - start)
     try:
         try:
-            wav = fetch_session_audio(save.artifacts, item)
+            wav = save.fetch(item)
         except NotFound:
             return 'staged_missing'
         cuts = piece_audio.slices(wav, start, parts)
@@ -321,7 +330,7 @@ def _save_piece(save: '_Save', piece: dict) -> str:
         save.level = level
         save.owe()
         created = lambda blob: save.unchecked.append((key, blob))
-        results = [piece_audio.store(save.uid, save.target, at, pcm, save.level, created) for at, pcm in cuts]
+        results = [save.store(at, pcm, created) for at, pcm in cuts]
     except Exception as error:
         if transient(error):
             raise
@@ -334,14 +343,10 @@ def _save_piece(save: '_Save', piece: dict) -> str:
 def _would_store(save, item, parts, duration) -> str:
     """The dry run of one piece: the staged object must exist, and a stored one match in start and length."""
     bucket = storage.get_private_cloud_sync_bucket()
-    results = set()
-    for a, b in parts or [(0.0, duration)]:
-        at = item.capture_at + a
-        found = [
-            piece_audio.compare(bucket, name, at, round((b - a) * 16000))
-            for name in piece_audio.names(save.uid, save.target, at, save.level)
-        ]
-        results.add(next((f for f in found if f), 'stored'))
+    results = {
+        piece_audio.would_store(bucket, save.uid, save.target, item.capture_at + a, round((b - a) * 16000), save.level)
+        for a, b in parts or [(0.0, duration)]
+    }
     if 'stored' in results:
         name, _, generation = item.audio_uri.partition('#')
         if not save.artifacts.bucket.blob(name.split('/', 3)[3], generation=int(generation)).exists():
@@ -349,19 +354,31 @@ def _would_store(save, item, parts, duration) -> str:
     return next(r for r in ('conflict', 'stored', 'present') if r in results)
 
 
-class _Save:
+class Save:
     """One save of one session into the live conversation that holds its words."""
 
     def __init__(self, client, uid, session, origin, target, row, level, dry_run, deadline, last_try=False):
         self.last_try = last_try
         self.client, self.uid, self.session, self.origin, self.target = client, uid, session, origin, target
         self.row, self.level, self.dry_run, self.deadline = row, level, dry_run, deadline
-        self.segments = _segments(uid, row)
+        self.segments = self.lines_of(row)
         self.artifacts = artifacts_for(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         self.counts: Tally[str] = Tally()
         self.obligation: str | None = None
         self.states: dict[str, str] = {}  # What is still to be recorded.
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
+
+    def lines_of(self, row: dict) -> list[dict]:
+        return _segments(self.uid, row)
+
+    def target_now(self) -> tuple[str, str, dict | None]:
+        return _target(self.client, self.uid, self.session, self.origin)
+
+    def fetch(self, item: _Piece) -> bytes:
+        return fetch_session_audio(self.artifacts, item)
+
+    def store(self, start: float, pcm: bytes, created: Callable[[Any], None]) -> str:
+        return piece_audio.store(self.uid, self.target, start, pcm, self.level, created)
 
     def owe(self) -> None:
         """Written before the first upload. A delete and a manual merge owe their own later erasures, but an account
@@ -370,10 +387,13 @@ class _Save:
         if self.obligation is None:
             self.obligation = session_audio_purge_jobs.owe(self.uid, self.target)
 
+    def policy(self) -> tuple[str | None, str]:
+        return _policy(self.client, self.uid, self.row)
+
     def check_owner(self) -> tuple[str | None, str]:
-        """``_policy`` now. The owner may have turned sync off while the last piece was uploaded, so what this save
+        """``policy`` now. The owner may have turned sync off while the last piece was uploaded, so what this save
         wrote since the previous look is then erased: those generations only, never an object it found."""
-        refusal, level = _policy(self.client, self.uid, self.row)
+        refusal, level = self.policy()
         if refusal == 'sync_off' and self.unchecked:
             with storage.audio_purge_gate(self.uid):
                 for _, blob in self.unchecked:
@@ -405,7 +425,7 @@ class _Save:
         """Only a target that is still the same live conversation after a write may be recorded."""
         if self.obligation is None:
             return None
-        state, now, _ = _target(self.client, self.uid, self.session, self.origin)
+        state, now, _ = self.target_now()
         if (state, now) == ('live', self.target):
             return None
         return 'merging' if state == 'merging' else 'target_changed'
@@ -434,7 +454,8 @@ class _Save:
         back in the next save, so ending on those alone could repeat the same save for ever.
         """
         advanced = False
-        for piece in pieces:
+        # The shorter of two pieces with one start goes first: the longer then adds only the rest, if it is the same sound.
+        for piece in sorted(pieces, key=lambda p: (p['capture_start'], p['capture_end'])):
             result = _save_piece(self, piece)
             if result in REFUSED:
                 return self._moved() or result
@@ -505,17 +526,30 @@ def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tupl
     return _mark_synced(client, uid, session, target, keys, dry_run=dry_run)
 
 
-def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = False) -> dict[str, int]:
-    """Save what is missing and settle it with workerd. Raises when the request must be retried.
+@dataclass
+class Attempt:
+    outcome: str
+    counts: Tally[str]
+    states: dict[str, str]  # The piece states that are still to be recorded.
+    kept: str | None  # Why the row's own off stayed.
+    corrected: dict[str, int]
 
-    ``dry_run`` checks every piece the same way and writes nothing. It counts a row it would correct as corrected.
+
+def attempt(
+    uid: str,
+    session: str,
+    origin: str,
+    pieces: list[dict],
+    deadline: float,
+    *,
+    dry_run: bool = False,
+    last_try: bool = False,
+    make: Callable[..., Save] = Save,
+) -> Attempt:
+    """Store these pieces where the session's words are now. Settling the outcome with workerd is the caller's.
+
+    Past ``deadline`` it ends early: pieces that are in neither ``counts`` nor ``states`` were not looked at.
     """
-    deadline = time.monotonic() + SAVE_SECONDS
-    listed = go_session.unsaved_audio(uid, session)
-    if listed is None:
-        SESSIONS.labels('gone').inc()
-        return {'gone': 1}
-    origin, pieces = listed
     client = get_firestore_client()
     counts: Tally[str] = Tally()
     states: dict[str, str] = {}
@@ -523,7 +557,9 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
     state, target, row = _target(client, uid, session, origin)
     if state == 'live' and row is not None:
         outcome, level = _policy(client, uid, row)
-        if outcome is None and row.get('v3_derived'):
+        if outcome is None and is_pre_pairing_quarantined(row):
+            outcome, kept = 'row_sync_off', 'before_pairing'
+        elif outcome is None and row.get('v3_derived'):
             outcome = 'unlisted_card'
         if outcome is None:
             try:
@@ -536,7 +572,7 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
                 elif kept:
                     outcome = 'row_sync_off'
                 else:
-                    work = _Save(client, uid, session, origin, target, row, level, dry_run, deadline, last_try)
+                    work = make(client, uid, session, origin, target, row, level, dry_run, deadline, last_try)
                     counts = work.counts
                     outcome, states = work.run(pieces)
             except legal_holds.DestructiveOperationInProgress:
@@ -547,12 +583,29 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
                 outcome = 'blocked'  # A migration, a purge or a deletion grace period can still end.
     else:
         outcome = 'redirect_unresolved' if state == 'unresolved' else state
+    return Attempt(outcome, counts, states, kept, corrected)
+
+
+def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = False) -> dict[str, int]:
+    """Save what is missing and settle it with workerd. Raises when the request must be retried.
+
+    ``dry_run`` checks every piece the same way and writes nothing. It counts a row it would correct as corrected.
+    """
+    deadline = time.monotonic() + SAVE_SECONDS
+    listed = go_session.unsaved_audio(uid, session)
+    if listed is None:
+        SESSIONS.labels('gone').inc()
+        return {'gone': 1}
+    origin, pieces = listed
+    tried = attempt(uid, session, origin, pieces, deadline, dry_run=dry_run, last_try=last_try)
+    outcome, counts, states, kept, corrected = tried.outcome, tried.counts, tried.states, tried.kept, tried.corrected
     notes = {f'row_sync_off_{kept}': 1} if kept else {name: count for name, count in corrected.items() if count}
     if dry_run:
         return {**counts, **notes, outcome: 1}
     if outcome in REFUSED:
         states = {**{piece['key']: outcome for piece in pieces}, **states}
-    if outcome == 'row_sync_off':  # Speech without a player: the unsaved-share alert counts it.
+    # Speech without a player: the unsaved-share alert counts it, unless it is hidden.
+    if outcome == 'row_sync_off' and kept != 'before_pairing':
         PIECES.labels(outcome).inc(sum(1 for piece in pieces if piece['segments']))
     for name, count in counts.items():
         PIECES.labels(name).inc(count)

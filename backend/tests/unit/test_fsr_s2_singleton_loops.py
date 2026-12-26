@@ -378,7 +378,7 @@ class CountingFirestore:
         ]
 
 
-def test_read_count_five_replicas_ten_ticks_1000_to_200_documents(fleet, monkeypatch):
+def test_read_count_five_replicas_ten_ticks_1100_to_220_documents(fleet, monkeypatch):
     counts = []
     for enabled in (False, True):
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"singleton_loops":100}' if enabled else '{}')
@@ -395,7 +395,7 @@ def test_read_count_five_replicas_ten_ticks_1000_to_200_documents(fleet, monkeyp
                 )
             fleet.redis.advance(300)
         counts.append((client.queries, client.reads))
-    assert counts == [(500, 1000), (100, 200)]  # 80% fewer actual document reads.
+    assert counts == [(550, 1100), (110, 220)]  # 80% fewer actual document reads.
 
 
 def test_queue_scan_stops_and_never_publishes_after_lease_loss(fleet, monkeypatch):
@@ -437,13 +437,13 @@ def test_queue_publish_reconfirms_ownership_after_mid_scan_redis_error(
             fleet.redis.error = True
             leases.check_leader_lease()
             assert leases._current_permit.get().fail_open
-        if client.queries == 10:
+        if client.queries == 11:
             fleet.redis.error = not recovers
         return result
 
     monkeypatch.setattr(client, 'stream', stream)
     owner.run(lambda: ages.publish_all_queue_oldest_ready_ages(firestore_client=client, finalization_summary={}), 300)
-    assert client.queries == 10
+    assert client.queries == 11
     assert len(published) == expected
 
 
@@ -458,7 +458,7 @@ def test_queue_acquisition_outage_still_fails_open_and_publishes(fleet, monkeypa
         lambda: ages.publish_all_queue_oldest_ready_ages(firestore_client=client, finalization_summary={}), 300
     )
     assert len(published) == 1
-    assert client.reads == 20
+    assert client.reads == 22
 
 
 def test_follower_withdraws_previous_samples_only_when_ownership_is_lost(fleet):
@@ -490,6 +490,7 @@ def _main_loop_functions():
         '_conversation_batch_purge_reconcile_interval_seconds',
         '_periodic_conversation_batch_purge_reconcile',
         '_periodic_go_paid_release_reconcile',
+        '_periodic_account_analytics_erase',
     }
     module = ast.Module(
         body=[
@@ -508,6 +509,7 @@ def _main_loop_functions():
         'quiet_finalization_enabled': quiet_finalization_enabled,
         'is_conversation_batch_purge_dispatch_configured': lambda: True,
         'go_paid_release': SimpleNamespace(RECONCILE_INTERVAL_SECONDS=60),
+        'account_analytics_erasure': SimpleNamespace(RECONCILE_INTERVAL_SECONDS=300),
     }
     exec(compile(module, 'main_loop_functions', 'exec'), namespace)
     return namespace
@@ -562,6 +564,7 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
                 '_periodic_listen_finalization_reconcile',
                 '_periodic_conversation_batch_purge_reconcile',
                 '_periodic_go_paid_release_reconcile',
+                '_periodic_account_analytics_erase',
                 '_periodic_durable_queue_age_publish',
             ):
                 sleep_calls[0] = int(function == '_periodic_durable_queue_age_publish')
@@ -580,8 +583,9 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
     for sweep in ('audio_purges', 'late_sweeps'):
         assert [origin for name, origin in calls if name == sweep] == ['job:reconcile_conversation_batch_purges']
         calls = [(name, origin) for name, origin in calls if name != sweep]
-    # Paid releases have no startup drain: their loop starts only where workerd is configured.
-    expected = set(loops if periodic else loops[:-1]) - (set() if periodic else {'reconcile_go_paid_releases'})
+    # No startup drain for these: their loops start only where workerd or the PostHog erase key is configured.
+    host_limited = {'reconcile_go_paid_releases', 'reconcile_account_analytics_erases'}
+    expected = set(loops if periodic else loops[:-1]) - (set() if periodic else host_limited)
     assert {name for name, _ in calls} == expected
     assert len(calls) == len(expected)
     assert all(origin == f'job:{name}' for name, origin in calls)
@@ -641,7 +645,7 @@ def test_queue_dead_owner_replaced_and_real_sample_published_within_240s(
     original_stream = client.stream
 
     def slow_sample():
-        fleet.redis.advance(sample_seconds / 10)  # Ten actual status queries per sample.
+        fleet.redis.advance(sample_seconds / 11)  # Eleven actual status queries per sample.
         return original_stream()
 
     monkeypatch.setattr(client, 'stream', slow_sample)
@@ -665,10 +669,10 @@ def test_queue_dead_owner_replaced_and_real_sample_published_within_240s(
     namespace['asyncio'] = SimpleNamespace(sleep=sleep)
     with pytest.raises(SamplePublished):
         asyncio.run(namespace['_periodic_durable_queue_age_publish'](300))
-    assert published[1] - died_at == ttl + sample_seconds
-    assert published[1] - died_at <= 240
+    assert published[1] - died_at == pytest.approx(ttl + sample_seconds)
+    assert round(published[1] - died_at, 6) <= 240
     assert published[1] - sample_seconds < 300  # Never waited for the dead owner's cooldown.
-    assert client.reads == 40  # Two actual 20-document samples.
+    assert client.reads == 44  # Two actual 22-document samples.
 
 
 def test_queue_live_owner_heartbeat_preserves_cooldown_beyond_short_ttl(fleet):
@@ -724,7 +728,7 @@ def test_queue_lever_off_ignores_eligibility_and_ttl_and_uses_original_periodic_
         fleet.replica(leases.QUEUE_AGE_LOOP).run(
             lambda: ages.publish_all_queue_oldest_ready_ages(firestore_client=client, finalization_summary={}), 300
         )
-    assert client.reads == 40
+    assert client.reads == 44
     assert fleet.redis.calls == 0
     assert leases.poll_delay(300, queue_age=True) == 300
     namespace = _main_loop_functions()

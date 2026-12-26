@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
@@ -18,6 +19,11 @@ func TestRegistration(t *testing.T) {
 	for _, r := range u.Routes {
 		if seen[r.Pattern] || r.Policy.Deletion != apix.GateEnforced || len(r.Policy.Auth) < 1 || r.Policy.Auth[0] != apix.AuthFirebaseUser {
 			t.Fatal(r.Pattern)
+		}
+		if r.Pattern == "/v2/realtime/session" && r.Policy.RateLimit != (apix.RateLimit{
+			Name: "realtime:session", Subject: apix.SubjectUID, Max: 360, Window: time.Hour, Outage: apix.OutageRefuse,
+		}) {
+			t.Fatal(r.Policy.RateLimit)
 		}
 		seen[r.Pattern] = true
 	}

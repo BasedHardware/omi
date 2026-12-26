@@ -156,6 +156,36 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
+def removed_text_risk(uid: str, ids: set[str]) -> str | None:
+    """Whether text its owner blanked can survive in records made from these conversations.
+
+    Editing a line leaves the summary, memories, tasks and recap made from it unchanged. The flag only
+    narrows the read; the corrected text decides.
+    """
+    from database import conversations
+
+    if not all(names_a_document(key) for key in ids):
+        return 'unknown_source'
+    rows = conversations.db.collection('users').document(uid).collection('conversations')
+    docs = conversations.db.get_all(
+        [rows.document(key) for key in ids],
+        field_paths=['has_user_transcript_corrections'],
+        timeout=BATCH_READ_SECONDS,
+        retry=FIRESTORE_NO_RETRY,
+    )
+    found = {doc.id: doc.to_dict() or {} for doc in docs if doc.exists}
+    if found.keys() != ids:
+        return 'unknown_source'
+    corrected = {key for key, row in found.items() if row.get('has_user_transcript_corrections')}
+    if not corrected:
+        return None
+    read = conversations.get_conversations_by_id_without_photos(uid, sorted(corrected), include_discarded=True)
+    if {row['id'] for row in read if row.get('transcript_segments')} != corrected:
+        return 'unknown_source'
+    blanked = any(not (line.get('text') or '').strip() for row in read for line in row['transcript_segments'])
+    return 'blanked_line' if blanked else None
+
+
 class SourceRemoved(LookupError):
     """A message refers to a conversation its owner has deleted."""
 
@@ -194,7 +224,7 @@ def shared_summary_source_gone(uid: str, row: dict, *, client) -> bool:
     return _source_removed(uid, named, set(), client=client)
 
 
-def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False) -> set[str]:
+def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False, budget=None) -> set[str]:
     """Preserve the answer while removing unavailable supplemental references."""
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
     removed: set[str] = set()
@@ -206,7 +236,7 @@ def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool 
             # The text can quote the source, so removing the reference is not enough for a stranger.
             raise SourceRemoved()
     elif ids:
-        removed = deleted_ids(uid, ids, client=client)
+        removed = deleted_ids(uid, ids, client=client, budget=budget)
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:

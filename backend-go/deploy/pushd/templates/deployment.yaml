@@ -86,6 +86,15 @@ spec:
             {{- end }}
             {{- end }}
             {{- if eq .Values.custody "live" }}
+            {{- if .Values.recordRepairHold.enabled }}
+            - name: RECORD_REPAIR_HOLD_REVISION
+              value: {{ required "recordRepairHold.revision required" .Values.recordRepairHold.revision | quote }}
+            - name: RECORD_REPAIR_HOLD_MANIFEST_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "recordRepairHold.secretName required" .Values.recordRepairHold.secretName | quote }}
+                  key: RECORD_REPAIR_HOLD_MANIFEST_JSON
+            {{- end }}
             - {name: OMI_ENV_STAGE, value: {{ .Values.environment | quote }}}
             - {name: RECORD_PRODUCER_PROOF_COVERAGE, value: {{ .Values.recordProducerProofCoverage | quote }}}
             - {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ .Values.privateCloudBucket | quote }}}

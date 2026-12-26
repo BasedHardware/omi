@@ -10,7 +10,7 @@ from datetime import datetime
 from database._client import run_transactional
 from database.record_recovery_gate import target_allows_recovery
 from config.record_audio import record_identity
-from config.record_partial import MAX_SOURCES
+from config.record_partial import MAX_SOURCES, rearmed_run
 from config.record_gap_fill import MAX_FILL_SECONDS, PIECE_SECONDS, FINISH_SLACK_SECONDS
 from database.batch_pipeline_record_lease_recovery import recovery_segment
 from utils.batch_pipeline import record_gap_fill as gap
@@ -116,10 +116,7 @@ def wake_partial(store, uid, cid, now):
             if job.get('partial_coordinator') and job.get('state') in {'record_pending', 'partial_retired'}:
                 patch = {'state': 'record_pending', 'available_at': now}
                 if job.get('partial_run'):
-                    run = dict(job['partial_run'])
-                    run.pop('retired_at', None)
-                    run.update(next_inventory_at=now, inventory_changed_at=now, complete=True, fingerprint='')
-                    patch['partial_run'] = run
+                    patch['partial_run'] = rearmed_run(job['partial_run'], now)
                 tx.update(ref, patch)
 
     run_transactional(store.client, commit, transient=True)

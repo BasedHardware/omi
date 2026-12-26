@@ -24,7 +24,9 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resign_codemagic_bundle as resign  # noqa: E402
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/android_resign_upload.yml"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github/workflows/android_resign_upload.yml"
+CLI = ROOT / ".github/scripts/codemagic_cli_requirements.txt"
 BUILD_ID = "6b2e5467c3cf29a88302e2ce"
 UUIDS = "10cb709c-d9ff-4c7d-9b25-78c5933fcb57/954c69d2-1f55-443c-ba42-7bcacc4cd53c"
 JAVA = all(
@@ -282,7 +284,25 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertEqual(self.job["environment"], "release")
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
-        self.assertEqual(list(self.workflow["jobs"]), ["resign"])
+        self.assertEqual(list(self.workflow["jobs"]), ["approve", "resign"])
+
+    def test_every_run_waits_for_a_production_reviewer_first(self):
+        approve = self.workflow["jobs"]["approve"]
+        self.assertEqual((approve["environment"], approve["if"]), ("prod", self.job["if"]))
+        self.assertNotIn("secrets.", str(approve))
+        self.assertEqual(self.job["needs"], "approve")
+
+    def test_foreign_code_is_pinned(self):
+        for line in re.findall(r"uses: (.+)", self.text):
+            self.assertRegex(line, r"^actions/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
+        install = self.steps["Publish to Google Play internal"]["run"]
+        self.assertEqual(install.count("/pip"), 1)
+        for option in ("--require-hashes", "--only-binary=:all:", "--no-deps", f"-r {CLI.relative_to(ROOT)}"):
+            self.assertIn(option, install)
+        packages = re.split(r"\n(?=\S)", re.sub(r"(?m)^#.*\n", "", CLI.read_text(encoding="utf-8")).strip())
+        self.assertIn("codemagic-cli-tools==0.57.0", [package.split()[0] for package in packages])
+        for package in packages:
+            self.assertRegex(package, r"^[a-z0-9-]+==\S+(?: \\\n    --hash=sha256:[0-9a-f]{64})+$")
 
     def test_upload_is_off_by_default_and_obeys_the_pause(self):
         upload = self.workflow[True]["workflow_dispatch"]["inputs"]["upload"]
@@ -301,6 +321,37 @@ class WorkflowTests(unittest.TestCase):
         erase = self.steps["Erase the key file"]
         self.assertEqual(erase["if"], "always()")
         self.assertIn('rm -rf "$RUNNER_TEMP"/upload-key.*', erase["run"])
+
+    def test_probe_is_pinned_and_only_measures_a_copy_after_key_cleanup(self):
+        probe = self.steps["Measure ARM64 compatibility on a copy"]
+        self.assertEqual(probe["if"], "${{ success() && !inputs.upload }}")
+        self.assertIs(probe["continue-on-error"], True)
+        self.assertNotIn("env", probe)
+        steps = self.job["steps"]
+        self.assertLess(steps.index(self.steps["Erase the key file"]), steps.index(probe))
+        run = probe["run"]
+        self.assertRegex(run, r"(?m)^pin=[0-9a-f]{40}$")
+        self.assertEqual(len(re.findall(r"[0-9a-f]{64}  \$work/", run)), 2)
+        self.assertLess(run.rindex("sha256sum -c"), run.index("python3 -I"))
+        self.assertIn('cp "$bundle" "$work/copy.aab"', run)
+        self.assertIn('python3 -I "$work/check_arm64_bundle.py" "$work/copy.aab"', run)
+
+    def test_probe_fetch_failure_warns_and_reports_unchanged_hash(self):
+        probe = self.steps["Measure ARM64 compatibility on a copy"]
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "bundle/app-prod-release.aab"
+            bundle.parent.mkdir()
+            bundle.write_bytes(b"original signed file")
+            digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+            summary = Path(tmp) / "summary"
+            env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_STEP_SUMMARY=str(summary), TMPDIR=tmp)
+            script = "curl() { return 22; }\n" + probe["run"]
+            result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("::warning::ARM64 probe inconclusive", result.stdout)
+            self.assertIn(f"before={digest} after={digest}", summary.read_text())
+            self.assertEqual(bundle.read_bytes(), b"original signed file")
+            self.assertEqual(set(Path(tmp).iterdir()), {bundle.parent, summary})
 
     def test_inputs_reach_the_shell_only_as_variables(self):
         for step in self.job["steps"]:

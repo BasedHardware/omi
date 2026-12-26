@@ -191,26 +191,21 @@ extension SettingsContentView {
 
             Spacer()
 
-            Toggle("", isOn: $dailySummaryEnabled)
-              .toggleStyle(OmiToggleStyle())
-              .labelsHidden()
-              .onChange(of: dailySummaryEnabled) { _, newValue in
-                updateDailySummarySettings(enabled: newValue)
-              }
+            dailySummarySwitch
           }
 
           Text("Receive a daily summary of your conversations and activities")
             .scaledFont(size: OmiType.body)
             .foregroundColor(Ink.secondary)
 
-          if let dailySummaryEnabledError {
+          if let dailySummaryEnabledError, savedDailySummaryEnabled != nil {
             Text(dailySummaryEnabledError)
               .scaledFont(size: OmiType.caption)
               .foregroundColor(Ink.errorRed)
               .accessibilityIdentifier("notifications-dailysummary-save-error")
           }
 
-          if dailySummaryEnabled {
+          if savedDailySummaryEnabled != nil && dailySummaryEnabled {
             GlassSeparator()
 
             settingRow(
@@ -341,15 +336,7 @@ extension SettingsContentView {
         VStack(alignment: .leading, spacing: OmiSpacing.lg) {
           settingsCardHeader(icon: "shield", title: "Data Controls")
 
-          privacyToggleRow(
-            icon: "mic.fill",
-            title: "Store Recordings",
-            subtitle: "Allow Omi to store audio recordings of your conversations",
-            isOn: $recordingPermissionEnabled,
-            errorText: recordingPermissionError
-          ) { newValue in
-            updateRecordingPermission(newValue)
-          }
+          storeRecordingsRow
 
           GlassSeparator()
 
@@ -488,9 +475,7 @@ extension SettingsContentView {
           .controlSize(.small)
           .accessibilityLabel("Loading Private Cloud Sync")
       case .loadFailed:
-        Button("Try Again", action: loadPrivateCloudSync)
-          .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
-          .accessibilityIdentifier("privacy.privatecloudsync.retry")
+        SettingLoadFailure(identifier: "privacy.privatecloudsync", retry: reloadFailedAccountSettings)
       case .ready(let value), .saveFailed(let value):
         privateCloudSyncToggle(value: value)
       case .saving(let value):
@@ -504,13 +489,9 @@ extension SettingsContentView {
       }
     }
     .onAppear(perform: loadPrivateCloudSync)
-    .onReceive(NotificationCenter.default.publisher(for: .runtimeOwnerDidChange)) { _ in
-      resetPrivateCloudSync()
-      loadPrivateCloudSync()
-    }
   }
 
-  private var privateCloudSyncPhase: PrivateCloudSyncSetting.Phase {
+  var privateCloudSyncPhase: PrivateCloudSyncSetting.Phase {
     if let authorization = privateCloudSyncAuthorization,
       !RuntimeOwnerIdentity.isAuthorizationCurrent(authorization)
     {
@@ -520,11 +501,8 @@ extension SettingsContentView {
   }
 
   private var privateCloudSyncError: String? {
-    switch privateCloudSyncPhase {
-    case .loadFailed: return "Couldn't load this setting."
-    case .saveFailed: return "Couldn't confirm the change. Try again."
-    default: return nil
-    }
+    if case .saveFailed = privateCloudSyncPhase { return "Couldn't confirm the change. Try again." }
+    return nil
   }
 
   private func privateCloudSyncToggle(value: Bool) -> some View {
@@ -555,7 +533,7 @@ extension SettingsContentView {
     .accessibilityIdentifier("privacy.privatecloudsync.toggle")
   }
 
-  private func loadPrivateCloudSync() {
+  func loadPrivateCloudSync() {
     if let authorization = privateCloudSyncAuthorization,
       !RuntimeOwnerIdentity.isAuthorizationCurrent(authorization)
     {

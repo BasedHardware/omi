@@ -681,7 +681,8 @@ class _PlansSheetState extends State<PlansSheet> {
                     source: widget.analyticsSource,
                     provider: CheckoutOpenedProvider.stripe,
                   ),
-                ));
+                ),
+                fullWindow: true);
 
             if (checkoutResult == true) {
               // Checkout completion is not local entitlement proof; refresh the backend-owned state.
@@ -912,6 +913,7 @@ class _PlansSheetState extends State<PlansSheet> {
     if (portalData != null && portalData['url'] != null && mounted) {
       await navigator.push(
         omiPageRoute(
+          fullWindow: true,
           builder: (context) => PaymentWebViewPage(checkoutUrl: portalData['url']!, title: l10n.managePaymentMethod),
         ),
       );

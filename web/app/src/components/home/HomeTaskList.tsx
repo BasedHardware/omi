@@ -3,6 +3,7 @@
 import Link from '@tschk/moonshine-next/link';
 import { Check } from 'lucide-react';
 import type { ActionItem } from '@/types/conversation';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 
 /**
@@ -21,10 +22,17 @@ interface HomeTaskListProps {
   items: ActionItem[];
   loading: boolean;
   error: string | null;
+  onRetry: () => void;
   onComplete: (id: string) => void;
 }
 
-export function HomeTaskList({ items, loading, error, onComplete }: HomeTaskListProps) {
+export function HomeTaskList({
+  items,
+  loading,
+  error,
+  onRetry,
+  onComplete,
+}: HomeTaskListProps) {
   if (loading) {
     return (
       <div className="w-full space-y-2">
@@ -36,7 +44,7 @@ export function HomeTaskList({ items, loading, error, onComplete }: HomeTaskList
   }
 
   if (error) {
-    return <p className="text-center text-sm text-error">Could not load tasks.</p>;
+    return <LoadError what="your tasks" onRetry={onRetry} />;
   }
 
   if (items.length === 0) {
