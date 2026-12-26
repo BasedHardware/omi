@@ -11,6 +11,7 @@ import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/capture/capture_composition.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/capture_session_owner.dart';
@@ -63,7 +64,10 @@ class PendantTutorialHarness {
     );
     capture = composeCaptureProvider(CaptureDependencies(
       wal: _Wal(),
-      auth: CaptureAuthBoundary(isSignedIn: () => true, refreshIdToken: () async => null),
+      auth: CaptureAuthBoundary(
+          isSignedIn: () => true,
+          refreshIdToken: () async => null,
+          accountSession: () => const AuthSessionSnapshot(ownerUid: 'tutorial-account', generation: 0)),
       connectivity:
           CaptureConnectivityBoundary(initiallyConnected: true, changes: const Stream.empty(), isConnected: () => true),
       now: DateTime.now,

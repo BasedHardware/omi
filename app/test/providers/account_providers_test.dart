@@ -78,8 +78,10 @@ void main() {
         .readAsStringSync()
         .replaceAll(RegExp(r'//.*'), '')
         .replaceAll(RegExp(r'\s+'), '');
-    final cleared =
-        RegExp(r'context\.read<(\w+)>\(\)\.clearUserData\(\)').allMatches(cleanup).map((m) => m[1]!).toSet();
+    final cleared = RegExp(r'context\.read<(\w+)>\(\)\.clearUserData\((?:ownerUid:ownerUid)?\)')
+        .allMatches(cleanup)
+        .map((m) => m[1]!)
+        .toSet();
     // Sync must be captured before the await and cleared after the seal.
     if (cleanup.contains('finalsync=context.read<SyncProvider>();') &&
         cleanup.contains('awaitsync.clearUserDataAfterCapture(retiringCapture,ownerUid:ownerUid);')) {

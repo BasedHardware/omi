@@ -34,6 +34,9 @@ mixin ChatHistoryState on ChangeNotifier {
   @visibleForTesting
   Future<List<ServerMessage>> Function({String? appId, bool dropdownSelected})? legacyMessagesLoader;
 
+  /// How often an account left this chat. An answer asked for before that is not shown.
+  @protected
+  int accountRevision = 0;
   int _historyEpoch = 0;
   int _messageOffset = 0;
   bool _historyDisposed = false;
@@ -45,11 +48,19 @@ mixin ChatHistoryState on ChangeNotifier {
   /// Clears only the local projection. A server session is allocated on the first send.
   bool startFreshChat() {
     if (!canSwitchChat) return false;
+    appProvider?.setSelectedChatAppId(null);
+    _resetHistory();
+    isFreshChat = true;
+    resetChatDraft();
+    notifyListeners();
+    return true;
+  }
+
+  void _resetHistory() {
     _clearPendingAppSwitchFence();
     _historyEpoch++;
-    appProvider?.setSelectedChatAppId(null);
     chatSessionId = null;
-    isFreshChat = true;
+    isFreshChat = false;
     messages = [];
     _messageOffset = 0;
     hasCachedMessages = false;
@@ -57,9 +68,15 @@ mixin ChatHistoryState on ChangeNotifier {
     loadingOlderMessages = false;
     hasOlderMessages = false;
     historyProblem = null;
-    resetChatDraft();
-    notifyListeners();
-    return true;
+  }
+
+  /// The account leaves: nothing it read, created or cleared in chat reaches the next one's.
+  void retireHistory() {
+    accountRevision++;
+    _creatingSession = null;
+    isClearingChat = false;
+    _namedSessions.clear();
+    _resetHistory();
   }
 
   void beginChatTurn() {
@@ -161,7 +178,7 @@ mixin ChatHistoryState on ChangeNotifier {
     try {
       await future;
     } finally {
-      _creatingSession = null;
+      if (identical(_creatingSession, future)) _creatingSession = null;
     }
   }
 
@@ -333,16 +350,6 @@ mixin ChatHistoryState on ChangeNotifier {
       SharedPreferencesUtil().cachedMessages.where((m) => !m.isAutomaticChatEntry).toList()
         ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
 
-  /// Sign-out: this provider outlives the account, and the next one cannot open its threads.
-  @protected
-  void forgetSelectedSession() {
-    chatSessionId = null;
-    isFreshChat = false;
-    hasOlderMessages = false;
-    historyProblem = null;
-    _namedSessions.clear();
-  }
-
   Future<void> clearChat() async {
     if (!canSwitchChat) return;
     if (isFreshChat) {
@@ -350,8 +357,10 @@ mixin ChatHistoryState on ChangeNotifier {
       return;
     }
     setClearingChat(true);
+    final revision = accountRevision;
     try {
       final loaded = await clearChatServer(appId: appProvider?.selectedChatAppId, chatSessionId: chatSessionId);
+      if (revision != accountRevision) return;
       resetChatDraft();
       messages = loaded.where((m) => !m.isAutomaticChatEntry).toList()
         ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -360,7 +369,7 @@ mixin ChatHistoryState on ChangeNotifier {
       final l10n = globalNavigatorKey.currentContext?.l10n;
       AppSnackbar.showSnackbarError(l10n?.somethingWentWrong ?? 'Something went wrong! Please try again later.');
     } finally {
-      setClearingChat(false);
+      if (revision == accountRevision) setClearingChat(false);
     }
   }
 

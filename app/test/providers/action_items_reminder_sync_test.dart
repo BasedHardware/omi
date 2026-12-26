@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,12 +16,15 @@ void main() {
   final soon = DateTime.now().add(const Duration(minutes: 5));
   late List<ActionItemWithMetadata> synced;
   late List<String> cancelled;
+  late Set<String> onPhone; // what the system holds, whoever set it
   late List<ActionItemWithMetadata> rows;
   var allowed = true;
+  Completer<void>? scheduling;
 
   ActionItemsProvider provider() {
     synced = [];
     cancelled = [];
+    onPhone = {};
     final p = ActionItemsProvider(
       getActionItems: ({
         int limit = 100,
@@ -54,9 +59,18 @@ void main() {
       taskReminders: TaskReminders(
         sync: (item) async {
           synced.add(item);
+          await scheduling?.future;
+          if (allowed) onPhone.add(item.id);
           return allowed;
         },
-        cancel: (id) async => cancelled.add(id),
+        cancel: (id) async {
+          cancelled.add(id);
+          onPhone.remove(id);
+        },
+        cancelPending: () async {
+          onPhone.clear();
+          return true;
+        },
       ),
     );
     addTearDown(p.dispose);
@@ -66,6 +80,7 @@ void main() {
   setUp(() {
     rows = [];
     allowed = true;
+    scheduling = null;
   });
 
   test('creating a task due in five minutes schedules its reminder on the device', () async {
@@ -155,5 +170,34 @@ void main() {
     await p.ensureLoaded();
     p.clearUserData();
     expect(cancelled, ['a']);
+  });
+
+  test('signing out before the list loads cancels what an earlier run or a silent push set', () async {
+    final p = provider();
+    onPhone.addAll(['earlier-run', 'silent-push']);
+    await p.clearUserData();
+    expect(onPhone, isEmpty);
+  });
+
+  test('a reminder still being set when its account signs out does not stay', () async {
+    rows = [ActionItemWithMetadata(id: 'a', description: 'A', completed: false, dueAt: soon)];
+    scheduling = Completer();
+    final p = provider();
+    await p.ensureLoaded();
+    await p.clearUserData();
+    scheduling!.complete();
+    await pumpEventQueue();
+    expect(onPhone, isEmpty);
+  });
+
+  test('the same person signing in again gets their reminders back once the tasks load', () async {
+    rows = [ActionItemWithMetadata(id: 'a', description: 'A', completed: false, dueAt: soon)];
+    final p = provider();
+    await p.ensureLoaded();
+    await p.clearUserData();
+    expect(onPhone, isEmpty);
+    await p.ensureLoaded();
+    await pumpEventQueue();
+    expect(onPhone, {'a'});
   });
 }

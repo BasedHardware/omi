@@ -52,6 +52,10 @@ class AudioPlayerUtils extends ChangeNotifier {
   Duration _totalDuration = Duration.zero;
   StreamSubscription<PlaybackDisposition>? _positionSubscription;
 
+  /// Moves when an account leaves. An export begun before that no longer opens its share sheet.
+  int get accountRevision => _accountRevision;
+  int _accountRevision = 0;
+
   final Map<String, String> _audioFileCache = {};
   String? _lastWorkerIsolateName;
 
@@ -108,6 +112,12 @@ class AudioPlayerUtils extends ChangeNotifier {
 
   /// Let the conversation player activate its own session after any pending WAL release.
   Future<void> stopForConversationPlayback() => _currentPlayingId == null ? _playbackTransition : _selectPlayback(null);
+
+  /// The account leaves: its recording stops, also one that is still being prepared.
+  void clearUserData() {
+    _accountRevision++;
+    unawaited(stopForConversationPlayback());
+  }
 
   Future<void> _selectPlayback(Wal? wal) {
     final attempt = ++_playbackAttempt;
@@ -212,6 +222,7 @@ class AudioPlayerUtils extends ChangeNotifier {
       throw Exception('Audio file not available for sharing');
     }
 
+    final account = _accountRevision;
     final shareDir = await _openShareDir();
     try {
       final names = <String>{};
@@ -225,6 +236,7 @@ class AudioPlayerUtils extends ChangeNotifier {
         files.add(XFile(audioFilePath, mimeType: 'audio/wav'));
       }
 
+      if (account != _accountRevision) return ShareResultStatus.dismissed;
       final result = await SharePlus.instance.share(ShareParams(
         files: files,
         text: wals.length == 1 ? _recordingShareText(wals.single.timerStart) : 'Omi Audio Recordings (${wals.length})',
@@ -253,6 +265,7 @@ class AudioPlayerUtils extends ChangeNotifier {
     List<OrphanAudioExportFile> files, {
     void Function(int done, int total)? onProgress,
   }) async {
+    final account = _accountRevision;
     // Opening the folder first clears copies earlier saves left, so they never count against the room.
     final shareDir = await _openShareDir();
     try {
@@ -318,6 +331,7 @@ class AudioPlayerUtils extends ChangeNotifier {
         }
         onProgress?.call(built.length + skipped, total);
       }
+      if (account != _accountRevision) return (status: ShareResultStatus.dismissed, saved: 0, skipped: 0);
       if (built.isEmpty) throw Exception('No audio on this phone could be saved');
 
       final result = await SharePlus.instance.share(ShareParams(
@@ -451,6 +465,7 @@ class AudioPlayerUtils extends ChangeNotifier {
   }
 
   Future<void> shareRecordingAsAudio(List<Wal> wals) async {
+    final account = _accountRevision;
     final start = wals.map((w) => w.timerStart).reduce((a, b) => a < b ? a : b);
     final tempDir = await getTemporaryDirectory();
     final shareDir = await tempDir.createTemp('omi-recording-');
@@ -464,6 +479,10 @@ class AudioPlayerUtils extends ChangeNotifier {
     if (file == null) {
       await shareDir.delete(recursive: true);
       throw Exception('No audio on this phone for this recording');
+    }
+    if (account != _accountRevision) {
+      await shareDir.delete(recursive: true);
+      return;
     }
     await SharePlus.instance.share(ShareParams(
       files: [XFile(file.path, mimeType: 'audio/wav')],

@@ -434,7 +434,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   final directoryErrors = <int>[];
   final sourceDirectories = <String, FileStat>{};
   var statErrors = 0, linksSkipped = 0, receiptScanErrors = 0;
-  var receiptScanTruncated = false;
+  var receiptScanTruncated = false, otherReceiptOwner = false;
 
   // A new entry can have the same FileStat millisecond as the last change,
   // including a coarse Android kernel tick. Age the stamp BEFORE listing.
@@ -454,6 +454,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     }
   }
 
+  const archives = {'quarantine_index', 'ring_quarantine'};
+  var missedActiveSource = false;
   const ringSources = {
     'pendant_ring_custody': 'ring_custody',
     'pendant_ring_custody.quarantine': 'ring_quarantine',
@@ -471,12 +473,13 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       );
       for (var j = 0; j < batch.length; j++) {
         final entry = batch[j], stat = stats[j];
-        if (stat == null || stat.type != FileSystemEntityType.file) {
-          statErrors++;
-          continue;
-        }
         final name = path.basename(entry.path);
         final kind = ringSources[path.basename(path.dirname(entry.path))] ?? _kind(name);
+        if (stat == null || stat.type != FileSystemEntityType.file) {
+          statErrors++;
+          if (kind != null && !archives.contains(kind)) missedActiveSource = true;
+          continue;
+        }
         final key = path.normalize(entry.path);
         final modified = stat.modified.microsecondsSinceEpoch, changed = stat.changed.microsecondsSinceEpoch;
         final value = kind == null
@@ -593,7 +596,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   };
   final indexFiles = <Map<String, Object?>>[], references = <String>{};
   final loaderEvents = <Map<String, Object?>>[];
-  var unreadable = 0, changed = 0, invalidRows = 0;
+  var unreadable = 0, unreadableArchives = 0, changed = 0, invalidRows = 0;
   _IndexMix? indexMix;
   List<RecordingInventoryRow>? sqliteRows;
   for (final meta in metadata) {
@@ -618,6 +621,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         if (owner != null && unchanged) {
           final name = path.basename(meta.filePath).replaceFirst('.json', '');
           receiptReferences.add(path.normalize(path.join(roots.first, name)));
+          if (ownerIsAnotherAccount(owner, currentOwner)) otherReceiptOwner = true;
           if (audit) {
             receiptOwners.update(name.toLowerCase(), (_) => _OwnerEvidence.unknown,
                 ifAbsent: () => _ownerEvidence(owner, currentOwner));
@@ -677,7 +681,10 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       }
     }
     details['read_result'] = receiptReadError ? 'invalid_receipt' : result.error ?? 'readable';
-    if (result.error != null) unreadable++;
+    if (result.error != null) {
+      unreadable++;
+      if (archives.contains(meta.kind)) unreadableArchives++;
+    }
     details['rows'] = result.error == null && !receiptReadError ? result.rows.length : null;
     details['invalid_minimum_schema_rows'] = result.invalidRows;
     invalidRows += result.invalidRows;
@@ -746,6 +753,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     );
     if (decoded == null) {
       unreadable++;
+      if (item.$1 == 'quarantined_legacy_jobs') unreadableArchives++;
     } else {
       buckets[item.$1] = decoded;
     }
@@ -897,8 +905,9 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   // capture) are no evidence either way; only a different account's trace
   // blocks adoption (David, 2026-12-09, SCA-7373).
   final ownerBuckets = buckets.entries.where((e) => e.key != 'boot_journal');
-  final singleOwner = currentOwner.isNotEmpty &&
-      ownerBuckets.expand((e) => e.value).every((r) => !ownerIsAnotherAccount(r.owner, currentOwner)) &&
+  final noOtherOwner = currentOwner.isNotEmpty &&
+      ownerBuckets.expand((e) => e.value).every((r) => !ownerIsAnotherAccount(r.owner, currentOwner));
+  final singleOwner = noOtherOwner &&
       buckets.entries
           .where((e) => const {
                 'active',
@@ -975,6 +984,14 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   }
   final census = RecordingOrphanCensus(
       summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache,
+      // Every record still in use was read and names nobody else. What was set aside as damaged stays unreadable for
+      // good, so it cannot be waited for: it would keep the only account from its own recordings forever.
+      noOtherAccount: noOtherOwner &&
+          !otherReceiptOwner &&
+          !missedActiveSource &&
+          unreadable == unreadableArchives &&
+          changed == 0 &&
+          directoryErrors.isEmpty,
       quarantinedIndexAudio: [
         for (final entry in quarantinedOwners.entries)
           QuarantinedIndexAudio(entry.key, audio[entry.key]!.bytes,

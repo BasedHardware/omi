@@ -12,6 +12,7 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_job_cancel.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/wals/legacy_recording_owners.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -993,6 +994,7 @@ void main() {
     const name = 'audio_omibatchphoneauto_opus_fs320_16000_1_fs320_1720000001.bin';
     await File('${dir.path}/$name').writeAsBytes([4, 0, 0, 0, 1, 2, 3, 4]);
     SharedPreferencesUtil().uid = 'owner';
+    LegacyRecordingOwners.soleAccount = 'owner';
     await SharedPreferencesUtil().saveString('batchAudioDir', dir.path);
     await SharedPreferencesUtil().saveString('localRecordingJobs', jsonEncode({name: 'expired'}));
     var uploads = 0;
@@ -1034,6 +1036,7 @@ void main() {
     const name = 'audio_omibatchphone_opus_16000_1_fs320_1720000001.bin';
     await File('${dir.path}/$name').writeAsBytes([1, 0, 0, 0, 5]);
     SharedPreferencesUtil().uid = 'owner';
+    LegacyRecordingOwners.soleAccount = 'owner';
     await SharedPreferencesUtil().saveString('batchAudioDir', dir.path);
     await SharedPreferencesUtil().saveString('localRecordingJobs', jsonEncode({name: 'phone-job'}));
     var requests = 0;

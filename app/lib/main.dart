@@ -972,7 +972,7 @@ List<SingleChildWidget> appProviders() => [
       }),
       ChangeNotifierProvider(lazy: true, create: (context) => TaskIntegrationProvider()),
       ChangeNotifierProvider(lazy: true, create: (context) => IntegrationProvider()),
-      ChangeNotifierProvider(create: (context) => VoiceRecorderProvider()..checkPendingRecording()),
+      ChangeNotifierProvider(create: (context) => VoiceRecorderProvider()),
       ChangeNotifierProvider(create: (context) => LocaleProvider()),
       ChangeNotifierProvider(create: (context) => AppearanceProvider()),
       ChangeNotifierProvider(lazy: true, create: (context) => PhoneCallProvider()),

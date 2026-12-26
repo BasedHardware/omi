@@ -22,6 +22,8 @@ class _Phone implements AppleRemindersService {
   bool inDefaultList = true;
   bool acceptsWrites = true;
   int writes = 0;
+  final exports = <(String, String)>[];
+  void Function()? onExport;
 
   @override
   bool get isAvailable => true;
@@ -60,6 +62,13 @@ class _Phone implements AppleRemindersService {
   }
 
   @override
+  Future<String?> exportTaskReminder(ActionItemWithMetadata item, {required String ownerUid}) async {
+    exports.add((item.id, ownerUid));
+    onExport?.call();
+    return 'reminder-of-${item.id}';
+  }
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -74,6 +83,7 @@ void main() {
   late _Phone phone;
   late bool serverAccepts;
   late List<Map<String, dynamic>> uploads;
+  late List<ActionItemWithMetadata> pendingExport;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'account-a'});
@@ -83,6 +93,7 @@ void main() {
     phone = _Phone(start);
     serverAccepts = true;
     uploads = [];
+    pendingExport = [];
   });
 
   tearDown(() => caches.delete(recursive: true));
@@ -107,7 +118,7 @@ void main() {
           return {'task'};
         },
         fetch: () async {
-          final response = PendingSyncResponse(pendingExport: const [], syncedItems: [
+          final response = PendingSyncResponse(pendingExport: pendingExport, syncedItems: [
             ActionItemWithMetadata(
               id: 'task',
               description: task.title,
@@ -127,6 +138,37 @@ void main() {
     expect(task, expected, reason: 'the Omi task');
     expect(phone.reminder, expected, reason: 'the reminder');
   }
+
+  group('new tasks go out as reminders', () {
+    setUp(() => pendingExport = [
+          for (final id in ['new-1', 'new-2']) ActionItemWithMetadata(id: id, description: id, completed: false),
+        ]);
+    void nextAccount() => SharedPreferencesUtil().uid = 'account-b';
+    Iterable<dynamic> recorded() => [for (final update in uploads) update['id']];
+
+    test('all of them, for the account that has them', () async {
+      await resume();
+      expect(phone.exports, [('new-1', 'account-a'), ('new-2', 'account-a')]);
+      expect(recorded(), ['new-1', 'new-2']);
+    });
+
+    test('none once another account is here', () async {
+      await resume(afterFetch: nextAccount);
+      expect(phone.exports, isEmpty);
+      expect(uploads, isEmpty);
+    });
+
+    for (final (which, last) in [('first', 'new-1'), ('last', 'new-2')]) {
+      test('and stop when the account changes during the $which one', () async {
+        phone.onExport = () {
+          if (phone.exports.last.$1 == last) nextAccount();
+        };
+        await resume();
+        expect(phone.exports.last, (last, 'account-a'));
+        expect(uploads, isEmpty, reason: 'the next account is not told');
+      });
+    }
+  });
 
   group('after both sides matched once', () {
     setUp(() => resume());

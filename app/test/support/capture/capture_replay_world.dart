@@ -18,6 +18,7 @@ import 'package:omi/backend/schema/conversation.dart' show SyncLocalFilesRespons
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
@@ -520,6 +521,10 @@ class CaptureReplayWorld {
         refreshIdToken: () async {
           tokenRefreshCalls++;
           return null;
+        },
+        accountSession: () {
+          final uid = SharedPreferencesUtil().uid;
+          return signedIn && uid.isNotEmpty ? AuthSessionSnapshot(ownerUid: uid, generation: 0) : null;
         },
       ),
       now: clock.now,

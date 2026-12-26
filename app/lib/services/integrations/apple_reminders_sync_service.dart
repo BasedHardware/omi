@@ -231,7 +231,7 @@ class AppleRemindersSyncService {
       final syncData = await _fetch();
       if (syncData == null) return;
 
-      final exported = await _performOutboundSync(syncData.pendingExport);
+      final exported = await _performOutboundSync(syncData.pendingExport, ownerUid: ownerUid);
       final stats = await _performBidirectionalSync(syncData.syncedItems, ownerUid: ownerUid);
       _lastSyncTime = DateTime.now();
 
@@ -251,14 +251,16 @@ class AppleRemindersSyncService {
     }
   }
 
-  Future<int> _performOutboundSync(List<ActionItemWithMetadata> pendingItems) async {
+  Future<int> _performOutboundSync(List<ActionItemWithMetadata> pendingItems, {required String ownerUid}) async {
     if (pendingItems.isEmpty) return 0;
 
     final batchUpdates = <Map<String, dynamic>>[];
+    bool sameAccount() => SharedPreferencesUtil().uid == ownerUid;
 
     for (final item in pendingItems) {
+      if (!sameAccount()) return 0;
       // Finds the reminder an earlier pass made when the server never recorded it.
-      final calendarItemId = await _remindersService.exportTaskReminder(item, ownerUid: SharedPreferencesUtil().uid);
+      final calendarItemId = await _remindersService.exportTaskReminder(item, ownerUid: ownerUid);
 
       if (calendarItemId != null) {
         batchUpdates.add({
@@ -271,6 +273,7 @@ class AppleRemindersSyncService {
     }
 
     if (batchUpdates.isNotEmpty) {
+      if (!sameAccount()) return 0;
       await _syncBatch(batchUpdates);
     }
     return batchUpdates.length;

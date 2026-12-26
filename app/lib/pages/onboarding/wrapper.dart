@@ -585,7 +585,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     if (rootContext != null && rootContext.mounted) {
       await rootContext.read<AuthenticationProvider>().retireUserState(rootContext);
     }
-    await SharedPreferencesUtil().clear();
+    await clearPreferencesForDifferentAccount();
     await AuthService.instance.signOut();
     if (navigator.mounted) {
       navigator.pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);

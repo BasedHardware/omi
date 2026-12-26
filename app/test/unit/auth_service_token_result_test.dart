@@ -266,7 +266,7 @@ void main() {
     expect(SharedPreferencesUtil().familyName, isEmpty);
     expect(raw.getStringList('cachedConversations'), isEmpty);
     expect(raw.containsKey('cachedMemories'), isFalse);
-    expect(raw.getStringList('cachedMessages'), isEmpty);
+    expect(raw.getStringList('cachedMessages'), isNull);
     expect(raw.getStringList('cachedPeople'), isEmpty);
     expect(raw.getStringList('appsList'), isEmpty);
     expect(raw.getString('modifiedConversationDetails'), isEmpty);

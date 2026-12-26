@@ -381,10 +381,10 @@ void main() {
       final added = stored.getKeys().difference(before);
       expect(added, hasLength(1));
       for (final receipt in stored.getStringList(added.single)!) {
-        expect(receipt, matches(RegExp(r'^[0-9a-f]{64}:[0-9a-f]{64}$')));
+        expect(receipt, matches(RegExp(r'^[0-9a-f]{64}(:[0-9a-f]{64})?$')));
       }
       await prefs.clear();
-      expect(stored.getKeys(), isEmpty, reason: 'Use a Different Account and account deletion drop it');
+      expect(stored.getKeys(), isEmpty, reason: 'account deletion drops it');
     });
 
     test('a returning owner with no pairing history keeps it though another account opened Device Settings', () async {

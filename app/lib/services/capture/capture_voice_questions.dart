@@ -40,10 +40,11 @@ extension _CaptureVoiceQuestions on CaptureController {
   /// The answer lands in chat; it is not spoken, since the question was asked earlier. A question that
   /// cannot be sent yet (no answer path, a reply in flight) stays for the next connection. So does one
   /// asked under another account, or saved before the file named its account. A deleted account's
-  /// questions are removed.
+  /// questions are removed. After a server error or interrupted upload, retry for the original account
+  /// on its next connection, within the same 24-hour window.
   Future<void> _sendNativeVoiceQuestions(String deviceId) async {
-    final owner = _preferences.uid;
-    if (owner.isEmpty || _nativeVoiceQuestionsSending) return;
+    final account = _auth.accountSession();
+    if (account == null || _nativeVoiceQuestionsSending) return;
     _nativeVoiceQuestionsSending = true;
     try {
       final directory = Directory('${(await getApplicationSupportDirectory()).path}/$_nativeVoiceQuestionDirectory');
@@ -54,8 +55,8 @@ extension _CaptureVoiceQuestions on CaptureController {
       for (final file in files) {
         if (_captureControllerDisposed || _recordingDevice?.id != deviceId || _voiceCommandSession != null) return;
         final question = _NativeVoiceQuestion.parse(await file.readAsString());
-        if (_preferences.uid != owner) return;
-        if (question != null && question.ownerUid != owner) {
+        if (!_isSignedIn(account)) return;
+        if (question != null && question.ownerUid != account.ownerUid) {
           if (deletedAccounts.contains(question.ownerUid)) await file.delete();
           continue;
         }
@@ -66,7 +67,8 @@ extension _CaptureVoiceQuestions on CaptureController {
         }
         if (question.peripheralUuid.toLowerCase() != deviceId.toLowerCase()) continue;
         final codec = await _getAudioCodec(deviceId).timeout(const Duration(seconds: 10));
-        if (_preferences.uid != owner) return;
+        if (!_isSignedIn(account)) return;
+        var sending = true;
         final result = await externalActions.sendVoiceMessageStreamToServer(
           question.frames,
           onFirstChunkRecived: () {},
@@ -74,10 +76,16 @@ extension _CaptureVoiceQuestions on CaptureController {
           codec: codec,
           playResponseAudio: false,
           source: leadAgentVoice?.uploadSource,
-        );
+          session: account,
+          onDispatch: (leaving) {
+            // The account can change while the HTTP client opens the connection.
+            if (leaving && (!sending || !_isSignedIn(account))) {
+              throw StateError('This question is no longer being sent');
+            }
+          },
+        ).whenComplete(() => sending = false);
         if (result.failure == VoiceQuestionFailure.unavailable || result.failure == VoiceQuestionFailure.busy) return;
-        // Not asked, and its account has left. One that was asked goes, so it is never asked twice.
-        if (_preferences.uid != owner && result.failure == VoiceQuestionFailure.quota) return;
+        if (!_isSignedIn(account) && result.failure == VoiceQuestionFailure.quota) return;
         await file.delete();
       }
     } catch (error) {
@@ -144,6 +152,12 @@ extension _CaptureVoiceQuestions on CaptureController {
     return true;
   }
 
+  /// Whether the session [account] was taken in is still the one signed in.
+  bool _isSignedIn(AuthSessionSnapshot account) {
+    final now = _auth.accountSession();
+    return now?.ownerUid == account.ownerUid && now?.generation == account.generation;
+  }
+
   // Auto-ends the voice command if the user forgets to tap again: 15 s, or 60 s for a Lead Agent.
   void _startVoiceCommandTimeout(String deviceId) {
     final limit = leadAgentVoice?.begin(
@@ -173,6 +187,7 @@ extension _CaptureVoiceQuestions on CaptureController {
     bool allowWhenDisabled = false,
     bool stoppedByTap = false,
     _SubmittedQuestion? question,
+    required AuthSessionSnapshot? account,
   }) async {
     final asked = question ?? _SubmittedQuestion(_buttonPress);
     final submissionGeneration = _voiceCommandSubmissionGeneration;
@@ -210,6 +225,12 @@ extension _CaptureVoiceQuestions on CaptureController {
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
       return;
     }
+    if (account == null) {
+      // Nobody was signed in when it was asked, so nobody signed in later sends it.
+      _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.cancelled);
+      finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
+      return;
+    }
     late final BleAudioCodec codec;
     try {
       codec = await _getAudioCodec(_recordingDevice!.id).timeout(const Duration(seconds: 10));
@@ -218,7 +239,7 @@ extension _CaptureVoiceQuestions on CaptureController {
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
       return;
     }
-    if (!isCurrent() || deviceRevision != _deviceIdentityRevision) {
+    if (!isCurrent() || deviceRevision != _deviceIdentityRevision || !_isSignedIn(account)) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.cancelled);
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
       return;
@@ -238,6 +259,7 @@ extension _CaptureVoiceQuestions on CaptureController {
         // The tutorial teaches Omi's own spoken answer, so its question never goes to an agent.
         source: tutorial == null ? leadAgentVoice?.uploadSource : null,
         onNoSpeech: () async => pulseFailure(),
+        session: account,
       );
       if (result.routedToAgent && isCurrent()) unawaited(_confirmSentToAgent(deviceId, asked.press));
       finish(result);

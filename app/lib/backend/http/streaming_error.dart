@@ -13,11 +13,14 @@ enum ChatStreamFailureClass {
 }
 
 class ChatStreamException implements Exception {
-  const ChatStreamException(this.kind, {this.statusCode, this.detail});
+  const ChatStreamException(this.kind, {this.statusCode, this.detail, this.notSent = false});
 
   final ChatStreamFailureClass kind;
   final int? statusCode;
   final String? detail;
+
+  /// The server certainly did not take the request (reported by the voice upload).
+  final bool notSent;
 
   @override
   String toString() => 'ChatStreamException($kind, statusCode: $statusCode)';

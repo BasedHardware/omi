@@ -85,15 +85,10 @@ final class LimitlessBatchAudioWriter: BaseBatchAudioWriter {
             guard let dir = UserDefaults.standard.string(forKey: "flutter.batchAudioDir"), !dir.isEmpty else {
                 return false
             }
-            var startSec = ts / 1000
-            // A finalize replaces an existing same-name .bin — never reuse a taken name.
-            while FileManager.default.fileExists(
-                atPath: "\(dir)/audio_\(Self.deviceMarker)_opus_fs320_16000_1_fs320_\(startSec).bin"
-            ) {
-                startSec += 1
-            }
+            let startSec = ts / 1000
             let name = "audio_\(Self.deviceMarker)_opus_fs320_16000_1_fs320_\(startSec).bin.\(partSuffix)"
-            guard openLocked(dirPath: dir, fileName: name, startSec: startSec, nowMs: nowMs) else {
+            // A flash page predates the drain. Leave ownership to the foreground recording check.
+            guard openLocked(dirPath: dir, fileName: name, startSec: startSec, nowMs: nowMs, owner: nil) else {
                 return false // storage full or open failed
             }
         }

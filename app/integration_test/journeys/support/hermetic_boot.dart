@@ -52,7 +52,10 @@ final class JourneyHermeticBoot {
 
   static JourneyFixtureBackend? backend;
 
-  static const String fixtureToken = 'synthetic-journey-bearer';
+  /// Names [JourneyFixtureBackend.fixtureUid] and never expires. The app uses a saved token only when it can read
+  /// that the token is the signed-in account's.
+  static const String fixtureToken =
+      'synthetic.eyJzdWIiOiJvbWktZml4dHVyZS12MS11c2VyLTEiLCJleHAiOjQxMDI0NDQ4MDB9.journey';
 
   /// Seeds the fixture principal and points the app at [serverBaseUrl].
   static Future<JourneyFixtureBackend> start({

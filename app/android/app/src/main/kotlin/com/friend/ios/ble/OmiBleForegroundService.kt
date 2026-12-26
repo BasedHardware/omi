@@ -5,7 +5,6 @@ import com.friend.ios.BleDisconnectEvent
 import com.friend.ios.BleService
 import com.friend.ios.R
 
-import com.friend.ios.batch.LimitlessBatchAudioWriter
 import com.friend.ios.batch.OmiBackgroundAudioStreamer
 import com.friend.ios.batch.SharedPreferencesValues
 import com.friend.ios.batch.UnattendedCapture
@@ -257,7 +256,7 @@ class OmiBleForegroundService : Service() {
             reconcileUnattendedCapture()
         }
     }
-    private val limitlessBatchWriter by lazy { LimitlessBatchAudioWriter(applicationContext) }
+    private val limitlessBatchWriter get() = bleManager.limitlessBatchWriter
     private val limitlessDrainEngine by lazy { LimitlessFlashDrainEngine(applicationContext, limitlessBatchWriter) }
 
     // ── Connection listener — receives GATT events from OmiBleManager ──

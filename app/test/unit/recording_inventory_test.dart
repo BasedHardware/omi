@@ -154,6 +154,31 @@ void main() {
     expect((result['buckets'] as Map).containsKey('live_receipt'), isFalse);
     expect(result['receipt_scan_errors'], 1);
   });
+  test('a failed stat on an active index cannot establish a sole account', () async {
+    await json('wals.json', {
+      'wals': [row('audio_private-held.bin')]
+    });
+    final census = await captureRecordingCensus(
+        documents: dir.path,
+        phoneSeconds: now,
+        currentOwner: 'another-owner',
+        memoryBuckets: {'active': []},
+        statForTesting: (_) async => throw const FileSystemException('stat denied'));
+    expect(census.summary['file_stat_errors'], 1);
+    expect(census.noOtherAccount, isFalse);
+  });
+
+  test('a readable owner in a damaged archive still counts', () async {
+    await json('wals.json.corrupt-123', {
+      'wals': [row('audio_private-held.bin')]
+    });
+    await file('wals.json.corrupt-456', [0xff]);
+    final census = await captureRecordingCensus(
+        documents: dir.path, phoneSeconds: now, currentOwner: 'another-owner', memoryBuckets: {'active': []});
+    expect(census.complete, isFalse);
+    expect(census.noOtherAccount, isFalse);
+  });
+
   test('quarantine, legacy preferences and malformed indexes stay read-only and explicitly incomplete', () async {
     await file('audio_private-legacy.bin', [9]);
     await json('wals.json.corrupt-123', {

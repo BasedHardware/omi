@@ -250,6 +250,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
     final wal = _walFor(r);
     if (wal == null) return;
     _isPreparingShare = true;
+    final account = _audio.accountRevision;
     notifyListeners();
     try {
       await Future.delayed(const Duration(milliseconds: 16));
@@ -260,6 +261,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
       _isPreparingShare = false;
       if (!_disposed) notifyListeners();
     }
+    if (account != _audio.accountRevision) return;
     try {
       await _audio.shareAsAudio(wal);
     } catch (e) {
@@ -316,12 +318,13 @@ class LocalRecordingsProvider extends ChangeNotifier {
       for (final r in recordings)
         if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
     ];
+    final account = _audio.accountRevision;
     // Reclaim waits until the WAVs are built: a file listed here is never unlinked mid-export.
     return _ledger.holdingReclaimForExport(() async {
       final orphans = await _readOwnerUnknownAudio();
       if (wals.isEmpty && orphans.isEmpty) throw StateError('No audio on this phone to save');
       final unmatched = orphans.where((f) => !f.matchesAccount).length;
-      if (unmatched > 0 && !await confirmUnmatched(unmatched)) {
+      if (unmatched > 0 && !await confirmUnmatched(unmatched) || account != _audio.accountRevision) {
         return (status: ShareResultStatus.dismissed, saved: 0, skipped: 0);
       }
       return _audio.shareLocalAudio(wals, orphans, onProgress: onProgress);
@@ -348,6 +351,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
 
   void clearUserData() {
     _generation++;
+    _audio.clearUserData();
     _exportAvailabilityGeneration++;
     _hasOwnerUnknownAudio = false;
     _refreshInFlight = null;

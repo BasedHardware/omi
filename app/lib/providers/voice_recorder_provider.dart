@@ -17,11 +17,14 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/wals/legacy_recording_owners.dart';
+import 'package:omi/services/wals/recording_inventory.dart' show ownerIsAnotherAccount;
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 
 enum VoiceRecorderState { idle, recording, transcribing, transcribeSuccess, transcribeFailed, pendingRecovery }
 
@@ -29,7 +32,16 @@ typedef VoiceMessageTranscriber = Future<String> Function(List<File> audioFiles)
 typedef VoiceWavSplitter = Future<List<File>> Function(File wavFile, int sampleRate, int channels);
 
 class VoiceRecorderProvider extends ChangeNotifier {
-  static const _wavPathKey = 'voice_recorder_pending_wav_path';
+  /// Where [account]'s unsent note is saved.
+  static String _wavPathKey(String account) => '$_unnamedWavPathKey:$account';
+
+  /// Where an older version saved the note, without its account. See [_claimUnnamedNote].
+  static const _unnamedWavPathKey = 'voice_recorder_pending_wav_path';
+
+  static String? get _signedInAccount {
+    final auth = AuthService.instance;
+    return auth.isSignedIn() ? auth.signingUid : null;
+  }
 
   /// Maximum WAV chunk size in bytes (10 MB of PCM data per chunk).
   /// Each chunk gets its own 44-byte WAV header so the backend can decode it independently.
@@ -47,6 +59,9 @@ class VoiceRecorderProvider extends ChangeNotifier {
   IOSink? _pcmSink;
   File? _pcmFile;
   int _pcmBytesWritten = 0;
+
+  /// Who the current note belongs to.
+  String? _account;
 
   // Persisted WAV file for retry (kept until transcription succeeds or user closes)
   File? _wavFile;
@@ -103,21 +118,52 @@ class VoiceRecorderProvider extends ChangeNotifier {
   bool get isActive => _state != VoiceRecorderState.idle;
   bool get hasPendingRecording => _state == VoiceRecorderState.pendingRecovery;
 
-  /// Check for a WAV file persisted from a previous session.
-  /// Call this on app startup to recover interrupted recordings.
+  /// The accounts whose saved note was looked for in this run.
+  final _checkedAccounts = <String>{};
+
+  /// Offers the WAV file the signed-in account left in a previous run. Call this when chat opens, never when the
+  /// recorder is created: the clean-up of a leaving account can be what creates it, with the next one signed in.
   Future<void> checkPendingRecording() async {
-    final path = SharedPreferencesUtil().getString(_wavPathKey);
+    final account = AuthService.instance.cachedAccountSession?.ownerUid;
+    if (account == null || isActive || !_checkedAccounts.add(account)) return;
+    var path = SharedPreferencesUtil().getString(_wavPathKey(account));
+    if (path.isEmpty) path = await _claimUnnamedNote(account);
+    if (isActive || AuthService.instance.cachedAccountSession?.ownerUid != account) return;
     if (path.isEmpty) return;
 
     final file = File(path);
     if (file.existsSync()) {
+      _account = account;
       _wavFile = file;
       _session = AuthService.instance.cachedAccountSession;
       _state = VoiceRecorderState.pendingRecovery;
       notifyListeners();
     } else {
       // File was cleaned up externally — clear the stale preference
-      await SharedPreferencesUtil().remove(_wavPathKey);
+      await SharedPreferencesUtil().remove(_wavPathKey(account));
+    }
+  }
+
+  /// Where the note that names nobody is, if nothing on this phone points to an account other than [account].
+  /// Empty when there is none. What cannot be read or saved now is tried again: the note keeps its old place.
+  Future<String> _claimUnnamedNote(String account) async {
+    final prefs = SharedPreferencesUtil();
+    final path = prefs.getString(_unnamedWavPathKey);
+    if (path.isEmpty) return '';
+    try {
+      final documents = await getApplicationDocumentsDirectory();
+      if (await LegacyRecordingOwners.anotherAccountIn(documents, account)) return '';
+      final older = await LegacyRecordingOwners.read(documents);
+      final recordings = await WalFileManager.loadIndexedWals();
+      final owners = [...older.stamps.values, for (final recording in recordings) recording.ownerUid];
+      if (owners.any((owner) => ownerIsAnotherAccount(owner, account))) return '';
+      if (prefs.uid != account) return ''; // it left meanwhile, and took the note along
+      if (await prefs.saveString(_wavPathKey(account), path)) await prefs.remove(_unnamedWavPathKey);
+      return path;
+    } catch (e) {
+      Logger.debug('VoiceRecorderProvider: could not tell whose the older note is: ${e.runtimeType}');
+      _checkedAccounts.remove(account);
+      return '';
     }
   }
 
@@ -137,11 +183,19 @@ class VoiceRecorderProvider extends ChangeNotifier {
     if (identical(_onTranscriptReady, onTranscriptReady)) clearCallbacks();
   }
 
-  /// Sign-out: discards a pending, recording or in-flight voice note so the next account can
-  /// neither retry nor receive the previous account's audio or transcript.
-  Future<void> clearUserData() async {
+  /// Sign-out of [ownerUid]: discards its pending, recording or in-flight voice note so the next account can
+  /// neither retry nor receive the previous account's audio or transcript. A saved note of another account stays.
+  Future<void> clearUserData({required String ownerUid}) async {
     clearCallbacks();
-    await discardRecording();
+    // A note chat did not open in this run is known only by its saved path.
+    final saved = SharedPreferencesUtil().getString(_wavPathKey(ownerUid));
+    if (!hasPendingRecording || _account == ownerUid) await discardRecording();
+    if (saved.isNotEmpty) await _deleteWav(File(saved), ownerUid);
+    // An older note without a name leaves with whoever leaves first, as it did in the version that saved it.
+    final unnamed = SharedPreferencesUtil().getString(_unnamedWavPathKey);
+    if (unnamed.isEmpty) return;
+    await _deleteFile(File(unnamed));
+    await SharedPreferencesUtil().remove(_unnamedWavPathKey);
   }
 
   static const _audioSessionChannel = MethodChannel('com.omi.ios/audioSession');
@@ -203,23 +257,26 @@ class VoiceRecorderProvider extends ChangeNotifier {
     _pcmBytesWritten = 0;
 
     // Clean up any previous WAV file
-    await _cleanupWavFile();
+    final cleaned = _cleanupWavFile();
+    _account = _signedInAccount;
+    await cleaned;
     if (generation != _recordingGeneration) return;
 
     // Create a persisted PCM file for streaming audio to disk.
     final recordingsDir = await _recordingsDirectory();
     if (generation != _recordingGeneration) return;
-    _pcmFile = File('${recordingsDir.path}/voice_recording_${DateTime.now().millisecondsSinceEpoch}.pcm');
+    final pcm = File('${recordingsDir.path}/voice_recording_${DateTime.now().millisecondsSinceEpoch}.pcm');
+    _pcmFile = pcm;
     // Create the file before opening the sink. IOSink.openWrite() may defer
     // file creation until the first event-loop turn, which can leave the
     // recording session with no visible PCM file immediately after a
     // successful start under load.
-    await _pcmFile!.create();
+    await pcm.create();
     if (generation != _recordingGeneration) {
-      await _cleanupPcmFile();
+      await _deleteFile(pcm);
       return;
     }
-    _pcmSink = _pcmFile!.openWrite();
+    _pcmSink = pcm.openWrite();
 
     // Reset audio levels
     for (int i = 0; i < _audioLevels.length; i++) {
@@ -327,16 +384,21 @@ class VoiceRecorderProvider extends ChangeNotifier {
   /// waveform timer, the open PCM sink and its file — and return to idle so the
   /// chat bar drops back to the text field instead of wedging in `recording`.
   Future<void> _unwindFailedStart() async {
+    final generation = _recordingGeneration;
     _waveformTimer?.cancel();
     _waveformTimer = null;
+    final sink = _pcmSink;
+    _pcmSink = null;
+    final pcm = _pcmFile;
+    _pcmFile = null;
     try {
-      await _pcmSink?.close();
+      await sink?.close();
     } catch (e) {
       Logger.debug('Error closing PCM sink after failed start: $e');
     }
-    _pcmSink = null;
-    await _cleanupPcmFile();
+    await _deleteFile(pcm);
     await _releaseAudioSession();
+    if (generation != _recordingGeneration) return;
     _pcmBytesWritten = 0;
     _autoSendRequested = false;
     _state = VoiceRecorderState.idle;
@@ -354,7 +416,12 @@ class VoiceRecorderProvider extends ChangeNotifier {
 
   Future<void> processRecording() async {
     if (_isProcessing) return;
+    // Every wait below can outlive this note: hold its own files, and look at the shared fields only
+    // while it is still the current one.
     final generation = _recordingGeneration;
+    final account = _account;
+    final sink = _pcmSink;
+    final pcm = _pcmFile;
 
     _state = VoiceRecorderState.transcribing;
     _isProcessing = true;
@@ -364,13 +431,15 @@ class VoiceRecorderProvider extends ChangeNotifier {
 
     try {
       // Flush and close the PCM sink
-      await _pcmSink?.flush();
-      await _pcmSink?.close();
+      await sink?.flush();
+      await sink?.close();
+      if (generation != _recordingGeneration) return;
       _pcmSink = null;
 
       // Check minimum audio length (0.5 seconds at 16kHz PCM16 = 16000 bytes)
       const int minAudioBytes = 16000;
-      final pcmLength = _pcmFile != null && _pcmFile!.existsSync() ? await _pcmFile!.length() : _pcmBytesWritten;
+      final pcmLength = pcm != null && pcm.existsSync() ? await pcm.length() : _pcmBytesWritten;
+      if (generation != _recordingGeneration) return;
       if (pcmLength < minAudioBytes) {
         Logger.debug('Audio too short ($pcmLength bytes), closing without error');
         close();
@@ -382,28 +451,29 @@ class VoiceRecorderProvider extends ChangeNotifier {
 
       // Convert PCM file to WAV file (reads from disk, writes to disk — no full-file RAM copy)
       // Keep PCM file until WAV is confirmed on disk — if conversion fails, PCM is the only copy
-      final conversion = _convertPcmFileToWavFile(_pcmFile!, 16000, 1);
+      final conversion = _convertPcmFileToWavFile(pcm!, 16000, 1);
       _wavConversion = conversion;
-      final converted = await conversion;
-      _wavConversion = null;
+      final wav = await conversion;
       if (generation != _recordingGeneration) {
-        if (await converted.exists()) await converted.delete();
+        await _deleteFile(wav);
         return;
       }
-      _wavFile = converted;
+      _wavConversion = null;
+      _wavFile = wav;
 
       // Persist WAV path so user can retry if the app is closed
-      await SharedPreferencesUtil().saveString(_wavPathKey, _wavFile!.path);
+      if (account != null) await SharedPreferencesUtil().saveString(_wavPathKey(account), wav.path);
       if (generation != _recordingGeneration) {
-        await _cleanupWavFile();
+        await _deleteWav(wav, account);
         return;
       }
 
       // WAV conversion succeeded — safe to delete PCM file now
       await _cleanupPcmFile();
+      if (generation != _recordingGeneration) return;
 
       // Split into chunks if the WAV is large, then transcribe
-      final chunks = await _splitWavFile(_wavFile!, 16000, 1);
+      final chunks = await _splitWavFile(wav, 16000, 1);
       try {
         if (generation != _recordingGeneration) return;
         final transcript = await _transcribeVoiceMessage(chunks);
@@ -422,16 +492,17 @@ class VoiceRecorderProvider extends ChangeNotifier {
           );
         }
       } finally {
-        _cleanupChunkFiles(chunks);
+        _cleanupChunkFiles(chunks, wav);
       }
     } catch (e) {
-      _wavConversion = null;
       if (generation != _recordingGeneration) return;
+      _wavConversion = null;
       _logTranscriptionFailure(e, retry: false);
       // Only clean up PCM if WAV exists (conversion succeeded).
       // If WAV conversion failed, keep PCM as the only surviving copy.
       if (_wavFile != null && _wavFile!.existsSync()) {
         await _cleanupPcmFile();
+        if (generation != _recordingGeneration) return;
       }
       _state = VoiceRecorderState.transcribeFailed;
       _isProcessing = false;
@@ -463,7 +534,8 @@ class VoiceRecorderProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final chunks = await _splitWavFile(_wavFile!, 16000, 1);
+      final wav = _wavFile!;
+      final chunks = await _splitWavFile(wav, 16000, 1);
       try {
         if (generation != _recordingGeneration) return;
         final transcript = await _transcribeVoiceMessage(chunks);
@@ -482,7 +554,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           );
         }
       } finally {
-        _cleanupChunkFiles(chunks);
+        _cleanupChunkFiles(chunks, wav);
       }
     } catch (e) {
       if (generation != _recordingGeneration) return;
@@ -555,27 +627,32 @@ class VoiceRecorderProvider extends ChangeNotifier {
     return wavFile;
   }
 
-  Future<void> _cleanupPcmFile() async {
-    try {
-      if (_pcmFile != null && _pcmFile!.existsSync()) {
-        await _pcmFile!.delete();
-      }
-    } catch (e) {
-      Logger.debug('Error cleaning up PCM file: $e');
-    }
+  // Each takes the note's file out of the shared field before it waits, so the next note's file is never touched.
+  Future<void> _cleanupPcmFile() {
+    final pcm = _pcmFile;
     _pcmFile = null;
+    return _deleteFile(pcm);
   }
 
-  Future<void> _cleanupWavFile() async {
-    try {
-      if (_wavFile != null && _wavFile!.existsSync()) {
-        await _wavFile!.delete();
-      }
-    } catch (e) {
-      Logger.debug('Error cleaning up WAV file: $e');
-    }
+  Future<void> _cleanupWavFile() {
+    final wav = _wavFile;
     _wavFile = null;
-    await SharedPreferencesUtil().remove(_wavPathKey);
+    return _deleteWav(wav, _account);
+  }
+
+  static Future<void> _deleteFile(File? file) async {
+    try {
+      if (file != null && file.existsSync()) await file.delete();
+    } catch (e) {
+      Logger.debug('Error cleaning up voice note file: $e');
+    }
+  }
+
+  static Future<void> _deleteWav(File? wav, String? account) async {
+    await _deleteFile(wav);
+    if (wav == null || account == null) return;
+    final prefs = SharedPreferencesUtil();
+    if (prefs.getString(_wavPathKey(account)) == wav.path) await prefs.remove(_wavPathKey(account));
   }
 
   /// Split a WAV file into multiple chunk files if it exceeds [maxChunkPcmBytes].
@@ -641,10 +718,10 @@ class VoiceRecorderProvider extends ChangeNotifier {
   }
 
   /// Clean up chunk files after transcription (but not the original WAV).
-  void _cleanupChunkFiles(List<File> chunks) {
+  void _cleanupChunkFiles(List<File> chunks, File wav) {
     for (final chunk in chunks) {
       // Don't delete the original WAV file — only delete split chunks
-      if (chunk.path != _wavFile?.path) {
+      if (chunk.path != wav.path) {
         try {
           if (chunk.existsSync()) chunk.deleteSync();
         } catch (e) {
@@ -726,7 +803,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
   /// a recording after the user has cancelled it.
   Future<void> discardRecording() async {
     if (_state == VoiceRecorderState.idle) return;
-    _recordingGeneration++;
+    final generation = ++_recordingGeneration;
     if (_state == VoiceRecorderState.recording) stopRecording();
     _waveformTimer?.cancel();
     _waveformTimer = null;
@@ -735,21 +812,31 @@ class VoiceRecorderProvider extends ChangeNotifier {
     _isProcessing = false;
     _pcmBytesWritten = 0;
     _autoSendRequested = false;
+    // The next note can start during the waits below, so this one's files leave the shared fields first.
     final sink = _pcmSink;
     _pcmSink = null;
+    final pcm = _pcmFile;
+    _pcmFile = null;
+    final wav = _wavFile;
+    _wavFile = null;
+    final account = _account;
+    final conversion = _wavConversion;
+    _wavConversion = null;
     try {
       await sink?.close();
     } catch (e) {
       Logger.debug('Error closing discarded PCM sink: $e');
     }
     try {
-      await _wavConversion;
+      await conversion;
     } catch (_) {
       // Conversion removes its partial WAV on failure.
     }
-    await _cleanupPcmFile();
-    await _cleanupWavFile();
+    await _deleteFile(pcm);
+    await _deleteWav(wav, account);
+    if (generation != _recordingGeneration) return;
     await _releaseAudioSession();
+    if (generation != _recordingGeneration) return;
     for (int i = 0; i < _audioLevels.length; i++) {
       _audioLevels[i] = 0.1;
     }

@@ -152,6 +152,25 @@ void main() {
       expect(sentRequest?.headers['Authorization'], 'Bearer $storedToken');
     });
 
+    test("any request uses a stored token only when it is the signed-in account's", () async {
+      final gateway = _SnapshotAuthTokenGateway(onRefresh: () => throw StateError('temporary outage'));
+      final service = AuthService.forTesting(tokenGateway: gateway, refreshDelay: (_) async {});
+      final inAnHour = DateTime.now().add(const Duration(hours: 1));
+      SharedPreferencesUtil().tokenExpirationTime = inAnHour.millisecondsSinceEpoch;
+
+      final own = SharedPreferencesUtil().authToken = _tokenWithExpiry(inAnHour);
+      expect(await getAuthHeader(authService: service), 'Bearer $own');
+      expect(gateway.refreshCalls, 0);
+
+      for (final stored in [_tokenWithExpiry(inAnHour, account: 'different-user'), 'unreadable']) {
+        for (final session in [null, service.captureSessionSnapshot()!]) {
+          SharedPreferencesUtil().authToken = stored;
+          await expectLater(getAuthHeader(sessionSnapshot: session, authService: service),
+              throwsA(isA<AuthTokenUnavailableException>()));
+        }
+      }
+    });
+
     test('snapshot refresh transient failure rejects an expired stored token', () async {
       final service = AuthService.forTesting(
         tokenGateway: _SnapshotAuthTokenGateway(onRefresh: () => throw StateError('temporary outage')),
@@ -279,8 +298,9 @@ void main() {
   });
 }
 
-String _tokenWithExpiry(DateTime expiry) {
-  final payload = base64Url.encode(utf8.encode(jsonEncode({'exp': expiry.millisecondsSinceEpoch ~/ 1000})));
+String _tokenWithExpiry(DateTime expiry, {String account = 'snapshot-user'}) {
+  final payload =
+      base64Url.encode(utf8.encode(jsonEncode({'sub': account, 'exp': expiry.millisecondsSinceEpoch ~/ 1000})));
   return 'header.${base64Url.normalize(payload)}.signature';
 }
 

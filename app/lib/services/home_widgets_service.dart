@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -136,9 +137,13 @@ abstract final class HomeWidgetsPayload {
 /// Writes the widget documents to the App Group through the battery widget's channel, only when
 /// one changed, and asks iOS to redraw that widget. Nothing happens off iOS.
 class HomeWidgetsService {
-  HomeWidgetsService._();
+  HomeWidgetsService._() : _isIOS = Platform.isIOS;
 
-  static final HomeWidgetsService instance = HomeWidgetsService._();
+  @visibleForTesting
+  HomeWidgetsService.testing() : _isIOS = true;
+
+  /// Replaced only by tests.
+  static HomeWidgetsService instance = HomeWidgetsService._();
 
   static const MethodChannel _channel = MethodChannel('com.omi.battery_widget');
 
@@ -146,24 +151,34 @@ class HomeWidgetsService {
   static const String upNextKey = 'widget_up_next';
   static const String latestKey = 'widget_latest';
 
+  final bool _isIOS;
   final Map<String, String?> _published = {};
 
+  /// How often [clear] ran, so a Home that was open then knows that its account has left.
+  int get clears => _clears;
+  int _clears = 0;
+
   /// Publishes [document] under [key]; null clears it (the widget then asks to open Omi).
-  Future<void> publish(String key, Map<String, Object?>? document) async {
-    if (!Platform.isIOS) return;
+  /// False when it could not be written.
+  Future<bool> publish(String key, Map<String, Object?>? document) async {
+    if (!_isIOS) return true;
     final json = document == null ? null : jsonEncode(document);
-    if (_published.containsKey(key) && _published[key] == json) return;
+    if (_published.containsKey(key) && _published[key] == json) return true;
     _published[key] = json;
     try {
-      await _channel.invokeMethod('updateWidgetData', {'key': key, 'json': json});
+      await _channel.invokeMethod('updateWidgetData', {'key': key, 'json': json}).timeout(const Duration(seconds: 2));
+      return true;
     } catch (e) {
       _published.remove(key);
       Logger.debug('HomeWidgetsService.publish($key) failed: $e');
+      return false;
     }
   }
 
-  /// Signing out: no tasks or conversation titles stay on the Home Screen.
-  Future<void> clear() async {
-    await Future.wait([publish(upNextKey, null), publish(latestKey, null), publish(devicesKey, null)]);
+  /// Signing out: no tasks or conversation titles stay on the Home Screen. False when some may be left.
+  Future<bool> clear() async {
+    _clears++;
+    final written = await Future.wait([publish(upNextKey, null), publish(latestKey, null), publish(devicesKey, null)]);
+    return written.every((done) => done);
   }
 }

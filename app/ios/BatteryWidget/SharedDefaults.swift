@@ -107,16 +107,10 @@ enum SharedWidgetStore {
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    /// The wearables to show, the connected one first; falls back to the single device the battery
-    /// keys describe until the app publishes the list.
+    /// The wearables to show, the connected one first. The app publishes the list of whoever is signed
+    /// in, so without one there is nothing to show. The battery keys belong to the phone, not to an account.
     static func devices() -> [WidgetDevice] {
-        if let list = read(WidgetDevices.self, key: HomeWidgetKeys.devices), !list.devices.isEmpty {
-            return list.devices
-        }
-        let info = DeviceBatteryInfo.fromSharedDefaults()
-        guard info.isConnected || info.lastUpdated != Date.distantPast else { return [] }
-        return [WidgetDevice(id: "", name: info.deviceName, image: "device-omi", connected: info.isConnected,
-                             battery: info.batteryLevel, charging: info.isCharging)]
+        read(WidgetDevices.self, key: HomeWidgetKeys.devices)?.devices ?? []
     }
 
     /// The device the reader last switched to, else the connected one, else the first.

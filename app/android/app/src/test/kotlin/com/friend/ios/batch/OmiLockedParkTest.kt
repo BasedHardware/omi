@@ -2,6 +2,7 @@ package com.friend.ios.batch
 
 import android.app.Application
 import android.content.Context
+import android.os.Looper
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -10,8 +11,10 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -38,7 +41,62 @@ class OmiLockedParkTest {
         val file = writer.exitLockedPark().single()
         assertArrayEquals(ByteArray(50) { byteArrayOf(1, 0, 0, 0, 5)[it % 5] }, file.readBytes())
         assertEquals("owner", JSONObject(File(file.path + ".park.json").readText()).getString("uid"))
+        assertFalse(File(file.path + ".owner.json").exists()) // one owner record per recording
         assertFalse(packet(writer))
+    }
+
+    private fun offlineWriter(): OmiBatchAudioWriter {
+        config(folder.root)
+        prefs.edit().putBoolean("flutter.batchModeEnabled", true).putString("flutter.batchAudioDir", folder.root.path)
+            .putString("flutter.nativeBleStreamConfig",
+                """{"deviceId":"device","deviceType":"omi","serviceUuid":"svc","characteristicUuid":"audio","codec":"opus"}""")
+            .commit()
+        return OmiBatchAudioWriter(context)
+    }
+
+    @Test fun aPacketStaysItsAccountsWhileItWaitsForTheDisk() {
+        val writer = offlineWriter()
+        val lock = BaseBatchAudioWriter::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(writer)!!
+        val packet = Thread { packet(writer) }
+        synchronized(lock) { // slow disk work of an earlier packet
+            packet.start()
+            var blocked = 0 // for a while: a passing wait for another lock is not this one
+            while (blocked < 20) {
+                Thread.sleep(5)
+                blocked = if (packet.state == Thread.State.BLOCKED) blocked + 1 else 0
+            }
+            prefs.edit().putString("flutter.uid", "next").commit()
+        }
+        packet.join()
+        writer.stop("test")
+        val audio = folder.root.listFiles()!!.single { it.name.endsWith(".bin") }
+        assertEquals("owner", NativeRecordingOwner.read(audio))
+
+        // The phone switched before it drained this previously recorded flash page.
+        val limitless = LimitlessBatchAudioWriter(context)
+        assertTrue(limitless.append(listOf(byteArrayOf(1)), 1_700_000_000_000))
+        assertTrue(limitless.sync())
+        limitless.stop("test")
+        val drained = File(folder.root, "audio_omibatchlimitless_opus_fs320_16000_1_fs320_1700000000.bin")
+        assertTrue(drained.isFile)
+        assertNull(NativeRecordingOwner.read(drained))
+    }
+
+    @Test fun offlineCaptureNamesTheSignedInAccountAndEndsWithSilence() {
+        val writer = offlineWriter()
+        assertFalse(packet(writer))
+        val part = folder.root.listFiles()!!.single { it.name.endsWith(".part") }
+        assertEquals("owner", NativeRecordingOwner.read(File(part.path.removeSuffix(".part"))))
+
+        // The pendant went quiet: no next packet will close the file.
+        // The looper's clock can be moved here but the wall clock the writer reads cannot, so move the last packet back.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
+        assertTrue("a packet less than 30 seconds old keeps it open", part.exists())
+        OmiBatchAudioWriter::class.java.getDeclaredField("lastFrameMs").apply { isAccessible = true }
+            .setLong(writer, System.currentTimeMillis() - 30_000)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
+        assertFalse(part.exists())
+        assertTrue(File(part.path.removeSuffix(".part")).exists())
     }
 
     @Test fun openingFailureReturnsTheOriginalPacketAndRetiresPark() {

@@ -234,14 +234,16 @@ class ReviewProvider extends ChangeNotifier {
   /// except a 409, which means the item's evidence changed and it no longer applies.
   Future<bool> answer(ReviewItem item, ReviewAnswer answer) async {
     lastAnswerConflict = false;
+    final epoch = _loadEpoch;
+    if (playingItemId == item.itemId) await stopPlayback();
+    // Stopping takes time: the account may have left, or the list changed, since the tap.
+    if (epoch != _loadEpoch) return false;
     final index = items.indexWhere((i) => i.itemId == item.itemId);
     if (index < 0) return false;
-    if (playingItemId == item.itemId) await stopPlayback();
     items = [...items]..removeAt(index);
     final counted = remainingToday > 0;
     if (counted) remainingToday--;
     _notify();
-    final epoch = _loadEpoch;
     final serverCounts = _serverCounts;
     // A count the server sent meanwhile already includes this unanswered item.
     void uncount() {

@@ -66,6 +66,18 @@ Map<String, dynamic> _proposalJson({String id = 'agent_proposal:a', String kind 
       },
     };
 
+class _SlowStop extends ReviewProvider {
+  _SlowStop(this._stopped, {super.loadItems, super.loadClip, super.playClip, super.sendAnswer})
+      : super(isEligible: () => true, loadOpenLoopCards: () async => _noCards);
+  final Future<void> _stopped;
+
+  @override
+  Future<void> stopPlayback() async {
+    await _stopped;
+    await super.stopPlayback();
+  }
+}
+
 void main() {
   group('wire parsing', () {
     test('drops items with an unknown kind or a missing payload', () {
@@ -387,6 +399,63 @@ void main() {
       await provider.togglePlay(provider.items.single);
       expect(played, ['speaker:a']);
       expect(provider.playingItemId, isNull);
+    });
+
+    group('an answer given while its clip is playing', () {
+      late Completer<void> stopping;
+      late List<String> sent;
+      late ReviewProvider provider;
+
+      /// Playing, with a stop that waits for [stopping], as the native player's does.
+      setUp(() async {
+        stopping = Completer<void>();
+        sent = [];
+        final sound = Completer<bool>();
+        provider = _SlowStop(
+          stopping.future,
+          loadItems: () async => ApiSuccess(ReviewItemsResponse(
+            items: [_item(_speakerJson('a')), _item(_speakerJson('b'))],
+            remainingToday: 2,
+          )),
+          loadClip: (_) async => ApiSuccess(Uint8List.fromList([1])),
+          playClip: (_, __) => sound.future,
+          sendAnswer: (item, _) async {
+            sent.add(item.itemId);
+            return const ApiSuccess(1);
+          },
+        );
+        await provider.load();
+        unawaited(provider.togglePlay(provider.items.first));
+        await pumpEventQueue();
+        expect(provider.playingItemId, 'speaker:a');
+      });
+
+      test('is sent once the clip has stopped', () async {
+        final answered = provider.answer(provider.items.first, const ReviewAnswer.notSure());
+        stopping.complete();
+        expect(await answered, isTrue);
+        expect(sent, ['speaker:a']);
+      });
+
+      for (final leaves in ['the sheet closes with its account', 'the account signs out']) {
+        test('is not sent when $leaves first', () async {
+          final answered = provider.answer(provider.items.first, const ReviewAnswer.notSure());
+          leaves == 'the account signs out' ? unawaited(provider.clearUserData()) : provider.dispose();
+          stopping.complete();
+          expect(await answered, isFalse);
+          expect(sent, isEmpty);
+        });
+      }
+
+      test('is sent once when tapped twice, and takes no other question away', () async {
+        final item = provider.items.first;
+        final first = provider.answer(item, const ReviewAnswer.notSure());
+        final second = provider.answer(item, const ReviewAnswer.notSure());
+        stopping.complete();
+        expect(await Future.wait([first, second]), [true, false]);
+        expect(sent, ['speaker:a']);
+        expect(provider.items.map((i) => i.itemId), ['speaker:b']);
+      });
     });
 
     test('conversation entities and projects stay empty while the surface is off', () async {

@@ -48,12 +48,14 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
     private var upload: JSONObject? = null
     private val parkedFiles = mutableListOf<File>()
     private val timer by lazy { Handler(Looper.getMainLooper()) }
+    private val maxFileSeconds get() = if (park != null) 150L else MAX_FILE_SECONDS
+    // Closes a file when the device goes quiet: without a next packet nothing else would.
     private val gapCheck = object : Runnable {
         override fun run() = synchronized(lock) {
-            if (park == null || !isOpenLocked) return@synchronized
+            if (!isOpenLocked) return@synchronized
             val now = System.currentTimeMillis()
-            val wait = minOf(lastFrameMs + GAP_MS, (currentStartSec + 150) * 1000) - now
-            if (wait <= 0) closeCurrentLocked("park_cut") else timer.postDelayed(this, wait)
+            val wait = minOf(lastFrameMs + GAP_MS, (currentStartSec + maxFileSeconds) * 1000) - now
+            if (wait <= 0) closeCurrentLocked(if (park != null) "park_cut" else "gap") else timer.postDelayed(this, wait)
             Unit
         }
     }
@@ -129,7 +131,7 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
                         return true
                     }
                     val frames = transformFrames(parked.deviceType, value)
-                    if (frames.isEmpty() || runCatching { writeFrames(parked, frames, admission.revision) }.getOrDefault(false)) return true
+                    if (frames.isEmpty() || runCatching { writeFrames(parked, frames, admission.revision, uid = null) }.getOrDefault(false)) return true
                 }
                 Log.w(TAG, "park admission or disk write failed, resuming normal route")
                 closeCurrentLocked("park_exit")
@@ -152,9 +154,10 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
         if (!config.deviceId.equals(address, ignoreCase = true)) return false
         if (!matches(config, serviceUuid, characteristicUuid)) return false
 
-        // Stamp the packet before doing any work. The policy is checked again under
-        // the write lock so a packet admitted before mute/revision change cannot
-        // cross the native file boundary.
+        // Stamp the packet before doing any work: it stays its account's while it waits for the
+        // lock. The policy is checked again under the write lock so a packet admitted before
+        // mute/revision change cannot cross the native file boundary.
+        val uid = stringPref("uid")
         val admittedRevision = captureAdmissionPolicy().revision
         if (captureAdmissionPolicy().muted) {
             synchronized(lock) { if (isOpenLocked) lastFrameMs = System.currentTimeMillis() }
@@ -168,12 +171,13 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
 
         val frames = transformFrames(config.deviceType, value)
         if (frames.isNotEmpty()) synchronized(lock) {
-            if (park == null) writeFrames(config, frames, admittedRevision)
+            if (park == null) writeFrames(config, frames, admittedRevision, uid)
         }
         return false // Preserve the existing non-park notification path.
     }
 
-    private fun writeFrames(config: BatchAudioConfig, frames: List<ByteArray>, admittedRevision: Long): Boolean {
+    /** [uid] is null for a parked file: its own `.park.json`, written before it opens, names the owner. */
+    private fun writeFrames(config: BatchAudioConfig, frames: List<ByteArray>, admittedRevision: Long, uid: String?): Boolean {
         val now = System.currentTimeMillis()
 
         val currentPolicy = captureAdmissionPolicy()
@@ -182,13 +186,14 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
             return true
         }
 
+        closeIfAccountChangedLocked(uid)
         // Gap finalize: a pause longer than GAP_MS starts a new file (so the
         // backend places resumed audio as a separate conversation).
         if (isOpenLocked && lastFrameMs > 0 && now - lastFrameMs > GAP_MS) {
             closeCurrentLocked("gap")
         }
         // Rotation: bound file size/duration (between packets, never mid-packet).
-        if (isOpenLocked && (currentBytes >= MAX_FILE_BYTES || (now / 1000 - currentStartSec) >= (if (park != null) 150L else MAX_FILE_SECONDS))) {
+        if (isOpenLocked && (currentBytes >= MAX_FILE_BYTES || (now / 1000 - currentStartSec) >= maxFileSeconds)) {
             closeCurrentLocked("rotate")
         }
 
@@ -209,8 +214,8 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
                 meta.parentFile?.mkdirs()
                 meta.outputStream().use { it.write(owner.toString().toByteArray()); it.fd.sync() }
             }
-            if (!openLocked(config.dir, name, startSec, now)) return false
-            if (park != null) timer.postDelayed(gapCheck, GAP_MS)
+            if (!openLocked(config.dir, name, startSec, now, uid)) return false
+            timer.postDelayed(gapCheck, GAP_MS)
         }
 
         // Opening/rotating a file can run arbitrary filesystem work. Re-read
@@ -228,7 +233,7 @@ class OmiBatchAudioWriter(private val context: Context) : BaseBatchAudioWriter(c
     }
 
     override fun onClosedLocked() {
-        if (park != null) timer.removeCallbacks(gapCheck)
+        timer.removeCallbacks(gapCheck)
         lastFrameMs = 0
     }
 

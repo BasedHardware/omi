@@ -316,7 +316,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                 currency: price.currency,
               );
       final outcome = await start(context, price, offer.tierId);
-      if (TrialTerms.arms.contains(arm)) {
+      if (outcome != PaywallCheckoutOutcome.accountLeft && TrialTerms.arms.contains(arm)) {
         const TypedEvents().emit(PaywallTrialTermsCheckout(
           arm: arm == TrialTerms.yearlyOnly
               ? PaywallTrialTermsCheckoutArm.yearlyOnly
@@ -426,6 +426,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
       setState(() => _yearly = false);
       outcome = await _purchase(offer, monthly, _TrialTerms.freeTrial);
     }
+    if (outcome == PaywallCheckoutOutcome.accountLeft) return;
     // After the checkout settles, so the event carries what happened, not just the tap.
     const TypedEvents().emit(PaywallMonthlyFallbackAccepted(
       trial: trial,
@@ -436,6 +437,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
         PaywallCheckoutOutcome.failed ||
         PaywallCheckoutOutcome.pending ||
         PaywallCheckoutOutcome.alreadyPaid ||
+        PaywallCheckoutOutcome.accountLeft ||
         null =>
           PaywallMonthlyFallbackAcceptedOutcome.failed,
       },
@@ -597,6 +599,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
 
   /// A purchase closes the page like the main button's; otherwise the reader is back on the page.
   void _declineAnswered(PaywallDeclineArm arm, PaywallCheckoutOutcome? outcome, {required bool bought}) {
+    if (outcome == PaywallCheckoutOutcome.accountLeft) return;
     final wire = arm == PaywallDeclineArm.longTrial
         ? PaywallDeclineOfferAcceptedArm.longTrial
         : PaywallDeclineOfferAcceptedArm.firstYear199;
@@ -624,6 +627,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
         PaywallCheckoutOutcome.failed ||
         PaywallCheckoutOutcome.pending ||
         PaywallCheckoutOutcome.alreadyPaid ||
+        PaywallCheckoutOutcome.accountLeft ||
         null =>
           PaywallDeclineOfferAcceptedOutcome.failed,
       },

@@ -627,7 +627,8 @@ void main() {
       if (reason == 'timeout') await tester.pump(const Duration(seconds: 5));
       read.complete(reason == 'Basic' ? basic : null);
       await tester.pump();
-      expect(await result, PaywallCheckoutOutcome.failed);
+      expect(await result,
+          reason == 'account changed' ? PaywallCheckoutOutcome.accountLeft : PaywallCheckoutOutcome.failed);
       expect(usage.checkoutRequests, 1);
       expect(messages, reason == 'account changed' ? isEmpty : ['Trial unavailable']);
       expect(analytics.propertiesOf('Upgrade Succeeded'), isEmpty);

@@ -1153,6 +1153,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "2026-12-15 incident: an exported task appeared in Apple Reminders at 12:02 AM without an alarm at the due time"
+  - id: ios-home-widget-devices
+    command: ["ruby", "app/ios/test/home_widget_devices_test.rb"]
+    triggers: ["app/ios/BatteryWidget/SharedDefaults.swift", "app/ios/test/home_widget_devices_test.rb", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "The Devices widget shows only the wearables the app published for the account that is signed in"
   - id: ios-push-registration-channel
     command: ["ruby", "app/ios/test/push_registration_channel_test.rb"]
     triggers: ["app/ios/Runner/AppDelegate.swift", "app/lib/services/notifications/notification_service_fcm.dart", "app/ios/test/push_registration_channel_test.rb", ".github/checks-manifest.yaml"]

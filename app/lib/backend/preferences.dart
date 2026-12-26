@@ -32,6 +32,7 @@ import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
 import 'package:omi/services/experiments/pendant_absence.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/analytics/analytics_choice.dart';
@@ -743,7 +744,8 @@ class SharedPreferencesUtil {
 
   static const _pairedHistoryPrefix = 'pairedDeviceIds:';
 
-  /// Who connected a device here, kept through Sign Out, which clears the history itself. Digests only.
+  /// Who connected a device here. Kept until an account is deleted; leaving one clears only the history itself.
+  /// Digests only.
   static const pairedDeviceReceiptsKey = 'paired_device_receipts';
 
   /// Pause and Resume requests a pendant has not answered. Names accounts only by digest.
@@ -773,19 +775,30 @@ class SharedPreferencesUtil {
     return _pairedHistoryUids.any((other) => _pairedHistory(other).contains(key)) ? false : null;
   }
 
+  /// Whether an account other than the signed-in one connected a device on this phone, now or before a Sign Out.
+  /// A receipt from before accounts were kept, for a device no longer saved here, names nobody.
+  bool get anotherAccountPairedHere {
+    if (_pairedHistoryUids.any((other) => other != uid && _pairedHistory(other).isNotEmpty)) return true;
+    final ids = {..._pairedHistory(uid), btDevice.id, for (final device in btDevices) device.id};
+    final own = {_digest(uid), for (final id in ids) _pairedReceipt(id, uid)};
+    final devices = {for (final id in ids) _digest(id.toUpperCase())};
+    return _storedStrings(pairedDeviceReceiptsKey).any(
+        (receipt) => !own.contains(receipt) && (!receipt.contains(':') || devices.contains(receipt.split(':').first)));
+  }
+
   Iterable<String> get _pairedHistoryUids => (_preferences?.getKeys() ?? const <String>{})
       .where((key) => key.startsWith(_pairedHistoryPrefix))
       .map((key) => key.substring(_pairedHistoryPrefix.length));
 
-  /// Before Sign Out clears every pairing history: what [savedDeviceOwnership] still needs from them. Only a
-  /// convenience for a returning owner, so a failed write is logged and never stops the sign-out.
+  /// Before leaving an account clears every pairing history: what [savedDeviceOwnership] still needs from them.
+  /// Only a convenience for a returning owner, so a failed write is logged and never stops the sign-out.
   Future<void> keepPairedDeviceReceipts() async {
     try {
       final kept = _storedStrings(pairedDeviceReceiptsKey);
       final all = {
         ...kept,
         for (final uid in _pairedHistoryUids)
-          for (final id in _pairedHistory(uid)) _pairedReceipt(id, uid),
+          for (final id in _pairedHistory(uid)) ...[_pairedReceipt(id, uid), _digest(uid)],
       };
       if (all.length == kept.length) return;
       var saved = false;
@@ -1134,11 +1147,11 @@ class SharedPreferencesUtil {
   // Format: { "today": ["id1", "id2"], "tomorrow": ["id3"] }
   set taskCategoryOrder(Map<String, List<String>> value) {
     final encoded = jsonEncode(value);
-    saveString('taskCategoryOrder', encoded);
+    saveString(_accountKey('taskCategoryOrder'), encoded);
   }
 
   Map<String, List<String>> get taskCategoryOrder {
-    final encoded = getString('taskCategoryOrder');
+    final encoded = getString(_accountKey('taskCategoryOrder'));
     if (encoded.isEmpty) return {};
     try {
       final decoded = jsonDecode(encoded) as Map<String, dynamic>;
@@ -1479,9 +1492,30 @@ class SharedPreferencesUtil {
 
   /// Composer text kept across app close/kill. Cleared only after a send is
   /// accepted, so a failed or interrupted send still restores on reopen.
-  String get chatMessageDraft => getString('chatMessageDraft', defaultValue: '');
+  String get chatMessageDraft => getString(_accountKey('chatMessageDraft'), defaultValue: '');
 
-  set chatMessageDraft(String value) => saveString('chatMessageDraft', value);
+  set chatMessageDraft(String value) => saveString(_accountKey('chatMessageDraft'), value);
+
+  /// Where the signed-in account keeps [name]. An older version saved it without its account. That one is theirs
+  /// only if nothing saved here names another account; otherwise it stays where it is and nobody sees it.
+  String _accountKey(String name) {
+    final key = _userScopedKey(name, uid);
+    final unnamed = _preferences?.get(name);
+    if (unnamed == null || uid.isEmpty || _anotherAccountSavedHere) return key;
+    if (!_preferences!.containsKey(key)) {
+      unawaited(unnamed is String ? saveString(key, unnamed) : saveStringList(key, getStringList(name)));
+    }
+    unawaited(remove(name));
+    return key;
+  }
+
+  bool get _anotherAccountSavedHere =>
+      anotherAccountPairedHere ||
+      _storedStrings(deletedAccountUidsKey).any((other) => other != uid) ||
+      _preferences!.getKeys().any((key) =>
+          const ['cachedMemories:', 'pendingMemories:', 'chatMessageDraft:', 'cachedMessages:', 'taskCategoryOrder:']
+              .any(key.startsWith) &&
+          !key.endsWith(':$uid'));
 
   String get lastUsedSummarizationAppId => getString('lastUsedSummarizationAppId');
 
@@ -1735,12 +1769,12 @@ class SharedPreferencesUtil {
     // Older caches discarded journal provenance, so automatic cards cannot be
     // distinguished from rich replies. Rehydrate those from canonical history.
     if (getInt('cachedMessagesSchema') != 1) return [];
-    return _decodeCachedList('cachedMessages', (json) => ServerMessage.fromJson(json));
+    return _decodeCachedList(_accountKey('cachedMessages'), (json) => ServerMessage.fromJson(json));
   }
 
   set cachedMessages(List<ServerMessage> value) {
     final List<String> messages = value.map((e) => jsonEncode(e.toJson())).toList();
-    saveStringList('cachedMessages', messages);
+    saveStringList(_accountKey('cachedMessages'), messages);
     saveInt('cachedMessagesSchema', 1);
   }
 
@@ -1943,7 +1977,8 @@ class SharedPreferencesUtil {
     _scopeLegacyUserData(ownerUid);
     _conversationCacheReadSession++;
     cachedConversations = <ServerConversation>[];
-    cachedMessages = <ServerMessage>[];
+    _preferences?.remove('cachedMessages');
+    _preferences?.remove(_userScopedKey('cachedMessages', ownerUid));
     cachedPeople = <Person>[];
     cachedPeopleStatsTruncated = false;
     appsList = <App>[];
@@ -2132,6 +2167,11 @@ class SharedPreferencesUtil {
   /// Server cancels still owed for recordings already deleted here. Each row names its owner.
   static const walServerCancelTombstonesKey = 'walServerCancelTombstones';
 
+  /// The account whose tasks and titles this phone may show outside the app: on the Home Screen widgets and in
+  /// scheduled reminders. Written while it is signed in, removed once they are gone. So a launch finishes the
+  /// clean-up a killed app or a failed write left, before it shows the next account.
+  static const surfacesOwnerKey = 'accountSurfacesOwnerUid';
+
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
   Future<bool> clear({Set<String> keep = const {}}) async {
@@ -2154,6 +2194,7 @@ class SharedPreferencesUtil {
       walServerCancelTombstonesKey,
       ...keep,
       ownerStampPendingKey,
+      surfacesOwnerKey,
       deviceIdHashKey,
       deviceIdHashPinnedKey,
       _pendantReconnectNudgeLastShownKey,

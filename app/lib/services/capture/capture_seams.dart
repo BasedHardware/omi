@@ -118,17 +118,23 @@ class CaptureAuthBoundary {
     required this.isSignedIn,
     required this.refreshIdToken,
     this.expireDeletedAccountSession = _productionExpireDeletedAccountSession,
+    this.accountSession = _productionAccountSession,
   });
 
   final bool Function() isSignedIn;
   final Future<Object?> Function() refreshIdToken;
   final Future<void> Function() expireDeletedAccountSession;
 
+  /// The account signed in right now, or null.
+  final AuthSessionSnapshot? Function() accountSession;
+
   /// The production boundary over the shared [AuthService] singleton.
   static const CaptureAuthBoundary production = CaptureAuthBoundary(
     isSignedIn: _productionIsSignedIn,
     refreshIdToken: _productionRefreshIdToken,
   );
+
+  static AuthSessionSnapshot? _productionAccountSession() => AuthService.instance.cachedAccountSession;
 
   static bool _productionIsSignedIn() => AuthService.instance.isSignedIn();
 

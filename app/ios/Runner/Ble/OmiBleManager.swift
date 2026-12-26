@@ -1,6 +1,8 @@
 import CoreBluetooth
 import CoreFoundation
 import AVFoundation
+import FirebaseAuth
+import FirebaseCore
 import Flutter
 import UIKit
 
@@ -2888,19 +2890,25 @@ extension OmiBleManager: CBPeripheralDelegate {
     }
 
     /// Dart's voice question toggle, kept natively while no Flutter engine runs: the first tap starts a
-    /// question, the second (or 15 s) ends it. Each tap gets Dart's acknowledgement vibration at once.
+    /// question, the second (or 15 s) ends it. Only a signed-in tap gets the acknowledgement vibration.
     private func voiceQuestionTapBeforeFlutter(uuid: String) {
         guard UserDefaults.standard.object(forKey: "flutter.omiButtonActionsEnabled") as? Bool ?? true else { return }
-        // Signed out, nobody could be sent the answer: count the tap as lost instead of keeping a recording.
-        guard let owner = UserDefaults.standard.string(forKey: "flutter.uid"), !owner.isEmpty else {
-            OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter()
-            return
+        // AppDelegate configures Firebase at every launch. currentUser waits for the saved user to load, and is
+        // nil until the phone's first unlock. Not flutter.uid: that outlives a sign-out.
+        let user = FirebaseApp.app() == nil ? nil : Auth.auth().currentUser
+        let owner = user?.isAnonymous == false ? user?.uid : nil
+        if owner != nil {
+            writeCharacteristic(peripheralUuid: uuid, serviceUuid: Self.speakerServiceUuid,
+                                characteristicUuid: Self.speakerCharUuid,
+                                data: FlutterStandardTypedData(bytes: Data([1]))) { _ in }
         }
-        writeCharacteristic(peripheralUuid: uuid, serviceUuid: Self.speakerServiceUuid,
-                            characteristicUuid: Self.speakerCharUuid,
-                            data: FlutterStandardTypedData(bytes: Data([1]))) { _ in }
         if pendingVoiceQuestion != nil {
             finishVoiceQuestionBeforeFlutter()
+            return
+        }
+        guard let owner else {
+            OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter()
+            logBle(uuid: uuid, event: "voice_question_before_flutter", detail: "refused")
             return
         }
         pendingVoiceQuestion = OmiPendingVoiceQuestion(ownerUid: owner, peripheralUuid: uuid, startedAt: Date())

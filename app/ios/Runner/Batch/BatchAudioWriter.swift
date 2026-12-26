@@ -253,7 +253,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
                 let admission = preferences.value.policy.latched()
                 if admission.muted { touchKeepAlive(); return true }
                 let frames = transformFrames(deviceType: config.deviceType, value: value)
-                return frames.isEmpty || writeFrames(frames, config: config, admittedRevision: admission.revision,
+                return frames.isEmpty || writeFrames(frames, config: config, admittedRevision: admission.revision, uid: nil,
                                                      packet: Int(value[value.startIndex]) | Int(value[value.startIndex + 1]) << 8)
             }
             if consumed { return true }
@@ -302,8 +302,8 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
 
         let frames = transformFrames(deviceType: config.deviceType, value: value)
         if !frames.isEmpty {
-            let admittedRevision = admission.revision
-            queue.async { self.writeFrames(frames, config: config, admittedRevision: admittedRevision) }
+            let admittedRevision = admission.revision, uid = current.uid ?? ""
+            queue.async { self.writeFrames(frames, config: config, admittedRevision: admittedRevision, uid: uid) }
         }
         // Audio packet on the configured characteristic: consume it (do not forward
         // to Dart) even if it carried no payload, to keep the engine idle.
@@ -340,8 +340,11 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         }
     }
 
+    /// `uid` is the account the packet was accepted under, whoever is signed in by the time it is written. Nil for
+    /// a parked file: its own `.park.json`, written before it opens, names the owner.
     @discardableResult
-    private func writeFrames(_ frames: [Data], config: Config, admittedRevision: Int64, packet: Int? = nil) -> Bool {
+    private func writeFrames(_ frames: [Data], config: Config, admittedRevision: Int64, uid: String?,
+                             packet: Int? = nil) -> Bool {
         // The callback may have queued work before a mute, unmute, or mode
         // transition. Retire that work before it can rotate/open a file.
         let admission = preferences.value.policy.latched()
@@ -351,6 +354,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         }
         let nowMs = CheckedIntegerConversion.epochMs()
 
+        closeIfAccountChangedLocked(uid)
         // Gap finalize: a pause longer than gapMs starts a new file (so the
         // backend places resumed audio as a separate conversation). The timer
         // normally closes it first; this catches a check that has not run yet.
@@ -376,7 +380,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
                 let file = URL(fileURLWithPath: config.dir).appendingPathComponent(name).deletingPathExtension()
                 do { try writeParkStamp(for: file) } catch { return false }
             }
-            guard openLocked(dirPath: config.dir, fileName: name, startSec: startSec, nowMs: nowMs) else {
+            guard openLocked(dirPath: config.dir, fileName: name, startSec: startSec, nowMs: nowMs, owner: uid) else {
                 return false
             }
         }

@@ -343,11 +343,15 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+    // Superwall has no silent answer; cancelled is the one that tells the reader nothing.
+    if (outcome == PaywallCheckoutOutcome.accountLeft) return SuperwallPurchaseOutcome.cancelled;
     _emitAction(
         action,
         switch (outcome) {
           PaywallCheckoutOutcome.purchased => SuperwallPaywallActionOutcome.purchased,
-          PaywallCheckoutOutcome.cancelled => SuperwallPaywallActionOutcome.cancelled,
+          PaywallCheckoutOutcome.cancelled ||
+          PaywallCheckoutOutcome.accountLeft =>
+            SuperwallPaywallActionOutcome.cancelled,
           PaywallCheckoutOutcome.failed => SuperwallPaywallActionOutcome.failed,
           PaywallCheckoutOutcome.pending => SuperwallPaywallActionOutcome.pending,
           PaywallCheckoutOutcome.alreadyPaid => SuperwallPaywallActionOutcome.alreadyPaid,
@@ -364,7 +368,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
       case PaywallCheckoutOutcome.cancelled:
         if (yearly && _placement != SuperwallService.checkoutAbandonedPlacement) unawaited(_offerDecline());
         return SuperwallPurchaseOutcome.cancelled;
-      case PaywallCheckoutOutcome.failed:
+      case PaywallCheckoutOutcome.failed || PaywallCheckoutOutcome.accountLeft:
         return SuperwallPurchaseOutcome.failed;
       case PaywallCheckoutOutcome.pending:
         return SuperwallPurchaseOutcome.pending;

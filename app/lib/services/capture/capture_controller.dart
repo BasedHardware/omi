@@ -95,6 +95,7 @@ import 'package:omi/services/capture/lead_agent_voice_capture.dart';
 import 'package:omi/services/capture/live_finalize_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/capture/speaker_suggestions.dart';
 import 'package:omi/services/capture/manual_live_labels.dart';
 import 'package:omi/services/services.dart';
@@ -1356,6 +1357,7 @@ class CaptureController extends ChangeNotifier
   StreamSubscription? _bleButtonStream;
   int _buttonBinding = 0;
   DateTime? _voiceCommandSession;
+  AuthSessionSnapshot? _voiceCommandAccount; // Signed in at the first press
   _VoiceCommandTrigger? _voiceCommandTrigger;
   DateTime? _lastVoiceCommandAutoSubmitAt;
   List<List<int>> _commandBytes = [];
@@ -2409,7 +2411,7 @@ class CaptureController extends ChangeNotifier
 
   @visibleForTesting
   Future<void> processVoiceCommandBytesForTesting(String deviceId, List<List<int>> data) {
-    return _processVoiceCommandBytes(deviceId, data);
+    return _processVoiceCommandBytes(deviceId, data, account: _auth.accountSession());
   }
 
   void _endVoiceCommandSession(String deviceId, {bool autoSubmitted = false}) {
@@ -2438,7 +2440,10 @@ class CaptureController extends ChangeNotifier
     );
     final question = _submittedQuestion = _SubmittedQuestion(_buttonPress);
     unawaited(_processVoiceCommandBytes(deviceId, data,
-        allowWhenDisabled: allowWhenDisabled, stoppedByTap: tapStop, question: question));
+        allowWhenDisabled: allowWhenDisabled,
+        stoppedByTap: tapStop,
+        question: question,
+        account: _voiceCommandAccount));
   }
 
   void cancelActiveVoiceSession() {
@@ -2618,6 +2623,7 @@ class CaptureController extends ChangeNotifier
       _buttonPress++;
       debugPrint("Legacy: Long press start detected");
       _voiceCommandSession = _now();
+      _voiceCommandAccount = _auth.accountSession();
       _voiceCommandTrigger = _VoiceCommandTrigger.legacyLongPress;
       _commandBytes = [];
       _voiceCommandStartedDuringOnboarding = deviceOnboardingProvider?.isOnboardingActive == true;
@@ -2654,6 +2660,7 @@ class CaptureController extends ChangeNotifier
       }
       _lastVoiceCommandAutoSubmitAt = null;
       _voiceCommandSession = _now();
+      _voiceCommandAccount = _auth.accountSession();
       _voiceCommandTrigger = _VoiceCommandTrigger.toggle;
       _commandBytes = [];
       _voiceCommandStartedDuringOnboarding = deviceOnboardingProvider?.isOnboardingActive == true;
@@ -3843,6 +3850,7 @@ class CaptureController extends ChangeNotifier
   @visibleForTesting
   void debugArmVoiceCommandTimeout(String deviceId) {
     _voiceCommandSession = _now();
+    _voiceCommandAccount = _auth.accountSession();
     _startVoiceCommandTimeout(deviceId);
   }
 
@@ -4681,11 +4689,13 @@ class CaptureController extends ChangeNotifier
       Logger.debug("Conversation was marked for starring, applying star");
       _starUnnamed = false;
       _starWhenCreated.add(conversation.id);
+      final account = _auth.accountSession();
       // The mark stays until the server has the star; a star it did not save is not shown.
       if (await starRequest(conversation.id, true)) {
         conversation.starred = true;
         _starWhenCreated.remove(conversation.id);
       }
+      if (account != null && !_isSignedIn(account)) return;
     }
 
     externalActions.upsertConversation(conversation);

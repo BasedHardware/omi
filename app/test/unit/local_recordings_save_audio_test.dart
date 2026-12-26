@@ -96,6 +96,82 @@ void main() {
     expect(failed.holdForUser, isTrue);
   });
 
+  final exports = <String, Future<Object?> Function(LocalRecordingsProvider, Wal)>{
+    'the share of one recording': (view, _) => view.share(view.recordings.single),
+    'the save of one recording': (view, _) => view.saveAudio(view.recordings),
+    'the share of a recording in Sync': (_, wal) async => AudioPlayerUtils.instance.shareRecordingAsAudio([wal]),
+    'Save All': (view, _) => view.saveAllAudio(view.recordings, confirmUnmatched: yes),
+  };
+  for (final MapEntry(key: export, value: start) in exports.entries) {
+    test('$export opens no share sheet once its account has left', () async {
+      await audio(1720000000);
+      final ledger = await custodyLedger();
+      await NativeRecordingIntake(ledger).scan();
+      final view = LocalRecordingsProvider(ledger: ledger, initialize: false, ownerUnknownAudio: () async => const []);
+      addTearDown(view.dispose);
+      await view.refresh();
+
+      final wal = ledger.nativeWalForFileName(name(1720000000))!;
+      final running = start(view, wal);
+      view.clearUserData();
+      await running;
+      expect(shares, isEmpty);
+      final copies = Directory('${dir.path}/omi-shared-audio');
+      expect(copies.existsSync() ? copies.listSync() : const [], isEmpty);
+
+      await view.refresh();
+      await start(view, wal);
+      expect(shares, hasLength(1), reason: 'the next account can export');
+    });
+  }
+
+  test('Save All opens no share sheet when the account leaves during the question about unmatched files', () async {
+    await audio(1720000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    final file = OrphanAudioExportFile(
+        path: '${dir.path}/${name(1720000000)}', info: BatchRecordingInfo.fromFileName(name(1720000000))!);
+    final view = LocalRecordingsProvider(ledger: ledger, initialize: false, ownerUnknownAudio: () async => [file]);
+    addTearDown(view.dispose);
+    await view.refresh();
+    await view.saveAllAudio(view.recordings, confirmUnmatched: (_) async {
+      view.clearUserData();
+      return true;
+    });
+    expect(shares, isEmpty);
+  });
+
+  test('Save All opens no share sheet when the account leaves while the copies are made', () async {
+    await audio(1720000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    final view = LocalRecordingsProvider(ledger: ledger, initialize: false, ownerUnknownAudio: () async => const []);
+    addTearDown(view.dispose);
+    await view.refresh();
+    var steps = 0;
+    await view.saveAllAudio(view.recordings, confirmUnmatched: yes, onProgress: (_, __) {
+      if (steps++ == 0) view.clearUserData();
+    });
+    expect(steps, isPositive);
+    expect(shares, isEmpty);
+  });
+
+  test('a recording stops when its account leaves, also while it is still being prepared', () async {
+    await audio(1720000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    final view = LocalRecordingsProvider(ledger: ledger, initialize: false);
+    addTearDown(view.dispose);
+    await view.refresh();
+    final starting = view.togglePlayback(view.recordings.single);
+    expect(view.currentPlayingId, isNotNull);
+    view.clearUserData();
+    expect(view.currentPlayingId, isNull);
+    await starting;
+    await pumpEventQueue();
+    expect((view.currentPlayingId, view.isProcessingAudio), (null, false));
+  });
+
   test('Save All also saves owner_unknown files in the same sheet and changes nothing', () async {
     await audio(1720000000);
     final ledger = await custodyLedger();

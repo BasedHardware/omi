@@ -25,6 +25,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 // ignore: unnecessary_import
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/wals/legacy_recording_owners.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/storage_clear.dart' show StorageClearScope, walSafeForFreeUpSpace;
 import 'package:omi/services/wals/watch_live_coverage.dart';
@@ -174,10 +175,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final uid = SharedPreferencesUtil().uid;
     await walReady;
     if (!_isCurrent(generation) || uid != SharedPreferencesUtil().uid) return;
+    final unowned = LegacyRecordingOwners.unowned.length;
     await intakeOnDeviceOverflow(this, now: _now);
     if (!_isCurrent(generation) || uid != SharedPreferencesUtil().uid) return;
     await nativeIntake.scan();
     if (!_isCurrent(generation) || uid != SharedPreferencesUtil().uid) return;
+    // A recording that names no owner is judged by the next census: due now, whatever the saved clock says.
+    if (LegacyRecordingOwners.unowned.length > unowned) _ownerJudgementDue = true;
     await _rehydrateForCurrentUser();
   }
 
@@ -261,13 +265,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   /// When the last live audio frame was buffered; the orphan census backs off while audio streams.
   DateTime? _lastLiveFrameAt;
+  bool _ownerJudgementDue = false;
 
   @visibleForTesting
   set testLastOrphanRecoveryWake(DateTime? value) => _lastOrphanRecoveryWake = value;
 
   /// Whether the foreground orphan census may start now, from this sync's own clocks.
   @visibleForTesting
-  bool get orphanRecoveryDueNow => orphanRecoveryDue(
+  bool get orphanRecoveryDueNow =>
+      _ownerJudgementDue ||
+      orphanRecoveryDue(
         now: _now(),
         lastRun: _effectiveOrphanRecoveryWake(),
         lastLiveFrame: _lastLiveFrameAt,
@@ -604,6 +611,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _backlogTelemetry.clearUserData();
     _heldWalSignal.clearUserData();
     _orphanFrameCache = const OrphanAudioFrameCache.empty();
+    LegacyRecordingOwners.forget();
+    _ownerJudgementDue = false;
     stopReceiptWait();
     _sessionGeneration++;
     _onDeviceClaims.clear();

@@ -67,13 +67,10 @@ class LimitlessBatchAudioWriter(context: Context) : BaseBatchAudioWriter(context
             if (!isOpenLocked) {
                 val dir = stringPref("batchAudioDir")
                 if (dir.isEmpty()) return false
-                var startSec = ts / 1000
-                // A finalize replaces an existing same-name .bin — never reuse a taken name.
-                while (File(dir, "audio_${DEVICE_MARKER}_opus_fs320_16000_1_fs320_${startSec}.bin").exists()) {
-                    startSec++
-                }
+                val startSec = ts / 1000
                 val name = "audio_${DEVICE_MARKER}_opus_fs320_16000_1_fs320_${startSec}.bin$PART_SUFFIX"
-                if (!openLocked(dir, name, startSec, now)) return false // storage full or open failed
+                // A flash page predates the drain. Leave ownership to the foreground recording check.
+                if (!openLocked(dir, name, startSec, now, null)) return false // storage full or open failed
             }
 
             if (!writeFramesLocked(frames)) return false

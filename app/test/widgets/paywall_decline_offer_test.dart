@@ -316,6 +316,17 @@ void main() {
     expect(analytics.named('Paywall Monthly Fallback'), isEmpty);
   });
 
+  testWidgets('long trial: a checkout whose account left is not counted', (tester) async {
+    final run = await _open(tester, answer: _longTrial, after: PaywallCheckoutOutcome.accountLeft);
+    await tester.tap(find.byKey(const Key('trial_upsell_claim')));
+    await tester.pumpAndSettle();
+    // The sheet stays; closing it hands the page the checkout's outcome.
+    await tester.tap(find.byKey(const Key('trial_upsell_decline')));
+    await tester.pumpAndSettle();
+    expect(run.closed, 'still open');
+    expect(await declineEvents(tester), ['Paywall Decline Offer Shown']);
+  });
+
   testWidgets('long trial declined: the onboarding downsell does not follow it', (tester) async {
     await _open(tester, answer: _longTrial);
     await tester.tap(find.byKey(const Key('trial_upsell_decline')));

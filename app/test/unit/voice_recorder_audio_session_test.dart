@@ -9,6 +9,8 @@ import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/services.dart';
 
+import '../support/signed_in_accounts.dart';
+
 /// Mic double that holds the [MicrophoneAccess] lease like
 /// MicRecorderBackgroundService: taken on start, released just before onStop.
 /// With [deferStop], stop() leaves the recorder "still stopping" until
@@ -90,6 +92,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+    SignedInAccounts.install('reader');
     tempDir = Directory.systemTemp.createTempSync('voice_recorder_audio_session_');
     sessionCalls = [];
     deactivateError = null;
