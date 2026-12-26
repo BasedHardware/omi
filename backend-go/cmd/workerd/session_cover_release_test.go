@@ -151,7 +151,7 @@ func TestAPaymentAfterCloudSyncOffPublishesHeldAudioThenErasesIt(t *testing.T) {
 // The route asks the bucket itself. An outage is a 503 that the caller retries, and a missing copy is not.
 // A sealed epoch stays closed even when Go continued it.
 func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
-	for name, deleted := range map[string]bool{"stored": false, "deleted": true, "older": false} {
+	for name, deleted := range map[string]bool{"stored": false, "deleted": true, "older": false, "barred": false} {
 		k := newKeptAudio(t, true)
 		now := time.Now()
 		db := docstoretest.Open(t)
@@ -186,18 +186,34 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 			continue
 		}
 		k.bucket.down = true
-		if code, body := release(); code != http.StatusServiceUnavailable {
-			t.Fatalf("storage outage = %d %s", code, body)
+		if code, reply := release(); code != http.StatusServiceUnavailable {
+			t.Fatalf("storage outage = %d %s", code, reply)
 		}
 		k.want(session.Failed, session.GPU)
 		k.bucket.down = false
+		if name == "barred" {
+			k.bucket.barred = true
+			for _, key := range []string{"payment", "again"} {
+				body = `{"key":"` + key + `"}`
+				code, got := release()
+				var receipt map[string]any
+				if code != http.StatusOK || json.Unmarshal([]byte(got), &receipt) != nil ||
+					receipt["state"] != "capped" || receipt["still_held"] != 1.0 || receipt["barred"] != 1.0 ||
+					receipt["closed"] != 0.0 || receipt["unsealed"] != 0.0 || receipt["retry_comparison"] != false {
+					t.Fatalf("barred = %d %s", code, got)
+				}
+				k.want(session.Failed, session.GPU)
+			}
+			k.bucket.barred = false
+			body = `{"key":"clear"}`
+		}
 		state, answer := session.Pending, `"reopened":1`
 		if deleted {
 			delete(k.bucket.objects, k.prefix+"audio")
-			state, answer = session.Failed, `"state":"none"`
+			state, answer = session.Failed, `"closed":1`
 		}
-		if code, body := release(); code != http.StatusOK || !strings.Contains(body, answer) || !strings.Contains(body, `"not_considered":0`) || strings.Contains(body, "unproven") {
-			t.Fatalf("%s: %d %s", name, code, body)
+		if code, reply := release(); code != http.StatusOK || !strings.Contains(reply, answer) || !strings.Contains(reply, `"not_considered":0`) || strings.Contains(reply, "unproven") {
+			t.Fatalf("%s: %d %s", name, code, reply)
 		}
 		k.want(state, session.GPU)
 	}
@@ -310,12 +326,16 @@ func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
 		}
 	}
 	for _, body := range []string{
+		`{"key":"cover-release:a","older":null}`,
+		`{"key":"cover-release:a","OLDer":null}`,
+		`{"key":"cover-release:a","older":false}`,
+		`{"key":"cover-release:a","older":"true"}`,
 		`{"key":"cover-release:a","older":true,"Older":false}`,
 		`{"key":"cover-release:a","OLDER":false,"older":false}`,
 		`{"key":"cover-release:a","older":true,"older":null}`,
 	} {
 		if code, _ := release(sessionPaidRelease, body); code != http.StatusUnprocessableEntity {
-			t.Fatalf("duplicate older field = %d", code)
+			t.Fatalf("invalid older field = %d", code)
 		}
 	}
 	// An ordinary payment still releases the chunk. No rejection consumed its key.

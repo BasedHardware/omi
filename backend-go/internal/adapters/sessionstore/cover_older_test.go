@@ -18,7 +18,7 @@ func TestOlderAudioWaitsForACallThatAsks(t *testing.T) {
 			f.expire("owner")
 			reopen(f)
 			f.automatic = true
-			if got := f.release("review", fullCover, false); got != (PaidRelease{State: "none"}) {
+			if got := f.release("review", fullCover, false); got != (PaidRelease{State: "none", Closed: 1}) {
 				t.Fatalf("review = %+v", got)
 			}
 			if owners := f.due(); len(owners) != 0 {
@@ -150,6 +150,7 @@ func TestOlderAudioStaysClosedAfterADeletionOfUnknownTime(t *testing.T) {
 		at                   float64
 		open                 bool
 	}{
+		"exact start":                    {iPhone, "gone", 1000, false},
 		"an Android file":                {"android_0123abcd", "gone", 1100, false},
 		"an unknown phone's":             {"", "gone", 1100, false},
 		"recorded after the deletion":    {"android_0123abcd", "gone", 999, true},

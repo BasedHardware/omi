@@ -255,6 +255,13 @@ def test_a_long_backlog_is_asked_for_again_until_nothing_more_fits(workerd):
     assert workerd.settled == [('again', 'owner', 7200.0), ('finish', 'owner')]
 
 
+def test_incomplete_comparison_retries_without_a_release(workerd):
+    workerd.rows = [Snapshot('owner')]
+    workerd.reply['owner'] = {'state': 'capped', 'chunks': 0, 'seconds': 0.0, 'over_limit': 1, 'retry_comparison': True}
+    assert go_paid_release.reconcile() == 1
+    assert workerd.settled == [('again', 'owner', 2 * go_paid_release.RETRY_AFTER_SECONDS)]
+
+
 def test_a_call_that_only_set_repeats_aside_is_followed_by_the_next(workerd):
     workerd.rows = [Snapshot('owner')]
     workerd.reply['owner'] = {'state': 'capped', 'chunks': 0, 'seconds': 0.0, 'over_limit': 40, 'already_recorded': 90}

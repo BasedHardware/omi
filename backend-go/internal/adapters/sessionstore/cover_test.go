@@ -457,7 +457,8 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 					t.Fatalf("expired %t: listed before the fence = %v", expired, owners)
 				}
 				f.exec(c.fence)
-				if owners := f.due(); len(owners) != 0 {
+				deferred := name == "another cut deleted" || name == "deletion not measured"
+				if owners := f.due(); (len(owners) != 0) != deferred {
 					t.Fatalf("expired %t: listed = %v", expired, owners)
 				}
 				got, err := f.ReleaseOlder(t.Context(), "owner", "review", &session.AllowanceClaim{Funded: true}, false)

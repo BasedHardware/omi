@@ -75,8 +75,8 @@ func TestOldRowsDoNotHoldUpARelease(t *testing.T) {
 	for n := 2; n <= 2*oldChecks; n++ { // all but the latest old copy
 		f.bucket.changed[session.IdempotencyKey(fmt.Sprintf("%064d", n))] = 0
 	}
-	f.automatic = true // a schedule neither looks at them nor counts them
-	if got := f.release("review", fullCover, true); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 1, Reopened: 1}) || f.bucket.lookups != 1 {
+	f.automatic = true // an ordinary payment counts closed rows without bucket reads
+	if got := f.release("review", fullCover, true); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 1, Reopened: 1, Closed: 2 * oldChecks}) || f.bucket.lookups != 1 {
 		t.Fatalf("review = %+v after %d lookups", got, f.bucket.lookups)
 	}
 	f.automatic, f.bucket.lookups = false, 0
@@ -202,7 +202,7 @@ func TestBarredCopyIsNotMissing(t *testing.T) {
 	ctx := t.Context()
 	if err := f.queue.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 		copies, err := f.expiredCopies(ctx, sc.Admitting(), false)
-		if len(copies.gone) != 1 || len(copies.missing) != 0 || len(copies.keys) != 0 {
+		if len(copies.barred) != 1 || len(copies.gone) != 0 || len(copies.missing) != 0 || len(copies.keys) != 0 {
 			t.Errorf("barred copy counted as missing or readable")
 		}
 		return err

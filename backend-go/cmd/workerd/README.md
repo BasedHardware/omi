@@ -379,7 +379,7 @@ proof. Python calls it for an owner whose transcription is covered and signs the
 `X-Omi-Allowance`. With it, `sessionstore.ReleasePaid` releases held and expired chunks up to that
 allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
 An owner who has switched cloud sync off since still gets this audio transcribed, as any audio accepted before.
-Requests with `"older": true` currently return 422 (`older audio releases are disabled`), including
+Requests containing `older` (even false or null) return 422 (`older audio releases are disabled`), including
 signed requests and dry runs. The refusal releases no audio and leaves the key available for an ordinary
 payment. Duplicate spellings of this field also return 422. Payments and scheduled reviews omit it.
 
@@ -388,13 +388,17 @@ chunks of sealed epochs with no unsettled work stay closed. An event hold, anoth
 a legal or `mux-keep` mark also keeps the copy closed. A missing copy counts as `gone`. A storage error
 returns 503 so the caller can retry.
 
-An expired chunk stays closed when a deleted recording's time meets it. Overlap with
+A named upload uses its own target. Unnamed expired uploads near a recording removal
+wait in the held backlog for review while the copy remains eligible. Overlap with
 another upload alone does not prove the words were recorded. Release both files whole.
 The look-ups run before the release takes a lock, 512 at a time up to the first that finds a copy, recent copies first,
-and at most 2,048 a call. When it could not consider them all, it
-marks the rows whose copy is gone (`metadata.copy_gone`, the generation), and the next call starts behind them.
-`over_limit` counts the chunks left for the next call. `not_considered` in the log counts those left without asking for
-one: the same request under a new key goes on.
+and at most 2,048 a call. Missing generations can be skipped on the next scan. Barred
+copies stay held and rotate behind unchecked copies, oldest check first. When the scan
+runs out of room before finding any readable copy, `retry_comparison` asks the caller
+to retry with a fresh key if any unchecked copies remain.
+`still_held` includes `over_limit`, barred copies and time matches awaiting review.
+`closed` includes missing generations, earlier repeats and expired files outside the
+ordinary window. These counts describe this payment, not an inventory of stored objects.
 Every chunk a release may reopen is compared first, held or expired:
 A chunk is not released when a live recording already has the words of more than 2 s or a tenth of it: the app
 streamed that audio live and sent it again as a file, and transcribing it would write the words twice. One with more
@@ -413,7 +417,7 @@ one back on request, set its `already_recorded` to `0`: the next release takes i
 The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
-The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded","unsealed","not_considered"}`, 410 for an erased owner
+The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded","unsealed","not_considered","still_held","barred","closed","retry_comparison"}`, 410 for an erased owner
 or one being deleted (final: Python stops retrying) and 503 for a store or storage error. `omi_go_batch_paid_release_total{state}` counts the answers.
 `"dry_run": true` answers the same, rolls the release back and is not counted.
 

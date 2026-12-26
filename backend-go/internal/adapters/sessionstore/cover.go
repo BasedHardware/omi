@@ -27,9 +27,10 @@ const copyKept = `CASE WHEN c.object_generation>1000000000000000
 // removed that recording's rows, so nothing else shows that the chunk may be another
 // cut of it. A new upload of that time is refused the same way (pg.SessionCaptureBlocked,
 // within session.CaptureGap).
-const erasedTime = `EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id<>''
+// Only unnamed uploads use time. visibleSession checks explicit targets directly.
+const erasedTime = `(COALESCE(s.target_conversation_id,'')='' AND EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id<>''
  AND (p.fenced_at IS NULL AND (p.capture_start_s IS NULL OR p.capture_end_s IS NULL)
-  OR p.capture_start_s<=c.capture_end_s+120 AND p.capture_end_s>=c.capture_start_s-120))`
+  OR p.capture_start_s<=c.capture_end_s+120 AND p.capture_end_s>=c.capture_start_s-120)))`
 
 // erasedSince says a recording that Go did not make was deleted after a chunk was recorded, and the
 // chunk may be its file. Its deletion stores no time, or that of the files Go joined to it. Only a
@@ -116,7 +117,7 @@ const releaseCoveredSQL = `WITH ` + ownerSeal + `, picked AS (
  WHERE uid=$1 AND session_id IN (SELECT session_id FROM picked WHERE expired))
  UPDATE session_chunks c SET state='pending',settled_at=NULL,allowance_deadline=NULL,
  ready_at=statement_timestamp()+p.after*interval '1 second',
- metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh'-CASE WHEN $5::text<>'' THEN 'free_settled' ELSE '' END)
+ metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh'-'copy_barred'-'barred_at'-CASE WHEN $5::text<>'' THEN 'free_settled' ELSE '' END)
   ||CASE WHEN p.over THEN '{"epoch_over":true}'::jsonb ELSE '{}'::jsonb END
   ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
   ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END
@@ -137,7 +138,12 @@ type coverPick struct {
 // cannot show which words made it into a conversation.
 func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies expiredCopies, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
-	out := PaidRelease{Gone: int64(len(copies.gone)), NotConsidered: copies.unread}
+	out := PaidRelease{Gone: int64(len(copies.gone)), Barred: int64(len(copies.barred)), NotConsidered: copies.unread, Retry: copies.retry}
+	if !copies.older {
+		if err := tx.QueryRow(ctx, closedSQL, uid).Scan(&out.Deferred, &out.Closed); err != nil {
+			return pick, out, err
+		}
+	}
 	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid, copies.keys, copies.older)
 	if err != nil {
 		return pick, out, err
@@ -247,7 +253,7 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 	}
 	if out.Chunks == 0 {
 		out.State = "none"
-		if out.OverLimit > 0 {
+		if out.OverLimit+out.Barred+out.Deferred > 0 {
 			out.State = "capped"
 		}
 		return out, nil
@@ -279,7 +285,7 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 const coverDueSQL = `WITH o AS MATERIALIZED (SELECT DISTINCT uid FROM sessions WHERE uid>$1 ORDER BY uid LIMIT $2),
  seal AS MATERIALIZED (` + sealFrom + ` JOIN o USING(uid))
  SELECT o.uid,(SELECT extract(epoch FROM min(c.received_at))::float8 FROM session_chunks c JOIN sessions s USING(uid,session_id)
-  WHERE c.uid=o.uid AND (c.state='failed' OR c.state='pending' AND c.allowance_deadline<=statement_timestamp()+interval '24 hours') AND ` + coverable + `)
+  WHERE c.uid=o.uid AND ((c.state='pending' AND c.allowance_deadline<=statement_timestamp()+interval '24 hours' AND ` + openable + `) OR ` + reviewableExpired + `))
  FROM o ORDER BY o.uid`
 
 // CoverDueOwner is an owner whose held audio expires within a day, or already
@@ -293,7 +299,7 @@ type CoverDueOwner struct {
 // is the last owner it looked at, or empty at the end. The edge decides which of
 // them are covered.
 func (s *Store) CoverDue(ctx context.Context, after string, limit int) (due []CoverDueOwner, next string, err error) {
-	rows, err := s.pool.Query(ctx, coverDueSQL, after, limit, false)
+	rows, err := s.pool.Query(ctx, coverDueSQL, after, limit)
 	if err != nil {
 		return nil, "", err
 	}

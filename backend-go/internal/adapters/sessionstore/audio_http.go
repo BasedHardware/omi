@@ -133,7 +133,7 @@ type PaidRelease struct {
 	Seconds float64
 	// Reopened of the Chunks had expired. OverLimit more wait for another call.
 	// Gone more had expired without a stored copy a worker will be able to read: it
-	// was deleted, its age says it is about to be, or it is under a hold that is not ours.
+	// was deleted or its age says it is about to be.
 	// NotConsidered more had expired and
 	// this call did not look at them, nor does it ask for another. These are
 	// counted only for a release under the edge's allowance decision. Unsealed more, of
@@ -142,6 +142,10 @@ type PaidRelease struct {
 	// is missing or a deletion may be theirs; their copy may be gone. AfterDeletion of them stay
 	// closed because of a deletion. Only a dry run counts them.
 	Reopened, OverLimit, Gone, NotConsidered, Unsealed, Unproven, AfterDeletion int64
+	// Barred copies and Deferred time matches can be checked on another payment.
+	// Closed counts earlier refusals outside the ordinary release window and prior repeats.
+	Barred, Deferred, Closed int64
+	Retry                    bool // the bounded storage scan left unchecked copies
 	// StorageOff is an owner whose storage setting is off, the reason why ReleaseOlder released nothing.
 	StorageOff bool
 	// Recorded more were set aside: the owner's conversations already have

@@ -159,7 +159,7 @@ func TestACopyUnderAnotherHoldStaysClosed(t *testing.T) {
 			f.expire("owner")
 			f.exec(`UPDATE session_chunks SET object_generation=(extract(epoch FROM clock_timestamp()-$1::interval)*1000000)::bigint`, age)
 			f.bucket.barred = true
-			if got := f.release("barred", fullCover, false); got != (PaidRelease{State: "none", Gone: 1}) {
+			if got := f.release("barred", fullCover, false); got != (PaidRelease{State: "capped", Barred: 1}) {
 				t.Fatalf("under another hold = %+v", got)
 			}
 			f.bucket.barred, f.bucket.held = false, true

@@ -161,8 +161,12 @@ def reconcile(limit: int = 4) -> int:
         state = reply['state'] if reply else 'nothing_owed'
         logger.info('event=go_paid_release outcome=%s uid=%s chunks=%d', state, uid, reply['chunks'] if reply else 0)
         seconds = _released_seconds(reply)
-        if reply and (seconds > 0 or reply.get('already_recorded')) and (reply.get('over_limit') or _repeated(reply)):
-            # One call releases 8 h and reads 800 conversations at most. Ask for the rest when workerd
+        if reply and reply.get('retry_comparison') is True:
+            # A complete read is still owed even when no audio could be released.
+            wait = max(seconds / RELEASE_RATE, min(RETRY_AFTER_SECONDS * 2**attempts, MAX_RETRY_WAIT_SECONDS))
+            store.defer(snapshot, due_at=now + wait, attempts=attempts, key=store.new_key())
+        elif reply and (seconds > 0 or reply.get('already_recorded')) and (reply.get('over_limit') or _repeated(reply)):
+            # One call releases at most 8 h. Ask for the rest when workerd
             # has worked through these.
             store.defer(snapshot, due_at=now + seconds / RELEASE_RATE, attempts=0, key=store.new_key())
         else:
