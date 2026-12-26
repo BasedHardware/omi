@@ -101,6 +101,7 @@ _SOURCE_FIELDS = [
     'is_locked',
     'claims',
     'deleted_spans',
+    'v3_hides_speech',
     *PAIRING_FIELDS,
 ]
 
@@ -590,7 +591,7 @@ def read_card(
         elsewhere: list[dict[str, Any]] = []
         redirects: dict[str, str] = {}
         reads: list[datetime | None] = []
-        withheld = uncertain = missing = withdrawn = False
+        withheld = uncertain = missing = withdrawn = pauses = False
         for rid in dict.fromkeys(ids):
             source, blocked, gone = _resolve_source(uid, rid, client, user, sources, anchors)
             if source is None:
@@ -612,6 +613,9 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
+            # Deleted speech that this card never had words of (``v3/deleted_copies.py``): a hole there is a pause,
+            # also after an operator let that speech be shown, in a card of its own.
+            pauses = pauses or source.get('v3_hides_speech') is not None
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
@@ -649,7 +653,7 @@ def read_card(
         if uncertain:
             view = _owner_text(row) if owner and clear else None
         else:
-            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+            view = _project(row, [*allowed, *shared], cuts, withheld, allowed if pauses else reach, elsewhere)
         if view is not None and view is not row:
             if cuts and (owner or page is None):
                 # A cut must supersede the cached full card, including on the owner's list.

@@ -83,6 +83,8 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
     # Pending alone is normal at End. A capture still checks deletion intent,
     # purge state and deleted intervals before admitting a late projection.
     pending = bool(row.get('v3_pending')) and not capture
+    # Deleted speech that the builder left out has no cut: no conversation claims it (``v3/deleted_copies.py``).
+    hides = bool(row.get('recording')) and row.get('v3_hides_speech') is True and not capture
     claims = []
     if row.get('recording') or pending:
         if row.get('v3_audio_purge_pending'):
@@ -106,14 +108,18 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
         # A pending projection without stable ownership cannot certify a surviving interval.
         if pending and not claims:
             return Disclosure(None, True)
-    if spans == [] and not pending:
+    if spans == [] and not pending and not hides:
         return Disclosure(row)
-    return project_intervals(row, spans, claims=claims if pending else None)
+    return project_intervals(row, spans, claims=claims if pending or hides else None, settled=not pending)
 
 
-def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None) -> Disclosure:
-    """Filter a decoded transcript after the reader has verified deletion intent on every claim."""
-    pending = claims is not None
+def project_intervals(
+    row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None, settled: bool = False
+) -> Disclosure:
+    """Filter a decoded transcript after the reader has verified deletion intent on every claim.
+
+    What lies outside the claims is owed to a later read, unless the recording is ``settled``.
+    """
     if not isinstance(spans, list) or not isinstance(row.get('transcript_segments'), list):
         return Disclosure(None, True)
     try:
@@ -141,8 +147,8 @@ def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[s
             continue
         if any(start < right and end > left for left, right in removed):
             continue
-        if pending and not any(left <= start < end <= right for left, right in active):
-            incomplete = True
+        if claims is not None and not any(left <= start < end <= right for left, right in active):
+            incomplete = incomplete or not settled
             continue
         kept.append({k: segment[k] for k in ('id', 'start', 'end', 'text', 'speaker', 'is_user') if k in segment})
     if not kept:

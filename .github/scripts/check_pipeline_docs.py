@@ -50,6 +50,7 @@ TOPIC_BUDGETS: dict[str, tuple[int, int]] = {
     "batch-pipeline.md": (1100, 75_000),
     "conversation-lifecycle.md": (1500, 100_000),
     "conversations-v3.md": (400, 35_000),
+    "deleted-copies.md": (100, 10_000),
     "entitlement-and-caps.md": (400, 30_000),
     "live-listen.md": (1100, 85_000),
     "observability.md": (450, 35_000),

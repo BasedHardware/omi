@@ -44,7 +44,7 @@ func sourceFields() []string {
 		"id", "recording", "owner_uid", "deleted", "v3_audio_erased", "v3_audio_purge_pending",
 		"v3_claims_transferred_to", "sync_merged_into", "sync_merged_from", "is_locked", "claims", "deleted_spans",
 		"pre_pairing_quarantined", "home_hidden_reason", "capture_time_trust", "v3_derived", "manual_end",
-		"client_device_id", "device_key", "capture_device_key", "started_at", "finished_at",
+		"client_device_id", "device_key", "capture_device_key", "started_at", "finished_at", "v3_hides_speech",
 	}
 }
 
@@ -135,6 +135,10 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 		if err := out.add(cid, src, blocked); err != nil {
 			return nil, err
 		}
+		out.pauses = out.pauses || src["v3_hides_speech"] != nil
+	}
+	if out.pauses {
+		out.reach = slices.Clone(out.allowed)
 	}
 	if len(out.others) == 0 {
 		return out, nil
