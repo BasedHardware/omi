@@ -3,30 +3,34 @@
 ``DELETE /v2/sync-local-files/{job_id}`` calls :func:`cancel_owner_upload`. Two phases:
 
 1. **Fence**: one store transaction over the intake, the content ledger and every
-   sibling unit. It always records the owner's request on the intake, and stops every
-   unit that is detached from compute (queued, retry, allowance/vendor held, quarantined
-   or parked without a running recovery, dead) or closed without text. Those units
-   become the existing terminal ``privacy_blocked`` state with ``merge_pending=False``,
-   queued units are unlinked from the owner's FIFO and allowance-hold counts are released.
+   sibling unit. It records the owner's request on the intake, unless the whole upload is
+   already processed or cannot be cancelled, and stops every unit that is detached from
+   compute (queued, retry, allowance/vendor held, quarantined or parked without a running
+   recovery, dead) or closed without text. Those units become the existing terminal
+   ``privacy_blocked`` state with ``merge_pending=False``, queued units are unlinked from the
+   owner's FIFO and allowance-hold counts are released.
    When some unit is running or already in a conversation, the ledger keeps its status and
    gets ``owner_cancel_requested_at`` instead of ``owner_cancelled``: assignment refuses new
    text under that mark and closes the unit without text, so the owner's later recordings
    are not held up and follow-ups of text already in a conversation still finish.
 2. **Erase**: idempotent and retryable. Each fenced unit's objects and rows, then the
-   upload's private-cloud raw originals that no published unit came from. A failure leaves
-   the fence, so nothing transcribes, and the owner's next call finishes the erasure.
+   upload's private-cloud raw originals that no published unit came from. An original that
+   may belong to a published unit stays, and the intake keeps its path. A failure leaves the
+   fence, so nothing transcribes, and the owner's next call finishes the erasure.
 
 Text that is already in a conversation is never touched here. The answer is ``in_progress``
 until nothing runs and everything else is erased, then ``already_processed`` with the
-conversation ids; the owner deletes those conversations normally.
+conversation ids; the owner deletes those conversations normally. A completed upload answers
+that at once and is not changed.
 """
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 import logging
 import time
-from typing import Any, Protocol
+from typing import Any, Iterable, Protocol
 
 from config.sync_owner_cancel import OWNER_CANCEL_REQUESTED_FIELD
 from config import sync_owner_cancel
@@ -39,6 +43,7 @@ from utils.sync.files import get_timestamp_from_path
 logger = logging.getLogger(__name__)
 
 JOB_PREFIX = 'bp_'
+GO_PREFIX = 'bp_go_'  # a handle the Go worker issued; such an upload has no intake here
 REASON_CODE = 'owner_cancelled'
 HELD_REASON_CODE = 'batch_unit_held'  # the phone keeps its file and asks again later
 LEDGER_STATUS = 'owner_cancelled'
@@ -194,25 +199,46 @@ def _reupload_is_recognised(job: dict, entry: dict) -> bool:
     return bool(job.get('source_reuse_key')) and whole and source_reuse_enabled()
 
 
-def _archives_to_keep(paths: tuple[str, ...], captures: list[float | None]) -> tuple[str, ...] | None:
-    """Originals a published unit came from: the last file that starts at or before each capture time.
+def _span(job: dict) -> tuple[float, float] | None:
+    """Start and end of a unit's audio on the clock of its file names; None when that is not known."""
+    start, seconds = job.get('capture_at'), job.get('duration_seconds')
+    if job.get('capture_time_trust') == 'untrusted' or job.get('capture_clock_reset') or start is None or not seconds:
+        return None
+    return float(start), float(start + seconds)
 
-    None when the originals cannot be told apart; none is erased then.
+
+def _archives_to_keep(
+    paths: tuple[str, ...], spans: dict[str, tuple[float, float]], published: Iterable[str]
+) -> tuple[str, ...] | None:
+    """The originals that a published unit came from, or may have come from.
+
+    The decoder joins neighbouring files into one unit and cuts long audio into several. A file whose own unit
+    starts with it belongs to that unit. Any other file belongs to the unit it starts in, and a unit that does
+    not start with a file may continue any earlier one. ``spans`` holds every unit of the upload whose clock and
+    length are known. None when a published unit is not among them or matches no file: nothing may be erased then.
     """
-    if not captures:
-        return ()
     try:
         # raw-sync|raw-mobile-batch/<uid>/<original file name>/<digest>.bin
-        starts = [(float(get_timestamp_from_path(path.split('/')[2])), path) for path in paths]
+        files = [(float(get_timestamp_from_path(path.split('/')[2])), path) for path in paths]
     except (IndexError, TypeError, ValueError):
         return None
-    keep: list[str] = []
-    for capture in captures:
-        before = [start for start, _ in starts if capture is not None and start <= capture + 1.0]
-        if not before:
+    files_at, units_at = Counter(at for at, _ in files), Counter(start for start, _ in spans.values())
+
+    def starts_own_unit(at: float) -> bool:
+        # File names have whole seconds, so a unit may end up to a second after the next file starts.
+        return units_at[at] == files_at[at] and not any(start < at and at + 1 < end for start, end in spans.values())
+
+    keep: set[str] = set()
+    for segment_id in published:
+        if segment_id not in spans:
             return None
-        keep.extend(path for start, path in starts if start == max(before) and path not in keep)
-    return tuple(keep)
+        start, end = spans[segment_id]
+        own = starts_own_unit(start)
+        first = {path for at, path in files if at == start or (at < start and not own)}
+        if not first:
+            return None
+        keep |= first | {path for at, path in files if start < at < end and not starts_own_unit(at)}
+    return tuple(path for path in paths if path in keep)
 
 
 def _parked_protected(tx, job: dict) -> bool:
@@ -292,10 +318,13 @@ def _fence(tx, uid: str, job_id: str, now: float) -> _Fenced:
     fence: list[dict] = []
     published: dict[str, tuple[dict, dict]] = {}
     running: list[dict] = []
+    spans: dict[str, tuple[float, float]] = {}
     for segment_id in segments:
         job, entry = tx.get('jobs', segment_id), tx.get('results', segment_id)
         if job and job.get('owner_id') != uid:
             return _Fenced(CancelResult(Outcome.NOT_CANCELLABLE))
+        if span := _span(job):
+            spans[segment_id] = span
         if entry.get('projection_state') == 'erased' or not (job or output_ids(entry)):
             continue
         if output_ids(entry) and entry.get('projection_state') != 'pending':
@@ -332,8 +361,11 @@ def _fence(tx, uid: str, job_id: str, now: float) -> _Fenced:
             hold['held_count'] = max(0, hold.get('held_count', 0) - count)
             hold['active'] = hold['held_count'] > 0
             tx.put(ALLOWANCE_OWNERS, key, hold)
+    paths = tuple(intake.get('raw_capture_paths') or ())
     if not requested:
         intake.pop('expires_at', None)
+        if paths:  # Erasure removes the rows that say where each unit was; a later call still needs it.
+            intake['owner_cancel_spans'] = {segment_id: list(span) for segment_id, span in spans.items()}
     if not requested or bool(intake.get('owner_cancel_shared')) is not shared:
         intake['owner_cancelled_at'] = intake.get('owner_cancelled_at') or now
         intake['owner_cancel_shared'] = True
@@ -348,18 +380,13 @@ def _fence(tx, uid: str, job_id: str, now: float) -> _Fenced:
         updated = datetime.fromtimestamp(now, timezone.utc)
         mark = {OWNER_CANCEL_REQUESTED_FIELD: ledger.get(OWNER_CANCEL_REQUESTED_FIELD) or now} if shared else {}
         tx.put('content', ledger_key, {**ledger, **mark, 'status': status, 'updated_at': updated})
-    paths = tuple(intake.get('raw_capture_paths') or ())
-    captures = [
-        # A corrected clock does not say which file the audio was in.
-        None if job.get('capture_time_trust') == 'untrusted' else (job or entry).get('capture_at')
-        for job, entry in published.values()
-    ]
     result = (
         CancelResult(Outcome.IN_PROGRESS, archive_paths=paths)
         if shared
         else CancelResult(Outcome.CANCELLED, erasure='pending', archive_paths=paths)
     )
     busy = {job['segment_id'] for job in running}
+    recorded = {segment_id: tuple(span) for segment_id, span in (intake.get('owner_cancel_spans') or {}).items()}
     # A native recording's later units commit only past an earlier sibling whose row still says it stopped.
     waits_for_sibling = any((job.get('projection_binding') or {}).get('native_record') for job in running)
     return _Fenced(
@@ -368,14 +395,15 @@ def _fence(tx, uid: str, job_id: str, now: float) -> _Fenced:
         stopped=() if waits_for_sibling else tuple(s for s in segments if s not in published and s not in busy),
         published=tuple(published),
         running=bool(running),
-        kept_archives=_archives_to_keep(paths, captures),
+        kept_archives=_archives_to_keep(paths, recorded, published),
     )
 
 
-def _mark_erased(tx, uid: str, job_id: str, now: float) -> CancelResult:
+def _mark_erased(tx, uid: str, job_id: str, now: float, kept: tuple[str, ...] | None = ()) -> CancelResult:
     intake = tx.get('intakes', job_id)
     if not intake or intake.get('owner_id') != uid or intake.get('owner_cancelled_at') is None:
         raise RuntimeError('owner cancellation fence missing')
+    intake.pop('owner_cancel_spans', None)
     segments = intake.get('segment_ids') or ()
     published = [
         (tx.get('jobs', segment_id), entry)
@@ -387,7 +415,9 @@ def _mark_erased(tx, uid: str, job_id: str, now: float) -> CancelResult:
         ids = tuple(dict.fromkeys(cid for _, entry in published for cid in output_ids(entry)))
         siblings = intake.get('total_files', 0) > 1
         reupload = siblings and all(_reupload_is_recognised(*unit) for unit in published)
-        intake.pop('raw_capture_paths', None)
+        if kept is not None and 'raw_capture_paths' in intake:
+            # The intake is what leads from an original to its conversation: it keeps the paths that stay.
+            intake['raw_capture_paths'] = list(kept)
         tx.put(
             'intakes',
             job_id,
@@ -424,6 +454,8 @@ def cancel_owner_upload(
         raise CancelDisabled('owner cancellation is switched off')
     if job_id.startswith(WAL_HANDOFF_PREFIX):
         return CancelResult(Outcome.NOT_CANCELLABLE)  # live-record handoff: its conversation already exists
+    if job_id.startswith(GO_PREFIX):
+        return CancelResult(Outcome.NOT_CANCELLABLE)  # not ``not_found``: the phone tells the owner on this answer
     now = time.time() if now is None else now
     if not _handle_shape_ok(job_id):
         from utils.sync import owner_cancel_legacy
@@ -445,7 +477,7 @@ def cancel_owner_upload(
             # Without recorded paths nothing says which originals the published units came from.
             if not fenced.published or (result.archive_paths and fenced.kept_archives is not None):
                 eraser.erase_archives(uid, job_id, result.archive_paths, fenced.kept_archives or ())
-            result = store.run(lambda tx: _mark_erased(tx, uid, job_id, now))
+            result = store.run(lambda tx: _mark_erased(tx, uid, job_id, now, fenced.kept_archives))
     except Exception as error:  # The fence holds; the owner's next call resumes erasure.
         logger.warning(
             'event=sync_owner_cancel outcome=%s erasure=pending exception_type=%s',

@@ -13,8 +13,8 @@ def enabled() -> bool:
 
 
 # Set on a batch receipt when the owner deleted the recording while some of its pieces were
-# already in a conversation or still running. It is never removed. Assignment refuses new text
-# under it and admission treats the receipt as cancelled, whatever its status.
+# already in a conversation or still running. It stays as long as the receipt. Assignment refuses
+# new text under it and admission treats the receipt as cancelled, whatever its status.
 OWNER_CANCEL_REQUESTED_FIELD = 'owner_cancel_requested_at'
 
 
@@ -23,5 +23,5 @@ def owner_cancel_requested(row: Mapping[str, Any]) -> bool:
 
 
 def owner_cancelled(row: Mapping[str, Any]) -> bool:
-    """The owner deleted this upload: the same bytes are never admitted, acknowledged or redriven."""
+    """The owner deleted this upload: under this receipt the same bytes are not admitted, acknowledged or redriven."""
     return row.get('status') == 'owner_cancelled' or owner_cancel_requested(row)

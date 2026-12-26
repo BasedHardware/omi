@@ -62,8 +62,10 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
     unknown and legacy handles share the ``not_found`` answer. The request is recorded even when only part of
     the upload can be erased now. While a worker is computing, merging or projecting a piece, or erasure is
     unfinished, the answer is 409 ``sync_job_processing`` (retry later). ``already_processed`` means that
-    every piece not yet in a conversation is erased; transcripts already in one are never deleted here and
-    are named by their conversations.
+    every piece not yet in a conversation is erased; a completed upload answers it at once and is not changed.
+    Transcripts already in a conversation are never deleted here and are named by their conversations, and
+    original audio that may belong to one stays with it. Coalesced uploads, live handoffs and ``bp_go_``
+    handles answer 409 ``sync_job_not_cancellable`` and nothing is recorded.
     Runs under the account destructive-operation gate, so a legal hold refuses it.
     """
     if not admit_sync_job_poll(uid):
