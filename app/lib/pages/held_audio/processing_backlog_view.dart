@@ -139,7 +139,7 @@ class ProcessingBacklogChoiceCard extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: OmiColors.surface1,
-          borderRadius: OmiRadius.mdAll,
+          borderRadius: OmiRadius.xlAll,
         ),
         child: Padding(
           padding: const EdgeInsets.all(OmiSpacing.md),
