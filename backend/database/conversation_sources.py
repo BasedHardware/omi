@@ -76,7 +76,7 @@ def _public_sources(row):
                 yield _field(entry, 'sourceID')
 
 
-def _names_a_document(key: str) -> bool:
+def names_a_document(key: str) -> bool:
     """Firestore refuses to look up any other id, so it names no conversation."""
     refused = re.fullmatch(r'\.\.?|__.*__|.*[/\ud800-\udfff].*', key, re.S)
     return not refused and 0 < len(key.encode()) <= 1500
@@ -164,7 +164,7 @@ def removed_text_risk(uid: str, ids: set[str]) -> str | None:
     """
     from database import conversations
 
-    if not all(_names_a_document(key) for key in ids):
+    if not all(names_a_document(key) for key in ids):
         return 'unknown_source'
     rows = conversations.db.collection('users').document(uid).collection('conversations')
     docs = conversations.db.get_all(
@@ -220,7 +220,7 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
 
 def shared_summary_source_gone(uid: str, row: dict, *, client) -> bool:
     """A recap mixes every source in its text, so one that is gone closes the public link."""
-    named = {key for key in _summary_sources(row) if isinstance(key, str) and _names_a_document(key)}
+    named = {key for key in _summary_sources(row) if isinstance(key, str) and names_a_document(key)}
     return _source_removed(uid, named, set(), client=client)
 
 
@@ -230,8 +230,8 @@ def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool 
     removed: set[str] = set()
     if public:
         ids.update(key for msg in messages for key in _public_sources(msg) if isinstance(key, str))
-        named = {key for key in ids if _names_a_document(key)}
-        mentioned = {key for msg in messages for key in _tool_call_ids(msg) if _names_a_document(key)}
+        named = {key for key in ids if names_a_document(key)}
+        mentioned = {key for msg in messages for key in _tool_call_ids(msg) if names_a_document(key)}
         if _source_removed(uid, named, mentioned, client=client):
             # The text can quote the source, so removing the reference is not enough for a stranger.
             raise SourceRemoved()

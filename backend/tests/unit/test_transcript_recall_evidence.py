@@ -178,9 +178,9 @@ async def test_not_found_reply_may_repeat_a_number_from_the_question(ask):
 
 
 async def test_slow_not_found_reply_times_out_to_the_fixed_sentence(ask, monkeypatch):
-    monkeypatch.setattr(transcript_recall, 'NOT_FOUND_TIMEOUT_SECONDS', 0.01)
+    monkeypatch.setattr(transcript_recall, 'NOT_FOUND_TIMEOUT_SECONDS', 0.5)
     answer, counted, _ = await ask(
-        [LITERAL, SimpleNamespace(content=GUESS, tool_call_chunks=[])], reply=SPANISH_NOT_FOUND, delay=5
+        [LITERAL, SimpleNamespace(content=GUESS, tool_call_chunks=[])], reply=SPANISH_NOT_FOUND, delay=3600
     )
     assert answer == UNVERIFIED_TRANSCRIPT_ANSWER
     assert counted == {'fixed_sentence': 1}
