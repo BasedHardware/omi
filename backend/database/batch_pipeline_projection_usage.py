@@ -102,7 +102,7 @@ def billing_parts(stamp, intake_period, idle, nonidle, previous_idle, previous_n
     return result
 
 
-def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment) -> None:
+def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment):
     """Charge projected speech once; a partial's later completion charges only the rest."""
     from database.sync_ledger import BATCH_PARTIAL_STATUS
     from database.batch_pipeline_projection_protocol import ProjectionBlocked
@@ -155,3 +155,4 @@ def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, s
             ),
         },
     )
+    return steps, times

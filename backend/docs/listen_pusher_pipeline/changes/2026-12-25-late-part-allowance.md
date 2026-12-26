@@ -4,34 +4,36 @@ A new page gets a fresh queue timestamp even when its audio has waited on the se
 The [allowance contract](../entitlement-and-caps.md#late-pages-of-partial-recordings) uses the
 creation time of the newest stored object on that page. A new upload into an old recording still pays.
 
-Only a complete first settlement can waive speech. For example, a Plus subscriber records on Monday
-and keeps recording each day. On Friday, Monday's page can be free if the same confirmed paid term
-and verified month covered the entire wait and some plan minutes remain. Exactly 72 hours still pays.
+A monthly Stripe Plus subscriber records Monday and keeps recording every day. On Friday, Monday's
+page can be free if the same confirmed paid term and verified UTC month covered the entire wait
+and some minutes remain. Exactly 72 hours still pays.
 
 ## Evidence and limits
 
-- The subscription writer records a Firestore timestamp in `paid_term_since` when the provider confirms
-  an active paid term. A change in entitlement resets proof. Trial or overdue status, a downgrade, a
-  refund shortening the term, support correction or rollback cannot carry the old proof forward.
-  Changing only `cancel_at_period_end` or editing unrelated profile fields preserves it.
-- Hourly sampling cannot detect a lapse and restoration between checks. The billing decision no longer
-  reads a coordinator poll. A worker outage, concurrent claim, wake or retry cannot revive a prior term.
-  The upload reservation still requires verified commit. Evidence covers the stored entitlement and
-  supported writers. It cannot establish provider events that never reached the backend.
-- The waiver is limited to active, non-prepaid Stripe subscriptions with a confirmed stamp.
-  Free, trial, promotional, Play, unsupported and unstamped terms follow ordinary billing. There is no
-  backfill. A pre-existing subscription needs a confirming provider update before proof can start.
-- For a finite plan, positive usage increments preserve the proof. Both historical overwrite paths
-  invalidate the total in the same transaction. Rebuilding it records a new server timestamp.
-  A missing, unverified, exhausted or newly rebuilt month cannot cover an earlier arrival. A page
-  crossing a UTC month or term boundary pays normally.
-- Missing arrival evidence, unavailable proof, a held or missing sibling and a prior partial settlement
-  keep the ordinary charge. A pre-existing plan without timestamps gets a storage lookup at admission.
-  Failed lookups do not block transcription. A stale waiver aborts settlement before any debit.
-  A retry prepares accounting again. The existing ledger prevents a second charge.
-- No rollout flag or collection is added. Deploy the subscription and correction writers before enabling
-  the updated settlement workers. Existing admission, complete recordings and fair-use rules for
-  ordinarily billed pages are unchanged.
+- Only an active monthly Stripe Plus subscription with one recurring item, a matching customer and
+  no discount qualifies. Annual, prepaid, trial, promotional, Play, Free and unknown terms pay normally.
+  A verified subscription webhook supplies the customer, interval and discounts. The writer saves
+  `subscription.paid_term_customer` and the server timestamp `paid_term_since` together. No backfill.
+- Hourly samples miss lapses between checks. Every full subscription write now replaces the proof,
+  even when Stripe restores identical fields or delivers events out of order. Older writers replace
+  the subscription without its customer proof. A customer change or support plan correction clears
+  the timestamp. A renewal-only field update or profile edit preserves it. A full refresh after a
+  renewal edit restarts it. Provider events that never reach the backend remain unknown.
+- Daily usage increments preserve proof. Both usage correction paths invalidate the monthly total
+  atomically. Its next verified rebuild starts a new window. Missing evidence, a prior partial
+  settlement, or a held or missing sibling keeps the ordinary charge.
+- The settlement transaction checks the newest arrival, term, month and balance again. Term and UTC
+  month must both have over five minutes left on the server clock. That covers the entire
+  [Firestore transaction limit](https://firebase.google.com/docs/firestore/quotas#writes_and_transactions)
+  of 270 seconds. A fast worker cannot make the page older.
+- Each optional proof read has a one-second timeout and no SDK retry. A failed check at preparation
+  uses ordinary billing. A failed recheck discards the transaction and immediately runs ordinary
+  completion in the same attempt, without another proof check. Normal ledger and receipt fences
+  still apply. The upload reservation still requires verified commit.
+- Partial recordings apply live usage from committed ledger steps. A crash before commit leaves no
+  speculative debit. A replay after commit uses the existing Redis idempotency keys. Waived speech
+  adds no step. Deploy the writers before settlement workers and drain old workers before relying
+  on this ordering. No new collection, flag or client change.
 
 ## Observability
 

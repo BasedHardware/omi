@@ -294,9 +294,10 @@ remain off; this source change does not activate the cap cohort.
 For a partial recording, the planner keeps the latest storage creation time per page in `page_received_at`.
 Admission copies that time to `record_partial_wait.received_at`. Only the first complete settlement more
 than 72 hours later can waive usage. All siblings must be present and have no allowance hold history.
-The ledger transaction rechecks the intake, active paid Stripe term (`users.paid_term_since`) and,
-for a finite plan, the verified monthly total and its `rebuilt_at`. Both clocks must cover the whole wait
-in the same UTC month. Missing evidence keeps the ordinary charge. See the
+The ledger transaction rechecks the intake, confirmed monthly Stripe Plus term, matching customer
+and remaining verified minutes. Both `paid_term_since` and the monthly total's `rebuilt_at` must cover the
+whole wait. The term and UTC month must have over five minutes left. Missing or stale proof triggers
+ordinary billing in the same attempt. Live usage follows the committed steps. See the
 [change note](changes/2026-12-25-late-part-allowance.md).
 
 ## Paid-plan release of parked Go chunks

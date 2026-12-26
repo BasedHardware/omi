@@ -167,40 +167,164 @@ async def test_interrupted_retry_rechecks_proof_only_after_verified_commit(store
 
 
 @pytest.mark.parametrize(
-    'event', ['trialing', 'past_due', 'canceled', 'basic', 'shorten', 'change id', 'same', 'toggle']
+    'event',
+    [
+        'active',
+        'toggle',
+        'same',
+        'prior past_due',
+        'prior trialing',
+        'past_due',
+        'trialing',
+        'canceled',
+        'legacy',
+        'rollback',
+        'customer',
+        'unconfirmed',
+        'prepaid',
+        'shopify',
+        'discounts',
+        'unknown discount',
+        'annual',
+        'interval count',
+        'missing price',
+        'no customer',
+        'other event',
+        'payment not active',
+        'event not active',
+        'different id',
+        'different start',
+        'different end',
+        'other plan',
+    ],
 )
-def test_real_subscription_writer_cannot_restore_old_proof(page, monkeypatch, event):
+async def test_only_a_confirmed_monthly_plus_term_qualifies(page, monkeypatch, event):
+    from config import prepaid_year
     from database import users
+    from models.users import PlanType
+    from routers import payment
     from tests.unit.test_go_paid_release import Account
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+    from utils import stripe_webhook_ledger
+    from utils.executors import db_executor, run_blocking
 
-    original = dict(page.owner['subscription'])
-    account = Account(monkeypatch, original)
-    account.user.update(page.owner)
+    account = Account(monkeypatch, None)
+    account.user.update(stripe_customer_id='cus_owner')
+    monkeypatch.setattr(stripe_webhook_ledger, 'webhook_ledger_enabled', lambda: False)
+    monkeypatch.setattr(payment, 'get_plan_type_from_price_id', lambda _: PlanType.plus)
+    original = page.owner['subscription']
+    recurring = dict(interval='month', interval_count=1)
+    obj = dict(
+        id='sub_paid',
+        status='active',
+        customer='cus_owner',
+        discount=None,
+        current_period_start=original['current_period_start'],
+        current_period_end=original['current_period_end'],
+        items={'data': [{'price': {'id': 'price_synthetic', 'recurring': recurring}}]},
+    )
+    if event == 'annual':
+        recurring['interval'] = 'year'
+    if event == 'interval count':
+        recurring['interval_count'] = 12
+    if event == 'no customer':
+        obj['customer'] = 'unknown'
+    if event == 'missing price':
+        del obj['items']['data'][0]['price']['recurring']
+    if event == 'prepaid':
+        obj['metadata'] = {'prepaid_code_redemption': '1'}
+    if event == 'shopify':
+        obj['discount'] = {'coupon': {'id': next(iter(prepaid_year.COUPON_IDS))}, 'end': int(CLOCK + 365 * 86400)}
+        assert prepaid_year.year_end(obj)
+    if event == 'discounts':
+        obj['discounts'] = ['di_unknown']
+    if event == 'unknown discount':
+        del obj['discount']
 
-    def write(status='active', **changes):
-        users.update_user_subscription.__wrapped__(
-            'owner', {**original, **changes, '_first_week_payment_status': status}
+    async def save(status='active', previous=None):
+        snapshot = {**obj, 'status': status}
+        payload = {
+            'type': 'customer.subscription.updated',
+            'data': {'object': snapshot, 'previous_attributes': previous},
+        }
+        if event == 'active':
+            snapshot['object'] = 'subscription'
+            payload = payment.stripe.Event.construct_from(payload, 'fixture')
+            snapshot = payload.data.object
+        if event == 'other event':
+            payload['type'] = 'checkout.session.completed'
+
+        async def handler():
+            projected = payment._build_subscription_from_stripe_object(
+                snapshot, grant_dunning_grace=True, now=int(CLOCK)
+            )
+            data = payment._subscription_write_data(projected, snapshot, previous)
+            if event == 'payment not active':
+                data['_first_week_payment_status'] = 'past_due'
+            if event == 'event not active':
+                snapshot['status'] = 'past_due'
+            if event == 'different id':
+                data['stripe_subscription_id'] = 'sub_replacement'
+            if event == 'different start':
+                data['current_period_start'] += 1
+            if event == 'different end':
+                data['current_period_end'] -= 1
+            if event == 'other plan':
+                data['plan'] = 'unlimited_v2'
+            await run_blocking(db_executor, users.update_user_subscription.__wrapped__, 'owner', data)
+            return {'status': 'success'}
+
+        await stripe_webhook_ledger.dispatch_with_ledger(payload, handler, None)
+
+    await save()
+    if event in (
+        'active',
+        'toggle',
+        'same',
+        'prior past_due',
+        'prior trialing',
+        'past_due',
+        'trialing',
+        'canceled',
+        'legacy',
+        'rollback',
+        'customer',
+        'unconfirmed',
+    ):
+        assert account.user['paid_term_since'] == users.firestore.SERVER_TIMESTAMP
+        account.user['paid_term_since'] = page.owner['paid_term_since']
+    else:
+        assert not account.user.get('paid_term_since')
+    if event == 'toggle':
+        assert users.set_stripe_renewal_state.__wrapped__('owner', 'sub_paid', cancel_at_period_end=True)
+    if event in ('legacy', 'rollback'):
+        # A pre-deploy writer replaces the subscription and leaves unknown top-level fields alone.
+        account.user['subscription'] = payment._build_subscription_from_stripe_object(obj).model_dump()
+    if event in ('same', 'prior past_due', 'prior trialing', 'rollback'):
+        await save(previous={'status': event.split()[-1]} if event.startswith('prior') else None)
+    if event in ('past_due', 'trialing', 'canceled'):
+        await save(event)
+        assert not account.user.get('paid_term_since')
+        await save()
+    if event == 'unconfirmed':
+        from models.stripe_subscription_write import subscription_event
+
+        assert subscription_event.get() is None
+        users.update_user_subscription.__wrapped__('owner', {**original, '_first_week_payment_status': 'active'})
+        assert 'paid_term_customer' not in account.user['subscription']
+    if event == 'customer':
+        monkeypatch.setattr(
+            StrictFirestoreDocument, 'update', lambda ref, data: account.user.update(data), raising=False
         )
-
-    if event == 'basic':
-        write(plan='basic')
-    elif event == 'shorten':
-        write(None, current_period_end=int(NOW))
-    elif event == 'change id':
-        write(stripe_subscription_id='sub_other')
-    elif event == 'toggle':
-        write(None, cancel_at_period_end=True)
-    elif event != 'same':
-        write(event)
-    write()
-    assert account.user['subscription'] == original
-    stamp = account.user['paid_term_since']
-    if event not in ('same', 'toggle'):
-        assert stamp == users.firestore.SERVER_TIMESTAMP
-        stamp = datetime.fromtimestamp(CLOCK - 1, timezone.utc)
-    page.owner['paid_term_since'] = stamp
+        monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', Mock(side_effect=TimeoutError('synthetic')))
+        with pytest.raises(TimeoutError):
+            payment._update_subscription_from_session('owner', dict(customer='cus_new', subscription='sub_new'))
+        assert account.user['stripe_customer_id'] == 'cus_new' and account.user['paid_term_since'] is None
+    if account.user.get('paid_term_since') == users.firestore.SERVER_TIMESTAMP:
+        account.user['paid_term_since'] = datetime.fromtimestamp(CLOCK - 1, timezone.utc)
+    page.owner.update(account.user)
     assert page.store.prepare_accounting(page.binding, CLOCK)['billing_delta'] == (
-        0 if event in ('same', 'toggle') else 60
+        0 if event in ('active', 'toggle') else 60
     )
 
 
@@ -248,32 +372,3 @@ async def test_lapse_during_inventory_gap(batch, source, monkeypatch, gap):
         await w.pass_(LATE)
     assert admitted(w) == [(100, 110), (104, 106)]
     bill(w, source, LATE + 1, 2, 2, NOW)
-
-
-@pytest.mark.parametrize(
-    'change',
-    [
-        {'plan': 'unlimited_v2'},
-        {'status': 'inactive'},
-        {'current_period_start': 1000},
-        {'current_period_end': 2000},
-        {'stripe_subscription_id': 'sub_changed'},
-        {'provider': 'play'},
-        {'prepaid': True},
-    ],
-)
-def test_unconfirmed_entitlement_change_ends_proof(page, change):
-    from database import users
-
-    incoming = {**page.owner['subscription'], **change}
-    assert users._paid_term_patch(page.owner, incoming, None) == {'paid_term_since': None}
-
-
-@pytest.mark.parametrize(
-    'change,status', [({'plan': 'basic'}, 'active'), ({'status': 'inactive'}, 'active'), ({}, 'trialing'), ({}, None)]
-)
-def test_unconfirmed_or_ineligible_write_cannot_begin_proof(page, change, status):
-    from database import users
-
-    incoming = {**page.owner['subscription'], **change}
-    assert users._paid_term_patch({}, incoming, status) == {'paid_term_since': None}

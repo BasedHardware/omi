@@ -620,7 +620,7 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
             self.writes = []
 
         def get(self, field_paths=None, transaction=None):
-            assert field_paths == ['subscription', 'paid_term_since'] and transaction is not None
+            assert field_paths == ['subscription'] and transaction is not None
             return SimpleNamespace(to_dict=lambda: dict(self.data))
 
         def update(self, patch):
@@ -660,7 +660,7 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
 
     users_db.update_user_subscription.__wrapped__('uid', incoming)
 
-    assert ref.writes == [{'subscription': expected, 'paid_term_since': users_db.firestore.SERVER_TIMESTAMP}]
+    assert ref.writes == [{'subscription': expected, 'paid_term_since': None}]
     assert owed == ['uid']
     assert ref.data == ref.writes[0]
     assert 'paid_since' not in ref.data

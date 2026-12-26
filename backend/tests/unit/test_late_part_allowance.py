@@ -31,10 +31,12 @@ def paid(rows, uid, since):
     stamp = datetime.fromtimestamp(since, timezone.utc)
     rows['users', uid].update(
         paid_term_since=stamp,
+        stripe_customer_id='cus_owner',
         subscription=dict(
             plan='plus',
             status='active',
             stripe_subscription_id='sub_paid',
+            paid_term_customer='cus_owner',
             current_period_start=int(since),
             current_period_end=int(since) + 31 * 86400,
         ),
@@ -126,6 +128,7 @@ def test_exact_age(page, age, charged):
         ('free plan', 'no_minutes'),
         ('intake gone', 'admitted_before'),
         ('parent key gone', 'unproven'),
+        ('bad wait', 'unproven'),
         ('not a partial recording', None),
     ],
 )
@@ -141,6 +144,8 @@ def test_everything_unproven_is_charged_as_before(page, case, why):
     elif case == 'intake gone':
         del page.rows[INTAKES, 'bp_content']
         binding = replace(binding, native_record=False)
+    elif case == 'bad wait':
+        page.wait['record_partial_wait'] = 'old'
     elif case == 'parent key gone':
         del page.wait['record_partial_parent']
     else:
@@ -182,6 +187,9 @@ def test_a_page_with_a_unit_that_was_held_for_minutes_is_charged(page, minutes, 
         {'current_period_end': int(NOW)},
         {'current_period_start': int(NOW - 200 * HOUR)},
         {'current_period_start': 0},
+        {'current_period_end': int(NOW) + 365 * 86400},
+        {'paid_term_customer': 'cus_other'},
+        {'paid_term_customer': None},
     ],
 )
 def test_paid_term_must_cover_the_wait(page, change):
@@ -208,8 +216,14 @@ def test_unproved_or_exhausted_month(page, change):
 
 def test_month_rollover_cannot_prove_last_month(page):
     page.wait['record_partial_wait']['received_at'] = NOW - 21 * 86400
-    page.owner['subscription']['current_period_start'] = 1
+    page.owner['subscription']['current_period_start'] = int(NOW - 22 * 86400)
+    page.owner['subscription']['current_period_end'] = int(NOW + 86400)
     page.month['rebuilt_at'] = page.owner['paid_term_since'] = datetime.fromtimestamp(1, timezone.utc)
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
+
+
+def test_matching_unrecognized_customer_is_not_proof(page):
+    page.owner['stripe_customer_id'] = page.owner['subscription']['paid_term_customer'] = 'other'
     assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
 
 
@@ -536,32 +550,53 @@ def test_a_page_charged_while_a_unit_is_held_reports_them_once(page, monkeypatch
     assert idle_metrics.LATE_PART._value.get() == before
 
 
-@pytest.mark.parametrize('change', ['usage', 'cancel', 'restored', 'held', 'arrival', 'fast clock', 'stable'])
-def test_settlement_rechecks_proof_in_the_ledger_transaction(page, monkeypatch, change):
-    from database import batch_pipeline_projection as projection
-    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+@pytest.fixture
+def settlement(page, monkeypatch):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument, StrictFirestoreTransaction
     from tests.unit.test_batch_pipeline_projection import native_finish_completion
+    from utils import fair_use
 
-    store = page.store
     del page.rows[LEDGER]
     complete, _, receipts = native_finish_completion(
-        monkeypatch, store.client, 'owner', None, 2, admitted_binding=page.binding, namespace='batch_pipeline_dev'
+        monkeypatch, page.store.client, 'owner', None, 2, admitted_binding=page.binding, namespace='batch_pipeline_dev'
     )
     for receipt in receipts:
         receipt['speech_seconds'] = 30
     original = StrictFirestoreDocument.get
-    reads = []
+    real_set = StrictFirestoreTransaction.set
+    probe = SimpleNamespace(complete=complete, server=NOW, fail=None, reads=[], hourly=[], speech=Mock())
+    monkeypatch.setattr(fair_use, 'record_speech_ms', probe.speech)
 
     def read(ref, *a, **kw):
         snapshot = original(ref, *a, **kw)
         if kw.get('transaction') is not None:
-            reads.append(ref.path)
-            snapshot.read_time = datetime.fromtimestamp(NOW - (1 if change == 'fast clock' else 0), timezone.utc)
+            snapshot.read_time = datetime.fromtimestamp(probe.server, timezone.utc)
+            if ref.path in (('users', 'owner'), (INTAKES, page.binding.job_id)) or 'monthly_usage_totals' in ref.path:
+                probe.reads.append((ref.path, kw.get('timeout'), kw.get('retry', 'default')))
+                if probe.fail in ref.path:
+                    raise TimeoutError('synthetic')
         return snapshot
 
+    def capture(tx, ref, data, *, merge=False):
+        if merge and ref.path[-2] in ('hourly_usage', 'monthly_usage_totals'):
+            tx._assert_reference_belongs(ref)
+            tx.has_written = True
+            if ref.path[-2] == 'hourly_usage':
+                probe.hourly.append(data['transcription_seconds'].value)
+            return
+        return real_set(tx, ref, data, merge=merge)
+
     monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    monkeypatch.setattr(StrictFirestoreTransaction, 'set', capture)
+    return probe
+
+
+@pytest.mark.parametrize(
+    'change', ['usage', 'cancel', 'restored', 'held', 'arrival', 'fast clock', 'slow clock', 'month end', 'stable']
+)
+def test_settlement_rechecks_proof_in_the_ledger_transaction(page, settlement, change):
     page.wait['record_partial_wait']['received_at'] = NOW - 72 * HOUR - 1
-    accounting = store.prepare_accounting(page.binding, NOW)
+    accounting = page.store.prepare_accounting(page.binding, NOW)
     assert accounting['late_part_seconds'] == 60
     if change == 'usage':
         page.month['totals']['transcription_seconds'] = allocation_limit('plus', 'transcription')
@@ -573,16 +608,73 @@ def test_settlement_rechecks_proof_in_the_ledger_transaction(page, monkeypatch, 
         page.rows[JOBS, 'b']['allowance_held_at'] = NOW - 1
     if change == 'arrival':
         page.wait['record_partial_wait']['received_at'] = NOW
-    if change == 'stable':
-        complete(NOW, accounting)
-        assert ('users', 'owner') in reads and ('users', 'owner', 'monthly_usage_totals', '2027-01') in reads
-        assert page.rows[LEDGER]['allowance_billed_seconds'] == 0 and page.rows[LEDGER]['usage_committed_seconds'] == 60
-        return
-    with pytest.raises(projection.ProjectionBlocked, match='late part proof changed'):
-        complete(NOW, accounting)
-    assert 'usage_committed_at' not in page.rows[LEDGER]
-    fresh = store.prepare_accounting(page.binding, NOW - 1)
-    assert commit(page, fresh, 'completed') == 60
+    if change == 'fast clock':
+        settlement.server = NOW - 1
+    if change == 'slow clock':
+        page.owner['subscription']['current_period_end'] = int(NOW) + 600
+        settlement.server = NOW + 300
+    if change == 'month end':
+        settlement.server = datetime(2027, 2, 1, tzinfo=timezone.utc).timestamp() - 300
+    settlement.complete(NOW, accounting)
+    debit = 0 if change == 'stable' else 60
+    row = page.rows[LEDGER]
+    assert row['status'] == 'completed' and row['usage_committed_seconds'] == 60
+    assert row['allowance_billed_seconds'] == sum(settlement.hourly) == debit
+    if debit:
+        assert settlement.speech.call_args.args == ('owner', 60000)
+    else:
+        settlement.speech.assert_not_called()
+        assert len(settlement.reads) == 3
+        assert all(timeout == 1 and retry is None for _, timeout, retry in settlement.reads)
+
+
+@pytest.mark.parametrize('fail', ['users', INTAKES, 'monthly_usage_totals'])
+def test_repeated_transaction_read_timeout_finishes_on_first_attempt(page, settlement, fail):
+    # Keep the fault active across five independent processing ledgers, including a replay of each.
+    initial = dict(page.rows[LEDGER])
+    settlement.fail = fail
+    for attempt in range(1, 6):
+        page.rows[LEDGER] = dict(initial)
+        accounting = page.store.prepare_accounting(page.binding, NOW)
+        settlement.complete(NOW, accounting)
+        assert page.rows[LEDGER]['status'] == 'completed'
+        assert page.rows[LEDGER]['allowance_billed_seconds'] == 60
+        settlement.complete(NOW, accounting)
+        assert settlement.hourly == [60] * attempt
+    assert sum(fail in path for path, *_ in settlement.reads) == 5
+    assert all(call.kwargs['idempotency_key'] == page.binding.content_id for call in settlement.speech.call_args_list)
+
+
+def test_crash_before_commit_cannot_put_waived_seconds_in_the_live_limit(page, settlement, monkeypatch):
+    from utils.batch_pipeline.projection import record_speech
+
+    with monkeypatch.context() as patch:
+        patch.setattr(late_part.monthly_usage_totals, 'month_ref', Mock(side_effect=TimeoutError('synthetic')))
+        attempt = page.store.prepare_accounting(page.binding, NOW)
+    assert attempt['billing_delta'] == 60
+    record_speech(page.binding, attempt, NOW)
+    # The worker dies before it can call complete. The next worker can prove eligibility.
+    retry = page.store.prepare_accounting(page.binding, NOW + 1)
+    record_speech(page.binding, retry, NOW + 1)
+    settlement.complete(NOW + 1, retry)
+    settlement.complete(NOW + 2, attempt)
+    assert page.rows[LEDGER]['usage_steps'] == [0.0] and not settlement.hourly
+    settlement.speech.assert_not_called()
+
+
+def test_crash_after_charge_replays_only_the_committed_step(page, settlement):
+    accounting = page.store.prepare_accounting(page.binding, NOW)
+    settlement.fail = 'monthly_usage_totals'
+    settlement.speech.side_effect = TimeoutError('crash after commit')
+    with pytest.raises(TimeoutError):
+        settlement.complete(NOW, accounting)
+    settlement.speech.side_effect = None
+    settlement.fail = None
+    settlement.complete(NOW + 1, accounting)
+    first, replay = settlement.speech.call_args_list
+    assert first == replay and first.args == ('owner', 60000)
+    assert first.kwargs['idempotency_key'] == page.binding.content_id
+    assert settlement.hourly == [60]
 
 
 @pytest.mark.parametrize('state', ['quarantined', 'quarantine_parked', 'assignment'])
@@ -639,6 +731,25 @@ def test_corrupt_arrival_never_waives_speech(page, value):
     assert accounting['late_part_charged'] == ('unknown_arrival', 'plan') and accounting['billing_delta'] == 60
 
 
+def test_unavailable_owner_charges_once_and_finishes(page, settlement, monkeypatch):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+
+    original = StrictFirestoreDocument.get
+    calls = []
+
+    def failed(ref, *a, **kw):
+        if ref.path == ('users', 'owner'):
+            calls.append((kw.get('timeout'), kw.get('retry', 'default')))
+            raise TimeoutError('synthetic')
+        return original(ref, *a, **kw)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', failed)
+    accounting = page.store.prepare_accounting(page.binding, NOW)
+    assert accounting['billing_delta'] == 60 and calls == [(1, None)]
+    settlement.complete(NOW, accounting)
+    assert page.rows[LEDGER]['status'] == 'completed' and settlement.hourly == [60]
+
+
 def test_missing_payment_proof_or_usage_timeout_is_ordinary(page, monkeypatch):
     stamp = page.owner.pop('paid_term_since')
     assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
@@ -647,7 +758,7 @@ def test_missing_payment_proof_or_usage_timeout_is_ordinary(page, monkeypatch):
     assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
 
 
-def test_unlimited_paid_term_needs_no_monthly_balance(page):
+def test_unlimited_is_outside_the_waiver(page):
     page.owner['subscription']['plan'] = 'unlimited_v2'
     page.month.clear()
-    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 0
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60

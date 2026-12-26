@@ -192,8 +192,6 @@ class StrictFirestoreDocument:
             # Additive v3 classification metadata uses the same field-mask
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
-            if supported_field_paths[:2] == ['subscription', 'paid_term_since']:
-                supported_field_paths.pop(1)
             if supported_field_paths not in (
                 ['id'],
                 ['retained_without_transcription_at'],
@@ -231,6 +229,7 @@ class StrictFirestoreDocument:
                     'wal_duplicate_merge_target_v1',
                 ],
                 ['subscription'],
+                ['subscription', 'stripe_customer_id', 'paid_term_since'],
                 ['subscription', 'stripe_renewal_state'],
                 ['subscription', 'stripe_renewal_state', 'stripe_customer_id'],
                 ['subscription', 'stripe_renewal_state', 'subscription_promo'],
