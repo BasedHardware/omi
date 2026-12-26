@@ -23,6 +23,8 @@ from config.daily_summary_depth import VALID_DAILY_SUMMARY_DEPTHS, normalize_dai
 from config.plan_catalog import PAID_PLAN_IDS
 from ._client import db, get_firestore_client
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.conversation_effect_fence import require_active_account
+from database.live_account_writes import merge_user_row, set_for_account
 from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
@@ -62,6 +64,7 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
 
         @firestore.transactional
         def save_ordered(transaction):
+            require_active_account(transaction, client, uid)
             token_snapshot = token_ref.get(transaction=transaction)
             current = _typed_doc(token_snapshot) if token_snapshot.exists else {}
             previous = current.get('registration_order')
@@ -99,12 +102,15 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
 
             if legacy_token not in existing_tokens and (registration_order is None or device_key != 'unknown_default'):
                 # Migrate to unknown_default
-                user_ref.collection('fcm_tokens').document('unknown_default').set(
+                set_for_account(
+                    uid,
+                    user_ref.collection('fcm_tokens').document('unknown_default'),
                     {
                         'token': legacy_token,
                         'time_zone': user_data.get('time_zone'),
                         'created_at': firestore.SERVER_TIMESTAMP,
                     },
+                    client=client,
                     merge=True,
                 )
 
@@ -124,7 +130,7 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
     if registration_order is None:
         # Released clients still use the unversioned request. Read schedule
         # defaults transactionally so migration cannot undo a concurrent opt-out.
-        token_ref.set(token_patch, merge=True)
+        set_for_account(uid, token_ref, token_patch, client=client, merge=True)
         _update_summary_schedule(uid, schedule_patch, firestore_client=client)
     return True
 
@@ -277,6 +283,7 @@ def _update_summary_schedule(
 
     @firestore.transactional
     def update(transaction):
+        require_active_account(transaction, client, uid)
         snapshot = user_ref.get(transaction=transaction)
         current = _typed_doc(snapshot) if snapshot.exists else {}
         if only_if_timezone_missing and current.get('time_zone'):
@@ -387,8 +394,7 @@ def set_mentor_notification_frequency(uid: str, frequency: int) -> bool:
     if not (0 <= frequency <= 5):
         raise ValueError(f"Invalid frequency: {frequency}. Must be 0-5.")
 
-    user_ref = db.collection('users').document(uid)
-    user_ref.set({'mentor_notification_frequency': frequency}, merge=True)
+    merge_user_row(uid, {'mentor_notification_frequency': frequency}, client=db)
     # Invalidate local cache so this instance sees the update immediately
     get_memory_cache().delete(f"mentor_frequency:{uid}")
     return True

@@ -46,7 +46,7 @@ class ChatAppsDrawer extends StatelessWidget {
             final isOmiSelected = chatApps.firstWhereOrNull((a) => a.id == selectedAppId) == null;
 
             void choose(String id) {
-              Navigator.of(context).pop();
+              Scaffold.of(context).closeEndDrawer();
               onSelectApp(id);
             }
 
@@ -106,7 +106,7 @@ class ChatAppsDrawer extends StatelessWidget {
                         title: Text(l10n.enableApps, style: OmiType.callout),
                         trailing: Icon(Icons.chevron_right, color: OmiColors.textTertiary),
                         onTap: () {
-                          Navigator.of(context).pop();
+                          Scaffold.of(context).closeEndDrawer();
                           onEnableApps();
                         },
                       ),
@@ -121,7 +121,7 @@ class ChatAppsDrawer extends StatelessWidget {
                   ),
                   title: Text(l10n.clearChat, style: OmiType.callout.copyWith(color: OmiColors.danger)),
                   onTap: () {
-                    Navigator.of(context).pop();
+                    Scaffold.of(context).closeEndDrawer();
                     onClearChat();
                   },
                 ),

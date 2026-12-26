@@ -49,6 +49,7 @@ const (
 	ErrReceiptManifest   admissionError = "receipt_manifest"
 	ErrStagedKey         admissionError = "staged_key"
 	ErrStagedMetadata    admissionError = "staged_metadata"
+	ErrCoveredChanged    admissionError = "covered_changed"
 
 	ErrWAVHeader          admissionError = "wav_header"
 	ErrWAVSize            admissionError = "wav_size"

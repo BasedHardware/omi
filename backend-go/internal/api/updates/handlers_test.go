@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -83,6 +84,9 @@ func TestDesktopRoutesAnswerAsThePythonRoutesForEveryRecordedRequest(t *testing.
 		}
 		if ok && want.Text != nil {
 			ok = got.text == *want.Text
+		}
+		if ok && (want.Text != nil || want.Digest != nil) {
+			ok = got.header["Content-Length"] == strconv.Itoa(len(got.text))
 		}
 		if ok && want.Digest != nil {
 			sum := sha256.Sum256([]byte(got.text))
@@ -273,6 +277,22 @@ func TestARequestMissingARequiredParameterIsRefusedBeforeAnythingIsRead(t *testi
 	}
 	if len(w.loads) != 0 {
 		t.Errorf("a refused request loaded %v", w.loads)
+	}
+}
+
+// The pattern is visible twice in FastAPI's response. Preserve the Python wire
+// answer, including the ordering of the allowed values.
+func TestInvalidDesktopChannelMatchesPython(t *testing.T) {
+	const recorded = `{"detail":[{"type":"string_pattern_mismatch","loc":["query","channel"],"msg":"String should match pattern '^(beta|stable)$'","input":"BETA","ctx":{"pattern":"^(beta|stable)$"}}]}`
+	var want any
+	if err := json.Unmarshal([]byte(recorded), &want); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v2/desktop/download/latest", "/v2/desktop/update-feed/windows"} {
+		got := (&world{}).serve(t, get(path, "channel", "BETA"))
+		if got.status != 422 || !sameJSON(t, got.body, want) {
+			t.Errorf("%s: got %d %v, want Python response %s", path, got.status, got.body, recorded)
+		}
 	}
 }
 

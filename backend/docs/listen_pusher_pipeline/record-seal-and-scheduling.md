@@ -92,6 +92,30 @@ Closed metrics: `omi_record_audio_partial_reruns_total{phase,outcome}` on the CP
 `omi_record_audio_partial_finishes` by reason. Repair row/pass logs count partial separately from complete seals. The durable marker is the
 census.
 
+### Exact-membership repair hold
+
+The guard is disabled when both the expected revision and manifest are absent.
+When enabled, repair writers read an exact path list from the dedicated Secret
+`recordRepairHold.secretName`; `recordRepairHold.revision` must match the
+manifest revision. Missing, malformed or mismatched input refuses the write.
+The hold checks exact `users/{uid}/conversations/{cid}` paths at seal, no-job
+backfill, partial-finish, partial continuation, atomic continuation admission,
+producer seals, lease recovery, WAL wakes, orphan registration and native
+admission. It adds no recording marker and emits no membership paths; deleted
+and privacy-blocked rows, phone late-upload acceptance, session custody, upload
+revisions and receipts keep their existing paths.
+
+There is no time-based expiry. Release only individually cleared recordings
+with a new reviewed revision. For the Dec 23 incident, fix the refusal and
+verify decoding and interior coverage, including raw-live files and confirmed
+pauses. Keep unexplained gaps pending, leave gaps of at least 30 seconds open
+for phone uploads, and release five clean recordings first. Check one transcript
+per recording, no extra conversation or notification, and remaining budget
+before expanding; recheck newly arrived bytes before each release. Activation
+uses private revision-pinned Secrets wired to the serving charts and the four
+production Cloud Run `RECORD_REPAIR_HOLD_REVISION` values; rollout, validation
+and undo steps are in the [change note](changes/2026-12-25-exact-record-repair-hold.md).
+
 Release order: keep `recordSealRules.partialEnabled=false` until every old pusher has drained. Roll pusher first; require rollout completion
 **and** an authoritative PodList with zero old-image pusher instances, including terminating ones. Roll all CPU admission/projection hosts
 and API, then the batch worker and repair image. Existing Jobs retain startup env, so wait for or stop every old/previously enabled repair
@@ -440,5 +464,16 @@ Keep the rollout flag off until readers and every listen pod run the new revisio
 producer tokens, so mixed active revisions are unsafe. Rollback: switch off on new binaries, drain their active sockets, wait >120 seconds
 plus one observed reconciler period, verify zero marked in-progress rows, then roll back listen. Keep upgraded workers until outstanding
 finalization work drains.
+
+A phone that returns while its old connection still holds the recording waits instead of being refused at once:
+up to 10 s, or 15 s while that connection says it is closing, then 1013 as before. `LISTEN_PRODUCER_WAIT_ENABLED`
+(ops_kill, default on). It never shortens the holder's lease or takes over its token, and nothing is stored or
+acknowledged before the claim succeeds. Only sockets with a `Dart/` user agent may wait, because the app gives each
+packet to one socket; Android's background socket runs beside it and is refused at once. So is an app build before 1789,
+which may count sound as delivered once it is sent. A holder that received
+nothing for 5 s, asked through `listen_batch_producer.handover`, closes, stores its sound and releases, leaving
+`last_packet_at`. The claim refuses held packets (`overlap`) unless the exact holder it waited for released, drained,
+with its last packet and the stored end both before the new connection opened. At most 256 connections wait per
+process, holding at most 512 KiB each and 16 MiB together. See [the change note](changes/2026-12-25-reconnect-wait.md).
 Details, aggregate readback query and ramp:
 [change note](changes/2026-11-16-batch-reconnect-grace.md).

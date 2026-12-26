@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -81,4 +82,11 @@ void main() {
     expect(find.byKey(const Key('trial_paywall_code_hint')), findsOneWidget);
     expect(find.text('Have an Omi Pro code? Add it on the next screen.'), findsOneWidget);
   });
+
+  testWidgets("Android's navigation bar takes the page's own colour, with dark icons", (tester) async {
+    await _pump(tester, const Size(360, 640));
+    final page = tester.widget<Scaffold>(find.byType(Scaffold).first);
+    expect(SystemChrome.latestStyle?.systemNavigationBarColor, page.backgroundColor);
+    expect(SystemChrome.latestStyle?.systemNavigationBarIconBrightness, Brightness.dark);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }

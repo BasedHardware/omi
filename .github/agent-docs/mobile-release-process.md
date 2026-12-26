@@ -72,6 +72,38 @@ stops before phase attachment and release. Android, TestFlight, App Review
 and active rollouts keep their usual checks. Delete the variable to restore
 normal admission on the next run. It is unset by default.
 
+An iOS build goes to App Review only when repository variable `IOS_SUBMIT_ALLOWED_BUILD`
+names exactly that `X.Y.Z/build`:
+
+```bash
+gh variable set IOS_SUBMIT_ALLOWED_BUILD --repo BasedHardware/omi --body '1.0.622/1942'
+gh variable delete IOS_SUBMIT_ALLOWED_BUILD --repo BasedHardware/omi
+```
+
+Set it only on a written yes from Nik or the chief of staff that names the version and build.
+Delete it as soon as the build is `WAITING_FOR_REVIEW`, and always before you cancel a build.
+The train holds a build that is attached to a cancelled or rejected version, even if the variable
+names it: it was cancelled or rejected, or its first submission onto that version stopped halfway.
+Submit it in App Store Connect, or dispatch `train` with `platform=ios`, the exact `pin_ios` and
+`ios_replacement_reason`. That run writes all What's New texts again and submits. If the version is
+already `READY_FOR_REVIEW`, only App Store Connect can finish it.
+
+Unset or naming another build, the train submits nothing, ends green and reports
+`ios=hold (IOS_SUBMIT_ALLOWED_BUILD ...; nothing submitted)`. This covers scheduled, pinned,
+urgent and `ios-cycle` runs. It lifts no other check. TestFlight, the release of an approved
+version, active rollouts, pauses and halts never read it. A run reads the value when it
+starts, so cancel running and queued trains after changing it. If a newer build replaces the
+named one as the candidate, an unpinned run holds and a pinned run fails. GitHub variables do
+not reach a Codemagic lane started by hand: pass `IOS_SUBMIT_ALLOWED_BUILD` in that request.
+Without it `mobile-store-promote` fails before any store call. App Store Connect does not check it.
+
+`ANDROID_SUBMIT_ALLOWED_BUILD` does the same for a new Google Play production version, in the
+train, in `mobile-store-promote` and in `BRAKE_ACTION=stage`. A rollout already in flight keeps
+advancing, and halt and resume work without it. The same yes is needed. Delete it as soon as the
+staged release is written, and always before you discard that release in Play Console, because
+the train could start it again. A halt never waits for this.
+Play Console does not check it.
+
 To submit one iOS version while the previous one is still in its phased rollout,
 set `IOS_SUBMIT_DURING_PHASE` to the live version, its build and the candidate
 version, for example `1.0.621/1926>1.0.622`. Then dispatch `train` with
@@ -373,10 +405,11 @@ but not installable until Send for review is pressed.
 
 When Codemagic signs with a key that Play does not accept, dispatch
 `android_resign_upload.yml` from `main` with the Codemagic build id and the
-sha256 of its AAB. It replaces only the signature with the upload key from the
-`release` environment, compares every other file, and stops unless the
-certificate equals `PLAY_UPLOAD_CERT_SHA1`. The fingerprint is in the run
-summary and the AAB is not kept. The bundle stays the same Shorebird release.
+sha256 of its AAB. Every run waits for a `prod` reviewer. It replaces only the
+signature with the upload key from the `release` environment, compares every
+other file, and stops unless the certificate equals `PLAY_UPLOAD_CERT_SHA1`. The
+fingerprint is in the run summary and the AAB is not kept. The bundle stays the
+same Shorebird release.
 By default nothing is uploaded. `upload=true` publishes to the internal track
 only and is refused while `ANDROID_INTERNAL_BUILD_PAUSED=true`. The Codemagic
 build must be `finished`, so start it with `OMI_ANDROID_BUILD_ONLY=true`.

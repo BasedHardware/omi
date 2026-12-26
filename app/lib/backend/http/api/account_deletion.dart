@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/gen/users_wire.g.dart' as wire;
 import 'package:omi/env/env.dart';
@@ -42,8 +43,12 @@ class AccountDeletionStatus {
     this.heldCount = 0,
     this.processingCount = 0,
     this.standing = AccountStanding.unknown,
+    this.unanswered,
   });
 
+  /// Why a known account may open the app before the server has said anything about it. Null for a real answer.
+  final ApiFallbackReason? unanswered;
+  bool get answered => unanswered == null;
   final bool pendingDeletion;
   final AccountStanding standing;
   final DateTime? wipeAt;

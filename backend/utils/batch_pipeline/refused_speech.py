@@ -6,6 +6,7 @@ by the local CPU detector. Estimate phone skew at request arrival and count rema
 One file runs at a time per process. Busy, unclear or failed files are skipped.
 
 Accounts pinned to Go are sampled by account and counted apart, in the ``go_`` counters, with a reason for each skip.
+Refusals because the server could not match the audio (``audio_coverage_unproven``) have the ``unproven_`` counters.
 Metrics and logs carry only totals over many files. Nothing here can raise into the request.
 """
 
@@ -70,7 +71,7 @@ files = Counter(
     'omi_record_wal_handoff_refused_speech_files_total', 'Sampled refused uploads by measurement outcome', ['outcome']
 )
 cpu = Counter('omi_record_wal_handoff_refused_speech_cpu_seconds_total', 'Thread CPU spent on the measurement')
-for _outcome in ('measured', 'repeat', 'daily_limit', 'busy', 'too_large', 'unclear', 'failed'):
+for _outcome in ('measured', 'repeat', 'daily_limit', 'busy', 'too_large', 'many_units', 'unclear', 'failed'):
     files.labels(_outcome)
 go_seconds = Counter(
     'omi_record_wal_handoff_refused_speech_go_seconds_total',
@@ -87,12 +88,24 @@ go_refusals = Counter(
     'Every late refusal of the sampled accounts pinned to Go, retries included, by which engine holds the recording',
     ['branch', 'held_by'],
 )
+unproven_seconds = Counter(
+    'omi_record_wal_handoff_refused_speech_unproven_seconds_total',
+    'The same seconds for sampled late uploads refused because the server could not match their audio',
+    ['plan', 'age', 'kind'],
+)
+unproven_files = Counter(
+    'omi_record_wal_handoff_refused_speech_unproven_files_total',
+    'Sampled late uploads refused because the server could not match their audio, by measurement outcome',
+    ['outcome'],
+)
 
+UNPROVEN = 'unproven'
 _slot = threading.BoundedSemaphore(1)
 
 
 def _report(go, outcome, *, uid='', plan=None, age=None, kinds=()) -> None:
     """Count one file. ``go`` is None for an account not pinned to Go, else ``same`` or ``changed`` for its phone id.
+    It is ``UNPROVEN`` for any account when the audio, not the session or phone, could not be matched.
 
     Never raises: a count that fails is lost.
     """
@@ -101,6 +114,11 @@ def _report(go, outcome, *, uid='', plan=None, age=None, kinds=()) -> None:
             files.labels(outcome).inc()
             for kind, value in kinds:
                 seconds.labels(plan, age, kind).inc(value)
+            return
+        if go == UNPROVEN:
+            unproven_files.labels(outcome).inc()
+            for kind, value in kinds:
+                unproven_seconds.labels(plan, age, kind).inc(value)
             return
         go_files.labels(go, outcome).inc()
         for kind, value in kinds:
@@ -151,6 +169,8 @@ def _plan_class(uid, now) -> str:
 
 def _covered_spans(store, uid, sid, cid, source, device, start, end, deadline, go=None) -> list[tuple[float, float]]:
     """Time of which finished units of every conversation of this recording have sound. Reads metadata only."""
+    if not sid:
+        raise _Unclear('no_recording')
     rows = get_recording_generations(
         uid,
         sid,
@@ -256,13 +276,64 @@ def _run(*args) -> None:
     except _Unclear as error:
         outcome = 'unclear' if go is None else f"unclear_{error.args[0] if error.args else 'audio'}"
     except ArtifactReadLimit:
-        outcome = 'too_large'
+        outcome = 'many_units'
     except Exception as error:
         _note('measure', error)
     finally:
         if outcome != 'measured':
             _report(go, outcome)
         cpu.inc(time.thread_time() - started)
+
+
+class _Links:
+    """This process's slot, with links to one upload's staged files. ``skipped`` says why there are none.
+
+    A killed process leaves its links to die with its container's disk; if they survive, the next upload removes them.
+    Links that cannot be made skip the file; nothing is copied.
+    """
+
+    def __init__(self, paths):
+        self._directory = refused_speech_dir(os.getpid())
+        self.skipped, self.paths, self.taken = 'busy', [], False
+        self._held = _slot.acquire(blocking=False)
+        if not self._held:
+            return
+        try:
+            self.skipped = 'too_large' if sum(os.path.getsize(path) for path in paths) > MAX_BYTES else None
+            if self.skipped:
+                self.release()
+                return
+            self._directory.mkdir(parents=True)
+            self.paths = [str(self._directory / Path(path).name) for path in paths]
+            for path, link in zip(paths, self.paths):
+                os.link(path, link)
+        except Exception as error:
+            self.skipped = 'failed'
+            self.release()
+            _note('start', error)
+
+    def release(self, _=None) -> None:
+        if self._held:
+            self._held = False
+            shutil.rmtree(self._directory, ignore_errors=True)
+            _slot.release()
+
+    def drop(self) -> None:
+        """Release them unless a measurement took them over."""
+        if not self.taken:
+            self.release()
+
+
+def keep(content_id, paths) -> _Links | None:
+    """Links to a sampled upload before the coverage check, which removes the staged files. Never raises.
+
+    Synchronous like ``_launch``. The caller must ``drop`` them on every way out.
+    """
+    try:
+        return _Links(paths) if refused_speech_selected(content_id) else None
+    except Exception as error:
+        _note('keep', error)
+        return None
 
 
 def launch(**upload) -> None:
@@ -273,45 +344,33 @@ def launch(**upload) -> None:
         _note('launch', error)
 
 
-def _launch(*, store, uid, sid, cid, source, device, content_id, clock, paths, go=None) -> None:
-    """Link one sampled upload and measure it detached.
+def _launch(*, store, uid, sid, cid, source, device, content_id, clock, paths=(), go=None, links=None) -> None:
+    """Link one sampled upload, unless ``links`` were kept, and measure it detached.
 
     Synchronous on purpose: with no await, a cancelled request cannot stop between taking the slot and handing the
     files over. The future's callback then owns cleanup, and it also runs when the pool drops the task at shutdown.
-    A killed process leaves its links to die with its container's disk; if they survive, the next launch removes them.
-    Links that cannot be made skip the file; nothing is copied. ``go`` is described in ``_report``.
+    ``go`` is described in ``_report``.
     """
-    selected = refused_speech_selected(content_id) if go is None else go_refused_speech_selected(uid, content_id)
+    by_account = go is not None and go != UNPROVEN
+    selected = go_refused_speech_selected(uid, content_id) if by_account else refused_speech_selected(content_id)
     if not selected or not device:
         return
     offset = phone_clock_offset(clock)
     if offset is None:
         _report(go, 'unclear' if go is None else 'unclear_clock')
         return
-    directory = refused_speech_dir(os.getpid())
-    if not _slot.acquire(blocking=False):
-        _report(go, 'busy')
+    links = links or _Links(paths)
+    if links.skipped:
+        _report(go, links.skipped)
         return
-
-    def finish(_=None):
-        shutil.rmtree(directory, ignore_errors=True)
-        _slot.release()
-
     try:
-        if sum(os.path.getsize(path) for path in paths) > MAX_BYTES:
-            _report(go, 'too_large')
-            finish()
-            return
-        directory.mkdir(parents=True)
-        links = [str(directory / Path(path).name) for path in paths]
-        for path, link in zip(paths, links):
-            os.link(path, link)
         future = submit_with_context(
-            sync_executor, _run, store, uid, sid, cid, source, device, content_id, offset, go, links
+            sync_executor, _run, store, uid, sid, cid, source, device, content_id, offset, go, links.paths
         )
     except Exception as error:
-        finish()
+        links.release()
         _report(go, 'failed')
         _note('start', error)
         return
-    future.add_done_callback(finish)
+    links.taken = True
+    future.add_done_callback(links.release)

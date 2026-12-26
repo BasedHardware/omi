@@ -34,9 +34,10 @@ from tests.unit.test_record_wal_rollover import (
     client,  # noqa: F401
     rollover,  # noqa: F401
 )
-from tests.unit.test_record_wal_settle import RATE, voice
+from tests.unit.test_record_wal_settle import RATE, voice, wav
+from utils.batch_pipeline import capture_decode, live_upload as live
 from utils.batch_pipeline import recording_coverage, refused_speech as measure
-from utils.sync.capture_manifest import issue_capture_manifest
+from utils.sync.capture_manifest import RECOVERY_HEADER, issue_capture_manifest, issue_coverage_recovery_handle
 from utils.sync.segment_split import _cleanup_files
 
 
@@ -67,9 +68,12 @@ def give_units_sound(case, monkeypatch):
 
 
 def totals():
+    named = [((), metric) for metric in (measure.seconds, measure.files)]
+    named += [((), metric) for metric in (measure.go_seconds, measure.go_files, measure.go_refusals)]
+    named += [(('unproven',), metric) for metric in (measure.unproven_seconds, measure.unproven_files)]
     return {
-        tuple(sample.labels.values()): sample.value
-        for metric in (measure.seconds, measure.files, measure.go_seconds, measure.go_files, measure.go_refusals)
+        (*name, *sample.labels.values()): sample.value
+        for name, metric in named
         for sample in next(iter(metric.collect())).samples
         if sample.name.endswith('_total') and sample.value
     }
@@ -119,16 +123,18 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(measure, 'offline_pcm_speech_segments', detector)
     monkeypatch.setattr(measure, 'submit_with_context', inline)
 
-    def post(seconds=30.0, sid=ORIGIN, skew=0, device='12345678'):
+    def post(seconds=30.0, sid=ORIGIN, skew=0, device='12345678', status=409, measuring=False, grant=False):
         name, body = f'audio_omi_pcm16_16000_1_fs160_{rollover.start}.bin', packed(voice(seconds, seed=3))
         claims = [dict(name=name, sha256=hashlib.sha256(body).hexdigest())]
         before = deepcopy(rollover.rows)
         arrival = time()
         stamp = {} if skew is None else {'X-Request-Start-Time': str(arrival + skew)}
+        if grant:
+            stamp[RECOVERY_HEADER] = issue_coverage_recovery_handle(UID, f'android_{device}', CID, claims[0])
         monkeypatch.setattr(router, 'started_at', MagicMock(get=lambda: arrival))
         response = client.post(
             '/v2/sync-local-files',
-            params=dict(conversation_id=CID, recording_session_id=sid),
+            params=dict(conversation_id=CID, **({'recording_session_id': sid} if sid else {})),
             headers={
                 **stamp,
                 'X-App-Platform': 'android',
@@ -137,12 +143,14 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
             },
             files=[('files', (name, body, 'application/octet-stream'))],
         )
-        assert response.status_code == 409
-        # A deleted or opted-out target is refused by the privacy check, before the measurement is reached.
-        assert response.json()['code'] in ('record_capture_conflict', 'record_capture_privacy_blocked')
-        assert rollover.rows == before
-        assert not any(path.exists() for path in rollover.dirs) and measure._slot.acquire(blocking=False)
-        measure._slot.release()
+        if status == 409:
+            assert response.status_code == 409
+            # A deleted or opted-out target is refused by the privacy check, before the measurement is reached.
+            assert response.json()['code'] in ('record_capture_conflict', 'record_capture_privacy_blocked')
+            assert rollover.rows == before
+        if not measuring:
+            assert not any(path.exists() for path in rollover.dirs) and measure._slot.acquire(blocking=False)
+            measure._slot.release()
         return response
 
     rollover.send = post
@@ -212,7 +220,7 @@ def test_unknown_clock_skips_before_claim_or_reads(refused, skew):
     assert added(before) == {('unclear',): 1.0}
 
 
-@pytest.mark.parametrize('jobs, expected', [(11, 'measured'), (12, 'too_large')])
+@pytest.mark.parametrize('jobs, expected', [(11, 'measured'), (12, 'many_units')])
 def test_document_budget_includes_privacy_lineage_and_plan(refused, jobs, expected):
     # One generation, five privacy reads, one intake and two reserved plan reads leave eleven jobs.
     segments = [f'segment-{i}' for i in range(jobs)]
@@ -633,3 +641,218 @@ def test_plan_classes(monkeypatch):
     record.update(plan='basic', trial_end=None)
     promo['expires_at'] = int(now) + 60
     assert measure._plan_class(UID, now) == 'trial_promo'
+
+
+@pytest.fixture
+def unproven(refused, monkeypatch):
+    """Uploads the right session and phone, but its audio does not match the unit the recording has."""
+    refused.rows[ROW_PATH]['external_data']['recording_origin_id'] = LATEST
+    monkeypatch.setattr(router, 'archive_mobile_batch_raw_files', lambda *a: [])
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'off')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setattr(live, 'decode_units', capture_decode.decode_units)
+    refused.waits = set()
+    monkeypatch.setattr(live, 'cached_record_wait', lambda *a: None)
+    monkeypatch.setattr(live, 'cached_coverage_wait', refused.waits.__contains__)
+    monkeypatch.setattr(live, 'remember_coverage_wait', refused.waits.add)
+    refused.artifacts = SimpleNamespace(fetch_audio=lambda item: wav(voice(item.duration_seconds, seed=9)))
+    refused.checks = []
+    check = live._covered
+
+    def covered(paths, *args):
+        result = check(paths, *args)
+        refused.checks.append([os.path.exists(path) for path in paths])
+        return result
+
+    monkeypatch.setattr(live, '_covered', covered)
+    return refused
+
+
+def test_audio_the_server_cannot_match_is_counted_apart_after_its_file_is_gone(unproven):
+    before = totals()
+    unproven.send(sid=LATEST)
+    assert unproven.checks == [[False]]  # the check itself removes the staged file
+    assert unproven.seen == [26.0]
+    assert added(before) == {
+        ('unproven', 'paid', 'new', 'covered'): 4.0,
+        ('unproven', 'paid', 'new', 'edge_speech'): 1.5,
+        ('unproven', 'paid', 'new', 'edge_non_speech'): 8.5,
+        ('unproven', 'paid', 'new', 'non_speech'): 16.0,
+        ('unproven', 'measured'): 1.0,
+    }
+    before = totals()
+    unproven.send(sid=LATEST)  # answered from the remembered check
+    assert len(unproven.checks) == 1 and added(before) == {('unproven', 'repeat'): 1.0}
+
+
+@pytest.mark.parametrize(
+    'path, change, outcome',
+    [
+        (UNIT, dict(state='queued'), 'unclear_unfinished'),
+        (ROW_PATH, dict(external_data=dict(recording_origin_id='other')), 'unclear_restricted'),
+        (ROW_PATH, dict(private_cloud_sync_enabled=False), None),
+    ],
+)
+def test_unmatched_audio_that_cannot_be_judged_reaches_no_detector(unproven, path, change, outcome):
+    unproven.rows[path].update(change)
+    before = totals()
+    unproven.send(sid=LATEST)
+    assert not unproven.seen and added(before) == ({('unproven', outcome): 1.0} if outcome else {})
+
+
+def test_unmatched_audio_that_names_no_recording_is_skipped_and_said_so(unproven):
+    before = totals()
+    unproven.send(sid=None)
+    assert unproven.checks and not unproven.seen
+    assert added(before) == {('unproven', 'unclear_no_recording'): 1.0}
+
+
+@pytest.mark.parametrize(
+    'case', ['switch', 'sample', 'busy', 'keep', 'folder', 'link', 'detector', 'submit', 'too_large']
+)
+def test_the_count_never_changes_the_answer_to_unmatched_audio(unproven, monkeypatch, case):
+    expected = unproven.send(sid=LATEST)
+    unproven.markers.clear()
+    unproven.seen.clear()
+    unproven.waits.clear()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('unavailable')
+
+    if case == 'switch':
+        monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'false')
+    elif case == 'sample':
+        monkeypatch.setattr(config, 'SAMPLE_PERCENT', 0)
+    elif case == 'too_large':
+        monkeypatch.setattr(measure, 'MAX_BYTES', 10)
+    elif case == 'link':
+        monkeypatch.setattr(measure.os, 'link', broken)
+    elif case in ('keep', 'folder'):
+        monkeypatch.setattr(measure, dict(keep='_Links', folder='refused_speech_dir')[case], broken)
+    elif case == 'busy':
+        original = measure.keep
+
+        def while_busy(*args):
+            assert measure._slot.acquire(blocking=False)
+            try:
+                return original(*args)
+            finally:
+                measure._slot.release()
+
+        monkeypatch.setattr(measure, 'keep', while_busy)
+    else:
+        name = dict(detector='offline_pcm_speech_segments', submit='submit_with_context')[case]
+        monkeypatch.setattr(measure, name, broken)
+    before = totals()
+    response = unproven.send(sid=LATEST)
+    assert (response.content, response.headers) == (expected.content, expected.headers)
+    outcome = {
+        'switch': None,
+        'sample': None,
+        'keep': None,
+        'folder': None,
+        'busy': 'busy',
+        'too_large': 'too_large',
+    }.get(case, 'failed')
+    assert not unproven.seen and added(before) == ({('unproven', outcome): 1.0} if outcome else {})
+
+
+@pytest.mark.parametrize('end', ['matched', 'raised', 'recent', 'unsampled'])
+def test_only_a_final_refusal_is_counted_and_the_links_always_go(unproven, monkeypatch, end):
+    links = config.refused_speech_dir(os.getpid())
+    held = []
+
+    def covered(paths, *args):
+        held.append(links.exists())
+        if end == 'raised':
+            raise RuntimeError('storage is away')
+        return end == 'matched'
+
+    monkeypatch.setattr(live, '_covered', covered)
+    if end == 'recent':
+        monkeypatch.setattr(live, 'record_wait_expired', lambda _: False)
+    if end == 'unsampled':
+        monkeypatch.setattr(config, 'SAMPLE_PERCENT', 0)
+    before = totals()
+    status = {'matched': 202, 'unsampled': 409}.get(end, 503)
+    assert unproven.send(sid=LATEST, status=None).status_code == status
+    assert held == [end in ('matched', 'raised')] and not links.exists()
+    assert not unproven.seen and not added(before)
+
+
+@pytest.mark.parametrize('field, status', [('awaiting_recovery', 503), ('handoff_held', 409)])
+def test_an_open_recovery_or_an_original_the_server_holds_is_not_counted(unproven, monkeypatch, field, status):
+    answer = live._coverage_pending
+
+    def waiting(*args, **kwargs):
+        response = answer(*args, **kwargs)
+        setattr(response, field, True)
+        return response
+
+    monkeypatch.setattr(live, '_coverage_pending', waiting)
+    before = totals()
+    assert unproven.send(sid=LATEST, status=None).status_code == status
+    assert unproven.checks and not unproven.seen and not added(before)
+
+
+def test_an_upload_with_a_recovery_grant_is_not_counted(unproven, monkeypatch):
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
+    before = totals()
+    unproven.send(sid=LATEST, grant=True)
+    assert unproven.checks == [[False]] and not unproven.seen and not added(before)
+
+
+def test_an_original_the_server_took_before_is_not_counted_while_its_recording_is_open(unproven, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
+    row = dict(unproven.rows[ROW_PATH], record_wal_handoff_present=True, record_audio_closed=False)
+    unproven.rows[ROW_PATH] = row
+
+    def provenance(*args, snapshot_out, **kwargs):
+        snapshot_out.update(row)
+        return True
+
+    monkeypatch.setattr(router, '_capture_matches_server_conversation', provenance)
+    before = totals()
+    unproven.send(sid=LATEST)
+    assert not unproven.checks and not unproven.seen and not added(before)
+    assert not config.refused_speech_dir(os.getpid()).exists()
+
+
+def test_the_phone_clock_is_corrected_for_unmatched_audio_too(unproven):
+    server_start = unproven.start - 120
+    unproven.rows[UNIT].update(capture_at=server_start, duration_seconds=30.0)
+    before = totals()
+    unproven.send(sid=LATEST, skew=120)
+    assert unproven.bounds == [(server_start, server_start + 30)] and not unproven.seen
+    assert added(before) == {('unproven', 'paid', 'new', 'covered'): 30.0, ('unproven', 'measured'): 1.0}
+
+
+def test_unmatched_audio_beside_a_neighbor_held_by_go_is_skipped(unproven):
+    neighbor = 'neighbor'
+    record, _ = measure.record_identity(UID, neighbor)
+    unproven.rows[(*ROW_PATH[:-1], neighbor)] = dict(unproven.rows[ROW_PATH], id=neighbor)
+    unproven.rows[ledger_path(record)] = dict(engine='go', kind='native_record')
+    unproven.generation_ids.append(neighbor)
+    before = totals()
+    unproven.send(sid=LATEST)
+    assert added(before) == {('unproven', 'unclear_go_held'): 1.0} and not unproven.seen
+
+
+def test_the_links_outlive_the_answer_until_the_measurement_ends(unproven, monkeypatch):
+    links, future = config.refused_speech_dir(os.getpid()), Future()
+    monkeypatch.setattr(measure, 'submit_with_context', lambda *args: future)
+    unproven.send(sid=LATEST, measuring=True)
+    assert unproven.checks == [[False]] and len(list(links.iterdir())) == 1
+    assert not measure._slot.acquire(blocking=False)
+    future.set_result(None)
+    assert not links.exists() and measure._slot.acquire(blocking=False)
+    measure._slot.release()
+
+
+@pytest.mark.parametrize('sid', [ORIGIN, LATEST])
+def test_too_many_bytes_free_the_slot(unproven, monkeypatch, sid):
+    unproven.rows[ROW_PATH]['external_data']['recording_origin_id'] = ORIGIN
+    monkeypatch.setattr(measure, 'MAX_BYTES', 10)
+    before = totals()
+    unproven.send(sid=sid)
+    assert added(before) == {('too_large',) if sid == ORIGIN else ('unproven', 'too_large'): 1.0}

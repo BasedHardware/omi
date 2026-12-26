@@ -162,6 +162,13 @@ def test_app_oauth_template_uses_deterministic_email_password_sign_in():
     assert "Create account" not in html
 
 
+def test_app_oauth_template_offers_apple_sign_in_on_every_platform():
+    html = _render_oauth_authenticate_template()
+
+    assert "'apple.com'" in html
+    assert "navigator.platform" not in html
+
+
 def test_app_oauth_template_terms_and_privacy_links_are_distinct():
     html = _render_oauth_authenticate_template()
 
