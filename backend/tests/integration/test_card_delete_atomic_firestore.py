@@ -661,3 +661,75 @@ def test_a_card_of_many_recordings_still_commits_whole(plane, monkeypatch, path)
     marked = _mark(plane).update_time
     changed = list(plane.client.get_all([_rows(plane).document(rid) for rid in rids], field_paths=['claims']))
     assert len(changed) == 600 and {snapshot.update_time for snapshot in changed} == {marked}
+
+
+def _line(cid, start, end, text):
+    return {'id': cid, 'text': text, 'is_user': True, 'start': float(start), 'end': float(end)}
+
+
+@pytest.fixture
+def talk_at_once(monkeypatch, cards):
+    """A line of ``gone`` lies inside the time that ``kept`` holds of the same recording, so no cut covers it."""
+    from database import conversations
+
+    monkeypatch.setattr(conversations, 'sync_conversation_search_index_public', lambda *_: None)
+    own, inside, rest = ' '.join(['garden'] * 30), 'a zebra in between', 'the zebra again'
+    _rows(cards).document('rec').update(
+        {
+            'claims': [_claim('kept', 10, 50), _claim('gone', 12, 70)],
+            'transcript_segments': [_line('a', 10, 50, own), _line('b', 12, 20, inside), _line('c', 55, 70, rest)],
+        }
+    )
+    _rows(cards).document('gone').set(
+        {**_card('gone', 12, 70), 'transcript_segments': [_line('b', 0, 8, inside), _line('c', 43, 58, rest)]}
+    )
+    kept = {
+        **_card('kept', 10, 50),
+        'summary_covers_through': _at(50),
+        'v3_notes_written': True,
+        'structured': {'title': 'About the zebra', 'overview': 'A zebra was mentioned.', 'sections': []},
+        'transcript_segments': [_line('a', 0, 40, own)],
+    }
+    _rows(cards).document('kept').set(kept)
+    return cards
+
+
+def test_the_deleted_lines_no_cut_covers_are_marked_in_the_commit_of_the_mark(monkeypatch, talk_at_once):
+    """Speech lands before the first commit, so the deletion starts over and marks the recording as it is then."""
+    plane, commit, landed, written = talk_at_once, firestore.Transaction._commit, [], []
+
+    def speak_first(self):
+        names = {write.update.name.rsplit('/', 2)[-2]: write for write in self._write_pbs}
+        mine = 'deleted_conversations' in names and any('v3_deleted_lines' in w.update.fields for w in self._write_pbs)
+        if mine and not landed:
+            landed.append(1)
+            _rows(plane).document('rec').update({'v3_deleted_lines': [{'id': 'earlier'}], 'finished_at': _at(90)})
+        done = commit(self)
+        written.append(mine)
+        return done
+
+    _replace_commit(monkeypatch, speak_first)
+    tombstones.record_deletion(plane.uid, 'gone')
+    row = _recording(plane).to_dict()
+    assert landed and written.count(True) == 1, 'the mark of the card and of its lines are one commit'
+    assert [mark['id'] for mark in row['v3_deleted_lines']] == ['earlier', 'b'] and row['finished_at'] == _at(90)
+    assert row['deleted_spans'] == [_claim('gone', 50, 70)] and row['claims'] == [_claim('kept', 10, 50)]
+    assert 'zebra' not in str(row['v3_deleted_lines'])
+
+
+def test_a_neighbour_gets_new_notes_only_after_the_erasure(monkeypatch, talk_at_once, route):
+    from utils.conversations.v3 import triggers
+
+    plane, woken = talk_at_once, []
+    monkeypatch.setattr(triggers, 'enqueue', lambda uid, *, source, **_: woken.append(source))
+    tombstones.record_deletion(plane.uid, 'gone')
+    kept = _rows(plane).document('kept').get().to_dict()
+    assert 'zebra' not in str(kept['structured']) and kept['v3_process_pending'] is True
+    assert kept['v3_notes_after_erasure'] == ['gone'] == kept['v3_clean_of_deletions'] and not woken
+    assert _mark(plane).to_dict()['v3_notes_beside'] == ['kept']
+
+    assert _delete(route).status_code == 204
+    assert not _rows(plane).document('gone').get().exists
+    kept = _rows(plane).document('kept').get().to_dict()
+    assert 'v3_notes_after_erasure' not in kept and kept['v3_process_pending'] is True
+    assert woken == ['beside_deletion'] and 'v3_notes_beside' not in _mark(plane).to_dict()

@@ -649,6 +649,7 @@ async def test_a_legal_hold_changes_no_neighbour(world):
     conversation_tombstones.accept_deletion('u', 'gone', firestore_client=client, legal_hold_deferred=True)
     world.gone.add('gone')
     assert client.rows[path('conversations', 'gone')]['transcript_segments']
+    client.rows[path('conversations', 'live')].pop('send_blocked_spans')  # keeps the interval from vendors only
     assert {cid: client.rows[path('conversations', cid)] for cid in stored} == stored
     assert world.shown() == ('', '') and not world.wakes
 
