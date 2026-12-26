@@ -74,7 +74,7 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
-from database import go_conversation_purge, session_audio_purge_jobs
+from database import go_conversation_purge, recording_cuts, session_audio_purge_jobs
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
@@ -108,7 +108,9 @@ from config.conversations_v3 import (
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
     stretch_cohesion_enabled,
+    transcript_size_cap_enabled,
 )
+from config.rollout_cohorts import V3_FULL_CARDS_COHORT, RolloutCohortUnavailable, in_rollout_cohort
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
@@ -540,6 +542,9 @@ SET_ASIDE_REASON_FIELD = 'v3_set_aside_reason'
 # it straight back. Its stamp is then when it was pulled back: a recording that became pending again after that
 # is a new obligation and loses the mark. A marked id is not held and takes none of HEAD_SET_ASIDE_MAX.
 PULLED_BACK = 'pulled_back'
+# ... or that it feeds a closed card that is full (v3/full_card). It loads whole with any recording of its time, as a
+# held head does, so another copy of the same talk never gets a card without it. It takes none of HEAD_SET_ASIDE_MAX.
+FULL_CARD = 'full_card'
 FOREVER = datetime.max.replace(tzinfo=timezone.utc)
 
 # Transient load mark, never stored: a held recording that a closure still loads (the open window's source, a
@@ -547,6 +552,34 @@ FOREVER = datetime.max.replace(tzinfo=timezone.utc)
 # document), so the plan sees only the lines its claims already own, and the commit changes nothing on it but those
 # claims: its other speech stays owed (v3_pending) and stays in the recording, untouched, for a later attempt.
 SIZE_HELD = '_v3_size_held'
+# Transient, on a SIZE_HELD recording planned with all its lines: this commit puts it on the hold list (v3/full_card).
+HOLD_OWED = '_v3_hold_owed'
+# Transient load mark: a recording that already waits on that list, loaded with all its lines.
+HELD_WHOLE = '_v3_held_whole'
+# Transient, on a finished recording whose hold the plan refused because the talk it also feeds still looks open.
+HOLD_REFUSED = '_v3_hold_refused'
+
+
+def full_card_rule(uid: str, *, unknown: bool = False) -> bool:
+    """Whether v3/full_card applies to the owner. Temporary cohort, empty by default. Owner kodjima33, remove by
+    2027-01-31. Never where cards are stored in parts, nor with the transcript size cap off. ``unknown`` is the answer
+    while the membership cannot be read. For a hold's reason it is yes: the reason of a stranger's hold means nothing
+    once the read works again, and a member's hold without it would give one talk two cards."""
+    if not transcript_size_cap_enabled() or multipart_transcript_write_enabled(uid):
+        return False
+    try:
+        return in_rollout_cohort(uid, V3_FULL_CARDS_COHORT)
+    except RolloutCohortUnavailable:
+        return unknown
+
+
+def _without_full_card(uid: str, state: dict[str, Any]) -> dict[str, Any]:
+    """The lease as a pass reads it. Where the rule was switched off for the owner, what it held is held as any size
+    hold, by its claimed lines."""
+    reasons = state.get(SET_ASIDE_REASON_FIELD) or {}
+    if FULL_CARD not in reasons.values() or full_card_rule(uid, unknown=True):
+        return state
+    return {**state, SET_ASIDE_REASON_FIELD: {rid: why for rid, why in reasons.items() if why != FULL_CARD}}
 
 
 def freeze_size_held(row):
@@ -581,7 +614,17 @@ def freeze_size_held(row):
 
 
 def record_blocked(
-    uid, token, reason, *, on_open=False, quarantine=(), head=None, size_head=None, pulled=(), firestore_client=None
+    uid,
+    token,
+    reason,
+    *,
+    on_open=False,
+    quarantine=(),
+    full_card=False,
+    head=None,
+    size_head=None,
+    pulled=(),
+    firestore_client=None,
 ):
     """Deterministic conflicts back off per owner instead of retrying through the shared queue.
 
@@ -594,6 +637,7 @@ def record_blocked(
     A deleted target can hold a group of completed overlapping peers.
     Only a proven oversize dependency (``size_head``) can start a size run, never a bare size error.
     Holds pulled back into another failing closure end here (PULLED_BACK).
+    ``full_card``: the quarantine feeds a full closed card (v3/full_card), so it is held as that rule holds it.
     """
     client = firestore_client or get_firestore_client()
     ref = leases.lease_ref(client, uid, 'builder')
@@ -653,12 +697,13 @@ def record_blocked(
         # Lapsed holds leave the list with settled ids: a lapsed id is being re-attempted, not held.
         held = [rid for rid in stored if rid not in gone and rid in live]
         # A lapsed head stays listed, unheld: failing the same way sets it aside again, whatever parked meanwhile.
-        lapsed = [rid for rid in stored if rid in reasons and rid not in gone and rid not in live]
+        listable = {rid for rid in stored if reasons.get(rid, FULL_CARD) != FULL_CARD}
+        lapsed = [rid for rid in stored if rid in listable and rid not in gone and rid not in live]
         lapsed = lapsed if pruning and head_set_aside_enabled() else []
         outcome, added = None, [rid for rid in dict.fromkeys(quarantine) if rid not in held]
         # Heads this park's load pulled back in (held then, perhaps lapsed since): released, and kept on the list
         # as not to be set aside again.
-        release = {'document_too_large'} if reason == 'document_too_large' else HEAD_SET_ASIDE_REASONS
+        release = {'document_too_large'} if reason == 'document_too_large' else {*HEAD_SET_ASIDE_REASONS, FULL_CARD}
         back = [rid for rid in (*held, *lapsed) if pulling and rid in pulled and reasons.get(rid) in release]
         for rid in back:
             stamps[rid] = now
@@ -714,12 +759,13 @@ def record_blocked(
             update[SIZE_QUARANTINE_AT_FIELD] = {
                 rid: now if rid in added else stamps[rid] for rid in listed if rid in added or rid in stamps
             }
-            if reasons or heading:
-                update[SET_ASIDE_REASON_FIELD] = {
-                    rid: reason if rid in added else reasons[rid]
-                    for rid in listed
-                    if (heading and rid in added) or (rid in reasons and rid not in added)
-                }
+            why = dict.fromkeys(added if heading else (), reason)
+            if full_card:
+                # One just pulled back does not fit with everything of its time: only its claimed lines load.
+                why = {rid: FULL_CARD for rid in added if reasons.get(rid) != PULLED_BACK}
+            if reasons or heading or why:
+                kept = {rid: reasons[rid] for rid in listed if rid in reasons and rid not in added}
+                update[SET_ASIDE_REASON_FIELD] = {**kept, **why}
         if added and quarantine and reason == 'document_too_large':
             from database.processing_attention import record_size_quarantine
 
@@ -976,6 +1022,24 @@ def _held_ids(row, now):
         for rid in row.get(SIZE_QUARANTINE_FIELD) or ()
         if isinstance(stamps.get(rid), datetime) and now - stamps[rid] < SIZE_QUARANTINE_HOLD and rid not in released
     )
+
+
+def _hold_owed(lease, fresh, now):
+    """The lease fields that hold ``fresh`` (FULL_CARD) from this commit on; a list without room parks the owner."""
+    reasons, stamps = lease.get(SET_ASIDE_REASON_FIELD) or {}, lease.get(SIZE_QUARANTINE_AT_FIELD) or {}
+    live = _held_ids(lease, now)
+    # As on a park: a lapsed size hold leaves the list, a lapsed head keeps its evidence.
+    lapsed_heads = {r for r, why in reasons.items() if why != FULL_CARD}
+    kept = [r for r in lease.get(SIZE_QUARANTINE_FIELD) or () if r not in fresh and (r in live or r in lapsed_heads)]
+    if len(kept) + len(fresh) > SIZE_QUARANTINE_MAX:
+        raise Conflict('document_too_large')
+    # As on a park: one just pulled back does not fit with everything of its time, so it is held without the reason.
+    whole = [r for r in fresh if reasons.get(r) != PULLED_BACK]
+    return {
+        SIZE_QUARANTINE_FIELD: [*kept, *fresh],
+        SIZE_QUARANTINE_AT_FIELD: {**{r: stamps[r] for r in kept if r in stamps}, **dict.fromkeys(fresh, now)},
+        SET_ASIDE_REASON_FIELD: {**{r: reasons[r] for r in kept if r in reasons}, **dict.fromkeys(whole, FULL_CARD)},
+    }
 
 
 def size_quarantined(uid, *, firestore_client=None):
@@ -1490,6 +1554,7 @@ def load(
         state = lease_state
     else:
         state = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
+    state = _without_full_card(uid, state)
     # Both holds skip bounded seeding. Only size-held sources are frozen to claimed lines; a head
     # pulled back into the closure needs all its lines for the overlap and deleted-target checks.
     held = _held_ids(state, datetime.now(timezone.utc)) if size_quarantine_filters() else frozenset()
@@ -1811,6 +1876,8 @@ def load(
         cursor = ordered_unlocked[-1] if ordered_unlocked else state.get('v3_unlocked_cursor')
         unlocked_page.cursor = cursor if unlocked_page.remaining else None
     # Last, so every read above (time neighbours, successors, sibling holds) is main's.
+    for rid in recordings.keys() & (held - size_held):
+        recordings[rid][HELD_WHOLE] = True
     frozen = sorted(recordings.keys() & size_held)
     if frozen:
         owed = sum(freeze_size_held(recordings[rid]) for rid in frozen)
@@ -2497,6 +2564,7 @@ def commit_projection(
             encoded[transcript_multipart.STAGED_FIELD] = {'manifest': stored_multipart, 'writes': {}}
         return encoded
 
+    fresh_holds = [rid for rid, recording in recordings.items() if recording.get(HOLD_OWED)]
     encrypted_cache = encrypt(json.dumps(cache, default=str), uid)
     batch_reads = os.getenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'on').strip().lower() != 'off'
     settle_enabled = terminal_settled.serving(uid)
@@ -2723,6 +2791,11 @@ def commit_projection(
                         parts.add(row['id'])  # its transcript parts are written even when the row is not
             refuse_deleted([*(cid for cid, same in unchanged.items() if not same or cid in parts), *patched])
         watch.phase('commit')
+        holding = _hold_owed(lease, fresh_holds, now) if final and fresh_holds else {}
+        if holding:
+            from database.processing_attention import record_size_quarantine
+
+            record_size_quarantine(tx, user, fresh_holds, now)  # its reads are the last ones
         skipped_ids = set()
         skipped_patches, written = set(), set()
 
@@ -2925,6 +2998,7 @@ def commit_projection(
             )
         lease_update = {
             **({'v3_blocked_count': 0, 'v3_backoff_until': None, 'v3_blocked_reason': None} if final else {}),
+            **holding,
             'outline_cache': encrypted_cache,
             'open_id': (
                 open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in existing else None)
@@ -2955,6 +3029,7 @@ def commit_projection(
     fixed = fixed_write_bytes(recordings, rows, encrypted_cache)
     fixed += _encoded_bytes(settle) if settle else 0
     fixed_writes = len(recordings) + 2 * len(remove) + absorption_writes + len(retire) + len(retired) + len(settle) + 1
+    fixed_writes += len(fresh_holds)
 
     def partition(prepared_rows):
         return partition_rows(
@@ -3151,90 +3226,6 @@ def commit_projection(
                     }
     metrics.projection_writes('commit_projection', len(written_rows), len(skipped_rows - written_rows))
     return moved
-
-
-def release_claims(uid, row, *, firestore_client=None):
-    """Idempotent claim release after durable delete intent, before hard erasure.
-
-    A purge obligation lives on the recording. Live/pending recordings are never
-    eligible for reclaim. The builder sees the deleted interval even after the
-    conversation document has gone.
-    """
-    if row.get('v3_claims_transferred_to'):
-        return
-    if not row.get('v3_derived') and not row.get('recording_pieces'):
-        return
-    client = firestore_client or get_firestore_client()
-    coll = user_conversations(client, uid)
-
-    @firestore.transactional
-    def remove(tx):
-        intent = (
-            client.collection('users')
-            .document(uid)
-            .collection('deleted_conversations')
-            .document(row['id'])
-            .get(transaction=tx)
-        )
-        if not intent.exists:
-            raise Conflict('delete_intent_required')
-        # The delete caller may have read the card before a sync custody move
-        # committed. Once intent exists, no such move may change its links.
-        current = coll.document(row['id']).get(transaction=tx).to_dict() or row
-        if current.get('v3_claims_transferred_to'):
-            return
-        ids = set(current.get('v3_recording_ids') or []) | {
-            p['recording_id'] for p in current.get('recording_pieces') or []
-        }
-        snapshots = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
-        for rid, snapshot in snapshots:
-            recording = snapshot.to_dict() or {}
-            if not recording.get('recording'):
-                continue
-            claims = [c for c in recording.get('claims') or [] if c['conversation_id'] != row['id']]
-            spans = list(recording.get('deleted_spans') or [])
-            if not any(s.get('conversation_id') == row['id'] for s in spans):
-                removed = [c for c in recording.get('claims') or [] if c['conversation_id'] == row['id']]
-                intervals = [
-                    (c.get('start', row['started_at']), c.get('end', row['finished_at'])) for c in removed
-                ] or [(row['started_at'], row['finished_at'])]
-                for claim in claims:
-                    protected_start, protected_end = claim.get('start'), claim.get('end')
-                    if protected_start is None or protected_end is None:
-                        # Unknown surviving coverage is not permission to erase.
-                        intervals = []
-                        break
-                    remaining = []
-                    for start, end in intervals:
-                        if end <= protected_start or start >= protected_end:
-                            remaining.append((start, end))
-                        else:
-                            if start < protected_start:
-                                remaining.append((start, protected_start))
-                            if end > protected_end:
-                                remaining.append((protected_end, end))
-                    intervals = remaining
-                spans.extend({'conversation_id': row['id'], 'start': start, 'end': end} for start, end in intervals)
-            deleted_copies = list(recording.get('v3_backfill_deleted_copies') or [])
-            if recording.get('v3_backfill_run') and row['id'] not in deleted_copies:
-                # Undo must see this deletion even when surviving claims cover the interval (no span).
-                deleted_copies.append(row['id'])
-            tx.update(
-                coll.document(rid),
-                {
-                    'claims': claims,
-                    'deleted_spans': spans,
-                    **({'v3_backfill_deleted_copies': deleted_copies} if deleted_copies else {}),
-                    # A backfill donor is a legacy conversation hidden only for the spot check: deleting
-                    # a backfilled copy never erases the donor's audio or tombstones it; undo restores it.
-                    'v3_audio_purge_pending': not claims
-                    and not recording.get('v3_pending')
-                    and not recording.get('v3_backfill_run')
-                    and recording.get('status') == 'completed',
-                },
-            )
-
-    remove(client.transaction())
 
 
 # Fields the backfill conversion (and the claim/purge machinery that follows it) may write on a
@@ -3883,8 +3874,12 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     return replace(purge, custody_invalidated=custody_invalidated) if purge else False
 
 
-def transfer_claims(uid, sources, target, *, firestore_client=None):
-    """Replace source claims with the durable merged window before source erase."""
+def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=None):
+    """Replace source claims with the durable merged window before source erase.
+
+    A card lists recordings it no longer holds, and they can be erased. A resumed merge passes
+    over those: its result is already final, and a refusal would keep its sources for good.
+    """
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
     ids = {rid for row in sources for rid in row.get('v3_recording_ids') or []}
@@ -3893,12 +3888,18 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
     @firestore.transactional
     def transfer(tx):
         target_row = coll.document(target['id']).get(transaction=tx).to_dict() or {}
+        target_mark = (
+            client.collection('users').document(uid).collection('deleted_conversations').document(target['id'])
+        )
+        target_deleted = target_row.get('deleted') or target_mark.get(transaction=tx).exists
         source_rows = [(r['id'], coll.document(r['id']).get(transaction=tx)) for r in sources]
         records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
-        if not target_row or target_row.get('deleted'):
+        if not target_row or target_deleted:
             raise Conflict('merge_target_unavailable')
         if any(holds_original(snap.to_dict()) for _, snap in source_rows):
             raise Conflict('merge_original_unavailable')
+        if resumed:
+            records = [(rid, snap) for rid, snap in records if snap.exists and not snap.to_dict().get('deleted')]
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
             if row.get('deleted'):
@@ -3912,7 +3913,9 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
                 if claim['conversation_id'] in source_ids
             )
             unique = {(c['conversation_id'], c['start'], c['end']): c for c in claims}
-            tx.update(coll.document(rid), {'claims': list(unique.values())})
+            # The merged card is live and holds these intervals now, even if a source was deleted meanwhile.
+            unblocked = recording_cuts.lift_blocks(row, source_ids)
+            tx.update(coll.document(rid), {'claims': list(unique.values()), **unblocked})
         for cid, snapshot in source_rows:
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})

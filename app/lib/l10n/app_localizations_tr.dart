@@ -3239,6 +3239,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get public => 'Herkese açık';
 
   @override
+  String get transcriptEditLimitReached => 'Bu transkript düzenleme sınırına ulaştı. Değişikliğiniz kaydedilmedi.';
+
+  @override
   String get failedToSaveCheckConnection => 'Kaydetme başarısız. Lütfen bağlantınızı kontrol edin.';
 
   @override
@@ -13293,7 +13296,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialHeadline => 'Ücretsiz deneme sürümünüz böyle çalışır.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Sınırsız özetler, sonsuza dek saklanır';
+  String get paywallTrialSlideSummariesTitle => 'Sınırsız özetler, Pro\'da her zaman açık';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18247,4 +18250,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Deneme süren bitmeden sana hatırlatacağız.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi\'ye sor (tek dokunuş kapalı)';
 }

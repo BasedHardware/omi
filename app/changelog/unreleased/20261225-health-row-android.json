@@ -1,0 +1,4 @@
+{
+  "change": "Integrations only lists services that work on your phone",
+  "platforms": ["android"]
+}

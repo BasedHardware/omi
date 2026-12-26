@@ -3183,6 +3183,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get public => '공개';
 
   @override
+  String get transcriptEditLimitReached => '이 텍스트의 편집 한도에 도달했습니다. 변경 사항이 저장되지 않았습니다.';
+
+  @override
   String get failedToSaveCheckConnection => '저장 실패. 연결을 확인하세요.';
 
   @override
@@ -13093,7 +13096,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get paywallTrialHeadline => '무료 체험은 이렇게 진행됩니다.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited 요약, 영구 보관';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited 요약, Pro에서 항상 열람 가능';
 
   @override
   String get paywallTrialSlideSummariesBody => '모든 대화가 다음 단계가 포함된 깔끔한 요약으로 정리되어 놓치는 것이 없습니다.';
@@ -17965,4 +17968,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get freshTrialReminder => '체험 기간이 끝나기 전에 알려드릴게요.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi에게 질문 (한 번 탭 비활성화)';
 }

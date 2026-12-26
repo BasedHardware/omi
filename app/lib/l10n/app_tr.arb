@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Ne hatırlamak istersiniz?",
     "category": "Kategori",
     "public": "Herkese açık",
+    "transcriptEditLimitReached": "Bu transkript düzenleme sınırına ulaştı. Değişikliğiniz kaydedilmedi.",
     "failedToSaveCheckConnection": "Kaydetme başarısız. Lütfen bağlantınızı kontrol edin.",
     "createMemory": "Hafıza oluştur",
     "deleteMemoryConfirmation": "Bu anı silinsin mi? Bu işlem geri alınamaz.",
@@ -4117,7 +4118,7 @@
     "paywallTrialBrand": "Omi Pro",
     "paywallPhoneCallsHeadline": "Telefon görüşmelerinizi Omi ile kaydedin",
     "paywallTrialHeadline": "Ücretsiz deneme sürümünüz böyle çalışır.",
-    "paywallTrialSlideSummariesTitle": "Sınırsız özetler, sonsuza dek saklanır",
+    "paywallTrialSlideSummariesTitle": "Sınırsız özetler, Pro'da her zaman açık",
     "paywallTrialSlideSummariesBody": "Her konuşma, sonraki adımlarla birlikte düzenli bir özete dönüşür, böylece hiçbir şey gözden kaçmaz.",
     "paywallTrialSlideTranscriptionTitle": "Sınıfının en iyisi transkripsiyon",
     "paywallTrialChipDetails": "Daha fazla ayrıntı yakalar",
@@ -5475,5 +5476,6 @@
     "freshKickerAlmostThere": "Neredeyse bitti",
     "freshUseOnMac": "Omi'yi Mac'inizde kullanın",
     "freshWhileYouWait": "Beklerken",
-    "freshTrialReminder": "Deneme süren bitmeden sana hatırlatacağız."
+    "freshTrialReminder": "Deneme süren bitmeden sana hatırlatacağız.",
+    "doubleTapAskOmi": "Omi'ye sor (tek dokunuş kapalı)"
 }

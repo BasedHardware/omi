@@ -216,7 +216,7 @@ def go_late_notes_rebuild_enabled() -> bool:
 
 # Rebuilds of notes that were already finished once, for the whole fleet per UTC day. 0 stops them all.
 # First-time notes neither wait for it nor use it up (utils/enrichment/late_words.py).
-GO_LATE_NOTES_DAILY_LIMIT = 2200
+GO_LATE_NOTES_DAILY_LIMIT = 1600
 
 
 def live_audio_hold_enabled() -> bool:

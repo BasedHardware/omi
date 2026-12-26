@@ -16,6 +16,7 @@ import httpx
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
+from config.go_audio_saver import audio_saver_key
 from config.go_batch import session_edge_key, workerd_endpoint
 from utils.batch_pipeline.go_transport import (
     AdmissionFailure,
@@ -281,6 +282,8 @@ def _submit_failure(status, phase, error, detail=None):
 # A workerd built before these facts ignores the header. Its body decoder would refuse them.
 CAPTURE_HEADER = 'X-Omi-Session-Capture'
 MAX_CAPTURE_BYTES = 4096
+AUDIO_CLAIM_LIMIT = 64
+AUDIO_CLAIM_PATH = '/internal/batch/session-audio-claim'
 AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
@@ -310,6 +313,8 @@ def _call(
 ):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
+    if not secret and method == 'POST' and path in (AUDIO_CLAIM_PATH, AUDIO_PATH, AUDIO_SAVED_PATH, AUDIO_OWNED_PATH):
+        secret = audio_saver_key().encode()
     parsed = urlsplit(origin)
     if (
         len(secret) < 32
@@ -521,6 +526,26 @@ def _session_call(path, uid, body):
     if reply is None or reply.get('version') != 1:
         raise GoAdmissionUnavailable('session route unavailable')
     return reply
+
+
+def claim_audio() -> list[tuple[str, str]]:
+    # Empty subject. Owner proofs require a nonempty uid.
+    claims = _session_call(AUDIO_CLAIM_PATH, '', {'limit': AUDIO_CLAIM_LIMIT}).get('sessions')
+    if not isinstance(claims, list) or len(claims) > AUDIO_CLAIM_LIMIT:
+        raise GoAdmissionUnavailable('invalid audio claims')
+    result = []
+    for claim in claims:
+        if not isinstance(claim, dict) or not all(
+            isinstance(claim.get(k), str) and claim[k] for k in ('uid', 'session')
+        ):
+            raise GoAdmissionUnavailable('invalid audio target')
+        result.append((claim['uid'], claim['session']))
+    return result
+
+
+def hand_back_audio(uid, session):
+    """Have workerd ask Cloud Run to finish this save. The saver may not list everything its conversation holds."""
+    _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'hand_back': True})
 
 
 def unsaved_audio(uid, session):
