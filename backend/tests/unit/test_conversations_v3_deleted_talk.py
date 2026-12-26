@@ -321,6 +321,7 @@ async def test_the_talk_comes_back_once_when_its_marker_is_gone_and_the_hold_is_
     dead = delete_conversation(real.rows)
     await refused_run(real)
     assert await service.reconcile('u') == 'committed'
+    assert set(real.rows[LEASE][refused_talks.FIELD]) == {'a', 'b'}  # c landed without them.
     del real.rows[MARKERS + dead]
     await service.reconcile('u')
     assert cards(real.rows) == [('c',)]
@@ -328,6 +329,7 @@ async def test_the_talk_comes_back_once_when_its_marker_is_gone_and_the_hold_is_
     await service.reconcile('u')
     await service.reconcile('u')
     assert cards(real.rows) == [('a', 'b'), ('c',)] and owed(real.rows) == set()
+    assert real.rows[LEASE][refused_talks.FIELD] == {}
 
 
 async def test_another_conversation_deleted_meanwhile_does_not_return_either(real):

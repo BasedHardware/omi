@@ -222,7 +222,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '8521a5ab6f2d9f06684beccb000005a5a0f4474a5fbd7653f52278c587691a47',
-    'database.conversations_v3.commit_projection': '425a843b75080875075a5035c73be209a16b43b8c41a661b60bdc87270919fc3',
+    'database.conversations_v3.commit_projection': '3ed36bb9e70d57a7e6dcfc3f6eaebaaf0c2bd5a80ce77404a9a5663a8a4e26f4',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',

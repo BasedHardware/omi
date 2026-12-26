@@ -3271,6 +3271,10 @@ def commit_projection(
                 open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in dropped else None)
             ),
         }
+        talks = lease.get(refused_talks.FIELD) or {}
+        owed = {rid for rid in talks if staged['recordings'].get(rid, ({}, {}))[1].get('v3_pending', True)}
+        if owed != talks.keys():  # The others have landed.
+            lease_update[refused_talks.FIELD] = {rid: talks[rid] for rid in talks if rid in owed}
         if final and bounded_pending_limit is not None:
             remembered_limit = bounded_pending_limit if bounded_pending_limit < 32 else None
             if lease.get('v3_bounded_pending_limit') != remembered_limit:
