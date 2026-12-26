@@ -519,6 +519,37 @@ void main() {
       expectWords(false);
     });
 
+    test('no recogniser on the phone: the next granted connection is told, and the audio stays on it', () async {
+      engine.nextStart = const LivePreviewStart.none(LivePreviewReason.speechPermissionDenied);
+      await bootHome();
+      await connectInTour();
+      await endTour();
+      expect(engine.startedLanguages, hasLength(1), reason: 'the tour is over: the recogniser was tried');
+      expectWords(false);
+      expect(unavailableEvents(), isEmpty, reason: 'the tour connection asked for nothing');
+      world.socket!.emitClose(1006);
+      await world.settle();
+      await world.elapse(const Duration(seconds: 16));
+      expect(world.localPreviewRequests.last, true);
+      world.socket!.emitServerMessage(_admitted);
+      await lane.pendingInitialization;
+      await world.settle();
+      expect(unavailableEvents(), [
+        {'type': 'local_preview_engine_unavailable', 'reason': 'speech_permission_denied'}
+      ]);
+      expect(world.controller.localPreviewAdmitted, false);
+      expect(world.controller.liveWordsShown, false);
+      expect(lane.eligible, false);
+      final socket = world.socket!;
+      final before = socket.sentBinary.length;
+      for (var value = 1; value <= 5; value++) {
+        world.deviceConnection!.emitAudio(value: value);
+      }
+      await world.settle();
+      expect(socket.sentBinary.length, before + 5, reason: 'the audio goes to the connection');
+      expect(published, isEmpty);
+    });
+
     test('another reason still stands after the tour: no words', () async {
       await bootHome();
       await connectInTour();

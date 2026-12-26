@@ -2759,11 +2759,18 @@ class CaptureController extends ChangeNotifier
     _mobileStandardBatch?.authorize(false);
   }
 
-  void _checkLocalPreviewEngine() => _localPreview.refuseUnavailableEngine(
-      sendControl: (reason) =>
-          _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
-      send: _sendPendantToSocket,
-      revokeJournal: () => _mobileStandardBatch?.authorize(false));
+  void _checkLocalPreviewEngine() {
+    _localPreview.refuseUnavailableEngine(
+        sendControl: (reason) =>
+            _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
+        send: _sendPendantToSocket,
+        revokeJournal: () => _mobileStandardBatch?.authorize(false));
+    // No recogniser after the tour: stop asking, so the next grant starts it anew and reports it.
+    if (_localPreview.leftOutByTour && livePreview?.phase == LivePreviewPhase.unavailable) {
+      _localPreview.leftOutByTour = false;
+      notifyListeners();
+    }
+  }
 
   /// The pendant sender while a transcription socket is still connected.
   void Function(HeldPendantFrame frame)? get _openSocketSender =>
