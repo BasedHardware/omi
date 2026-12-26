@@ -342,6 +342,8 @@ def _check(tx, candidate, proof=None):
     job['record_retry_last'] = {**proof, 'content_id': c.content_id, 'generation': run['generation']}
     # Leave the fingerprint and complete bit intact. Only a new inventory can
     # cause drain_partial to create the next plan, subtracting prior coverage.
+    if not record_partial.minutes_unbroken(run.get('minutes'), now.timestamp()):
+        run.pop('minutes', None)
     run.pop('retry_nonce')
     run.pop('retry_expires_at')
     run.pop('retired_at', None)

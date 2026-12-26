@@ -174,7 +174,7 @@ def listed_again(run, coverage, now):
     }
 
 
-async def prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now):
+async def prepare_run(store, pending, prior_mark, barrier, client, artifacts, units_reader, now):
     previous = pending.get('partial_run')
     raw_gaps = []
     chunks = await run_blocking(storage_executor, list_sound, pending, raw_gaps)
@@ -186,11 +186,9 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
     if refusal:
         event(refusal, late=bool(previous))
         return None
+    minutes = await run_blocking(db_executor, late_part.renew_mark, store.client, pending['owner_id'], prior_mark, now)
     if previous and previous.get('complete') and previous['fingerprint'] == fingerprint:
         changed_at = previous.get('inventory_changed_at', now)
-        minutes = await run_blocking(
-            db_executor, late_part.renew_mark, store.client, pending['owner_id'], previous.get('minutes'), now
-        )
         updated = {
             **previous,
             'minutes': minutes,
@@ -237,9 +235,6 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
             for first in range(0, len(units), config.PAGE_UNITS)
         ],
     }
-    minutes = await run_blocking(
-        db_executor, late_part.renew_mark, store.client, pending['owner_id'], (previous or {}).get('minutes'), now
-    )
     uri = await run_blocking(
         storage_executor,
         artifacts.stage_record_plan,
@@ -301,20 +296,22 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
         run and run.get('complete') and now < run.get('next_inventory_at', 0)
     ):
         return {'outcome': 'partial'}
-    if run and run.get('complete'):
-        # Every serving replica can drain recordings. Claim this hourly poll
-        # before listing so stale/concurrent scheduler snapshots do no IO.
-        claimed = {**run, 'next_inventory_at': now + config.INVENTORY_POLL_SECONDS}
+    prior_mark = (run or {}).get('minutes')
+    if run and (run.get('complete') or late_part.mark_due(prior_mark, now)):
+        # Only the claimant can restore the prior proof. A listing failure, crash or lost CAS leaves no proof.
+        claimed = {**run, 'minutes': {'checked_at': now}}
+        if run.get('complete'):
+            claimed['next_inventory_at'] = now + config.INVENTORY_POLL_SECONDS
         if not await run_blocking(db_executor, update_run, store, pending, barrier, run, claimed, now=now):
             return {'outcome': 'partial'}
-        pending = {**pending, 'partial_run': claimed}
+        run = claimed
+        pending = {**pending, 'partial_run': run}
     if not run or run.get('complete'):
-        await prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now)
+        await prepare_run(store, pending, prior_mark, barrier, client, artifacts, units_reader, now)
         return {'outcome': 'partial'}
-    if late_part.mark_due(run.get('minutes'), now):
-        minutes = await run_blocking(
-            db_executor, late_part.renew_mark, store.client, str(pending['owner_id']), run.get('minutes'), now
-        )
+    if late_part.mark_due(prior_mark, now):
+        uid = str(pending['owner_id'])
+        minutes = await run_blocking(db_executor, late_part.renew_mark, store.client, uid, prior_mark, now)
         marked: dict[str, Any] = {**run, 'minutes': minutes}
         if not await run_blocking(db_executor, update_run, store, pending, barrier, run, marked, now=now):
             event('state_changed', late=run['generation'] > 1)

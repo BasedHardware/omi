@@ -51,7 +51,12 @@ def page(monkeypatch, minutes):
     """Two units of 30 s speech each, admitted an hour ago. Sound and minutes were there for ten days."""
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     owner = {'subscription': {'plan': 'plus', 'status': 'active'}}
-    mark = {'generation': late_part.generation(owner, NOW), 'since': NOW - 240 * HOUR, 'checked_at': NOW}
+    mark = {
+        'generation': late_part.generation(owner, NOW),
+        'since': NOW - 240 * HOUR,
+        'checked_at': NOW,
+        'proven_at': NOW,
+    }
     rows = {
         ('users', 'owner'): owner,
         (INTAKES, 'bp_content'): {
@@ -243,9 +248,11 @@ def renew(page, mark, now):
 
 def test_the_mark_lasts_as_long_as_the_generation(page, minutes):
     first = renew(page, None, NOW)
-    assert first['since'] == first['checked_at'] == NOW and minutes.reads == 1
+    assert first['since'] == first['checked_at'] == first['proven_at'] == NOW and minutes.reads == 1
     kept = renew(page, first, NOW + HOUR)
-    assert kept == {**first, 'checked_at': NOW + HOUR} and minutes.reads == 1  # One small read an hour while it lasts.
+    assert (
+        kept == {**first, 'checked_at': NOW + HOUR, 'proven_at': NOW + HOUR} and minutes.reads == 1
+    )  # One small read an hour while it lasts.
     page.rows['users', 'owner']['subscription']['plan'] = 'unlimited'
     assert renew(page, kept, NOW + 2 * HOUR)['since'] == NOW + 2 * HOUR
 
@@ -255,16 +262,75 @@ def test_no_mark_while_there_are_no_minutes(page, minutes):
     minutes.answer = allowance('plan_allowance_exhausted')
     page.rows['users', 'owner']['subscription']['plan'] = 'basic'
     spent = renew(page, mark, NOW + HOUR)
-    assert spent == {'checked_at': NOW + HOUR} and late_part.page_wait(spent, NOW)['generation'] is None
+    assert (
+        spent == {'generation': None, 'checked_at': NOW + HOUR}
+        and late_part.page_wait(spent, NOW)['generation'] is None
+    )
     minutes.answer = allowance()
     assert renew(page, spent, NOW + 2 * HOUR)['since'] == NOW + 2 * HOUR
 
 
-def test_an_unreadable_owner_keeps_the_mark_and_starts_none(page):
+def test_an_unreadable_owner_ends_the_mark_and_starts_none(page):
     mark = renew(page, None, NOW)
     del page.rows['users', 'owner']
-    assert renew(page, mark, NOW + HOUR) == {**mark, 'checked_at': NOW + HOUR}
+    assert renew(page, mark, NOW + HOUR) == {'checked_at': NOW + HOUR}
     assert renew(page, None, NOW) == {'checked_at': NOW}
+
+
+@pytest.mark.parametrize('elapsed,continuous', [(2 * HOUR - 1, True), (2 * HOUR, False), (20 * HOUR, False)])
+def test_same_cutoff_at_poll_wake_and_billing(page, elapsed, continuous):
+    mark = page.rows[JOBS, 'recording']['partial_run']['minutes']
+    then = NOW - elapsed
+    mark.update(checked_at=then, proven_at=then)
+    assert renew(page, mark, NOW)['since'] == (mark['since'] if continuous else NOW)
+    for complete in (False, True):
+        awake = record_partial.config.rearmed_run({'minutes': mark, 'complete': complete}, NOW)
+        assert ('minutes' in awake) == continuous
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == (0 if continuous else 60)
+
+
+@pytest.mark.parametrize('case', ['legacy', 'pending', 'future', 'reversed', 'no start', 'no generation'])
+def test_incomplete_or_inconsistent_proof_is_never_renewed_or_billed_free(page, case):
+    mark = page.rows[JOBS, 'recording']['partial_run']['minutes']
+    if case == 'legacy':
+        del mark['proven_at']
+    elif case == 'pending':
+        mark['proven_at'] -= 1
+    elif case == 'future':
+        mark.update(checked_at=NOW + 1, proven_at=NOW + 1)
+    elif case == 'reversed':
+        mark['since'] = NOW + 1
+    elif case == 'no start':
+        del mark['since']
+    else:
+        del mark['generation']
+    assert not record_partial.config.minutes_unbroken(mark, NOW)
+    assert renew(page, mark, NOW)['since'] == NOW
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
+
+
+def test_later_proof_cannot_predate_failed_read_or_replace_known_exhaustion(page):
+    wait = page.wait['record_partial_wait']
+    for mark in ({'checked_at': NOW - 100 * HOUR}, {'checked_at': NOW - 300 * HOUR, 'generation': None}, {}):
+        page.wait['record_partial_wait'] = late_part.page_wait(mark, wait['received_at'])
+        assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
+
+
+def test_admission_and_parent_must_each_match_the_current_plan(page):
+    page.wait['record_partial_wait']['generation'] = 'another'
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
+    mark = page.rows[JOBS, 'recording']['partial_run']['minutes']
+    page.wait['record_partial_wait']['generation'] = mark['generation']
+    mark['generation'] = 'another'
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
+
+
+def test_promotional_minutes_expiring_restart_proof(page):
+    owner = page.rows['users', 'owner']
+    owner['subscription'] = {'plan': 'basic', 'status': 'active'}
+    owner['subscription_promo'] = {'plan': 'plus', 'expires_at': NOW + HOUR}
+    first = renew(page, None, NOW)
+    assert renew(page, first, NOW + HOUR)['since'] == NOW + HOUR
 
 
 def test_the_newest_sound_of_a_page_counts_and_one_unknown_makes_it_unknown():
@@ -384,7 +450,7 @@ async def test_sound_uploaded_today_into_an_old_recording_is_charged(recording, 
     await recording.audio.drain(now=today)
     await recording.audio.drain(now=today)
     run = pending(recording.source)['partial_run']
-    assert run['generation'] == 2 and run['minutes']['since'] == START  # The owner had minutes all the time.
+    assert run['generation'] == 2 and run['minutes']['since'] == today  # No polls in the intervening days.
     assert charge(recording, today + 60) == (30, 30)
 
 
@@ -394,8 +460,9 @@ async def test_each_page_has_the_age_of_its_own_sound(recording):
     begin(recording)
     await recording.audio.drain(now=START)
     await recording.audio.drain(now=START)
-    await settle(recording, START)
     today = START + 240 * HOUR
+    await wait_hourly(recording, START, 240)
+    await settle(recording, today)
     upload(recording, 200, START + 10 * HOUR)
     upload(recording, 300, today)
     wake_partial(recording.source[0], 'synthetic', 'record', today)

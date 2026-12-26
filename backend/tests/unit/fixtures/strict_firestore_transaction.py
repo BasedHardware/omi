@@ -408,6 +408,7 @@ class StrictFirestoreDocument:
                 ],
                 # late_part.owner_generation: what the plan allows, never content.
                 ['subscription', 'support_transcription_credit'],
+                ['subscription', 'subscription_promo', 'support_transcription_credit'],
                 # conversation_idle_policy: the idle and operator title claims.
                 [
                     'idle_backlog',
