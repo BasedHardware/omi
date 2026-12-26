@@ -27,10 +27,11 @@ const expiredHold = `(c.state='failed' AND c.settled_at>=c.allowance_deadline AN
 // erasedWaiting is a chunk that had never been sent when its owner turned cloud sync off, so the
 // server erased its audio without a transcript. Only that cleanup, or the one of an account on E2EE,
 // clears object_uri. New uploads are refused until the owner allows them again. A chunk on its way to
-// another transcriber starts its attempts over, so only its marks tell that it was sent.
+// another transcriber starts its attempts over, so only its marks tell that it was sent. A GPU that gave
+// its grant back transcribed nothing, so that audio may start again.
 const erasedWaiting = `(c.state='failed' AND c.settled_at IS NOT NULL AND c.authorized_at IS NULL AND NOT c.paid AND c.attempts=0
 	AND c.result IS NULL AND c.object_uri IS NULL AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
-	AND NOT COALESCE(c.metadata ?| ARRAY['gpu_handover','vendor_resend','vendor_job'],false)
+	AND NOT COALESCE(c.metadata ?| ARRAY['gpu_handover','vendor_resend','vendor_job','vendor_sent'],false)
 	AND NOT COALESCE(c.metadata ?| ` + serverHeldKeys + `,false) AND NOT ` + alreadyRecorded + `)`
 
 // startsAgain is a chunk that a new upload of the same audio starts again as new.

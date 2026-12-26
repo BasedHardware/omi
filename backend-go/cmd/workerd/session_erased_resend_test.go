@@ -212,6 +212,19 @@ func TestErasedAudioIsRefusedWhileTheAccountIs(t *testing.T) {
 
 type failingVendor struct{ err error }
 
+// refuse makes one vendor send that the privacy rules stop after its grant.
+func (f *resendFixture) refuse(route session.Route, vendor sessionVendor) {
+	f.t.Helper()
+	leases, err := f.gpu.claimVendor(f.t.Context(), route)
+	if err != nil || len(leases) != 1 {
+		f.t.Fatalf("claim on %s: %v %v", route, leases, err)
+	}
+	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), f.t.Context(), leases[0], vendor); err != nil {
+		f.t.Fatal(err)
+	}
+	f.want(session.Pending, route)
+}
+
 func (v failingVendor) SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error) {
 	return speech.Transcript{}, v.err
 }
@@ -247,6 +260,10 @@ func TestErasedAudioThatHadBeenSentStaysClosed(t *testing.T) {
 			}
 			f.gpu.store.ReadDeletion = read
 		},
+		"a vendor send was refused after its grant": func(f *resendFixture) {
+			f.exec(`UPDATE session_chunks SET route='soniox',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'`)
+			f.refuse(session.Soniox, failingVendor{session.ErrPrivacyPending})
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newResendFixture(t)
@@ -259,6 +276,35 @@ func TestErasedAudioThatHadBeenSentStaysClosed(t *testing.T) {
 			f.cloudSyncOn()
 			f.staysClosed(handle)
 		})
+	}
+}
+
+// A GPU that gave its grant back transcribed nothing, so the audio is not lost.
+func TestErasedAudioTheGPUGaveBackIsTranscribedWhenSentAgain(t *testing.T) {
+	f := newResendFixture(t)
+	f.mustSend(600, clipAt(handoverKeyStart))
+	leases, err := f.gpu.store.ClaimGPU(t.Context(), 1, 1, 10, time.Minute, 1)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim: %v %v", leases, err)
+	}
+	f.tenant(func(a queue.Admitting) error {
+		key, token := leases[0].Chunk.Key, leases[0].Reservation()
+		if granted, err := f.gpu.store.Authorize(t.Context(), a, key, token); err != nil || !granted {
+			t.Fatalf("grant = %t, %v", granted, err)
+		}
+		changed, err := f.gpu.store.DeferAuthorizedGPU(t.Context(), a, key, token, 0)
+		if !changed {
+			t.Fatal("not given back")
+		}
+		return err
+	})
+	f.eraseWaiting()
+	f.cloudSyncOn()
+	if !f.mustSend(600, clipAt(handoverKeyStart)).Inserted || f.transcribe() != 1 {
+		t.Fatal("not transcribed")
+	}
+	if calls, reserved := f.one("SELECT paid_calls FROM owner_usage"), f.reserved(); calls != 1 || reserved != 4 {
+		t.Fatalf("charged %v calls, %v seconds reserved", calls, reserved)
 	}
 }
 
