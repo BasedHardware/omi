@@ -101,6 +101,10 @@ _vector_db_mod = _mod("database.vector_db")
 _direct_transcript_mod = _mod("utils.retrieval.tool_services.transcript_search")
 _direct_transcript_mod.search_saved_transcripts_text = MagicMock(return_value='Error: transcript search unavailable')
 
+# Reads Firestore, and this file also runs where the Google libraries are not installed. It has its own suite.
+_transcript_recall_mod = _mod("utils.retrieval.transcript_recall")
+_transcript_recall_mod.begin_transcript_recall = MagicMock()
+
 # Stub models.other
 _models_other_mod = _mod("models.other")
 _models_other_mod.Person = MagicMock
