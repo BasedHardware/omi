@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
@@ -41,6 +42,10 @@ class SampledChatVideo {
 class ChatVideoSampler {
   static const _channel = MethodChannel('com.omi/chat_video');
 
+  /// A test host has no sampler; a test that answers the channel turns it on.
+  @visibleForTesting
+  static bool debugSamplesOnHost = false;
+
   static Future<void> _deleteQuietly(String? path) async {
     if (path == null) return;
     try {
@@ -49,7 +54,7 @@ class ChatVideoSampler {
   }
 
   static Future<SampledChatVideo?> sample(File video) async {
-    if (!Platform.isIOS && !Platform.isAndroid) return null;
+    if (!Platform.isIOS && !Platform.isAndroid && !debugSamplesOnHost) return null;
     try {
       final result = await _channel.invokeMapMethod<String, dynamic>('sample', {'path': video.path});
       if (result == null || result['audio_unsupported'] == true) return null;

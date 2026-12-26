@@ -59,6 +59,21 @@ const Set<String> kPreferencesKeptOnSignOut = {
   WalFileManager.ownerStampPendingKey,
 };
 
+/// What tells whose audio is still on this phone, and who connected its devices. "Use a Different Account"
+/// resets the phone's settings too, but never these.
+const Set<String> kRecordingMarkers = {
+  'localRecordingJobs',
+  'localRecordingJobsCorrupt',
+  deletedAccountUidsKey,
+  SharedPreferencesUtil.pairedDeviceReceiptsKey,
+};
+
+/// "Use a Different Account" during onboarding: clears the preferences store except [kRecordingMarkers].
+Future<void> clearPreferencesForDifferentAccount() async {
+  await SharedPreferencesUtil().keepPairedDeviceReceipts();
+  await SharedPreferencesUtil().clear(keep: kRecordingMarkers);
+}
+
 /// Clears the preferences store except [kPreferencesKeptOnSignOut] (see there).
 Future<void> clearPreferencesForSignOut() async {
   await SharedPreferencesUtil().keepPairedDeviceReceipts();
@@ -80,9 +95,11 @@ Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}
   // The caller's context (often the Settings sheet) may be gone after this; route through the
   // root navigator so we always land back on the auth screen.
   final rootCtx = globalNavigatorKey.currentContext;
-  if (rootCtx != null && rootCtx.mounted) await rootCtx.read<AuthenticationProvider>().retireUserState(rootCtx);
-  await clearPreferencesForSignOut();
-  await AuthService.instance.signOut();
+  await AuthenticationProvider.signOutWith(() async {
+    if (rootCtx != null && rootCtx.mounted) await rootCtx.read<AuthenticationProvider>().retireUserState(rootCtx);
+    await clearPreferencesForSignOut();
+    await AuthService.instance.signOut();
+  });
   onSignedOut?.call();
   if (rootCtx != null && rootCtx.mounted) routeToPage(rootCtx, const AppShell(), replace: true);
 }

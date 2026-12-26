@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/services/billing/play_restore_flow.dart';
@@ -17,6 +18,8 @@ import 'package:omi/env/env.dart';
 import 'package:omi/env/environment_profile.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/providers/base_provider.dart';
+import 'package:omi/providers/message_provider.dart';
+import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/siri_integration.dart';
@@ -69,8 +72,25 @@ class AuthenticationProvider extends BaseProvider {
   /// Explicit sign-out and deletion retire capture before Firebase exits.
   /// A direct UID change or a session expiry can arrive without that step.
   Future<void> retireUserState(BuildContext context, {Future<bool>? captureRetirement}) =>
-      _retirement ??= clearAllUserState(context,
+      _retirement ??= clearUserState(context,
           ownerUid: _user?.uid ?? SharedPreferencesUtil().uid, captureRetirement: captureRetirement);
+
+  /// Runs the [steps] of a sign-out. When one fails the same person works on, so the next end of this
+  /// sign-in clears everything again.
+  static Future<void> signOutWith(Future<void> Function() steps) async {
+    final root = globalNavigatorKey.currentContext;
+    final auth = root != null && root.mounted ? root.read<AuthenticationProvider>() : null;
+    try {
+      await steps();
+    } catch (_) {
+      auth?._retirement = null;
+      rethrow;
+    }
+  }
+
+  @visibleForTesting
+  Future<void> clearUserState(BuildContext context, {required String ownerUid, Future<bool>? captureRetirement}) =>
+      clearAllUserState(context, ownerUid: ownerUid, captureRetirement: captureRetirement);
 
   // The navigator can disappear and Firebase can sign back in while capture
   // seals its tail. Keep the next tree out of the retiring sync session.
@@ -90,10 +110,14 @@ class AuthenticationProvider extends BaseProvider {
     if (previous?.uid != next?.uid) {
       if (previous != null) {
         var retirement = _retirement;
+        final root = globalNavigatorKey.currentContext;
         if (retirement == null) {
-          final root = globalNavigatorKey.currentContext;
           if (root != null && root.mounted) retirement = retireUserState(root);
           SharedPreferencesUtil().clearAccountDisplayData(previous.uid);
+        } else if (root != null && root.mounted) {
+          // Ends chat work of the account that left.
+          root.read<MessageProvider>().clearUserData();
+          unawaited(root.read<VoiceRecorderProvider>().clearUserData());
         }
         if (!_switching && retirement != null) unawaited(_finishSwitch(retirement));
         resetAccountNavigator();

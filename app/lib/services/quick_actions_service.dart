@@ -7,11 +7,13 @@ import 'package:provider/provider.dart';
 import 'package:quick_actions/quick_actions.dart';
 
 import 'package:omi/app_globals.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
 import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -34,20 +36,24 @@ class QuickActionsService {
   QuickActionsService._()
       : _quickActions = const QuickActions(),
         _isSupported = Platform.isIOS,
+        _isSignedIn = _accountSignedIn,
         _reportNonFatal = null;
 
   @visibleForTesting
   QuickActionsService.forTesting({
     required QuickActions quickActions,
+    bool Function()? isSignedIn,
     Future<void> Function(Object, StackTrace, {Map<String, String> userAttributes})? reportNonFatal,
   })  : _quickActions = quickActions,
         _isSupported = true,
+        _isSignedIn = isSignedIn ?? (() => true),
         _reportNonFatal = reportNonFatal;
   static QuickActionsService get instance => _instance;
 
   final QuickActions _quickActions;
   final Future<void> Function(Object, StackTrace, {Map<String, String> userAttributes})? _reportNonFatal;
   final bool _isSupported;
+  final bool Function() _isSignedIn;
   bool _initialized = false;
   List<(String, String)>? _publishedShortcuts;
   bool? _shortcutConnected;
@@ -175,7 +181,11 @@ class QuickActionsService {
     });
   }
 
+  static bool _accountSignedIn() => AuthService.instance.isSignedIn() && SharedPreferencesUtil().uid.isNotEmpty;
+
   void _handleShortcut(String shortcutType) {
+    // The shortcuts stay on the app icon after a sign-in ended, and all of them act for an account.
+    if (!_isSignedIn()) return;
     final navigator = globalNavigatorKey.currentState;
     final context = globalNavigatorKey.currentContext;
     if (navigator == null || context == null) return;

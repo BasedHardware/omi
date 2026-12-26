@@ -35,12 +35,36 @@ mixin ChatHistoryState on ChangeNotifier {
   Future<List<ServerMessage>> Function({String? appId, bool dropdownSelected})? legacyMessagesLoader;
 
   int _historyEpoch = 0;
+  int _accountEpoch = 0;
   int _messageOffset = 0;
   bool _historyDisposed = false;
   final Set<String> _namedSessions = {};
   Future<void>? _creatingSession;
 
+  /// Changes when the signed-in account does. Work started under an older value must not touch the chat.
+  int get accountEpoch => _accountEpoch;
+
   bool get canSwitchChat => !chatMutationInProgress && !isClearingChat && _creatingSession == null;
+
+  /// Drops the signed-in account's chat, along with the reads still running for it.
+  void clearAccountHistory() {
+    _accountEpoch++;
+    _historyEpoch++;
+    _pendingAppSwitch = false;
+    isSwitchingChatApp = false;
+    chatSessionId = null;
+    isFreshChat = false;
+    messages = [];
+    _messageOffset = 0;
+    hasCachedMessages = false;
+    isLoadingMessages = false;
+    isClearingChat = false;
+    loadingOlderMessages = false;
+    hasOlderMessages = false;
+    historyProblem = null;
+    _namedSessions.clear();
+    _creatingSession = null;
+  }
 
   /// Clears only the local projection. A server session is allocated on the first send.
   bool startFreshChat() {
@@ -106,16 +130,17 @@ mixin ChatHistoryState on ChangeNotifier {
   Future<bool> deleteChatSession(String id) async {
     if (!canSwitchChat) return false;
     setClearingChat(true);
+    final account = _accountEpoch;
     try {
       final result = await chatSessionsApi.delete(id);
-      if (_historyDisposed || result is! ApiSuccess<void>) return false;
+      if (_historyDisposed || account != _accountEpoch || result is! ApiSuccess<void>) return false;
       if (chatSessionId == id) {
         isClearingChat = false;
         startFreshChat();
       }
       return true;
     } finally {
-      if (!_historyDisposed) setClearingChat(false);
+      if (!_historyDisposed && account == _accountEpoch) setClearingChat(false);
     }
   }
 
@@ -161,7 +186,7 @@ mixin ChatHistoryState on ChangeNotifier {
     try {
       await future;
     } finally {
-      _creatingSession = null;
+      if (identical(_creatingSession, future)) _creatingSession = null;
     }
   }
 
@@ -244,6 +269,7 @@ mixin ChatHistoryState on ChangeNotifier {
     if (isFreshChat) return;
     final epoch = ++_historyEpoch;
     final appId = appProvider?.selectedChatAppId;
+    final uid = SharedPreferencesUtil().uid;
     if (dropdownSelected) markPendingAppSwitch();
     isLoadingMessages = true;
     isSwitchingChatApp = dropdownSelected;
@@ -276,13 +302,19 @@ mixin ChatHistoryState on ChangeNotifier {
         isLoadingMessages = false;
         _pendingAppSwitch = false;
         isSwitchingChatApp = false;
+        // Ends chat work of the account that left.
+        if (accountLeft(uid)) {
+          notifyListeners();
+          return;
+        }
         messages = loaded.where((m) => !m.isAutomaticChatEntry).toList();
         historyProblem = null;
         // The legacy cache has no session/app key. Never use it in an explicitly selected thread.
         if ((appId ?? '').isEmpty && !dropdownSelected) {
           if (messages.isEmpty) {
             messages = SharedPreferencesUtil().cachedMessages.where((m) => !m.isAutomaticChatEntry).toList();
-          } else {
+          } else if (uid.isNotEmpty) {
+            // The cache has no name on it either: what nobody is signed in for is not kept.
             SharedPreferencesUtil().cachedMessages = messages;
           }
           hasCachedMessages = messages.isNotEmpty;
@@ -329,17 +361,20 @@ mixin ChatHistoryState on ChangeNotifier {
       return;
     }
     setClearingChat(true);
+    final account = _accountEpoch;
     try {
       final loaded = await clearChatServer(appId: appProvider?.selectedChatAppId, chatSessionId: chatSessionId);
+      if (account != _accountEpoch) return;
       resetChatDraft();
       messages = loaded.where((m) => !m.isAutomaticChatEntry).toList()
         ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     } catch (e) {
       Logger.debug('Failed to clear chat: $e');
+      if (account != _accountEpoch) return;
       final l10n = globalNavigatorKey.currentContext?.l10n;
       AppSnackbar.showSnackbarError(l10n?.somethingWentWrong ?? 'Something went wrong! Please try again later.');
     } finally {
-      setClearingChat(false);
+      if (account == _accountEpoch) setClearingChat(false);
     }
   }
 
