@@ -490,16 +490,19 @@ void main() {
             row(0, {'recovered_orphan': true, ...synced}),
             row(500, {'file_path': name(0), ...synced}),
             row(1000, synced),
+            row(2000, synced),
           ], sqlite);
           SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
           workerOff = !worker;
           final phone = await launch();
+          await WaitingAudioFile.append([name(2000)]);
           SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
           set();
           later = true;
           await phone.applySyncedCopyRetention();
           expect(await audio(1000).exists(), isFalse, reason: 'the clean-up ran');
           expect(await audio(0).exists(), isTrue);
+          expect(await audio(2000).exists(), isTrue, reason: 'only the disk knows this mark');
         });
       }
     }
@@ -1231,6 +1234,7 @@ void main() {
         await seed([
           row(0, {'hold_for_user': true}),
           row(1000),
+          row(1500),
           row(2000, {'status': 'synced', 'synced_at': start + 2060}),
         ], sqlite);
         await audio(3000).writeAsBytes(frames);
@@ -1240,7 +1244,9 @@ void main() {
         await view.refresh();
         final shown = view.recordings.single;
         if (sign == 'mark') {
-          await WaitingAudioFile.append([name(0), name(1000), name(2000), name(3000)]);
+          await WaitingAudioFile.append([
+            for (final second in [0, 1000, 1500, 2000, 3000]) name(second)
+          ]);
         } else {
           await wall();
         }
@@ -1248,17 +1254,28 @@ void main() {
         expect(await view.getWaveform(shown), isEmpty);
         await expectLater(view.saveAudio([shown]), throwsException);
         online = true;
+        final single = (await phone.getAllWals()).singleWhere((wal) => wal.fileBasename == name(1500));
+        await phone.syncWal(wal: single).then((_) {}, onError: (_) {});
         await phone.syncAll();
         expect(sent, isEmpty);
         later = true;
         await phone.applySyncedCopyRetention();
         await phone.reclaimOrphanAudio();
         await phone.purgeAccountWals('owner');
-        for (final second in [0, 1000, 2000, 3000]) {
+        for (final second in [0, 1000, 1500, 2000, 3000]) {
           expect(await audio(second).exists(), isTrue, reason: '$second');
         }
       });
     }
+
+    test('$store: a mark that is new on disk takes its row out of the lists', () async {
+      await seed([row(0), row(1000)], sqlite);
+      final phone = await launch();
+      await WaitingAudioFile.append([name(0)]);
+      expect(files(await phone.getAllWals()), {name(0), name(1000)});
+      await phone.loadWaitingAudio();
+      expect(files(await phone.getAllWals()), {name(1000)});
+    });
 
     test('$store: a row that calls a stored file a playback copy gives nobody the file', () async {
       await seed([
@@ -1348,6 +1365,17 @@ void main() {
       expect((await WalFileManager.loadIndexedWals()).single.ownerProven, isTrue);
     });
   }
+
+  test('a row of SQLite that was cut off before its mark still counts', () async {
+    await seed([recoveredBy621(0), row(1000)], true);
+    await restoredBefore();
+    final db = sqlite3.open('${dir.path}/wal_index.sqlite');
+    db.execute('UPDATE wals SET payload_json = substr(payload_json, 1, 40) WHERE timer_start = ?', [start]);
+    db.dispose();
+    await withoutMarks();
+    await WalFileManager.init();
+    expect(waitingNames(), {name(0)});
+  });
 
   test('a second import of the JSON index keeps the only mark, which SQLite had', () async {
     await seed([recoveredBy621(0), row(1000)], true);
@@ -1488,6 +1516,7 @@ void main() {
       final open = await wall();
       await expectLater(phone.loadWaitingAudio(), throwsA(isA<FileSystemException>()));
       expect([(await phone.coldHistoryPage(limit: 100)).rows, await playable()], [isEmpty, isEmpty]);
+      expect((await phone.coldHistorySummary()).rows, 0);
       await open();
       await phone.loadWaitingAudio();
       expect(await playable(), {name(20), name(400)});

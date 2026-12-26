@@ -126,7 +126,8 @@ void main() {
     }
     // Damaged in the middle: the changes behind it were made.
     final broken = [...bytes]..[bytes.length - frame(2, [row(2), row(3, mark: true)]).length - 40] = 0;
-    expect(journal(broken), containsAll([0, 3]));
+    expect(journal(broken, listed: {file(1), file(2)}), {0, 3, 4, 5, 6, 7, 8, 9},
+        reason: 'which recordings the damaged part was about is unknown');
     expect(
         journal(broken, listed: {
           for (final i in [1, 2, 4, 5, 6, 7, 8, 9]) file(i)
