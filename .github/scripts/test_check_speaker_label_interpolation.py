@@ -1,9 +1,24 @@
+import subprocess
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from check_speaker_label_interpolation import regressions
+from check_speaker_label_interpolation import main, regressions
 
 
 class SpeakerPresentationRatchetTest(unittest.TestCase):
+    def test_ratchet_decodes_changed_paths_and_both_revisions_as_utf8(self):
+        path = 'backend/utils/review_\u96ea.py'
+        source = 'x = f"Speaker {speaker_id}"  # \u2014\n'
+        with (
+            patch.object(Path, 'read_text', side_effect=[path + '\n', source]) as read,
+            patch.object(Path, 'is_file', return_value=True),
+            patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout=source)) as git,
+        ):
+            self.assertEqual(main(['--changed-files', 'paths', '--base', 'HEAD']), 0)
+        self.assertEqual([call.kwargs.get('encoding') for call in read.call_args_list], ['utf-8', 'utf-8'])
+        self.assertEqual(git.call_args.kwargs.get('encoding'), 'utf-8')
+
     def test_python_interpolations(self):
         for source in [
             'x = f"Speaker {segment.speaker_id}"',
