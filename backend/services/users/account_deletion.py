@@ -21,6 +21,7 @@ from database import account_redis_keys, redis_db, speaker_evidence_verification
 from database.sync_jobs import renew_job_run_lock
 from database import _client as database_client
 from database.legal_holds import (
+    LegalHoldActive,
     account_wipe_gate,
     acquire_destructive_operation,
     assert_account_deletion_permitted,
@@ -105,7 +106,7 @@ class PurgeResult(TypedDict):
 ACCOUNT_DELETION_WIPE_COMPLETED = 'Account Deletion Wipe Completed'
 ACCOUNT_DELETION_WIPE_FAILED = 'Account Deletion Wipe Failed'
 ACCOUNT_DELETION_WIPE_BLOCKED = 'Account Deletion Wipe Blocked'
-WipeOutcome = Literal[True, False, 'blocked_operational_hold']
+WipeOutcome = Literal[True, False, 'blocked_operational_hold', 'blocked_legal_hold']
 
 
 def _historical_memory_ids(uid: str) -> list[str]:
@@ -149,6 +150,9 @@ def purge_derived_user_data(uid: str, *, before_storage_page: Callable[[], None]
     def record_failure(
         kind: Literal['required_failures', 'best_effort_failures'], operation: str, error: Exception
     ) -> None:
+        # An active hold stops the entire wipe, including the remaining purge steps.
+        if type(error) is LegalHoldActive:
+            raise error
         result[kind].append({'operation': operation, 'error': sanitize(str(error))})
 
     def require_deleted_count(operation: str, expected: int, deleted: int | None):
@@ -491,7 +495,7 @@ def background_wipe_user_data(
         # Acquire the same transaction gate used by the server-owned legal-hold
         # writer before any irreversible provider, Auth, storage, or Firestore
         # mutation. A hold and this acquisition therefore have one winner.
-        current_operation = 'legal_hold_authority'
+        current_operation = account_deletion_policy.LEGAL_HOLD_BLOCK_OPERATION
         acquire_destructive_operation(
             uid,
             kind='account_deletion',
@@ -654,26 +658,32 @@ def background_wipe_user_data(
                 # never pretend a hold can be placed while deletion outcome is
                 # unknown.
                 logger.error(f'delete_account legal-hold gate finalization failed for {uid}: {sanitize(str(gate_err))}')
-        if hold_blocked and gate_finished:
+        legal_hold = type(e) is LegalHoldActive
+        if legal_hold or (hold_blocked and gate_finished):
             try:
-                if not users_db.mark_user_deletion_wipe_hold_blocked(uid):
+                if not users_db.mark_user_deletion_wipe_hold_blocked(uid, legal_hold=legal_hold):
                     return False
             except Exception as persist_err:
                 logger.error(
                     f'delete_account blocked wipe status persist failed for {uid}: {sanitize(str(persist_err))}'
                 )
                 return False
+            policy = account_deletion_policy
+            operation = (
+                policy.LEGAL_HOLD_BLOCK_OPERATION if legal_hold else policy.ACCOUNT_DELETION_HOLD_BLOCK_OPERATION
+            )
+            blocked_class = policy.LEGAL_HOLD_BLOCK_CLASS if legal_hold else policy.ACCOUNT_DELETION_HOLD_BLOCK_CLASS
             _emit_deletion_telemetry(
                 uid,
                 ACCOUNT_DELETION_WIPE_BLOCKED,
                 {
-                    'failed_operations': [account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCK_OPERATION],
-                    'blocked_class': account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
+                    'failed_operations': [operation],
+                    'blocked_class': blocked_class,
                     'retry_count': max(0, retry_count),
                     'terminal': True,
                 },
             )
-            return account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
+            return policy.LEGAL_HOLD_BLOCKED_OUTCOME if legal_hold else policy.ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 
         logger.error(f'delete_account background wipe failed for {uid}: {sanitize(str(e))}')
         # Billing can restore access only while Auth is confirmed present.
@@ -1159,7 +1169,7 @@ def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
     """Retry incomplete grace admission actions and re-enqueue due wipes.
 
     Called by a periodic worker (cron, Cloud Scheduler, or startup hook) to drain
-    incomplete grace actions, retryable wipes, and blocked owner-storage wipes
+    incomplete grace actions, retryable wipes, released legal holds, and blocked owner-storage wipes
     with a new approval or an explicit operator retry.
 
     Also recovers stale legacy ``'deleting_auth'`` records. The worker owns
