@@ -383,7 +383,7 @@ def _many(owner, cid, count):
         batch.commit()
 
 
-@pytest.mark.parametrize('counts', [{'gone': 230, 'kept': 230}, {'gone': 460}])
+@pytest.mark.parametrize('counts', [{'gone': 260, 'kept': 260}, {'gone': 510}])
 def test_more_entries_than_one_commit_takes_go_with_an_import(owner, monkeypatch, counts):
     commit, sizes = firestore.Transaction._commit, []
 
