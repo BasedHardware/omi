@@ -14,6 +14,7 @@ import socket
 from hashlib import sha256
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal, Mapping, NotRequired, TypedDict
+from uuid import uuid4
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
@@ -1072,6 +1073,7 @@ def _claim_finalization_job_txn(
     projection_collection: Any | None = None,
     count_worker_claim: bool = False,
     account_deletion_collection: Any | None = None,
+    claim_id: str | None = None,
 ) -> FinalizationClaim:
     snapshot = job_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
@@ -1120,21 +1122,23 @@ def _claim_finalization_job_txn(
         and now >= job['sync_revision_not_before']
     ):
         return _claim_result('not_actionable')
-    if status == 'leased':
+    # A commit whose reply was lost runs this again: the lease it finds is its own.
+    ours = status == 'leased' and claim_id is not None and job.get('lease_claim_id') == claim_id
+    if status == 'leased' and not ours:
         lease_expires_at = job.get('lease_expires_at')
         if isinstance(lease_expires_at, datetime) and lease_expires_at > now:
             return _claim_result('leased')
     if status not in ('queued', 'leased'):
         return _claim_result('not_actionable')
 
-    lease_epoch = int(job.get('lease_epoch') or 0) + 1
+    lease_epoch = int(job.get('lease_epoch') or 0) + (0 if ours else 1)
     lease_expires_at = now + timedelta(seconds=lease_seconds)
     # Keep the failed-processing count separate from worker claims: a live
     # pusher session handoff is not a failed attempt. Each accepted Cloud Tasks claim
     # consumes one durable worker slot, including a worker killed before it can
     # write a failure. The transaction and lease fence make duplicates free.
     attempt_count = int(job.get('attempt_count') or 0)
-    worker_claim_count = int(job.get('worker_claim_count') or 0) + (1 if count_worker_claim else 0)
+    worker_claim_count = int(job.get('worker_claim_count') or 0) + (1 if count_worker_claim and not ours else 0)
     if count_worker_claim:
         attempt_count = max(attempt_count, worker_claim_count - 1)
 
@@ -1147,6 +1151,7 @@ def _claim_finalization_job_txn(
             # A lease epoch fences a worker that resumes after another worker
             # has reclaimed its expired lease. Terminal writes must present it.
             'lease_epoch': lease_epoch,
+            'lease_claim_id': claim_id,
             'lease_counts_worker_attempt': count_worker_claim,
             'sync_revision_waiting': False,
             **({'worker_claim_count': worker_claim_count} if count_worker_claim else {}),
@@ -1196,6 +1201,7 @@ def claim_finalization_job(
         client.collection(FINALIZATION_PROJECTION_COLLECTION),
         count_worker_claim,
         client.collection('account_deletions'),
+        uuid4().hex,
     )
     if claim['status'] not in {'claimed', 'missing'}:
         record_queue_rows('conversation_finalization', 'noop')

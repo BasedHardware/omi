@@ -15,18 +15,8 @@ from database import conversations as db
 from models.conversation_enums import ConversationSource
 from models.transcript_segment import TranscriptSegment
 from routers.listen import conversations as controller_module, transcripts
-from tests.unit.test_live_oversized_persist_recovery import _processor as _base_processor, _raw_segments, _run_until
+from tests.unit.test_live_oversized_persist_recovery import _processor, _raw_segments, _run_until
 from tests.unit.test_manual_speaker_assignments import world, read
-
-
-def _processor(monkeypatch, *, segments, update, rollover):
-    processor, state, clock = _base_processor(monkeypatch, segments=segments, update=update, rollover=rollover)
-
-    async def escape():
-        await rollover(rollover=True)
-
-    processor.host.conversations.rollover_after_transcript_decode_failure = escape
-    return processor, state, clock
 
 
 def _nested_transcript_blob():
@@ -98,7 +88,7 @@ async def test_dict_poison_rolls_over_and_commits_entire_drain_once(world, monke
     fresh_path = (*old_path[:-1], 'fresh')
     original = deepcopy(store.rows[old_path])
     attempts, probes, commits = [], [], []
-    retained = _raw_segments(8)  # Above the oversized shrink floor: lose no tail.
+    retained = _raw_segments(8)  # Lose no tail.
 
     async def update(_conversation, segments, _photos, _finished, _started):
         owner = state.current_conversation_id
@@ -109,9 +99,9 @@ async def test_dict_poison_rolls_over_and_commits_entire_drain_once(world, monke
         return SimpleNamespace(id=owner), [], []
 
     async def rollover(**kwargs):
-        assert kwargs == {'rollover': True}
+        assert kwargs == {'v3_recording': False}
         probes.append((len(attempts), clock[0]))
-        assert list(processor.segment_buffer) == retained
+        assert [*processor.unsaved_segments, *processor.segment_buffer] == retained
         if len(probes) == 1 and probe_fault == 'raise':
             raise RuntimeError('synthetic unavailable')
         if len(probes) == 1 and probe_fault == 'noop':
@@ -128,7 +118,7 @@ async def test_dict_poison_rolls_over_and_commits_entire_drain_once(world, monke
         assert len(probes) == 2
         assert probes[1][1] - probes[0][1] >= transcripts.OVERSIZED_ROLLOVER_PROBE_SECONDS
     assert commits == [('fresh', [raw['id'] for raw in retained])]
-    assert not processor.segment_buffer
+    assert not [*processor.unsaved_segments, *processor.segment_buffer]
     assert store.rows[old_path] == original
     saved = read((store, fresh_path, []))['transcript_segments']
     # The production merge may absorb adjacent same-speaker IDs; every word
@@ -164,7 +154,7 @@ async def test_value_error_debt_does_not_cross_boundaries(monkeypatch, boundary)
     processor._oversized_rollover_probe_at = 0.0
     await _run_until(processor, clock, lambda: len(attempts) >= (4 if boundary == 'post_commit' else 7))
     rollover.assert_not_awaited()
-    assert len(processor.segment_buffer) == (0 if boundary == 'post_commit' else 2)
+    assert len([*processor.unsaved_segments, *processor.segment_buffer]) == (0 if boundary == 'post_commit' else 2)
 
 
 @pytest.mark.asyncio
@@ -177,7 +167,7 @@ async def test_cancelled_rollover_keeps_entire_pristine_drain(monkeypatch):
     processor, _, clock = _processor(monkeypatch, segments=deepcopy(retained), update=update, rollover=rollover)
     processor._oversized_rollover_probe_at = 0.0
     await _run_until(processor, clock, lambda: rollover.await_count > 0)
-    assert list(processor.segment_buffer) == retained
+    assert [*processor.unsaved_segments, *processor.segment_buffer] == retained
 
 
 @pytest.mark.parametrize(
@@ -213,7 +203,7 @@ async def test_unrelated_value_errors_never_split_conversation(monkeypatch, sour
     await _run_until(processor, clock, lambda: len(attempts) == 8)
     assert len(attempts) == 8
     rollover.assert_not_awaited()
-    assert len(processor.segment_buffer) == 2
+    assert len([*processor.unsaved_segments, *processor.segment_buffer]) == 2
 
 
 @pytest.mark.asyncio
@@ -379,7 +369,10 @@ async def test_committed_speech_is_not_replayed_after_photo_failure(world, monke
     await _run_until(processor, clock, lambda: len(photo_attempts) == 2)
     assert len(writes) == 1
     rollover.assert_not_awaited()
-    assert not processor.segment_buffer and not processor.photo_buffer
+    assert not [*processor.unsaved_segments, *processor.segment_buffer] and not [
+        *processor.unsaved_photos,
+        *processor.photo_buffer,
+    ]
     assert ' '.join(s['text'] for s in read(world)['transcript_segments']) == 'word 0 word 1'
 
 

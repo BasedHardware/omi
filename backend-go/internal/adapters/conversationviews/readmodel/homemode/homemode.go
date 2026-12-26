@@ -130,6 +130,16 @@ func ReadFacts(ctx context.Context, tx docstore.TenantReadTx, exists Exists, c *
 	})
 }
 
+// AdmitsNew is triggers.admits_new's owner half: v3 is on for the owner and their new
+// captures are not held out. The caller checks the source. cohorts reads
+// rollout_cohorts/{owner}, and runs only when no cached membership answers.
+func AdmitsNew(owned string, now time.Time, env func(string) (string, bool), c *Caches, exists func(key string) (bool, error), cohorts func() (map[string]any, bool, error)) (bool, []Fault) {
+	var f Facts
+	o := owner{id: owned, now: now, env: env, rd: reads{exists: exists, cohorts: cohorts}, c: c, f: &f}
+	admitted := o.v3Enabled() && !o.heldOut()
+	return admitted, f.Faults
+}
+
 // Exists is Redis EXISTS on one key: the only Redis call the Home negotiation makes, so a
 // reader holding it cannot write Redis.
 type Exists func(ctx context.Context, key string) (bool, error)
