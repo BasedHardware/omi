@@ -2150,7 +2150,7 @@
     "for": "15m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "The erasure runner has not finished a delete for three hours, or the check itself fails. {{ if eq $labels.reason \"hop_limit\" }}Check the merge redirect chain (hop_limit).{{ else if and (eq $labels.reason \"held_merge\") (eq $values.B.Value 0.0) }}Waiting for a held merge.{{ else }}Check the recording cut and the erasure runner.{{ end }}",
+      "summary": "The erasure runner has not finished a delete for three hours, or the check itself fails. The reason label says where to look. hop_limit: check the merge redirect chain. held_merge: waiting for a held merge. Any other reason: check the recording cut and the erasure runner.",
       "threshold": "sum by (reason) (increase(omi_sync_conversation_erasure_passes_total{result=~overdue|error}[30m])) > 10, for 15m. The queue is scanned once a minute. A runner starts within 15 minutes of a delete and tries again every 10, so three hours is about 16 failed tries",
       "user_impact": "The conversation is hidden, but its words and audio may still be stored. The audio of other cards of the same recording may not play.",
       "scope": "gmp-cloud-run omi_sync_conversation_erasure_passes_total from the Python service that holds the conversation purge lease. Reads conversation_erasure_jobs and conversation_partial_erasure_jobs for deletes of any day.",

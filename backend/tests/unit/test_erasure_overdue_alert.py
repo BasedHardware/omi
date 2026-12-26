@@ -221,8 +221,8 @@ def test_mixed_overdue_jobs_count_each_reason_and_use_a_general_summary(plane):
     assert [counter.get() - value for counter, value in zip(counters, before)] == [1, 1, 2]
     rule = _rule('alerts/backend-sync.json')
     assert 'reason!="held_merge"' in rule['data'][1]['model']['expr']
-    assert 'eq $values.B.Value 0.0' in rule['annotations']['summary']
-    assert 'hop_limit' in rule['annotations']['summary']
+    # Alert text carries no template: it names each reason instead.
+    assert all(reason in rule['annotations']['summary'] for reason in ('held_merge', 'hop_limit', 'other'))
 
 
 def test_a_failed_batch_read_still_checks_overdue_interrupted_deletes(plane, monkeypatch):

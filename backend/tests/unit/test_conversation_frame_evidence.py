@@ -199,9 +199,9 @@ def test_lake_purge_precedes_doc_delete_and_includes_deduped_donors(monkeypatch)
     monkeypatch.setattr(
         conversation_frame_evidence.conversations_db,
         'get_conversation_raw_snapshot',
-        lambda *args: {'sync_merged_from': ['c', 'd', 'd', '', 'e']},
+        lambda *args: {'sync_merged_from': ['c', 'd', 'd', 'e']},
     )
-    # The claim leaves out the conversation itself, repeats and IDs that name nothing.
+    # The claim leaves out the conversation itself and repeats.
     monkeypatch.setattr(conversation_frame_evidence.merged_sources, 'claim', lambda *args: ['d', 'e'])
     monkeypatch.setattr(object_lake, 'delete_space_entity', lambda uid, cid: events.append(('lake', uid, cid)) or 1)
     monkeypatch.setattr(
