@@ -130,8 +130,8 @@ func (k keptAudio) seal(name, kind, body string) {
 	k.bucket.put(k.prefix+name, sealed)
 }
 
-// completeGPU settles the chunk as a GPU success, with its result object staged.
-func (k keptAudio) completeGPU() {
+// transcribed leases the chunk and returns the worker's success report, with its result object staged.
+func (k keptAudio) transcribed() batch.Settlement {
 	k.t.Helper()
 	report := k.claimGPU(nil)
 	report.Action, report.Evidence = rules.ComputeComplete, rules.ComputeEvidence{}
@@ -140,7 +140,13 @@ func (k keptAudio) completeGPU() {
 	k.seal(name, "result", `{"audio_seconds":10,"speech_seconds":1,"words":[{"word":"word","timestamp":[0.1,0.5]}]}`)
 	report.Result = &batch.ResultReceipt{Operation: queue.OperationID("job", "session-transcribe"), Outcome: rules.Success,
 		Object: batch.ObjectRef{URI: "gs://fixture/" + k.prefix + name, Generation: 7}}
-	receipt, err := k.gpu.Settle(k.t.Context(), report)
+	return report
+}
+
+// completeGPU settles the chunk as a GPU success.
+func (k keptAudio) completeGPU() {
+	k.t.Helper()
+	receipt, err := k.gpu.Settle(k.t.Context(), k.transcribed())
 	if err != nil || receipt.Disposition != rules.ComputeReady {
 		k.t.Fatalf("GPU completion: %+v %v", receipt, err)
 	}

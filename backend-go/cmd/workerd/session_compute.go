@@ -355,15 +355,28 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if err != nil {
 		return err
 	}
+	return s.keep(ctx, a, sessionstore.Lease{Chunk: chunk, Token: report.Lease.Token}, ref, result, receipt)
+}
+
+// keep stores a valid result unless its card was deleted, and removes the result object.
+func (s sessionGPU) keep(ctx context.Context, a queue.Admitting, held sessionstore.Lease, ref session.ObjectRef, result session.Result, receipt *batch.SettlementReceipt) error {
+	c := held.Chunk
+	if result.Payload != nil {
+		if refused, err := s.refuseDeleted(ctx, a, held, ref); refused {
+			// The worker drops a stale result without another report.
+			receipt.Disposition = rules.ComputeStale
+			return err
+		}
+	}
 	result.Paid = true
-	receipt.Changed, err = s.store.Settle(ctx, a, key, token, result)
-	if err != nil {
+	var err error
+	if receipt.Changed, err = s.store.Settle(ctx, a, c.Key, held.Reservation(), result); err != nil {
 		return err
 	}
 	if receipt.Changed {
 		receipt.Disposition = rules.ComputeReady
 	}
-	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, chunk), s.objects.DeleteResult(ctx, a, key, ref)))
+	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, c), s.objects.DeleteResult(ctx, a, c.Key, ref)))
 	return nil
 }
 

@@ -27,6 +27,11 @@ const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_
 // A handle asks only whether its whole upload is deleted, so a cut inside one
 // chunk is a no. That chunk still cannot be sent: its own check refuses it.
 func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
+	return s.checkDeletion(ctx, a, key, handle, func() {})
+}
+
+// checkDeletion calls found when it has its bindings and turns to their documents.
+func (s *Store) checkDeletion(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, handle string, found func()) error {
 	if err := a.Err(); err != nil {
 		return err
 	}
@@ -74,6 +79,7 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 	if s.ReadDeletion == nil {
 		return session.ErrPrivacyPending
 	}
+	found()
 	gone, err := s.ReadDeletion(ctx, a, ids)
 	if handle != "" && (errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown)) {
 		return nil
@@ -95,6 +101,7 @@ const (
 	BeforeGrant      VendorStage = "before"
 	BeforeSonioxPost VendorStage = "soniox_post"
 	AfterReply       VendorStage = "after"
+	BeforeGPUResult  VendorStage = "gpu_result"
 )
 
 // refusalPause is half the age since intake, from 2.5 seconds to $7, times the jitter.
@@ -125,7 +132,7 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
  ready_at=statement_timestamp()+`+refusalPause+`
  FROM (SELECT 0.8+0.4*random() AS jitter) spread
  WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
- AND route IN ('modulate','soniox') AND result IS NULL AND (authorized_at IS NOT NULL)=$6`,
+ AND result IS NULL AND (authorized_at IS NOT NULL)=$6`,
 		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest)
 	if err != nil {
 		return err
@@ -163,7 +170,11 @@ func (s *Store) CheckSonioxPost(ctx context.Context, a queue.Admitting, key stri
 
 // CheckVendorSend classifies every refusal other than a deletion as pending.
 func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, stage VendorStage) error {
-	err := s.CheckVendorDeletion(ctx, a, key, "")
+	found, done := func() {}, func(string) {}
+	if s.ObserveDeletion != nil {
+		found, done = s.ObserveDeletion(string(stage))
+	}
+	err := s.checkDeletion(ctx, a, key, "", found)
 	outcome := "allow"
 	deleted := errors.Is(err, session.ErrDeleted)
 	switch {
@@ -178,9 +189,7 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 	case err != nil:
 		outcome = "unavailable"
 	}
-	if s.ObserveDeletion != nil {
-		s.ObserveDeletion(string(stage), outcome)
-	}
+	done(outcome)
 	if err != nil && !deleted {
 		return errors.Join(session.ErrPrivacyPending, err)
 	}

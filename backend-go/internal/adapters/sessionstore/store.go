@@ -33,7 +33,9 @@ type CopyLookup interface {
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
-	ObserveDeletion func(stage, outcome string)
+	// ObserveDeletion starts the clock of one deletion check. The check calls found
+	// when it knows its cards and turns to reading them, and done at its end.
+	ObserveDeletion func(stage string) (found func(), done func(outcome string))
 	ReadDeletion    func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error)
 	NativeDocs      *docstore.Store
 	pool            *pgxpool.Pool

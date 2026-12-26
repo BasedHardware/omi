@@ -455,8 +455,22 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 	}
 }
 
-func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
+func newDeletionMetrics(registry *prometheus.Registry) func(stage string) (found func(), done func(outcome string)) {
 	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
-	registry.MustRegister(checks)
-	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
+	// A check gives up after 350 ms.
+	seconds := prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "omi_session_vendor_deletion_check_seconds", Help: "Time a deletion check spends to find its cards in Postgres (find, with the wait for a connection) and to read them in Firestore (read).",
+		Buckets: []float64{.005, .01, .02, .03, .05, .075, .1, .15, .25, .35, .5}}, []string{"stage", "part"})
+	registry.MustRegister(checks, seconds)
+	return func(stage string) (func(), func(string)) {
+		part, began := "find", time.Now()
+		end := func() { seconds.WithLabelValues(stage, part).Observe(time.Since(began).Seconds()) }
+		found := func() {
+			end()
+			part, began = "read", time.Now()
+		}
+		return found, func(outcome string) {
+			end()
+			checks.WithLabelValues(stage, outcome).Inc()
+		}
+	}
 }
