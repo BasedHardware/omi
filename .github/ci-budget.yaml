@@ -52,7 +52,7 @@
       "matrix_size": 1,
       "needs": "approve",
       "owner": "Release",
-      "rationale": "Manual run, at most about one a day while Codemagic holds the old upload key. The 206 MB bundle downloads in seconds; signing and two full comparisons take about two minutes on a loaded Mac.",
+      "rationale": "Manual run after production approval, at most about one a day while Codemagic holds the old upload key. The 206 MB bundle downloads in seconds; signing and two full comparisons take about two minutes on a loaded Mac.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
