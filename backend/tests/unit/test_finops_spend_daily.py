@@ -1362,6 +1362,8 @@ def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(mo
         " AND (in_all_in OR in_margin_basis)) = 0)"
     )
     assert "IF(%s, SUM(IF(in_margin_basis, usd, 0)), NULL)" % current in sql
+    assert "cost.complete AND (cost.date < DATE '2026-12-01' OR revenue.mrr_usd IS NOT NULL) AS complete" in sql
+    assert "OR trial_credit_organic_delta_usd_day IS NULL OR prepaid_revenue_usd_day IS NULL) = 0" in sql
     assert "COUNTIF(source = 'mercury') > 0" in sql
     assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql
     assert "SUM(IF(in_all_in, usd, 0))" in sql

@@ -337,7 +337,8 @@ WITH spend AS (
   HAVING date < DATE '2026-12-01' OR COUNTIF(trial_credit_usd_day IS NULL
     OR trial_credit_organic_delta_usd_day IS NULL OR prepaid_revenue_usd_day IS NULL) = 0
 ), daily AS (
-  SELECT cost.*, revenue.mrr_usd, revenue.mrr_usd / {dpm} AS revenue_day_usd,
+  SELECT cost.* REPLACE (cost.complete AND (cost.date < DATE '2026-12-01' OR revenue.mrr_usd IS NOT NULL) AS complete),
+         revenue.mrr_usd, revenue.mrr_usd / {dpm} AS revenue_day_usd,
          revenue.trial_credit_usd_day,
          revenue.prepaid_revenue_usd_day, revenue.trial_credit_organic_delta_usd_day,
          revenue.trial_conversion_rate_organic,
@@ -375,7 +376,7 @@ WITH spend AS (
   FROM daily
   WINDOW w AS (ORDER BY UNIX_DATE(date) RANGE BETWEEN 6 PRECEDING AND CURRENT ROW)
 )
-SELECT date, basis_version, current_basis, complete AND (date < DATE '2026-12-01' OR mrr_usd IS NOT NULL) AS complete, variable_usd, all_in_usd, memo_usd, mrr_usd,
+SELECT date, basis_version, current_basis, complete, variable_usd, all_in_usd, memo_usd, mrr_usd,
        revenue_day_usd,
        IF(usable, 100 * (1 - SAFE_DIVIDE(variable_usd, revenue_day_usd)), NULL) AS variable_margin_pct,
        IF(usable, 100 * (1 - SAFE_DIVIDE(all_in_usd, revenue_day_usd)), NULL) AS all_in_margin_pct,
