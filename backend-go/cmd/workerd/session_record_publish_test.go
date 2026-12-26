@@ -81,34 +81,7 @@ func (f *recordFixture) admit(record sessionRecordWire) int {
 }
 
 // settle claims and settles every pending chunk with the batch words.
-func (f *recordFixture) settle() {
-	f.t.Helper()
-	ctx := f.t.Context()
-	leases, err := f.store.Claim(ctx, session.GPU, 4, 400, time.Minute)
-	if err != nil || len(leases) == 0 {
-		f.t.Fatalf("claim: %+v %v", leases, err)
-	}
-	raw, err := json.Marshal(map[string]any{
-		"audio_seconds": 6, "speech_seconds": 3.5,
-		"words":       []map[string]any{{"word": "Batch words.", "timestamp": []float64{1.25, 4.75}}},
-		"diarization": map[string]any{"turns": []map[string]any{{"start": 1, "end": 5, "speaker": "SPEAKER_02"}}},
-	})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	f.scope(func(a queue.Admitting) error {
-		for _, held := range leases {
-			if granted, err := f.store.Authorize(ctx, a, held.Chunk.Key, held.Reservation()); err != nil || !granted {
-				f.t.Fatalf("grant: %v %v", granted, err)
-			}
-			if _, err := f.store.Settle(ctx, a, held.Chunk.Key, held.Reservation(), session.Result{Payload: raw, SpeechSeconds: 3.5, Paid: true}); err != nil {
-				return err
-			}
-			f.sid = held.Chunk.SessionID
-		}
-		return nil
-	})
-}
+func (f *recordFixture) settle() { f.settleRecord(false) }
 
 func (f *recordFixture) scope(fn func(queue.Admitting) error) {
 	f.t.Helper()
