@@ -113,6 +113,7 @@ At completion, `process_conversation` or offline `_finalize_sync_audio_files` qu
 Late chunks (Pusher flush, offline sync, merge) change `audio_files`. A fingerprint mismatch triggers a rebuild under a fresh task name at call sites and on `/v1/sync/audio/{id}/urls` polls, avoiding the old task tombstone. Polls return top-level `conversation_audio` alongside `audio_files` for older clients.
 
 A deletion gate only delays a sync chunk: its store retries for up to 24 h, rechecking deletion each time.
+Original phone uploads follow the conversation their label names. [Rules](changes/2026-12-25-original-upload-labels.md).
 
 ### Legacy transcript decoder recovery
 
