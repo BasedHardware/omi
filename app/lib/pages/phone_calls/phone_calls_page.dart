@@ -153,7 +153,7 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
 
   /// The phone's count of used calls can be older than the server's refusal: read it again.
   Future<void> _offerProIfRefusedAtLimit() async {
-    if (!ValueMomentPaywall.mayShowPro(context, ProMoment.phoneCalls)) return;
+    if (!ValueMomentPaywall.mayReachPro(context, ProMoment.phoneCalls)) return;
     final usage = context.read<UsageProvider>();
     await usage.fetchSubscription();
     if (!mounted || usage.canAccessPhoneCalls) return;
