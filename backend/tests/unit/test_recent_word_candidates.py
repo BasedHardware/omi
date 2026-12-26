@@ -11,6 +11,7 @@ import pytest
 from google.api_core.exceptions import DeadlineExceeded
 from prometheus_client import REGISTRY
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.test_indexed_list_read_path import NOW, Db, _row
 from utils import memory_search_coverage as coverage_mod
 from utils.memory import atom_keyword_index, canonical_memory_adapter, memory_service, recent_word_candidates
@@ -257,3 +258,74 @@ def test_a_memory_the_reader_may_not_see_is_never_returned(hidden):
 
 def _service_search(store):
     return memory_service.MemoryService(db_client=store).search(UID, 'locker code')
+
+
+class _Sources(_Store):
+    def __init__(self, *, deleted=(), unavailable=False):
+        super().__init__(['Synthetic Seattle example'])
+        self.deleted = set(deleted)
+        self.unavailable = unavailable
+        self.lookups = []
+
+    def get_all(self, refs, **kwargs):
+        if kwargs.get('field_paths') != ['id']:
+            return super().get_all(refs, **kwargs)
+        self.lookups.append({ref.id for ref in refs})
+        if self.unavailable:
+            raise DeadlineExceeded('unavailable')
+        return [SimpleNamespace(id=ref.id, exists=ref.id in self.deleted) for ref in refs]
+
+
+def _source(source_id, **overrides):
+    return (
+        dict(
+            source_type='conversation',
+            evidence_id='e-' + source_id,
+            source_id=source_id,
+            source_version='1',
+            artifact_preservation='preserved',
+        )
+        | overrides
+    )
+
+
+@pytest.mark.parametrize('query', ['Seattle', ''])
+@pytest.mark.parametrize('removed', ['first', 'last', 'evidence-only'])
+def test_canonical_search_checks_each_source_before_projection(query, removed):
+    store = _Sources(deleted=[removed])
+    store.rows[0]['evidence'] = [
+        _source('first'),
+        _source('summary', source_type='summary', conversation_id='evidence-only'),
+        _source('last'),
+    ]
+    assert _search(store, query) == []
+    assert store.lookups == [{'first', 'last', 'evidence-only'}]
+
+
+def test_detached_correction_remains_searchable_without_marker_reads():
+    store = _Sources(deleted=['old'])
+    store.rows[0]['evidence'] = [_source('edit', source_type='explicit_user_correction')]
+    assert _search(store, 'Seattle') == ['Synthetic Seattle example']
+    assert not store.lookups
+
+
+def test_mcp_checks_the_hydrated_source_even_with_a_stale_index_hit(monkeypatch):
+    monkeypatch.setattr(
+        memory_service.vector_db, 'query_memory_vector_candidates', lambda *a, **k: SimpleNamespace(hits=[])
+    )
+    store = _Sources(deleted=['removed'])
+    store.rows[0]['evidence'] = [_source('removed')]
+    monkeypatch.setattr(atom_keyword_index, 'keyword_search_memory_ids', lambda *a, **kw: ['m0000'])
+    service = memory_service.MemoryService(db_client=store)
+    assert service.search_mcp(UID, 'Seattle') == []
+    store.deleted.clear()
+    hits = service.search_mcp(UID, 'Seattle')
+    assert [hit['content'] for hit in hits] == ['Synthetic Seattle example']
+    assert 'removed' not in repr(hits)
+
+
+def test_canonical_search_returns_no_payload_on_unavailable_source_check():
+    store = _Sources(unavailable=True)
+    store.rows[0]['evidence'] = [_source('unknown')]
+    with pytest.raises(ConversationMarkersUnavailable):
+        _search(store, 'Seattle')

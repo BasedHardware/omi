@@ -45,6 +45,7 @@ from utils.memory.decision_path_telemetry import classify_model_about
 from database.document_ids import document_id_from_seed
 from database.memory_collections import MemoryCollections
 from database.conversation_effect_fence import ConversationEffectSource
+from database.conversation_sources import visible_records
 from database.memory_apply_store import (
     CanonicalApplyWrite,
     CanonicalMemoryTombstoneConflict,
@@ -641,6 +642,7 @@ def read_canonical_memories(
     now: Optional[datetime] = None,
     budget: Optional[ListReadBudget] = None,
     as_of: Optional[datetime] = None,
+    check_search_sources: bool = False,
 ) -> List[MemoryDB]:
     """Read canonical items, optionally exposing explicit pending submissions.
 
@@ -695,6 +697,8 @@ def read_canonical_memories(
     visible = sorted(visible, key=lambda item: (-item.updated_at.timestamp(), item.memory_id))
     visible = _deduplicate_canonical_items(visible, lineage_context=items)
     paged = visible[offset : offset + limit]
+    if check_search_sources:
+        paged = visible_records(uid, paged, client=client, budget=budget)
     return [memory_item_to_memorydb(item) for item in paged]
 
 
@@ -1183,6 +1187,7 @@ def search_canonical_memories(
     budget: Optional[ListReadBudget] = None,
     owner_summary: bool = False,
     similarity_ranked: bool = False,
+    marker_budget: Optional[ListReadBudget] = None,
 ) -> List[Dict[str, Any]]:
     """Hybrid search over default-visible Short-term and Long-term memories.
 
@@ -1207,6 +1212,8 @@ def search_canonical_memories(
             db_client=client,
             device_scope_request=device_scope_request,
             as_of=as_of,
+            check_search_sources=True,
+            budget=marker_budget or budget,
         )
         return [
             {
@@ -1333,9 +1340,15 @@ def search_canonical_memories(
             score_candidates_by_words(normalized_query, reranked)
         reranked.sort(key=lambda candidate: -float(candidate.get("vector_score", 0.0)))
     reranked = reranked[:capped_limit]
+    # Check every evidence reference while we still have the authoritative
+    # items. The public search projection deliberately omits these links.
+    page = [cast(MemoryItem, candidate["item"]) for candidate in reranked]
+    visible = {item.memory_id for item in visible_records(uid, page, client=client, budget=marker_budget or budget)}
     results: List[Dict[str, Any]] = []
     for candidate in reranked:
         item = cast(MemoryItem, candidate["item"])
+        if item.memory_id not in visible:
+            continue
         results.append(
             {
                 "memory_id": item.memory_id,
