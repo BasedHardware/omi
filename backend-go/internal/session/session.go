@@ -91,6 +91,13 @@ type ObjectRef struct {
 	Generation int64
 }
 
+// StoredCopy is what the bucket has at the generation an ObjectRef names. The
+// bucket's age rule skips a copy under any hold. Held is our own hold, placed so that
+// the owner can still get the audio. Barred is any other: that audio stays closed.
+type StoredCopy struct {
+	Found, Held, Barred bool
+}
+
 // Chunk capture clocks are seconds since Unix epoch. SpeechSeconds and Result
 // are populated at settlement. Result uses the existing batch worker JSON.
 type Chunk struct {
@@ -108,6 +115,8 @@ type Chunk struct {
 	SpeechSeconds float64
 	Paid          bool
 	Kind          Kind
+	// HeldCopy says that an upload reuses a stored copy under a hold.
+	HeldCopy bool
 	// ResultRevision is the session revision that added the result, zero when unknown.
 	ResultRevision int64
 }
@@ -128,6 +137,8 @@ type Session struct {
 	Flushed             int64
 	DeletedAt           time.Time
 	SummaryAt           time.Time
+	// SummaryReopened means words joined after the session's notes were first requested.
+	SummaryReopened     bool
 	Metadata            Metadata
 	Protection          string
 	FirstFlush          bool
@@ -211,6 +222,8 @@ var (
 	ErrLease = errors.New("session: reservation absent or superseded")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
+	// ErrCopyGone means that the bucket no longer has the staged copy a chunk names.
+	ErrCopyGone = errors.New("session: staged copy gone")
 	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
 	ErrMissingBinding = errors.New("session: missing initialization binding")
 	// ErrInitializeAbsent is a missing binding with no trace of a write. Once the
@@ -230,6 +243,7 @@ type Metadata struct {
 	HoldContent       string       `json:"hold_content,omitempty"`
 	HoldPeriod        string       `json:"hold_period,omitempty"`
 	HoldRelease       string       `json:"hold_release,omitempty"`
+	HoldAcceptedAt    *time.Time   `json:"hold_accepted_at,omitempty"` // When the server took the held audio in.
 	EngineEpoch       int64        `json:"engine_epoch"`
 	PrivacyGeneration int64        `json:"privacy_generation"`
 	Language          string       `json:"language"`

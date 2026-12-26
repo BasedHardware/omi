@@ -292,6 +292,10 @@ def change(mode, image, number):
     for entry in relay["env"]:
         if entry["name"] == EDGE:
             entry["value"] = str(target)
+    source = subprocess.check_output(["git", "-C", CHART, "rev-parse", "--verify", "HEAD"], text=True).strip()
+    expected_deployment = expected["Deployment"]
+    for obj in (expected_deployment, expected_deployment["spec"]["template"]):
+        obj["metadata"].setdefault("annotations", {})["omi.ai/chart-source-commit"] = source
     values["image"] = image
     values["edgePercent"] = target
     with tempfile.TemporaryDirectory() as tmp:
@@ -302,7 +306,7 @@ def change(mode, image, number):
         require(route() == fingerprint, "route changed")
         run_upgrade(
             ["helm", "upgrade", RELEASE, CHART, "-n", NS, "--reset-values", "-f", str(path),
-             *options, "--no-hooks", "--atomic", "--wait", "--timeout", "6m",
+             "--set-string", "chartSourceCommit=" + source, *options, "--no-hooks", "--atomic", "--wait", "--timeout", "6m",
              "--post-renderer", str(Path(__file__).resolve())],
             env=os.environ | {"LISTEND_PROOF": str(proof), "LISTEND_REVISION": str(number)}, check=True,
         )

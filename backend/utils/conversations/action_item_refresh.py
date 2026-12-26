@@ -16,7 +16,9 @@ from config.action_item_identity import action_item_refresh_preserve_enabled
 from config.action_item_reminder_policy import action_item_reminder_lifecycle_allows_delivery
 from database import action_item_refresh as refresh_db
 from utils.conversations.action_item_extraction import filter_extracted_items
+from utils.conversations.export_marker import may_send_tasks
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.summary_delivery import late_reminder_passed
 from utils.executors import postprocess_executor, submit_with_context
 from utils.metrics import OMI_ACTION_ITEM_REFRESH_TOTAL
 from utils.notification_dispatch import dispatch_action_item_reminder
@@ -24,7 +26,7 @@ from utils.conversations.task_export_age import conversation_ended_at, skip_old_
 from utils.task_sync import auto_sync_action_items_batch
 
 logger = logging.getLogger(__name__)
-OUTCOMES = ('kept_existing', 'added_new', 'transferred_from_donor', 'skipped_duplicate', 'disabled')
+OUTCOMES = ('kept_existing', 'added_new', 'transferred_from_donor', 'skipped_duplicate', 'disabled', 'late_unmatched')
 
 
 def _emit(counts: dict[str, int]) -> None:
@@ -32,9 +34,22 @@ def _emit(counts: dict[str, int]) -> None:
         OMI_ACTION_ITEM_REFRESH_TOTAL.labels(outcome=outcome).inc(counts.get(outcome, 0))
     logger.info(
         'event=action_item_identity mode=preserve kept_existing=%d added_new=%d '
-        'transferred_from_donor=%d skipped_duplicate=%d disabled=%d',
+        'transferred_from_donor=%d skipped_duplicate=%d disabled=%d late_unmatched=%d',
         *(counts.get(outcome, 0) for outcome in OUTCOMES),
     )
+
+
+def count_left_alone(uid: str, conversation: Any, items: list[dict]) -> None:
+    """Count a late-words rebuild whose notes hold a task that no existing or deleted one matches.
+
+    An upper limit on conversations with a missed task: the matcher is strict, so a reworded task
+    counts too, and so does each rebuild or retry of one conversation. A failed count changes nothing.
+    """
+    try:
+        if refresh_db.has_unmatched(uid, conversation.id, items):
+            _emit({'late_unmatched': 1})
+    except Exception as error:
+        logger.warning('event=action_item_identity mode=late_count outcome=error type=%s', type(error).__name__)
 
 
 def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vectors: Callable) -> bool:
@@ -67,6 +82,8 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
 
 
 def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) -> None:
+    if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
+        return
     rows = [
         row
         for row in refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows])
@@ -78,7 +95,7 @@ def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) ->
         and not row.get('apple_reminder_id')
     ]
     for row in rows:
-        if row.get('due_at'):
+        if row.get('due_at') and not late_reminder_passed(conversation_id, row['due_at']):
             dispatch_action_item_reminder(
                 user_id=uid,
                 action_item_id=row['id'],

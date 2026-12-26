@@ -29,6 +29,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ .Release.Name }}
 spec:
   {{- if or (not .Values.autoscaling.enabled) (eq (int .Values.replicaCount) 0) }}
@@ -38,6 +42,10 @@ spec:
     matchLabels: {{ toYaml $labels | nindent 6 }}
   template:
     metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
       labels: {{ toYaml $labels | nindent 8 }}
     spec:
       automountServiceAccountToken: false

@@ -25,10 +25,10 @@ var migrations embed.FS
 // MigrationFiles returns the same immutable SQL used by Ready and Migrate.
 func MigrationFiles() embed.FS { return migrations }
 
-// CopyLookup reports, for each chunk, whether its staged audio still exists at
-// exactly the generation its row names.
+// CopyLookup reports, for each chunk, its staged audio at exactly the generation its
+// row names.
 type CopyLookup interface {
-	Stored(context.Context, queue.Admitting, []session.Chunk) ([]bool, error)
+	Stored(context.Context, queue.Admitting, []session.Chunk) ([]session.StoredCopy, error)
 }
 
 // Store persists session and chunk state in Postgres.
@@ -59,10 +59,11 @@ type Store struct {
 	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
 	observeAudioEvent func(AudioEvent)
 	custody           custodyBounds
-	// observeReleaseFailed counts a release of held audio that failed or could not compare it.
+	// observeReleaseFailed counts a releaseSettled transaction that failed.
 	observeReleaseFailed func()
-	// compareLimit replaces uploadRead and releaseRead in tests, where a busy machine must not decide.
-	compareLimit time.Duration
+	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
+	DisableRepeatCheck bool
+	observeRepeat      func(outcome string, seconds float64)
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)
@@ -70,6 +71,8 @@ type Store struct {
 	// session are still held. A lost call is offered again by OverdueAudio. Nil
 	// leaves the audio unsaved and the session owed.
 	Audio AudioRequester
+	// AudioPull leaves every save to the saver, which claims it. Audio is then asked only for what it hands back.
+	AudioPull bool
 	// AfterFence is a staging-only fault hook (SCA-9064): it runs after an upload
 	// admission passes its acceptance fence and before COMMIT. workerd sets it only
 	// from GO_BATCH_FAULT_POST_FENCE_STALL, which it refuses outside the dev

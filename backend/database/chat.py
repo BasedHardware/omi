@@ -1,4 +1,4 @@
-from database.conversation_sources import filter_chat_sources
+from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources
 from database.chat_history_window import (
     cache_aligned_history_limit as cache_aligned_history_limit,
 )
@@ -27,6 +27,7 @@ CURRENT_CHAT_SESSION_SCAN_LIMIT = 200
 
 from models.chat import Message
 from utils import encryption
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_list
 from utils.other.portability_read import (
     check_portability_read,
     iter_portability_guarded,
@@ -416,6 +417,8 @@ def get_messages(
     include_conversations: bool = False,
     app_id: Optional[str] = None,
     chat_session_id: Optional[str] = None,
+    *,
+    budget: Optional[ListReadBudget] = None,
 ) -> List[Dict[str, Any]]:
     """Return a visible chat page with offset counted only in visible rows.
 
@@ -465,7 +468,7 @@ def get_messages(
         if not hidden_row_seen:
             batch_limit = min(batch_limit, max(1, needed - scanned))
         page_query = query.start_after(cursor_snapshot) if cursor_snapshot is not None else query
-        documents = list(page_query.limit(batch_limit).stream())
+        documents = budgeted_stream_list(page_query.limit(batch_limit), budget)
         if not documents:
             break
 
@@ -490,7 +493,10 @@ def get_messages(
         if len(documents) < batch_limit:
             break
 
-    conversations_id = filter_chat_sources(uid, messages, client=db)
+    # Reaching the scan ceiling without the lookahead does not establish end of history.
+    if budget is not None and scanned >= scan_budget and len(messages) < limit:
+        raise ListReadBudgetExhausted('documents')
+    conversations_id = filter_chat_sources(uid, messages, client=db, budget=budget)
     if not include_conversations:
         return messages
 
@@ -520,6 +526,7 @@ def get_messages(
     for doc in doc_files:
         if doc.exists:
             file: Dict[str, Any] = typed_message_document(doc)
+            file.pop('document_text', None)  # read only when a question is asked about the file
             files[file['id']] = file
 
     # Attach files to messages
@@ -661,7 +668,7 @@ def iter_all_messages(uid: str, batch_size: int = 1000) -> Iterator[Dict[str, An
         cursor = snapshots[-1]
 
 
-def get_message(uid: str, message_id: str) -> tuple[Message, str] | None:
+def get_message(uid: str, message_id: str, *, public: bool = False) -> tuple[Message, str] | None:
     user_ref = db.collection('users').document(uid)
     message_ref = user_ref.collection('messages').where('id', '==', message_id).limit(1).stream()
     message_doc = next(message_ref, None)
@@ -669,7 +676,7 @@ def get_message(uid: str, message_id: str) -> tuple[Message, str] | None:
         return None
 
     row = typed_message_document(message_doc)
-    filter_chat_sources(uid, [row], client=db)
+    filter_chat_sources(uid, [row], client=db, public=public)
     message = parse_snapshot_or_none(
         Message,
         message_doc,
@@ -971,6 +978,13 @@ def get_chat_session_by_id(uid: str, chat_session_id: str) -> Optional[Dict[str,
         return _normalize_chat_session(data)
 
     return None
+
+
+def get_session_ids_with_files(uid: str, app_id: Optional[str]) -> List[str]:
+    """Sessions of one app (None = main chat) that have attachments."""
+    sessions = db.collection('users').document(uid).collection('chat_sessions')
+    query = sessions.where(filter=FieldFilter('plugin_id', '==', app_id)).select(['file_ids'])
+    return [doc.id for doc in query.stream() if typed_message_document(doc).get('file_ids')]
 
 
 def delete_chat_session(uid: str, chat_session_id: str, cascade_messages: bool = False) -> Optional[bool]:

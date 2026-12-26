@@ -584,7 +584,10 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: Colors.black), child: _page(context));
+
+  Widget _page(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -903,7 +906,7 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
     );
   }
 
-  // Calculate percentile based on actual user distribution (9,701 total users)
+  // Calculate percentile based on actual user distribution
   double _calculatePercentile(int convos) {
     if (convos >= 4000) return 0.2; // 18 users
     if (convos >= 3000) return 0.4; // 36 users

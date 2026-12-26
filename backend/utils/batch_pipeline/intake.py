@@ -63,7 +63,7 @@ from database.sync_ledger import (
 )
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.audio import AudioUnit, with_context
-from utils.batch_pipeline import frame_outcomes, wal_overlap
+from utils.batch_pipeline import frame_outcomes, pcm_overlap, wal_overlap
 from utils.batch_pipeline.capture_decode import (
     AUDIO_DECODE_FAILED_DETAIL,
     is_deterministic_decode_failure,
@@ -99,9 +99,11 @@ from utils.batch_pipeline.intake_silence import (
     intake_silence_drop_enabled,
     silence_duration,
 )
+from utils.batch_pipeline.merge import _backlog_held  # pyright: ignore[reportPrivateUsage]
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import Outbox, OutboxKind, outbox_for
 from utils.batch_pipeline import (
+    backlog_release,
     fresh_class,
     go_engine,
     go_backfill,
@@ -254,6 +256,13 @@ def _waiting_on_allowance(jobs: list[dict]) -> bool:
     return bool(waiting) and all(job.get('state') == 'allowance_held' for job in waiting)
 
 
+def _waiting_on_backlog_release(jobs: list[dict]) -> bool:
+    """Every unit is transcribed, and at least one can commit only through the metered backlog release."""
+    return all(job.get('state') in {'committed', 'result_ready'} for job in jobs) and any(
+        job.get('state') == 'result_ready' and _backlog_held(job) for job in jobs
+    )
+
+
 def _held_status(jobs: list[dict]) -> tuple[str, str | None] | None:
     """Terminal or waiting answer for uploads whose failures are all held units."""
     from config.batch_pipeline import held_terminal_status_enabled
@@ -329,8 +338,11 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
     from utils.batch_pipeline.upload_coalescing import member_status
 
     spent_redrives: list[str] = []
+    waits_for_release = False
 
     def read(tx):
+        nonlocal waits_for_release
+        waits_for_release = False
         spent_redrives.clear()  # a retried transaction reports only its own commit
         intake = tx.get('intakes', job_id)
         if not intake:
@@ -527,6 +539,7 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
         if status in {'queued', 'processing'} and not recovering and _waiting_on_allowance(jobs):
             # A new month restores allowance, but held work still needs an explicit release.
             answer.update(reason_code=ALLOWANCE_HELD_REASON_CODE, poll_after_ms=300000)
+        waits_for_release = status == 'processing' and not recovering and _waiting_on_backlog_release(jobs)
         return answer
 
     status = store.run(read)
@@ -543,6 +556,9 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
         from utils.backlog_metrics import record_transition
 
         record_transition('held_redrive_budget_spent', len(spent_redrives))
+    if waits_for_release and status is not None and (release := backlog_release.observed_state(store)):
+        # Only the interval changes: the phone keeps its copy and still reads an upload in progress.
+        return {**status, 'poll_after_ms': backlog_release.held_poll_ms(release, job_id)}
     return status
 
 
@@ -1210,8 +1226,9 @@ async def accept_upload(
             record_target=bool(target.get('record_lane_owner')),
             prior_content=bool(previous),
         )
-        if _refuses_python_intake(previous, decode, admission_store):
-            return _python_intake_refusal()
+        refused = _python_intake_refused_code(previous, decode, admission_store, conversation_id, target, routed)
+        if refused:
+            return _python_intake_refusal(refused)
         route_inputs = _upload_route_inputs(store, user, target, mode, seed, evidence)
         if route_inputs is None:
             return None
@@ -1297,7 +1314,7 @@ async def accept_upload(
             'byok_enabled': byok_enabled,
             'intake_context': intake_context,
         }
-        check_overlap = wal_overlap.eligible(
+        check_overlap = pcm_overlap.eligible(
             intake_context,
             device=client_device_id,
             platform=client_platform,
@@ -2193,7 +2210,7 @@ async def _repair_prior_upload(
     if previous.get('dispatch_protocol') == 'batch_v1' and previous.get('artifact_missing_units'):
         if python_intake_refused():
             # Go cannot repair a Python job; the client keeps its audio and retries.
-            return _python_intake_refusal()
+            return _python_intake_refusal('python_intake_refused' if decode is None else 'python_prior_content')
         # A fresh owner would lose batch checkpoint identities. Repair
         # only missing spans under the original content/job binding.
         from utils.batch_pipeline.artifact_reupload import restore_upload
@@ -2208,17 +2225,27 @@ def _expired_go_receipt(previous, repair_job_id) -> bool:
     return repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') == 'go_session_receipt'
 
 
-def _refuses_python_intake(previous, decode, admission_store) -> bool:
+def _python_intake_refused_code(previous, decode, admission_store, conversation_id, target, routed) -> str | None:
     # Go never adopts content a prior owner holds; held and journal audio stays server-side
     # (cap hold defers, journal stays claimed) and the client keeps its audio and retries.
     # A helper keeps accept_upload under Pyright's code-flow complexity limit.
-    return bool(previous or decode is not None or admission_store is not None) and python_intake_refused()
+    if not (previous or decode is not None or admission_store is not None) or not python_intake_refused():
+        return None
+    if decode is not None and admission_store is None:
+        # A held file that intake would refuse even when the owner's other held files are taken.
+        if conversation_id and (not target or target.get('deleted')):
+            return 'go_missing_target'
+        if previous:
+            return 'python_prior_content'
+        if routed and not go_backfill.supports_target(conversation_id, target):
+            return 'go_unsupported_target'
+    return 'python_intake_refused'
 
 
-def _python_intake_refusal() -> JSONResponse:
+def _python_intake_refusal(code: str = 'python_intake_refused') -> JSONResponse:
     # Intentional (BATCH_PIPELINE_PYTHON_INTAKE_REFUSE): the rollout guard must not count it as an error.
-    designed_refusal.mark_designed_refusal('python_intake_refused')
-    return sync_unavailable_response('python_intake_refused')
+    designed_refusal.mark_designed_refusal(code)
+    return sync_unavailable_response(code)
 
 
 def _repair_owner_matches(ledger: dict, job_id: object) -> bool:

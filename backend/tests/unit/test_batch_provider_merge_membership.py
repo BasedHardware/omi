@@ -44,6 +44,12 @@ STALE = 90_000.0  # More than a day after FRESH_CAPTURE: catch-up under the prov
 LAG = 'BATCH_PIPELINE_PROVIDER_FRESH_CAPTURE_LAG_SECONDS'
 
 
+def enable_paid_legacy_release(monkeypatch):
+    monkeypatch.setenv(RELEASE, 'true')
+    monkeypatch.setenv(METER, 'false')
+    monkeypatch.setattr('utils.batch_pipeline.backlog_release.paid_owner', lambda owner_id: owner_id == OWNER)
+
+
 def settle(store, segment, now=200.0):
     outcome = stage(store, Artifacts(), Vendor(), now=now).run(segment)
     assert (outcome.outcome, outcome.reason) == ('done', 'processed')
@@ -227,8 +233,7 @@ def _legacy_backlog(world, monkeypatch, count):
 
 def test_unstamped_ready_row_passes_an_unready_head_once_its_settle_is_a_head_wait_old(world, monkeypatch):
     """A row settled before the ready_at stamp has only its intent's settled_at to wait from."""
-    monkeypatch.setenv(RELEASE, 'true')
-    monkeypatch.setenv(METER, 'false')
+    enable_paid_legacy_release(monkeypatch)
     _, store = world
     monkeypatch.setenv(SWITCH, 'false')
     admit(monkeypatch, store, [item('head', 10)], 'content-head', JA)
@@ -289,8 +294,7 @@ def _project_through(store, segment):
 
 
 def test_fresh_provider_row_passes_the_owners_unstamped_backlog(world, monkeypatch):
-    monkeypatch.setenv(RELEASE, 'true')
-    monkeypatch.setenv(METER, 'false')
+    enable_paid_legacy_release(monkeypatch)
     store, names = _legacy_backlog(world, monkeypatch, 6)
     admit(monkeypatch, store, [item('new', 90)], 'content-new', JA)
     settle(store, 'new', now=200.0)
@@ -326,8 +330,7 @@ def test_backlog_release_is_off_by_default_and_only_fresh_rows_commit(world, mon
     _project_through(store, 'new2')
     assert drain(merge, 10_000.0) == []
     # Opting in releases it under the usual depth hold, appended as late captures.
-    monkeypatch.setenv(RELEASE, 'true')
-    monkeypatch.setenv(METER, 'false')
+    enable_paid_legacy_release(monkeypatch)
     rest = drain(merge, 10_001.0)
     assert [e['segment_id'] for e in rest] == names[:4]
     assert all(e['late_capture'] is True for e in rest)
@@ -353,8 +356,7 @@ def test_a_stale_capture_admitted_now_is_backlog_too(world, monkeypatch):
     settle(store, 'old', now=STALE + 100.0)
     merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=16)
     assert drain(merge, STALE + 101.0) == []
-    monkeypatch.setenv(RELEASE, 'true')
-    monkeypatch.setenv(METER, 'false')
+    enable_paid_legacy_release(monkeypatch)
     assert [e['segment_id'] for e in drain(merge, STALE + 102.0)] == ['old']
 
 
@@ -381,9 +383,9 @@ def test_gpu_catch_up_rows_are_not_held_by_the_provider_backlog_switch(monkeypat
     # The hold outlives the membership switch: rows it stamped stay eligible after it goes off.
     monkeypatch.setenv(SWITCH, 'false')
     assert _backlog_held({'stt_route': {'stt_route': 'provider'}}) is True
-    monkeypatch.setenv(RELEASE, 'true')
-    monkeypatch.setenv(METER, 'false')
-    assert _backlog_held({'stt_route': {'stt_route': 'provider'}}) is False
+    enable_paid_legacy_release(monkeypatch)
+    assert _backlog_held({'stt_route': {'stt_route': 'provider'}}) is True
+    assert _backlog_held({'stt_route': {'stt_route': 'provider'}, 'owner_id': OWNER}) is False
 
 
 def test_membership_switch_off_still_holds_the_backlog(world, monkeypatch):
@@ -397,8 +399,7 @@ def test_membership_switch_off_still_holds_the_backlog(world, monkeypatch):
     assert [e['segment_id'] for e in drain(merge, 10_000.0)] == ['new']
     assert [job(store, name)['state'] for name in names] == ['result_ready'] * 6
     # With release on, switch-off is the old plain order.
-    monkeypatch.setenv(RELEASE, 'true')
-    monkeypatch.setenv(METER, 'false')
+    enable_paid_legacy_release(monkeypatch)
     assert [e['segment_id'] for e in drain(merge, 10_001.0)] == names
 
 

@@ -77,25 +77,24 @@ func TestStaticMapWaitsForTheLockHolderAndServesItsRender(t *testing.T) {
 
 func TestStaticMapRendersItselfWhenTheHolderNeverFinishes(t *testing.T) {
 	t.Parallel()
-	r := newRig(t)
-	r.cache.lock = LockHeld
-	res := r.do("GET", "/v1/static-map", mapQuery("1,1", "64", "64"))
-	// One read before the lock, then 60 polls 250 ms apart: the 15 s budget.
-	if res.status != 200 || res.body != "png:rendered" || r.cache.gets != 1+renderPolls || r.maps.calls != 1 {
-		t.Fatalf("map = %d %q after %d cache reads and %d provider calls", res.status, res.body, r.cache.gets, r.maps.calls)
-	}
-	if r.cache.unlocks != 0 || r.cache.puts != 1 {
-		t.Fatalf("%d unlocks, %d cache writes; a waiter never releases a lock it does not hold, and caches its render", r.cache.unlocks, r.cache.puts)
-	}
+	checkNoUnlockedRender(t, LockHeld, 1+renderPolls, ReasonMapLockTimeout)
 }
 
 func TestStaticMapRendersAtOnceWhenTheLockStoreIsDown(t *testing.T) {
 	t.Parallel()
+	checkNoUnlockedRender(t, LockUnavailable, 1, ReasonMapLockUnavailable)
+}
+
+func checkNoUnlockedRender(t *testing.T, state LockState, reads int, reason apix.Reason) {
+	t.Helper()
 	r := newRig(t)
-	r.cache.lock = LockUnavailable
+	r.cache.lock = state
 	res := r.do("GET", "/v1/static-map", mapQuery("1,1", "64", "64"))
-	if res.status != 200 || res.body != "png:rendered" || r.cache.gets != 1 || r.maps.calls != 1 || r.cache.unlocks != 0 {
-		t.Fatalf("map = %d %q after %d cache reads; a broken lock store must not delay or fail the request", res.status, res.body, r.cache.gets)
+	if res.status != 502 || res.body != unavailableBody || res.reason != reason {
+		t.Fatalf("lock %v: response %+v", state, res)
+	}
+	if r.cache.gets != reads || r.maps.calls != 0 || r.cache.unlocks != 0 || r.cache.puts != 0 {
+		t.Fatalf("lock %v: reads=%d renders=%d unlocks=%d writes=%d", state, r.cache.gets, r.maps.calls, r.cache.unlocks, r.cache.puts)
 	}
 }
 

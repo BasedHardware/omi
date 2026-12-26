@@ -27,7 +27,7 @@ const (
 	coverDueTimeout        = 25 * time.Second
 )
 
-// allowanceClaim reads "<seconds|funded>:<period>.<signature>", signed over the
+// allowanceClaim reads "<seconds|funded|recording>:<period>.<signature>", signed over the
 // request and the owner proof's subject, so it cannot be moved to another owner,
 // route or proof window. Anything else is no claim.
 func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.AllowanceClaim {
@@ -38,7 +38,9 @@ func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.Al
 		return nil
 	}
 	out := &session.AllowanceClaim{Period: period}
-	if amount == "funded" {
+	// "recording" lets one recording through and says nothing about the owner's uploads. An older
+	// workerd doesn't know the word and reads the plan, where "funded" would release all held audio.
+	if amount == "funded" || amount == "recording" {
 		out.Funded = true
 	} else if n, err := strconv.ParseInt(amount, 10, 64); err != nil || n < 0 {
 		return nil
@@ -70,23 +72,29 @@ func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 // what covers it. The signed allowance decision says how much; without one workerd
 // reads the plan itself. The key makes a retry return the first call's state
 // without releasing anything again. A dry run answers the same and writes nothing,
-// so an operator can see what a release would do.
+// so an operator can see what a release would do. older also asks for older expired
+// audio, which needs the signed decision; no schedule sends it.
 func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
 	uid := proof.uid
 	var request struct {
 		Key    string `json:"key"`
 		DryRun bool   `json:"dry_run"`
+		Older  bool   `json:"older"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
-		request.Key == "" || len(request.Key) > 256 {
+		request.Key == "" || len(request.Key) > 256 || request.Older && proof.allowance == nil {
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	release, err := s.store.ReleasePaid(ctx, uid, request.Key, proof.allowance, request.DryRun)
+	releasePaid := s.store.ReleasePaid
+	if request.Older {
+		releasePaid = s.store.ReleaseOlder
+	}
+	release, err := releasePaid(ctx, uid, request.Key, proof.allowance, request.DryRun)
 	switch {
 	// An owner being deleted never gets a release; a retry would only wait out the park window.
 	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrOwnerDeleting):
@@ -100,12 +108,20 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 		}
 		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
 			"chunks", release.Chunks, "seconds", release.Seconds, "reopened", release.Reopened, "over_limit", release.OverLimit,
-			"gone", release.Gone, "already_recorded", release.Recorded, "already_recorded_seconds", release.RecordedSeconds,
+			"gone", release.Gone, "sent_again", release.SentAgain, "not_considered", release.NotConsidered,
+			"unsealed", release.Unsealed, "unproven", release.Unproven, "after_deletion", release.AfterDeletion,
+			"storage_off", release.StorageOff, "older", request.Older,
+			"already_recorded", release.Recorded, "already_recorded_seconds", release.RecordedSeconds,
 			"left_seconds", release.LeftSeconds, "dry_run", request.DryRun)
-		writeBatchCompute(w, http.StatusOK, map[string]any{
+		answer := map[string]any{
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
 			"reopened": release.Reopened, "over_limit": release.OverLimit, "already_recorded": release.Recorded,
-		})
+			"unsealed": release.Unsealed, "not_considered": release.NotConsidered,
+		}
+		if request.Older && request.DryRun { // the only call that counts them
+			answer["unproven"], answer["after_deletion"] = release.Unproven, release.AfterDeletion
+		}
+		writeBatchCompute(w, http.StatusOK, answer)
 	}
 }
 

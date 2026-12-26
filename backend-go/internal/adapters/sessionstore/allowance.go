@@ -20,12 +20,13 @@ import (
 // days, so parking stamps a deadline 6 days after the earlier of admission and
 // staging; an expired chunk fails and is no longer offered as processable. A
 // reused staged object can predate admission: a GCS generation is the object's
-// creation time in microseconds, so it bounds the staging age.
+// creation time in microseconds, so it bounds the staging age. A copy under a hold
+// is not deleted by age and does not count (reopenExpiredSQL).
 const parkedChunk = "(c.ready_at='infinity' OR c.allowance_deadline IS NOT NULL)"
 const parkDeadline = `LEAST(statement_timestamp()+interval '6 days',
- CASE WHEN c.object_generation>1000000000000000 THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END)`
-const unexpired = "(c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp())"
-const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND ` + unexpired + ` AND
+ CASE WHEN c.object_generation>1000000000000000 AND NOT COALESCE(c.metadata ? 'held_copy',false) THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END)`
+const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND
+ (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp()) AND
  (` + parkedChunk + ` OR ((c.route='gpu' OR COALESCE(c.metadata ? 'gpu_handover',false) OR COALESCE(c.metadata ? 'vendor_resend',false)) AND t.entitlement_check_at IS NOT NULL))`
 
 const visibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
@@ -72,6 +73,8 @@ type AudioPlan struct {
 	PaidUntil int64
 	NewFree   bool
 	Now       time.Time
+	// StorageOff is an owner who does not let us store their audio now.
+	StorageOff bool
 	// Claim is the edge's allowance decision for this upload. See bindClaim.
 	Claim *session.AllowanceClaim
 }
@@ -135,6 +138,26 @@ const settleReservedSQL = `WITH done AS (
  FROM done d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key RETURNING d.reserved-d.kept AS refund)
  UPDATE session_audio_reservations SET seconds=GREATEST(0,seconds-(SELECT COALESCE(sum(refund),0) FROM marked))
  WHERE uid=$1 AND request_key=$3 AND EXISTS (SELECT FROM marked)`
+
+// retakeSQL finds what a failed chunk gave back, and lets settling correct it again.
+const retakeSQL = `UPDATE session_chunks SET metadata=metadata-'free_settled'
+ WHERE uid=$1 AND chunk_key=$2 AND metadata ? 'free_settled' AND metadata ? 'free_reserved'
+ RETURNING metadata->>'free_period',(metadata->>'free_reserved')::float8`
+
+// retake reserves a failed chunk's seconds again when it gets another try, under the tenant lock.
+// Without them other audio takes its place, and its speech is published but never taken off.
+func retake(ctx context.Context, tx pgx.Tx, uid, key string) error {
+	var period string
+	var seconds float64
+	err := tx.QueryRow(ctx, retakeSQL, uid, key).Scan(&period, &seconds)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return reserve(ctx, tx, uid, grantKey+period, period, "processing", seconds)
+}
 
 // bindClaim attaches the edge's decision. "Funded" holds in any month: it has
 // no amount to charge. A seconds claim is for the month the edge read, which is
@@ -202,22 +225,22 @@ func recordClaim(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) err
 	return err
 }
 
-// ownerLeft is what the owner may still have processed this month, for every
-// caller that has no upload in hand (the Process choice and the subscription
-// view): the latest signed decision, minus everything Go has reserved this month
+// ownerLeft is what the owner may still have processed in a month, for every
+// caller that has no upload in hand (the Process choice, the release of held audio
+// and the subscription view): the latest signed decision, minus everything Go has reserved in it
 // since Python resolved it. Seconds Go settled and published are in the signed
 // number and in the reservations alike, so they come off once. Unknown when no
 // decision is current: Python's own use since then cannot be seen, so the caller
 // must not release or report from Go's reservations alone.
-func ownerLeft(ctx context.Context, tx database, uid string, plan AudioPlan) (left float64, known bool, err error) {
+func ownerLeft(ctx context.Context, tx database, uid, period string, now time.Time) (left float64, known bool, err error) {
 	var allowed, at, spent float64
 	err = tx.QueryRow(ctx, `SELECT
  COALESCE(max(seconds) FILTER (WHERE request_key=$2),-1),
  COALESCE(max(seconds) FILTER (WHERE request_key=$3),0),
  COALESCE(sum(seconds) FILTER (WHERE request_key !~ $4),0)
  FROM session_audio_reservations WHERE uid=$1 AND period=$5`,
-		uid, claimKey+plan.period(), claimAtKey+plan.period(), receiptKeys, plan.period()).Scan(&allowed, &at, &spent)
-	if err != nil || allowed < 0 || at < float64(plan.Now.Add(-claimTTL).Unix()) {
+		uid, claimKey+period, claimAtKey+period, receiptKeys, period).Scan(&allowed, &at, &spent)
+	if err != nil || allowed < 0 || at < float64(now.Add(-claimTTL).Unix()) {
 		return 0, false, err
 	}
 	return max(0, allowed-spent), true, nil
@@ -262,12 +285,17 @@ type admissionTerms struct {
 }
 
 // termsFor reads what is left for the plan, and keeps the decision it carries.
-func termsFor(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (admissionTerms, error) {
+// A funded claim on a recording speaks for that recording alone: the seconds left
+// stay with the owner's last upload.
+func termsFor(ctx context.Context, tx pgx.Tx, uid string, kind session.Kind, plan AudioPlan) (admissionTerms, error) {
 	var err error
 	if plan.funded() {
 		terms := admissionTerms{}
 		if plan.paid() {
 			terms.paidUntil = plan.PaidUntil
+		}
+		if kind != session.ExternalUpload {
+			return terms, nil
 		}
 		return terms, recordClaim(ctx, tx, uid, plan)
 	}
@@ -293,71 +321,49 @@ func termsFor(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (admis
 }
 
 // stampAdmission only sees new rows and reopened holds. A replay cannot re-arm a grant.
-// unread is releaseFitting's.
-func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, plan *AudioPlan) (unread int64, err error) {
+func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, kind session.Kind, keys []string, plan *AudioPlan) error {
 	if len(keys) == 0 {
-		return 0, nil
+		return nil
 	}
 	var terms admissionTerms
 	if plan != nil {
-		if terms, err = termsFor(ctx, tx, uid, *plan); err != nil {
-			return 0, err
+		var err error
+		if terms, err = termsFor(ctx, tx, uid, kind, *plan); err != nil {
+			return err
 		}
 	}
 	var seconds float64
-	err = tx.QueryRow(ctx, parkSQL, uid, keys, terms.capped, terms.paidUntil, terms.remaining, terms.period).Scan(&seconds)
+	err := tx.QueryRow(ctx, parkSQL, uid, keys, terms.capped, terms.paidUntil, terms.remaining, terms.period).Scan(&seconds)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if seconds > 0 && terms.receipt != "" {
-		if err := reserve(ctx, tx, uid, terms.receipt, plan.claimPeriod(), "processing", seconds); err != nil {
-			return 0, err
-		}
+		return reserve(ctx, tx, uid, terms.receipt, plan.claimPeriod(), "processing", seconds)
 	}
-	if terms.period == "" {
-		return 0, nil
-	}
-	return releaseFitting(ctx, tx, uid, terms.period, terms.remaining-seconds, nil)
-}
-
-// releaseFitting releases the oldest held audio that the owner's remaining
-// seconds cover and charges it to the month, under the tenant lock. Admission
-// reserves clip length, so audio can be held behind seconds that settling later
-// gives back. unread counts what stays held only because recorded does not have it.
-func releaseFitting(ctx context.Context, tx pgx.Tx, uid, period string, left float64, recorded map[session.IdempotencyKey]float64) (unread int64, err error) {
-	if left <= 0 {
-		return 0, nil
-	}
-	_, out, err := releaseHeld(ctx, tx, recorded, uid, false, left, 0, PaidReleaseRate, period, true)
-	if err != nil || out.Seconds <= 0 {
-		return out.OverLimit, err
-	}
-	return out.OverLimit, reserve(ctx, tx, uid, grantKey+period, period, "processing", out.Seconds)
+	return nil
 }
 
 // releaseHeldSQL paces released rows oldest first when $5>0: each becomes
 // claimable once the audio parked before it has had $5 seconds per second. $6 is
 // the month a finite release is charged to: its rows are tagged as an admission
 // under the claim is, so settling corrects them and the edge adds them back once.
-// $7 spends a finite allowance on the oldest audio first, not the newest. A chunk that can
-// show a repeat and is not in $8, the ones compared, stays held and keeps its place in line.
-// Such unread chunks are counted if comparing them could release something.
+// $7 names the only chunks to release and spends a finite allowance on the oldest
+// first. Null releases any, newest first.
 const releaseHeldSQL = `WITH held AS (
- SELECT c.chunk_key,t.entitlement_check_at IS NULL AS funded,$2::boolean OR c.capture_end_s-c.capture_start_s<=$3 AS fits,
- ` + dated + ` AND NOT ` + retained + ` AND NOT c.chunk_key=ANY($8::text[]) AS unread,
+ SELECT c.chunk_key,t.entitlement_check_at IS NULL AS funded,
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s DESC,c.chunk_key) AS seconds,
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s,c.chunk_key)-(c.capture_end_s-c.capture_start_s) AS earlier
  FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
  WHERE c.uid=$1 AND ` + heldChunk + ` AND ` + visibleSession + `
+ AND ($7::text[] IS NULL OR c.chunk_key=ANY($7))
  ), chosen AS (
  UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
  allowance_deadline=NULL,
  metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint)
  ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
- FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded AND NOT h.unread
- AND ($2 OR CASE WHEN $7::boolean THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
- SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*),
- (SELECT CASE WHEN bool_or(fits) THEN count(*) FILTER (WHERE unread) ELSE 0 END FROM held WHERE funded) FROM chosen`
+ FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
+ AND ($2 OR CASE WHEN $7 IS NOT NULL THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
+ SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`
 
 // ProcessHeld only releases the authenticated owner's currently funded rows.
 // Never clear a tenant-wide entitlement or grant permission for future uploads.
@@ -379,6 +385,12 @@ type releaseMode struct {
 // errDryRun rolls back a dry run's transaction.
 var errDryRun = errors.New("dry run")
 
+// released is what one ProcessHeld statement unparked.
+type released struct {
+	Chunks  int64
+	Seconds float64
+}
+
 // releasable is what the owner's held audio may use. A paid owner has no number,
 // and it is unknown when no current decision says.
 func releasable(ctx context.Context, tx database, uid string, plan AudioPlan) (left float64, known bool, err error) {
@@ -388,42 +400,40 @@ func releasable(ctx context.Context, tx database, uid string, plan AudioPlan) (l
 	case plan.paid():
 		return 0, true, nil
 	default:
-		return ownerLeft(ctx, tx, uid, plan)
+		return ownerLeft(ctx, tx, uid, plan.period(), plan.Now)
 	}
 }
 
 // releaseChosen unparks what the plan covers and records the answer for a replay.
-func releaseChosen(ctx context.Context, tx pgx.Tx, uid, digest string, plan AudioPlan, remaining, rate float64, recorded map[session.IdempotencyKey]float64) (PaidRelease, error) {
-	waiting, done, err := releaseHeld(ctx, tx, recorded, uid, plan.paid(), remaining, plan.PaidUntil, rate, plan.period(), false)
+func releaseChosen(ctx context.Context, tx pgx.Tx, uid, digest string, plan AudioPlan, remaining, rate float64) (state string, done released, err error) {
+	var waiting bool
+	err = tx.QueryRow(ctx, releaseHeldSQL,
+		uid, plan.paid(), remaining, plan.PaidUntil, rate, plan.period(), nil).Scan(&waiting, &done.Seconds, &done.Chunks)
 	if err != nil {
-		return done, err
+		return "", done, err
 	}
 	switch {
 	case done.Seconds > 0:
-		done.State = "processing"
-	case done.OverLimit > 0:
-		// Not all of it was compared, so the choice is still open: a retry is judged afresh.
-		done.State = "waiting_choice"
-		return done, nil
+		state = "processing"
 	case waiting:
-		done.State = "capped"
+		state = "capped"
 	default:
-		done.State = "none"
+		state = "none"
 	}
 	// The request row only answers a replay; the seconds go to the month's
 	// receipt, where settling can give back what they did not use.
 	if !plan.paid() && done.Seconds > 0 {
 		if err := reserve(ctx, tx, uid, grantKey+plan.period(), plan.period(), "processing", done.Seconds); err != nil {
-			return done, err
+			return state, done, err
 		}
 	}
-	return done, reserve(ctx, tx, uid, digest, plan.period(), done.State, 0)
+	return state, done, reserve(ctx, tx, uid, digest, plan.period(), state, 0)
 }
 
 // processHeld is ProcessHeld with a release mode.
-func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, mode releaseMode) (userstail.Backlog, PaidRelease, error) {
+func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, mode releaseMode) (userstail.Backlog, released, error) {
 	var out userstail.Backlog
-	var done PaidRelease
+	var done released
 	if err := a.Err(); err != nil {
 		return out, done, err
 	}
@@ -432,13 +442,11 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 	}
 	uid := a.Tenant()
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
-	// In the order of the release: a finite allowance goes to the newest audio.
-	recorded := s.compareHeld(ctx, a, !plan.paid(), releaseRead)
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}
-		prior := tx.QueryRow(ctx, "SELECT state FROM session_audio_reservations WHERE uid=$1 AND request_key=$2", uid, digest).Scan(&done.State)
+		prior := tx.QueryRow(ctx, "SELECT state FROM session_audio_reservations WHERE uid=$1 AND request_key=$2", uid, digest).Scan(&out.State)
 		if !errors.Is(prior, pgx.ErrNoRows) {
 			return prior
 		}
@@ -449,10 +457,10 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		if !known {
 			// No current decision: keep the audio held, record nothing, so a retry
 			// with the same key is judged afresh once the edge has spoken.
-			done.State = "waiting_choice"
+			out.State = "waiting_choice"
 			return nil
 		}
-		if done, err = releaseChosen(ctx, tx, uid, digest, plan, remaining, mode.Rate, recorded); err != nil || !mode.DryRun {
+		if out.State, done, err = releaseChosen(ctx, tx, uid, digest, plan, remaining, mode.Rate); err != nil || !mode.DryRun {
 			return err
 		}
 		return errDryRun
@@ -462,7 +470,7 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 	if mode.DryRun && errors.Is(err, errDryRun) {
 		err = nil
 	}
-	out.State, out.Exhausted = done.State, done.State == "capped"
+	out.Exhausted = out.State == "capped"
 	return out, done, err
 }
 

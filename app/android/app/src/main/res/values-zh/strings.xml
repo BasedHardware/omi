@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_updated_title">Omi 已更新</string>
+    <string name="app_updated_reconnect">打开应用即可重新连接。</string>
+</resources>

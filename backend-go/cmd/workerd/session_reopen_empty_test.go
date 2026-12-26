@@ -175,7 +175,6 @@ func TestHeldAudioReleasedDaysLaterGetsItsConversation(t *testing.T) {
 	if err != nil || len(held) != 0 {
 		t.Fatalf("held audio was attempted: %v %v", held, err)
 	}
-	f.store.Plans = &sessionstore.PlanReader{Docs: f.db.Store, Clock: clock.System{}}
 	f.scope(func(a queue.Admitting) error {
 		now := time.Now()
 		out, releaseErr := f.store.ProcessHeld(ctx, a, "release", sessionstore.AudioPlan{Plan: "unlimited", PaidUntil: now.Add(time.Hour).Unix(), Now: now})

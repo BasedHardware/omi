@@ -4,6 +4,9 @@ part of 'local_wal_sync.dart';
 
 const orphanRecoveryPassCap = 200;
 const orphanRecoveryDailyCap = 400;
+
+/// Budget entries that count against every account on this phone.
+const _anyAccountBudgetKey = '*';
 const _orphanPressureStatuses = {WalStatus.inProgress, WalStatus.miss, WalStatus.uploadRejected};
 
 // Validate the current serialized CustomSttConfig shape, without coercing or
@@ -202,6 +205,9 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     SharedPreferences? auditPrefs;
     final counts = <String, int>{};
     var result = 'completed', published = false;
+    // Rows this pass put on disk; null while a save's outcome is unknown.
+    int? returned = 0;
+    Future<void> Function(int rows)? settleBudget;
     _lastOrphanRecoveryCancelled = false;
     final cancellation = _beginOrphanCensus();
     String? fence() {
@@ -224,14 +230,13 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       final documents = await getApplicationDocumentsDirectory();
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
-      // Kept outside account preferences, which logout can clear. An interrupted
-      // in-place fsynced write leaves an unreadable budget and blocks adoption.
+      // Kept outside account preferences, which logout can clear.
       final budgetFile = File('${documents.path}/orphan_audio_recovery_budget.json');
       final budgetExists = await budgetFile.exists();
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
       if (!budgetExists) {
-        await budgetFile.writeAsString('{}', flush: true);
+        await _replaceOrphanBudget(budgetFile, const {});
         result = fence() ?? 'completed';
         if (result != 'completed') return null;
       }
@@ -290,40 +295,42 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         if (result != 'completed') return;
         // Reserve before publishing any row. A crash/save failure spends the
         // reservation conservatively, so restart cannot reset the daily cap.
+        // Every other pass is settled to the rows it returned.
         final budgetKey = sha256.convert(utf8.encode(uid)).toString();
         final now = _now().millisecondsSinceEpoch ~/ 1000;
         var spent = 0;
         final reservations = <Map<String, int>>[];
-        final budgetRaw = await budgetFile.readAsString();
+        final budgetRaw = await budgetFile.readAsBytes();
         result = fence() ?? 'completed';
         if (result != 'completed') return;
         Map<String, dynamic> budget;
         try {
-          budget = Map<String, dynamic>.from(jsonDecode(budgetRaw) as Map);
-        } catch (_) {
-          result = 'budget_unavailable';
-          return;
-        }
-        final raw = budget[budgetKey];
-        if (raw != null) {
-          try {
-            for (final entry in raw as List) {
+          budget = Map<String, dynamic>.from(jsonDecode(utf8.decode(budgetRaw)) as Map);
+          for (final key in [_anyAccountBudgetKey, budgetKey]) {
+            for (final entry in (budget[key] ?? const []) as List) {
               final at = entry['at'] as int, count = entry['count'] as int;
-              if (at > now || at < 0 || count <= 0 || count > orphanRecoveryDailyCap) {
+              if (at < 0 || count <= 0 || count > orphanRecoveryDailyCap) throw const FormatException();
+              // The clock went back. Rewriting this entry with today's date would
+              // free the limit too early once the clock is right again.
+              if (at > now) {
                 result = 'budget_unavailable';
                 return;
               }
-              if (now - at < 86400) {
-                reservations.add({'at': at, 'count': count});
-                spent += count;
-              }
+              if (now - at >= 86400) continue;
+              spent += count;
+              if (key == budgetKey) reservations.add({'at': at, 'count': count});
             }
-          } catch (_) {
-            // No released client has the pre-review fixed-window shape.
-            // Unknown/torn formats retain audio rather than resetting capacity.
-            result = 'budget_unavailable';
-            return;
           }
+        } catch (_) {
+          // Nobody can tell what today already spent. Count it as fully spent for
+          // every account, so recovery resumes in a day instead of never.
+          result = 'budget_unavailable';
+          await _replaceOrphanBudget(budgetFile, {
+            _anyAccountBudgetKey: [
+              {'at': now, 'count': orphanRecoveryDailyCap}
+            ]
+          });
+          return;
         }
         final dailyRoom = max(0, orphanRecoveryDailyCap - spent);
         final pressureRoom = max(0, maxRetainedCaptureWalCount - _orphanPendingCount());
@@ -333,11 +340,28 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         counts['passCap'] = max(0, min(candidates.length, min(dailyRoom, pressureRoom)) - orphanRecoveryPassCap);
         if (limit <= 0 || candidates.isEmpty) return;
         final reserved = min(limit, candidates.length);
-        budget[budgetKey] = [
-          ...reservations,
-          {'at': now, 'count': reserved}
-        ];
-        await budgetFile.writeAsString(jsonEncode(budget), flush: true);
+        Future<void> spend(int rows) async {
+          budget[budgetKey] = [
+            ...reservations,
+            if (rows > 0) {'at': now, 'count': rows}
+          ];
+          // Overwrite in place and pad to the old length. Truncating first could
+          // leave a torn budget, which costs a day of recovery.
+          final file = await budgetFile.open(mode: FileMode.append);
+          try {
+            final length = await file.length();
+            await file.setPosition(0);
+            await file.writeString(jsonEncode(budget).padRight(length));
+            await file.flush();
+          } finally {
+            await file.close();
+          }
+        }
+
+        await spend(reserved);
+        settleBudget = (rows) async {
+          if (rows < reserved) await spend(rows);
+        };
         result = fence() ?? 'completed';
         if (result != 'completed') return;
         // A flag response can settle while the durable budget write awaits.
@@ -419,6 +443,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
           room--;
         }
         if ((counts['adopted'] ?? 0) == 0) return;
+        returned = null;
         try {
           if (!await _saveWalsToFile(generation)) {
             rollbackUnpublished();
@@ -432,6 +457,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
           rollbackUnpublished();
           rethrow;
         }
+        returned = admitted.length;
         if (!_isCurrent(generation) || uid != SharedPreferencesUtil().uid) {
           result = 'generation_changed';
           return;
@@ -452,6 +478,11 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     } finally {
       _endOrphanCensus(cancellation);
       if (published) result = 'completed';
+      if (returned case final rows?) {
+        try {
+          await settleBudget?.call(rows);
+        } catch (_) {/* The larger reservation stays and only slows recovery. */}
+      }
       _emitOrphanRecovery(census, counts, result);
       // Publishing into Documents changes its directory stamp. Finish all
       // recovery decisions using the snapshot before writing the report.
@@ -464,6 +495,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     }
     // A failed or fenced pass must not let reclaim treat a partial walk as proof.
     return result == 'completed' ? reusable : null;
+  }
+
+  /// Whole old file or whole new one, even if the app is killed. This changes the
+  /// Documents stamp, so a pass that is about to adopt must write in place instead.
+  Future<void> _replaceOrphanBudget(File file, Map<String, Object> budget) async {
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString(jsonEncode(budget), flush: true);
+    await temp.rename(file.path);
   }
 
   bool _cloudUploadNeedsHold(SharedPreferences prefs) {

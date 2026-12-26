@@ -22,13 +22,18 @@ vi.mock('./preferences', () => ({
 }))
 vi.mock('./localAgentMemoryCache', () => ({ clearMemoryCache: h.clearMemoryCache }))
 
-import { reconcileAccountForSignIn, teardownUserData } from './authTeardown'
+import {
+  accountReady,
+  reconcileAccountForSignIn,
+  teardownUserData,
+  whenAccountReady
+} from './authTeardown'
 import { cache as memoriesCache } from './memoriesCache'
 import { cache as goalsCache } from './goalsCache'
 
 const LAST_UID_KEY = 'omi.lastSignedInUid'
 
-const wipeUserData = vi.fn(async () => {})
+const wipeUserData = vi.fn(async (_uid: string | null, _change: string) => {})
 const byokClearAll = vi.fn(async () => {})
 const byokClearCodex = vi.fn(async () => {})
 const mcpClearKey = vi.fn(async () => {})
@@ -64,9 +69,9 @@ afterEach(() => localStorage.clear())
 
 describe('teardownUserData', () => {
   it('wipes SQLite, clears caches, removes user localStorage, and clears identity prefs', async () => {
-    await teardownUserData()
+    await teardownUserData('userA', 'sign-out')
 
-    expect(wipeUserData).toHaveBeenCalledTimes(1)
+    expect(wipeUserData).toHaveBeenCalledExactlyOnceWith('userA', 'sign-out')
     // BYOK keys must be cleared so a second account can't send them (leak fix).
     expect(byokClearAll).toHaveBeenCalledTimes(1)
     expect(byokClearCodex).toHaveBeenCalledTimes(1)
@@ -92,7 +97,7 @@ describe('teardownUserData', () => {
   it('still clears caches + localStorage even if the SQLite wipe fails', async () => {
     wipeUserData.mockRejectedValueOnce(new Error('ipc down'))
 
-    await teardownUserData()
+    expect(await teardownUserData('userA', 'sign-out')).toBe(false)
 
     expect(h.invalidateConversationsCache).toHaveBeenCalledTimes(1)
     expect(localStorage.getItem('omi-chat-infinite-id')).toBeNull()
@@ -101,7 +106,7 @@ describe('teardownUserData', () => {
   it('still clears localStorage when the Claude sign-out fails', async () => {
     codingAgentSignOut.mockRejectedValueOnce(new Error('ipc down'))
 
-    await expect(teardownUserData()).resolves.toBeUndefined()
+    await expect(teardownUserData('userA', 'sign-out')).resolves.toBe(true)
 
     expect(localStorage.getItem('omi-chat-infinite-id')).toBeNull()
   })
@@ -109,7 +114,7 @@ describe('teardownUserData', () => {
   it('clears Codex even if the provider-key wipe fails', async () => {
     byokClearAll.mockRejectedValueOnce(new Error('ipc down'))
 
-    await teardownUserData()
+    await teardownUserData('userA', 'sign-out')
 
     expect(byokClearCodex).toHaveBeenCalledTimes(1)
   })
@@ -124,7 +129,7 @@ describe('teardownUserData', () => {
     localStorage.setItem('omi.cache.conversations.userA', JSON.stringify([{ id: 'c1' }]))
     localStorage.setItem('omi.cache.goals.userA', JSON.stringify([{ id: 'g-secret' }]))
 
-    await teardownUserData()
+    await teardownUserData('userA', 'sign-out')
 
     // In-memory singletons reset so a second account can't read them before refetch.
     expect(memoriesCache.list).toBeNull()
@@ -146,7 +151,7 @@ describe('reconcileAccountForSignIn — account-switch guard', () => {
 
     await reconcileAccountForSignIn('userB')
 
-    expect(wipeUserData).toHaveBeenCalledTimes(1)
+    expect(wipeUserData).toHaveBeenCalledExactlyOnceWith('userA', 'switch')
     // The prior account's BYOK keys + Gmail session are cleared before B hydrates.
     expect(byokClearAll).toHaveBeenCalledTimes(1)
     expect(byokClearCodex).toHaveBeenCalledTimes(1)
@@ -157,6 +162,55 @@ describe('reconcileAccountForSignIn — account-switch guard', () => {
     expect(localStorage.getItem(LAST_UID_KEY)).toBe('userB')
     // The uid pointer must survive teardown (it's machine-scoped, not in the
     // user-scoped key list) so the NEXT switch is still detected.
+  })
+
+  it('throws and keeps the stored uid when the wipe fails, so the next try wipes again', async () => {
+    localStorage.setItem(LAST_UID_KEY, 'userA')
+    wipeUserData.mockRejectedValueOnce(new Error('locked'))
+
+    await expect(reconcileAccountForSignIn('userB')).rejects.toThrow()
+    expect(localStorage.getItem(LAST_UID_KEY)).toBe('userA')
+    expect(h.resetOnboarding).not.toHaveBeenCalled()
+
+    await reconcileAccountForSignIn('userB')
+    expect(wipeUserData).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem(LAST_UID_KEY)).toBe('userB')
+  })
+
+  it('is ready for the new account only after the wipe finished', async () => {
+    await reconcileAccountForSignIn('userA')
+    expect(accountReady('userA')).toBe(true)
+
+    wipeUserData.mockRejectedValueOnce(new Error('locked'))
+    const ready = vi.fn()
+    void whenAccountReady('userB').then(ready)
+    await expect(reconcileAccountForSignIn('userB')).rejects.toThrow()
+    expect(accountReady('userA')).toBe(false)
+
+    let finish!: () => void
+    wipeUserData.mockReturnValueOnce(new Promise<void>((r) => (finish = r)))
+    const second = reconcileAccountForSignIn('userB')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(ready).not.toHaveBeenCalled()
+    finish()
+    await second
+    await vi.waitFor(() => expect(ready).toHaveBeenCalled())
+  })
+
+  it('finishes one account before it starts the next', async () => {
+    localStorage.setItem(LAST_UID_KEY, 'userA')
+    let finishFirst!: () => void
+    wipeUserData.mockReturnValueOnce(new Promise<void>((r) => (finishFirst = r)))
+
+    const first = reconcileAccountForSignIn('userB')
+    const second = reconcileAccountForSignIn('userC')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(wipeUserData).toHaveBeenCalledTimes(1)
+
+    finishFirst()
+    await Promise.all([first, second])
+    expect(wipeUserData).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem(LAST_UID_KEY)).toBe('userC')
   })
 
   it('does NOT wipe when the SAME uid re-authenticates (light-401 recovery)', async () => {

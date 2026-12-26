@@ -62,7 +62,7 @@ func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
 	}
 	releaseFailed, err := registerOnce(reg, prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "omi_go_batch_release_settled_failures_total",
-		Help: "Releases of held audio that failed after an upload or settlement committed, or could not compare it with the owner's recordings. A repeated failure leaves the owner's audio held.",
+		Help: "Settled chunks whose unused held audio could not be released after the settlement committed. A repeated failure leaves the owner's audio held.",
 	}))
 	if err != nil {
 		return err
@@ -88,6 +88,28 @@ func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
 		}
 		if e.Vendor == string(session.Modulate) || e.Vendor == string(session.Soniox) {
 			vendor.WithLabelValues(e.Vendor, e.VendorOutcome).Add(e.Seconds)
+		}
+	}
+	return s.registerRepeatChecks(reg)
+}
+
+func (s *Store) registerRepeatChecks(reg *prometheus.Registry) error {
+	decisions, err := registerOnce(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_repeat_checks_total", Help: "Pending file speech checks at usage publication.",
+	}, []string{"outcome"}))
+	if err != nil {
+		return err
+	}
+	dropped, err := registerOnce(reg, prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_go_batch_repeat_seconds_total", Help: "Speech seconds excluded because a live recording already has the audio.",
+	}))
+	if err != nil {
+		return err
+	}
+	s.observeRepeat = func(outcome string, seconds float64) {
+		decisions.WithLabelValues(outcome).Inc()
+		if outcome == "repeat" {
+			dropped.Add(seconds)
 		}
 	}
 	return nil

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 /**
  * The background half of notification routing.
@@ -74,6 +74,41 @@ async function clickTarget(navigateTo: string): Promise<string> {
   await Promise.all(waited);
   return openedUrls[0] ?? '';
 }
+
+describe('firebase messaging service worker log', () => {
+  it('leaves out what a message says', () => {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const shown: string[] = [];
+    const log = vi.fn();
+    let receive = (_payload: unknown) => {};
+    const source = readFileSync(templatePath, 'utf8');
+    new Function('self', 'clients', 'firebase', 'importScripts', 'console', source)(
+      {
+        location: { origin: ORIGIN },
+        registration: { showNotification: (title: string) => shown.push(title) },
+        addEventListener: (type: string, handler: (event: unknown) => void) =>
+          listeners.set(type, handler),
+      },
+      { matchAll: async () => [], openWindow: async () => {} },
+      {
+        initializeApp: () => {},
+        messaging: () => ({
+          onBackgroundMessage: (handler: typeof receive) => (receive = handler),
+        }),
+      },
+      () => {},
+      { log },
+    );
+    receive({ notification: { title: 'private' }, data: {} });
+    listeners.get('push')?.({ data: { json: () => 'private' } });
+    listeners.get('notificationclick')?.({
+      notification: { title: 'private', data: {}, close: () => {} },
+      waitUntil: () => {},
+    });
+    expect(shown).toEqual(['private']);
+    expect(log).not.toHaveBeenCalled();
+  });
+});
 
 describe('firebase messaging service worker routing', () => {
   it('opens a backgrounded recap notification on the timeline', async () => {

@@ -101,7 +101,7 @@ func requiresPlan(chunks []session.Chunk) bool {
 
 func validateUpload(a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) (session.Kind, error) {
 	kind, known := details.Kind.Normalize()
-	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
+	if handle == "" || len(chunks) == 0 && len(details.Covered) == 0 || len(chunks) > 128 || details.Files < 1 ||
 		(details.Lane != "fresh" && details.Lane != "backfill") || !known {
 		return "", session.ErrStoreEnvelope
 	}
@@ -160,8 +160,8 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		s.ObserveCompleted("silent", out.silent)
 	}
 	s.observeAdmissions(out, err)
-	if err == nil && out.unread > 0 {
-		s.releaseCompared(ctx, a, uploadRead)
+	if err == nil && out.inserted && plan != nil && plan.metered() {
+		s.releaseSettled(ctx, a, plan.claimPeriod())
 	}
 	return out.chunks, out.inserted && err == nil, err
 }
@@ -223,13 +223,12 @@ type admittedUpload struct {
 	inserted bool
 	silent   int
 	routes   []session.Route
-	unread   int64 // stampAdmission's
 	audioSeconds
 }
 
 func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
-	if err := s.lockAdmission(ctx, tx, uid); err != nil {
+	if err := s.lockUpload(ctx, tx, uid); err != nil {
 		return out, err
 	}
 	var sealed bool
@@ -281,8 +280,7 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
-	var err error
-	if out.unread, err = stampAdmission(ctx, tx, uid, pending, plan); err != nil {
+	if err := stampAdmission(ctx, tx, uid, details.Kind, pending, plan); err != nil {
 		return out, err
 	}
 	if details.Kind == session.ExternalUpload {

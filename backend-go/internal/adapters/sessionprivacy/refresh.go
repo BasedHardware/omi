@@ -19,11 +19,13 @@ const privacyCollection = "batch_pipeline_privacy"
 // Each pass reads one slice, so a lost notice is found within four hours.
 const refreshSlices = 24
 
-// The bucket's age rule removes staged audio after at most 21 days, whatever
-// object_uri still says. A copy replaced by a later upload is younger than
-// received_at, and its generation is its creation time in microseconds. A
-// scheduled purge needs no further notice. LATERAL keeps the owner's own key
-// range as the only way into session_chunks.
+// The bucket's age rule removes staged audio after at most 21 days, whatever object_uri
+// still says, but skips a copy under our temporary hold. A hold of 60 days that is placed on the
+// last of them ends on day 81. One without an end can outlast this window: the release of such
+// audio reads the setting itself (sessionstore's ReleaseOlder). A copy replaced by a later upload
+// is younger than received_at, and its generation is its creation time in microseconds. A
+// scheduled purge needs no further notice. LATERAL keeps the owner's own key range as the only
+// way into session_chunks.
 const refreshOwnersSQL = `
 		SELECT uid FROM session_chunks WHERE state IN ('pending','reserved')
 		UNION
@@ -35,7 +37,7 @@ const refreshOwnersSQL = `
 		SELECT q.uid COLLATE "C" FROM queue_tenants q CROSS JOIN LATERAL (
 			SELECT FROM session_chunks c WHERE c.uid=q.uid COLLATE "C" AND c.object_uri IS NOT NULL
 			  AND c.staging_purge_at IS NULL AND GREATEST(c.received_at,to_timestamp(c.object_generation/1000000.0))
-			    >clock_timestamp()-interval '22 days' LIMIT 1) retained
+			    >clock_timestamp()-interval '82 days' LIMIT 1) retained
 		WHERE mod(hashtext(q.uid)::bigint+2147483648, 24)=$1`
 
 // Refresh reads one projection per owner with active work or deferred staging cleanup,
@@ -91,7 +93,7 @@ func readProjection(ctx context.Context, docs *docstore.Store, uid string) (map[
 	rows, err := docs.ScanCollection(ctx, docstore.GroupScan{
 		Collection: privacyCollection, Limit: 1,
 		Filters: []docstore.Filter{{Field: "go_owner_key", Operator: "==", Value: key}},
-		Fields:  []string{"generation", "memo_token", "go_revision", "blocked", "purging", "go_user_refused", "go_deletion_refused", "go_deleting"},
+		Fields:  []string{"generation", "memo_token", "go_revision", "blocked", "purging", "go_user_refused", "go_sync_off", "go_deletion_refused", "go_deleting"},
 	})
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -102,7 +104,7 @@ func readProjection(ctx context.Context, docs *docstore.Store, uid string) (map[
 	}
 	// Older projections may omit flags. A malformed flag must never be
 	// interpreted as a restore and cancel a pending owner purge.
-	for _, name := range []string{"blocked", "go_deleting", "purging", "go_user_refused", "go_deletion_refused"} {
+	for _, name := range []string{"blocked", "go_deleting", "purging", "go_user_refused", "go_sync_off", "go_deletion_refused"} {
 		if value, present := fields[name]; present {
 			if _, ok := value.(bool); !ok {
 				return nil, errors.New("invalid session privacy flag")
@@ -126,6 +128,28 @@ func OwnerPending(ctx context.Context, docs *docstore.Store, uid string) (bool, 
 		fields["go_user_refused"] != true && fields["go_deletion_refused"] != true, nil
 }
 
+// owner names the account of one unfenced settings read. The caller's context bounds it.
+type owner string
+
+func (owner) Err() error       { return nil }
+func (o owner) Tenant() string { return string(o) }
+
+// protectionAllows reports whether the account itself still allows Go, whatever reason the
+// projection holds. A Python server without go_sync_off moves an account to E2EE and leaves the
+// old reason behind.
+func protectionAllows(ctx context.Context, docs *docstore.Store, uid string) (bool, error) {
+	// Less than the three seconds a refresh gives one owner, so a refusal can still be stored.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var user map[string]any
+	found, err := docs.ReadTenantRoot(ctx, owner(uid), []string{"data_protection_level", "migration_status"}, &user)
+	if err != nil || !found {
+		return false, err
+	}
+	level, set := user["data_protection_level"]
+	return user["migration_status"] == nil && (!set || level == "standard" || level == "enhanced"), nil
+}
+
 func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid string) error {
 	fields, err := readProjection(ctx, docs, uid)
 	if err != nil || fields == nil {
@@ -136,7 +160,20 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 		return errors.New("invalid session privacy projection")
 	}
 	deleting := fields["blocked"] == true || fields["go_deleting"] == true
-	refused := deleting || fields["purging"] == true || fields["go_user_refused"] == true || fields["go_deletion_refused"] == true
+	restorable := fields["purging"] == true || fields["go_deletion_refused"] == true
+	policy := fields["go_user_refused"] == true
+	// Cloud sync off alone refuses only new uploads. During a deletion grace period it must not
+	// end work that a restore would resume.
+	syncOff := policy && !deleting && fields["go_sync_off"] == true
+	if syncOff {
+		allows, err := protectionAllows(ctx, docs, uid)
+		// A grace period or a cleanup refuses this owner whatever the account says, so it does not
+		// wait for the account. A later refresh can still add the audio cleanup at this revision.
+		if err != nil && !restorable {
+			return err
+		}
+		syncOff = allows || err != nil
+	}
 	var generation int64
 	if stored, ok := fields["generation"].(int64); ok {
 		generation = stored
@@ -146,8 +183,9 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 		token = stored
 	}
 	return s.Apply(ctx, Notice{
-		UID: uid, Revision: revision, Generation: generation, MemoToken: token, Refused: refused, Deleting: deleting,
-		PurgeStaging: !deleting && fields["go_user_refused"] == true,
+		UID: uid, Revision: revision, Generation: generation, MemoToken: token,
+		Refused: deleting || restorable || policy && !syncOff, Deleting: deleting,
+		PurgeStaging: policy && !deleting && (!syncOff || !restorable),
 	})
 }
 

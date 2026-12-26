@@ -34,7 +34,7 @@ func (p *PlanReader) read(ctx context.Context, a queue.Admitting) (AudioPlan, er
 			return rules.ErrSubscription
 		}
 		observed, err := rules.ObserveAccountPlan(user, now)
-		plan = AudioPlan{Plan: observed.ID, PaidUntil: observed.PaidUntil, NewFree: observed.NewFree, Now: now}
+		plan = AudioPlan{Plan: observed.ID, PaidUntil: observed.PaidUntil, NewFree: observed.NewFree, Now: now, StorageOff: storageOff(user)}
 		return err
 	})
 	return plan, err
@@ -132,9 +132,18 @@ type PaidRelease struct {
 	Chunks  int64
 	Seconds float64
 	// Reopened of the Chunks had expired. OverLimit more wait for another call.
-	// Gone more had expired and their stored copy no longer exists. They are
-	// counted only for a release under the edge's allowance decision.
-	Reopened, OverLimit, Gone int64
+	// Gone more had expired without a stored copy a worker will be able to read: it
+	// was deleted, its age says it is about to be, or it is under a hold that is not ours. SentAgain more had expired and
+	// the owner's other audio covers their time. NotConsidered more had expired and
+	// this call did not look at them, nor does it ask for another. These are
+	// counted only for a release under the edge's allowance decision. Unsealed more, of
+	// older audio, stay closed: a conversation stores them without proof of its words.
+	// Unproven more, of older audio, stay closed because their time is a guess, a receipt
+	// is missing or a deletion may be theirs; their copy may be gone. AfterDeletion of them stay
+	// closed because of a deletion. Only a dry run counts them.
+	Reopened, OverLimit, Gone, SentAgain, NotConsidered, Unsealed, Unproven, AfterDeletion int64
+	// StorageOff is an owner whose storage setting is off, the reason why ReleaseOlder released nothing.
+	StorageOff bool
 	// Recorded more were set aside: the owner's conversations already have
 	// RecordedSeconds of them. LeftSeconds of them were in no conversation.
 	Recorded                     int64
@@ -147,9 +156,22 @@ type PaidRelease struct {
 // returns its first state and releases nothing. A dry run reports the same
 // answer and writes nothing.
 //
+// An owner who has switched storage off since still gets the audio they had sent transcribed (#30426).
+//
 // The edge's signed allowance decision, when it sent one, replaces the plan read
 // here, and audio that expired while held is released too if Copies still finds it.
 func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session.AllowanceClaim, dryRun bool) (PaidRelease, error) {
+	return s.releasePaid(ctx, uid, key, claim, false, dryRun)
+}
+
+// ReleaseOlder is ReleasePaid that also releases older expired audio (expiredFence).
+// Nothing calls it by itself: every such release names its owner. While the owner's storage is
+// off it releases nothing, whether or not the notice of it arrived here. The state is then "none".
+func (s *Store) ReleaseOlder(ctx context.Context, uid, key string, claim *session.AllowanceClaim, dryRun bool) (PaidRelease, error) {
+	return s.releasePaid(ctx, uid, key, claim, true, dryRun)
+}
+
+func (s *Store) releasePaid(ctx context.Context, uid, key string, claim *session.AllowanceClaim, older, dryRun bool) (PaidRelease, error) {
 	out := PaidRelease{State: "unpaid"}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		a := sc.Admitting()
@@ -160,21 +182,20 @@ func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session
 		if err != nil {
 			return err
 		}
+		if older && plan.StorageOff {
+			out = PaidRelease{State: "none", StorageOff: true}
+			return nil
+		}
 		if bindClaim(&plan, claim); plan.Claim != nil {
-			out, err = s.releaseCovered(ctx, a, key, plan, dryRun)
+			out, err = s.releaseCovered(ctx, a, key, plan, older, dryRun)
 			return err
 		}
 		if !plan.paid() {
 			return nil
 		}
-		if _, out, err = s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun}); err != nil || out.State != "waiting_choice" {
-			return err
-		}
-		if out.Recorded == 0 {
-			return errNotCompared // the caller asks again with the same key
-		}
-		out.State = "capped"
-		return nil
+		backlog, done, err := s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun})
+		out = PaidRelease{State: backlog.State, Chunks: done.Chunks, Seconds: done.Seconds}
+		return err
 	})
 	return out, err
 }
