@@ -127,6 +127,9 @@ func (b Batch) OrdinaryWAL() bool {
 }
 
 func (p Ports) submitUpload(ctx context.Context, c apix.Call, b Batch, files []clip, intake UploadIntake, repair, trusted bool) output {
+	if p.DeletedTime != nil && p.DeletedTime(ctx, c) {
+		return output{ForwardUpload: true}
+	}
 	ordinary := b.OrdinaryWAL()
 	shape := b
 	shape.Session = ""

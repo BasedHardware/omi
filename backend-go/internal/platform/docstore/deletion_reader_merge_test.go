@@ -5,11 +5,13 @@ import (
 	"net"
 	"path"
 	"testing"
+	"time"
 
 	"cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -19,6 +21,18 @@ type mergeChains struct {
 	firestorepb.UnimplementedFirestoreServer
 	cards map[string]string
 	fail  string
+	// deletedAt is the end of the time the owner deleted, if any. reads counts how often it was asked for.
+	deletedAt time.Time
+	reads     int
+}
+
+func (s *mergeChains) deletionTime(name string) *firestorepb.Document {
+	when := &firestorepb.Value{ValueType: &firestorepb.Value_TimestampValue{TimestampValue: timestamppb.New(s.deletedAt)}}
+	span := &firestorepb.Value{ValueType: &firestorepb.Value_MapValue{MapValue: &firestorepb.MapValue{Fields: map[string]*firestorepb.Value{"end": when, "set_at": when}}}}
+	return &firestorepb.Document{Name: name, Fields: map[string]*firestorepb.Value{
+		"version": {ValueType: &firestorepb.Value_IntegerValue{IntegerValue: 1}},
+		"spans":   {ValueType: &firestorepb.Value_ArrayValue{ArrayValue: &firestorepb.ArrayValue{Values: []*firestorepb.Value{span}}}},
+	}}
 }
 
 func (s *mergeChains) BatchGetDocuments(req *firestorepb.BatchGetDocumentsRequest, stream firestorepb.Firestore_BatchGetDocumentsServer) error {
@@ -33,6 +47,12 @@ func (s *mergeChains) BatchGetDocuments(req *firestorepb.BatchGetDocumentsReques
 				"sync_merged_into": {ValueType: &firestorepb.Value_StringValue{StringValue: target}},
 			}}}
 		}
+		if kind == "deletion_times" {
+			s.reads++
+			if !s.deletedAt.IsZero() {
+				reply.Result = &firestorepb.BatchGetDocumentsResponse_Found{Found: s.deletionTime(name)}
+			}
+		}
 		if err := stream.Send(reply); err != nil {
 			return err
 		}
@@ -43,11 +63,70 @@ func (s *mergeChains) BatchGetDocuments(req *firestorepb.BatchGetDocumentsReques
 // One part was merged into a card that is gone, the other is alive after two merges.
 // A failed read says nothing about the live part, so the answer must not be the final one.
 func TestFailedReadIsNotReportedAsAMissingCard(t *testing.T) {
+	chains := &mergeChains{cards: map[string]string{"lost": "gone", "first": "second", "second": "third", "third": ""}}
+	reader := openDeletionReader(t, chains)
+	check := func(ids ...string) (bool, error) {
+		var parts []docstore.DeletionBinding
+		for _, id := range ids {
+			parts = append(parts, docstore.DeletionBinding{IDs: []string{id}})
+		}
+		return reader.Deleted(t.Context(), &alive{tenant: "owner"}, parts)
+	}
+	if deleted, err := check("lost"); deleted || !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("missing card alone: %v %v", deleted, err)
+	}
+	if deleted, err := check("lost", "first"); deleted || err != nil {
+		t.Fatalf("live part left: %v %v", deleted, err)
+	}
+	chains.fail = "third"
+	if deleted, err := check("lost", "first"); deleted || err == nil || errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("failed read: %v %v", deleted, err)
+	}
+}
+
+// Sound from the time its owner deleted waits before a vendor call. It is never reported as deleted.
+func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
+	deletedAt := time.Now().Add(-time.Hour)
+	chains := &mergeChains{cards: map[string]string{"card": "", "from": "card"}, deletedAt: deletedAt}
+	reader := openDeletionReader(t, chains)
+	owner := &alive{tenant: "owner"}
+	chunk := func(age time.Duration) []docstore.DeletionBinding {
+		start := float64(deletedAt.Add(-age).Unix())
+		return []docstore.DeletionBinding{{IDs: []string{"from"}, Start: start, End: start + 30}}
+	}
+	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || chains.reads != 0 || reader.TimeSet(t.Context(), owner) {
+		t.Fatalf("off: %v %v, %d reads", gone, err, chains.reads)
+	}
+	reader.Time = docstore.DeletedTimeCount
+	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || chains.reads != 1 {
+		t.Fatalf("count: %v %v, %d reads", gone, err, chains.reads)
+	}
+	reader.Time = docstore.DeletedTimeOn
+	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || !errors.Is(err, docstore.ErrSpanOverlap) {
+		t.Fatalf("old chunk: %v %v", gone, err)
+	}
+	if gone, err := reader.Deleted(t.Context(), owner, chunk(-time.Minute)); gone || err != nil {
+		t.Fatalf("new chunk: %v %v", gone, err)
+	}
+	if !reader.TimeSet(t.Context(), owner) {
+		t.Fatal("the upload door was not told")
+	}
+	chains.deletedAt = time.Time{}
+	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || reader.TimeSet(t.Context(), owner) {
+		t.Fatalf("taken back: %v %v", gone, err)
+	}
+	chains.fail = "current"
+	if !reader.TimeSet(t.Context(), owner) {
+		t.Fatal("a failed read must leave the upload to Python")
+	}
+}
+
+func openDeletionReader(t *testing.T, chains *mergeChains) *docstore.DeletionReader {
+	t.Helper()
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	chains := &mergeChains{cards: map[string]string{"lost": "gone", "first": "second", "second": "third", "third": ""}}
 	server := grpc.NewServer()
 	firestorepb.RegisterFirestoreServer(server, chains)
 	done := make(chan error, 1)
@@ -67,21 +146,5 @@ func TestFailedReadIsNotReportedAsAMissingCard(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	check := func(ids ...string) (bool, error) {
-		var parts []docstore.DeletionBinding
-		for _, id := range ids {
-			parts = append(parts, docstore.DeletionBinding{IDs: []string{id}})
-		}
-		return reader.Deleted(t.Context(), &alive{tenant: "owner"}, parts)
-	}
-	if deleted, err := check("lost"); deleted || !errors.Is(err, docstore.ErrPath) {
-		t.Fatalf("missing card alone: %v %v", deleted, err)
-	}
-	if deleted, err := check("lost", "first"); deleted || err != nil {
-		t.Fatalf("live part left: %v %v", deleted, err)
-	}
-	chains.fail = "third"
-	if deleted, err := check("lost", "first"); deleted || err == nil || errors.Is(err, docstore.ErrPath) {
-		t.Fatalf("failed read: %v %v", deleted, err)
-	}
+	return reader
 }

@@ -29,9 +29,11 @@ from models.import_job import ImportJob, ImportJobStatus, ImportSourceType
 from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
 from utils import cloud_tasks
+from utils import deleted_time_counts
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.projection_payload import omit_null_processing_state
 from utils.executors import db_executor, run_blocking, storage_executor, submit_with_context
+from utils.observability.deleted_time import Site
 from utils.notification_dispatch import (
     NotificationDispatchStatus,
     NotificationIntent,
@@ -365,6 +367,8 @@ def _import_single_lifelog(zf: ZipFile, lifelog_path: str, uid: str, language_co
     if not segments:
         return 'empty'
 
+    if started_at is not None:
+        deleted_time_counts.count(uid, started_at, None, site=Site.TEXT)
     conversation_id = conversation_id_for_lifelog(uid, lifelog_path, started_at=started_at)
 
     if segments and started_at:

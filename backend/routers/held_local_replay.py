@@ -22,7 +22,9 @@ from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_store import FirestoreStore
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline.artifact_policy import artifacts_for
+from utils import deleted_time_counts
 from utils.executors import db_executor, run_blocking, storage_executor
+from utils.observability.deleted_time import Site
 from utils.other import endpoints as auth
 from utils.sync.held_local_replay import (
     HeldUnitConflict,
@@ -156,6 +158,7 @@ def _run_download(uid: str, namespace: str, segment_id: str) -> bytes:
 
 
 def _run_commit(uid: str, namespace: str, body: HeldLocalCommitRequest) -> HeldLocalCommitResponse:
+    deleted_time_counts.count(uid, body.started_at, body.finished_at, site=Site.TEXT)
     res = commit_held_local_transcript(
         uid,
         segment_ids=body.segment_ids,

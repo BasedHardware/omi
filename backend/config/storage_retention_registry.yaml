@@ -32,6 +32,7 @@ firestore_collections:
   files: {"retention_class": "user_data", "notes": "User attached files"}
   fcm_tokens: {"retention_class": "user_data", "notes": "User push notification tokens"}
   deleted_conversations: {"retention_class": "internal_ttl:30d", "notes": "Soft-deleted conversation tombstones"}
+  deletion_times: {"retention_class": "user_data", "notes": "One document per account under users/{uid}: the period, or everything so far, that the owner deleted, so older sound does not come back. Times, case number and who set it, no content"}
   account_deletions: {"retention_class": "internal_ttl:90d", "notes": "Account deletion orchestration receipts", "owner": "code"}
   go_session_erase_gates: {"retention_class": "internal_ttl:1d", "notes": "Go session erase gate: deleted on release; expires after 20 s and the next cleanup of the owner replaces and deletes a leftover", "owner": "code"}
   session_audio_purge_jobs: {"retention_class": "internal_ttl:2d", "notes": "Erasures a delete, a manual merge or a playable-audio save owes for audio that lands late. Holds a plain uid and conversation ids. No TTL policy: the save or its runner deletes the row, within about 25 hours, or later under a legal hold or failures. Rows outlive an account wipe until drained, because a write can land after it", "owner": "code"}

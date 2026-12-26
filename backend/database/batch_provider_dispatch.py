@@ -6,7 +6,8 @@ into are still wanted by the owner. The outcomes are shared with the Go sender:
 - ``deleted``: a tombstone, purge mark or erased mark on any link, or the whole piece lies in deleted time.
   Final for this piece.
 - ``span_overlap``: only part of the piece is deleted time, or a card made from it is being deleted. It waits:
-  sending it would leak that part.
+  sending it would leak that part. Sound from a time the account's owner deleted waits here too
+  (``config.deleted_time``): a recorder's date is never proof enough to erase it.
 - ``span_unknown``: some time was deleted but the piece or the cut has no usable bounds. It waits.
 - ``unavailable``: a failed read, or a merge chain that is broken, loops or is too long. It waits.
 """
@@ -14,9 +15,13 @@ into are still wanted by the owner. The outcomes are shared with the Go sender:
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import math
+import time
 
+from config import deleted_time
 from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_pipeline_privacy import _assert_active_account  # pyright: ignore[reportPrivateUsage]
+from database.deleted_time import reference as deleted_time_reference
+from utils.observability.deleted_time import Site, observe
 from utils.observability.reasons import DispatchRefusalReason
 
 FIELDS = [
@@ -28,6 +33,7 @@ FIELDS = [
     'deleted_spans',
     'claims',
 ]
+DELETED_TIME_FIELDS = ['version', 'spans']
 MAX_ROUNDS = 8
 MAX_IDS = 256
 READ_SECONDS = 3
@@ -51,7 +57,7 @@ def check_dispatch(client, item, job, *, seconds: float = 0.0) -> None:
     ``seconds`` is the measured length of the audio about to leave. A decoder may find more than was declared.
     """
     try:
-        spans, pending = _deleted_time(client, item, job)
+        spans, pending, account = _deleted_time(client, item, job)
         bounds = _bounds(item, seconds)
         outcome = span_outcome(bounds, spans)
         if pending and outcome != DispatchRefusalReason.DELETED:
@@ -64,12 +70,38 @@ def check_dispatch(client, item, job, *, seconds: float = 0.0) -> None:
             # A recording's own units come from kept pieces, never from the decoder that sets a receipt time.
             if not (job.get('projection_binding') or {}).get('native_record'):
                 outcome = DispatchRefusalReason.SPAN_UNKNOWN
+        if outcome is None:
+            outcome = _account_outcome(account, bounds)
     except DispatchBlocked:
         raise
     except Exception as error:
         raise DispatchBlocked(DispatchRefusalReason.UNAVAILABLE) from error
     if outcome is not None:
         raise DispatchBlocked(outcome, inside_live=outcome == DispatchRefusalReason.DELETED)
+
+
+def _account_outcome(document: dict | None, bounds: tuple[int, int] | None) -> DispatchRefusalReason | None:
+    """Whether the time this owner deleted keeps the piece waiting. It never ends a piece."""
+    mode = deleted_time.mode()
+    if mode is deleted_time.Mode.OFF or document is None:
+        return None
+    verdict = None
+    try:
+        spans = deleted_time.parse_spans(document)
+        start, end = bounds or (None, None)
+        verdict = deleted_time.judge(
+            spans,
+            None if start is None else start / 1e6,
+            None if start is None or end is None else (end - start) / 1e6,
+            trusted=bounds is not None,
+            now=time.time(),
+        )
+    except deleted_time.DeletedTimeUnreadable:
+        pass
+    observe(Site.SEND, mode, verdict)
+    if mode is deleted_time.Mode.COUNT or verdict is deleted_time.Verdict.KEEP:
+        return None
+    return DispatchRefusalReason.SPAN_UNKNOWN if verdict is None else DispatchRefusalReason.SPAN_OVERLAP
 
 
 def span_outcome(bounds: tuple[int, int] | None, spans: list) -> DispatchRefusalReason | None:
@@ -121,8 +153,9 @@ def _bounds(item, measured: float) -> tuple[int, int] | None:
     return round(start * 1e6), round((start + seconds) * 1e6)
 
 
-def _deleted_time(client, item, job) -> tuple[list, list]:
-    """Published deleted spans, and the claims of deleted cards whose spans are not published yet."""
+def _deleted_time(client, item, job) -> tuple[list, list, dict | None]:
+    """Published deleted spans, the claims of deleted cards whose spans are not published yet, and the
+    account's own deleted time."""
     binding = job.get('projection_binding') or {}
     target = binding.get('target_conversation_id')
     required = set()
@@ -138,7 +171,7 @@ def _deleted_time(client, item, job) -> tuple[list, list]:
     for _ in range(MAX_ROUNDS):
         if len(cards) + len(claimed) > MAX_IDS or None in required:
             break
-        rows, marked = _read(client, item.owner_id, cards, claimed)
+        rows, marked, account = _read(client, item.owner_id, cards, claimed)
         walk = _walk(roots, rows, marked)
         if not (walk.reached <= cards and walk.claimed <= claimed):
             cards, claimed = walk.reached, walk.claimed
@@ -147,12 +180,13 @@ def _deleted_time(client, item, job) -> tuple[list, list]:
         if walk.broken or not (required | walk.targets) <= rows.keys():
             break
         pending = [c for c in walk.claims if c is None or c['conversation_id'] in marked]
-        return walk.spans, pending
+        return walk.spans, pending, account
     raise DispatchBlocked(DispatchRefusalReason.UNAVAILABLE)
 
 
-def _read(client, uid, cards, claimed) -> tuple[dict, set]:
-    """``{id: row}`` of the cards that exist, and which cards and claimed cards carry a delete mark."""
+def _read(client, uid, cards, claimed) -> tuple[dict, set, dict | None]:
+    """``{id: row}`` of the cards that exist, which cards and claimed cards carry a delete mark, and the
+    account's deleted time."""
     user = client.collection('users').document(uid)
     account = client.collection('account_deletions').document(uid)
     refs = {account.path: account}
@@ -162,18 +196,23 @@ def _read(client, uid, cards, claimed) -> tuple[dict, set]:
                 raise ValueError('invalid source')
             ref = user.collection(collection).document(cid)
             refs[ref.path] = ref
-    rows, marked = {}, set()
-    for snap in client.get_all(list(refs.values()), field_paths=FIELDS, retry=None, timeout=READ_SECONDS):
+    fields, rows, marked, deleted = FIELDS, {}, set(), None
+    if deleted_time.mode() is not deleted_time.Mode.OFF:
+        ref = deleted_time_reference(client, uid)
+        refs[ref.path], fields = ref, FIELDS + DELETED_TIME_FIELDS
+    for snap in client.get_all(list(refs.values()), field_paths=fields, retry=None, timeout=READ_SECONDS):
         ref = refs.pop(snap.reference.path)
         if ref.path == account.path:
             _assert_active_account(snap)
+        elif ref.parent.id == deleted_time.COLLECTION:
+            deleted = snap.to_dict() if snap.exists else None
         elif snap.exists and ref.parent.id == 'deleted_conversations':
             marked.add(ref.id)
         elif snap.exists:
             rows[ref.id] = snap.to_dict() or {}
     if refs:
         raise ValueError('incomplete read')
-    return rows, marked
+    return rows, marked, deleted
 
 
 def _valid(cid) -> bool:

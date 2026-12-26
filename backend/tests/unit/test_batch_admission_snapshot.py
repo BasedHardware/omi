@@ -13,6 +13,7 @@ from google.cloud.firestore_v1 import _helpers
 from google.cloud.firestore_v1.types import BatchGetDocumentsResponse, Document
 import pytest
 
+from config.deleted_time import DeletedSpan
 from database import batch_pipeline_privacy as privacy, batch_pipeline_store as stores
 from tests.unit.test_batch_pipeline_admission import setup, tokens
 from utils.batch_pipeline import admission
@@ -397,3 +398,32 @@ async def test_retained_record_gpu_lease_rechecks_even_sealed_grants(snapshot, m
         snapshot.observe.assert_not_called()
         if timing == 'queued':
             admission.batch_admission.assert_not_called()
+
+
+@pytest.mark.parametrize('mode,held', [('on', True), ('count', False), ('off', False)])
+async def test_sound_from_the_time_its_owner_deleted_is_held_before_any_spend(snapshot, monkeypatch, mode, held):
+    monkeypatch.setenv('DELETED_TIME_MODE', mode)
+    leases = [snapshot.lease(name) for name in ('old', 'new', 'no-clock')] + [snapshot.lease('other', owner='second')]
+    for name, start in (('old', 1000.0), ('new', 5000.0), ('no-clock', 6000.0), ('other', 1000.0)):
+        snapshot.rows[f'batch_pipeline_dev_jobs/{name}']['capture_at'] = start
+    snapshot.rows['batch_pipeline_dev_jobs/no-clock']['capture_time_trust'] = 'untrusted'
+    spans = {'owner': (DeletedSpan(None, 4000.0, 4000.0),), 'second': ()}
+    read = Mock(side_effect=lambda uid, firestore_client: spans[uid])
+    monkeypatch.setattr(admission, 'read_spans', read)
+    for name in ('old', 'new', 'no-clock', 'other'):
+        snapshot.rows[f'batch_pipeline_dev_jobs/{name}']['lease_until'] = 9000
+    receipt = await admission.authorize(snapshot.store, leases, now=7000)
+    waiting = ['old', 'no-clock'] if held else []
+    assert receipt['allowed'] == [name for name in ('old', 'new', 'no-clock', 'other') if name not in waiting]
+    assert receipt['retry_after'] == dict.fromkeys(waiting, admission.DELETED_TIME_HOLD_SECONDS)
+    assert receipt['held_reason'] == dict.fromkeys(waiting, 'privacy_blocked')
+    assert read.call_count == (0 if mode == 'off' else 2)
+
+
+@pytest.mark.parametrize('mode,allowed', [('on', []), ('count', ['a'])])
+async def test_an_unread_deleted_time_keeps_the_unit_for_a_short_retry(snapshot, monkeypatch, mode, allowed):
+    monkeypatch.setenv('DELETED_TIME_MODE', mode)
+    monkeypatch.setattr(admission, 'read_spans', Mock(side_effect=RuntimeError('unavailable')))
+    receipt = await admission.authorize(snapshot.store, [snapshot.lease('a')], now=1)
+    assert receipt['allowed'] == allowed and receipt['held_reason'] == {}
+    assert receipt['retry_after'] == ({} if allowed else {'a': 30})

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 import hashlib
 from pathlib import Path
+import time
 from unittest.mock import MagicMock, Mock, patch
 from prometheus_client import REGISTRY
 
@@ -23,12 +24,13 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse
 
+from config.deleted_time import DeletedSpan
 from database import waiting_uploads
 from routers import sync as router
 from utils.observability.reasons import SyncCaptureTimeReason
 from utils.request_validation import parse_sync_filename_timestamp
 from utils.transcription_allowance import TranscriptionAllowance
-from utils.sync import capture_clock, lanes, legacy_segment_core
+from utils.sync import capture_clock, deleted_time_door, lanes, legacy_segment_core
 from utils.sync.capture_clock import CaptureTimeWindowError, SyncCaptureTimeRejected, capture_time_rejection
 from utils.sync.clock_run import clock_run_from_path
 from utils.sync.empty_upload import nonempty_manifest_claims
@@ -264,6 +266,23 @@ def test_v2_route_accepts_capture_time_ahead_of_server_within_tolerance(client):
 
     assert response.status_code == 202, response.text
     assert response.json()['status'] == 'completed'
+
+
+@pytest.mark.parametrize(
+    'mode,age,status', [('on', 7200, 409), ('on', 600, 202), ('count', 7200, 202), ('off', 7200, 202)]
+)
+def test_v2_route_keeps_sound_from_a_deleted_time_on_the_phone(client, monkeypatch, mode, age, status):
+    """The owner deleted everything an hour ago. Nothing of the older upload is staged."""
+    ended = time.time() - 3600
+    monkeypatch.setenv('DELETED_TIME_MODE', mode)
+    monkeypatch.setattr(deleted_time_door, 'read_spans', lambda _uid: (DeletedSpan(None, ended, ended),))
+    staged = Mock(wraps=router._retrieve_file_paths_v2)
+    monkeypatch.setattr(router, '_retrieve_file_paths_v2', staged)
+    response = _post_sync(client, _filename(-age))
+    assert response.status_code == status, response.text
+    assert staged.called is (status == 202)
+    if status == 409:
+        assert response.json()['code'] == 'record_capture_conflict'
 
 
 def _set_single_resolve_lever(monkeypatch, percentage):

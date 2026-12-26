@@ -39,7 +39,7 @@ KEEPS = frozenset("""
     session_invalid session_mismatch recovery_invalid recovery_not_ready handoff_conflict replay_not_ready
     target_unresolved reservation_pending owner_claim_raced owner_context_mismatch receipt_status_missing
     record_jobs_missing audio_coverage_unproven artifact_lookup_failed coverage_check_failed alias_write_failed
-    receipt_status_read_failed
+    receipt_status_read_failed deleted_time
 """.split())
 WAITS, ACCEPTED = 'waits', 'accepted'
 

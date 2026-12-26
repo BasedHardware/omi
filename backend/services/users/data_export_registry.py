@@ -352,6 +352,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'recording_speaker_decisions': _OTHERS,
     'speaker_learning_jobs': _OUTBOX,
     'deleted_conversations': 'records of deletions the user asked for',
+    'deletion_times': 'records of deletions the user asked for',
     'fair_use_state': _UNSURE,
     'fair_use_events': _UNSURE,
     'lifecycle_email_sends': _UNSURE,

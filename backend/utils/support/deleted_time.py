@@ -1,0 +1,122 @@
+"""``deleted-time`` commands: the time an owner deleted, so that older sound does not come back.
+
+Only for an owner who erased a period or everything and keeps the account. Output, errors and the audit record
+name no account.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import re
+from typing import Any, Callable
+
+from database import deleted_time
+from database.account_deletion_marker import account_deletion_firestore_client
+from database.support_actions import ActionContext, ActionRecord, digest
+
+# A case number, never a word, a sentence or an email address: it is stored with the time.
+_CASE = re.compile(r'(?=.*\d)[A-Za-z0-9#_-]{1,64}')
+
+
+class DeletedTimeCommandError(RuntimeError):
+    pass
+
+
+def _firestore_client() -> Any:
+    return account_deletion_firestore_client()
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _time(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise argparse.ArgumentTypeError('needs a time zone, for example 2026-12-01T10:00Z')
+    return parsed
+
+
+def _shown(document: dict[str, Any]) -> dict[str, Any]:
+    fields = ('start', 'end', 'set_at', 'case', 'verified')
+    spans = [{'index': at, **{key: row.get(key) for key in fields}} for at, row in enumerate(document['spans'])]
+    return {'revision': document.get('revision'), 'spans': spans}
+
+
+def _guarded(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    try:
+        return call()
+    except deleted_time.DeletedTimeRefused as refusal:
+        raise DeletedTimeCommandError(str(refusal)) from None
+    except Exception as error:  # noqa: BLE001 - a Firestore error can carry the document path
+        raise DeletedTimeCommandError(f'the time could not be read or written: {type(error).__name__}') from None
+
+
+def _change(ctx: ActionContext, record: ActionRecord, change: Callable[..., dict[str, Any]], **given: Any):
+    if not _CASE.fullmatch(ctx.ticket.strip()):
+        raise DeletedTimeCommandError('--ticket must be the case number')
+    if '@' in ctx.actor:
+        raise DeletedTimeCommandError('--actor must be a name, not an email address')
+    result = _guarded(lambda: change(now=_now(), apply=ctx.apply, client=_firestore_client(), **given))
+    record.before_digest = digest(result['before'])
+    record.after_digest = digest(result['after'] if ctx.apply else result['before'])
+    record.summary = {'changed': result['changed'] and ctx.apply, 'spans': len(result['after']['spans'])}
+    return {
+        'dry_run': not ctx.apply,
+        'changed': result['changed'],
+        'before': _shown(result['before']),
+        'after': _shown(result['after']),
+    }
+
+
+def show(args: argparse.Namespace, _ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
+    document = _guarded(lambda: deleted_time.read_document(args.uid, firestore_client=_firestore_client()))
+    record.summary = {'spans': len(document['spans'])}
+    return _shown(document)
+
+
+def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
+    given = {'start': args.start, 'end': args.end, 'everything': args.everything}
+    who = {'case': ctx.ticket.strip(), 'set_by': ctx.actor.strip()}
+    return _change(ctx, record, deleted_time.set_span, uid=args.uid, **given, **who)
+
+
+def verify(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
+    looked = {'index': args.index, 'revision': args.revision, 'verified_by': ctx.actor.strip()}
+    return _change(ctx, record, deleted_time.verify_span, uid=args.uid, **looked)
+
+
+def lift(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
+    looked = {'index': args.index, 'revision': args.revision}
+    return _change(ctx, record, deleted_time.lift_span, uid=args.uid, **looked)
+
+
+def register(groups: Any) -> None:
+    group = groups.add_parser('deleted-time', help='the time an owner deleted, so older sound does not come back')
+    actions = group.add_subparsers(dest='action', required=True)
+
+    show_parser = actions.add_parser('show', help='list the deleted times and the revision a change needs')
+    show_parser.add_argument('uid')
+    show_parser.set_defaults(handler=show)
+
+    set_parser = actions.add_parser('set', help='add one: only for a deleted period or for everything so far')
+    set_parser.add_argument('uid')
+    what = set_parser.add_mutually_exclusive_group(required=True)
+    what.add_argument('--everything', action='store_true', help='everything recorded before --before')
+    what.add_argument('--from', dest='start', type=_time, help='the start of the deleted period')
+    set_parser.add_argument('--before', dest='end', type=_time, required=True, help='when the deleted time ends')
+    set_parser.set_defaults(handler=place)
+
+    for name, handler, text in (
+        ('lift', lift, 'take one back: sound of that time is accepted again'),
+        ('verify', verify, 'a second person: uploads of that time end for good instead of being held'),
+    ):
+        parser = actions.add_parser(name, help=text)
+        parser.add_argument('uid')
+        parser.add_argument('--index', type=int, required=True, help='as show prints it')
+        parser.add_argument('--revision', type=int, required=True, help='as show prints it')
+        parser.set_defaults(handler=handler)
+        if name == 'verify':
+            confirmed = 'confirms that the recorder had the right time throughout'
+            parser.add_argument('--clock-was-right', action='store_true', required=True, help=confirmed)

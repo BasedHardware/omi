@@ -73,6 +73,9 @@ func (b *batch) openDeletions(ctx context.Context) error {
 	if err != nil {
 		return errors.New("cannot open the deletion reader")
 	}
+	if reader.Time, err = docstore.ParseDeletedTimeMode(os.Getenv("DELETED_TIME_MODE")); err != nil {
+		return errors.Join(err, reader.Close())
+	}
 	b.deletions = reader
 	return nil
 }
@@ -189,7 +192,11 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		Read: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 			return b.docs.FencedRead(ctx, c, c.Tenant(), fn)
 		}}
-	return intake, synchttp.Ports{OrdinaryOnly: intake.OrdinaryOnly, RecordLog: func(line string) { slog.Info(line) }, RetryMarked: marked, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, nil
+	var deletedTime func(context.Context, apix.Call) bool
+	if b.deletions != nil && b.mode == ModeRoutes {
+		deletedTime = func(ctx context.Context, c apix.Call) bool { return b.deletions.TimeSet(ctx, c) }
+	}
+	return intake, synchttp.Ports{DeletedTime: deletedTime, OrdinaryOnly: intake.OrdinaryOnly, RecordLog: func(line string) { slog.Info(line) }, RetryMarked: marked, Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, nil
 }
 
 // retryMarks mirrors Python's counter of upload 503s by whether released phones keep

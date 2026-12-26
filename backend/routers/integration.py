@@ -1,3 +1,4 @@
+from functools import partial
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Union, cast
 
@@ -40,6 +41,8 @@ from utils.conversations.process_conversation import process_conversation
 from utils.conversations.search import search_conversations
 from utils.other.endpoints import check_rate_limit_inline
 from utils.executors import run_blocking, db_executor, postprocess_executor, critical_executor
+from utils import deleted_time_counts
+from utils.observability.deleted_time import Site
 import logging
 
 logger = logging.getLogger(__name__)
@@ -121,6 +124,7 @@ async def create_conversation_via_integration(
     )  # 5 minutes
     create_conversation.started_at = started_at
     create_conversation.finished_at = finished_at
+    await run_blocking(db_executor, partial(deleted_time_counts.count, uid, started_at, finished_at, site=Site.TEXT))
 
     # Geo: enrich raw coordinates with a Google Places lookup. Previously the enriched result was
     # computed and then unconditionally overwritten with the original value, discarding it on every call.

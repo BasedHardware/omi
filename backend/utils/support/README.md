@@ -7,6 +7,7 @@ group is one module with a `register(groups)` function; the CLI writes the audit
 | --- | --- |
 | `holds.py`, `held_uploads.py` | Legal holds; approved cancellation of held uploads |
 | `deletion_requests.py` | The mark on an account whose owner asked for deletion |
+| `deleted_time.py` | The time an owner deleted, so that older sound does not come back |
 | `retention.py` | What is still kept for one account's conversations |
 | `dsar_export.py`, `dsar_export_audio.py`, `dsar_coverage.py`, `dsar_parts.py` | The data copy for one account |
 | `account.py`, `plan_correction.py`, `plan_correction_receipts.py` | Account operations and plan repair |

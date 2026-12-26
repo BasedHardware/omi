@@ -22,6 +22,7 @@ from uuid import NAMESPACE_URL, uuid5
 from config import reliability_experiments
 from config.home import home_step_projection_enabled
 from database import batch_pipeline_store, conversations_v3_live
+from utils.batch_pipeline.vendor_route_contracts import CUT_FIELD
 from utils.executors import conversation_list_executor
 from utils.sync.stage import current_stage
 
@@ -65,12 +66,14 @@ def _number(value: Any) -> Optional[float]:
 
 
 def _waiting(unit: Mapping[str, Any]) -> bool:
-    """A unit the queue has yet to transcribe: not held by the allowance, not dead, not parked by recovery."""
+    """A unit the queue has yet to transcribe: not held by the allowance, not dead, not parked by recovery,
+    not waiting on time its owner deleted."""
     decision = unit.get('compute_decision')
     return bool(
         unit.get('state') in _WAITING_STATES
         and not (isinstance(decision, Mapping) and decision.get('outcome') == 'held')
         and unit.get('recovery_state') not in _BLOCKED_RECOVERY
+        and not unit.get(CUT_FIELD)
     )
 
 

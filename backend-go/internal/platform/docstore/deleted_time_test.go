@@ -1,0 +1,130 @@
+package docstore
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+type deletedTimeSpan struct {
+	Start *float64
+	End   float64
+	SetAt float64 `json:"set_at"`
+}
+
+func stamp(seconds float64) *pb.Value {
+	return &pb.Value{ValueType: &pb.Value_TimestampValue{TimestampValue: timestamppb.New(captureInstant(seconds))}}
+}
+
+func deletedTimeDoc(version int64, spans ...deletedTimeSpan) *pb.Document {
+	rows := &pb.ArrayValue{}
+	for _, span := range spans {
+		start := &pb.Value{ValueType: &pb.Value_NullValue{}}
+		if span.Start != nil {
+			start = stamp(*span.Start)
+		}
+		rows.Values = append(rows.Values, &pb.Value{ValueType: &pb.Value_MapValue{MapValue: &pb.MapValue{
+			Fields: map[string]*pb.Value{"start": start, "end": stamp(span.End), "set_at": stamp(span.SetAt)}}}})
+	}
+	return &pb.Document{Fields: map[string]*pb.Value{
+		"version": {ValueType: &pb.Value_IntegerValue{IntegerValue: version}},
+		"spans":   {ValueType: &pb.Value_ArrayValue{ArrayValue: rows}},
+	}}
+}
+
+// The same cases run against Python (backend/tests/unit/test_deleted_time.py). A refusal there waits here.
+func TestDeletedTimeCases(t *testing.T) {
+	raw, err := os.ReadFile("../../../../backend/tests/fixtures/deleted_time_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, Verdict string
+		Spans         []deletedTimeSpan
+		Start         *float64
+		Seconds, Now  float64
+		Trusted       bool
+	}
+	if err = json.Unmarshal(raw, &cases); err != nil || len(cases) < 20 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			spans, err := parseDeletedTime(deletedTimeDoc(1, c.Spans...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			binding := DeletionBinding{Untrusted: !c.Trusted}
+			if c.Start != nil {
+				binding.Start, binding.End = *c.Start, *c.Start+c.Seconds
+			}
+			want := DeletedTimeHold
+			if c.Verdict == "keep" {
+				want = DeletedTimeKeep
+			}
+			if got := judgeDeletedTime(spans, binding, captureInstant(c.Now)); got != want {
+				t.Fatalf("got %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestOutsideDeletedTime(t *testing.T) {
+	now := float64(time.Now().Unix())
+	everything := deletedTimeDoc(1, deletedTimeSpan{End: now - 60, SetAt: now - 60})
+	old := DeletionBinding{Start: now - 7200, End: now - 7140}
+	fresh := DeletionBinding{Start: now - 30, End: now - 10}
+	future := deletedTimeDoc(1, deletedTimeSpan{End: now, SetAt: now - 60})
+	for name, test := range map[string]struct {
+		mode   DeletedTimeMode
+		doc    *pb.Document
+		chunks []DeletionBinding
+		err    error
+		judged DeletedTimeVerdict
+	}{
+		"no document":        {DeletedTimeOn, nil, []DeletionBinding{old}, nil, ""},
+		"taken back":         {DeletedTimeOn, deletedTimeDoc(1), []DeletionBinding{old}, nil, ""},
+		"old sound waits":    {DeletedTimeOn, everything, []DeletionBinding{old}, ErrSpanOverlap, DeletedTimeHold},
+		"new sound goes":     {DeletedTimeOn, everything, []DeletionBinding{fresh}, nil, DeletedTimeKeep},
+		"one old chunk":      {DeletedTimeOn, everything, []DeletionBinding{fresh, old}, ErrSpanOverlap, DeletedTimeHold},
+		"counting stops not": {DeletedTimeCount, everything, []DeletionBinding{old}, nil, DeletedTimeHold},
+		"unknown shape":      {DeletedTimeOn, deletedTimeDoc(2), []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"unknown, counting":  {DeletedTimeCount, deletedTimeDoc(2), []DeletionBinding{fresh}, nil, DeletedTimeUnreadable},
+		"after it was set":   {DeletedTimeOn, future, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var judged DeletedTimeVerdict
+			reader := &DeletionReader{Time: test.mode, Judged: func(mode DeletedTimeMode, verdict DeletedTimeVerdict) {
+				if mode != test.mode {
+					t.Errorf("mode %s", mode)
+				}
+				judged = verdict
+			}}
+			if err := reader.outsideDeletedTime(test.doc, test.chunks); !errors.Is(err, test.err) || (err == nil) != (test.err == nil) {
+				t.Fatalf("got %v, want %v", err, test.err)
+			}
+			if judged != test.judged {
+				t.Fatalf("judged %q, want %q", judged, test.judged)
+			}
+		})
+	}
+}
+
+func TestDeletedTimeMode(t *testing.T) {
+	for raw, want := range map[string]DeletedTimeMode{"": DeletedTimeOff, "off": DeletedTimeOff, "count": DeletedTimeCount, "on": DeletedTimeOn} {
+		if got, err := ParseDeletedTimeMode(raw); got != want || err != nil {
+			t.Errorf("%q: %s, %v", raw, got, err)
+		}
+	}
+	if got, err := ParseDeletedTimeMode("true"); got != DeletedTimeOff || err == nil {
+		t.Errorf("unknown setting: %s, %v", got, err)
+	}
+	if (&DeletionReader{}).readsTime() {
+		t.Error("an unset reader reads the time")
+	}
+}

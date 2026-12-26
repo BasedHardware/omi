@@ -247,6 +247,7 @@ class StrictFirestoreDocument:
                 ['uid', 'recording_session_id', 'live_continuation'],
                 _MOBILE_LATE_FIELDS,
                 _STT_DISPATCH_FIELDS,
+                _STT_DISPATCH_FIELDS + ['version', 'spans'],
                 ["is_locked"],
                 ['v3_memory_pending'],
                 ['v3_memory_pending', 'finalization_engine', 'finalization_owner_epoch'],
@@ -834,6 +835,7 @@ class StrictFirestore:
         if field_paths is not None and field_paths not in (
             _MOBILE_LATE_FIELDS,
             _STT_DISPATCH_FIELDS,
+            _STT_DISPATCH_FIELDS + ['version', 'spans'],
             ['processing_tier'],
             ['folder_id'],
             ['v3_pending'],

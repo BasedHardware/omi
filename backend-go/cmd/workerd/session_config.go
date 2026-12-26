@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/([a-zA-Z0-9_-]+)$`)
@@ -23,6 +24,7 @@ type sessionConfig struct {
 	routeMetrics                      bool
 	secondTranscriber                 bool
 	keepStagedAudio                   bool
+	deletedTime                       docstore.DeletedTimeMode
 	saveAudio, pullAudio              bool
 	saverKey                          string
 	// vendorConcurrency is every vendor call a pod may hold. sonioxConcurrency of them
@@ -136,6 +138,10 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	}
 	s.keepStagedAudio, err = sessionSwitch(lookup, "GO_BATCH_KEEP_STAGED_AUDIO")
 	if err != nil {
+		return err
+	}
+	mode, _ := lookup("DELETED_TIME_MODE")
+	if s.deletedTime, err = docstore.ParseDeletedTimeMode(mode); err != nil {
 		return err
 	}
 	if err = s.readAudio(lookup); err != nil {

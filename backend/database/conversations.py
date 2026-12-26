@@ -67,6 +67,8 @@ from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
 from models.transcript_segment import TranscriptSegment, legacy_conversation_segment_id
 from utils import encryption
+from utils import deleted_time_counts
+from utils.observability.deleted_time import Site
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
 from config.firestore_read_levers import lever_enabled
 from database import conversation_list_bookmarks as list_bookmarks
@@ -6622,6 +6624,10 @@ def assign_sync_conversation(
     clock = SyncAssignmentClock(logger, enabled=timing)
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user_ref = client.collection('users').document(uid)
+    trusted = incoming.get('capture_time_trust') != 'untrusted'
+    span = incoming.get('started_at'), incoming.get('finished_at')
+    # Counted only: a refusal here would stop the owner's later pieces too.
+    deleted_time_counts.count(uid, *span, site=Site.PLACEMENT, trusted=trusted, client=client)
 
     discovery = SyncAssignmentDiscovery(lineage_eligible)
     absorbed: list[str] = []

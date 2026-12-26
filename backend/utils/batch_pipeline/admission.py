@@ -13,13 +13,16 @@ import math
 import time
 
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
+from config import deleted_time
 from config.sync_telemetry import bounded_exception_class
 from config.batch_pipeline import allowance_hold_retry_seconds, batched_recheck_enabled
 from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.deleted_time import read_spans
 from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
+from utils.observability.deleted_time import Site, observe as observe_deleted_time
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.executors import db_executor, run_blocking
 from utils.sync.backfill import reserve_backfill_speech, retry_after_next_utc_day
@@ -37,6 +40,8 @@ _ADMISSION_WIDTH = 4
 # instead of re-leasing every 300 s as an unevaluated decision.
 INTAKE_MISSING_HOLD_SECONDS = 86400
 INTAKE_MISSING = 'intake_missing'
+# Longer than the merge waits for a unit in front, so the owner's later sound passes one that waits here.
+DELETED_TIME_HOLD_SECONDS = 3600
 
 
 def _positive_seconds(value: object) -> float:
@@ -148,6 +153,15 @@ def _read_batch(tx, leases, current):
         intake = tx.get('intakes', binding.get('job_id', 'missing'))
         groups.setdefault(job['owner_id'], []).append((lease, job, binding, intake, legacy, stamped))
     return groups, blocked
+
+
+def _deleted_time_verdict(spans, job: dict, mode: deleted_time.Mode, now: float) -> deleted_time.Verdict:
+    trusted = job.get('capture_time_trust') != 'untrusted' and not job.get('capture_clock_reset')
+    start, seconds = _positive_seconds(job.get('capture_at')), _positive_seconds(job.get('duration_seconds'))
+    verdict = deleted_time.judge(spans, start, seconds, trusted=trusted, now=now)
+    if spans:
+        observe_deleted_time(Site.GPU, mode, verdict)
+    return verdict
 
 
 async def authorize(
@@ -436,6 +450,25 @@ async def authorize(
         if entries:
             await recheck_pending(entries)
 
+    async def outside_deleted_time(mode, owner_id, rows):
+        """The owner's rows that may go on. The others wait, closed, and spend nothing."""
+        client = getattr(store, 'customer_client', None) or getattr(store, 'client', None)
+        try:
+            spans = await stage('deleted_time', read_spans, owner_id, firestore_client=client)
+        except Exception as error:
+            observe_deleted_time(Site.GPU, mode, None)
+            logger.warning('event=batch_deleted_time_unread exception_class=%s', bounded_exception_class(error))
+            return rows if mode is deleted_time.Mode.COUNT else []
+        kept = []
+        for row in rows:
+            verdict = _deleted_time_verdict(spans, row[1], mode, current)
+            if mode is deleted_time.Mode.COUNT or verdict is deleted_time.Verdict.KEEP:
+                kept.append(row)
+            else:
+                segment = row[0]['segment_id']
+                retries[segment], held_reason[segment] = DELETED_TIME_HOLD_SECONDS, 'privacy_blocked'
+        return kept
+
     async def evaluate_batch(batch):
         def read(tx):
             return _read_batch(tx, batch, current)
@@ -449,6 +482,8 @@ async def authorize(
             )
             return
         held_reason.update(blocked)
+        if (mode := deleted_time.mode()) is not deleted_time.Mode.OFF:
+            groups = dict(zip(groups, await asyncio.gather(*(outside_deleted_time(mode, *g) for g in groups.items()))))
         if vocabularies is not None:
             for owner_id, rows in groups.items():
                 for row in rows:
