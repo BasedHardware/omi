@@ -24,7 +24,8 @@ transcript stayed intact. After erasure the deletion wakes these conversations. 
 a failed wake before it closes the job, up to `NEIGHBOUR_ATTEMPTS`. If a deletion stopped before the erasure and
 nobody repeats it, that purge wakes them too, and waits for the work: the deletion marker already keeps the deleted
 title, transcript, memories and tasks out of the prompts. A task that came from a deleted conversation can stay in the
-list, but no notes are written from it. An unreadable line or section cannot interrupt the deletion. The marker keeps unfinished
+list, but no notes are written from it. `source_conversations` names every conversation a task came from, also when it
+was accepted from a suggestion. An unreadable line or section cannot interrupt the deletion. The marker keeps unfinished
 checks for the purge.
 
 **Early recordings that are closed.** One under `pre_pairing_quarantine_hold` stays as it is. Any other loses the deleted
@@ -49,6 +50,7 @@ New fields, none of which holds readable text:
 | `v3_notes_after_erasure` | conversation | Deletions its notes still wait for. `policy.processing_due` is false while it is set. |
 | `v3_notes_void_before` | conversation | The content revision at which a deletion invalidated an earlier notes pass. A pass that read an older one stores nothing. |
 | `v3_rewrite_was_quiet` | conversation | These notes replace earlier ones. Holds the value `v3_quiet_repair` gets back when they are stored. |
+| `v3_beside_unmarked` | conversation | Time of repeated deleted lines whose recording has no room for a mark. Readers cut it and withhold title and summary. |
 | `v3_beside_unchecked` | deletion marker | The recordings and the time whose conversations are still to be looked at, later the ids of those left. |
 | `v3_notes_beside` | deletion marker | The conversations to wake once the erasure is done. |
 | `v3_beside_deleted_spans` | recording | Deleted time on another recording of a neighbour. The outline skips it like `deleted_spans`. Sound and readers ignore it. |
@@ -61,8 +63,12 @@ The line marks are written in the commit that holds the deletion mark and the cu
 gets marks with the id alone. Without room for those the conversation is not marked as clean, so its title and summary
 stay hidden, and the marker keeps it for another look.
 
+A repeated passage heard by another recording without room for marks leaves the transcript, and the conversation itself
+keeps the time of those lines in `v3_beside_unmarked`. If a later builder pass brings them back, every reader still cuts
+them. Title and summary stay withheld.
+
 **An earlier deletion nearby.** One whose own check is finished is cleaned up together with the new one. One whose check
-still waits keeps its own turn, and until then title and summary stay hidden.
+still has to look at this conversation keeps its own turn, and until then title and summary stay hidden.
 
 A failure, unreadable words or a recording without room for the marks count as
 `omi_fallback_total{from="rewrite",to="hidden"}`. Under a legal hold nothing is cut and nothing here runs, and each neighbour's own transaction reads the hold again. While a cut is still owed (an accepted
