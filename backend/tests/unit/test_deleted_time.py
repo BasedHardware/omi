@@ -93,6 +93,28 @@ def test_off_does_not_even_look_at_a_leftover_mark(monkeypatch, off, stored_cuts
     assert asked == ['deleted_spans']
 
 
+@pytest.mark.parametrize(
+    'change,touches',
+    [
+        ({}, [True, False]),
+        ({'transcript_segments': [{'start': 0, 'end': 5400}]}, [True, True]),
+        ({'transcript_segments': [{'start': -7200, 'end': 5}], 'started_at': NOW + timedelta(hours=1)}, [True, True]),
+        ({'started_at': NOW.isoformat().replace('+00:00', 'Z'), 'finished_at': NOW.isoformat()}, [True, False]),
+        # Without a sure clock both count.
+        ({'started_at': None}, [True, True]),
+        ({'finished_at': None}, [True, True]),
+        ({'started_at': 'yesterday'}, [True, True]),
+        ({'transcript_segments': [{'start': 'x', 'end': 5}]}, [True, True]),
+        ({'transcript_segments': [{'start': 0, 'end': float('nan')}]}, [True, True]),
+    ],
+)
+def test_a_deleted_time_reaches_a_recording_by_its_lines(change, touches):
+    hour = timedelta(hours=1)
+    intervals = [{'start': NOW - hour, 'end': NOW + hour / 2}, {'start': NOW + hour, 'end': NOW + 2 * hour}]
+    recording = {'started_at': NOW, 'finished_at': NOW + hour / 4, 'transcript_segments': [{'start': 0, 'end': 5}]}
+    assert rule.reaching({**recording, **change}, intervals) == [s for s, on in zip(intervals, touches) if on]
+
+
 def row(**change: Any) -> dict:
     return {'start': None, 'end': NOW, 'set_at': NOW, **change}
 

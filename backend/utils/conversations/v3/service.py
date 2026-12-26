@@ -64,7 +64,6 @@ from utils.conversations.v3.triggers import enqueue, changed, enqueue_memory
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
 from database.account_deletion_marker import get_user_deletion_wipe_status
-from database.conversation_disclosure import reaching
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations_v3_row_codec import ESTIMATE_MARK
 from database.transcript_pointer import MultipartTranscriptUnreadable
@@ -108,7 +107,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.meeting_treatment import deduplicated_transcribed_speech_seconds
 from utils.executors import run_blocking, db_executor, llm_executor, postprocess_executor, storage_executor
 from config import deleted_time
-from config.deleted_time import ACCOUNT_DELETED, AccountIntervals
+from config.deleted_time import ACCOUNT_DELETED, AccountIntervals, reaching
 from database.deleted_time import deleted_intervals
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.observability.fallback import record_fallback

@@ -1,13 +1,14 @@
 """Readable transcript intervals at the boundary between internal recordings and people."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import math
 from typing import Any
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
+from config.deleted_time import reaching
 from database import conversation_tombstones
 from database.deleted_time import DeletedTimeUnreadable, deleted_intervals
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
@@ -121,29 +122,6 @@ def disclose(
     if spans == [] and not pending:
         return Disclosure(row)
     return project_intervals(row, spans, claims=claims if pending else None)
-
-
-def reaching(row: Mapping[str, Any], intervals: list[dict[str, datetime]]) -> list[dict[str, datetime]]:
-    """The account's deleted intervals that touch this recording: its lines count, not only the end it states.
-
-    Without a clock it cannot be told, so all do.
-    """
-    if not intervals:
-        return []
-    try:
-        origin, end = _instant(row.get('started_at') or row.get('recorded_start')), _instant(row.get('finished_at'))
-        offsets = [0.0, *_line_offsets(row.get('transcript_segments'))]
-        first, last = origin + timedelta(seconds=min(offsets)), origin + timedelta(seconds=max(offsets))
-    except (ValueError, OverflowError):
-        return intervals
-    return [span for span in intervals if first < span['end'] and max(last, end) > span['start']]
-
-
-def _line_offsets(segments: object) -> Iterator[float]:
-    for segment in segments if isinstance(segments, list) else ():
-        for key in ('start', 'end') if isinstance(segment, Mapping) else ():
-            if segment.get(key) is not None:
-                yield _offset(segment[key])
 
 
 def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None) -> Disclosure:

@@ -14,12 +14,12 @@ The Go twin is ``backend-go/internal/platform/docstore/deleted_time.go``. Both r
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 import math
 import os
 import time
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 # In memory only, on a loaded recording. Stored as ``deleted_spans`` it would start the erasure of its audio.
 ACCOUNT_DELETED = '_v3_account_deleted'
@@ -156,6 +156,38 @@ def _number(value: object) -> float | None:
 def touches(spans: Iterable[DeletedSpan], start: float) -> bool:
     """Whether sound that starts here belongs to one of these times."""
     return any((span.start or 0.0) <= start < span.end for span in spans)
+
+
+def reaching(recording: Mapping[str, Any], intervals: list[dict[str, datetime]]) -> list[dict[str, datetime]]:
+    """The account's deleted intervals that touch this recording: its lines count, not only the end it states.
+
+    Without a clock it cannot be told, so all do.
+    """
+    if not intervals:
+        return []
+    try:
+        origin = _clock(recording.get('started_at') or recording.get('recorded_start'))
+        offsets = [0.0, *_line_offsets(recording.get('transcript_segments'))]
+        first, last = (origin + timedelta(seconds=at) for at in (min(offsets), max(offsets)))
+        last = max(last, _clock(recording.get('finished_at')))
+    except (TypeError, ValueError, OverflowError):
+        return intervals
+    return [span for span in intervals if first < span['end'] and last > span['start']]
+
+
+def _clock(value: Any) -> datetime:
+    at = value if isinstance(value, datetime) else datetime.fromisoformat(value)
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def _line_offsets(lines: object) -> Iterator[float]:
+    for line in lines if isinstance(lines, list) else ():
+        for key in ('start', 'end') if isinstance(line, Mapping) else ():
+            if line.get(key) is not None:
+                offset = _number(line[key])
+                if offset is None or not math.isfinite(offset):
+                    raise ValueError('offset')
+                yield offset
 
 
 mode()  # refuse a misspelled switch before anything is served
