@@ -4,6 +4,7 @@ from dataclasses import replace
 from enum import StrEnum
 import json
 import logging
+from google.api_core.exceptions import NotFound
 from prometheus_client import Counter
 
 from config import record_partial as config
@@ -127,6 +128,40 @@ def unit_coverage(units):
     ]
 
 
+async def finished_coverage(store, seed, previous, artifacts):
+    """The finished units on the pages this run leaves unsettled.
+
+    Their words are in the conversation and their own page charges them, so a new plan leaves them out. Only the units
+    still without a result are planned again.
+    """
+    # The page a finished run stands on is behind its last one.
+    unsettled = [
+        n for n in (*previous.get('open_pages', []), previous['page']) if n * config.PAGE_UNITS < previous['units']
+    ]
+    if not unsettled:
+        return []
+    try:
+        plan = await run_blocking(storage_executor, artifacts.load_record_plan, seed, previous['plan_uri'])
+    except NotFound:
+        # Without its plan nothing says which audio a unit was. Transcribing it twice is better than never.
+        logger.warning('event=record_partial_restart outcome=plan_missing pages=%d', len(unsettled))
+        return []
+    if digest(plan) != previous['plan_digest']:
+        raise ValueError('partial continuation changed')
+    # An upload clears the fingerprint of the run, but the pages were admitted under the one in the plan.
+    run = {**previous, 'fingerprint': plan['fingerprint']}
+    finished = []
+    for page in unsettled:
+        content = page_content(run, page)
+        ledger = await run_blocking(db_executor, page_ledger, store, seed.owner_id, content)
+        done = set(ledger.get('processed_segment_ids') or [])
+        units = plan['units'][page * config.PAGE_UNITS : (page + 1) * config.PAGE_UNITS]
+        finished += [
+            unit for i, unit in enumerate(units) if ledger.get('status') == 'completed' or digest([content, i]) in done
+        ]
+    return unit_coverage(finished)
+
+
 async def prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now):
     previous = pending.get('partial_run')
 
@@ -172,6 +207,8 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
         partial=True,
     )
     coverage = (previous or {}).get('coverage', [])
+    if previous and (finished := await finished_coverage(store, seed, previous, artifacts)):
+        coverage = union([*coverage, *finished])
 
     def collect():
         try:
@@ -288,7 +325,7 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     if not units:
         raise ValueError('partial page unavailable')
     if ledger:
-        # An open page is not covered: a later inventory plans its audio again, as it does for the page of a waiting run.
+        # An open page is not covered: a later inventory looks up which of its units finished (``finished_coverage``).
         settled = [n for n in (*open_pages, page) if n not in unsettled]
         covered = [unit for n in settled for unit in plan['units'][n * config.PAGE_UNITS : (n + 1) * config.PAGE_UNITS]]
         updated = {

@@ -2,12 +2,14 @@
 
 from datetime import datetime, timezone
 
+from google.api_core.exceptions import NotFound
 import pytest
 
 from config import record_partial as config
 from database.record_partial import NEXT_PAGE_ALLOWANCE
 from tests.unit.test_record_partial import NOW, ROW, audio, expire_receipt, finish, pending, source  # noqa: F401
 from utils.batch_pipeline import live, record_partial
+from utils.batch_pipeline.record_lease_append import wake_partial
 from utils.conversations.v3.policy import transcription_pending
 
 DAY = 86400
@@ -157,19 +159,112 @@ async def test_zero_allowance_keeps_pages_strictly_serial(pages, audio, monkeypa
     assert run_of(pages) == before and admitted(pages) == [2, 0, 0]
 
 
-async def test_a_restarted_inventory_plans_an_open_page_again(pages, audio):  # noqa: F811
-    """New audio restarts the run. Only settled pages are covered, so an open one is not lost."""
+def finish_units(source, page, *numbers):  # noqa: F811
+    """What the projection writes on a page when one of its units has landed."""
+    content = content_of(source, page)
+    settle(source, page, 'partial', processed_segment_ids=[record_partial.digest([content, n]) for n in numbers])
+
+
+async def upload(source, audio, start):  # noqa: F811
+    """New sound reaches the recording: the run is restarted and planned again."""
+    audio.add(start, frames=16)
+    wake_partial(source[0], 'synthetic', 'record', NOW)
+    await drain(audio)
+    run = run_of(source)
+    plan = audio.artifacts.load_record_plan(record_partial.seed_for(pending(source)), run['plan_uri'])
+    return run, [unit[0] for unit in plan['units']]
+
+
+async def test_a_new_upload_does_not_plan_the_finished_units_of_open_pages_again(pages, audio):  # noqa: F811
+    """Pages at 100 and 140, 180 and 220, and 260. One unit of each open page is held, the other one is finished."""
+    await drain(audio, 2)
+    finish_units(pages, 0, 1)
+    await drain(audio, 2)
+    finish_units(pages, 1, 0)
+    await drain(audio, 2)
+    finish_units(pages, 2, 0)
+    before = {key for key, row in pages[1].rows.items() if row.get('projection_binding')}
+    assert run_of(pages)['open_pages'] == [0, 1] and len(before) == 5
+    run, planned = await upload(pages, audio, 500)
+    assert planned == [100, 220, 500]
+    assert run['generation'] == 2 and 'open_pages' not in run
+    assert run['coverage'] == [{'start': at * 16000, 'end': at * 16000 + 16} for at in (140, 180, 260)]
+    await drain(audio)
+    units = {key: row['capture_at'] for key, row in pages[1].rows.items() if row.get('projection_binding')}
+    assert [at for key, at in units.items() if key not in before] == [100, 220]  # The next page has the new sound.
+
+
+async def test_a_new_upload_covers_the_page_a_serial_run_waits_for(pages, audio, monkeypatch):  # noqa: F811
+    monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '0')
+    await drain(audio, 2)
+    finish_units(pages, 0, 0)
+    assert (await upload(pages, audio, 500))[1] == [140, 180, 220, 260, 500]
+
+
+async def test_a_new_upload_covers_an_open_page_that_completed_meanwhile(pages, audio):  # noqa: F811
     await drain(audio, 2)
     settle(pages, 0, 'partial')
     await drain(audio, 2)
+    settle(pages, 0, 'completed')
+    assert (await upload(pages, audio, 500))[1] == [180, 220, 260, 500]
+
+
+async def test_a_new_upload_after_a_finished_run_reads_no_old_plan(pages, audio, monkeypatch):  # noqa: F811
+    await drain(audio, 2)
+    for page in range(3):
+        settle(pages, page, 'completed')
+        await drain(audio, 2)
+    assert run_of(pages)['complete']
+    audio.add(500, frames=16)
+    wake_partial(pages[0], 'synthetic', 'record', NOW)
+    monkeypatch.setattr(audio.artifacts, 'load_record_plan', lambda *args: pytest.fail('old plan loaded'))
+    await drain(audio)
+    assert run_of(pages)['units'] == 1
+
+
+async def test_a_new_upload_plans_everything_when_the_old_plan_is_gone(pages, audio, monkeypatch):  # noqa: F811
+    await drain(audio, 2)
+    finish_units(pages, 0, 0)
+    audio.add(500, frames=16)
+    wake_partial(pages[0], 'synthetic', 'record', NOW)
+
+    def gone(*args):
+        raise NotFound('synthetic')
+
+    monkeypatch.setattr(audio.artifacts, 'load_record_plan', gone)
+    await drain(audio)
+    assert run_of(pages)['units'] == 6
+
+
+async def test_only_a_settled_page_is_reported_as_completed(pages, audio, monkeypatch):  # noqa: F811
+    seen = []
+    original = record_partial.update_run
+
+    def spy(*args, completed_page=None, **kwargs):
+        seen.append(completed_page and completed_page[1])
+        return original(*args, completed_page=completed_page, **kwargs)
+
+    labels = [record_partial.RERUNS.labels(phase='initial', outcome=name) for name in ('next_page', 'completed')]
+    await drain(audio, 2)
+    settle(pages, 0, 'partial')
+    monkeypatch.setattr(record_partial, 'update_run', spy)
+    before = [label._value.get() for label in labels]
+    await drain(audio)
+    assert seen == [None] and [label._value.get() for label in labels] == [before[0] + 1, before[1]]
+    await drain(audio)
     settle(pages, 1, 'completed')
     await drain(audio)
-    job = pending(pages)
-    job['partial_run'] = {**job['partial_run'], 'complete': True, 'fingerprint': '', 'next_inventory_at': NOW}
-    pages[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
-    await drain(audio)
-    run = run_of(pages)
-    assert run['generation'] == 2 and run['units'] == 3 and 'open_pages' not in run
+    assert seen == [None, content_of(pages, 1)]
+    assert [label._value.get() for label in labels] == [before[0] + 1, before[1] + 1]
+
+
+async def test_a_short_last_page_claims_only_its_own_units(pages, audio, monkeypatch):  # noqa: F811
+    monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '3')
+    await drain(audio, 2)
+    for page in (0, 1):
+        settle(pages, page, 'partial')
+        await drain(audio, 2)
+    assert allowance(pages)['units'] == 3 and admitted(pages) == [2, 2, 1]
 
 
 async def test_two_recordings_cannot_take_the_same_allowance(pages, audio, monkeypatch):  # noqa: F811
@@ -205,7 +300,9 @@ async def test_a_limited_run_reads_no_plan_and_keeps_its_poll(pages, audio, monk
     assert pending(pages)['available_at'] == NOW + 120  # As before: the page may settle any minute.
 
 
-@pytest.mark.parametrize('raw,units', [('', 2560), ('700', 700), ('-4', 0), ('many', 2560)])
+@pytest.mark.parametrize('raw,units', [(None, 2560), ('', 2560), ('700', 700), ('-4', 0), ('many', 2560)])
 def test_allowance_setting(monkeypatch, raw, units):
-    monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', raw)
+    monkeypatch.delenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', raising=False)
+    if raw is not None:
+        monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', raw)
     assert config.next_page_daily_units() == units
