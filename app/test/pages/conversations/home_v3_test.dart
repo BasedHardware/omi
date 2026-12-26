@@ -2648,6 +2648,43 @@ void main() {
     });
   });
 
+  testWidgets('scrolling loads older conversations again after an empty date was opened and closed', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      List<ServerConversation> rows(int from, int to) => [
+            for (var i = from; i < to; i++)
+              _conversation('p$i', _now.subtract(Duration(hours: 2 + i)), 'Row $i', v3: _done),
+          ];
+      final page = _PageGate()..answer = (items: rows(0, 50), ok: true);
+      var older = 0;
+      final home = await _pumpHome(tester, v3: true, page: page, size: const Size(393, 852), prepare: (home) {
+        home.conversations.conversationPageFetcherOverride = () async {
+          older++;
+          return (items: rows(50, 100), ok: true, truncated: false);
+        };
+      });
+      Future<void> toTheEnd() async {
+        final position = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+        position.jumpTo(position.maxScrollExtent - 900);
+        await settleDetailTab(tester);
+      }
+
+      await toTheEnd();
+      expect(older, 1);
+
+      page.answer = (items: <ServerConversation>[], ok: true);
+      await home.conversations.filterConversationsByDateRange(DateTime(2020), null);
+      await settleDetailTab(tester);
+      page.answer = (items: rows(0, 50), ok: true);
+      await home.conversations.clearDateFilter();
+      await settleDetailTab(tester);
+      expect(home.conversations.conversationServerOffset, 50);
+
+      await toTheEnd();
+      expect(older, 2);
+      await _dispose(tester, home);
+    });
+  });
+
   group('render evidence (written when V3_HOME_RENDER_OUTPUT is set; a layout check otherwise)', () {
     const output = String.fromEnvironment('V3_HOME_RENDER_OUTPUT');
     final boundary = GlobalKey();
