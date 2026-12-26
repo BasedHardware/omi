@@ -53,6 +53,7 @@ type sessionRuntime struct {
 	sonioxConcurrency int
 	seeder            retentionSeeder
 	audio             *audioTasks
+	pause             *audioPause
 	close             func()
 }
 
@@ -125,7 +126,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
 		nativeRecord: s.nativeRecord,
-		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio,
+		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio, pause: newAudioPause(registry, s),
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
@@ -160,7 +161,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, ages: ages, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, pause: edge.pause, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
 func newAmbientText(registry *prometheus.Registry) prometheus.Histogram {
@@ -368,6 +369,9 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	group.Go(func() { s.tick(ctx, logger, "retention_seed", 10*time.Second, s.retentionPass) })
 	if s.audio != nil {
 		group.Go(func() { s.tick(ctx, logger, "session_audio", time.Minute, s.saveAudio) })
+	}
+	if s.pause != nil {
+		group.Go(func() { s.tick(ctx, logger, "database_load", time.Minute, s.watchLoad) })
 	}
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })

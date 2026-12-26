@@ -169,7 +169,14 @@ spec:
             {{- with .Values.intake.saveSessionAudio }}
             {{- if not (has . (list "on" "off" "pull")) }}{{ fail "intake.saveSessionAudio must be on, off, pull or empty" }}{{ end }}
             {{- if and (eq . "pull") (not $.Values.intake.audioSaverSecret) }}{{ fail "pull requires intake.audioSaverSecret" }}{{ end }}
+            {{- if and (eq . "pull") (not (and $.Values.intake.audioSaverPauseLoad $.Values.intake.audioSaverResumeLoad)) }}{{ fail "pull requires intake.audioSaverPauseLoad and intake.audioSaverResumeLoad" }}{{ end }}
             - {name: GO_BATCH_SAVE_SESSION_AUDIO, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.audioSaverPauseLoad }}
+            - {name: GO_BATCH_AUDIO_SAVER_PAUSE_LOAD, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.audioSaverResumeLoad }}
+            - {name: GO_BATCH_AUDIO_SAVER_RESUME_LOAD, value: {{ . | quote }}}
             {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}

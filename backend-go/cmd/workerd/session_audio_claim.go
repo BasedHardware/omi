@@ -57,7 +57,8 @@ func (s sessionHTTP) claimAudio(w http.ResponseWriter, r *http.Request) {
 		Session string `json:"session"`
 	}
 	sessions := make([]claim, 0, request.Limit)
-	if s.pullAudio {
+	// While the database is busy the saver gets none. What it already has it finishes.
+	if s.pullAudio && s.pause.claims(now) {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		targets, claimErr := s.store.ClaimAudio(ctx, now, request.Limit)
