@@ -103,7 +103,7 @@ def _create_with_real_model(monkeypatch, create):
     monkeypatch.setattr(apps_mod, 'generate_persona_prompt', prompt)
     monkeypatch.setattr(apps_mod, 'generate_persona_desc', lambda *args: 'about')
     monkeypatch.setattr(apps_mod, '_upload_logo', lambda app_id, content: 'http://img')
-    monkeypatch.setattr(apps_mod, 'add_app_to_db', saved.append)
+    monkeypatch.setattr(apps_mod, 'add_persona_to_db', saved.append)
     asyncio.run(create())
     [row] = saved
     return row
