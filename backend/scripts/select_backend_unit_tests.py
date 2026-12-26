@@ -949,7 +949,8 @@ def tests_for_changed_paths(
     max_hops: int | None = None,
 ) -> tuple[list[str], str]:
     full, reason = _select_paths(changed_paths, all_tests, allow_full_suite, None)
-    if max_hops is None or not full:
+    # App-only changes have no backend import edges to bound. Avoid scanning every test twice.
+    if max_hops is None or not full or all(path.startswith('app/') for path in changed_paths):
         return full, reason
 
     # Use the same fallback and guard decisions as the merge group. Even
@@ -960,6 +961,25 @@ def tests_for_changed_paths(
     # Only inspect distant tests. Common mapped or test-only diffs need
     # neither a repository-wide scan nor any extra files on the PR.
     return sorted(nearby | protected_tests(list(reachable - nearby))), reason
+
+
+def app_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str]:
+    paths = {path for path in changed_paths if path.startswith('app/')}
+    if not paths:
+        return set()
+    tails = {path.removeprefix('app/lib/') for path in paths if path.startswith('app/lib/')}
+    readers = set()
+    # Match path expressions, not bare strings in selector fixtures. Collapse pathlib joins first.
+    reference = re.compile(r"""(?:/|\b(?:Path|open)\()\s*['"]([^'"\n]+)['"]""")
+    for test in all_tests:
+        source = (BACKEND_DIR / test).read_text(encoding='utf-8')
+        if not any(marker in source for marker in ("'app'", '"app"', 'app/')):
+            continue
+        source = re.sub(r"""['"]\s*/\s*['"]""", '/', source)
+        refs = set(reference.findall(source))
+        if paths & refs or ('app/lib' in refs and tails & refs):
+            readers.add(test)
+    return readers
 
 
 def _select_paths(
@@ -976,7 +996,7 @@ def _select_paths(
             ):
                 return all_tests, f'{path} requires the full backend unit suite'
 
-    selected: set[str] = set()
+    selected = app_reader_tests(changed_paths, all_tests)
     # Cross-cutting cap guard: a new model endpoint must declare a funded gate.
     # Keep this separate from AREA_TESTS so unknown sources retain full-suite fallback.
     if any(

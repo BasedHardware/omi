@@ -64,6 +64,23 @@ def selector():
     return loaded
 
 
+@pytest.mark.parametrize('max_hops', [2, None])
+@pytest.mark.parametrize(
+    ('paths', 'expected'),
+    [
+        (
+            ['app/lib/pages/home/home_deep_links.dart', 'app/lib/pages/home/page.dart'],
+            ['tests/unit/test_silent_device_push.py', 'tests/unit/test_wear_reactivation.py'],
+        ),
+        (['app/lib/pages/home/widgets/quiet_payer_row.dart'], ['tests/unit/test_silent_device_push.py']),
+        (['app/lib/pages/settings/about_page.dart', 'app/lib/pages/other/home_deep_links.dart'], []),
+    ],
+)
+def test_app_readers(selector, max_hops, paths, expected):
+    selected, _ = selector['tests_for_changed_paths'](paths, selector['all_tests'], max_hops=max_hops)
+    assert selected == expected
+
+
 @pytest.mark.parametrize(
     ('path', 'expected'),
     [
