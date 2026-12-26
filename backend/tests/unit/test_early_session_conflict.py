@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
+import asyncio
 import hashlib
 import shutil
 import time
@@ -21,7 +22,7 @@ import uuid
 from fastapi.responses import JSONResponse
 import pytest
 
-from config import batch_pipeline_refused_speech as speech_config, go_batch
+from config import batch_pipeline_refused_speech as speech_config, go_batch, reliability_experiments
 from config.policy import BatchUnitPolicy
 from config.record_audio import record_identity
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SETTLED_FIELD
@@ -587,6 +588,28 @@ def _committed(rows):
     _later_generation(rows)
     rows['batch_pipeline_prod_intakes', 'bp_' + RECORD] = {'segment_ids': ['segment']}
     rows['batch_pipeline_prod_jobs', 'segment'] = {'state': 'committed'}
+
+
+def test_an_account_the_late_rollover_switch_admits_reaches_the_step_that_accepts_its_audio(send, monkeypatch):
+    admitted: set[str] = set()
+
+    def rule(key, uid):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return key == reliability_experiments.LATE_ROLLOVER_UPLOAD_FLAG_KEY and uid in admitted
+        return False  # as on the event loop, where an account's first check may miss its rule
+
+    accept = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': HANDLE, 'status': 'queued'}))
+    monkeypatch.setattr(reliability_experiments, '_resolver', rule)
+    monkeypatch.setattr(live_upload.late_rollover, 'accept', accept)
+    refused = send(CASES['session_mismatch'], switch=True)
+    assert (refused.status, refused.outcome) == (409, HIT)
+    accept.assert_not_awaited()
+    admitted.add(UID)
+    accepted = send(CASES['session_mismatch'], switch=True)
+    assert (accepted.status, accepted.outcome, accepted.staged) == (202, 'late_session', 1)
+    accept.assert_awaited_once()
 
 
 def test_a_change_that_accepts_these_uploads_must_update_the_hook(send, monkeypatch):
