@@ -41,6 +41,8 @@ from utils.observability import batch_rollout
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from utils.workers.consumer import run_push
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 KEY = reprocess.key('u', 'c')
 SUMMARY = SimpleNamespace(structured={'overview': 'Synthetic committed summary'})
 
@@ -2084,9 +2086,7 @@ def test_enrichment_early_abort_and_streak_metrics_pass_the_gmp_sync_allowlist()
     import re
     from pathlib import Path
 
-    import yaml
-
-    config = yaml.safe_load((Path(__file__).parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml').read_text())
+    config = load_cloud_run_gmp(Path(__file__).parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml')
     rules = config['spec']['endpoints'][0]['metricRelabeling']
     keep = [row['regex'] for row in rules if row['action'] == 'keep' and row['sourceLabels'] == ['__name__']]
     for name in (

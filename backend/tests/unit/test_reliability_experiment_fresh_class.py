@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-import yaml
 
 from config import reliability_experiments
 from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS, Priority, priority_for
@@ -33,6 +32,8 @@ from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.scheduler import Scheduler, owner_key, stored_identity
 from utils.stt import batch_language
 from utils.sync import legacy_dark
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 BACKEND = Path(__file__).resolve().parents[2]
 EXPERIMENT = 'fresh_class_for_new_audio'
@@ -825,7 +826,7 @@ def test_a_promoted_unit_is_observed_under_its_own_label(monkeypatch, experiment
 
 
 def test_the_promotion_counter_leaves_the_upload_service():
-    config = yaml.safe_load((BACKEND / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+    config = load_cloud_run_gmp(BACKEND / 'deploy/cloud_run_gmp_sync.yaml')
     rules = config['spec']['endpoints'][0]['metricRelabeling']
     keep = next(rule for rule in rules if rule['action'] == 'keep')
     assert re.fullmatch(keep['regex'], 'omi_batch_pipeline_fresh_class_promotions_total')

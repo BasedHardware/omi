@@ -7,12 +7,13 @@ import re
 import threading
 
 import pytest
-import yaml
 
 from database.outbox import Outcome
 from utils.observability import enrichment_route as meter
 from utils.observability.reasons import ConsumerReason
 from utils.workers.consumer import Result
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 
 def _value(metric, source, path):
@@ -123,9 +124,7 @@ def test_session_source_uses_closed_labels(monkeypatch, change, label):
 
 
 def test_route_metrics_pass_the_serving_scrape():
-    config = yaml.safe_load(
-        (Path(__file__).parents[2] / 'deploy' / 'cloud_run_gmp_backend_integration.yaml').read_text()
-    )
+    config = load_cloud_run_gmp(Path(__file__).parents[2] / 'deploy' / 'cloud_run_gmp_backend_integration.yaml')
     patterns = [
         rule['regex']
         for rule in config['spec']['endpoints'][0]['metricRelabeling']

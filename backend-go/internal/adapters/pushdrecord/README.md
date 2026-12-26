@@ -22,3 +22,24 @@ fence.
 For the bidirectional Firestore test set `PUSHDRECORD_TEST_PYTHON` to the
 backend's Python 3.11 interpreter and run
 `scripts/with-firestore.sh go test -race ./internal/adapters/pushdrecord`.
+
+A newly sealed recording reports published audio when an entry names the owner
+and recording. When absent, `WaitForProjection` rechecks that same seal after
+successive waits of 15, 60 and 180 seconds. `TestProjectionWaitIsBoundedAndFenced`
+measures three reads per check on the emulator, stops on a new seal, reopen,
+discard, deletion or disabled sync and checks the account marker refusal.
+
+`TestPythonLateCapture` reads the shared socket recorder's nine registration
+cases. Each runs the same token twice on Firestore. The test compares the
+recording, original job, recovery job, episode link and Home control, including
+whether a retry rotates either version. It exercises disabled, shadow and
+serving leases, earlier and current revisions, leased and committed outputs,
+and existing partial coordinators. These cases have pinned policies. The
+pre-policy fallback still requires the admission owner's resolver.
+
+`updateRecording` mirrors `database/home_feed_writer.py` inside the producer's
+fenced transaction. A conversation write that changes more than the session map
+rotates its source version, removes cached list transcript fields and costs two
+additional masked writes with no additional reads. The Go producer's inventory
+marker also makes a token clear or renewal such a write. The ordinary Python
+producer can update the session map alone.

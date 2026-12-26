@@ -314,6 +314,7 @@ def test_lake_failure_answers_retryable_503_with_intent_and_documents_intact(mon
         'uid-delete-contract',
         'conversation-1',
         expected_exists=True,
+        voice_samples_too=False,
         owes=DeleteScope.EVERYTHING if cascade == 'true' else DeleteScope.CONVERSATION,
     )
     deleted.assert_not_called()

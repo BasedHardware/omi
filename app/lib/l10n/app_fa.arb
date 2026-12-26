@@ -12957,5 +12957,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL رد شد",
     "pendantButtonTestStatus": "Webhook کد {code} را برگرداند",
     "pendantButtonTestRateLimited": "تست‌های زیادی ارسال شده است. یک دقیقه صبر کنید و دوباره تلاش کنید.",
-    "pendantButtonTestFailed": "ارسال تست انجام نشد. دوباره تلاش کنید."
+    "pendantButtonTestFailed": "ارسال تست انجام نشد. دوباره تلاش کنید.",
+    "updatePaymentMethod": "به‌روزرسانی روش پرداخت"
 }

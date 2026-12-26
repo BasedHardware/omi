@@ -8,7 +8,6 @@ import re
 from types import SimpleNamespace
 
 import pytest
-import yaml
 from prometheus_client import REGISTRY
 
 from config.batch_pipeline import silence_read_skip_enabled
@@ -25,6 +24,8 @@ from utils import fair_use  # Import the legacy metering dependency during colle
 from utils.stt import allowance_batch
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.capture import chunk_identity
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 SKIP_METRIC = 'omi_batch_pipeline_silent_read_skips_total'
 AVOIDED_METRIC = 'omi_batch_pipeline_silent_read_skip_reads_avoided_total'
@@ -119,7 +120,7 @@ def assert_silent_read_deltas(before, stages, outcome, *, avoided=0):
 @pytest.mark.parametrize('profile', ['sidecar', 'sync'])
 def test_silent_read_metrics_survive_cloud_run_scrape(profile):
     config = Path(__file__).resolve().parents[2] / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
-    rules = yaml.safe_load(config.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    rules = load_cloud_run_gmp(config)['spec']['endpoints'][0]['metricRelabeling']
     (keep,) = [rule for rule in rules if rule['action'] == 'keep']
     assert keep['sourceLabels'] == ['__name__']
     for metric in (SKIP_METRIC, AVOIDED_METRIC):

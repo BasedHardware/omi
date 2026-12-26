@@ -9,11 +9,12 @@ derived from the producer registrations so a rename fails here.
 import re
 from pathlib import Path
 
-import yaml
 from prometheus_client import REGISTRY
 
 import database.pipeline_ledger  # noqa: F401  Registers the ledger collectors.
 from utils.sync import processing_hold
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 SYNC_PROFILE = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
 PREFIXES = ('omi_pipeline_ledger_', 'omi_sync_content_arrival_gap_seconds', 'omi_sync_processing_hold')
@@ -53,6 +54,6 @@ def test_lifecycle_families_are_registered_and_kept():
         'omi_sync_processing_hold_total',
     ):
         assert name in samples, name
-    relabels = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))['spec']['endpoints'][0]['metricRelabeling']
+    relabels = load_cloud_run_gmp(SYNC_PROFILE)['spec']['endpoints'][0]['metricRelabeling']
     missing = sorted(name for name in samples if not _kept(name, relabels))
     assert not missing, f'sync GMP keep rule drops {missing}'

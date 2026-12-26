@@ -12,7 +12,6 @@ from pathlib import Path
 import re
 
 import pytest
-import yaml
 
 from database import conversations_v3 as store
 from database.transcript_pointer import TranscriptPointerFetchError, TranscriptSegmentsDecodeError
@@ -25,6 +24,8 @@ from tests.unit.test_conversations_v3_live_passes import (
     planner_open,
     reconcile_at,
 )
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 LOCK = timedelta(seconds=300)
 ARRIVAL = T0 + timedelta(hours=2)  # the phone uploads the older talk two hours after it was said
@@ -476,7 +477,7 @@ async def test_older_hold_survives_newer_card_leaving_the_page(strict, monkeypat
 
 
 def test_settlement_counter_is_exported_by_sync():
-    config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+    config = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml')
     keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
     assert re.fullmatch(keep['regex'], 'omi_conversations_v3_settle_older_total')
 

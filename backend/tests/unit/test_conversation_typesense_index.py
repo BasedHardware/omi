@@ -532,6 +532,7 @@ class TestDelete:
         monkeypatch.setattr(routes.conversation_tombstones, "is_deleted", lambda uid, cid: False)
         monkeypatch.setattr(routes.conversation_tombstones, "record_deletion", MagicMock())
         monkeypatch.setattr(conversations_db, "get_conversation_raw_snapshot", lambda *a, **k: None)
+        monkeypatch.setattr(routes, "has_voice_samples_taught_from", lambda uid, cid: False)
         monkeypatch.setattr(routes, "_legal_hold_defers_delete", lambda uid: False)
         monkeypatch.setattr(routes, "destructive_operation_gate", lambda *a, **k: nullcontext())
         monkeypatch.setattr(routes, "deferred_batch_purges", lambda uid: nullcontext())

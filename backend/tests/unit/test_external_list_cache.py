@@ -1,5 +1,6 @@
 """Hermetic cache boundaries: encrypted bytes, isolation, age, outages, middleware."""
 
+import re
 from concurrent.futures import Future
 from threading import BoundedSemaphore
 from pathlib import Path
@@ -18,6 +19,8 @@ from utils.observability.external_lists import (
     ExternalListMetricsMiddleware,
     ROUTES,
 )
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 
 @pytest.fixture(autouse=True)
@@ -261,8 +264,11 @@ def test_real_metrics_endpoint_and_cloud_run_export_filter(monkeypatch):
     assert response.status_code == 200
     assert 'omi_external_list_http_requests_total{' in response.text
     assert EXTERNAL_LIST_HTTP_TOTAL._labelnames == ('route', 'outcome')
-    config = (Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sidecar.yaml').read_text()
-    assert 'port: 9090' in config and 'path: /metrics' in config and 'regex: omi_.*' in config
+    endpoint = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sidecar.yaml')['spec'][
+        'endpoints'
+    ][0]
+    assert endpoint['port'] == 9090 and endpoint['path'] == '/metrics'
+    assert re.fullmatch(endpoint['metricRelabeling'][0]['regex'], 'omi_external_list_http_requests_total')
 
 
 def test_http_metrics_observe_timeout_response_outside_timeout_middleware(monkeypatch):

@@ -6,6 +6,8 @@ import pytest
 
 from utils.observability import exception_events as ee
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 
 def _value(event, exception_type):
     return ee.EXCEPTION_EVENTS.labels(event=event, exception_type=exception_type)._value.get()
@@ -141,9 +143,7 @@ def test_sync_scrape_profiles_keep_the_counter(profile):
     import re
     from pathlib import Path
 
-    import yaml
-
-    config = yaml.safe_load((Path(__file__).resolve().parents[2] / profile).read_text())
+    config = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / profile)
     rules = config['spec']['endpoints'][0]['metricRelabeling']
     keep = next(rule for rule in rules if rule['action'] == 'keep')
     assert re.fullmatch(keep['regex'], ee.METRIC_NAME)
