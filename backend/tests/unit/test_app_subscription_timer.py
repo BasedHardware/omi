@@ -71,7 +71,7 @@ def test_a_newer_decision_stops_the_pass_that_is_running(world):
     assert world.stripe.ending() == {'sub_1'}  # its call was already on the way
     assert world.store.order()['reoffered_at'] and world.store.order()['next_try_at']
     stops.run_due(later())
-    assert world.stripe.ending() == set()
+    assert world.stripe.ending() == {'sub_1'}
 
 
 @pytest.mark.parametrize('write', [stops_db.finish, lambda order, fields, now: stops_db.try_again(order, fields)])
@@ -134,41 +134,6 @@ def test_a_slow_read_never_keeps_a_pass_from_getting_anywhere(world, clock):
         assert len(world.stripe.ending()) == ending
 
 
-def test_many_who_said_no_never_keep_the_others_from_going_on(world, monkeypatch):
-    for number in range(9):
-        world.store.docs[('users', f'user_{number}')] = {}
-        world.stripe.add(f'sub_{number}', uid=f'user_{number}', current_period_end=1900000000 - number)
-    reject(world)
-    stops.run_due(later())
-    approve(world)
-    for number in range(8):
-        apps_db.record_app_subscription_ask(f'user_{number}', 'app')
-    looks: list[int] = []
-    monkeypatch.setattr(stops.time, 'monotonic', lambda: looks.append(1) or len(looks) * stops.PASS_SECONDS / 4)
-    assert stops.run_due(later()) == {'out_of_time': 1}
-    assert world.store.order()['left_stopped'] == ['sub_0', 'sub_1', 'sub_2']
-    assert [stops.run_due(later()) for _ in range(2)] == [{'out_of_time': 1}, {'recheck': 1}]
-    assert world.stripe.ending() == {f'sub_{number}' for number in range(8)}
-    assert world.store.order()['changes'] == {'went_on': 1, 'left_stopped': 8}
-    assert world.store.order()['left_stopped'] == []  # the second look meets everybody again
-
-
-def test_whoever_stays_stopped_is_remembered_when_another_one_fails(world):
-    world.store.docs[('users', 'other payer')] = {}
-    world.stripe.add('sub_1')
-    world.stripe.add('sub_2', uid='other payer')
-    reject(world)
-    stops.run_due(later())
-    approve(world)
-    apps_db.record_app_subscription_ask('payer', 'app')
-    world.stripe.refuse = {'sub_2'}
-    assert stops.run_due(later()) == {'failed': 1}
-    assert world.store.order()['left_stopped'] == ['sub_1']
-    world.stripe.refuse = set()
-    stops.run_due(later(minutes=6))
-    assert world.store.order()['changes'] == {'went_on': 1, 'left_stopped': 1}
-
-
 def test_stripe_down_is_retried_with_growing_pauses_and_visible(world, monkeypatch, caplog):
     counted = []
     monkeypatch.setattr(stops, 'record_fallback', lambda **fields: counted.append(fields['component']))
@@ -219,16 +184,6 @@ def test_an_answer_that_does_not_confirm_the_end_counts_as_failed(world, monkeyp
     unchanged = copy.deepcopy(world.sub())
     monkeypatch.setattr(stripe.Subscription, 'modify', lambda *a, **k: unchanged)
     monkeypatch.setattr(stripe.Subscription, 'cancel', lambda *a, **k: unchanged)
-    assert stops.run_due(later()) == {'failed': 1}
-
-
-def test_an_answer_that_does_not_confirm_the_return_counts_as_failed(world, monkeypatch):
-    world.stripe.add('sub_1')
-    reject(world)
-    stops.run_due(later())
-    approve(world)
-    unchanged = copy.deepcopy(world.sub())
-    monkeypatch.setattr(stripe.Subscription, 'modify', lambda *a, **k: unchanged)
     assert stops.run_due(later()) == {'failed': 1}
 
 

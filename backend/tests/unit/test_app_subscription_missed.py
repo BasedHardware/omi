@@ -51,19 +51,19 @@ def test_a_link_that_cannot_be_read_is_tried_again(world):
     approve(world)
     world.stripe.before['retrieve_link'] = lambda: (_ for _ in ()).throw(stripe.InvalidRequestError('odd', 'id'))
     assert stops.run_due(later()) == {'failed': 1}
-    assert world.stripe.ending() == set() and world.stripe.on() == set()
+    assert world.stripe.ending() == {'sub_1'} and world.stripe.on() == set()
     assert stops.run_due(later(minutes=6)) == {'recheck': 1}
     assert world.stripe.on() == {'link'}
 
 
-def test_a_link_stripe_does_not_know_keeps_nobody_from_going_on(world):
+def test_a_link_stripe_does_not_know_leaves_the_subscription_stopped(world):
     world.app()['payment_link_id'] = 'gone'
     world.stripe.add('sub_1')
     reject(world)
     stops.run_due(later())
     approve(world)
     assert stops.run_due(later()) == {'recheck': 1}
-    assert world.stripe.ending() == set()
+    assert world.stripe.ending() == {'sub_1'}
 
 
 @pytest.mark.parametrize('first', [True, False])
@@ -118,7 +118,7 @@ def test_a_note_to_look_again_is_never_lost_to_a_pass_that_ends(world, monkeypat
 
 
 @pytest.mark.parametrize('others', [0, 1])
-def test_a_stop_that_lands_after_the_return_is_taken_back_at_once(world, others):
+def test_a_stop_that_lands_after_the_return_remains_in_effect(world, others):
     """The call hangs at Stripe while the app comes back and the pass for the return is already done."""
     world.stripe.add('sub_1')
     if others:
@@ -134,7 +134,7 @@ def test_a_stop_that_lands_after_the_return_is_taken_back_at_once(world, others)
     assert stops.run_due(now) == {'replaced': 1}
     assert world.stripe.ending() == {'sub_1'}
     assert stops.run_due(later()) == {'recheck': 1}
-    assert world.stripe.ending() == set()
+    assert world.stripe.ending() == {'sub_1'}
 
 
 @pytest.mark.parametrize('name', ['modify', 'cancel'])
@@ -146,15 +146,3 @@ def test_a_stop_whose_answer_is_lost_is_done_once(world, monkeypatch, name):
     stops.run_due(later(minutes=6))
     stops.run_due(later(days=2))
     assert len(world.stripe.writes) == 1 and world.store.order()['outcome'] == 'stopped'
-
-
-def test_a_return_whose_answer_is_lost_is_finished(world, monkeypatch):
-    world.stripe.add('sub_1')
-    reject(world)
-    stops.run_due(later())
-    approve(world)
-    lose_answer(world, monkeypatch, 'modify')
-    assert stops.run_due(later()) == {'failed': 1}
-    assert stops.run_due(later(minutes=6)) == {'recheck': 1}
-    marks = world.sub()['metadata']
-    assert world.stripe.ending() == set() and 'went_on_with_app' in marks and 'ended_with_app' not in marks
