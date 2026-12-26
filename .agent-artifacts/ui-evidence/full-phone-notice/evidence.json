@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-full-phone-notices.png",
+      "platform": "mobile-ios",
+      "description": "Drawing of the two notifications with their real English text, not a phone screenshot",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}
