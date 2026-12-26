@@ -27,6 +27,9 @@ LEAKS = (
     "about 1,234 DAU",
     "1,234 renewing owner payers",
     "12.3k paying customers",
+    "98 of 987 readers shown the page paid",
+    "1,234 of 9,876 first onboarding viewers",
+    "emailed 98.7% vs control 87.6% returning",
 )
 CLEAN = (
     "Omi Pro is US$269.91 a year",
@@ -35,6 +38,8 @@ CLEAN = (
     "A 5-point difference needs 778 an arm",
     "Queue churn drops, then the cache holds 98%",
     "test_dau.py: 1,234 passed",
+    "10 of 13 accounts in the QA set",
+    "148 of 150 outcomes agree",
 )
 
 

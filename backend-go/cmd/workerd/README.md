@@ -57,6 +57,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `DELETED_TIME_MODE` | `off` | `count` counts sound from a time its owner deleted (`users/{uid}/deletion_times/current`) in `omi_go_deleted_time_verdicts_total`; `on` also keeps it from the vendors, as a partly deleted chunk waits. It is never settled as deleted. The rule is Python's `config/deleted_time.py` |
 | `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for pull. |
 | `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull` leases up to 64 owed sessions at a time to the saver, and sends a task only for those it hands back. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
+| `GO_BATCH_REPEAT_CHECK_ENABLED` | `on` | `on` or `off`. A metered iPhone file waits to be counted until its owner's live recordings can show it is a repeat; `off` counts new files at settlement. Files already waiting still resolve |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
