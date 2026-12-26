@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, create_model
 from langchain_core.tools import StructuredTool, BaseTool
 from langchain_core.runnables import RunnableConfig
 
-from database.account_deletion_marker import account_deletion_blocks_user_work
+from utils.apps import marketplace_record_for_viewer
 from database.apps import commit_mcp_oauth_token_refresh, get_app_by_id_db, mark_mcp_sign_in_required
 from database.redis_db import (
     get_cached_user_geolocation,
@@ -732,20 +732,10 @@ def load_app_tools(uid: str) -> List[BaseTool]:
         if not app_data:
             continue
 
-        if app_data.get('disabled'):
+        stored = app_data
+        app_data = marketplace_record_for_viewer(stored, uid)
+        if not app_data or app_data.get('disabled'):
             continue
-
-        creator_uid = app_data.get('uid')
-        if isinstance(creator_uid, str) and creator_uid.strip():
-            try:
-                if account_deletion_blocks_user_work(creator_uid):
-                    continue
-            except Exception as exc:
-                logger.warning(
-                    'Skipping app tools because creator deletion authority is unavailable type=%s',
-                    type(exc).__name__,
-                )
-                continue
 
         try:
             app = App(**app_data)
@@ -759,12 +749,16 @@ def load_app_tools(uid: str) -> List[BaseTool]:
             mcp_oauth_tokens = None
             mcp_owner_uid = None
             if mcp_server_url:
+                integration = stored.get('external_integration') or {}
                 if app.uid == uid:
-                    mcp_oauth_tokens = app_data['external_integration'].get('mcp_oauth_tokens')
+                    registered = integration.get('mcp_server_url') or (integration.get('mcp_oauth_tokens') or {}).get(
+                        'registered_server_url'
+                    )
+                    if registered and mcp_server_url != registered:
+                        continue
+                    mcp_oauth_tokens = integration.get('mcp_oauth_tokens')
                     mcp_owner_uid = uid
-                elif app.private or not app.approved:
-                    continue
-                elif app_data['external_integration'].get('mcp_oauth_tokens'):
+                elif integration.get('mcp_oauth_tokens'):
                     # Credentials belong to the owner. A non-owner call can only fail
                     # with 401, and those failures would count toward auto-disable.
                     continue

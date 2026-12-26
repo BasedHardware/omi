@@ -91,8 +91,8 @@ func (w *Webhooks) disable(ctx context.Context, uid string, hook Webhook) error 
 			" consecutive failures. Please fix your endpoint and re-enable it from developer settings.")
 }
 
-// deadLetter is enqueue_dev_webhook_dlq: the newest 100 failed deliveries per uid for
-// manual replay, kept 7 days. The entry is json.dumps(entry, separators=(',', ':')).
+// deadLetter is enqueue_dev_webhook_dlq: the newest 100 failed deliveries per uid, kept
+// 7 days, without their content. Neither webhook sent from here has a source id. The entry is json.dumps(entry, separators=(',', ':')).
 func (w *Webhooks) deadLetter(ctx context.Context, d delivery, idempotencyKey string, status int, cause string) {
 	var entry bytes.Buffer
 	entry.WriteString(`{"webhook_name":` + pyStr(d.hook.pythonName()))
@@ -100,13 +100,7 @@ func (w *Webhooks) deadLetter(ctx context.Context, d delivery, idempotencyKey st
 	entry.WriteString(`,"status_code":` + strconv.Itoa(status))
 	entry.WriteString(`,"error":` + pyStr(truncateRunes(cause, 500)))
 	entry.WriteString(`,"idempotency_key":` + pyStr(idempotencyKey))
-	entry.WriteString(`,"payload":`)
-	if d.dlqPayload == nil {
-		entry.WriteString("null")
-	} else {
-		entry.Write(d.dlqPayload)
-	}
-	entry.WriteString(`,"failed_at":` + pyStr(isoformat(w.clock.Now())) + "}")
+	entry.WriteString(`,"source_id":null,"failed_at":` + pyStr(isoformat(w.clock.Now())) + "}")
 	key := webhookkeys.DLQKey(d.uid)
 	for _, args := range [][]string{
 		{"LPUSH", key, entry.String()}, {"LTRIM", key, "0", strconv.Itoa(dlqMax - 1)}, {"EXPIRE", key, seconds(dlqTTL)},

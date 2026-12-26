@@ -2,7 +2,7 @@
 """Cap the number of unreferenced Listen + Pusher pipeline change notes.
 
 A note under backend/docs/listen_pusher_pipeline/changes/ is *referenced* when its
-filename appears in any tracked file outside that directory (alert rules, the flag
+filename or stem appears in any tracked file outside that directory (alert rules, the flag
 registry, contracts, tests). Unreferenced notes are narrative only: their history
 stays in git and in the PR that added them, and their contracts live in the
 topic docs under backend/docs/listen_pusher_pipeline/ (index: listen_pusher_pipeline.mdx).
@@ -13,28 +13,43 @@ own. It is diff-scoped: only a change that adds an unreferenced note while the
 count exceeds the cap fails, so a change that adds no note never fails because
 its base is over the cap. In a merge group or on main it only warns: main can reach
 the cap after a pull request passed, and one such entry fails every group behind it.
-A failure prints the exact `git rm` command for the
-oldest unreferenced notes, enough to bring the count down to PRUNE_TO.
+Weekly retirement is a separate operation anchored to the newest filename date.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
 from collections.abc import Iterable
+from datetime import date, timedelta
 from pathlib import Path
 
 CHANGES_DIR = "backend/docs/listen_pusher_pipeline/changes"
 NOTE_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+\.md$")
 # One PCRE for every note-shaped name is ~8x faster than a fixed-string pattern per note.
-NOTE_REFERENCE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9._-]+\.md"
-# 2026-12-09 prune left 136 unreferenced notes; about 12 new notes land a day.
-MAX_UNREFERENCED_NOTES = 200
-# Pruning in batches keeps every new-note PR from having to delete one old note.
-PRUNE_TO = 150
+NOTE_REFERENCE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9._-]+"
+OPERATOR = re.compile(
+    r"^\s*(?:#{1,6}\s+(?:operator|runbook|query)\b|operator:|(?:```|~~~)\s*(?:promql|sql|logql|mql)\b)",
+    re.IGNORECASE | re.MULTILINE,
+)
+WARN_UNREFERENCED_NOTES = 200
+MAX_UNREFERENCED_NOTES = 500
+
+
+def citations(tokens: Iterable[str], names: set[str]) -> set[str]:
+    # A sentence-ending period is not part of the citation.
+    matches = set()
+    for token in tokens:
+        name = token.rstrip(".")
+        if name in names:
+            matches.add(name)
+        if f"{name}.md" in names:
+            matches.add(f"{name}.md")
+    return matches
 
 
 def list_notes(root: Path) -> list[str]:
@@ -59,7 +74,7 @@ def referenced_names(root: Path, notes: Iterable[str]) -> set[str]:
     )
     if result.returncode not in (0, 1):
         raise RuntimeError(f"git grep failed ({result.returncode}): {result.stderr.strip()}")
-    return {line.strip() for line in result.stdout.splitlines()} & names
+    return citations(result.stdout.splitlines(), names)
 
 
 def added_notes(root: Path, base: str, head: str) -> list[str]:
@@ -78,24 +93,58 @@ def unreferenced_notes(notes: Iterable[str], referenced: set[str]) -> list[str]:
     return sorted(name for name in notes if name not in referenced)
 
 
-def notes_to_prune(unreferenced: list[str], cap: int = MAX_UNREFERENCED_NOTES, prune_to: int = PRUNE_TO) -> list[str]:
-    """Return the oldest unreferenced notes to delete, or [] when within the cap."""
-    ordered = sorted(unreferenced)
-    if len(ordered) <= cap:
+def expired_notes(root: Path, notes: list[str], referenced: set[str], days: int) -> list[str]:
+    if not notes:
         return []
-    return ordered[: len(ordered) - prune_to]
+    dates = {name: date.fromisoformat(name[:10]) for name in notes}
+    cutoff = max(dates.values()) - timedelta(days=days)
+    names = set(notes)
+    keep = set(referenced)
+    links = {}
+    for name in notes:
+        body = (root / CHANGES_DIR / name).read_text(encoding="utf-8")
+        if dates[name] >= cutoff or "operator" in name.lower() or OPERATOR.search(body):
+            keep.add(name)
+        links[name] = citations(re.findall(NOTE_REFERENCE, body), names)
+
+    # Follow only surviving roots. An isolated cycle of expired notes can retire together.
+    pending = list(keep)
+    while pending:
+        for target in links[pending.pop()] - keep:
+            keep.add(target)
+            pending.append(target)
+    return sorted(names - keep)
 
 
-def prune_command(names: list[str]) -> str:
-    paths = " \\\n  ".join(f"{CHANGES_DIR}/{name}" for name in names)
-    return f"git rm \\\n  {paths}"
+def retire(root: Path, days: int, apply: bool, evidence_file: Path | None) -> None:
+    notes = list_notes(root)
+    retired = expired_notes(root, notes, referenced_names(root, notes), days)
+    if apply:
+        for name in retired:
+            (root / CHANGES_DIR / name).unlink()
+    if evidence_file:
+        evidence_file.write_text(
+            f"Retire {len(retired)} pipeline change notes more than {days} days older than "
+            f"the newest note ({notes[-1][:10] if notes else 'none'}). "
+            "Keep external references, operator notes and all citations reachable from surviving notes.\n\n"
+            "## Product invariants affected: none\n\nUI-Evidence: none\nFailure-Class: none\n",
+            encoding="utf-8",
+        )
+    print(json.dumps({"retired": retired}))
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", required=True, help="diff base; only notes added since it are judged")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--prune-expired", action="store_true")
+    parser.add_argument("--days", type=int, default=14)
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--evidence-file", type=Path)
+    mode.add_argument("--base", help="diff base; only notes added since it are judged")
     parser.add_argument("--head", default="HEAD")
     args = parser.parse_args(argv)
+    if args.days < 0 or (args.apply and not args.prune_expired):
+        parser.error("use nonnegative --days and only --apply with --prune-expired")
     root = Path(
         subprocess.run(
             ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
@@ -106,7 +155,12 @@ def main(argv: list[str] | None = None) -> int:
     ).stdout.strip()
     if sparse == "true" or not (root / CHANGES_DIR).is_dir():
         # A sparse tree (Stage 1 of the PR funnel) cannot see references; the dense Hygiene run counts them.
+        if args.prune_expired:
+            parser.error("retirement requires a full checkout with pipeline change notes")
         print("pipeline change notes: skipped in a sparse checkout")
+        return 0
+    if args.prune_expired:
+        retire(root, args.days, args.apply, args.evidence_file)
         return 0
     added = added_notes(root, args.base, args.head)
     if not added:
@@ -115,26 +169,18 @@ def main(argv: list[str] | None = None) -> int:
     notes = list_notes(root)
     referenced = referenced_names(root, notes)
     unreferenced = unreferenced_notes(notes, referenced)
-    to_prune = notes_to_prune(unreferenced)
-    new_unreferenced = [name for name in added if name not in referenced]
-    if not to_prune or not new_unreferenced:
-        print(
-            f"pipeline change notes: {len(unreferenced)} unreferenced of {len(notes)} "
-            f"(cap {MAX_UNREFERENCED_NOTES})"
-        )
+    count = len(unreferenced)
+    print(f"pipeline change notes: {count} unreferenced of {len(notes)} (cap {MAX_UNREFERENCED_NOTES})")
+    if count <= WARN_UNREFERENCED_NOTES or not set(added).intersection(unreferenced):
         return 0
-    print(
-        f"pipeline change notes: this change adds {len(new_unreferenced)} unreferenced note(s) while "
-        f"{len(unreferenced)} unreferenced notes exceed the cap of {MAX_UNREFERENCED_NOTES}. "
-        f"Delete the {len(to_prune)} oldest (down to {PRUNE_TO}); "
-        "fold any contract they still carry into the owning topic doc under "
-        "backend/docs/listen_pusher_pipeline/ first:",
-        file=sys.stderr,
+    message = (
+        f"This change adds unreferenced pipeline notes ({count} total, cap {MAX_UNREFERENCED_NOTES}). "
+        "Review the weekly retirement PR or fold contracts into the owning topic docs."
     )
-    print(prune_command(to_prune), file=sys.stderr)
-    if os.environ.get("GITHUB_EVENT_NAME") in ("merge_group", "push"):
-        print("::warning title=Pipeline change notes over the cap::Prune the oldest notes in the next pull request.")
+    if count <= MAX_UNREFERENCED_NOTES or os.environ.get("GITHUB_EVENT_NAME") in ("merge_group", "push"):
+        print(f"::warning title=Pipeline change notes::{message}")
         return 0
+    print(message, file=sys.stderr)
     return 1
 
 

@@ -17856,6 +17856,21 @@ class AppLocalizationsTr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Geri yükleme tamamlanmadı';
 
   @override
+  String get summaryReadingTranscript => 'Transkript okunuyor…';
+
+  @override
+  String get summaryGeneratingTitle => 'Başlık oluşturuluyor…';
+
+  @override
+  String get summarySafeToLeave => 'Arka planda çalışıyor · güvenle ayrılabilirsiniz';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkript hazır';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Başlık & yapılacaklar';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Ücretsiz planınız transkripti telefonunuzda oluşturur. Bulutta oluşturmak için yükseltin.';
 

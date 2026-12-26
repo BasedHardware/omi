@@ -553,6 +553,7 @@ def _readme(
     custody_included: int = 0,
     omitted: int = 0,
     reasons: dict[str, int] | None = None,
+    audio_needs_review: bool = False,
 ) -> str:
     lines = [
         "Omi personal data export (GDPR Article 15 / CCPA copy)",
@@ -607,8 +608,16 @@ def _readme(
                 f"  {len(audio_undecryptable)} object(s) could not be decrypted and are included as stored (encrypted):"
             )
             lines += [f"    {name}" for name in audio_undecryptable]
+    elif audio_needs_review:
+        lines += [
+            "- Audio is not included in this copy. Some conversations were deleted or merged, or are still being",
+            "  processed, and we cannot yet make sure which audio belongs in this copy. This copy does not change the",
+            "  recordings in your account. If you need them, reply to your request and we will review it.",
+        ]
     else:
-        lines.append("- Audio was not requested for this copy and is not included.")
+        lines.append(
+            "- Audio is not included in this copy. If you need it, reply to your request and we will review it."
+        )
     lines.append("- MANIFEST.sha256: SHA-256 of every other file in this archive (sha256sum format).")
     if held_deferred_deletes_count > 0:
         lines += [
@@ -687,6 +696,12 @@ def _staging_allowed(item: dict[str, Any], allowed: set[str], audio: ExportAudio
         if "conversation_id" in source:
             ids.append(source["conversation_id"])
         ids.extend(source.get("conversation_ids", []))
+        # Every other recording the sound may come from, as in the erasure code (batch_pipeline_purge).
+        binding, earlier = source.get("projection_binding") or {}, source.get("source_alias_fallback") or {}
+        for one in (source.get("capture_source_conversation_id"), binding.get("target_conversation_id")):
+            ids.extend([one] if one else [])
+        for some in (source.get("source_conversation_ids"), earlier.get("prior_dependencies")):
+            ids.extend(some or [])
     if not ids or not all(isinstance(cid, str) and cid for cid in ids):
         audio.omit()
         return False
@@ -724,7 +739,17 @@ def _require_audio_clearance(client: Any, uid: str, sections: dict[str, Any]) ->
     if "recording_redactions" in sections or list(
         client.collection(f"users/{uid}/deleted_conversations").select([]).limit(1).stream()
     ):
-        raise DsarExportError("Cannot certify raw audio after a deletion. Export with --no-audio.")
+        raise DsarExportError(
+            "Cannot certify raw audio after a deletion or while a recording is processed. Export with --no-audio."
+        )
+
+
+def _audio_needs_review(client: Any, uid: str, sections: dict[str, Any]) -> bool:
+    try:
+        _require_audio_clearance(client, uid, sections)
+    except DsarExportError:
+        return True
+    return False
 
 
 def _build_zip(
@@ -1009,6 +1034,7 @@ def _build_zip(
             custody_included=len(custody_blobs),
             omitted=counter.audio.omitted,
             reasons=counter.audio.reasons,
+            audio_needs_review=not include_audio and _audio_needs_review(firestore_client, uid, counter.counts),
         )
         readme_bytes = (
             parts.readme(readme)

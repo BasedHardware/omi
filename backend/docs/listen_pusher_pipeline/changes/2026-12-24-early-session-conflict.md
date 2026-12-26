@@ -25,7 +25,8 @@ so a changed or released conversation is never answered from an old refusal.
 **Uploads other changes may keep** always take the full route:
 - A changed device id fails the device check. `RECORD_WAL_DEVICE_SHADOW_ENABLED` and #29935's save step depend on that.
 - `late_session_may_act(uid)` in `config/batch_pipeline_record_wal_handoff.py` is `True` for the 5% of accounts the
-  refused-speech count samples (`go_account_selected`), and `False` for everyone else. Any change that
+  refused-speech count samples (`go_account_selected`) and for the accounts that `late_rollover_upload` admits
+  ([late uploads](2026-12-25-late-rollover-upload.md)), and `False` for everyone else. Any change that
   accepts, saves or measures late session-mismatched uploads (#29719, for example) must return `True` there for its
   accounts. They then fall through as `late_session`. The parity tests open #29719's cohort, so a change that starts
   accepting these uploads without updating the hook fails them.

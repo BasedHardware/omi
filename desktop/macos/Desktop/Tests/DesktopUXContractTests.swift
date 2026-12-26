@@ -91,6 +91,19 @@ final class DesktopUXContractTests: XCTestCase {
     XCTAssertFalse(participants.contains { $0.contains("SPEAKER_") })
   }
 
+  /// Speech the server placed with no voice carries a label of its own; it read as "Speaker 1" and
+  /// counted Speaker 1 among the participants.
+  func testSpeechPlacedWithNoVoiceHasNoNumberAndIsNoParticipant() {
+    let formatter = SpeakerLabelFormatter(names: ["p1": "Alice"])
+    let unplaced = segment("BATCH_UNASSIGNED_unit_1")
+    XCTAssertEqual(formatter.label(for: unplaced), "Speaker")
+    XCTAssertEqual(formatter.participants(in: [unplaced, segment("SPEAKER_01")]), ["Speaker 2"])
+    XCTAssertEqual(formatter.transcript([unplaced]), "Speaker: hello")
+    let named = segment("BATCH_UNASSIGNED_unit_2", personId: "p1")
+    XCTAssertEqual(formatter.participants(in: [named]), ["Alice"], "someone named it")
+    XCTAssertEqual(formatter.participants(in: [segment("BATCH_UNASSIGNED_unit_3", isUser: true)]), ["You"])
+  }
+
   func testCopiedTranscriptUsesTheSameLabelsAndSkipsBlankTurns() {
     let formatter = SpeakerLabelFormatter(names: ["p1": "Alice"])
     let text = formatter.transcript([
