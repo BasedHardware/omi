@@ -1219,12 +1219,13 @@ def search_conversation_hits(
         rows = _read_conversations_by_id(
             uid, ids, include_transcript=include_transcript, extra_field_paths=extra_field_paths
         )
+        with _retry_if_unreadable():
+            # Both indexes rank titles and overviews, and a cut card has neither.
+            rows = media_disclosure.uncut(rows)
         return [
             c
             for c in rows
-            # Both indexes rank titles and overviews, and a cut card has neither.
-            if not isinstance(c, media_disclosure.IntervalView)
-            and conversation_matches_date_range(
+            if conversation_matches_date_range(
                 c, start_dt.timestamp() if start_dt else None, end_dt.timestamp() if end_dt else None
             )
         ]

@@ -1527,12 +1527,10 @@ def ask_conversations(
         cards = media_disclosure.visible_cards(
             uid, conversations_db.get_conversations_by_id(uid, conversation_ids), owner=True
         )
+        # The index ranks titles and overviews. A cut card has neither, so nothing of it answers the question.
+        raw_conversations = media_disclosure.uncut([c for c in cards if not c.get('is_locked')])
     except ConversationMarkersUnavailable as exc:
         raise HTTPException(status_code=503, detail="Search temporarily unavailable") from exc
-    # The index ranks titles and overviews. A cut card has neither, so nothing of it answers the question.
-    raw_conversations = [
-        c for c in cards if not c.get('is_locked') and not isinstance(c, media_disclosure.IntervalView)
-    ]
     conversations = deserialize_conversations(raw_conversations)
     if not conversations:
         return DeveloperAskResponse(answer=_ASK_NO_CONTEXT, sources=[])

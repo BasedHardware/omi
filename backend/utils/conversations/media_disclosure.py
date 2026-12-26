@@ -102,8 +102,8 @@ _SOURCE_FIELDS = [
 _Window = tuple[datetime, datetime]
 # A row, and its deletion marker: the id a merge wrote there, or True.
 _Source = tuple[dict[str, Any] | None, str | bool]
-# Sources by id and deletion markers by path, read once for a page of cards.
-_Page = tuple[dict[str, _Source], dict[str, bool]]
+# Sources by id, deletion markers by path and pairing anchors by device, read once for a page of cards.
+_Page = tuple[dict[str, _Source], dict[str, bool], dict[Any, datetime | None]]
 
 
 def _interval(span: object) -> _Window:
@@ -144,6 +144,10 @@ STATE_FIELDS = ('tile_state', 'home_step', 'v3_derived')
 
 class IntervalView(dict[str, Any]):
     """Output only. Never enrich this subset with stored derivatives of the entire card."""
+
+
+class UnreadView(IntervalView):
+    """Its lines cannot be read now, so nobody can tell whether a deletion reached them."""
 
 
 class CardUnreadable(RuntimeError):
@@ -303,7 +307,7 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
     marker, or with one that names the merged card. Any other marker is the owner's. ``project_card`` checks the
     recordings themselves.
     """
-    sources, deleted = page
+    sources, deleted, anchors = page
     merged = _merged_from(row)
     used = [source for rid in _ids(row.get('v3_recording_ids')) for source in _followed(sources, rid)]
     donors = [item.get('sync_merged_from') or [] for item in (row, *used)]
@@ -315,7 +319,7 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
     kept_in = {row['id'], *merged}
     for rid in merged:
         source, marker = sources[rid]
-        if marker and marker not in kept_in or source and _withdrawn(uid, source, client):
+        if marker and marker not in kept_in or source and _withdrawn(uid, source, client, anchors):
             return False
         moved = any(step.get('sync_merged_into') in kept_in for step in _followed(sources, rid))
         if source and source.get('deleted') and not moved:
@@ -419,27 +423,36 @@ def _load_page(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
     return sources
 
 
-def _withdrawn(uid: str, source: dict[str, Any], client: Any) -> bool:
+def _withdrawn(
+    uid: str, source: dict[str, Any], client: Any, anchors: dict[Any, datetime | None] | None = None
+) -> bool:
     return bool(
         source.get('v3_audio_erased')
         or source.get('v3_audio_purge_pending')
         or source.get('is_locked')
-        or not pairing_allows(uid, source, firestore_client=client, strict=True)
+        or not pairing_allows(uid, source, firestore_client=client, strict=True, anchors=anchors)
     )
 
 
-def _only_locked(uid: str, source: dict[str, Any], marker: Any, client: Any) -> bool:
+def _only_locked(
+    uid: str, source: dict[str, Any], marker: Any, client: Any, anchors: dict[Any, datetime | None] | None = None
+) -> bool:
     """Withheld by the plan alone. Nobody deleted it."""
     return bool(source.get('is_locked')) and not (
         marker
         or source.get('deleted')
         or source.get('v3_claims_transferred_to')
-        or _withdrawn(uid, {**source, 'is_locked': False}, client)
+        or _withdrawn(uid, {**source, 'is_locked': False}, client, anchors)
     )
 
 
 def _resolve_source(
-    uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]
+    uid: str,
+    rid: str,
+    client: Any,
+    user: Any,
+    sources: dict[str, _Source],
+    anchors: dict[Any, datetime | None] | None = None,
 ) -> tuple[dict[str, Any] | None, bool, bool]:
     """Follow only same-owner merge donors with reciprocal live lineage.
 
@@ -457,7 +470,7 @@ def _resolve_source(
         if not isinstance(source, dict) or source.get('id', rid) != rid or source.get('owner_uid', uid) != uid:
             raise ValueError
         erased = marker or source.get('v3_audio_erased') or source.get('v3_audio_purge_pending')
-        blocked = marker or _withdrawn(uid, source, client)
+        blocked = marker or _withdrawn(uid, source, client, anchors)
         target = source.get('sync_merged_into')
         if target or seen:
             if blocked:
@@ -553,6 +566,7 @@ def read_card(
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
         sources = page[0] if page else _load(client, user, ids)
+        anchors = page[2] if page else None
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
         deleted: list[_Window] = []
@@ -564,7 +578,7 @@ def read_card(
         reads: list[datetime | None] = []
         withheld = uncertain = missing = withdrawn = False
         for rid in dict.fromkeys(ids):
-            source, blocked, gone = _resolve_source(uid, rid, client, user, sources)
+            source, blocked, gone = _resolve_source(uid, rid, client, user, sources, anchors)
             if source is None:
                 uncertain = missing = True
                 continue
@@ -574,8 +588,7 @@ def read_card(
                 (deleted if gone else unavailable).append(bounds)
                 withheld = True
                 marker = sources.get(str(source.get('id')), (None, True))[1]
-                asked = page is not None and (not owner or row.get('is_locked'))
-                if asked and _only_locked(uid, source, marker, client):
+                if page and not owner and _only_locked(uid, source, marker, client, anchors):
                     # Its words are withheld, but what the owner deleted from it still counts.
                     _windows(source, cid, others, [], deleted, [])
                 else:
@@ -735,14 +748,20 @@ def visible_cards(
         # What was merged into a card or its recordings. The owner's view does not ask.
         wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
         while wanted := wanted - sources.keys():
-            sources.update(_load_page(client, user, [*wanted]))
+            loaded = _load_page(client, user, [*wanted])
+            if owner:
+                # The plan is asked on the card. A locked recording under an open card takes nothing from its owner.
+                loaded = {
+                    rid: (source and {**source, 'is_locked': False}, mark) for rid, (source, mark) in loaded.items()
+                }
+            sources.update(loaded)
             # The claims of a merged recording are on the one it was merged into.
             wanted = _ids([source for source, _ in sources.values()], 'sync_merged_into')
         found = [source for source, _ in sources.values() if source]
         cids = _ids(rows, 'id').union(*(_ids(source.get('claims'), 'conversation_id') for source in found))
         cids.update(*(_ids(item.get('sync_merged_from')) for item in [*rows, *found] if not owner))
         deleted = deleted_ids(uid, cids, client=client)
-        page = sources, {markers.document(cid).path: cid in deleted for cid in cids}
+        page = sources, {markers.document(cid).path: cid in deleted for cid in cids}, anchors
         shown = [
             row
             for row in rows
@@ -757,10 +776,17 @@ def visible_cards(
                 cards[row['id']] = listed[row['id']] if view is row else view
             else:
                 # Its lines cannot be read now. The card keeps its place without its notes.
-                cards[row['id']] = blank(row)
+                cards[row['id']] = UnreadView(blank(row))
     except (*_READ_ERRORS, KeyError) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     return [card for row in shown if (card := cards[row['id']]) is not None]
+
+
+def uncut(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The cards that still have their title. Raises ConversationMarkersUnavailable if that cannot be told now."""
+    if any(isinstance(card, UnreadView) for card in cards):
+        raise ConversationMarkersUnavailable('Conversation lines unavailable')
+    return [card for card in cards if not isinstance(card, IntervalView)]
 
 
 def audio_allowed(uid: str, cid: str, row: dict[str, Any], *, trim_source: bool = False) -> bool:

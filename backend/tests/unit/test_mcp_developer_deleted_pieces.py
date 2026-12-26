@@ -472,6 +472,18 @@ def test_a_page_of_untrusted_times_reads_the_account_once(store, monkeypatch, de
     assert len(media_disclosure.visible_cards(UID, rows, owner=True)) == 20 and len(reads) == 1
 
 
+def test_a_page_of_untrusted_recordings_reads_the_account_once(store, monkeypatch):
+    reads = []
+    monkeypatch.setattr(
+        media_disclosure.pairing, 'resolve_pairing_anchor', lambda *args, **kwargs: reads.append(1) or AT
+    )
+    rows = []
+    for cid in (f'c{i}' for i in range(20)):
+        _source(store, f'{cid}-source', [_claim(cid)], capture_time_trust='untrusted', v3_derived=True)
+        rows.append(dict(_add(store, cid, sources=[f'{cid}-source']), transcript_segments=SPEECH))
+    assert media_disclosure.visible_cards(UID, rows, owner=True) == rows and len(reads) == 1
+
+
 def test_a_page_compares_each_card_with_the_pairing_of_its_own_device(store, monkeypatch):
     paired = dict(early=AT, late=_at(10**6))
     monkeypatch.setattr(
@@ -510,6 +522,49 @@ def test_cut_card_whose_lines_cannot_be_read_keeps_no_notes(store, read, monkeyp
         assert result.status == 200 and _title(result.cards['card']) == ''
     else:
         assert result.status == 503
+
+
+@pytest.mark.parametrize('name', BY_TITLE)
+@pytest.mark.parametrize('reach', [5, 0], ids=['past the card', 'into the card'])
+def test_a_search_does_not_drop_a_card_whose_lines_cannot_be_read(store, read, monkeypatch, name, reach):
+    """Only its lines tell whether the deletion reached it."""
+    store.tombstones.add('past')
+    _source(store, 'source', [_claim('card', 0, 4)], deleted_spans=[_claim('past', reach, reach + 1)])
+    _add(store, 'card', sources=['source'])['finished_at'] = _at(4)
+    assert ('card' in read(name).text) == bool(reach)
+    for reader in ('get_mcp_conversations_by_id', 'get_conversations_by_id'):
+        by_id = getattr(handlers.conversations_db, reader)
+
+        def unavailable(*args, by_id=by_id, **kwargs):
+            return [{k: v for k, v in row.items() if k != 'transcript_segments'} for row in by_id(*args, **kwargs)]
+
+        monkeypatch.setattr(handlers.conversations_db, reader, unavailable)
+    assert read(name).status == 503
+
+
+@every
+@pytest.mark.parametrize('deleted', [False, True])
+@pytest.mark.parametrize('shape', ['whole', 'second', 'merged'])
+def test_a_recording_locked_by_the_plan_takes_nothing_from_its_owner(store, read, name, shape, deleted):
+    """The plan is asked on the card. Nobody deleted anything from this one."""
+    sources = _install(store, 'whole' if shape == 'second' else shape)
+    if shape == 'second':
+        _source(store, 'second', [_claim('card')])
+        sources.append('second')
+    store.tombstones.clear()
+    if deleted:
+        store.tombstones.add('elsewhere')
+    _add(store, 'card', sources=sources, starred=True, arrival_at=AT)
+    stored = read(name)
+    for row in store._rows.values():
+        if row.get('recording') and row['id'] != ('source' if shape == 'second' else ''):
+            row['is_locked'] = True
+    locked = read(name)
+    # A page of arrivals also tells the time of the call.
+    assert (locked.cards or locked.text) == (stored.cards or stored.text)
+    if name == 'tool_cards':
+        store._rows['card']['is_locked'] = True
+        assert _title(read(name).cards['card']) == 'card'
 
 
 @pytest.mark.parametrize('shape', SHAPES)

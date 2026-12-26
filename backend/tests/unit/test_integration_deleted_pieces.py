@@ -786,12 +786,16 @@ def test_what_was_deleted_from_a_locked_recording_still_counts(store, deleted):
     )
 
 
-def test_a_page_for_the_owner_shows_a_locked_recording_like_a_single_card(store):
-    """Its claims for a neighbor give the owner no words, on a page or on one card."""
+def test_a_page_for_the_owner_asks_the_plan_on_the_card(store):
+    """A locked recording hides nothing from its owner there. What was deleted from it still counts."""
     row = _stored(store, claims=[('card', 0, 1), ('next', 2, 3)], other=[('card', 0, 2)])
     store._rows['source'].update(started_at=_at(0), finished_at=_at(1), is_locked=True)
-    assert project_card(UID, 'card', row, owner=True) is None
-    assert visible_cards(UID, [row], owner=True) == []
+    assert visible_cards(UID, [row], owner=True) == [row]
+    store.tombstones.add('next')
+    (card,) = visible_cards(UID, [row], owner=True)
+    assert card['structured']['title'] == '' and [line['text'] for line in card['transcript_segments']] != [
+        line['text'] for line in SPEECH
+    ]
 
 
 @pytest.mark.parametrize(
