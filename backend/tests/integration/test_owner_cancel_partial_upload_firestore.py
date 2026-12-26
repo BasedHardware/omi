@@ -2,17 +2,20 @@
 
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
 
+from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.sync_ledger import batch_ledger_owes_held_units, claim_sync_content
 from tests.integration.test_batch_pipeline_projection_firestore import active_rows, lane
 from utils.batch_pipeline import intake as batch_intake
 from utils.batch_pipeline import owner_cancel, projection
 from utils.batch_pipeline.owner_cancel import Outcome
 from utils.batch_pipeline.owner_cancel_erase import FirestoreEraser
+from utils.batch_pipeline.quarantine_recovery import QuarantineRecovery
 from utils.batch_pipeline.scheduler import owner_key
 
 pytestmark = pytest.mark.integration
@@ -174,6 +177,36 @@ def test_storage_that_fails_half_way_keeps_the_request_open(lane, upload):
     assert result.outcome is Outcome.ALREADY_PROCESSED
     assert {item.audio_uri for item in batch.items[1:]} <= set(upload.objects.deleted)
     assert upload.cancel(batch) == result
+
+
+def test_recovery_cannot_publish_after_the_request(lane, upload, monkeypatch):
+    """One held piece is already being recovered when the owner deletes; the other is only offered later."""
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_MODE', 'on')
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_ALL_ADMITTED', 'true')
+    recovery = QuarantineRecovery(lane.store, Mock(), clock=lambda: 100)
+    batch = upload.seed(('said', 'recovering', 'held'))
+    lane.finish(batch, 0)
+    lane.projector.project(batch.ids[0])
+    _, recovering, held = batch.ids
+    for sid in (recovering, held):
+        assert lane.queue.fail(sid, batch.leases[sid].token, 1, quarantine=True)
+    token = recovery.protocol.prepare(recovering, lane.uid, 100)['recovery']['token']
+    assert recovery.protocol.start(recovering, token, 100)
+    before = text_of(lane)
+
+    assert upload.cancel(batch).outcome is Outcome.IN_PROGRESS
+    assert upload.row('jobs', held) is None
+    with pytest.raises(ProjectionBlocked):  # nothing is left to recover
+        recovery.protocol.prepare(held, lane.uid, 101)
+    assert lane.queue.pull(20000, 5) == []
+
+    assert recovery.protocol.settle(recovering, token, 101, f'gs://synthetic/{recovering}')
+    lane.merge.commit_next(lane.uid, 103)
+    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+    assert text_of(lane) == before
+    assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
+    assert upload.row('jobs', recovering) is None
+    assert text_of(lane) == before
 
 
 def test_the_same_bytes_sent_again_are_not_admitted(lane, upload):
