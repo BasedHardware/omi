@@ -172,12 +172,21 @@ func TestRepeatChecksDefaultOn(t *testing.T) {
 
 func (f *resendFixture) publishPendingSpeech() {
 	f.t.Helper()
-	// The replay leaves the completed file pending exactly once. With no
-	// recording lookup available, the next day's publish must count it.
+	// Elapsed time alone cannot settle a pending charge. Only a complete
+	// lookup with no match can count the completed resend.
 	if f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'speech_due'") != 1 || f.reserved() != 4 {
 		f.t.Fatal("completed resend did not keep its pending charge")
 	}
 	f.exec("UPDATE session_chunks SET settled_at=now()-interval '24 hours'")
+	if _, _, _, err := f.gpu.store.OwnerSpeech(f.t.Context(), "owner"); err != nil ||
+		f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'speech_due'") != 1 {
+		f.t.Fatalf("missing comparison did not leave the charge pending: %v", err)
+	}
+	db := docstoretest.Open(f.t)
+	if _, err := db.Raw.Doc("users/owner").Set(f.t.Context(), map[string]any{}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.gpu.store.Plans.Docs = db.Store
 	if _, _, _, err := f.gpu.store.OwnerSpeech(f.t.Context(), "owner"); err != nil {
 		f.t.Fatal(err)
 	}

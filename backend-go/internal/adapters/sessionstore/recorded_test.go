@@ -186,22 +186,22 @@ func TestRecordedLookupIsBoundedPerCall(t *testing.T) {
 	for _, start := range []float64{100700, 100850, 100900} {
 		admitRecording(t, f.Store, "owner", start, 40)
 	}
-	if got := f.release("one", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40, Recorded: 1, RecordedSeconds: 40, OverLimit: 1}) {
+	if got := f.release("one", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40, Recorded: 1, RecordedSeconds: 40, OverLimit: 1, Retry: true}) {
 		t.Fatalf("first = %+v", got)
 	}
 }
 
-// The oldest chunk always gets an answer, so more recordings than a call reads cannot block the owner.
+// The first call parks the unread files. A fresh wider read can release both.
 func TestACrowdedHalfDayDoesNotBlockTheRelease(t *testing.T) {
 	f := newCoverFixture(t)
 	f.crowd(100000, recordedReads+5)
 	for _, start := range []float64{102000, 900000} {
 		admitRecording(t, f.Store, "owner", start, 40)
 	}
-	if got := f.release("one", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40, OverLimit: 1}) {
+	if got := f.release("one", fullCover, false); got.State != "capped" || got.Chunks != 0 || got.OverLimit != 2 || !got.Retry {
 		t.Fatalf("first = %+v", got)
 	}
-	if got := f.release("two", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40}) {
+	if got := f.release("two", fullCover, false); got.Chunks != 2 || got.Seconds != 80 || got.OverLimit != 0 {
 		t.Fatalf("second = %+v", got)
 	}
 }
@@ -220,5 +220,34 @@ func TestRecordedQueriesAreBoundedPerCall(t *testing.T) {
 	}
 	if got := f.release("two", fullCover, false); got.Chunks != 1 || got.Recorded != 1 || got.OverLimit != 0 {
 		t.Fatalf("second = %+v", got)
+	}
+}
+
+func TestIncompleteComparisonWaitsForPaymentRetry(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		t.Run(fmt.Sprintf("expired_%t", expired), func(t *testing.T) {
+			f := newCoverFixture(t)
+			if expired {
+				f.crowd(100000, recordedReads-1)
+				f.conversation("a", recording(101999))
+			} else {
+				f.crowd(100000, recordedReads)
+			}
+			f.conversation("match", recording(101999, span{102000, 102040}))
+			admitRecording(t, f.Store, "owner", 102000, 40)
+			if expired {
+				f.expireThrough("owner", 102000)
+			}
+			claim := session.AllowanceClaim{Seconds: 100}
+			if got := f.release("first", claim, false); got.State != "capped" || got.Chunks != 0 || got.OverLimit != 1 || f.one(monthlyReserved) != 0 || f.transcribe(7) != 0 {
+				t.Fatalf("partial comparison = %+v", got)
+			}
+			if len(f.due()) != 1 {
+				t.Fatal("review no longer due")
+			}
+			if got := f.release("second", claim, false); got.Recorded != 1 || got.Chunks != 0 || f.one(monthlyReserved) != 0 || f.transcribe(7) != 0 {
+				t.Fatalf("retry = %+v", got)
+			}
+		})
 	}
 }

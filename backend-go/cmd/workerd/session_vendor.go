@@ -201,6 +201,10 @@ func (s sessionGPU) vendorAllowed(ctx, check context.Context, a queue.Admitting,
 	delay := 2 * time.Second
 	for {
 		err := s.store.CheckVendorSend(check, a, held.Chunk.Key, stage)
+		if errors.Is(err, session.ErrReleaseReview) {
+			// The store already returned the lease and its reserved minutes.
+			return false, nil
+		}
 		deleted := errors.Is(err, session.ErrDeleted)
 		if err == nil {
 			return true, nil

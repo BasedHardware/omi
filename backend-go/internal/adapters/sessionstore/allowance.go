@@ -353,11 +353,12 @@ const releaseHeldSQL = `WITH held AS (
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s,c.chunk_key)-(c.capture_end_s-c.capture_start_s) AS earlier
  FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
  WHERE c.uid=$1 AND ` + heldChunk + ` AND ` + visibleSession + `
- AND ($7::text[] IS NULL OR c.chunk_key=ANY($7))
+ AND NOT ` + reviewPending + ` AND ($7::text[] IS NULL OR c.chunk_key=ANY($7))
  ), chosen AS (
  UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
  allowance_deadline=NULL,
- metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint)
+ metadata=CASE WHEN $5::float8>0 AND c.kind='external_upload' THEN '{"paid_release":true}'::jsonb ELSE '{}'::jsonb END
+ ||CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint)
  ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
  FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
  AND ($2 OR CASE WHEN $7 IS NOT NULL THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)

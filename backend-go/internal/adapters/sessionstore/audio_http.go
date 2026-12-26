@@ -128,6 +128,7 @@ const PaidReleaseRate = 4.0
 // PaidRelease reports one ReleasePaid call. State "unpaid" means workerd does
 // not see a paid plan and nothing was released or recorded.
 type PaidRelease struct {
+	Retry   bool // A comparison, rather than the allowance limit, kept audio waiting.
 	State   string
 	Chunks  int64
 	Seconds float64

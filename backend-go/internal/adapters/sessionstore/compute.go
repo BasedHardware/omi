@@ -235,6 +235,9 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
+	if ok, err := s.checkRelease(ctx, a, key, token); !ok || err != nil {
+		return false, err
+	}
 	// Do not burn the one-shot grant on an unavailable Firestore read.
 	// Ordinary sessions retain the single-statement path.
 	tag, err := s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NULL", a.Tenant(), key, token)
@@ -257,6 +260,9 @@ const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessio
 // renewing or settling it. Unpaid reservations cannot dispatch.
 func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
 	if err := a.Err(); err != nil {
+		return false, err
+	}
+	if ok, err := s.checkRelease(ctx, a, key, token); !ok || err != nil {
 		return false, err
 	}
 	return s.checkedGrant(ctx, a, recheckGPUSQL, key, token)

@@ -400,13 +400,19 @@ A recording proves words only when every unit of its last seal landed with words
 `retained_without_transcription_at`), and only for its exact `chunk_spans`: stored audio can still wait for allowance. It
 proves them only for audio of the same `source` and iPhone (`client_device_id`): two phones can record the same minutes in
 different rooms. An Android ID is a hash of the firmware label and phones of one model can share it, so Android audio is not
-compared, nor is a chunk whose capture time is a guess or whose phone is unknown. One call makes 40 queries and reads 800 conversations, and always settles the oldest chunk; later ones are `over_limit`. The
+compared, nor is a chunk whose capture time is a guess or whose phone is unknown. A release checks up to 40 windows and 800 conversations. A partial comparison leaves
+the file held and returns `retry_comparison` so the caller can retry with a fresh key even if nothing was released.
+A retry reads up to 3,200 conversations in a new snapshot, ordered by start and document name. A pending charge
+needs a complete comparison even after a day. The
 log has the count, the repeated seconds and `left_seconds`, the audio in those chunks that no recording has. To give
 one back on request, set its `already_recorded` to `0`: the next release takes it without comparing.
-The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
+Release checks also run before dispatch and inside the conversation write transaction. A file waiting for
+a release review remains in the held list within the existing copy lifetime and cannot use the Process shortcut.
+See `TestReleasedUploadChecksRecordingAtEachStage`, `TestIncompleteComparisonWaitsForPaymentRetry`,
+`TestSealAfterPaymentStopsDispatchAndReturnsMinutes` and `TestCrowdedComparisonNeverChargesAfterGrace`.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
-The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded"}`, 410 for an erased owner
+The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded","retry_comparison"}`, 410 for an erased owner
 or one being deleted (final: Python stops retrying) and 503 for a store or storage error. `omi_go_batch_paid_release_total{state}` counts the answers.
 `"dry_run": true` answers the same, rolls the release back and is not counted.
 

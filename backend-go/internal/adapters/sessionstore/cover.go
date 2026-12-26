@@ -46,7 +46,7 @@ const expiredFence = `(c.kind='external_upload' AND ` + copyKept + `
 
 // coverable is a held or expired chunk a covered owner may have transcribed. A
 // deleted, refused or retained recording is never one.
-const coverable = `NOT ` + byokChunk + ` AND ((c.state='pending' AND ` + parkedChunk + `) OR (` + expiredHold + ` AND ` + expiredFence + `))
+const coverable = `NOT ` + byokChunk + ` AND ((c.state='pending' AND ` + parkedChunk + ` AND (NOT ` + reviewPending + ` OR ` + expiredFence + `)) OR (` + expiredHold + ` AND ` + expiredFence + `))
  AND ` + visibleSession + ` AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
   AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))`
 
@@ -56,12 +56,13 @@ const ownerCoverable = ` FROM session_chunks c JOIN sessions s USING(uid,session
 // Oldest first, so a finite allowance pays for the audio closest to deletion.
 const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
 
-const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation` + ownerCoverable + ` AND c.state='failed'` + oldestFirst
+const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation` + ownerCoverable + ` AND (c.state='failed' OR ` + reviewPending + `)` + oldestFirst
 
-const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
+const coveredSQL = `SELECT c.chunk_key,c.state='failed' OR ` + reviewPending + `,c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),
  c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
- AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false)` +
+ AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false),
+ COALESCE((c.metadata->>'untrusted_capture')::bool,false),` + reviewPending + `,c.kind='external_upload'` +
 	ownerCoverable + oldestFirst
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
@@ -77,7 +78,8 @@ const releaseCoveredSQL = `WITH picked AS (
  WHERE uid=$1 AND session_id IN (SELECT session_id FROM picked WHERE expired))
  UPDATE session_chunks c SET state='pending',settled_at=NULL,allowance_deadline=NULL,
  ready_at=statement_timestamp()+p.after*interval '1 second',
- metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')
+ metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh'-'release_review')
+  ||CASE WHEN c.kind='external_upload' THEN '{"paid_release":true}'::jsonb ELSE '{}'::jsonb END
   ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
   ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END
  FROM picked p WHERE c.uid=$1 AND c.chunk_key=p.chunk_key AND c.state IN ('pending','failed')`
@@ -136,6 +138,8 @@ type coverPick struct {
 func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
 	var out PaidRelease
+	var wait []string
+	var capped bool
 	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid)
 	if err != nil {
 		return pick, out, err
@@ -147,12 +151,16 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 		switch {
 		case c.expired && checked && !stored:
 			out.Gone++
+		case !read && (!c.expired || checked):
+			wait = append(wait, string(c.key))
+			out.OverLimit++
 		case seconds > 0:
 			pick.aside, pick.recorded = append(pick.aside, string(c.key)), append(pick.recorded, seconds)
 			out.Recorded++
 			out.RecordedSeconds += seconds
 			out.LeftSeconds += c.seconds() - seconds
-		case out.OverLimit > 0 || c.expired && !checked || !read || out.Seconds+c.seconds() > limit:
+		case capped || c.expired && !checked || out.Seconds+c.seconds() > limit:
+			capped = true
 			out.OverLimit++
 		default:
 			pick.keys, pick.after = append(pick.keys, string(c.key)), append(pick.after, out.Seconds/PaidReleaseRate)
@@ -162,6 +170,10 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 				out.Reopened++
 			}
 		}
+	}
+	if err == nil && len(wait) > 0 {
+		out.Retry = true
+		_, err = tx.Exec(ctx, parkReviewSQL, uid, wait)
 	}
 	return pick, out, err
 }

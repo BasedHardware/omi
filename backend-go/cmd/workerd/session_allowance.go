@@ -106,7 +106,7 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 			"left_seconds", release.LeftSeconds, "dry_run", request.DryRun)
 		writeBatchCompute(w, http.StatusOK, map[string]any{
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
-			"reopened": release.Reopened, "over_limit": release.OverLimit, "already_recorded": release.Recorded,
+			"reopened": release.Reopened, "over_limit": release.OverLimit, "retry_comparison": release.Retry, "already_recorded": release.Recorded,
 		})
 	}
 }
