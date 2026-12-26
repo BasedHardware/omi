@@ -394,10 +394,8 @@ def get_app_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
-            if not is_pre_pairing_quarantined(conversation):
-                conversations[doc.id] = conversation
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
+            conversations[doc.id] = conversation
 
     # Attach conversations to messages
     for message in messages:
@@ -502,10 +500,8 @@ def get_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
-            if not is_pre_pairing_quarantined(conversation):
-                conversations[doc.id] = conversation
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
+            conversations[doc.id] = conversation
 
     # Attach conversations to messages
     for message in messages:

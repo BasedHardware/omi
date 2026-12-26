@@ -1192,9 +1192,8 @@ def build(
     ):
         stamp_quarantine(row, now=quarantine_now or datetime.now(timezone.utc), existing=existing)
     else:
-        row.pop(QUARANTINE_FIELD, None)
-        row.pop(QUARANTINE_EXPIRES_FIELD, None)
-        row.pop(QUARANTINE_HOLD_FIELD, None)
+        for field in (QUARANTINE_FIELD, QUARANTINE_EXPIRES_FIELD, QUARANTINE_HOLD_FIELD):
+            row.pop(field, None)
         if row.get('home_hidden_reason') == QUARANTINE_REASON:
             row['home_hidden'] = hidden
             row['home_hidden_reason'] = reason
