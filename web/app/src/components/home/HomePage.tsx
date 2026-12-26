@@ -64,6 +64,7 @@ export function HomePage() {
     items: tasks,
     loading: tasksLoading,
     error: tasksError,
+    refresh: refreshTasks,
     completeError: completeTaskError,
     complete: completeTask,
   } = useHomeTasks();
@@ -240,6 +241,7 @@ export function HomePage() {
                     items={tasks}
                     loading={tasksLoading}
                     error={tasksError}
+                    onRetry={refreshTasks}
                     onComplete={completeTask}
                   />
                   {completeTaskError && (

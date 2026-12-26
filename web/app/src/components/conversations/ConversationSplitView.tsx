@@ -983,7 +983,8 @@ export function ConversationSplitView() {
           {isSearching && searchError && (
             <LoadError
               className="m-5"
-              what={searchResults.length > 0 ? 'new search results' : 'search results'}
+              what="your search"
+              note={searchResults.length > 0 ? 'Showing previous results' : undefined}
               retrying={searchLoading}
               onRetry={() => void performSearch(submittedSearchQuery)}
             />

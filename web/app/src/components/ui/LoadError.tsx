@@ -4,6 +4,8 @@ import { cn } from '@/lib/utils';
 interface LoadErrorProps {
   /** What the person was looking for, as it ends the sentence: "your folders". */
   what: string;
+  /** A second sentence, only when what is still on screen would mislead without it. */
+  note?: string;
   onRetry: () => void;
   retrying?: boolean;
   className?: string;
@@ -13,7 +15,7 @@ interface LoadErrorProps {
  * One quiet line shown when a read failed, in place of an empty state: we do not know that
  * there is nothing. Rows already on screen stay beside it.
  */
-export function LoadError({ what, onRetry, retrying, className }: LoadErrorProps) {
+export function LoadError({ what, note, onRetry, retrying, className }: LoadErrorProps) {
   return (
     <div
       role="alert"
@@ -22,7 +24,10 @@ export function LoadError({ what, onRetry, retrying, className }: LoadErrorProps
         className,
       )}
     >
-      <span>Couldn’t load {what}</span>
+      <span>
+        Couldn’t load {what}
+        {note && `. ${note}`}
+      </span>
       <Button
         variant="ghost"
         size="sm"

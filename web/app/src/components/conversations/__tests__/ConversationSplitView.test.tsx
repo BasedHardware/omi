@@ -450,7 +450,7 @@ describe('ConversationSplitView review regressions', () => {
     fireEvent.change(input, { target: { value: 'first' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
     fireEvent.change(input, { target: { value: 'draft' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load');
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load your search');
     expect(screen.queryByText('No conversations found')).not.toBeInTheDocument();
     expect(screen.queryByText('0 results')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -465,7 +465,9 @@ describe('ConversationSplitView review regressions', () => {
     const input = screen.getByRole('textbox', { name: 'Search conversations...' });
     fireEvent.change(input, { target: { value: 'offline' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Showing previous results');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Couldn’t load your search. Showing previous results',
+    );
     expect(screen.getByTestId('conversation-gallery')).toHaveTextContent('Alpha');
   });
 

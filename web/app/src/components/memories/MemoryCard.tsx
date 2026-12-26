@@ -285,6 +285,8 @@ export const MemoryCard = memo(function MemoryCard({
                   'break-words text-sm leading-relaxed text-text-primary [overflow-wrap:anywhere]',
                   'cursor-text select-none',
                   '-mx-1 rounded pl-1 pr-20 transition-colors hover:bg-bg-quaternary/30',
+                  // The buttons always show on a phone: keep the row below clear of them.
+                  'max-sm:min-h-8',
                   !isExpanded && 'line-clamp-2',
                 )}
               >
