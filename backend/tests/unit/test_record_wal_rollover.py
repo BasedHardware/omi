@@ -40,6 +40,8 @@ from utils.sync import upload_response_attribution as attribution
 from utils.sync.capture_manifest import issue_capture_manifest
 from utils.sync.content_id import compute_sync_content_id
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 ORIGIN = 'first'
 LATEST = 'second'
 FIRST = ('users', UID, 'conversations', ORIGIN)
@@ -940,13 +942,12 @@ def test_probe_decoder_never_consumes_staged_input(tmp_path, monkeypatch):
 
 def test_probe_metrics_reach_both_scrapers():
     import re
-    import yaml
     from pathlib import Path
     from utils.batch_pipeline import record_wal_rollover_shadow as probe
 
     probe_count('unknown')
     for profile in ('cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'):
-        cfg = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy' / profile).read_text())
+        cfg = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy' / profile)
         for counter in (probe._cpu, probe._bytes, attribution.ROLLOVER_PROBE):
             name = counter._name + '_total'
             for rule in cfg['spec']['endpoints'][0]['metricRelabeling']:

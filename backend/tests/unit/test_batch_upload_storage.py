@@ -133,6 +133,8 @@ def merge():
     # lifecycle boundary so the fixture remains isolated from its unrelated
     # durable-finalization dependencies.
     lifecycle_stub = ModuleType("utils.conversations.lifecycle")
+    voice_samples_stub = ModuleType("utils.speech_profile_deletion")
+    setattr(voice_samples_stub, "delete_voice_samples_taught_from", MagicMock())
 
     fakes: dict[str, ModuleType] = {
         "database": database_pkg,
@@ -150,6 +152,7 @@ def merge():
         "utils.memory.canonical_activation": canonical_activation_stub,
         "utils.memory.retraction_scope": retraction_scope_stub,
         "utils.conversations.lifecycle": lifecycle_stub,
+        "utils.speech_profile_deletion": voice_samples_stub,
     }
     fakes.update(model_stubs)
 

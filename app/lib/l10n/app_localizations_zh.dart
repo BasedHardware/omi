@@ -18072,4 +18072,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => '无法发送测试。请重试。';
+
+  @override
+  String get updatePaymentMethod => '更新支付方式';
 }

@@ -23,6 +23,8 @@ from utils import entity_pages
 from database import conversations as conversations_db, mcp_conversation_pages
 from utils.mcp_server.handlers import conversations as mcp_handlers
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 AT = datetime(2026, 11, 16, tzinfo=timezone.utc)
@@ -1614,8 +1616,6 @@ def test_end_to_summary_is_split_by_how_the_conversation_ended_and_leaves_backen
     from pathlib import Path
     from types import SimpleNamespace
 
-    import yaml
-
     from database import conversations_v3_processing as writers
     from utils.conversations import process_conversation as process
 
@@ -1653,7 +1653,7 @@ def test_end_to_summary_is_split_by_how_the_conversation_ended_and_leaves_backen
     service._process('u', row(backfilled=True), 'token')
     assert seen == ['auto', 'manual']
 
-    config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+    config = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml')
     keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
     for suffix in ('bucket', 'count', 'sum'):
         assert re.fullmatch(keep['regex'], f'omi_conversations_v3_end_to_summary_seconds_{suffix}')
