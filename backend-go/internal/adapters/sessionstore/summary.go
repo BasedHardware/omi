@@ -32,7 +32,10 @@ const reopenSummarySQL = `UPDATE sessions s SET
 	summary_at=CASE WHEN o.capped THEN s.summary_at END
 FROM (SELECT COALESCE(summary_attempts,0) AS made,summary_at IS NOT NULL AND COALESCE(summary_attempts,0)>=$4 AS capped
 	FROM sessions WHERE uid=$1 AND session_id=$2) o
-WHERE s.uid=$1 AND s.session_id=$2 AND (s.summary_at IS NOT NULL OR s.summary_disposition='reopened')`
+WHERE s.uid=$1 AND s.session_id=$2 AND (s.summary_at IS NOT NULL OR s.summary_disposition='reopened')
+ AND (s.kind<>'native_record' OR EXISTS (SELECT FROM session_chunks c
+ WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.result_revision>$6 AND ` + transcribed + `
+ AND c.result->'words'->0 IS NOT NULL))`
 
 const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL AND s.summary_at IS NULL
  AND (s.summary_retry_at IS NULL OR s.summary_retry_at <= $2)
@@ -46,10 +49,10 @@ const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL 
 // days old, so the retry time carries the quiet period and moves with every flush.
 func reopenSummary(ctx context.Context, tx pgx.Tx, row session.Session, chunks []rules.Captured[session.Chunk], now time.Time) error {
 	late := func(c rules.Captured[session.Chunk]) bool { return c.Value.ResultRevision > row.Flushed }
-	if row.Kind != session.ExternalUpload || !slices.ContainsFunc(chunks, late) {
+	if (row.Kind != session.ExternalUpload && row.Kind != session.NativeRecord) || !slices.ContainsFunc(chunks, late) {
 		return nil
 	}
-	_, err := tx.Exec(ctx, reopenSummarySQL, row.UID, row.ID, now.Add(rules.SummaryIdle), lateSummaryLimit, lateSummaryGap)
+	_, err := tx.Exec(ctx, reopenSummarySQL, row.UID, row.ID, now.Add(rules.SummaryIdle), lateSummaryLimit, lateSummaryGap, row.Flushed)
 	return err
 }
 
@@ -95,13 +98,24 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, target Summary
 	}
 	// Hold the permission through enqueue and dispatch. A stale poll cannot
 	// acknowledge a newer revision or consume its retry window.
-	var ready bool
+	var ready, silent bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions s WHERE `+summaryEligible+
 		` AND s.uid=$3 AND s.session_id=$4 AND s.revision=$5 AND
- (s.kind<>'native_record' OR EXISTS (`+openRecording+` AND r.generation=$6 FOR SHARE)))`,
-		now.Add(-rules.SummaryIdle), now, a.Tenant(), id, target.Revision, target.Generation).Scan(&ready)
+ (s.kind<>'native_record' OR EXISTS (`+openRecording+` AND r.generation=$6 FOR SHARE))),
+ EXISTS(SELECT FROM sessions s WHERE s.uid=$3 AND s.session_id=$4 AND s.kind='native_record' AND NOT EXISTS (
+  SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND `+transcribed+`))`,
+		now.Add(-rules.SummaryIdle), now, a.Tenant(), id, target.Revision, target.Generation).Scan(&ready, &silent)
 	if err != nil || !ready {
 		return err
+	}
+	if silent {
+		// Nothing to write notes from. The request still has to settle, or the session stays open and
+		// holds up its epoch's seal. Words that land later reopen it.
+		if _, err = tx.Exec(ctx, `UPDATE sessions SET summary_at=clock_timestamp(),summary_retry_at=NULL,summary_disposition='parked'
+			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
 	}
 	row.RetentionGeneration = target.Generation
 	disposition, dispatchErr := outbox.EnqueueSession(ctx, a, row, now)

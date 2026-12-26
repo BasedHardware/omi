@@ -17865,6 +17865,21 @@ class AppLocalizationsId extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
 
   @override
+  String get summaryReadingTranscript => 'Membaca transkrip…';
+
+  @override
+  String get summaryGeneratingTitle => 'Menghasilkan judul…';
+
+  @override
+  String get summarySafeToLeave => 'Berjalan di latar belakang · aman untuk ditinggal';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkrip siap';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Judul dan tugas';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Paket gratis Anda melakukan transkripsi di ponsel Anda. Upgrade untuk transkripsi di cloud.';
 

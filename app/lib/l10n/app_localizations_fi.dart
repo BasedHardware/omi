@@ -17857,6 +17857,21 @@ class AppLocalizationsFi extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Palautus ei valmistunut';
 
   @override
+  String get summaryReadingTranscript => 'Luetaan litterointia…';
+
+  @override
+  String get summaryGeneratingTitle => 'Luodaan otsikkoa…';
+
+  @override
+  String get summarySafeToLeave => 'Toimii taustalla · voit poistua rauhassa';
+
+  @override
+  String get summaryStageTranscriptReady => 'Litterointi valmis';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Otsikko ja tehtävät';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Ilmainen tilisi litteroi puhelimellasi. Päivitä, jotta voit litteroida pilvessä.';
 

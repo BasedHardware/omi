@@ -96,6 +96,8 @@ def _calendar_module():
             "utils.retrieval.google_calendar_selection", BACKEND_DIR / "utils/retrieval/google_calendar_selection.py"
         )
 
+        _load_module_from_file("utils.retrieval.turn_refs", BACKEND_DIR / "utils/retrieval/turn_refs.py")
+
         calendar_tools = _load_module_from_file(
             "utils.retrieval.tools.calendar_tools",
             BACKEND_DIR / "utils" / "retrieval" / "tools" / "calendar_tools.py",
