@@ -186,12 +186,24 @@ With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` and `BUCKET_AUDIO_CANONICA
 bound, the merge reads `users/{uid}/raw_live_routes/{route_id}` for a previous attempt.
 It verifies and reuses a published regional receipt without rewriting either object. A pending
 regional reservation, failed lookup, invalid receipt or failed copy stops source deletion.
-Keep both buckets and discovery enabled through [regional rollback](sync-ingest-archive.md#raw-live-custody).
+Keep all configured buckets and discovery available through [regional rollback](sync-ingest-archive.md#raw-live-custody).
 
-Before rollout, verify effective `backend-sync` access read-only. The merge still needs private
-object creation, source listing, reads and cleanup in both buckets, and Firestore route reads,
-queries and source deletion. Regional object creation and route creation or updates are no
-longer prerequisites for copying a framed projection. Deployment settings alone cannot prove access.
+**Access for merges and source cleanup.** Effective production IAM remains unverified.
+Keep `AUDIO_CUSTODY_FRAMED_PERCENT=0` until read-only checks confirm that the serving
+`backend-sync` identity has the following access.
+
+- **Objects.** The merge must read source objects and create private destination objects. Cleanup
+  requires object list and delete access, including older generations, in the private bucket
+  (`BUCKET_PRIVATE_CLOUD_SYNC`) and, when configured, the derived (`BUCKET_AUDIO_DERIVED`)
+  and canonical regional (`BUCKET_AUDIO_CANONICAL_REGIONAL`) buckets. The production overlay
+  configures both additional buckets.
+- **Firestore.** Allow route document reads for retries. When a distinct canonical regional
+  bucket is configured, cleanup queries `users/{uid}/raw_live_routes` by source `conversation_id`
+  and deletes matching documents. Verify query and document delete permissions. With purge
+  authority active, each batch of deletes requires a Firestore transaction that checks ownership.
+  Without purge authority, cleanup uses batched writes.
+
+Copying a framed projection requires neither regional object creation nor route creation or updates.
 
 For consented capture, listen retains original packs through capacity pressure,
 upload errors and cancellation. Four commits can run at once; the fifth waits
