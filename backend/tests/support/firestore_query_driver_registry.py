@@ -3425,6 +3425,7 @@ _add(
     )
 )
 _add(DriverEntry('database.notifications.remove_bulk_tokens', base={'tokens': ['token-1', 'token-2']}))
+_add(DriverEntry('database.notifications.remove_invalid_token', base={'token': 'token-1'}))
 _add(
     DriverEntry(
         'database.notifications.save_token',
