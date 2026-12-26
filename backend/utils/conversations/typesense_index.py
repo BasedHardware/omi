@@ -29,9 +29,11 @@ E2EE accounts are skipped the same way the atom keyword index skips them, and
 a skip deletes any document previously indexed for that conversation so a
 policy change cannot leave plaintext readable.
 
-Everything here is fail-open: a Typesense or Firestore read error is logged,
-counted, and swallowed. Search indexing must never fail a durable
-conversation write.
+The calls after a write are fail-open: a Typesense or Firestore read error is
+logged, counted, and swallowed. Search indexing must never fail a durable
+conversation write. A commit that deletes, merges or restores a conversation
+also owes a retry row (`database.search_index_retry`), and
+`converge_conversation_index` raises on failure so that row is kept.
 
 No per-conversation revision CAS or sync mutex guards these writes: the
 Firebase extension still owns production indexing and already races every
@@ -44,9 +46,9 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, cast
+from typing import Any, Callable, Dict, Optional, cast
 
-from prometheus_client import Counter
+from prometheus_client import Counter, Gauge
 
 from models.conversation_enums import CategoryEnum
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
@@ -110,6 +112,7 @@ _INDEXED_FIRESTORE_FIELDS = (
     "home_hidden_reason",
     "pre_pairing_quarantined",
     "dream_duplicate_of",
+    "sync_merged_into",
     "started_at",
     "finished_at",
     "geolocation",
@@ -119,6 +122,11 @@ CONVERSATION_TYPESENSE_INDEX_EVENTS = Counter(
     "omi_conversation_typesense_index_events_total",
     "First-party conversation Typesense projection outcomes by bounded event; never labeled by UID",
     ["event"],
+)
+
+CONVERSATION_TYPESENSE_INDEX_WAITING = Gauge(
+    "omi_conversation_typesense_index_waiting",
+    "Deleted, merged or restored conversations whose index entry still owes a check, at the last retry pass",
 )
 
 
@@ -330,12 +338,68 @@ def _fetch_index_projection(
     return data
 
 
-def delete_conversation_index_doc(uid: str, conversation_id: str) -> bool:
+def _living_row(uid: str, conversation_id: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+    """The indexed fields of a conversation search may show, or None when it must have no entry.
+
+    The deletion mark is read last, and only for a row that looks alive: a mark is written before the row it
+    hides is erased, and some rows are kept under one.
+    """
+    data = _fetch_index_projection(uid, conversation_id, firestore_client=firestore_client)
+    if (
+        data is None
+        or data.get("recording")
+        or data.get("deleted")
+        or data.get("sync_merged_into")
+        or data.get("dream_duplicate_of")
+        or is_pre_pairing_quarantined(data)
+    ):
+        return None
+    client = firestore_client if firestore_client is not None else _resolve_firestore_client()
+    marker = client.collection("users").document(uid).collection("deleted_conversations").document(conversation_id)
+    return None if marker.get().exists else data
+
+
+def _upsert_entry(
+    uid: str,
+    conversation_id: str,
+    document: Dict[str, Any],
+    *,
+    firestore_client: Any = None,
+    permit_removal: Callable[[str], None] = lambda uid: None,
+) -> None:
+    """Write one entry, and take it out again when the conversation row went away in the meantime.
+
+    An account wipe erases the rows before it purges the index. So an entry that lands after the purge finds no
+    row here, and one that lands before it is purged: an erased account keeps none.
+    """
+    _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents.upsert(document)
+    _count("upserted")
+    if _fetch_index_projection(uid, conversation_id, firestore_client=firestore_client) is None:
+        permit_removal(uid)
+        _delete_entry(uid, conversation_id)
+
+
+def _delete_entry(uid: str, conversation_id: str) -> None:
     """Remove this owner's index entry for one conversation; no matching entry counts as done.
 
     The filter matches both the conversation id and the owner. Backticks quote
     a filter value and cannot be escaped inside one, so an id holding a
     backtick is not sent; the index has no such ids.
+    """
+    if "`" in conversation_id:
+        return
+    try:
+        _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents.delete(
+            {"filter_by": f"id:=`{conversation_id}` && userId:=`{uid}`"}
+        )
+    except Exception as exc:
+        if not _is_object_not_found(exc):
+            raise
+    _count("deleted")
+
+
+def delete_conversation_index_doc(uid: str, conversation_id: str) -> bool:
+    """Fail-open removal of one conversation's index entry.
 
     Deliberately not gated on the write flag or the user policy: deletes are
     privacy hygiene and must keep flowing when dual-writes are disabled.
@@ -347,19 +411,41 @@ def delete_conversation_index_doc(uid: str, conversation_id: str) -> bool:
     if "`" in conversation_id:
         return False
     try:
-        _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents.delete(
-            {"filter_by": f"id:=`{conversation_id}` && userId:=`{uid}`"}
-        )
-        _count("deleted")
+        _delete_entry(uid, conversation_id)
         return True
     except Exception as exc:
-        if _is_object_not_found(exc):
-            _count("deleted")
-            return True
         _count("error")
         _record_index_fallback(exc)
         logger.warning("conversation Typesense delete failed uid=%s conversation_id=%s: %s", uid, conversation_id, exc)
         return False
+
+
+def converge_conversation_index(
+    uid: str,
+    conversation_id: str,
+    *,
+    permit_removal: Callable[[str], None],
+    firestore_client: Any = None,
+    db_client: Any = None,
+) -> None:
+    """Make the index match Firestore for one conversation; raise when either store cannot answer.
+
+    An entry is removed only when a fresh read shows no living conversation and ``permit_removal`` does not
+    raise. The row is read again after a removal: an import may reuse the id, and a run may be undone.
+    """
+    row = _living_row(uid, conversation_id, firestore_client=firestore_client)
+    if row is None or not user_allows_conversation_index(uid, db_client=db_client):
+        permit_removal(uid)
+        _delete_entry(uid, conversation_id)
+        if row is not None:
+            return
+        row = _living_row(uid, conversation_id, firestore_client=firestore_client)
+        if row is None or not user_allows_conversation_index(uid, db_client=db_client):
+            return
+    document = build_conversation_index_document(uid, row)
+    if document is None or not conversation_index_writes_enabled():
+        return
+    _upsert_entry(uid, conversation_id, document, firestore_client=firestore_client, permit_removal=permit_removal)
 
 
 def _sync_conversation_index_after_write(
@@ -387,7 +473,7 @@ def _sync_conversation_index_after_write(
         _count("skipped_disabled")
         return False
     try:
-        data = _fetch_index_projection(uid, conversation_id, firestore_client=firestore_client)
+        data = _living_row(uid, conversation_id, firestore_client=firestore_client)
     except Exception as exc:
         _count("error")
         _record_index_fallback(exc)
@@ -396,18 +482,8 @@ def _sync_conversation_index_after_write(
         )
         return False
     if data is None:
-        # The Firestore document is gone (deleted since the write that queued
-        # this sync); converge the index to absence instead of upserting stale
-        # content — the race the extension's delete trigger otherwise covered.
-        return delete_conversation_index_doc(uid, conversation_id)
-    if (
-        data.get("recording")
-        or data.get("deleted")
-        or data.get("dream_duplicate_of")
-        or is_pre_pairing_quarantined(data)
-    ):
-        # Redirect tombstones must not stay searchable, including after a later
-        # discarded=True write that would otherwise upsert them again.
+        # Deleted since the write that queued this sync, or a redirect tombstone: converge the index to absence
+        # instead of upserting stale content.
         return delete_conversation_index_doc(uid, conversation_id)
     document = build_conversation_index_document(uid, data)
     if document is None:
@@ -419,8 +495,7 @@ def _sync_conversation_index_after_write(
         )
         return False
     try:
-        _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents.upsert(document)
-        _count("upserted")
+        _upsert_entry(uid, conversation_id, document, firestore_client=firestore_client)
         return True
     except Exception as exc:
         _count("error")

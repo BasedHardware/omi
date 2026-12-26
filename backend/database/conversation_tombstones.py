@@ -20,7 +20,7 @@ from database.firestore_transaction_retry import (
 )
 from database.fsr_read_cache import cache_writer
 from database import privacy_check_metrics as metrics
-from database import live_privacy_lease
+from database import live_privacy_lease, search_index_retry
 from database import recording_cuts
 from database.privacy_negative_cache import decide
 
@@ -217,6 +217,7 @@ def accept_deletion(
             if updates:
                 transaction.update(conversation_ref, updates)
         _write_recordings(transaction, client, blocked)
+        search_index_retry.arm(transaction, client, uid, [conversation_id])
         if owed is None:
             return
         arm(transaction, client, uid, conversation_id, row)
@@ -447,7 +448,7 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
 
 @cache_writer('tombstone_negative_cache')
 def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
-    from database.go_conversation_purge import GO_SESSION_BINDING, arm
+    from database.go_conversation_purge import arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
     user = db.collection('users').document(uid)
@@ -490,6 +491,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row)
+            search_index_retry.arm(transaction, db, uid, [conversation_id])
             for reference, fields in obligations:
                 transaction.set(reference, fields, merge=True)
             if owes_audio:
@@ -499,23 +501,18 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
         uncut = _commit_delete(db, body, path='delete')
     else:
         tombstone_payload = _tombstone_payload(conversation_id, row)
-        if row.get(GO_SESSION_BINDING):
-            try:
-                batch = db.batch()
-                batch.create(tombstone_ref, tombstone_payload)
-                arm(batch, db, uid, conversation_id, row)
-                batch.commit()
-            except AlreadyExists:
-                # A retried delete preserves the original tombstone.
-                batch = db.batch()
-                arm(batch, db, uid, conversation_id, row)
-                batch.commit()
-        else:
-            try:
-                tombstone_ref.create(tombstone_payload)
-            except AlreadyExists:
-                # Preserve the binding on retries after hard cleanup.
-                pass
+        try:
+            batch = db.batch()
+            batch.create(tombstone_ref, tombstone_payload)
+            arm(batch, db, uid, conversation_id, row)
+            search_index_retry.arm(batch, db, uid, [conversation_id])
+            batch.commit()
+        except AlreadyExists:
+            # A retried delete preserves the original tombstone.
+            batch = db.batch()
+            arm(batch, db, uid, conversation_id, row)
+            search_index_retry.arm(batch, db, uid, [conversation_id])
+            batch.commit()
     if deferred is not None and conversation_id not in deferred[1]:
         deferred[1].append(conversation_id)
     # Staged chunks are siblings, including when no conversation was ever created.

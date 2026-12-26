@@ -1,6 +1,6 @@
 """Explicit conversation merge moves correction anchors and their Undo receipts atomically."""
 
-from database import listen_audio_writers, transcript_pointer
+from database import listen_audio_writers, search_index_retry, transcript_pointer
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import publication
 
@@ -133,6 +133,7 @@ def transfer(
         retained_updates = publication(tx, owner, source_rows, destination_id, raw_target, retention_plan)
         for cid, patch in retained_updates.items():
             tx.update(owner.collection('conversations').document(cid), patch)
+        search_index_retry.arm(tx, database, uid, [*source_ids, destination_id])
         if not combined:
             # Seal every source against a correction arriving between merge
             # finalization and deletion, even when no overlay existed at read time.

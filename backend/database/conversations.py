@@ -16,6 +16,7 @@ from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
+from database import search_index_retry
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
@@ -4434,7 +4435,8 @@ def delete_imported_limitless_conversations(
     ``deleted_conversations`` tombstones so users can cleanly re-import.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    bounded_batch_size = max(1, min(int(batch_size), 500))
+    # Each row takes two of a commit's 500 writes: its delete and its search-index retry.
+    bounded_batch_size = max(1, min(int(batch_size), 250))
     coll_ref = client.collection('users').document(uid).collection(conversations_collection)
     query = coll_ref.where(filter=FieldFilter('imported', '==', True))
 
@@ -4467,6 +4469,7 @@ def delete_imported_limitless_conversations(
         pending = 0
         for ref in batch_delete_refs:
             batch.delete(ref)
+            search_index_retry.arm(batch, client, uid, [ref.id])
             pending += 1
             if pending >= bounded_batch_size:
                 batch.commit()
@@ -6662,6 +6665,8 @@ def assign_sync_conversation(
             )
         # Remember the candidate before the transaction commits.
         attempted['canonical'] = planned[0]['id']
+        if absorbed:
+            search_index_retry.arm(transaction, client, uid, [*absorbed, planned[0]['id']])
         if after_assign is not None:
             with clock.timed('persist'):
                 after_assign(transaction, planned)

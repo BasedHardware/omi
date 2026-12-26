@@ -157,6 +157,9 @@ class _FakeWriteBatch:
     def delete(self, ref):
         self._deletes.append(ref.id)
 
+    def set(self, ref, data):
+        ref.collection.append(data)
+
     def commit(self):
         self._store.batch_commit_sizes.append(len(self._deletes))
         for cid in self._deletes:
@@ -221,8 +224,11 @@ class _FakeFirestoreForSelectiveDelete:
         self.recorded_filters = []
         self.batch_commit_sizes = []
         self.queried_uids = []
+        self.search_index_rows = []
 
     def collection(self, name):
+        if name == 'conversation_batch_purge_jobs':
+            return SimpleNamespace(document=lambda key: SimpleNamespace(collection=self.search_index_rows))
         assert name == 'users'
         return _FakeUsersCollection(self)
 
@@ -274,6 +280,7 @@ class TestSelectiveDeleteLimitlessConversations:
         assert (flt.field_path, flt.op_string, flt.value) == ("imported", "==", True)
         # Batched in chunks of batch_size=2 (2 + 1)
         assert fake_db.batch_commit_sizes == [2, 1]
+        assert {row['conversation_id'] for row in fake_db.search_index_rows} == {"imp-1", "imp-2", "imp-3"}
         # Refreshed once per unique folder_id and invalidated people stats once
         assert folder_refreshes == [(UID, "f1"), (UID, "f2")]
         assert invalidated == [UID]

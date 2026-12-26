@@ -34,6 +34,7 @@ from utils.conversations.v3 import Conflict, backfill, metrics, service
 from utils.other import lake_wipe
 from utils.retrieval.tool_services import action_items as task_service
 from utils.task_intelligence import task_source_validation
+from tests.unit.fixtures.search_index_rows import owed
 from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestoreCollection,
     StrictFirestoreDocument,
@@ -570,12 +571,18 @@ async def test_undo_restores_every_row_and_claim_exactly(owner, strict, ledger):
     await rederive()
     changed = conversations(strict)
     assert changed != before and any(row.get('sync_merged_into') for row in changed.values())
+    donors = {cid for cid, row in changed.items() if row.get('sync_merged_into')}
+    # Every donor's entry goes and its survivor's is written again, whatever happens after the commit.
+    assert donors | {changed[cid]['sync_merged_into'] for cid in donors} <= set(owed(strict.rows))
+    for path_ in [key for key in strict.rows if key[0] == 'conversation_batch_purge_jobs']:
+        del strict.rows[path_]
     assert not any('r9' in (row.get('v3_recording_ids') or []) for row in before.values())
     assert any(row.get('v3_recording_ids') == ['r9'] for row in changed.values())
     # The partition settled: baselines recorded, and nothing the owner did since, so undo proceeds.
     assert rederive_store.record_baselines(UID, RUN) == len(priors(strict))
     result = backfill.undo_run(UID, RUN)
     assert result['outcome'] == 'undone' and result['rows_removed'] == 1
+    assert donors | {ledger.erased[0]} <= set(owed(strict.rows))  # Restored rows are indexed again, created ones leave.
     # The created row leaves through the conversation deletion helper (children included).
     assert len(ledger.erased) == 1 and ledger.erased[0] not in before
     assert conversations(strict) == before
@@ -1387,7 +1394,7 @@ def test_refinement_preflight_reserves_marker_write(commit_refinement, strict, m
 
 
 def test_refinement_batch_reserves_marker_with_donor(commit_refinement, strict, monkeypatch):
-    cap = 6
+    cap = 8
     monkeypatch.setattr(store, 'BATCH_MAX_WRITES', cap)
     # Give the second batch a real source claim so write elision cannot hide its claim update.
     commit_refinement(
@@ -1680,7 +1687,7 @@ async def test_partition_write_budget_includes_donor_markers(owner, strict, monk
 async def test_final_batch_reserves_donor_marker_writes(owner, strict, monkeypatch):
     sources, rows = lunch(count=3)
     owner(*sources, *rows, source('r9', AT + timedelta(minutes=30), words=400))
-    cap = 11
+    cap = 14
     monkeypatch.setattr(store, 'BATCH_MAX_WRITES', cap)
     assert (await rederive())[0] == 'committed'
 
@@ -2177,3 +2184,10 @@ async def test_reconcile_writes_when_equality_fallback_telemetry_raises(owner, s
     warning.assert_called_once_with('v3 reconcile telemetry failed exception_type=%s', 'OSError')
     assert outcome == 'committed'
     assert conversations(strict) != before
+
+
+@pytest.mark.parametrize('created,most', [(False, 224), (True, 149)])
+def test_an_undo_group_counts_the_index_retry_of_every_row(created, most):
+    """Fewer than 450 writes: a row and its retry, and the removal marker of a created one."""
+    entries = [{'id': f'c{i}', 'created': created} for i in range(most + 1)]
+    assert rederive_store.undo_group_fits(entries[:most]) and not rederive_store.undo_group_fits(entries)

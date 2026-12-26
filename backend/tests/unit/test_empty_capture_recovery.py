@@ -756,7 +756,7 @@ def test_actual_search_hook_publishes_current_discard_state_without_content_proj
     assert census.converge(observed)
     assert [document['discarded'] for document in indexed] == [True, False]
     assert all('transcript_segments' not in document for document in indexed)
-    assert census.reads['index'] == 4
+    assert census.reads['index'] == 8  # Account policy, conversation, deletion mark and conversation again, twice.
 
 
 @pytest.mark.parametrize('requires_byok', [True, None, False])

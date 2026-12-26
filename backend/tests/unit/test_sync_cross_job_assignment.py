@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.unit.fixtures.search_index_rows import owed
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.sync.assignment import assign_in_transaction, needs_fragment_review
 from utils.sync.absorption_metrics import record_assignment_metrics
@@ -64,7 +65,7 @@ def intake(store, incoming, *, candidate_id=None, target_id=None):
 
 
 def conversations(store):
-    return [value for key, value in store.rows.items() if key[2] == 'conversations' and not value.get('deleted')]
+    return [value for key, value in store.rows.items() if key[2:3] == ('conversations',) and not value.get('deleted')]
 
 
 @pytest.mark.parametrize('has_live_candidate', [False, True])
@@ -708,6 +709,7 @@ def test_adapter_retires_sync_merge_donors_and_terminal_target(monkeypatch):
     result, _, _ = db.assign_sync_conversation('u', bridge, firestore_client=store)
     donor_ids = result['sync_merged_from']
     assert donor_ids
+    assert owed(store.rows) == sorted([result['id'], *donor_ids])
     for cid in [result['id'], *donor_ids]:
         job = store.rows[('conversation_finalization_jobs', checks.quiet_check_id('u', cid))]
         assert job['status'] == 'quiet_done'
