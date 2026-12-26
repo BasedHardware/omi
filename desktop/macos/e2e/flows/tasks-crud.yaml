@@ -11,6 +11,7 @@ covers:
   - desktop/macos/Desktop/Sources/Stores/APIClient+Tasks.swift
   - desktop/macos/Desktop/Sources/Stores/TasksStore.swift
   - desktop/macos/Desktop/Sources/TaskActionItem.swift
+  - desktop/macos/Desktop/Sources/OmiSupport/OmiISO8601.swift
 preconditions:
   - automation_bridge_ready
 

@@ -17,7 +17,6 @@
 //
 
 import AppKit
-import Combine
 import OmiTheme
 
 /// Pure policy: which points of the shell window own the pointer.
@@ -50,7 +49,7 @@ enum ShellClickThroughPolicy {
 final class ShellMouseInterceptionSync {
   private nonisolated(unsafe) var monitors: [Any] = []
   private var visibilityObservation: NSKeyValueObservation?
-  private var pollingCancellable: AnyCancellable?
+  private lazy var poll = PointerInterceptionPoll { [weak self] in self?.sync() }
   private weak var window: NSWindow?
 
   init(window: NSWindow) {
@@ -89,15 +88,16 @@ final class ShellMouseInterceptionSync {
   func detach() {
     window?.ignoresMouseEvents = false
     window = nil
-    pollingCancellable = nil
+    poll.update(isActive: false, pointer: .zero)
     visibilityObservation = nil
   }
 
   func sync() {
     guard let window else { return }
-    setPollingActive(window.isVisible)
+    let pointer = NSEvent.mouseLocation
+    poll.update(isActive: window.isVisible, pointer: pointer)
     let shouldIgnore = FloatingBarMouseInterceptionPolicy.shouldIgnoreMouseEvents(
-      mouseLocation: NSEvent.mouseLocation,
+      mouseLocation: pointer,
       windowFrame: window.frame,
       isVisible: window.isVisible,
       acceptsMouseHit: { [weak window] local in
@@ -116,15 +116,5 @@ final class ShellMouseInterceptionSync {
     if window.ignoresMouseEvents != shouldIgnore {
       window.ignoresMouseEvents = shouldIgnore
     }
-  }
-
-  private func setPollingActive(_ active: Bool) {
-    guard active != (pollingCancellable != nil) else { return }
-    pollingCancellable =
-      active
-      ? Timer.publish(every: 1.0 / 30.0, on: .main, in: .common)
-        .autoconnect()
-        .sink { [weak self] _ in self?.sync() }
-      : nil
   }
 }

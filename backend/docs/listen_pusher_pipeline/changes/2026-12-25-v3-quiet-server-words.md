@@ -35,7 +35,21 @@ The 72-hour tier is as before. An upload with its own row whose recording starte
 `processing_tier=historical`, and its card owes no notes, memories or push until the person opens it.
 
 Python sends `hold_accepted_at` in the capture header, so a workerd that does not know it accepts the file
-and its card is ordinary. Python and Go can deploy or roll back in any order. Held files that Python transcribes itself carry no such times and stay ordinary.
+and its card is ordinary. Python and Go can deploy or roll back in any order.
+
+A held file that Python batch transcribes itself follows the same rule. Intake keeps the time on the file's jobs
+(`held_accepted_at`), and projection writes the same two fields together with the words. Intake and the projection host
+can deploy in any order: until both have it, such a card is ordinary. So are held files taken in before that.
+
+Any other upload that Python batch kept for over a day counts from its arrival (the job's `enqueued_at`), as in Go. It
+waited in the queue, or was parked until its owner had allowance again. Uploads that wait already are covered too.
+
+Not covered, so ordinary:
+
+- Desktop uploads into an existing server recording, also held ones. Their card may still be announced.
+- Pendant journal audio that waits before the journal worker hands it over. Nothing on it says when the server had the
+  last of it. Once handed over, it counts like any other upload.
+- Conversations outside v3. The quiet mark is written by the v3 builder only.
 
 With `RECORD_TOKEN_LEASE_MODE` or `RECORD_GAP_FILL` on, a phone can also add sound to a closed recording, and nothing on
 the row says when. Both are off. Before one is turned on, that sound needs a time of its own that this rule reads.

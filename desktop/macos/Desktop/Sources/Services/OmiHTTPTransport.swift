@@ -1,4 +1,5 @@
 import Foundation
+import OmiSupport
 
 /// Low-level HTTP transport for the desktop Python/Rust backends.
 /// Owns URLSession, JSON decoding, auth/BYOK header assembly, and standard verb helpers.
@@ -7,13 +8,12 @@ struct OmiHTTPTransport {
   let decoder: JSONDecoder
   let encoder: JSONEncoder
 
-  // Cached formatters — avoid allocating per-field on large payloads.
+  // Cached — avoid allocating per-field on large payloads.
   private nonisolated(unsafe) static let isoFractional: ISO8601DateFormatter = {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     return f
   }()
-  private nonisolated(unsafe) static let isoStandard = ISO8601DateFormatter()
 
   /// When set, `buildHeaders` uses this instead of calling AuthService (test-only).
   var testAuthHeader: String?
@@ -44,13 +44,7 @@ struct OmiHTTPTransport {
       let container = try decoder.singleValueContainer()
       let dateString = try container.decode(String.self)
 
-      // Try with fractional seconds first (API returns dates like "2026-01-25T22:51:07.159249Z")
-      if let date = isoFractional.date(from: dateString) {
-        return date
-      }
-
-      // Fallback to standard ISO8601 without fractional seconds
-      if let date = isoStandard.date(from: dateString) {
+      if let date = OmiISO8601.date(from: dateString) {
         return date
       }
 
@@ -119,13 +113,15 @@ struct OmiHTTPTransport {
     if includeBYOK, APIKeyService.isByokActive {
       let health = await MainActor.run { CredentialHealthManager.shared }
       let snapshot = APIKeyService.activeBYOKSnapshot
-      for (provider, entry) in snapshot {
-        let canAttach = await MainActor.run {
-          health.canUseBYOK(provider: provider, fingerprint: entry.fingerprint)
-        }
-        if canAttach {
-          headers[provider.headerName] = entry.key
-        } else {
+      let suppressed = await MainActor.run {
+        snapshot.filter { !health.canUseBYOK(provider: $0.key, fingerprint: $0.value.fingerprint) }.keys
+      }
+      if suppressed.isEmpty {
+        for (provider, entry) in snapshot { headers[provider.headerName] = entry.key }
+      } else {
+        // All or none: the server refuses every request that carries some enrolled
+        // keys but not the others, and falls back to Omi's keys when it sees none.
+        for provider in suppressed {
           log(
             "CredentialHealth: context=build_headers failure_class=byok_invalid_suppressed"
               + " provider=\(provider.rawValue)")

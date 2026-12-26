@@ -130,6 +130,8 @@ PINNED: dict[str, dict[str, str]] = {
         # adds an optional request-scoped streaming callback; notes prompt text, inputs, and output are unchanged,
         # so notes-18 checkpoints stay reusable.
         'notes-18': '4a02112a81ce738e9a526a4e555086b6a324ddf5e42394bef6793b278044c4cc',
+        # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED).
+        'notes-19': '4d5ee19f10145b7e743725ac10d6897a7045556f2d71c343648a659be60a0abd',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
