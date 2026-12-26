@@ -62,6 +62,7 @@ import database.notifications as notification_db
 from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
 import database.llm_usage as llm_usage_db
+from database import voice_questions
 from database.apps import record_app_usage
 from models.app import App, UsageHistoryType
 from models.chat import (
@@ -78,6 +79,7 @@ from models.chat import (
     DeviceToolResultRequest,
     DeviceToolResultResponse,
 )
+from models.voice_question import VoiceQuestion, VoiceQuestionState
 from utils.apps import get_available_app_by_id
 from utils.device_tools import UnknownDeviceToolCall, store_device_tool_result
 from utils.conversation_helpers import extract_memory_ids
@@ -91,6 +93,7 @@ from utils.chat import (
     transcribe_pcm_bytes,
 )
 from utils.voice_inbox import resolve_lead_agent
+from utils.voice_questions import DELETED_FRAME, recording_digest, replay_frames, usable_question_id
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
@@ -432,16 +435,42 @@ def create_voice_message_stream(
     files: List[UploadFile] = File(...),
     language: Optional[str] = Form(None),
     source: Optional[str] = Form(None),
+    question_id: Optional[str] = Form(
+        None,
+        description=(
+            "The app's own id for this question, fixed before its first send and kept for every resend. "
+            "The same id with the same recording is the same question: once answered it gets that answer again, "
+            "while it is being answered the error `question_in_progress`, once the user has deleted it "
+            "`question_deleted`, and after too many broken attempts `question_failed`."
+        ),
+    ),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
-    # A pendant prompt for the user's own Lead Agent calls no Omi model, so it uses no chat quota.
-    lead_agent = resolve_lead_agent(uid) if source == 'pendant' else None
-    if lead_agent is None:
-        enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
+    named = usable_question_id(question_id)
+    if named is None:
+        return _answer_voice_message(files, language, source, uid, x_app_platform)
+    question = voice_questions.claim(uid, named, recording_digest(files))
+    if question.state is not VoiceQuestionState.CLAIMED:
+        return StreamingResponse(iter(replay_frames(question)), media_type='text/event-stream')
+    try:
+        stored_question = None
+        if question.question_stored:
+            stored = chat_db.get_message(uid, question.message_id)
+            if stored is None:
+                voice_questions.release(question)
+                return StreamingResponse(iter([DELETED_FRAME]), media_type='text/event-stream')
+            stored_question = stored[0]
+        return _answer_voice_message(files, language, source, uid, x_app_platform, question, stored_question)
+    except BaseException:
+        voice_questions.release(question)
+        raise
 
-    resolved_language = resolve_voice_message_language(uid, language)
-    stt_provider, _, _stt_model = get_prerecorded_service(resolved_language)
+
+def _prepare_voice_upload(
+    files: List[UploadFile], uid: str, stt_provider: str, x_app_platform: Optional[str]
+) -> tuple[str, Optional[int], List[str]]:
+    """The recording to transcribe, its measured duration and every temporary file to clean up."""
     paths: List[str] = []
     wav_paths: List[str] = []
 
@@ -500,19 +529,45 @@ def create_voice_message_stream(
         _record_preparation_failure(failure)
         _cleanup_temp_voice_wavs(paths + wav_paths, uid)
         raise _transcription_http_error(failure, error=error) from error
+    return first_wav, duration_ms, paths + wav_paths
+
+
+def _answer_voice_message(
+    files: List[UploadFile],
+    language: Optional[str],
+    source: Optional[str],
+    uid: str,
+    x_app_platform: Optional[str],
+    question: Optional[VoiceQuestion] = None,
+    stored_question: Optional[Message] = None,
+) -> VoiceAnswerStreamingResponse:
+    # A pendant prompt for the user's own Lead Agent calls no Omi model, so it uses no chat quota.
+    lead_agent = resolve_lead_agent(uid) if source == 'pendant' and stored_question is None else None
+    # A question saved earlier was admitted then: it may be the one that reached the limit.
+    if lead_agent is None and stored_question is None:
+        enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
+
+    resolved_language = resolve_voice_message_language(uid, language)
+    stt_provider, _, _stt_model = get_prerecorded_service(resolved_language)
+    first_wav, duration_ms, temp_paths = '', None, []
+    if stored_question is None:
+        first_wav, duration_ms, temp_paths = _prepare_voice_upload(files, uid, stt_provider, x_app_platform)
 
     delivery = VoiceAnswerDelivery()
 
     # process
     async def generate_stream():
-        attempt = TranscriptionAttempt(
-            route='voice_chat_sse',
-            provider=stt_provider,
-            platform=x_app_platform,
-            # Measured first-wav duration (the only file transcribed); None when
-            # the WAV header was unreadable, so provider minutes stay measured-only.
-            audio_seconds=duration_ms / 1000 if duration_ms is not None else None,
-        )
+        # An earlier upload already transcribed a stored question: no attempt to measure.
+        attempt = None
+        if stored_question is None:
+            attempt = TranscriptionAttempt(
+                route='voice_chat_sse',
+                provider=stt_provider,
+                platform=x_app_platform,
+                # Measured first-wav duration (the only file transcribed); None when
+                # the WAV header was unreadable, so provider minutes stay measured-only.
+                audio_seconds=duration_ms / 1000 if duration_ms is not None else None,
+            )
         quota_recorded = False
         try:
             async with aclosing(
@@ -523,10 +578,12 @@ def create_voice_message_stream(
                     platform=x_app_platform,
                     register_answer=delivery.register,
                     lead_agent=lead_agent,
+                    question=question,
+                    stored_question=stored_question,
                 )
             ) as stream:
                 async for chunk in stream:
-                    if chunk.startswith('message: '):
+                    if attempt and chunk.startswith('message: '):
                         attempt.finish(TranscriptionOutcome.SUCCESS)
                     if lead_agent is None and not quota_recorded and chunk.startswith('message: '):
                         payload = chunk.removeprefix('message: ').strip()
@@ -546,7 +603,7 @@ def create_voice_message_stream(
                         except (binascii.Error, UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
                             logger.warning('Failed to record voice chat quota question: %s', exc)
                     yield chunk
-            if not attempt.finished:
+            if attempt and not attempt.finished:
                 attempt.finish(TranscriptionOutcome.EXPECTED_SILENCE)
                 no_speech = {
                     'error': 'no_speech',
@@ -559,16 +616,17 @@ def create_voice_message_stream(
         except Exception as error:
             failure = failure_from_exception(error, provider=stt_provider)
             # After a successful transcription the answer stage failed: keep that outcome, still end with error.
-            if not attempt.finished:
+            if attempt and not attempt.finished:
                 attempt.finish(failure.outcome)
             yield f"error: {json.dumps(failure.as_detail(), separators=(',', ':'))}\n\n"
         finally:
-            if not attempt.finished:
+            if attempt and not attempt.finished:
                 attempt.finish(TranscriptionOutcome.UPSTREAM_ERROR)
             with anyio.CancelScope(shield=True):
-                await run_blocking(storage_executor, _cleanup_temp_voice_wavs, paths + wav_paths, uid)
-            paths.clear()
-            wav_paths.clear()
+                await run_blocking(storage_executor, _cleanup_temp_voice_wavs, temp_paths, uid)
+                if question:
+                    await run_blocking(db_executor, voice_questions.release, question)
+            temp_paths.clear()
 
     return VoiceAnswerStreamingResponse(generate_stream(), delivery)
 

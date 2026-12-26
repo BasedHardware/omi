@@ -1,5 +1,4 @@
 import base64
-import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Awaitable, Callable, List, Optional, Tuple
@@ -9,11 +8,13 @@ from fastapi import HTTPException
 import database.chat as chat_db
 import database.notifications as notification_db
 import database.users as user_db
+from database import voice_questions
 from database.apps import record_app_usage
 from models.app import App, UsageHistoryType
 from models.chat import ChatSession, Message, ResponseMessage, MessageConversation
 from models.notification_message import NotificationMessage
 from models.transcript_segment import TranscriptSegment
+from models.voice_question import VoiceQuestion, VoiceQuestionDeleted, VoiceQuestionLost
 from utils.apps import get_available_app_by_id
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.conversation_helpers import extract_memory_ids
@@ -42,6 +43,7 @@ from utils.stt.outcomes import (
 )
 from utils.stt.vad import VADAudioDecodeError, VADProcessingError, linear16_pcm_is_silent, vad_is_empty_strict
 from utils.voice_inbox import LeadAgent, hand_off_voice_prompt
+from utils.voice_questions import DELETED_FRAME, IN_PROGRESS_FRAME, message_frame, routed_frame
 from utils.llm.usage_tracker import track_usage, set_usage_context, reset_usage_context, Features
 import logging
 
@@ -426,6 +428,7 @@ def build_stream_error_reply(
     uid: str,
     app_id: Optional[str] = None,
     chat_session: Optional[ChatSession] = None,
+    question: Optional[VoiceQuestion] = None,
 ) -> ResponseMessage:
     """Persist and return a graceful fallback AI reply for a chat turn that
     failed mid-stream without producing an answer.
@@ -441,7 +444,11 @@ def build_stream_error_reply(
     """
     ai_message = _new_stream_error_message(app_id, chat_session)
     # Persist before linking: a failed write must not leave a dangling session id.
-    chat_db.add_message(uid, ai_message.model_dump())
+    if question:
+        ai_message.id = question.answer_id
+        voice_questions.store_answer(question, ai_message.model_dump(), failed=True)
+    else:
+        chat_db.add_message(uid, ai_message.model_dump())
     if chat_session:
         chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
     return ResponseMessage(**ai_message.model_dump(), ask_for_nps=False)
@@ -456,6 +463,7 @@ async def emit_stream_error_fallback(
     error_recorded: bool,
     reason: Optional[str] = None,
     route: Optional[str] = None,
+    question: Optional[VoiceQuestion] = None,
 ) -> str:
     """Build the SSE ``done:`` frame for a chat stream that ended without an answer.
 
@@ -482,8 +490,12 @@ async def emit_stream_error_fallback(
         error_recorded,
     )
     try:
-        fallback = await run_blocking(db_executor, build_stream_error_reply, uid, app_id, chat_session)
+        fallback = await run_blocking(db_executor, build_stream_error_reply, uid, app_id, chat_session, question)
         outcome = 'degraded'
+    except VoiceQuestionDeleted:
+        return DELETED_FRAME
+    except VoiceQuestionLost:
+        return IN_PROGRESS_FRAME
     except Exception as persist_exc:
         logger.error('%s stream fallback persistence failed for uid=%s: %s', label, uid, type(persist_exc).__name__)
         ai_message = _new_stream_error_message(app_id, chat_session)
@@ -500,15 +512,19 @@ async def emit_stream_error_fallback(
     return f"done: {encoded_response}\n\n"
 
 
-async def process_voice_message_segment_stream(
+async def _current_chat_session(uid: str) -> Optional[ChatSession]:
+    chat_session = await run_blocking(db_executor, chat_db.get_chat_session, uid)
+    return ChatSession(**chat_session) if chat_session else None
+
+
+async def _save_voice_question(
     path: str,
     uid: str,
-    language: str = 'multi',
-    platform: Optional[str] = None,
-    *,
-    register_answer: Callable[[str, Callable[[], Awaitable[int]]], None],
-    lead_agent: Optional[LeadAgent] = None,
-) -> AsyncGenerator[str, None]:
+    language: str,
+    lead_agent: Optional[LeadAgent],
+    question: Optional[VoiceQuestion],
+) -> Optional[Tuple[Message, Optional[ChatSession]]]:
+    """Transcribe and save the question; None when nobody spoke."""
     if not language:
         language = await run_blocking(db_executor, resolve_voice_message_language, uid, None)
 
@@ -523,27 +539,40 @@ async def process_voice_message_segment_stream(
         detect_language=False,
     )
     if text is None:
-        return
+        return None
 
     # create message
     message = Message(
-        id=str(uuid.uuid4()), text=text, created_at=datetime.now(timezone.utc), sender='human', type='text'
+        id=question.message_id if question else str(uuid.uuid4()),
+        text=text,
+        created_at=datetime.now(timezone.utc),
+        sender='human',
+        type='text',
     )
     if lead_agent:
         message.routed_to_agent_key_id = lead_agent.key_id
         message.routed_to_agent_name = lead_agent.name
         message.delivery_status = 'pending'
 
-    chat_session = await run_blocking(db_executor, chat_db.get_chat_session, uid)
-    chat_session = ChatSession(**chat_session) if chat_session else None
-
+    chat_session = await _current_chat_session(uid)
     if chat_session:
         message.chat_session_id = chat_session.id
         await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, message.id)
 
-    # A routed prompt is acknowledged by message id, so its document carries that id.
-    document_id = {'document_id': message.id} if lead_agent else {}
-    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True, **document_id)
+    if question:
+        await run_blocking(
+            db_executor,
+            voice_questions.store_question,
+            question,
+            message.model_dump(),
+            routed=lead_agent is not None,
+        )
+    else:
+        # A routed prompt is acknowledged by message id, so its document carries that id.
+        document_id = {'document_id': message.id} if lead_agent else {}
+        await run_blocking(
+            db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True, **document_id
+        )
 
     from database.voice_chat_wake import publish_voice_message
 
@@ -551,19 +580,35 @@ async def process_voice_message_segment_stream(
     if lead_agent:
         # Before the first yield: a client that hangs up must not cancel the hand-off.
         await hand_off_voice_prompt(uid, lead_agent, message.id, message.text, message.created_at)
+    return message, chat_session
+
+
+async def process_voice_message_segment_stream(
+    path: str,
+    uid: str,
+    language: str = 'multi',
+    platform: Optional[str] = None,
+    *,
+    register_answer: Callable[[str, Callable[[], Awaitable[int]]], None],
+    lead_agent: Optional[LeadAgent] = None,
+    question: Optional[VoiceQuestion] = None,
+    stored_question: Optional[Message] = None,
+) -> AsyncGenerator[str, None]:
+    """``question`` is set when the app named it; ``stored_question`` when an earlier upload already saved it."""
+    if stored_question:
+        message = stored_question
+        chat_session = await _current_chat_session(uid)
+    else:
+        asked = await _save_voice_question(path, uid, language, lead_agent, question)
+        if asked is None:
+            return
+        message, chat_session = asked
 
     # stream
-    mdata = base64.b64encode(bytes(message.model_dump_json(), 'utf-8')).decode('utf-8')
-    yield f"message: {mdata}\n\n"
+    yield message_frame(message)
 
     if lead_agent:
-        routed = {
-            'agent_key_id': lead_agent.key_id,
-            'agent_name': lead_agent.name,
-            'message_id': message.id,
-            'delivery_status': 'pending',
-        }
-        yield f"routed: {base64.b64encode(json.dumps(routed).encode()).decode()}\n\n"
+        yield routed_frame(message)
         return
 
     # not support plugin
@@ -579,7 +624,7 @@ async def process_voice_message_segment_stream(
         response, memories = resolve_conversation_citations(response, memories)
         memories_id = extract_memory_ids(memories)
         ai_message = Message(
-            id=str(uuid.uuid4()),
+            id=question.answer_id if question else str(uuid.uuid4()),
             text=response,
             created_at=datetime.now(timezone.utc),
             sender='ai',
@@ -599,7 +644,16 @@ async def process_voice_message_segment_stream(
 
         # Persist the message document before linking it into the session so a
         # failed write never leaves a dangling id in the session's message_ids.
-        await run_blocking(db_executor, chat_db.add_message, uid, ai_message.model_dump())
+        if question:
+            await run_blocking(
+                db_executor,
+                voice_questions.store_answer,
+                question,
+                ai_message.model_dump(),
+                failed=bool(callback_data.get('error')),
+            )
+        else:
+            await run_blocking(db_executor, chat_db.add_message, uid, ai_message.model_dump())
         if chat_session:
             await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, ai_message.id)
         # Convert memories defensively — a non-mapping member or a doc missing
@@ -629,6 +683,10 @@ async def process_voice_message_segment_stream(
             )
         )
     )
+    if stored_question:
+        # Resumed: the question is the last thing asked, and a failed first answer is not part of it.
+        earlier = {message.id, question.answer_id if question else None}
+        messages = [m for m in messages if m.id not in earlier] + [message]
     callback_data = {}
     answered = False
     streamed_terminal_error = False
@@ -640,6 +698,10 @@ async def process_voice_message_segment_stream(
         persist_outcome = 'degraded'
         try:
             ai_message, ask_for_nps = await process_message(response, callback_data)
+        except VoiceQuestionDeleted:
+            return DELETED_FRAME
+        except VoiceQuestionLost:
+            return IN_PROGRESS_FRAME
         except Exception as persist_exc:
             logger.error(
                 'voice_chat stream terminal answer persistence failed for uid=%s: %s',
@@ -739,6 +801,7 @@ async def process_voice_message_segment_stream(
                     error_recorded=bool(callback_data.get('error')),
                     reason=callback_data.get('error'),
                     route=callback_data.get('route'),
+                    question=question,
                 )
     finally:
         reset_usage_context(usage_token)

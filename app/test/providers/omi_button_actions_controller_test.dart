@@ -138,6 +138,7 @@ class _RecordingCaptureExternalActions extends NoopCaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    String? questionId,
   }) async {
     sendCount++;
     firstChunk = onFirstChunkRecived;

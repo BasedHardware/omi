@@ -134,6 +134,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     sys.modules.pop('utils.chat_turn', None)
     # Rebind the Lead Agent hand-off to this harness's database and executor stubs.
     sys.modules.pop('utils.voice_inbox', None)
+    sys.modules.pop('utils.voice_questions', None)
     # Rebind the session resolver to this harness's database.chat stub.
     sys.modules.pop('utils.chat_session_target', None)
     # These suites exercise chat responses, not the real billing observer.
@@ -164,6 +165,10 @@ def wire_common_stubs(install) -> SimpleNamespace:
     chat_db.get_cache_aligned_messages = MagicMock(return_value=[])
     chat_db.add_message = MagicMock(side_effect=lambda uid, message_data, *, voice_upload=False: message_data)
     chat_db.add_message_to_chat_session = MagicMock()
+    # An upload without a question id never reaches this record.
+    voice_questions = install('database.voice_questions')
+    for name in ('claim', 'release', 'store_question', 'store_answer'):
+        setattr(voice_questions, name, MagicMock())
     install('database.conversations')
     apps_db = install('database.apps')
     apps_db.record_app_usage = MagicMock()

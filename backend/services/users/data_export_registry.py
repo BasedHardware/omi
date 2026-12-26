@@ -358,6 +358,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'dismissed_announcements': _INTERNAL,
     'llm_usage': _BILLING,
     'chat_quota_events': _BILLING,
+    'voice_questions': _RECEIPT,
     'monthly_usage_totals': _BILLING,
     'go_usage_cursor': _BILLING,
     'free_allowance_months': _BILLING,

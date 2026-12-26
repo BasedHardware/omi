@@ -1,5 +1,7 @@
 /// The outcome of one pendant question, independent of the currently open chat.
-enum VoiceQuestionFailure { noSpeech, busy, quota, unavailable }
+///
+/// [closed]: the server will never answer this question again. Its owner deleted it, or it broke too often.
+enum VoiceQuestionFailure { noSpeech, busy, quota, unavailable, closed }
 
 class VoiceQuestionResult {
   const VoiceQuestionResult.answered(this.answer, {this.question})

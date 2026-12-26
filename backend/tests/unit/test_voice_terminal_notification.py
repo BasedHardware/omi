@@ -62,7 +62,9 @@ def _stage_answer(chat, branch):
 
 async def _receive_answer(chat, close_at_done, *, spec='2.4', middleware=False):
     router = chat._test_router
-    response = router.create_voice_message_stream(files=[], uid='synthetic-uid', language='en', x_app_platform='ios')
+    response = router.create_voice_message_stream(
+        files=[], uid='synthetic-uid', language='en', question_id=None, x_app_platform='ios'
+    )
     frames = []
     disconnected = asyncio.Event()
     chat._terminal_send_seen = False

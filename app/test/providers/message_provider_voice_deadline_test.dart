@@ -51,16 +51,18 @@ void main() {
     final provider = MessageProvider(
       voiceReplyTimeout: const Duration(milliseconds: 20),
       voiceAudioFileSaver: (_, __, ___) async => audio,
-      voiceReplyStreamer: (files, {language, source, abort}) =>
-          sendVoiceMessageStreamServer(files, seams: seams, abort: abort),
+      voiceReplyStreamer: (files, {language, source, questionId, abort}) =>
+          sendVoiceMessageStreamServer(files, questionId: questionId, seams: seams, abort: abort),
     );
     addTearDown(provider.dispose);
 
     var settled = false;
     final operation = provider.sendVoiceMessageStreamToServer([
       [1]
-    ], codec: BleAudioCodec.opus).whenComplete(() => settled = true);
+    ], codec: BleAudioCodec.opus, questionId: 'kept-question').whenComplete(() => settled = true);
     final request = await sent.future;
+    final fields = request is http.MultipartRequest ? request.fields : const <String, String>{};
+    expect(fields['question_id'], 'kept-question');
     await Future<void>.delayed(const Duration(milliseconds: 150));
 
     expect(settled, isTrue, reason: 'the deadline settles while the body is still stalled');
@@ -99,7 +101,7 @@ void main() {
     final provider = MessageProvider(
       voiceReplyTimeout: const Duration(milliseconds: 20),
       voiceAudioFileSaver: (_, __, ___) async => audio,
-      voiceReplyStreamer: (files, {language, source, abort}) =>
+      voiceReplyStreamer: (files, {language, source, questionId, abort}) =>
           calls == 0 ? sendVoiceMessageStreamServer(files, seams: seams, abort: abort) : answered.stream,
     );
     addTearDown(provider.dispose);

@@ -74,6 +74,8 @@ extension _CaptureVoiceQuestions on CaptureController {
           codec: codec,
           playResponseAudio: false,
           source: leadAgentVoice?.uploadSource,
+          // Native names the file once, so every send of it is the same question, also after a restart.
+          questionId: file.uri.pathSegments.last.replaceFirst(RegExp(r'\.json$'), ''),
         );
         if (result.failure == VoiceQuestionFailure.unavailable || result.failure == VoiceQuestionFailure.busy) return;
         // Not asked, and its account has left. One that was asked goes, so it is never asked twice.

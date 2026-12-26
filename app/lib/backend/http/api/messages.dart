@@ -353,8 +353,9 @@ Future<ServerMessage> getInitialAppMessage(String? appId) {
   });
 }
 
+/// [questionId] names the question on every send of it, so the server answers and counts it once.
 Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
-    {String? language, String? source, ApiStreamingSeams? seams, Future<void>? abort}) async* {
+    {String? language, String? source, String? questionId, ApiStreamingSeams? seams, Future<void>? abort}) async* {
   var messageId = "1000"; // Default new message
 
   await for (var line in makeMultipartStreamingApiCall(
@@ -363,6 +364,7 @@ Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
     fields: {
       if (language != null) 'language': language,
       if (source != null) 'source': source,
+      if (questionId != null) 'question_id': questionId,
     },
     seams: seams,
     abort: abort,

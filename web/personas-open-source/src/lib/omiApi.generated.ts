@@ -847,6 +847,7 @@ export interface Body_create_app_v1_apps_post {
 export interface Body_create_voice_message_stream_v2_voice_messages_post {
   files: Array<string>;
   language?: string | null;
+  question_id?: string | null;
   source?: string | null;
 }
 
