@@ -676,7 +676,7 @@ def record_blocked(
 
     A closure-budget head is eligible after five parks over 75 minutes, outside the locked-closure allowance.
     Only a derived budget can also hold a stable group contained within the head's time.
-    A deleted target can hold a group of completed overlapping peers, or the recordings of a refused talk.
+    A deleted target holds the recordings of the refused conversation.
     Only a proven oversize dependency (``size_head``) can start a size run, never a bare size error.
     Holds pulled back into another failing closure end here (PULLED_BACK).
     ``full_card``: the quarantine feeds a full closed card (v3/full_card), so it is held as that rule holds it.

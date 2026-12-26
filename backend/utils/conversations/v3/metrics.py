@@ -86,8 +86,9 @@ SET_ASIDE = Counter(
 )
 DELETED_TALK_WAITS = Counter(
     'omi_conversations_v3_deleted_talk_waits_total',
-    'Recordings held again, two days or more after the first time, because they repeat a conversation their owner '
-    'deleted, by how long their sound stays: kept, or days until the only copy of an uploaded file is deleted',
+    'Recordings that still wait, two days or more after the first refusal, because they speak in the minutes of a '
+    'conversation their owner deleted, once a day, by how long their sound stays: kept, or days until the only copy of '
+    'an uploaded file is deleted',
     ['sound'],
 )
 END_LOCK_WAIT_SECONDS = Histogram(

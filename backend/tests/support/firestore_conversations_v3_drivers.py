@@ -214,7 +214,6 @@ def entries():
             domains={'strict': [False, True], 'extend': [False, True]},
             neutrals={
                 'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence'),
-                'talk': (frozenset(), 'names rows of this same query that belong together; adds no query shape'),
             },
             setup=_pending_head,
             patchers=(_decode,),

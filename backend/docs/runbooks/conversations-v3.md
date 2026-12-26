@@ -563,23 +563,25 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   It stays `v3_pending`. After the hold it is seeded again and stays listed, unheld; if it overflows the
   same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the
   pruning are the size quarantine's.
-- **Deleted target.** A `target_deleted` park is set aside the same way when its commit names the recordings behind
-  the refused conversation: a head that alone feeds every tombstoned id, or the group of the earliest refused
-  conversation (its recordings, those of each planned window that shares one with them, and every waiting one that
-  meets their time). The head and all completed pending recordings meeting its time in the bounded peer read are held
-  together, one head slot each, behind the same loader fence, and a load that meets one of them reads them all. An open
-  overlap, truncated read, a member that is claimed, unreadable or edited in the last 75 minutes, a group of more than
-  12 hours or insufficient room leaves the owner parked. Held recordings stay pending. The allowlist does not apply.
-  A later recording of the same time brings the group back into the load, and after five refusals over 75 minutes it is
-  held with them. A set-aside clears the backoff so the next seed runs on the post-park wake.
-- **Refused conversations.** Each `target_deleted` park writes `v3_refused_talks` on the builder lease: per pending
-  recording the refused conversation ids with their minutes and the first refusal, at most 64 recordings. A deletion
+- **Deleted target.** A `target_deleted` park is set aside the same way when every tombstoned id it met is a card this
+  plan would make. All pending recordings that say something in the minutes of the earliest refused conversation (or of
+  one that shares a recording with it) are held together, one head slot each. All or none: one that is still going on, is
+  on a card, is unreadable or was edited in the last 75 minutes leaves the owner parked. Everything else is planned
+  without them. Held recordings stay pending. The allowlist does not apply, nor does `pulled_back`. A later recording
+  that speaks in the same minutes is refused by itself and joins them after five parks over 75 minutes. A set-aside
+  clears the backoff so the next seed runs on the post-park wake.
+- **Refused conversations.** Each `target_deleted` park writes `v3_refused_talks` on the builder lease: per deleted
+  conversation its minutes, the first refusal and the pending recordings that speak in them, at most 128 ids. The minutes
+  start with the refused card and end where the deletion marker says the conversation ended (markers written since
+  Dec 27 2026), else with the refused card, at the latest when it was deleted; they do not change later. A deletion
   marker stops one id, and the same words planned with another first line have another id. So a commit is also refused
-  when a card under any other id would newly take minutes in which such a recording still says something, for as long as
-  the marker stands. Words that `deleted_spans` cover do not count, nor do minutes the card already has. An entry leaves
-  with its recording. Entries exist from the first refusal after this deploy on.
-- **Long waits.** A recording set aside again for a deleted conversation two days or more after its first refusal is
-  counted in `omi_conversations_v3_deleted_talk_waits_total{sound}`, and one warning line
+  when a card under any other id would newly take what any recording says in those minutes, for as long as the marker
+  stands and one of the listed recordings waits. Words that `deleted_spans` cover do not count, nor do minutes the card
+  already has. Speech at other times is planned as usual. A conversation that would start in the middle of a planned
+  card is looked up by that start too, so its words do not enter a neighbour from the first pass on. Entries exist from
+  the first refusal after this deploy on.
+- **Long waits.** A deleted conversation refused again two days or more after its first refusal counts its waiting
+  recordings once a day in `omi_conversations_v3_deleted_talk_waits_total{sound}`, and one warning line
   `event=v3_deleted_talk_waits` gives the number of recordings, the days and `sound_days_left`. `sound` is `kept` when
   the recording has its stored audio files, else the time until the uploaded file is 14 days old and the bucket deletes
   it. `under_3_days` needs somebody the same day: after that date the sound of the other speech in it is gone, and only

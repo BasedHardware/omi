@@ -221,8 +221,8 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': 'a7d1ba3f598759ea66ae6444a00b8da340fd87c876dffd891f28416a06bbd7c0',
-    'database.conversations_v3.commit_projection': '3e870e9f90211952dac9af820467990a6097c016c05968d00d95415ba8d46a35',
+    'database.conversations_v3.record_blocked': 'e656846c6f35643341c14a73ce881771af69694eebf1dfd9d66df55384f72aec',
+    'database.conversations_v3.commit_projection': '0affaa817bb10f62ad31ac2afa2dd3133bae60916d4b40f14770a53ce106f955',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
@@ -4396,7 +4396,8 @@ for entry in (
     CoveredByEntry(
         'database.conversations_v3._pending_started_between',
         covered_by=('database.conversations_v3._head_check',),
-        reason='Builds the indexed page of pending recordings that started in a time window; _head_check executes it.',
+        reason='Builds the indexed page of pending recordings that started in a time window; _head_check executes it, '
+        'and _whole_talks the same page for a refused conversation.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3._pending_started_between'],
     ),
@@ -4411,7 +4412,9 @@ for entry in (
         'Both source and derived groups fence revisions with one masked BatchGet of up to 32 sources '
         'in the lease transaction. Direct size parks read one attention '
         'document by deterministic id per newly held source '
-        'before writing it. No additional query or index.',
+        'before writing it. No additional query or index. Re-reviewed 2026-12-26: a new refused conversation is '
+        'completed with up to four pages of the same pending-in-a-time-window query (_whole_talks), its recordings '
+        'are checked with one BatchGet by id, and a long wait reads the audio list of those recordings by id.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.record_blocked'],
     ),
@@ -4469,8 +4472,10 @@ for entry in (
         'commit fence already read, and the tombstone lookup keeps the ids it found for the park log; the same '
         'transactional point reads and point updates, no new query. The new-id existence read also keeps what it '
         'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first. '
-        'A target_deleted refusal also names, from the plan and the tombstone reads it already made, the recordings '
-        'that feed the deleted ids (Conflict.feeders, Conflict.head). No new read. '
+        'A target_deleted refusal also names, from the plan and the tombstone reads it already made, the deleted '
+        'conversations and the waiting recordings that speak in their minutes (Conflict.refused, Conflict.head). '
+        'Re-reviewed 2026-12-26: the same transactional BatchGet of tombstones takes the ids of remembered refused '
+        'conversations and of starts inside a planned card; point documents only. '
         'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query. '
         'Re-reviewed 2026-12-12: failed first splits reuse inline sizes for quarantine without additional reads. '
         'SCA-2520 prepares claim growth from the fenced source snapshot and writes immutable parts by digest. '
